@@ -28,7 +28,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -38,7 +38,7 @@ jobs:
           if ! git diff --quiet HEAD^1 HEAD -- 'scripts/analytics-event-diff*' scripts/analytics-governance packages/runbooks/scripts/python/monitored_events.yaml packages/runbooks/scripts/python/instrumentation_data/sem package.json package-lock.json .nvmrc .claude/hooks/analytics-guard-check.sh .github/workflows/analytics-guard.yml .github/workflows/analytics-approval.yml; then
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@v6.5.0
         if: steps.changes.outputs.run == 'true'
         with:
           node-version-file: .nvmrc
@@ -54,7 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -64,7 +64,7 @@ jobs:
           if ! git diff --quiet HEAD^1 HEAD -- packages/runbooks/scripts/python packages/runbooks/surfaces packages/gp-api/src/chats/general/product-knowledge/productMap.ts; then
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
-      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+      - uses: astral-sh/setup-uv@v3.2.4
         if: steps.changes.outputs.run == 'true'
         with:
           version: latest
@@ -87,12 +87,12 @@ jobs:
     env:
       PR: ${{ github.event.pull_request.number }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@v6.5.0
         if: env.GOVERNANCE_GUARD_MODE != 'off'
         with:
           node-version-file: .nvmrc
