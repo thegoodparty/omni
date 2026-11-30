@@ -71,7 +71,7 @@ describe('sizeOutreachSample', () => {
   it('refuses to size a text once texting is closed for the race', async () => {
     const closed = buildSizeOutreachSampleTool({ textingClosed: true })
     expect(await closed.execute({ audience: 50_000 })).toEqual({
-      error: expect.stringContaining('Texting is closed for this race'),
+      error: expect.stringContaining('Texting is closed for this campaign'),
     })
   })
 

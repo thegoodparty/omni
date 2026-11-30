@@ -107,7 +107,7 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
     if (smsCompliance === SmsComplianceWindow.closed) {
       throw new ConflictException({
         message:
-          'Texting is closed for this race because it is too close to ' +
+          'Texting is closed for this campaign because it is too close to ' +
           'the general election to finish verification.',
         errorCode: SMS_COMPLIANCE_CUTOFF_ERROR_CODE,
       })

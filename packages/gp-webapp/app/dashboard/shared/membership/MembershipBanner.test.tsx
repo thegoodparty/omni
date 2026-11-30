@@ -367,7 +367,7 @@ describe('MembershipBanner plan copy', () => {
     setup({ state: membership({ tier: 'free' }) })
 
     expect(
-      screen.getByText('Unlock voter data and outreach for $299 a race.'),
+      screen.getByText('Unlock voter data and outreach for $299 a campaign.'),
     ).toBeInTheDocument()
     expect(screen.getByLabelText('PRO')).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/\$10\b|\/mo|a month/)
@@ -407,7 +407,7 @@ describe('MembershipBanner plan copy', () => {
     expect(screen.getByLabelText('PRO')).toBeInTheDocument()
     expect(screen.queryByRole('img', { name: 'TEAM' })).toBeNull()
     expect(
-      screen.getByText('Unlock voter data and outreach for $299 a race.'),
+      screen.getByText('Unlock voter data and outreach for $299 a campaign.'),
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole('button'))

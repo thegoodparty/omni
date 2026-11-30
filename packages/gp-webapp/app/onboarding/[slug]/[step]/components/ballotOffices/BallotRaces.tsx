@@ -186,7 +186,7 @@ export default function BallotRaces({
 
   const hydrateRace = async (race: Race): Promise<Race | null> => {
     if (!race.brPositionId || !race.election?.electionDay || !zip) {
-      errorSnackbar('Could not load this race. Please try a different one.')
+      errorSnackbar('Could not load this office. Please try a different one.')
       return null
     }
     try {
@@ -204,7 +204,7 @@ export default function BallotRaces({
       // dropping the previous `id: race.id` override no longer breaks the UI.
       return data
     } catch {
-      errorSnackbar('Could not load race details. Please try again.')
+      errorSnackbar('Could not load office details. Please try again.')
       return null
     }
   }
@@ -316,7 +316,7 @@ export default function BallotRaces({
           <LoaderCircleIcon className="inline size-8 animate-spin" />
           <br />
           <br />
-          <H3>Loading Races</H3>
+          <H3>Loading offices</H3>
         </div>
       ) : (
         <Body2>

@@ -66,7 +66,7 @@ export const HOME_CARD_COPY = {
 // The campaign manager asks the same question in its chat.
 export const CHAT_ASK_COPY = {
   opener: (electionDay: string | null, office: string | null): string[] => [
-    `${electionDay ? `Election day was ${electionDay}.` : 'Election day has passed.'} Whatever happened, you ran a great race${office ? ` for ${office}` : ''}.`,
+    `${electionDay ? `Election day was ${electionDay}.` : 'Election day has passed.'} Whatever happened, you ran a great campaign${office ? ` for ${office}` : ''}.`,
     'How did it go?',
   ],
   won: 'I won',
@@ -126,7 +126,7 @@ export const WON_COPY = {
     survey: {
       title: 'One ask before you take office',
       description:
-        'We need your feedback on your campaign experience: What worked, what didn’t, and how you ran your race.',
+        'We need your feedback on your campaign experience: What worked, what didn’t, and how you ran your campaign.',
       url: 'https://survey.hsforms.com/2J3kJCYcaQK-KlQw4qyl7Zgcuqn1',
     },
   },

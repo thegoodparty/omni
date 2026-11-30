@@ -73,7 +73,7 @@ const tilePrice = (type: OutreachType, planPricing: boolean): string => {
       : TILE_PRICES.free
 }
 
-const SMS_TILE_CLOSED_COPY = 'Not available for this race'
+const SMS_TILE_CLOSED_COPY = 'Not available for this campaign'
 
 // Hub tile order: social first (unlocked for everyone), then the Pro-locked
 // channels. Pricing sub-copy comes from OUTREACH_OPTIONS until phase 2 moves

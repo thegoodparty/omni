@@ -169,7 +169,7 @@ const buildProductOverview = (textingClosed: boolean): string =>
       ', and a free candidate website.',
     'Tell me what you are working on and I will point you to the next best ' +
       'step. When you are ready, tap Personalize your campaign and I will ' +
-      'tailor everything to your race.',
+      'tailor everything to you.',
   ].join('\n\n')
 
 // Injection tokens for the aggregate-only Databricks provider and the in-code

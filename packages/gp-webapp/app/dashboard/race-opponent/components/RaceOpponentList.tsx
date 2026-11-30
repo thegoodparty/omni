@@ -669,7 +669,7 @@ const RaceOpponentList = ({
                 Collection failed
               </h2>
               <p className="max-w-sm text-sm text-muted-foreground">
-                Something went wrong gathering research on your race.
+                Something went wrong gathering research on your opponents.
               </p>
             </div>
             <Button

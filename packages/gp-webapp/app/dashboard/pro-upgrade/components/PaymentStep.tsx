@@ -272,7 +272,7 @@ const planIntro = (order: PlanCheckout): React.ReactNode => (
     <p className="text-base text-base-muted-foreground">
       {order.isUpgrade
         ? 'You only pay the difference from Pro.'
-        : `${order.name} is ${formatPlanCents(order.priceCents)} for your whole race.`}
+        : `${order.name} is ${formatPlanCents(order.priceCents)} for your whole campaign.`}
     </p>
   </>
 )

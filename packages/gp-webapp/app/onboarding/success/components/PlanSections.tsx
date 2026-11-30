@@ -526,7 +526,7 @@ const PlanSections = ({
             this.
           </p>
 
-          <Subsection title="The Race">
+          <Subsection title="The race">
             <TheRaceCopy plan={plan} />
           </Subsection>
 
@@ -786,8 +786,8 @@ const PlanSections = ({
               The right fundraising mix is candidate-specific, but every source
               compounds the others — an online donor becomes a house party host,
               a family loan gets paid back by small-dollar supporters you never
-              expected. For a race like yours, the default starting mix looks
-              like this:
+              expected. For a campaign like yours, the default starting mix
+              looks like this:
             </p>
             <PlanTable
               columns={['Source', 'Share']}
@@ -826,7 +826,7 @@ const PlanSections = ({
           id="plan-section-6"
           number={numberFor('timeline')}
           title="Campaign Timeline"
-          transition="The key dates you need to know about your race have been established. What it doesn't yet reflect is your launch event, your fundraising rollout, and the issue moments you want to own. Share those with us on your Campaign Manager and we'll turn this into a working plan."
+          transition="The key dates for your campaign are set. What it doesn't yet reflect is your launch event, your fundraising rollout, and the issue moments you want to own. Share those with us on your Campaign Manager and we'll turn this into a working plan."
         >
           <p className="text-sm text-muted-foreground">
             Dates below are the hard gates the campaign must hit. Each is

@@ -340,7 +340,7 @@ describe('ElectionResultPage', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByText(
-        'We need your feedback on your campaign experience: What worked, what didn’t, and how you ran your race.',
+        'We need your feedback on your campaign experience: What worked, what didn’t, and how you ran your campaign.',
       ),
     ).toBeInTheDocument()
     const survey = screen.getByRole('link', {

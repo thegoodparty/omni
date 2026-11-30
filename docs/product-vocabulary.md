@@ -11,17 +11,23 @@ only about which words belong to whom.
 
 ## The two vocabularies
 
-| Idea                  | Win                       | Serve                              |
-| --------------------- | ------------------------- | ---------------------------------- |
-| The people            | voters                    | constituents                       |
-| Where they live       | the district              | the district                       |
-| The list of people    | voter file, voter list    | constituent file, constituent list |
-| The user's mandate    | the campaign, the race    | the office, the term               |
-| The user              | candidate                 | elected official                   |
-| The date that matters | election day              | the council/board meeting          |
-| Getting access        | getting on the ballot     | (nothing — they already hold it)   |
-| The AI assistant      | Campaign Manager          | Chief of Staff                     |
-| A door answer         | supporter / non-supporter | spoke with / needs follow-up       |
+| Idea                  | Win                                          | Serve                              |
+| --------------------- | -------------------------------------------- | ---------------------------------- |
+| The people            | voters                                       | constituents                       |
+| Where they live       | the district                                 | the district                       |
+| The list of people    | voter file, voter list                       | constituent file, constituent list |
+| The user's mandate    | the campaign                                 | the office, the term               |
+| The contest           | the race (the seat and the other candidates) | (none)                             |
+| The user              | candidate                                    | elected official                   |
+| The date that matters | election day                                 | the council/board meeting          |
+| Getting access        | getting on the ballot                        | (nothing — they already hold it)   |
+| The AI assistant      | Campaign Manager                             | Chief of Staff                     |
+| A door answer         | supporter / non-supporter                    | spoke with / needs follow-up       |
+
+Win's word for the candidate's own run is **campaign** ("$299 a campaign",
+"you ran a great campaign"). **Race** is the contest itself: the seat, the
+votes and the other candidates ("every candidate in your race", "Did you win
+your race?").
 
 ## Banned in Serve
 

@@ -171,7 +171,7 @@ describe('SuccessStep', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('Unlocked now')).toBeInTheDocument()
     expect(
-      screen.getByText('Individual voter records for your race'),
+      screen.getByText('Individual voter records for your district'),
     ).toBeInTheDocument()
     // The standalone page has no channel and still hands off to verification.
     expect(screen.getByText('Still to do: verification')).toBeInTheDocument()

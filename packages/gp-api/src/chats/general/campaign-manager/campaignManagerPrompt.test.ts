@@ -941,7 +941,9 @@ describe('buildCampaignManagerSystemPrompt', () => {
         'The deadline to get verified for texting was Thursday, October ' +
           '15, 2026 and has passed.',
       )
-      expect(prompt).toContain('Never a text: texting is closed for this race.')
+      expect(prompt).toContain(
+        'Never a text: texting is closed for this campaign.',
+      )
       expect(prompt).not.toContain(
         'A text for a short answer from a large group.',
       )

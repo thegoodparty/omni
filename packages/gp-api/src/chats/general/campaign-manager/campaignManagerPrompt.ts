@@ -339,7 +339,7 @@ const raceContext = (ctx: CampaignManagerContext): string => {
   if (ctx.location) lines.push(`Location: ${ctx.location}`)
   if (ctx.officeName && ctx.officeLevel) {
     lines.push(
-      'Call the race by its office name above (for example, "your race for ' +
+      'Call the campaign by its office name above (for example, "your campaign for ' +
         'mayor"), not by its level. The level is how the election data ' +
         'classifies the jurisdiction: a consolidated city-county such as ' +
         'Nashville is classed COUNTY even for its mayor and council. A county ' +

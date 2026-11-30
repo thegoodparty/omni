@@ -126,7 +126,7 @@ export const planInterstitialCopy = (
 })
 
 export const planPriceBullet = (pitch: PlanPitch): string =>
-  `Pay ${pitch.price} once for your plan, good for your whole race`
+  `Pay ${pitch.price} once for your plan, good for your whole campaign`
 
 export const planCreditBullet = (pitch: PlanPitch): string =>
   `${pitch.credit} outreach credit to get started`
