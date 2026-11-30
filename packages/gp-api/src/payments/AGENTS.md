@@ -14,7 +14,7 @@ Stripe-backed payments. Two controllers, both mounted under `/payments`:
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `payments.module.ts`               | Wires controllers + services; `forwardRef(() => CampaignsModule)`, depends on `StripeModule`, `UsersModule`                                    |
 | `payments.controller.ts`           | Stripe webhook + admin `fix-missing-customer-id` endpoint                                                                                      |
-| `purchase.controller.ts`           | `POST /payments/purchase/checkout-session`, `portal-session`, `create-checkout-session`, `complete-checkout-session`, `complete-free-purchase`; `GET /payments/purchase/pro-receipt` and `plan-receipt` (both `@OwnerOnly()`: 403 for a manager or volunteer, since they carry the owner's card; the Pro subscription's latest paid invoice, read live from Stripe, 404 until the completion webhook has stored `details.subscriptionId`) |
+| `purchase.controller.ts`           | `POST /payments/purchase/checkout-session`, `portal-session`, `create-checkout-session`, `complete-checkout-session`, `complete-free-purchase`; `GET /payments/purchase/pro-receipt` and `plan-receipt` (both `@OwnerOnly()`: 403 for a manager or volunteer, since they carry the owner's card; the Pro subscription's latest paid invoice, read live from Stripe, 404 until the paid-invoice webhook has stored `details.subscriptionId`) |
 | `services/payments.service.ts`     | `createPayment`/`retrievePayment` over Stripe PaymentIntents; customer-id backfill (`@Timeout(0)` on boot + admin endpoint)                    |
 | `services/purchase.service.ts`     | Per-`PurchaseType` validation, amount calc, post-purchase handlers                                                                             |
 | `services/paymentEventsService.ts` | Stripe webhook event dispatcher (subscriptions, invoices, charges)                                                                             |
@@ -56,26 +56,14 @@ ambiguous or missing links must be investigated, not inferred from email.
 `setIsPro` commits the link, entitlement, plan columns and upgrade timestamp
 under the campaign row lock. Replays don’t create another upgrade.
 
-**Cutover:** All deployed environments default to invoice-only Pro grants.
-Dev's release smoke test requires a real test-mode checkout webhook;
-previews exercise the same handler with the actual paid test invoice
-delivered in-process. During rollout the old handlers remain available:
-set `stripeProInvoiceOnly=false` on the affected stack and redeploy through
-the release train to roll back. One-time and staff grants are unaffected.
-
 Where Pro state lives (there is no subscription table):
 
 - `campaign.details.subscriptionId` / `subscriptionCanceledAt` — set by the
   `invoice.paid` and `customer.subscription.*` webhooks in
   `paymentEventsService.ts`. Lifecycle patches outside the grant go through
   `CampaignsService.patchCampaignDetails`, which merges the key server-side in
-  one `UPDATE ... details || $1::jsonb`. That is not a style preference: these
-  handlers patch DIFFERENT keys of the SAME blob milliseconds apart (Stripe
-  delivers `customer.subscription.created` and `checkout.session.completed`
-  together), and the read-modify-write this replaced dropped whichever key lost
-  the race. `details.subscriptionId` is the only mapping from a live
-  subscription back to an account, so a dropped key is a customer who keeps
-  being billed while every renewal webhook 502s.
+  one `UPDATE ... details || $1::jsonb`, so concurrent webhook patches
+  cannot overwrite each other.
 - `isPro` flips here too, through `CampaignsService.setIsPro`, which commits
   the flip and the `details.isProUpdatedAt` stamp together and blocks on the
   campaign row lock instead of failing a concurrent delivery with P2034. The
@@ -103,7 +91,7 @@ Where Pro state lives (there is no subscription table):
 - `user.metaData.checkoutSessionId` — the ONE open Pro checkout session per
   user. Written only by `createProCheckoutSession`. The paid-invoice handler
   clears it only if that session created the subscription. The expiry webhook
-  also clears it, and the legacy grant handlers can clear it during cutover.
+  also clears it.
 
 **Failed renewals reach the candidate through Segment, not email code.**
 `customer.subscription.updated` fires `Account - Pro Subscription Past Due`
@@ -149,9 +137,8 @@ expected after an admin campaign delete.
 each guard exists because a customer was double-billed without it):
 
 1. 400 `NO_ACTIVE_CAMPAIGN` — no campaign passes `isActiveCampaign`
-   (`campaigns/util/eligibility.util.ts`). Fulfillment webhooks resolve the
-   campaign via `findActiveByUserId` and skip with a 2xx when nothing
-   qualifies, so selling here = charged with no Pro and no cancel path.
+   (`campaigns/util/eligibility.util.ts`). This selects the campaign whose
+   ID checkout stamps into Stripe metadata.
 2. 409 `ALREADY_PRO` — Stripe allows multiple subscriptions per customer,
    so this guard is what refuses a second sale. Pro sessions pin the stored
    customer via `StripeService.ensureCustomer` (ENG-11084), so any duplicate
@@ -181,7 +168,7 @@ is worth retrying:
 
 | Subscription status | Account resolution | Log | Why |
 | --- | --- | --- | --- |
-| any, **created < 10 min ago** | not attempted | `warn` + **503** | The only miss redelivery can fix. `checkout.session.completed` / `customer.subscription.created` write `details.subscriptionId`, and Stripe delivers a subscription's sibling events concurrently with that write, so a fresh subscription may be unlinked rather than orphaned. The window closes on its own — a genuine orphan falls through to the rows below on a later attempt. |
+| any, **created < 10 min ago** | not attempted | `warn` + **503** | The only miss redelivery can fix. `invoice.paid` writes `details.subscriptionId`, and Stripe delivers a subscription's sibling events concurrently with that write, so a fresh subscription may be unlinked rather than orphaned. The window closes on its own — a genuine orphan falls through to the rows below on a later attempt. |
 | billable — `active`, `trialing`, `past_due`, `unpaid`, `incomplete`, `paused` | not attempted | `error` — "still billable" | Someone is being charged with no campaign carrying their sub id. `UsersService.deleteUser` cancels before deleting, so this can never be deletion residue. Repair as ENG-10771. |
 | `canceled` / `incomplete_expired` | `meta_data.customerId` hits a live user | `error` — "cancellation was never applied" | The de-Pro never ran, so the campaign may still be Pro — or its sub id was orphaned by a duplicate checkout (ENG-11084). Money stopped, fulfillment did not follow. |
 | `canceled` / `incomplete_expired` | stored id misses, but the **email on the billing Stripe customer** hits a live user | `error` — "by the email on its Stripe customer", with `matchedBy` and the disagreeing `storedCustomerId` | Same cost as the row above, reached by weaker evidence. A stored customer id that disagrees with the one billing is itself the ENG-11084 signature. |
