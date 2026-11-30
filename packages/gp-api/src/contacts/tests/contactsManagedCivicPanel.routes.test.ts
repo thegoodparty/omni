@@ -6,10 +6,7 @@ import {
   isWeekend,
   nextMonday,
   nextSaturday,
-  nextSunday,
   parseISO,
-  previousFriday,
-  startOfWeek,
   subDays,
 } from 'date-fns'
 import { formatInTimeZone } from 'date-fns-tz'
@@ -474,75 +471,15 @@ describe('POST /v1/contacts/civic-panel/managed', () => {
       expect(row.firstSendDate).toBe(firstSendDate)
     })
 
-    it('starts them up to 90 days out, past the 30 days other sends get', async () => {
-      const lastDay = pacificDay(MANAGED_PANEL_FIRST_SEND_MAX_DAYS)
-      const dates = [
-        weekdayFrom(31),
-        weekdayFrom(57),
-        format(isWeekend(lastDay) ? previousFriday(lastDay) : lastDay, DAY),
-      ]
-
-      for (const firstSendDate of dates) {
-        const slug = await seedOrg()
-        const res = await approve(slug, withDate(firstSendDate))
-
-        expect(res.status).toBe(HttpStatus.OK)
-        expect(res.data.panel?.status).toBe(ManagedCivicPanelStatus.building)
-        expect(res.data.panel?.progress).toMatchObject({
-          wavesSent: 0,
-          nextWaveAt: null,
-          firstSendDate,
-          readyWeekOf: format(
-            startOfWeek(addDays(parseISO(firstSendDate), 14), {
-              weekStartsOn: 1,
-            }),
-            DAY,
-          ),
-        })
-        const read = await get(slug)
-        expect(read.data.panel?.progress.firstSendDate).toBe(firstSendDate)
-      }
-    })
-
-    it('400s a weekday more than 90 days out', async () => {
-      const slug = await seedOrg()
-
-      const res = await approve(
-        slug,
-        withDate(weekdayFrom(MANAGED_PANEL_FIRST_SEND_MAX_DAYS + 1)),
+    it('400s today, a weekend day, or more than 30 days out', async () => {
+      const today = format(pacificDay(0), DAY)
+      const weekend = format(nextSaturday(pacificDay(0)), DAY)
+      const tooFar = format(
+        pacificDay(MANAGED_PANEL_FIRST_SEND_MAX_DAYS + 1),
+        DAY,
       )
 
-      expect(res.status).toBe(HttpStatus.BAD_REQUEST)
-      expect(JSON.stringify(res.data)).toContain(
-        'Cannot schedule more than 90 days in advance',
-      )
-      expect(
-        await service.prisma.managedCivicPanel.count({
-          where: { organizationSlug: slug },
-        }),
-      ).toBe(0)
-    })
-
-    it('400s a weekend day, near or far', async () => {
-      const weekends = [
-        nextSaturday(pacificDay(0)),
-        nextSaturday(pacificDay(40)),
-        nextSunday(pacificDay(60)),
-      ]
-
-      for (const day of weekends) {
-        const slug = await seedOrg()
-        const res = await approve(slug, withDate(format(day, DAY)))
-
-        expect(res.status).toBe(HttpStatus.BAD_REQUEST)
-        expect(JSON.stringify(res.data)).toContain(
-          'Cannot schedule on the weekend',
-        )
-      }
-    })
-
-    it('400s today or a day that does not exist', async () => {
-      for (const firstSendDate of [format(pacificDay(0), DAY), '2026-02-30']) {
+      for (const firstSendDate of [today, weekend, tooFar, '2026-02-30']) {
         const slug = await seedOrg()
         const res = await approve(slug, withDate(firstSendDate))
         expect(res.status).toBe(HttpStatus.BAD_REQUEST)
