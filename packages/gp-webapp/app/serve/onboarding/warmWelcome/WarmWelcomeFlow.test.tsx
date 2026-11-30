@@ -19,7 +19,7 @@ import type {
 import { SnackbarProvider } from '@shared/utils/Snackbar'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
-import { longDay, monthDay } from './firstMeeting'
+import { longDay, monthDayTogether } from './firstMeeting'
 
 vi.mock('helpers/analyticsHelper', async (importActual) => {
   const actual = await importActual<typeof import('helpers/analyticsHelper')>()
@@ -56,12 +56,25 @@ vi.mock('@shared/hooks/useIsImpersonating', () => ({
   useIsImpersonating: () => impersonation.active,
 }))
 
+const signedIn = vi.hoisted(() => ({ firstName: 'Anna' }))
 vi.mock('@shared/hooks/useUser', () => ({
   useUser: () => [
-    { id: 1, firstName: 'Anna', lastName: 'Whitlock' },
+    { id: 1, firstName: signedIn.firstName, lastName: 'Whitlock' },
     () => undefined,
     false,
   ],
+}))
+
+// jsdom lays nothing out, so the You won headline's measurements are stood
+// in for here: the first name runs it to a fourth line, the second has
+// nowhere to break and runs off the side.
+const NAME_TOO_MANY_LINES = 'Bartholomew-Maximilian'
+const NAME_TOO_WIDE = 'Maximilianalexanderjohn'
+vi.mock('./lineCount', () => ({
+  lineCount: (element: Element) =>
+    (element.textContent ?? '').includes('Bartholomew-Maximilian') ? 4 : 2,
+  overflowsSideways: (element: Element) =>
+    (element.textContent ?? '').includes('Maximilianalexanderjohn'),
 }))
 
 import { trackEvent } from 'helpers/analyticsHelper'
@@ -387,6 +400,7 @@ const reduceMotion = (): void => {
 const realMatchMedia = window.matchMedia
 
 beforeEach(() => {
+  signedIn.firstName = 'Anna'
   trackEventMock.mockClear()
   Object.values(confetti).forEach((mock) => mock.mockClear())
   testQueryClient.clear()
@@ -579,7 +593,7 @@ describe('the warm welcome', () => {
         (_, node) =>
           node?.tagName === 'P' &&
           node.textContent ===
-            `Your Meeting Briefing for ${monthDay(FIRST_MEETING)} should be readyaround 2 days before.`,
+            `Your Meeting Briefing for ${monthDayTogether(FIRST_MEETING)} should be readyaround 2 days before.`,
       ),
     ).toBeInTheDocument()
     expect(
@@ -684,6 +698,23 @@ describe('the warm welcome', () => {
       { electedOfficeId: EO_ID },
     ])
   })
+
+  it.each([
+    ['run past three lines', NAME_TOO_MANY_LINES],
+    ['run off the side of the screen', NAME_TOO_WIDE],
+  ])(
+    'leaves a first name out of the headline when it would %s',
+    async (_, firstName) => {
+      signedIn.firstName = firstName
+      mockLoad()
+      renderFlow()
+
+      expect(await heading('Well done. You won!')).toBeInTheDocument()
+      expect(
+        screen.queryByRole('heading', { level: 1, name: /Maximilian/ }),
+      ).not.toBeInTheDocument()
+    },
+  )
 
   it('shows the one number for a winner with no vote count', async () => {
     reduceMotion()

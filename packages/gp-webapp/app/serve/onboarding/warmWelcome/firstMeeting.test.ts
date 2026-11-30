@@ -11,6 +11,8 @@ import {
   meetingIcs,
   meetingPlace,
   meetingTitle,
+  monthDay,
+  monthDayTogether,
   ordinal,
   parseDay,
   pickedMeeting,
@@ -123,6 +125,12 @@ describe('meeting dates and times', () => {
     expect(clockTime(12 * 60 + 30)).toBe('12:30 pm')
   })
 
+  it('keeps the month and the day on one line in a sentence on screen', () => {
+    const day = new Date(2026, 11, 14)
+    expect(monthDay(day)).toBe('December 14')
+    expect(monthDayTogether(day)).toBe('December\u00a014')
+  })
+
   it('names the half of the day once when a meeting stays in it', () => {
     expect(clockRange(meeting())).toBe('7:00 to 9:00 pm')
     expect(clockRange(meeting({ startMinutes: 11 * 60 + 30 }))).toBe(
@@ -166,6 +174,12 @@ describe('calendarLinks', () => {
   const NOW = new Date('2026-11-24T15:00:00.000Z')
   const links = calendarLinks(meeting(), DETAILS, NOW)
   const byId = Object.fromEntries(links.map((link) => [link.id, link]))
+
+  it('puts no no-break space in a link or the file', () => {
+    for (const link of links) {
+      expect(decodeURIComponent(link.href)).not.toContain('\u00a0')
+    }
+  })
 
   it('offers the six ways to add it, in the order the card shows them', () => {
     expect(links.map((link) => link.label)).toEqual([

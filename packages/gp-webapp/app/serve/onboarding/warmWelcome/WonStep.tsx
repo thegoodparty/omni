@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useConfetti } from './ConfettiLayer'
+import { lineCount, overflowsSideways } from './lineCount'
 import {
   countWords,
   prefersReducedMotion,
@@ -15,6 +16,8 @@ const VOTES_COLOR = '#dc1438'
 const SERVE_COLOR = '#1e63ec'
 
 const POUR_AT_MS = 900
+// Past this many lines the headline drops the winner's name.
+const WON_MAX_LINES = 3
 const CARD_AT_MS = 1300
 const ZEROS_AT_MS = 1750
 const COUNT_AT_MS = 2450
@@ -166,7 +169,23 @@ export const WonStep = ({
   onNext: () => void
 }): React.JSX.Element => {
   const copy = WARM_WELCOME_COPY.won
-  const title = copy.title(firstName)
+  // The headline names the winner unless that takes it past three lines, or
+  // off the side of the screen (a long name with nowhere to break). It is
+  // measured as shown, split into words: each word is a block, so a long
+  // name cannot share a line with what comes before it.
+  const headlineRef = useRef<HTMLHeadingElement>(null)
+  const [named, setNamed] = useState(true)
+  useLayoutEffect(() => {
+    const headline = headlineRef.current
+    if (
+      named &&
+      headline &&
+      (lineCount(headline) > WON_MAX_LINES || overflowsSideways(headline))
+    ) {
+      setNamed(false)
+    }
+  }, [named, firstName])
+  const title = copy.title(named ? firstName : null)
   const offset = useEntranceOffset()
   const confetti = useConfetti()
   const [tallies] = useState((): Tally[] => [
@@ -194,7 +213,7 @@ export const WonStep = ({
 
   return (
     <div className="won-wrap">
-      <h1>
+      <h1 ref={headlineRef}>
         <Words stagger={210} duration={900} ripple>
           {title}
         </Words>

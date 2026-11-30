@@ -450,6 +450,19 @@ test('a winner partway through the old onboarding starts at You won, and leaving
   // "I don't know yet" leaves Meeting Briefing out, so the next screen is
   // Residents, and that is where they come back to.
   await pressDock(page, 'That’s not right')
+  await expect(heading(page, 'No problem. When is it?')).toBeVisible()
+
+  // This screen has the footer's two longest buttons side by side. On the
+  // narrowest phones they still sit whole inside the screen.
+  for (const width of [360, 320]) {
+    await page.setViewportSize({ width, height: 640 })
+    await expect(dockButton(page, 'Use this date')).toBeVisible()
+    expect
+      .soft(await fitOnScreen(page), `the date screen fits ${width}px`)
+      .toEqual({ scrollsSideways: false, cutOffButtons: [] })
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+
   await pressDock(page, 'I don’t know yet')
   await expect(
     heading(page, 'That’s okay. We’ll find it and let you know.'),

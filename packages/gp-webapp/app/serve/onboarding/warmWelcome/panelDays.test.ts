@@ -119,6 +119,7 @@ describe('how the days read', () => {
     expect(sendDayLong(new Date(2026, 11, 1))).toBe('Tuesday, December 1')
     // Two weeks of waves from December 1 end on the 15th; the Monday of
     // that week is the 14th.
-    expect(readyWeekLabel(new Date(2026, 11, 1))).toBe('December 14')
+    // A no-break space: the day never drops to a line of its own.
+    expect(readyWeekLabel(new Date(2026, 11, 1))).toBe('December\u00a014')
   })
 })

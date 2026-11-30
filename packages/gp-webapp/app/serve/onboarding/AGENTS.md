@@ -67,6 +67,9 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   read, from the campaign), counted up in red, then the label and number
   change in place to the people they now serve (`districtPopulation`). No
   vote count on file shows the one number; neither leaves the card out.
+  The headline names the winner unless the name takes it past three lines
+  or off the side of the screen, measured as laid out (`lineCount.ts`);
+  then it is the line for a winner with no first name.
 - **First meeting**: the first row of `GET /v1/meetings` still ahead
   (`firstMeetingFrom`). They confirm it (then a card with six calendar
   links built in the browser), change it in the date sentence, or say they

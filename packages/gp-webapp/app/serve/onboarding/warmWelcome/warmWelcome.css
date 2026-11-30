@@ -2365,6 +2365,7 @@
   flex: 1;
   font-size: var(--t-body);
   line-height: var(--lh-body);
+  text-wrap: pretty;
 }
 .ww .rline p b {
   font-weight: 600;
@@ -2479,6 +2480,21 @@
   .ww .foot .facts .btn {
     padding: 0 14px;
   }
+  .ww .foot .facts .btn.link {
+    padding: 0 6px;
+  }
+  /* The footer's gap is 8px here, not 12, so the hidden "Pick a day" button
+     gives back 8: "Done editing" ends where every other button ends. */
+  .ww .foot .facts .acts .btn.iv-send.out {
+    margin-left: -8px;
+  }
+  /* The bubble's tail is drawn with a white piece that only disappears on
+     the white Messages card. A phone has no card, so the bubble has no
+     tail. */
+  .ww .bubble::before,
+  .ww .bubble::after {
+    display: none;
+  }
   .ww .foot .facts .btn.ol {
     background: transparent;
     border-color: transparent;
@@ -2561,6 +2577,24 @@
   }
   .ww .picks {
     gap: 12px;
+  }
+}
+/* The narrowest phones (320 wide): two footer buttons beside Back stay
+   whole, with the usual margin, by stepping down to the small size. */
+@media (max-width: 359px) {
+  .ww .foot .facts .acts {
+    gap: 6px;
+  }
+  .ww .foot .facts .btn {
+    font-size: var(--t-small);
+    padding: 0 12px;
+  }
+  .ww .foot .facts .btn.link,
+  .ww .foot .facts .btn.ol {
+    padding: 0 4px;
+  }
+  .ww .foot .facts .acts .btn.iv-send.out {
+    margin-left: -6px;
   }
 }
 @media (max-height: 500px) {

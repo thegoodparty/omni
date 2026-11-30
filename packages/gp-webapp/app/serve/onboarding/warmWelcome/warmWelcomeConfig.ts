@@ -8,7 +8,7 @@ import { isServeMajorParty } from '../serveOnboardingConfig'
 import {
   clockTime,
   longDay,
-  monthDay,
+  monthDayTogether,
   shortMonthDay,
   type FirstMeeting,
 } from './firstMeeting'
@@ -414,7 +414,7 @@ export const WARM_WELCOME_COPY = {
       firstName ? `You’re all set, ${firstName}.` : 'You’re all set.',
     next: 'Here’s what happens next:',
     briefing: (meeting: FirstMeeting): RecapLine => ({
-      lead: `Your Meeting Briefing for ${monthDay(meeting.day)} should be ready`,
+      lead: `Your Meeting Briefing for ${monthDayTogether(meeting.day)} should be ready`,
       strong: 'around 2 days before.',
     }),
     noMeeting: {

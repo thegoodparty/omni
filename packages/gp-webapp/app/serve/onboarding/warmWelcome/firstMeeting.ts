@@ -107,6 +107,12 @@ export const longDay = (day: Date): string => format(day, 'EEEE, MMMM d')
 // "January 7"
 export const monthDay = (day: Date): string => format(day, 'MMMM d')
 
+// The same date for a sentence on screen: a no-break space keeps the month
+// and the day on one line, so a line never ends on "December" and starts on
+// "14". Never for a calendar link or file.
+export const monthDayTogether = (day: Date): string =>
+  format(day, "MMMM'\u00a0'd")
+
 // "Jan 7"
 export const shortMonthDay = (day: Date): string => format(day, 'MMM d')
 

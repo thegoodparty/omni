@@ -270,7 +270,8 @@ describe('WARM_WELCOME_COPY', () => {
       tail: 'your meeting.',
     })
     expect(WARM_WELCOME_COPY.recap.briefing(meeting)).toEqual({
-      lead: 'Your Meeting Briefing for January 7 should be ready',
+      // The space in the date is a no-break one.
+      lead: 'Your Meeting Briefing for January\u00a07 should be ready',
       strong: 'around 2 days before.',
     })
   })

@@ -28,10 +28,12 @@ export const sendHourLabel = (hour: number): string =>
 // "Tuesday, November 24"
 export const sendDayLong = (day: Date): string => format(day, 'EEEE, MMMM d')
 
-// The Monday of the week the panel should be ready, as "December 7".
+// The Monday of the week the panel should be ready, as "December 7", for a
+// sentence on screen: the space is a no-break one, so the day never drops
+// to a line of its own.
 export const readyWeekLabel = (firstSend: Date): string => {
   const done = addDays(firstSend, BUILD_DAYS)
-  return format(addDays(done, -((done.getDay() + 6) % 7)), 'MMMM d')
+  return format(addDays(done, -((done.getDay() + 6) % 7)), "MMMM'\u00a0'd")
 }
 
 // Whether a day typed into the date field is one the invites can start on.
