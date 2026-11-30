@@ -1409,14 +1409,34 @@ def test_apply_seed_dispositions_skips_invalid_value(capsys):
     }
     parsed = {
         "/a": {"disposition": "dismissed", "reason": "chrome"},
-        "/b": {"disposition": "dismiss", "reason": "typo'd disposition"},  # invalid
+        "/b": {"disposition": "dismised", "reason": "typo'd disposition"},  # invalid
     }
     new_state, applied = ig.apply_seed_dispositions(state, parsed, date(2026, 7, 21))
     assert applied == 1
     assert new_state["/a"]["disposition"] == "dismissed"
     assert new_state["/b"]["disposition"] == "new"  # invalid value never applied
     err = capsys.readouterr().err
-    assert "/b" in err and "dismiss" in err
+    assert "/b" in err and "dismised" in err
+
+
+def test_load_review_reads_the_reviewer_verbs_as_written():
+    # A console handoff says accept / dismiss / defer; the artifact used to need the
+    # stored values, and a verb written as-is was dropped with only a stderr line.
+    state = {g: {"id": g, "disposition": "new", "reason": "", "first_seen": "2026-07-01"}
+             for g in ("/a", "/b", "/c")}
+    text = (
+        "## /a\n- disposition: accept\n- reason:\n\n"
+        "## /b\n- disposition: dismiss\n- reason: chrome\n\n"
+        "## /c\n- disposition: defer\n- reason:\n"
+    )
+    new_state, applied = ig.apply_seed_dispositions(
+        state, ig.parse_seed_artifact(text), date(2026, 7, 21)
+    )
+    assert applied == 3
+    assert [new_state[g]["disposition"] for g in ("/a", "/b", "/c")] == [
+        "accepted", "dismissed", "open"
+    ]
+    assert new_state["/b"]["reason"] == "chrome"
 
 
 def test_seed_artifact_round_trip_after_hand_edit():

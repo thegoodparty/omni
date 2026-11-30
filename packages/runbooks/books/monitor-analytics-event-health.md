@@ -190,13 +190,8 @@ event in a watched family is one count line. **Watchlist removals** lists watche
 event is retired in code. Dormant rows are never proposed: a human rules on the silence
 first, and the triage skill's `unwatch` verb takes them off.
 
-1. **Triage.** Add a proposed OKR leg; remove a retired row, or record a `kept:` row when the
-   retirement date is wrong.
-2. **Confirm in code.** `rg -F "<event>" packages/` to verify it is genuinely instrumented.
-3. **Present for sign-off.** List the ones you recommend with a one-line why each; the human
-   picks. Do not add unilaterally.
-4. **Apply.** Paste the agreed rows into `monitored_events.yaml` under `events:`; set
-   `product`/`family` from the proposal, fill `owner` if known. Surface the diff for approval.
+A human rules on both lists in the triage skill's Queue B, which writes the rows through
+`scripts/python/monitored_events_edit.py`.
 
 ## Product labels
 
@@ -295,22 +290,10 @@ still be traced across weeks.
 our call-site counter failing to see a reference, not a product finding, and they are not
 posted to Slack. Fix the counter (see Rank 0 below).
 
-A cause someone has ruled on is struck through and still counted, never removed. Dismiss
-one by adding a `cause:` row to `dismissed:` in `monitored_events.yaml`:
-
-```yaml
-dismissed:
-  - {cause: "call_site_removed@2026-09-01", reason: "retired with the outreach v2 cutover", date: "2026-09-25"}
-```
-
-The cause string is the one the digest prints after `@`, or the bare key for a cause with
-no qualifier (`orphaned_firing`, `never_observed`). Everything the dismissal covers stays
-in the JSON report and keeps its place in the count, so a cluster that keeps growing after
-it was waved through is still visible.
-
-`okr_anchor_dormant` and `counter_blind_spot` cannot be dismissed. The loader refuses
-those two keys and the digest prints a "Dismissal refused" line naming the row, so the
-findings under them stay live whatever the config says.
+A cause someone has ruled on is struck through and still counted, never removed, so a
+cluster that keeps growing after it was waved through is still visible. Dismissing one is
+the triage skill's Queue 0. `okr_anchor_dormant` and `counter_blind_spot` cannot be
+dismissed: the loader refuses them and the digest prints a "Dismissal refused" line.
 
 ### Post the digest to Slack (`--slack`, DATA-2057 + DATA-2174)
 
