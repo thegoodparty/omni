@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -9,6 +10,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Res,
   UseInterceptors,
@@ -33,6 +35,9 @@ import {
   type ApproveManagedCivicPanelInput,
   UpdateManagedCivicPanelInputSchema,
   type UpdateManagedCivicPanelInput,
+  ManagedCivicPanelPlanResponseSchema,
+  SaveManagedCivicPanelPlanInputSchema,
+  type SaveManagedCivicPanelPlanInput,
   CivicPanelReachListResponseSchema,
   CivicPanelReachOptionsResponseSchema,
   CreateCivicPanelReachListInputSchema,
@@ -61,6 +66,7 @@ import { UpdateContactStatusParamsDTO } from './schemas/updateContactStatus.sche
 import { ContactsService } from './services/contacts.service'
 import { CivicPanelSummaryService } from './services/civicPanelSummary.service'
 import { ManagedCivicPanelService } from './services/managedCivicPanel.service'
+import { ManagedCivicPanelPlanService } from './services/managedCivicPanelPlan.service'
 import { CivicPanelReachService } from './services/civicPanelReach.service'
 
 @Controller('contacts')
@@ -72,6 +78,7 @@ export class ContactsController {
     private readonly contactsService: ContactsService,
     private readonly civicPanelSummary: CivicPanelSummaryService,
     private readonly managedCivicPanel: ManagedCivicPanelService,
+    private readonly managedCivicPanelPlan: ManagedCivicPanelPlanService,
     private readonly civicPanelReach: CivicPanelReachService,
     private readonly features: FeaturesService,
   ) {}
@@ -210,6 +217,38 @@ export class ContactsController {
   ) {
     await this.assertCivicPanelsOn(user)
     return this.managedCivicPanel.update(organization, body.action)
+  }
+
+  @Get('civic-panel/managed/plan')
+  @ResponseSchema(ManagedCivicPanelPlanResponseSchema)
+  async getManagedCivicPanelPlan(
+    @ReqOrganization() organization: Organization,
+    @ReqUser() user: User,
+  ) {
+    await this.assertCivicPanelsOn(user)
+    return this.managedCivicPanelPlan.read(organization)
+  }
+
+  @Put('civic-panel/managed/plan')
+  @ResponseSchema(ManagedCivicPanelPlanResponseSchema)
+  async saveManagedCivicPanelPlan(
+    @Body(new ZodValidationPipe(SaveManagedCivicPanelPlanInputSchema))
+    body: SaveManagedCivicPanelPlanInput,
+    @ReqOrganization() organization: Organization,
+    @ReqUser() user: User,
+  ) {
+    await this.assertCivicPanelsOn(user)
+    return this.managedCivicPanelPlan.save(organization, body, user.id)
+  }
+
+  @Delete('civic-panel/managed/plan')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async deleteManagedCivicPanelPlan(
+    @ReqOrganization() organization: Organization,
+    @ReqUser() user: User,
+  ) {
+    await this.assertCivicPanelsOn(user)
+    await this.managedCivicPanelPlan.remove(organization)
   }
 
   @Get('civic-panel/reach-options')

@@ -182,10 +182,37 @@ panel route: 404 with the flag off, 400 for a non-`eo-` org.
   Constituents section and the cards never count to a different goal
   than the one that turns the civic panel ready. Idempotent per office: an enrollment that is not
   stopped comes back unchanged; a stopped one is approved again in place.
+  Every approval deletes the office's saved plan (below), in the same
+  transaction as its write.
 - `PATCH { action }`: `pause` from building, `resume` from paused.
   Anything else is a 409; no enrollment is a 404; any other action is a 400. Each write is conditional on the status it leaves from.
   A 409 means the status moved since the page loaded, so the Invites card
   reads the enrollment again and redraws instead of offering Try again.
+
+**A saved plan for a later start** (`/v1/contacts/civic-panel/managed/plan`,
+`ManagedCivicPanelPlanService`, same gates as the routes above). A first
+send is at most 30 days out (contracts' `MANAGED_PANEL_FIRST_SEND_MAX_DAYS`,
+the same 30 days as every other send), and an official who has just won
+often takes office later than that. So the Serve welcome's "After I'm sworn
+in" saves the choice instead of approving: `ManagedCivicPanelPlan`, one row
+per office (`organizationSlug` unique, cascades with the org), holding
+`inviteMessage`, `consentVersion`, `firstSendDate` and who saved it. A plan
+is only kept. Nothing is drawn, sent or scheduled from it, no card or job
+reads it, and the wave job never sees it; the panel starts only when the
+official approves (the `POST` above) once the day is within 30 days.
+`docs/adr/2026-11-30-managed-panel-later-start-is-a-saved-plan.md`.
+
+- `GET` returns `{ plan }`, null with none saved: `inviteMessage`,
+  `consentVersion`, `firstSendDate` (yyyy-MM-dd) and `createdAt`.
+- `PUT { inviteMessage, consentVersion, firstSendDate }` saves it and
+  returns `{ plan }`; a second `PUT` replaces the first and moves
+  `createdAt`. The invite passes the approval's own checks
+  (`assertManagedPanelInvite`, within `SMS_COMPOSED_MAX_LENGTH`). The day
+  (`assertManagedPlanDateAllowed`) is tomorrow at the earliest by the same
+  Pacific today, never a weekend, and at most `MANAGED_PANEL_PLAN_MAX_DAYS`
+  (365) out; a day inside the 30-day cap is accepted too. 400 otherwise,
+  409 when the office has an enrollment that is not stopped.
+- `DELETE` removes it, 204 whether or not one existed.
 
 **Drawing a wave** (`ManagedPanelWaveDrawService.drawNextWave`, no route).
 It draws a building enrollment's next wave and sends nothing. A wave not yet

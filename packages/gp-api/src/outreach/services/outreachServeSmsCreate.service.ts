@@ -6,6 +6,7 @@ import {
   FOLLOW_UP_BUSINESS_DAYS,
   isCivicPanelOnlyList,
   MANAGED_PANEL_FIRST_SEND_MAX_DAYS,
+  MANAGED_PANEL_PLAN_MAX_DAYS,
   MIN_TEXTS_PER_ROUND,
   ROUND_TWO_DRAW_LEAD_BUSINESS_DAYS,
   ServeSmsCreateRequest,
@@ -208,6 +209,26 @@ export const nextManagedSendDate = (now: Date): string => {
   return format(isWeekend(date) ? nextMonday(date) : date, 'yyyy-MM-dd')
 }
 
+const assertManagedStartDay = (
+  firstSendDate: string,
+  maxDays: number,
+  now: Date,
+): void => {
+  const date = parseCalendarDate(firstSendDate)
+  const today = referenceToday(now)
+  if (date <= today) {
+    throw new BadRequestException('The first invites can start tomorrow')
+  }
+  if (date > addDays(today, maxDays)) {
+    throw new BadRequestException(
+      `Cannot schedule more than ${maxDays} days in advance`,
+    )
+  }
+  if (isWeekend(date)) {
+    throw new BadRequestException('Cannot schedule on the weekend')
+  }
+}
+
 // The first invites of a managed civic panel go out on the day the official
 // picks: tomorrow at the earliest (the agent sends them, so no ops lead), at
 // most 30 days out, and never on a weekend, when ops does not send.
@@ -216,22 +237,17 @@ export const nextManagedSendDate = (now: Date): string => {
 export const assertManagedFirstSendDateAllowed = (
   firstSendDate: string,
   now: Date = new Date(),
-): void => {
-  const date = parseCalendarDate(firstSendDate)
-  const today = referenceToday(now)
-  if (date <= today) {
-    throw new BadRequestException('The first invites can start tomorrow')
-  }
-  if (date > addDays(today, MANAGED_PANEL_FIRST_SEND_MAX_DAYS)) {
-    throw new BadRequestException(
-      'Cannot schedule more than ' +
-        `${MANAGED_PANEL_FIRST_SEND_MAX_DAYS} days in advance`,
-    )
-  }
-  if (isWeekend(date)) {
-    throw new BadRequestException('Cannot schedule on the weekend')
-  }
-}
+): void =>
+  assertManagedStartDay(firstSendDate, MANAGED_PANEL_FIRST_SEND_MAX_DAYS, now)
+
+// A saved plan's day: the same rules, but as far out as
+// MANAGED_PANEL_PLAN_MAX_DAYS, since nothing is scheduled from a plan. The
+// approval that follows it still has to pass the 30-day check above.
+export const assertManagedPlanDateAllowed = (
+  firstSendDate: string,
+  now: Date = new Date(),
+): void =>
+  assertManagedStartDay(firstSendDate, MANAGED_PANEL_PLAN_MAX_DAYS, now)
 
 // The official's chosen first send date while it is still ahead (today
 // counts, so a wave drawn for it keeps it); null once it has passed or when

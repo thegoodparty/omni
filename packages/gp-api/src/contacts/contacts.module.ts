@@ -16,6 +16,7 @@ import { IndependentAffinityColumnService } from './services/independentAffinity
 import { CivicPanelSummaryService } from './services/civicPanelSummary.service'
 import { CivicPanelReachService } from './services/civicPanelReach.service'
 import { ManagedCivicPanelService } from './services/managedCivicPanel.service'
+import { ManagedCivicPanelPlanService } from './services/managedCivicPanelPlan.service'
 import { ManagedPanelWaveDrawService } from './services/managedPanelWaveDraw.service'
 import { CensusTractNameService } from './services/censusTractName.service'
 import { GeoapifyModule } from '@/vendors/geoapify/geoapify.module'
@@ -45,6 +46,7 @@ import { GeoapifyModule } from '@/vendors/geoapify/geoapify.module'
     CivicPanelSummaryService,
     CivicPanelReachService,
     ManagedCivicPanelService,
+    ManagedCivicPanelPlanService,
     ManagedPanelWaveDrawService,
     CensusTractNameService,
     IndependentAffinityColumnService,

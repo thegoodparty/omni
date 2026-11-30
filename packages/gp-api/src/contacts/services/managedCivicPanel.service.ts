@@ -124,6 +124,7 @@ export class ManagedCivicPanelService extends createPrismaBase(
       select: { status: true },
     })
     if (existing && existing.status !== ManagedCivicPanelStatus.stopped) {
+      await this.deletePlan(organization.slug)
       return this.read(organization)
     }
     const approval = {
@@ -139,32 +140,47 @@ export class ManagedCivicPanelService extends createPrismaBase(
     }
     if (existing) {
       // Conditional on stopped, so of two racing re-approvals one writes.
-      const { count } = await this.model.updateMany({
-        where: {
-          organizationSlug: organization.slug,
-          status: ManagedCivicPanelStatus.stopped,
-        },
-        data: {
-          ...approval,
-          readyAt: null,
-          pausedAt: null,
-          stoppedAt: null,
-        },
-      })
+      const [{ count }] = await this.client.$transaction([
+        this.model.updateMany({
+          where: {
+            organizationSlug: organization.slug,
+            status: ManagedCivicPanelStatus.stopped,
+          },
+          data: {
+            ...approval,
+            readyAt: null,
+            pausedAt: null,
+            stoppedAt: null,
+          },
+        }),
+        this.deletePlan(organization.slug),
+      ])
       if (count === 0) return this.read(organization)
       this.nameDistrictTracts(organization)
       return this.approved(organization, true)
     }
     try {
-      await this.model.create({
-        data: { ...approval, organizationSlug: organization.slug },
-      })
+      await this.client.$transaction([
+        this.model.create({
+          data: { ...approval, organizationSlug: organization.slug },
+        }),
+        this.deletePlan(organization.slug),
+      ])
       this.nameDistrictTracts(organization)
     } catch (err) {
       if (!isUniqueConstraintError(err)) throw err
       return this.read(organization)
     }
     return this.approved(organization, false)
+  }
+
+  // An approval uses up the office's saved plan (ManagedCivicPanelPlan): it
+  // goes in the approval's own transaction, so a plan cannot be confirmed
+  // twice, and an office with a panel never keeps one.
+  private deletePlan(organizationSlug: string) {
+    return this.client.managedCivicPanelPlan.deleteMany({
+      where: { organizationSlug },
+    })
   }
 
   // The approval that this call made, not one it found, is the one tracked.
@@ -434,7 +450,7 @@ export class ManagedCivicPanelService extends createPrismaBase(
   }
 }
 
-const assertServeOrg = (organization: Organization): void => {
+export const assertServeOrg = (organization: Organization): void => {
   if (!organization.slug.startsWith('eo-')) {
     throw new BadRequestException(
       'The civic panel is not available for this organization',

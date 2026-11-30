@@ -33,6 +33,7 @@ model Organization {
   issueTags                         IssueTag[]
   feedbackSynthesisRuns             FeedbackSynthesisRun[]
   managedCivicPanel                 ManagedCivicPanel?
+  managedCivicPanelPlan             ManagedCivicPanelPlan?
   priorityAnswers                   PriorityAnswer[]
   outreachEmailSender               OutreachEmailSender?
   outreachEmailSuppressions         OutreachEmailSuppression[]

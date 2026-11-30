@@ -1,0 +1,22 @@
+/// The invite and the first send day an official chose for a managed civic
+/// panel when that day is further out than a first send may be. Kept until
+/// the day is within reach; the official approves the panel then, and the
+/// approval deletes this row. Nothing is drawn, sent or scheduled from it,
+/// and the wave job never reads it.
+model ManagedCivicPanelPlan {
+  id               String       @id @default(uuid(7))
+  /// When the plan as it stands was saved: saving again replaces the plan
+  /// and moves this.
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+  organizationSlug String       @unique @map("organization_slug")
+  organization     Organization @relation(fields: [organizationSlug], references: [slug], onDelete: Cascade)
+  inviteMessage    String       @map("invite_message")
+  consentVersion   String       @map("consent_version")
+  firstSendDate    DateTime     @map("first_send_date") @db.Date
+  /// SetNull so the plan survives the deletion of the member who saved it.
+  createdByUserId  Int?         @map("created_by_user_id")
+  createdBy        User?        @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@map("managed_civic_panel_plan")
+}

@@ -46,6 +46,44 @@ export type ApproveManagedCivicPanelInput = z.infer<
   typeof ApproveManagedCivicPanelInputSchema
 >
 
+// A plan: the invite and the first send day an official chose when that day
+// is further out than MANAGED_PANEL_FIRST_SEND_MAX_DAYS, kept until it is
+// within reach (/v1/contacts/civic-panel/managed/plan). Nothing is drawn,
+// sent or scheduled from it; the official approves the panel then, and the
+// approval removes the plan.
+export const MANAGED_PANEL_PLAN_MAX_DAYS = 365
+
+export const SaveManagedCivicPanelPlanInputSchema = z
+  .object({
+    inviteMessage: z.string().trim().min(1).max(SMS_COMPOSED_MAX_LENGTH),
+    consentVersion: z.string().trim().min(1).max(100),
+    // yyyy-MM-dd: tomorrow at the earliest, no weekend, at most
+    // MANAGED_PANEL_PLAN_MAX_DAYS out.
+    firstSendDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  })
+  .strict()
+export type SaveManagedCivicPanelPlanInput = z.infer<
+  typeof SaveManagedCivicPanelPlanInputSchema
+>
+
+// `createdAt` is when the plan as it stands was saved: saving again
+// replaces the plan and moves it.
+export const ManagedCivicPanelPlanSchema = z.object({
+  inviteMessage: z.string(),
+  consentVersion: z.string(),
+  firstSendDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  createdAt: zDate(),
+})
+export type ManagedCivicPanelPlan = z.infer<typeof ManagedCivicPanelPlanSchema>
+
+// Null when the office has no plan saved.
+export const ManagedCivicPanelPlanResponseSchema = z.object({
+  plan: ManagedCivicPanelPlanSchema.nullable(),
+})
+export type ManagedCivicPanelPlanResponse = z.infer<
+  typeof ManagedCivicPanelPlanResponseSchema
+>
+
 export const MANAGED_CIVIC_PANEL_ACTIONS = ['pause', 'resume'] as const
 export const UpdateManagedCivicPanelInputSchema = z
   .object({ action: z.enum(MANAGED_CIVIC_PANEL_ACTIONS) })
