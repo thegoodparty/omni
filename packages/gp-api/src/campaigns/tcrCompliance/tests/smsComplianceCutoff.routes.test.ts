@@ -1,5 +1,6 @@
 import { addDays, format, subMinutes } from 'date-fns'
 import Stripe from 'stripe'
+import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { AnalyticsService } from '@/analytics/analytics.service'
@@ -366,7 +367,20 @@ describe('Pro payment webhook', () => {
   // Signing-only client; generateTestHeaderString is a local HMAC.
   const signer = new Stripe('sk_test_signing_only')
 
-  const deliverProCheckout = () => {
+  const deliverPaidProInvoice = (campaignId: number) => {
+    const subscription = 'sub_test_sms_cutoff'
+    const stripe = service.app.get(StripeService)
+    vi.mocked(vi.spyOn(stripe, 'retrieveSubscription'), {
+      partial: true,
+    }).mockResolvedValue({
+      id: subscription,
+      status: 'active',
+      metadata: {
+        userId: String(service.user.id),
+        campaignId: String(campaignId),
+      },
+    })
+    vi.spyOn(stripe, 'isProSubscription').mockReturnValue(true)
     const payload = JSON.stringify({
       id: `evt_test_sms_cutoff_${seq}`,
       object: 'event',
@@ -375,15 +389,13 @@ describe('Pro payment webhook', () => {
       livemode: false,
       pending_webhooks: 0,
       request: { id: null, idempotency_key: null },
-      type: WebhookEventType.CheckoutSessionCompleted,
+      type: WebhookEventType.InvoicePaid,
       data: {
         object: {
-          id: `cs_test_sms_cutoff_${seq}`,
-          object: 'checkout.session',
-          mode: 'subscription',
-          customer: 'cus_test_sms_cutoff',
-          subscription: 'sub_test_sms_cutoff',
-          metadata: { userId: String(service.user.id) },
+          id: `in_test_sms_cutoff_${seq}`,
+          object: 'invoice',
+          status: 'paid',
+          parent: { subscription_details: { subscription } },
         },
       },
     })
@@ -404,7 +416,7 @@ describe('Pro payment webhook', () => {
     const track = spyOnTrack()
     const queue = spyOnQueue()
 
-    const res = await deliverProCheckout()
+    const res = await deliverPaidProInvoice(campaign.id)
 
     expect(res.status).toBe(200)
     const after = await service.prisma.campaign.findUniqueOrThrow({

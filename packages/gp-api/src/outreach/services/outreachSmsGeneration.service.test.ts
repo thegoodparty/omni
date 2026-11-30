@@ -1,5 +1,5 @@
 import { BadGatewayException, BadRequestException } from '@nestjs/common'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   CIVIC_PANEL_JOIN_LINE,
   SERVE_SMS_PURPOSE_VALUES,
@@ -15,6 +15,7 @@ import {
   SMS_IMPROVE_IDENTIFICATION_RULE,
   SMS_LOCKED_LINES_AND_STYLE_RULE,
   SMS_NO_NAME_PLACEHOLDER_RULE,
+  pickSmsDraftTemplate,
   WIN_SMS_VOICE,
 } from './outreachSmsGeneration.service'
 
@@ -56,6 +57,11 @@ const promptsOf = (jsonCompletion: ReturnType<typeof vi.fn>) => {
 // The Win surface calls generateDraft, the five-argument entry point that
 // binds WIN_SMS_VOICE.
 describe('OutreachSmsGenerationService — Win entry point', () => {
+  // Some cases pin Math.random; undo it even when an assertion fails.
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it('builds the candidate context lines', async () => {
     const { service, jsonCompletion } = buildService()
 
@@ -97,6 +103,63 @@ describe('OutreachSmsGenerationService — Win entry point', () => {
     expect(userPrompt).toContain('Office sought: local office.')
     expect(userPrompt).toContain("The candidate's SMS to polish:")
   })
+
+  it('writes a fresh draft in one of its purpose templates and says which', async () => {
+    const { service, jsonCompletion } = buildService()
+    vi.spyOn(Math, 'random').mockReturnValue(0.99)
+
+    const result = await service.generateDraft(
+      { purpose: 'introduce_myself', tone: 'warm' },
+      'Jane Doe',
+      'City Council',
+      '7',
+    )
+
+    const last = pickSmsDraftTemplate('introduce_myself', undefined, () => 0.99)
+    expect(result).toEqual({ draft: 'a body', template: last?.id })
+    expect(promptsOf(jsonCompletion).userPrompt).toContain(last?.structure)
+    expect(promptsOf(jsonCompletion).userPrompt).not.toContain(
+      WIN_SMS_VOICE.purposeStructures.introduce_myself,
+    )
+  })
+
+  it('keeps the template it is given, so a tone change keeps the shape', async () => {
+    const { service, jsonCompletion } = buildService()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const story = pickSmsDraftTemplate('introduce_myself', 'story')
+
+    const result = await service.generateDraft(
+      { purpose: 'introduce_myself', tone: 'direct', template: 'story' },
+      'Jane Doe',
+      'City Council',
+      '7',
+    )
+
+    expect(story?.id).toBe('story')
+    expect(result.template).toBe('story')
+    expect(promptsOf(jsonCompletion).userPrompt).toContain(story?.structure)
+  })
+
+  it('keeps the Candidate Success structure as one of the templates', () => {
+    expect(
+      pickSmsDraftTemplate('introduce_myself', undefined, () => 0),
+    ).toEqual({
+      id: 'standard',
+      structure: WIN_SMS_VOICE.purposeStructures.introduce_myself,
+    })
+  })
+
+  it.each(SMS_PURPOSE_VALUES.filter((purpose) => purpose !== 'custom'))(
+    'offers more than one template for %s',
+    (purpose) => {
+      const ids = new Set(
+        [0, 0.34, 0.5, 0.67, 0.99].map(
+          (value) => pickSmsDraftTemplate(purpose, undefined, () => value)?.id,
+        ),
+      )
+      expect(ids.size).toBeGreaterThan(1)
+    },
+  )
 
   it('refuses a fresh custom draft with the candidate wording', async () => {
     const { service } = buildService()
@@ -209,14 +272,16 @@ describe('OutreachSmsGenerationService — protected Improve', () => {
   const MESSAGE =
     "Hello {first_name}, it's Sarah Chen. Come vote Nov 3!\n\nPaid for by Friends of Sarah Chen. Reply STOP to opt out."
   const improve = (service: OutreachSmsGenerationService) =>
-    service.generateDraft(
-      { purpose: 'custom', tone: 'warm', currentDraft: MESSAGE },
-      'Sarah Chen',
-      'City Council',
-      '7',
-      [],
-      WIN_PROTECTION,
-    )
+    service
+      .generateDraft(
+        { purpose: 'custom', tone: 'warm', currentDraft: MESSAGE },
+        'Sarah Chen',
+        'City Council',
+        '7',
+        [],
+        WIN_PROTECTION,
+      )
+      .then(({ draft }) => draft)
   const replyWith = (...drafts: string[]) => {
     const { service, jsonCompletion } = buildService()
     drafts.forEach((draft) =>
@@ -279,9 +344,10 @@ describe('OutreachSmsGenerationService — protected Improve', () => {
     const { userPrompt } = promptsOf(jsonCompletion)
     expect(userPrompt).toContain('⟦3⟧')
     expect(userPrompt).not.toContain('⟦4⟧')
-    expect(polished).toBe(
-      "Hi {first_name}, it's Sarah Chen! Vote Nov 3, {first_name}\n\nPaid for by Friends of Sarah Chen. Reply STOP to opt out.",
-    )
+    expect(polished).toEqual({
+      draft:
+        "Hi {first_name}, it's Sarah Chen! Vote Nov 3, {first_name}\n\nPaid for by Friends of Sarah Chen. Reply STOP to opt out.",
+    })
   })
 
   it('retries once when the reply drops a marker, telling the model which to keep', async () => {

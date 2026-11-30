@@ -195,6 +195,51 @@ describe('ProPitchDialog', () => {
     )
   })
 
+  it('shows a voter data wall the outreach gate, with voter data copy', async () => {
+    mockPlanFlag.enabled = true
+    const user = userEvent.setup()
+    render(
+      <ProPitchDialog
+        source="contacts"
+        channel="voter-data"
+        open
+        onOpenChange={vi.fn()}
+      />,
+    )
+
+    expect(
+      screen.getByRole('dialog', { name: 'Join Pro to unlock voter data' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Unlock voter data and build targeted lists'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Pay $299 once for your plan, good for your whole race'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('$175 outreach credit to get started'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Campaign verification included')).toBeNull()
+    expect(screen.queryByText('Door knocking and phone banking')).toBeNull()
+    expect(screen.getByRole('link', { name: 'See all plans' })).toHaveAttribute(
+      'href',
+      '/dashboard/plans',
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Join Pro for $299' }))
+
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.InterstitialCompleted,
+      { channel: 'voter-data', plan: 'free' },
+    )
+    expect(router.push).toHaveBeenCalledWith(
+      expect.stringContaining('channel=voter-data'),
+    )
+    expect(router.push).toHaveBeenCalledWith(
+      expect.stringContaining('plan=pro'),
+    )
+  })
+
   it('drops the verification tile and shows the closed reason once texting has closed', () => {
     render(
       <CampaignContext.Provider

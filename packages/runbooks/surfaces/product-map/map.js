@@ -172,7 +172,7 @@ var ProductMap = (function () {
     name: 'SMS outreach wizard',
     route: '/dashboard/outreach',
     src: 'packages/gp-webapp/app/dashboard/outreach/v2/sms/SmsFlow.tsx + v2/OutreachFlowShell.tsx',
-    note: 'five steps behind one route, instrumented by a property rather than by name',
+    note: 'five steps behind one route, plus two that show only for event invites or behind a flag; instrumented by a property rather than by name',
     intro: [
       'warn',
       'One event pair covers every step',
@@ -190,6 +190,21 @@ var ProductMap = (function () {
         ],
       },
       {
+        id: 'details',
+        t: 'When and where is the event?',
+        state: 'shared',
+        note: [
+          'warn',
+          'Event invites only',
+          'Shows after <b>purpose</b> only when the purpose is an event invite.',
+        ],
+        evs: [],
+        shared: [
+          ['Voter Outreach - Flow Step Viewed', 'details'],
+          ['Voter Outreach - Flow Step Completed', 'details'],
+        ],
+      },
+      {
         id: 'audience',
         t: 'Who do you want to reach?',
         state: 'shared',
@@ -197,16 +212,6 @@ var ProductMap = (function () {
         shared: [
           ['Voter Outreach - Flow Step Viewed', 'audience'],
           ['Voter Outreach - Flow Step Completed', 'audience'],
-        ],
-      },
-      {
-        id: 'schedule',
-        t: 'When do you want to send it?',
-        state: 'shared',
-        evs: [],
-        shared: [
-          ['Voter Outreach - Flow Step Viewed', 'schedule'],
-          ['Voter Outreach - Flow Step Completed', 'schedule'],
         ],
       },
       {
@@ -220,8 +225,34 @@ var ProductMap = (function () {
         ],
       },
       {
+        id: 'preview',
+        t: 'Does this look right?',
+        state: 'shared',
+        flag: 'win-sms-preview-edit-results',
+        note: [
+          'warn',
+          'Win only',
+          'Shows after <b>compose</b> on the Win text flow when the flag is on; Serve and managed sends skip it.',
+        ],
+        evs: [],
+        shared: [
+          ['Voter Outreach - Flow Step Viewed', 'preview'],
+          ['Voter Outreach - Flow Step Completed', 'preview'],
+        ],
+      },
+      {
+        id: 'schedule',
+        t: 'When do you want to send?',
+        state: 'shared',
+        evs: [],
+        shared: [
+          ['Voter Outreach - Flow Step Viewed', 'schedule'],
+          ['Voter Outreach - Flow Step Completed', 'schedule'],
+        ],
+      },
+      {
         id: 'review',
-        t: 'Review and send',
+        t: 'Review & pay',
         state: 'shared',
         evs: [],
         shared: [
@@ -1069,7 +1100,7 @@ var ProductMap = (function () {
     name: 'Create a door-knocking route',
     route: '/dashboard/door-knocking',
     src: 'packages/gp-webapp/app/dashboard/door-knocking/native/createFlow/CreateListFlow.tsx + createFlowSteps.ts',
-    note: 'five steps on the outreach shell, and a sixth for an event invite',
+    note: 'five steps on the outreach shell, and a sixth for an event invite or a question',
     intro: [
       'warn',
       'One event pair covers every step',
@@ -1098,7 +1129,22 @@ var ProductMap = (function () {
         note: [
           'warn',
           'Event invites only',
-          'This step shows only when the purpose is inviting people to an event. Every other purpose goes straight to who.',
+          'This step shows only when the purpose is inviting people to an event.',
+        ],
+      },
+      {
+        id: 'question',
+        t: 'What do you want to learn?',
+        state: 'shared',
+        evs: [],
+        shared: [
+          ['Voter Outreach - Flow Step Viewed', 'question'],
+          ['Voter Outreach - Flow Step Completed', 'question'],
+        ],
+        note: [
+          'warn',
+          'Community input only',
+          'This step shows only when the purpose is hearing from voters (Win) or community input (Serve). It is never shown together with details.',
         ],
       },
       {
@@ -1281,7 +1327,18 @@ var ProductMap = (function () {
         note: [
           'warn',
           'New office only',
-          'Skipped when the candidate runs for the same office again. Choosing to enter the office by hand swaps the next step for <b>Tell us about your office</b>.',
+          'Skipped when the candidate runs for the same office again.',
+        ],
+      },
+      {
+        id: 'manual-office-entry',
+        t: 'Tell us about your office',
+        state: 'none',
+        evs: [],
+        note: [
+          'warn',
+          'Manual entry only',
+          'Shows only when the candidate chooses to enter the office by hand on the step before, and never on the same-office path.',
         ],
       },
       {
@@ -1379,6 +1436,21 @@ var ProductMap = (function () {
         ],
       },
       {
+        id: 'filing-details',
+        t: 'What are your campaign filing details?',
+        state: 'ok',
+        evs: [
+          'Pro Upgrade - Filing Details Viewed',
+          'Pro Upgrade - Filing Details Submitted',
+          'Pro Upgrade - Filing Details Submit Error',
+        ],
+        note: [
+          'warn',
+          'Not unique to this step',
+          'The step embeds the texting compliance filing form, and the same three events fire when that form is filled in from the profile page.',
+        ],
+      },
+      {
         id: 'payment',
         t: 'Complete your upgrade',
         state: 'ok',
@@ -1413,14 +1485,21 @@ var ProductMap = (function () {
     name: 'Phone banking wizard',
     route: '/dashboard/outreach',
     src: 'packages/gp-webapp/app/dashboard/outreach/v2/phone-banking/PhoneBankingFlow.tsx',
-    note: 'five steps on the same shell as SMS, and a sixth for an event invite',
+    note: 'five steps on the same shell as SMS, and a sixth for an event invite or a question',
     steps: [
       shellStep('purpose', 'What do you want to do?'),
       shellStep('details', 'When and where is the event?', {
         note: [
           'warn',
           'Event invites only',
-          'This step shows only when the purpose is inviting people to an event. Every other purpose goes straight to who.',
+          'This step shows only when the purpose is inviting people to an event.',
+        ],
+      }),
+      shellStep('question', 'What do you want to learn?', {
+        note: [
+          'warn',
+          'Community input only',
+          'This step shows only when the purpose is hearing from voters (Win) or community input (Serve). It is never shown together with details.',
         ],
       }),
       shellStep('who', 'Who do you want to reach?', {
@@ -1509,6 +1588,20 @@ var ProductMap = (function () {
         t: 'Verification in review (text only)',
         state: 'ok',
         evs: ['Outreach - Gate In Review Viewed'],
+      },
+      {
+        id: 'closed',
+        t: 'Texting is closed for this campaign (text only)',
+        state: 'ok',
+        evs: [
+          'Outreach - SMS Cutoff Notice Viewed',
+          'Outreach - SMS Cutoff Notice Completed',
+        ],
+        note: [
+          'warn',
+          'Not unique to this screen',
+          'The cutoff notice is shared, and its events fire wherever it shows. <code>surface</code> = outreach_gate picks out this screen.',
+        ],
       },
     ],
   }

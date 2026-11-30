@@ -894,9 +894,6 @@ jwIDAQAB
         dev: 'robocall-free-offer-2026-11',
         prod: 'robocall-free-offer-2026-11',
       }),
-      STRIPE_PRO_INVOICE_ONLY: String(
-        config.getBoolean('stripeProInvoiceOnly') ?? true,
-      ),
       // The nightly case scout (src/caseScout/AGENTS.md). On in dev and prod.
       // The bucket belongs to gp-ai's case-scout module. Dev and prod send
       // each night's handoff to Delegate; previews never run it or send, and

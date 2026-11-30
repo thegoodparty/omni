@@ -19,7 +19,7 @@ const campaign = {
 } as unknown as CampaignWith<'user'>
 
 const buildController = () => {
-  const generateDraft = vi.fn().mockResolvedValue('draft text')
+  const generateDraft = vi.fn().mockResolvedValue({ draft: 'draft text' })
   const generationService = {
     generateDraft,
   } as unknown as OutreachSmsGenerationService

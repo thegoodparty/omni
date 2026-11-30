@@ -107,6 +107,9 @@ const SMS_STANDARDS_FIXES: Record<SmsStandardsRule, string> = {
   // requireCompliantScript names the words it found instead; this is the
   // fallback the record needs.
   restricted_word: 'remove the words our texting provider rejects',
+  invalid_url:
+    'fix the invalid URL (remove any punctuation right after it and use ' +
+    'the full web address)',
 }
 
 export type FinalizeOutcome = 'finalized' | 'deferred' | 'duplicate_refused'
