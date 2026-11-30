@@ -1721,7 +1721,11 @@
     margin-left 0.35s,
     border-width 0.35s;
 }
-.ww .iv-send.out {
+/* In the design these two buttons are styled by id, which outranks the phone
+   footer's button rules. As classes they need the footer's own path in the
+   selector to keep that rank, or on a phone the edit button lays its two
+   labels side by side and pushes "Pick a day" off the screen. */
+.ww .foot .facts .acts .btn.iv-send.out {
   opacity: 0;
   transform: scale(0.9);
   max-width: 0;
@@ -1731,7 +1735,7 @@
   border-width: 0;
   pointer-events: none;
 }
-.ww .iv-edit {
+.ww .foot .facts .acts .btn.iv-edit {
   display: inline-grid;
   place-items: center;
   transition:
