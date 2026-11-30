@@ -261,7 +261,16 @@ def recommend_flag(cause: str) -> tuple[str, str]:
     have no recommendation: they are 112 of today's 174 flags and every one of them
     turns on product knowledge the monitor does not have.
     """
-    base = cause.partition("@")[0]
+    base, _, qualifier = cause.partition("@")
+    # An undated removal also catches an event still firing because our search missed
+    # its code (DATA-2721), so it gets a look before anyone retires it.
+    if base == "call_site_removed" and qualifier == "unknown":
+        return (
+            "investigate",
+            "We could not tell when the code that sent these was deleted, and some may "
+            "still be firing. Check when each last fired and search the code before "
+            "retiring them.",
+        )
     return FLAG_RECOMMENDATIONS.get(base, ("", ""))
 
 

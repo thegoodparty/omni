@@ -190,6 +190,11 @@ def test_a_flag_is_never_offered_the_dismiss_verb():
     assert item["dismissable"] is False and item["dismissed"] is None
 
 
+def test_an_undated_removal_is_looked_at_before_it_is_retired():
+    assert gcs.recommend_flag("call_site_removed@unknown")[0] == "investigate"
+    assert gcs.recommend_flag("call_site_removed@2026-09-01")[0] == "govern"
+
+
 # --- event cards --------------------------------------------------------------
 
 
