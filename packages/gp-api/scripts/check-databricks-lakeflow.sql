@@ -155,3 +155,42 @@ BEGIN
   END IF;
 END
 $$;
+
+-- The federation role (deploy/databricks/federation/README.md) keeps secrets
+-- out on the Postgres side, through column-level grants. Its known secret
+-- columns must stay unreadable to it; a migration that adds a secret column
+-- adds it here and gives the federation role a column-level grant of the
+-- table's other columns.
+DO $$
+DECLARE
+  offending text;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_roles WHERE rolname = 'databricks_federation'
+  ) THEN
+    RAISE EXCEPTION 'Role databricks_federation is missing';
+  END IF;
+
+  SELECT string_agg(format('public.%I.%I', s.table_name, s.column_name), ', ' ORDER BY s.table_name, s.column_name)
+  INTO offending
+  FROM (
+    VALUES
+      ('user', 'password'),
+      ('user', 'password_reset_token'),
+      ('peerly_phone_list', 'token'),
+      ('outreach_email_sender', 'pending_forward_token_hash')
+  ) AS s(table_name, column_name)
+  WHERE has_column_privilege(
+    'databricks_federation',
+    format('public.%I', s.table_name),
+    s.column_name,
+    'SELECT'
+  );
+
+  IF offending IS NOT NULL THEN
+    RAISE EXCEPTION
+      'databricks_federation can read secret columns: %. Revoke SELECT on the table and grant its other columns, as migration 20261026120000_add_databricks_federation_role does.',
+      offending;
+  END IF;
+END
+$$;
