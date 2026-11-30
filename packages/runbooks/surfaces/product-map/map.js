@@ -1129,7 +1129,7 @@ var ProductMap = (function () {
         note: [
           'warn',
           'Event invites only',
-          'This step shows only when the purpose is inviting people to an event. Every other purpose goes straight to who.',
+          'This step shows only when the purpose is inviting people to an event.',
         ],
       },
       {
@@ -1492,7 +1492,7 @@ var ProductMap = (function () {
         note: [
           'warn',
           'Event invites only',
-          'This step shows only when the purpose is inviting people to an event. Every other purpose goes straight to who.',
+          'This step shows only when the purpose is inviting people to an event.',
         ],
       }),
       shellStep('question', 'What do you want to learn?', {
