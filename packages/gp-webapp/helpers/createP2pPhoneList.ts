@@ -59,7 +59,16 @@ export const createP2pPhoneList = async (
       return { ok: false }
     }
 
-    const listName = voterFileFilter.name || `P2P Campaign ${Date.now()}`
+    // To the second, so two unnamed lists made a moment apart stay distinct.
+    const createdAt = new Date().toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+    const listName = voterFileFilter.name || `Text list ${createdAt}`
     const resp = await clientFetch<PhoneListResponse>(
       apiRoutes.p2p.createPhoneList,
       {

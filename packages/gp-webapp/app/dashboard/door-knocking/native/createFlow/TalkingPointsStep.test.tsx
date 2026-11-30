@@ -185,7 +185,7 @@ const renderAtPoints = async (
   )
   fireEvent.click(screen.getByRole('button', { name: goal }))
   view.rerender(<CreateListFlow {...baseProps} {...props} step="name" />)
-  fireEvent.change(screen.getByLabelText('Campaign name'), {
+  fireEvent.change(screen.getByLabelText('Name'), {
     target: { value: 'Westside turnout' },
   })
   view.rerender(<CreateListFlow {...baseProps} {...props} step="points" />)
@@ -384,7 +384,7 @@ describe('the talking points step', () => {
       const view = render(<CreateListFlow {...baseProps} step="filters" />)
       fireEvent.click(screen.getByRole('button', { name: /Something else/ }))
       view.rerender(<CreateListFlow {...baseProps} step="name" />)
-      fireEvent.change(screen.getByLabelText('Campaign name'), {
+      fireEvent.change(screen.getByLabelText('Name'), {
         target: { value: 'My own walk' },
       })
       view.rerender(<CreateListFlow {...baseProps} step="points" />)
@@ -413,7 +413,7 @@ describe('the talking points step', () => {
       screen.getByRole('button', { name: /Turn out my supporters/ }),
     )
     view.rerender(<CreateListFlow {...baseProps} step="name" />)
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Westside turnout' },
     })
     view.rerender(<CreateListFlow {...baseProps} step="points" />)
@@ -440,7 +440,7 @@ describe('the talking points step', () => {
       screen.getByRole('button', { name: /Turn out my supporters/ }),
     )
     view.rerender(<CreateListFlow {...baseProps} step="name" />)
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Westside turnout' },
     })
     view.rerender(<CreateListFlow {...baseProps} step="points" />)
@@ -478,7 +478,7 @@ describe('the talking points step', () => {
       target: { value: question },
     })
     view.rerender(serveSurface('name'))
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Ward 3 listening' },
     })
     view.rerender(serveSurface('points'))
@@ -502,7 +502,7 @@ describe('the talking points step', () => {
       target: { value: question },
     })
     view.rerender(<CreateListFlow {...baseProps} step="name" />)
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Road bond listening' },
     })
     view.rerender(<CreateListFlow {...baseProps} step="points" />)
@@ -530,7 +530,7 @@ describe('the talking points step', () => {
       screen.getByRole('button', { name: /Explain a recent decision/ }),
     )
     view.rerender(serveSurface('name'))
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Ward 3 update' },
     })
     view.rerender(serveSurface('points'))
@@ -555,7 +555,7 @@ describe('the talking points step', () => {
       screen.getByRole('button', { name: /Ask for community input/ }),
     )
     view.rerender(serveSurface('name'))
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Ward 3 listening' },
     })
     view.rerender(serveSurface('points'))
@@ -615,7 +615,7 @@ describe('freezing the card with the list', () => {
 
     const view = await renderAtPoints(props)
     rerenderWith(view, props, 'draw')
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]).toMatchObject({
@@ -638,7 +638,7 @@ describe('freezing the card with the list', () => {
       screen.getByRole('button', { name: /Turn out my supporters/ }),
     )
     view.rerender(<CreateListFlow {...baseProps} {...props} step="name" />)
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Westside turnout' },
     })
     rerenderWith(view, props, 'points')
@@ -646,7 +646,7 @@ describe('freezing the card with the list', () => {
       expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled(),
     )
     rerenderWith(view, props, 'draw')
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]).not.toHaveProperty('talkingPoints')
@@ -663,7 +663,7 @@ describe('freezing the card with the list', () => {
     const view = await renderAtPoints(props)
     setField('   \n  ')
     rerenderWith(view, props, 'draw')
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]).not.toHaveProperty('talkingPoints')
@@ -679,7 +679,7 @@ describe('freezing the card with the list', () => {
     const view = await renderAtPoints(props)
     setField('  Fix the roads.\nAnd the sidewalks.  ')
     rerenderWith(view, props, 'draw')
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]?.talkingPoints).toBe('Fix the roads.\nAnd the sidewalks.')
@@ -698,7 +698,7 @@ describe('freezing the card with the list', () => {
       screen.getByRole('button', { name: /Turn out my supporters/ }),
     )
     view.rerender(<CreateListFlow {...baseProps} step="name" />)
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Westside turnout' },
     })
     view.rerender(<CreateListFlow {...baseProps} step="points" />)

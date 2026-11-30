@@ -842,7 +842,7 @@ export class P2pPhoneListUploadService {
       limitExceededMessage:
         `This list reaches over ` +
         `${MAX_PHONE_LIST_RECIPIENTS.toLocaleString('en-US')} people, which ` +
-        `is more than one text campaign can send to. Narrow your filters ` +
+        `is more than one text can send to. Narrow your filters ` +
         `and try again.`,
       // Only the interactive (synchronous) path has an official sat in
       // front of it waiting for a token, so only it gets a clock. The

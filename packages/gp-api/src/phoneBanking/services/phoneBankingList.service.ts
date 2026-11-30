@@ -68,8 +68,8 @@ const emptyAudienceMessage = (organization: Organization): string =>
   } with a phone number — widen the filters`
 
 const EXHAUSTED_AUDIENCE_MESSAGE =
-  'Everyone reachable in this list is already in a previous phone banking ' +
-  'campaign — pick or build a different list'
+  'Everyone reachable on this list is already on an earlier call list. ' +
+  'Pick or build a different list.'
 
 // Sibling of phoneBankingCall.service.ts's per-list lock namespace (25714),
 // keyed by voterFileFilterId instead: serializes batch CREATION per filter
@@ -81,8 +81,8 @@ const EXHAUSTED_AUDIENCE_MESSAGE =
 const PHONE_BANKING_FILTER_LOCK_NAMESPACE = 25715
 
 const CONCURRENT_CREATE_RETRY_MESSAGE =
-  'Another campaign was just created from this list and claimed these ' +
-  'contacts — try again to get the next batch'
+  'Another call list was just made from this list. ' +
+  'Try again to get the next batch.'
 
 const LIST_WITH_ENTRIES_INCLUDE = {
   entries: {

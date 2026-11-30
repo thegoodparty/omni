@@ -142,9 +142,7 @@ test.describe('Contacts activity filters', () => {
 
       const continueButton = wizard.getByRole('button', { name: 'Continue' })
       await expect(continueButton).toBeDisabled()
-      await wizard
-        .getByText('Build a list from previous campaign activity')
-        .click()
+      await wizard.getByText('Build a list from past outreach').click()
       await expect(continueButton).toBeEnabled()
       await continueButton.click()
     })
@@ -166,7 +164,7 @@ test.describe('Contacts activity filters', () => {
       // No channel chosen yet: the campaign and outcome rows don't exist, the
       // lone condition's trash is disabled, and Build is disabled (a condition
       // without a channel is invalid — ENG-10757 AC).
-      await expect(activityPillGroup(wizard, 'Campaign')).toHaveCount(0)
+      await expect(activityPillGroup(wizard, 'Which outreach')).toHaveCount(0)
       await expect(activityPillGroup(wizard, 'Activity')).toHaveCount(0)
       await expect(
         wizard.getByRole('button', { name: 'Remove condition 1' }),
@@ -174,7 +172,7 @@ test.describe('Contacts activity filters', () => {
       await expect(build).toBeDisabled()
     })
 
-    const campaignGroup = activityPillGroup(wizard, 'Campaign')
+    const campaignGroup = activityPillGroup(wizard, 'Which outreach')
 
     await test.step('channel Text: count fires, campaign chips are channel-scoped', async () => {
       const countRequest = armCountRequestWait(
@@ -194,10 +192,10 @@ test.describe('Contacts activity filters', () => {
       await expect(build).toContainText('(0)', { timeout: 30_000 })
       await expect(build).toBeDisabled()
 
-      // "Any campaign" is the default; only the COMPLETED TEXT outreach joins
+      // "Any" is the default; only the COMPLETED TEXT outreach joins
       // it — the pending text and the completed robocall are filtered out.
       await expect(campaignGroup).toBeVisible()
-      await expect(activityPill(campaignGroup, 'Any campaign')).toHaveAttribute(
+      await expect(activityPill(campaignGroup, 'Any')).toHaveAttribute(
         'data-state',
         'on',
       )
@@ -250,7 +248,7 @@ test.describe('Contacts activity filters', () => {
       // Back to "any campaign" before saving: the create endpoint validates
       // outreachId existence against the org's real outreaches, and this id
       // only exists in the GET /v1/outreach stub.
-      await selectActivityPill(campaignGroup, 'Any campaign')
+      await selectActivityPill(campaignGroup, 'Any')
     })
 
     await test.step('second condition: incomplete row disables Build, door-knock shape, AND-composition', async () => {
@@ -381,8 +379,8 @@ test.describe('Contacts activity filters', () => {
       // the create → refresh → detail round-trip for activityConditions.
       await expect(
         detailSheet.getByText(
-          'Text activity from any text campaign with outcome No Response ' +
-            'and Door Knocking activity from any door knocking campaign ' +
+          'Text activity from any text with outcome No Response ' +
+            'and Door Knocking activity from any door knocking ' +
             'with outcome Not Home or Answered.',
         ),
       ).toBeVisible({ timeout: 30_000 })

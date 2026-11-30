@@ -475,7 +475,7 @@ const openFlowAndDraw = async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
   // name step: type a campaign name so its Continue enables, then advance
   // to draw.
-  fireEvent.change(await screen.findByLabelText('Campaign name'), {
+  fireEvent.change(await screen.findByLabelText('Name'), {
     target: { value: 'Test campaign' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -1265,7 +1265,7 @@ describe('NativeDoorKnockingPage create flow', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Create campaign' }),
+      await screen.findByRole('button', { name: 'Create outreach' }),
     )
 
     // Two bought, one lost — so the step keeps exactly the one still owed.
@@ -1312,9 +1312,9 @@ describe('NativeDoorKnockingPage create flow', () => {
     fireEvent.click(tapMap)
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Create campaign' }),
+      await screen.findByRole('button', { name: 'Create outreach' }),
     )
-    await screen.findByText('Your campaign is ready')
+    await screen.findByText('Your outreach is ready')
 
     fireEvent.click(screen.getByRole('button', { name: /^Start knocking$/ }))
     expect(
@@ -1328,7 +1328,7 @@ describe('NativeDoorKnockingPage create flow', () => {
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Build route' })).toBeNull(),
     )
-    expect(screen.getByText('Your campaign is ready')).toBeInTheDocument()
+    expect(screen.getByText('Your outreach is ready')).toBeInTheDocument()
   })
 
   it('does not reopen the flow when creating a campaign refetches the rail', async () => {
@@ -1381,13 +1381,13 @@ describe('NativeDoorKnockingPage create flow', () => {
     // container the turfs are cut into.
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Create campaign' }),
+      await screen.findByRole('button', { name: 'Create outreach' }),
     )
 
     // The flow ends on its own screen rather than handing over to a walk:
     // nothing has bought a route, so there is nothing to walk yet.
     expect(
-      await screen.findByText('Your campaign is ready'),
+      await screen.findByText('Your outreach is ready'),
     ).toBeInTheDocument()
 
     // The rail refetching behind it, which is what the create's own
@@ -1397,7 +1397,7 @@ describe('NativeDoorKnockingPage create flow', () => {
       await testQueryClient.invalidateQueries({ queryKey: TURFS_QUERY_KEY })
     })
 
-    expect(screen.getByText('Your campaign is ready')).toBeInTheDocument()
+    expect(screen.getByText('Your outreach is ready')).toBeInTheDocument()
     expect(screen.queryByText(/Introduce myself/)).toBeNull()
   })
 
@@ -1825,9 +1825,7 @@ describe('NativeDoorKnockingPage draw step', () => {
     // way: `changeFlowStep` arms drawing on arriving at `draw` from
     // anywhere, so every way back in runs the same branch.
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
-    expect(await screen.findByLabelText('Campaign name')).toHaveValue(
-      'Test campaign',
-    )
+    expect(await screen.findByLabelText('Name')).toHaveValue('Test campaign')
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
     // Resumed rather than restarted: drawing mode is re-armed and the ring is

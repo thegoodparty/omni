@@ -58,7 +58,7 @@ export const PollPaymentSuccess: React.FC<PollPaymentSuccesProps> = ({
               <LuSmartphone size={24} />
             </div>
             <div>
-              <Body1 className="font-semibold">Text message campaign</Body1>
+              <Body1 className="font-semibold">Text poll</Body1>
               <Body1 className="text-gray-700">
                 Send date: {dateUsHelper(scheduledDate)} at 11:00 AM
               </Body1>

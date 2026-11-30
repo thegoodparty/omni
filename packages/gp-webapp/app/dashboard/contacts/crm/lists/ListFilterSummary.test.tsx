@@ -181,11 +181,9 @@ describe('buildFilterSummary — activity-only filters', () => {
       }),
       false,
     )
-    expect(summary).toContain('Text activity from any text campaign')
-    expect(summary).toContain(
-      'Door Knocking activity from any door knocking campaign',
-    )
-    expect(summary).toContain('Robocall activity from any robocall campaign')
+    expect(summary).toContain('Text activity from any text')
+    expect(summary).toContain('Door Knocking activity from any door knocking')
+    expect(summary).toContain('Robocall activity from any robocall')
   })
 
   it('covers every action label and a specific-campaign reference', () => {
@@ -212,13 +210,13 @@ describe('buildFilterSummary — activity-only filters', () => {
       false,
     )
     expect(summary).toContain(
-      'Text activity from a specific campaign with outcome No Response or Opted Out',
+      'Text activity from a specific outreach with outcome No Response or Opted Out',
     )
     expect(summary).toContain(
-      'Door Knocking activity from any door knocking campaign with outcome Support: Yes or Support: Unsure or Support: No',
+      'Door Knocking activity from any door knocking with outcome Support: Yes or Support: Unsure or Support: No',
     )
     expect(summary).toContain(
-      'Robocall activity from any robocall campaign with outcome Answered or Voicemail Left or No Answer',
+      'Robocall activity from any robocall with outcome Answered or Voicemail Left or No Answer',
     )
   })
 })
@@ -237,7 +235,7 @@ describe('buildFilterSummary — mixed filters', () => {
       false,
     )
     expect(summary).toBe(
-      'Gender Female, Age 18-25 or 25-35, and Text activity from a specific campaign with outcome No Response.',
+      'Gender Female, Age 18-25 or 25-35, and Text activity from a specific outreach with outcome No Response.',
     )
   })
 })

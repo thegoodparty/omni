@@ -510,7 +510,7 @@ describe('POST /v1/outreach/drafts from a chat card', () => {
             status: OutreachStatus.draft,
             name: 'Winner',
             proposalKey,
-            title: `P2P Outreach - Campaign ${CAMPAIGN_ID}`,
+            title: 'Text message',
           },
         })
         const blind = new Proxy(tx.outreach, {
@@ -604,7 +604,7 @@ describe('POST /v1/outreach/drafts from a chat card', () => {
         outreachType: OutreachType.p2p,
         status: OutreachStatus.draft,
         proposalKey,
-        title: 'P2P Outreach - Campaign 978',
+        title: 'Text message',
       },
     })
 

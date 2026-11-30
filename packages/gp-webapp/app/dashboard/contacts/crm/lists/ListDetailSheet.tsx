@@ -500,11 +500,9 @@ export default function ListDetailSheet({
               {/* h3 like the other section labels (valid heading order under
                   the DrawerTitle h2); the prototype styles this one as a
                   sentence-case heading, not an uppercase micro-label. */}
-              <h3 className="text-base font-semibold">
-                Outreach campaign history
-              </h3>
+              <h3 className="text-base font-semibold">Outreach history</h3>
               <p className="text-sm text-muted-foreground">
-                Every campaign you&apos;ve sent, most recent first.
+                Everything you&apos;ve sent to this list, most recent first.
               </p>
               {detailQuery.isLoading ? (
                 <p className="text-sm text-muted-foreground">—</p>

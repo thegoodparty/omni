@@ -125,8 +125,8 @@ export class SmsTestSendService extends createPrismaBase(MODELS.Outreach) {
     }
     if (this.claims.has(rowId)) {
       throw new ConflictException(
-        'A test was just sent for this campaign — wait a moment before ' +
-          'sending another',
+        'A test was just sent for this text. Wait a moment before ' +
+          'sending another.',
       )
     }
     this.claims.set(rowId, now)

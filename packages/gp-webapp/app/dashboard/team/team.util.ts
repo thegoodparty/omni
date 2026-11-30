@@ -30,7 +30,7 @@ export const ROLE_DESCRIPTIONS: Record<'campaignAdmin' | 'volunteer', string> =
   {
     campaignAdmin:
       'Runs everything on the campaign except billing and account settings.',
-    volunteer: 'Runs door knocking or phone banking outreach campaigns only.',
+    volunteer: 'Runs door knocking and phone banking only.',
   }
 
 export const teamQueryKey = (orgSlug: string | undefined) => ['team', orgSlug]

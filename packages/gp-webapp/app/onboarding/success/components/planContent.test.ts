@@ -448,11 +448,9 @@ describe('buildPlanData once texting is closed', () => {
     const open = buildPlanData(makeInput({ planStartIso: '2026-10-15' }))
     const plan = closed()
     expect(plan.budgetLineItems.map((row) => row.category)).not.toContain(
-      'Text campaigns',
+      'Texts',
     )
-    expect(open.budgetLineItems.map((row) => row.category)).toContain(
-      'Text campaigns',
-    )
+    expect(open.budgetLineItems.map((row) => row.category)).toContain('Texts')
     expect(plan.totalBudget).toBeLessThan(open.totalBudget)
     const rowsTotal = plan.budgetLineItems
       .filter((row) => row.category !== 'Total')

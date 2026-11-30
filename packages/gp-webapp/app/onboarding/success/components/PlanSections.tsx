@@ -699,8 +699,8 @@ const PlanSections = ({
                 {plan.volunteerHourTarget.toLocaleString('en-US')} hour floor
               </span>{' '}
               is a conservative estimate of what it takes to personally cover
-              your event schedule, run a door-knocking campaign, and monitor
-              Election Day operations.
+              your event schedule, knock doors, and monitor Election Day
+              operations.
             </p>
           </Subsection>
         </Section>

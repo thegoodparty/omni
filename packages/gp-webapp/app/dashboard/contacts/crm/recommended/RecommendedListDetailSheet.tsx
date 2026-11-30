@@ -228,11 +228,9 @@ export default function RecommendedListDetailSheet({
           />
 
           <div className="flex flex-col gap-2">
-            <h3 className="text-base font-semibold">
-              Outreach campaign history
-            </h3>
+            <h3 className="text-base font-semibold">Outreach history</h3>
             <p className="text-sm text-muted-foreground">
-              Every campaign you&apos;ve sent, most recent first.
+              Everything you&apos;ve sent to this list, most recent first.
             </p>
             <p className="text-sm text-muted-foreground">No outreach yet.</p>
           </div>

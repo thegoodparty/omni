@@ -85,10 +85,10 @@ const paymentFailedEmailBody = (user: User, sendDate: Date | null) => {
   return [
     greeting,
     '',
-    `Your bank payment for the text campaign${when} did not go through, ` +
+    `Your bank payment for the text${when} did not go through, ` +
       'so those texts were not sent and you were not charged.',
     '',
-    'To send them, schedule the campaign again with a different payment ' +
+    'To send them, schedule the text again with a different payment ' +
       `method at ${WEBAPP_ROOT}/dashboard/outreach.`,
     '',
     'Questions? Email help@goodparty.org.',
@@ -1219,7 +1219,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     try {
       await this.emailService.sendEmail({
         to: user.email,
-        subject: 'Your text campaign payment did not go through',
+        subject: 'Your text payment did not go through',
         message: paymentFailedEmailBody(user, outreach.date),
       })
     } catch (err) {
@@ -1348,7 +1348,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       outreach.outreachType === OutreachType.p2p &&
       (byAdmin || !bookedToSend)
     if (outreach.status !== OutreachStatus.pending && !cancelableInProgress) {
-      throw new BadRequestException('Only scheduled campaigns can be canceled')
+      throw new BadRequestException('Only scheduled texts can be canceled')
     }
     if (!byAdmin) {
       // Cancel is available up to the scheduled send, not through it: once
@@ -1365,7 +1365,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         !isBefore(new Date(), outreach.date)
       ) {
         throw new BadRequestException(
-          'This campaign has reached its send time and can no longer be ' +
+          'This text has reached its send time and can no longer be ' +
             'canceled',
         )
       }
@@ -1387,13 +1387,13 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
             'Cancel could not read the Peerly job to confirm it is unbooked',
           )
           throw new BadGatewayException(
-            'Could not confirm with the texting vendor that this campaign ' +
+            'Could not confirm with the texting vendor that this text ' +
               'is not booked to send. Try canceling again.',
           )
         }
         if (hasPeerlyCanvassersBooked(job)) {
           throw new BadRequestException(
-            'This campaign has reached its send time and can no longer be ' +
+            'This text has reached its send time and can no longer be ' +
               'canceled',
           )
         }
@@ -1428,7 +1428,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       if (current.status === OutreachStatus.canceled) {
         return { outreach: current, refunded: false }
       }
-      throw new BadRequestException('Only scheduled campaigns can be canceled')
+      throw new BadRequestException('Only scheduled texts can be canceled')
     }
 
     // A revert failure must never replace the error that triggered it: the

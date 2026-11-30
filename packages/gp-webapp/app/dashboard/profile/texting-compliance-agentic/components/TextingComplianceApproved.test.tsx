@@ -8,7 +8,7 @@ describe('TextingComplianceApproved', () => {
     render(
       <TextingComplianceApproved
         title="Your profile has been approved!"
-        description="Claim up to 5,000 free texts in your first campaign. Schedule your introduction text message today."
+        description="Claim up to 5,000 free texts in your first text. Schedule your introduction text message today."
       />,
     )
 

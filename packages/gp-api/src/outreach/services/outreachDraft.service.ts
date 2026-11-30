@@ -159,7 +159,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
       organizationSlug: campaign.organizationSlug,
       outreachType: OutreachType.p2p,
       status: OutreachStatus.draft,
-      title: `P2P Outreach - Campaign ${campaign.id}`,
+      title: 'Text message',
       ...fields,
     }
   }

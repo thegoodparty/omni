@@ -135,18 +135,18 @@ test.describe('priority door card round trip', () => {
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
 
     await expect(
-      createFlowStepHeading(page, 'What do you want to name your campaign?'),
+      createFlowStepHeading(page, 'What do you want to call this outreach?'),
     ).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
 
     // The card's area arrives as the campaign's first turf, so nothing is
     // drawn by hand.
     await page
-      .getByRole('button', { name: 'Create campaign', exact: true })
+      .getByRole('button', { name: 'Create outreach', exact: true })
       .click({ timeout: 60_000 })
 
     await expect(
-      page.getByRole('heading', { name: 'Your campaign is ready' }),
+      page.getByRole('heading', { name: 'Your outreach is ready' }),
     ).toBeVisible({ timeout: 120_000 })
     await page.getByRole('button', { name: 'Done', exact: true }).click()
 

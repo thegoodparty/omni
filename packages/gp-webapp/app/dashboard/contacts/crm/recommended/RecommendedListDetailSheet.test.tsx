@@ -136,7 +136,7 @@ describe('RecommendedListDetailSheet', () => {
     expect(screen.getByText('Last outreach')).toBeInTheDocument()
     expect(screen.getByText('Last method')).toBeInTheDocument()
     expect(
-      screen.getByRole('heading', { name: 'Outreach campaign history' }),
+      screen.getByRole('heading', { name: 'Outreach history' }),
     ).toBeInTheDocument()
     expect(screen.getByText('No outreach yet.')).toBeInTheDocument()
   })

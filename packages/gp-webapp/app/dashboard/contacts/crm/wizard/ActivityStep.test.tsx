@@ -62,7 +62,7 @@ beforeEach(() => {
 })
 
 describe('ActivityStep — campaign chip row (completed + channel)', () => {
-  it('offers only completed outreaches of the selected channel, with "Any campaign" selected by default', async () => {
+  it('offers only completed outreaches of the selected channel, with "Any" selected by default', async () => {
     setWinContext(true)
     api.mock('GET /v1/outreach', {
       status: 200,
@@ -94,7 +94,7 @@ describe('ActivityStep — campaign chip row (completed + channel)', () => {
     await user.click(screen.getByRole('radio', { name: 'Text' }))
 
     const anyCampaign = await screen.findByRole('radio', {
-      name: 'Any campaign',
+      name: 'Any',
     })
     expect(anyCampaign).toHaveAttribute('data-state', 'on')
     expect(
@@ -134,7 +134,7 @@ describe('ActivityStep — campaign chip row (completed + channel)', () => {
     await user.click(screen.getByRole('radio', { name: 'Phone Banking' }))
 
     const anyCampaign = await screen.findByRole('radio', {
-      name: 'Any campaign',
+      name: 'Any',
     })
     expect(anyCampaign).toHaveAttribute('data-state', 'on')
     expect(
@@ -160,12 +160,10 @@ describe('ActivityStep — campaign chip row (completed + channel)', () => {
 
     await user.click(screen.getByRole('radio', { name: 'Door Knocking' }))
 
-    expect(
-      screen.queryByRole('radio', { name: 'Any campaign' }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: 'Any' })).not.toBeInTheDocument()
   })
 
-  it('skips the GET /outreach fetch entirely in Serve mode and still renders "Any campaign"', async () => {
+  it('skips the GET /outreach fetch entirely in Serve mode and still renders "Any"', async () => {
     setWinContext(false)
     const outreachRequest = vi.fn()
     api.mock('GET /v1/outreach', () => {
@@ -179,7 +177,7 @@ describe('ActivityStep — campaign chip row (completed + channel)', () => {
     await user.click(screen.getByRole('radio', { name: 'Text' }))
 
     expect(
-      await screen.findByRole('radio', { name: 'Any campaign' }),
+      await screen.findByRole('radio', { name: 'Any' }),
     ).toBeInTheDocument()
     expect(outreachRequest).not.toHaveBeenCalled()
   })
