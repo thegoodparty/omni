@@ -150,6 +150,8 @@ describe('checkSmsStandards invalid_url', () => {
     'https://janedoe',
     'https://janedoe..com',
     'janedoe..com',
+    'www.janedoe',
+    'https://www.janedoe',
   ])('flags a malformed address: %s', (link) => {
     expect(checkSmsStandards(withLink(link), context).failures).toEqual([
       'invalid_url',

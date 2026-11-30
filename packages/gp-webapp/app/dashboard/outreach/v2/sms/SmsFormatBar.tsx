@@ -24,6 +24,8 @@ import {
 } from './smsTextStyle.util'
 
 export const SELECT_WORDS_ERROR = 'Select the words to style first.'
+export const PLACE_CURSOR_ERROR =
+  'Click in your message where the emoji should go, then pick it.'
 export const STYLE_LOCKED_ERROR =
   "Bold and italic can't go on your name, a link, or the Paid for by and opt-out lines. Select other words."
 
@@ -71,7 +73,15 @@ export const SmsFormatBar = ({
 
   const insertEmoji = (emoji: string) => {
     setPickerOpen(false)
-    fieldRef.current?.insertText(emoji)
+    const field = fieldRef.current
+    if (!field) return
+    // With no cursor placed yet it would land before the greeting.
+    if (!field.hasCursor()) {
+      onError(PLACE_CURSOR_ERROR)
+      return
+    }
+    onError(null)
+    field.insertText(emoji)
   }
 
   const trigger = (

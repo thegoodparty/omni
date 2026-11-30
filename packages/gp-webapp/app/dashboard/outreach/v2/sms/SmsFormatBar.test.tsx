@@ -5,7 +5,11 @@ import userEvent from '@testing-library/user-event'
 import type { Editor } from '@tiptap/core'
 import { render } from 'helpers/test-utils/render'
 import { SmsComposeStep } from './SmsComposeStep'
-import { SELECT_WORDS_ERROR, STYLE_LOCKED_ERROR } from './SmsFormatBar'
+import {
+  PLACE_CURSOR_ERROR,
+  SELECT_WORDS_ERROR,
+  STYLE_LOCKED_ERROR,
+} from './SmsFormatBar'
 
 // Styling and inserting scroll the message to the cursor, which jsdom cannot
 // measure.
@@ -125,8 +129,19 @@ describe('SmsFormatBar', () => {
     expect(onMessageChange).not.toHaveBeenCalled()
   })
 
+  it('asks for a cursor before adding an emoji', async () => {
+    const { onMessageChange } = await renderStep()
+    await userEvent.click(screen.getByRole('button', { name: 'Add emoji' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add 🌳' }))
+    expect(screen.getByRole('status')).toHaveTextContent(PLACE_CURSOR_ERROR)
+    expect(onMessageChange).not.toHaveBeenCalled()
+  })
+
   it('adds an emoji at the cursor', async () => {
     const { editor, onMessageChange } = await renderStep()
+    act(() => {
+      editor.view.dom.dispatchEvent(new FocusEvent('focus'))
+    })
     select(editor, 'park')
     act(() => {
       editor.commands.setTextSelection(editor.state.selection.to)

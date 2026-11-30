@@ -15,7 +15,7 @@ import {
   SMS_IMPROVE_IDENTIFICATION_RULE,
   SMS_LOCKED_LINES_AND_STYLE_RULE,
   SMS_NO_NAME_PLACEHOLDER_RULE,
-  pickSmsDraftAngle,
+  pickSmsDraftTemplate,
   WIN_SMS_VOICE,
 } from './outreachSmsGeneration.service'
 
@@ -99,7 +99,7 @@ describe('OutreachSmsGenerationService — Win entry point', () => {
     expect(userPrompt).toContain("The candidate's SMS to polish:")
   })
 
-  it('writes a fresh draft in one of its purpose angles and says which', async () => {
+  it('writes a fresh draft in one of its purpose templates and says which', async () => {
     const { service, jsonCompletion } = buildService()
     vi.spyOn(Math, 'random').mockReturnValue(0.99)
 
@@ -110,8 +110,8 @@ describe('OutreachSmsGenerationService — Win entry point', () => {
       '7',
     )
 
-    const last = pickSmsDraftAngle('introduce_myself', () => 0.99)
-    expect(result).toEqual({ draft: 'a body', angle: last?.id })
+    const last = pickSmsDraftTemplate('introduce_myself', undefined, () => 0.99)
+    expect(result).toEqual({ draft: 'a body', template: last?.id })
     expect(promptsOf(jsonCompletion).userPrompt).toContain(last?.structure)
     expect(promptsOf(jsonCompletion).userPrompt).not.toContain(
       WIN_SMS_VOICE.purposeStructures.introduce_myself,
@@ -119,19 +119,39 @@ describe('OutreachSmsGenerationService — Win entry point', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps the Candidate Success structure as one of the angles', () => {
-    expect(pickSmsDraftAngle('introduce_myself', () => 0)).toEqual({
+  it('keeps the template it is given, so a tone change keeps the shape', async () => {
+    const { service, jsonCompletion } = buildService()
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const story = pickSmsDraftTemplate('introduce_myself', 'story')
+
+    const result = await service.generateDraft(
+      { purpose: 'introduce_myself', tone: 'direct', template: 'story' },
+      'Jane Doe',
+      'City Council',
+      '7',
+    )
+
+    expect(story?.id).toBe('story')
+    expect(result.template).toBe('story')
+    expect(promptsOf(jsonCompletion).userPrompt).toContain(story?.structure)
+    vi.restoreAllMocks()
+  })
+
+  it('keeps the Candidate Success structure as one of the templates', () => {
+    expect(
+      pickSmsDraftTemplate('introduce_myself', undefined, () => 0),
+    ).toEqual({
       id: 'standard',
       structure: WIN_SMS_VOICE.purposeStructures.introduce_myself,
     })
   })
 
   it.each(SMS_PURPOSE_VALUES.filter((purpose) => purpose !== 'custom'))(
-    'offers more than one angle for %s',
+    'offers more than one template for %s',
     (purpose) => {
       const ids = new Set(
         [0, 0.34, 0.5, 0.67, 0.99].map(
-          (value) => pickSmsDraftAngle(purpose, () => value)?.id,
+          (value) => pickSmsDraftTemplate(purpose, undefined, () => value)?.id,
         ),
       )
       expect(ids.size).toBeGreaterThan(1)

@@ -63,6 +63,9 @@ interface TokenFieldRef {
   // the selection are kept as they are, and the guard still refuses an edit
   // to a protected span.
   transformSelection: (transform: (text: string) => string) => void
+  // Whether the person has put the cursor in the field yet. Until then an
+  // insert would land at the very start.
+  hasCursor: () => boolean
   focus: () => void
 }
 
@@ -143,6 +146,7 @@ function TokenField({
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const frame = React.useRef(0)
   const editorRef = React.useRef<ReturnType<typeof useEditor>>(null)
+  const everFocused = React.useRef(false)
 
   const onBlocked = React.useCallback((blockedId: string) => {
     const editor = editorRef.current
@@ -226,6 +230,9 @@ function TokenField({
     }),
     content: valueToContent(value, tokens, protectedRanges),
     editorProps: { attributes },
+    onFocus: () => {
+      everFocused.current = true
+    },
     onUpdate: ({ editor: current }) => {
       const next = docToValue(current.state.doc)
       if (next === emitted.current) return
@@ -343,6 +350,7 @@ function TokenField({
         editor.view.dispatch(tr)
         editor.commands.focus()
       },
+      hasCursor: () => everFocused.current,
       focus: () => {
         editor?.commands.focus()
       },

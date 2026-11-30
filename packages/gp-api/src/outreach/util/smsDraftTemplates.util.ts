@@ -5,7 +5,7 @@ import type { SmsPurpose } from '@goodparty_org/contracts'
 // structure per purpose every candidate's text read nearly the same, so each
 // draft picks one of these at random. Each describes the BODY only, like the
 // standard ones, and draws every specific from the campaign materials.
-export const SMS_DRAFT_ANGLES: Record<
+export const SMS_DRAFT_TEMPLATES: Record<
   SmsPurpose,
   { id: string; structure: string }[]
 > = {

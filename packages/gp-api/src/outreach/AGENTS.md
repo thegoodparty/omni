@@ -426,11 +426,13 @@ outreach proposal can carry the same details as `event` (contracts
   the webapp composes around it. This reverses the 2026-09-02 rule that the
   footer is appended out of the model's and candidate's reach
   (`docs/features/message-composer.md`).
-- **A fresh Win SMS draft takes a random angle for its purpose.** The
-  Candidate Success structure (`standard`) is one of several
-  (`util/smsDraftAngles.util.ts`, `pickSmsDraftAngle`), because one structure
-  per purpose made every candidate's text read alike; the response carries
-  the angle for analytics. With `listId` the draft also gets
+- **A fresh Win SMS draft takes one of several templates for its
+  purpose.** The Candidate Success structure (`standard`) is one of them
+  (`util/smsDraftTemplates.util.ts`, `pickSmsDraftTemplate`), because one
+  structure per purpose made every candidate's text read alike. It is random
+  unless the request names one: a tone change sends back the template on
+  screen so only the tone changes. The response carries the template for
+  analytics. With `listId` the draft also gets
   `OutreachComposeContextService.buildAudienceContext`: the list's name, ages
   and turnout, and the last text that list received from the campaign, with
   an instruction not to repeat it. Improve gets neither.

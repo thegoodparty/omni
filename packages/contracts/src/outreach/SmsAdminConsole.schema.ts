@@ -227,7 +227,9 @@ export const findSmsUrlIssues = (script: string): SmsUrlIssue[] =>
       const host = address.split(/[/?#:]/)[0] ?? ''
       if (
         (schemeLike && !VALID_SCHEME_PATTERN.test(url)) ||
-        !isWellFormedHost(host)
+        !isWellFormedHost(host) ||
+        // "www.janedoe" has no ending of its own, so `www` alone is not one.
+        (/^www\./i.test(host) && host.split('.').length < 3)
       ) {
         return [{ url: unwrapped, issue: 'malformed' }]
       }

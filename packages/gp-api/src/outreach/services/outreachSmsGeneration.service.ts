@@ -38,7 +38,7 @@ export interface SmsImproveProtection {
 // and a second miss is better reported than looped on.
 const IMPROVE_ATTEMPTS = 2
 import { eventDetailsContext } from '../util/eventDetails.util'
-import { SMS_DRAFT_ANGLES } from '../util/smsDraftAngles.util'
+import { SMS_DRAFT_TEMPLATES } from '../util/smsDraftTemplates.util'
 
 // The per-surface voice a draft/improve request writes in. Win and Serve
 // share every other piece of this pipeline (the LLM call plumbing, the tone
@@ -270,17 +270,24 @@ export const WIN_SMS_VOICE: SmsVoiceConfig<SmsPurpose> = {
   customFreshRefusal: 'Custom-purpose messages are written by the candidate',
 }
 
-export const pickSmsDraftAngle = (
+// The template named by `keep` when the purpose has it (a tone change keeps
+// the draft's shape), otherwise one at random.
+export const pickSmsDraftTemplate = (
   purpose: SmsPurpose,
+  keep?: string,
   random: () => number = Math.random,
 ): { id: string; structure: string } | null => {
-  const angles = [
+  const templates = [
     ...(PURPOSE_STRUCTURES[purpose]
       ? [{ id: 'standard', structure: PURPOSE_STRUCTURES[purpose] }]
       : []),
-    ...SMS_DRAFT_ANGLES[purpose],
+    ...SMS_DRAFT_TEMPLATES[purpose],
   ]
-  return angles[Math.floor(random() * angles.length)] ?? null
+  return (
+    templates.find((template) => template.id === keep) ??
+    templates[Math.floor(random() * templates.length)] ??
+    null
+  )
 }
 
 const countOptOutLines = (message: string): number =>
@@ -317,36 +324,38 @@ export class OutreachSmsGenerationService {
 
   // The Win entry point. A defaulted `voice` parameter would need an unsafe
   // cast to satisfy the generic below, so Win's voice is bound here instead.
-  // A fresh draft takes a random angle for its purpose (the Candidate
+  // A fresh draft takes a template for its purpose (the Candidate
   // Success structure is one of them), so candidates' texts stop reading
-  // alike; an Improve keeps the author's structure and has no angle.
+  // alike; an Improve keeps the author's structure and has no template.
   async generateDraft(
-    input: SmsDraftInput<SmsPurpose>,
+    input: SmsDraftInput<SmsPurpose> & { template?: string },
     candidateName: string,
     office: string,
     userId: string,
     campaignContext: string[] = [],
     protection?: SmsImproveProtection,
-  ): Promise<{ draft: string; angle?: string }> {
-    const angle = input.currentDraft ? null : pickSmsDraftAngle(input.purpose)
+  ): Promise<{ draft: string; template?: string }> {
+    const template = input.currentDraft
+      ? null
+      : pickSmsDraftTemplate(input.purpose, input.template)
     const draft = await this.generateDraftWithVoice(
       input,
       candidateName,
       office,
       userId,
       campaignContext,
-      angle
+      template
         ? {
             ...WIN_SMS_VOICE,
             purposeStructures: {
               ...PURPOSE_STRUCTURES,
-              [input.purpose]: angle.structure,
+              [input.purpose]: template.structure,
             },
           }
         : WIN_SMS_VOICE,
       protection,
     )
-    return angle ? { draft, angle: angle.id } : { draft }
+    return template ? { draft, template: template.id } : { draft }
   }
 
   // Shared by Win and Serve; the voice carries everything that differs.

@@ -179,7 +179,6 @@ import {
   profilePhotoFile,
   withSampleFirstName,
 } from './smsCompose.util'
-import { editShare } from './smsDraftEdits.util'
 import {
   createServeSms,
   useServeSmsIdentification,
@@ -303,6 +302,8 @@ interface SmsFlowDraftInput {
   event?: OutreachEventDetails
   // Win only: the list the text goes to, so the draft is written for it.
   listId?: number
+  // Win only: the template to keep, so a tone change keeps the shape.
+  template?: string
 }
 
 // A caller-supplied surface parametrizes the purpose cards and their intro,
@@ -333,10 +334,10 @@ export interface SmsFlowSurface {
   // so Win's verdict keeps demanding it on both client and server.
   ignoredStandardsRules: readonly SmsStandardsRule[]
   endpoints: {
-    // `angle` is which shape a fresh Win draft took, for analytics.
+    // `template` is which template a fresh Win draft used.
     draft: (
       input: SmsFlowDraftInput,
-    ) => Promise<{ draft: string; angle?: string }>
+    ) => Promise<{ draft: string; template?: string }>
     // Serve only. Win's create is `createOutreach` inside the flow's own
     // review-step effect and is not routed through the surface -- the two
     // send paths diverge completely below compose, so there is nothing for
@@ -838,19 +839,25 @@ export const SmsFlow = ({
   // opened it with. The send is compared against them, and the AI's draft is
   // stored beside it, so we can learn how people edit what the AI writes.
   const [aiDraft, setAiDraft] = useState<string | null>(null)
-  // Which shape the current AI draft took; analytics only.
-  const [aiDraftAngle, setAiDraftAngle] = useState<string | null>(null)
+  // Which template the AI draft on screen used. A tone change keeps it, and
+  // the send event reports it.
+  const [aiDraftTemplate, setAiDraftTemplate] = useState<string | null>(null)
   const [seededMessage, setSeededMessage] = useState<string | null>(null)
   const usedImproveRef = useRef(false)
   // The AI draft from before the change Undo takes back, so an undone
   // Improve does not leave its rejected words as the draft.
   const undoAiDraftRef = useRef<string | null>(null)
+  const undoTemplateRef = useRef<string | null>(null)
   // The candidate's words from just before the last AI change replaced
   // them. Typing clears it: going back would throw the typing away.
   const [undoText, setUndoText] = useState<string | null>(null)
   const [toneDrafts, setToneDrafts] = useState<
     Partial<Record<SocialTone, string>>
   >({})
+  // The template each remembered tone draft used, restored with it.
+  const toneTemplatesRef = useRef<Partial<Record<SocialTone, string | null>>>(
+    {},
+  )
 
   const [phoneListToken, setPhoneListToken] = useState<string | null>(null)
   // The build-status poll's handle — set from the same POST response as
@@ -1141,6 +1148,7 @@ export const SmsFlow = ({
       setOwnWords(true)
       setUndoText(null)
       setToneDrafts({})
+      toneTemplatesRef.current = {}
       setComposeContinueAttempts(0)
       resetDraftMutation()
       return
@@ -1168,12 +1176,13 @@ export const SmsFlow = ({
     const seededShown = loadMessage(seeded)
     setSeededMessage(initialScript ? seededShown : null)
     setAiDraft(null)
-    setAiDraftAngle(null)
+    setAiDraftTemplate(null)
     usedImproveRef.current = false
     seedUncheckedRef.current = initialScript || null
     setOwnWords(Boolean(initialScript))
     setUndoText(null)
     setToneDrafts({})
+    toneTemplatesRef.current = {}
     resetAudience()
     setPhoneListToken(null)
     setPhoneListBuildId(null)
@@ -1547,6 +1556,7 @@ export const SmsFlow = ({
     priorMessage: string,
     priorOwnWords: boolean,
     currentDraft?: string,
+    keepTemplate?: string,
   ) => {
     if (!nextPurpose) return
     if (nextPurpose === 'custom' && currentDraft === undefined) return
@@ -1570,12 +1580,14 @@ export const SmsFlow = ({
         ...(!surface.isServe && audience.selectedListId !== null
           ? { listId: audience.selectedListId }
           : {}),
+        ...(keepTemplate ? { template: keepTemplate } : {}),
       },
       {
-        onSuccess: ({ draft: generated, angle }) => {
+        onSuccess: ({ draft: generated, template }) => {
           if (requestId !== draftRequestRef.current) return
           setUndoText(priorOwnWords ? priorMessage : null)
           undoAiDraftRef.current = aiDraft
+          undoTemplateRef.current = aiDraftTemplate
           // The model writes the body only, so a fresh draft is composed
           // around it here: greeting, the identification (the body's
           // editable first sentence, replacing any the model wrote),
@@ -1595,13 +1607,14 @@ export const SmsFlow = ({
                 )
               : keepSystemRegions(generated)
           setAiDraft(loadMessage(full))
-          if (currentDraft === undefined) setAiDraftAngle(angle ?? null)
+          if (currentDraft === undefined) setAiDraftTemplate(template ?? null)
           if (currentDraft !== undefined) usedImproveRef.current = true
           setOwnWords(currentDraft !== undefined)
           // Only fresh drafts are remembered per tone: a polish is of the
           // candidate's words, which a tone switch must not swap away.
           if (currentDraft === undefined) {
             setToneDrafts((prev) => ({ ...prev, [nextTone]: full }))
+            toneTemplatesRef.current[nextTone] = template ?? null
           }
         },
         // A first draft that fails leaves nothing to write into, so the
@@ -1625,11 +1638,12 @@ export const SmsFlow = ({
       selected === 'custom' ? composeMessage('', footerCommittee) : ''
     loadMessage(start)
     setAiDraft(null)
-    setAiDraftAngle(null)
+    setAiDraftTemplate(null)
     setSeededMessage(null)
     usedImproveRef.current = false
     setOwnWords(selected === 'custom')
     setToneDrafts({})
+    toneTemplatesRef.current = {}
     resetDraftMutation()
     confirmedEventRef.current = null
     setStepId(isEventInvite(selected) ? 'details' : 'audience')
@@ -1642,11 +1656,11 @@ export const SmsFlow = ({
       draftRequestRef.current += 1
       setMessage('')
       setAiDraft(null)
-      setAiDraftAngle(null)
-      setAiDraftAngle(null)
+      setAiDraftTemplate(null)
       usedImproveRef.current = false
       setOwnWords(false)
       setToneDrafts({})
+      toneTemplatesRef.current = {}
       setUndoText(null)
       resetDraftMutation()
     }
@@ -1682,11 +1696,19 @@ export const SmsFlow = ({
       // Not re-checked: a generated entry was identified when it arrived,
       // and any other entry is the candidate's own typing.
       setAiDraft(loadMessage(remembered))
+      setAiDraftTemplate(toneTemplatesRef.current[nextTone] ?? null)
       // Undo belonged to the words just swapped out, not to this draft.
       setUndoText(null)
       return
     }
-    requestDraft(purpose, nextTone, message, ownWords)
+    requestDraft(
+      purpose,
+      nextTone,
+      message,
+      ownWords,
+      undefined,
+      aiDraftTemplate ?? undefined,
+    )
   }
 
   const handleMessageChange = (value: string) => {
@@ -1792,6 +1814,7 @@ export const SmsFlow = ({
     resetDraftMutation()
     loadMessage(undoText)
     setAiDraft(undoAiDraftRef.current)
+    setAiDraftTemplate(undoTemplateRef.current)
     setUndoText(null)
     setOwnWords(true)
   }
@@ -2239,11 +2262,10 @@ export const SmsFlow = ({
       }),
       messageSource: messageSource(),
       usedImproveWithAi: usedImproveRef.current,
-      ...(!resumed && aiDraft !== null
-        ? {
-            aiDraftEditShare: editShare(aiDraft, composedMessage),
-            ...(aiDraftAngle ? { draftAngle: aiDraftAngle } : {}),
-          }
+      // The template the AI draft used. Whether it was edited is
+      // messageSource; the draft and the sent text are on the outreach row.
+      ...(!resumed && aiDraft !== null && aiDraftTemplate
+        ? { draftTemplate: aiDraftTemplate }
         : {}),
     })
     await onScheduled()

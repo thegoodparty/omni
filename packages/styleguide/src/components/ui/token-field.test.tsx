@@ -158,6 +158,15 @@ describe('TokenField', () => {
     expect(ref.current?.getSelection()).toEqual({ start: 17, end: 21 })
   })
 
+  it('says whether the cursor has been in the field', async () => {
+    const { box, ref } = await mount()
+    expect(ref.current?.hasCursor()).toBe(false)
+    act(() => {
+      box.dispatchEvent(new FocusEvent('focus'))
+    })
+    expect(ref.current?.hasCursor()).toBe(true)
+  })
+
   it('rewrites the selected text in place and keeps tokens', async () => {
     const { editor, ref, onChange } = await mount({
       value: 'Hi {first_name}, vote now. Reply STOP to opt out.',
