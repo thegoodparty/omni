@@ -23,4 +23,9 @@ describe('smsStyleTransform', () => {
   it('takes the style off words that already have it', () => {
     expect(smsStyleTransform('𝗩𝗼𝘁𝗲', 'bold')('𝗩𝗼𝘁𝗲')).toBe('Vote')
   })
+
+  it('takes the style off a selection that includes a merge tag', () => {
+    expect(smsStyleTransform('𝗛𝗶 {first_name}', 'bold')('𝗛𝗶 ')).toBe('Hi ')
+    expect(smsStyleTransform('𝗛𝗶 {{first_name}}', 'bold')('𝗛𝗶 ')).toBe('Hi ')
+  })
 })

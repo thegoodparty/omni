@@ -27,16 +27,21 @@ const styleChar = (char: string, style: SmsTextStyle): string => {
 export const applySmsStyle = (text: string, style: SmsTextStyle): string =>
   [...toPlainSmsText(text)].map((char) => styleChar(char, style)).join('')
 
+// Merge tags ({first_name}, {{first_name}}) are never restyled, so they are
+// left out of the already-styled check.
+const MERGE_TAG = /\{\{?[a-z_]+\}?\}/g
+
 // Pressing Bold on words that are already bold takes it off, as in any
 // editor.
 export const smsStyleTransform = (
   selected: string,
   style: SmsTextStyle,
 ): ((text: string) => string) => {
+  const text = selected.replace(MERGE_TAG, '')
   const isStyled =
-    /[A-Za-z0-9]/.test(toPlainSmsText(selected)) &&
-    applySmsStyle(selected, style) === selected
-  return isStyled ? toPlainSmsText : (text) => applySmsStyle(text, style)
+    /[A-Za-z0-9]/.test(toPlainSmsText(text)) &&
+    applySmsStyle(text, style) === text
+  return isStyled ? toPlainSmsText : (part) => applySmsStyle(part, style)
 }
 
 export const SMS_EMOJIS = [
