@@ -20,6 +20,9 @@ const readBudgetMs = (): number =>
 // A 311 row is a call category, not something a person said.
 const NOT_A_COMMENT_SOURCE = '311'
 const IN_DISTRICT = 'verified_in_district'
+// Tier 4 is someone asking for their own project, permit, business or event.
+// It is real, but it is not what residents are saying.
+const SELF_INTERESTED_TIER = 4
 const UNRANKED_TIER = 9
 
 type PlacedRow = ResidentVoiceRow & { lat: number; lon: number }
@@ -36,8 +39,8 @@ const byRank = (a: ResidentVoiceRow, b: ResidentVoiceRow): number =>
   a.id.localeCompare(b.id)
 
 // Which comments the map shows: the real ones that can be placed inside the
-// district first, best tier then display rank, then the district's
-// synthesized ones to fill what is left.
+// district first, best tier then display rank and never tier 4, then the
+// district's synthesized ones to fill what is left.
 export const pickResidentVoices = (
   rows: ResidentVoiceRow[],
 ): ResidentVoicesResponse => {
@@ -46,6 +49,7 @@ export const pickResidentVoices = (
       (row): row is PlacedRow =>
         !row.isSynthetic &&
         row.source !== NOT_A_COMMENT_SOURCE &&
+        row.tier !== SELF_INTERESTED_TIER &&
         row.locationStatus === IN_DISTRICT &&
         isPlaced(row),
     )

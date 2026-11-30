@@ -158,7 +158,7 @@ describe('GET /v1/resident-voices', () => {
     stubWarehouse([
       row('real-a', 'Fix the lights at the ball field.', {
         source: 'written_comment',
-        tier: 4,
+        tier: 3,
       }),
     ])
 
@@ -187,6 +187,35 @@ describe('GET /v1/resident-voices', () => {
 
     expect(res.data.voices.map((voice) => voice.id)).toEqual(['real-a'])
     expect(res.data.syntheticCount).toBe(0)
+  })
+
+  it('leaves out tier 4 rows, and fills their places with synthetic ones', async () => {
+    const slug = await seedOrg()
+    stubDistrict()
+    stubWarehouse([
+      ...SYNTHETIC_ROWS,
+      row('own-1', 'Please approve the variance for my garage.', {
+        tier: 4,
+        rank: 1,
+      }),
+      row('own-2', 'Our festival needs the street closed in June.', {
+        tier: 4,
+        rank: 2,
+      }),
+      row('real-a', 'The park lights are out again.', { tier: 3, rank: 9 }),
+    ])
+
+    const res = await read(slug)
+
+    expect(res.data.voices.map((voice) => voice.id)).toEqual([
+      'real-a',
+      'made-up-1',
+      'made-up-2',
+      'made-up-3',
+      'made-up-4',
+      'made-up-5',
+    ])
+    expect(res.data.syntheticCount).toBe(5)
   })
 
   it('leaves out rows with no point or not placed inside the district', async () => {

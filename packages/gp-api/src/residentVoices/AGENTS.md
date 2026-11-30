@@ -14,9 +14,12 @@ most (`RESIDENT_VOICES_MAX`).
   webapp skips the map on an empty list. A read that works logs
   `resident voices read` with its counts.
 - **The rule is `pickResidentVoices`**, the design's `pickVoices`: real
-  comments first (not synthetic, source not `311`, `location_status`
-  `verified_in_district`, has a point), by tier then `display_rank`; then the
-  district's synthetic rows by `display_rank` until there are six.
+  comments first (not synthetic, source not `311`, tier not 4,
+  `location_status` `verified_in_district`, has a point), by tier then
+  `display_rank`; then the district's synthetic rows by `display_rank` until
+  there are six. Tier 4 is someone asking for their own project, permit,
+  business or event: real, but not what residents are saying (Olly Farshi,
+  Nov 30).
 - **Nothing else crosses.** The statement selects no name, user or campaign
   id, topic or date, and the response carries no source or tier. The point is
   already fuzzed in the table. Every card looks the same; `synthetic` exists
