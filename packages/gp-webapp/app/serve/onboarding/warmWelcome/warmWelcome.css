@@ -2002,21 +2002,29 @@
 .ww .picks {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 16px;
-  width: min(760px, 100%);
+  gap: 12px;
+  width: min(440px, 100%);
 }
-@media (min-width: 720px) {
+@media (min-width: 960px) {
   .ww .picks {
     grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+    width: min(920px, 100%);
+  }
+  .ww .pk {
+    padding: 20px 20px 18px;
+  }
+  .ww .pk .t {
+    min-height: calc(2 * var(--lh-heading) * 1em);
   }
 }
 .ww .pk {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-lg);
-  padding: 18px 18px 16px;
+  padding: 16px 18px;
   background: var(--surface);
   cursor: pointer;
   text-align: left;
@@ -2048,46 +2056,41 @@
   font-weight: 600;
   font-size: var(--t-body);
   line-height: var(--lh-heading);
+  text-wrap: balance;
 }
 .ww .pk .facts {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 14px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
 }
 .ww .pk .row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: var(--t-small);
-  line-height: 1.3;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
 }
 .ww .pk .k {
   color: var(--subtle);
-}
-.ww .pk .row b {
-  font-weight: 600;
-}
-.ww .pill {
-  font-size: var(--t-caption);
-  font-weight: 600;
-  border-radius: 9999px;
-  padding: 2px 9px;
+  font-size: var(--t-small);
+  line-height: 1.3;
   white-space: nowrap;
 }
-.ww .pill.weeks {
+.ww .pk .row b {
+  font-family: var(--outfit);
+  font-weight: 600;
+  font-size: var(--t-body);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.ww .pk .row b.weeks {
   color: var(--success);
-  background: var(--success-subtle);
 }
-.ww .pill.months {
+.ww .pk .row b.months {
   color: var(--link);
-  background: var(--info-subtle);
 }
-.ww .pill.year {
+.ww .pk .row b.year {
   color: #9a5b00;
-  background: #fff3df;
 }
 .ww .mapnote {
   font-size: var(--t-footnote);
@@ -2404,21 +2407,6 @@
   .ww .bars button {
     min-height: 32px;
     padding: 13px 0;
-  }
-}
-@media (max-width: 719px) {
-  .ww .pk {
-    padding: 14px 16px;
-    gap: 10px;
-  }
-  .ww .pk .facts {
-    flex-direction: row;
-    justify-content: space-between;
-    gap: 12px;
-    padding-top: 10px;
-  }
-  .ww .pk .row {
-    gap: 6px;
   }
 }
 @media (max-width: 480px) {

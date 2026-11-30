@@ -37,7 +37,7 @@ const PULSE_AFTER_MS = 400
 const AFTER_WIN_WAIT_MS = 200
 const WORD_STAGGER_MS = 55
 
-const PILL_CLASS: Record<FirstWin, string> = {
+const WIN_CLASS: Record<FirstWin, string> = {
   weeks: 'weeks',
   months: 'months',
   year_or_more: 'year',
@@ -225,9 +225,9 @@ export const PrioritiesStep = ({
                     </span>
                     <span className="row">
                       <span className="k">{copy.firstWin}</span>
-                      <span className={`pill ${PILL_CLASS[card.firstWin]}`}>
+                      <b className={WIN_CLASS[card.firstWin]}>
                         {copy.firstWinWord[card.firstWin]}
-                      </span>
+                      </b>
                     </span>
                   </span>
                 </Tap>
