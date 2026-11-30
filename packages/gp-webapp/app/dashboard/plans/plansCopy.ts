@@ -29,21 +29,21 @@ export const PLAN_COLUMNS: PlanColumn[] = [
   {
     plan: 'free',
     name: 'Free',
-    caption: 'To get started',
+    caption: 'Just getting started',
     price: formatPlanCents(0),
     cta: null,
   },
   {
     plan: 'pro',
     name: 'Pro',
-    caption: 'For you on your own',
+    caption: 'Best for smaller races',
     price: formatPlanCents(PLAN_PRICING.proCents),
     cta: `Join Pro for ${formatPlanCents(PLAN_PRICING.proCents)}`,
   },
   {
     plan: 'team',
     name: 'Team',
-    caption: 'For you and your team',
+    caption: 'Best for bigger races with a team',
     price: formatPlanCents(PLAN_PRICING.teamCents),
     cta: `Join Team for ${formatPlanCents(PLAN_PRICING.teamCents)}`,
   },
@@ -144,7 +144,6 @@ export const PLANS_COPY = {
     plan === 'team'
       ? 'We recommend Team for you and your teammates.'
       : 'We recommend Pro for your campaign.',
-  recommended: 'Recommended',
   creditIncluded: `${formatPlanCents(PLAN_PRICING.includedCreditCents)} credit included`,
   creditWorth: `(worth ${INCLUDED_CREDIT_TEXTS.toLocaleString('en-US')} texts)`,
   everythingInPlus: (plan: string) => `Everything in ${plan}, plus`,

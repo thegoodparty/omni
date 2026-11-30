@@ -67,9 +67,7 @@ export const PlansTable = ({
                 <div className="flex flex-col items-center gap-2 py-2">
                   <PlanName plan={column.plan} name={column.name} />
                   <span className="text-sm font-normal text-muted-foreground">
-                    {column.plan === recommended
-                      ? PLANS_COPY.recommended
-                      : column.caption}
+                    {column.caption}
                   </span>
                   {/* The design has no price line: paid prices sit in the button label and Free is $0 by being the plan you start on. */}
                   <PlanCta
