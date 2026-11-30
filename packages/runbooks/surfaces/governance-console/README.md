@@ -54,11 +54,8 @@ accepted-gap routing between a ClickUp ticket and `instrument-analytics-event`, 
 `ship-pr`. The handoff's header carries `run_date`, which is the skill's fourth entry
 point beside a bare date, a Slack permalink, and no argument at all.
 
-One thing that does not survive the trip untranslated: this page's Queue A verbs are the
-reviewer's words (`accept`, `dismiss`, `defer`), and the gap state stores `accepted`,
-`dismissed`, `open`. `apply_seed_dispositions` skips an unrecognised value with only a
-stderr warning, so the mapping is not optional and its absence fails silently. It lives
-in the skill's Queue A table.
+Every verb this page offers must be named in that skill's file for its queue; a test in
+`test_governance_console_snapshot.py` fails when one is not.
 
 The failure mode is deliberately visible: if you never paste the handoff, nothing
 happened, and Thursday's digest says so. A background sync would fail more quietly.
@@ -325,7 +322,7 @@ digest raising the item again.
 | Flagged causes | a `cause:` row in `monitored_events.yaml` |
 | Instrumentation gaps | `instrumentation_gaps.json` |
 | Watchlist proposals | an `events:` row added or removed, a `dismissed:` row, or a `kept:` row in `monitored_events.yaml` |
-| Registry vs semantic layer | a `metric:` row in `monitored_events.yaml` |
+| Registry vs semantic layer | a behavior edit or a `dismissed:` row with `metric:` in `monitored_events.yaml`, or a gp-data-platform PR |
 | Surface relabels | `instrumentation_data/surface_drift.json`, applied to Amplitude through `event-metadata` |
 | Product labels | the `product:` tag in Amplitude Govern through `event-metadata`, or a `dismissed:` row in `monitored_events.yaml` |
 

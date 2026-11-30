@@ -4,6 +4,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 import analytics_event_health as aeh
 import governance_console_snapshot as gcs
 
@@ -1135,12 +1137,32 @@ def test_a_missing_label_is_offered_label_and_a_conflict_fix_never_both():
     assert missing["recommended"] == "label"
 
 
+TRIAGE_SKILL = Path(__file__).resolve().parents[4] / ".claude/skills/triage-instrumentation-gaps"
+
+
 def test_label_verbs_are_the_triage_skills_queue_e_verbs():
-    skill = (Path(__file__).resolve().parents[4]
-             / ".claude/skills/triage-instrumentation-gaps/SKILL.md").read_text()
+    skill = (TRIAGE_SKILL / "queue-d-e-labels.md").read_text()
     queue_e = skill.split("## Queue E: product labels", 1)[1].split("\n## ", 1)[0]
     for verb in gcs.LABEL_VERBS:
         assert f"| `{verb}`" in queue_e, verb
+
+
+@pytest.mark.parametrize("verbs, queue_file", [
+    ({**gcs.FLAG_VERBS, "unwatch": ""}, "queue-0-flags.md"),
+    (gcs.GAP_VERBS, "queue-a-gaps.md"),
+    ({**gcs.PROPOSAL_VERBS, **gcs.REMOVAL_VERBS}, "queue-b-watchlist.md"),
+    (gcs.ALIGNMENT_VERBS, "queue-c-alignment.md"),
+    (gcs.SURFACE_VERBS, "queue-d-e-labels.md"),
+])
+def test_every_console_verb_is_mapped_in_its_triage_queue_file(verbs, queue_file):
+    # A handoff verb the skill does not name is a ruling the applying session has to
+    # guess at; fix_omni and draft_upstream went unmapped this way until DATA-2716.
+    import re
+
+    text = (TRIAGE_SKILL / queue_file).read_text()
+    missing = [v for v in verbs
+               if not re.search(rf"^\|\s*`{re.escape(v)}`", text, re.MULTILINE)]
+    assert not missing, f"{queue_file} has no verb-table row for: {missing}"
 
 
 def test_label_rows_get_event_cards_and_their_evidence_has_column_labels():
