@@ -73,6 +73,16 @@ def test_add_event_skips_a_behavior_instrument(path):
     assert message.startswith("skipped") and path.read_text() == before
 
 
+def test_a_page_path_surface_does_not_claim_the_bare_event(tmp_path):
+    # The monitor watches it as "Viewed[path=/dashboard]", not site-wide "Viewed".
+    p = tmp_path / "m.yaml"
+    p.write_text("events:\n  - {event: \"A\", product: win, family: f, floor: null, owner: TBD}\n"
+                 "behaviors:\n  - id: b\n    surfaces:\n      - path: x.tsx\n"
+                 "        instrumented_by: Viewed\n        page_path: /dashboard\n")
+    assert me.add_event(p, "Viewed", "win_dashboard").startswith("added")
+    assert me.add_event(p, "Viewed[path=/dashboard]", "win_dashboard").startswith("skipped")
+
+
 def test_dismiss_event_with_metric_and_its_membership_is_per_metric(path):
     me.dismiss(path, event="Robocall - Scheduled", metric="win_activated_users",
                reason='draft "create", not pay', date="2026-11-30")

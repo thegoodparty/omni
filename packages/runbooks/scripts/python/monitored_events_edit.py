@@ -28,6 +28,7 @@ from pathlib import Path
 import yaml
 
 import analytics_event_health as aeh
+import behavior_registry as br
 import sem_anchors
 
 _TOP_LEVEL_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):")
@@ -103,7 +104,7 @@ def add_event(path: Path, event: str, family: str) -> str:
         return f"skipped: {event!r} is already an events: row"
     for behavior in _rows(doc, "behaviors"):
         for surface in behavior.get("surfaces") or []:
-            if isinstance(surface, Mapping) and surface.get("instrumented_by") == event:
+            if isinstance(surface, Mapping) and br.surface_key(dict(surface)) == event:
                 return (f"skipped: {event!r} is already monitored as behavior "
                         f"{behavior.get('id')!r}'s instrument")
     product = "win" if family.startswith("win") else "serve"
