@@ -109,9 +109,10 @@ const LINK_SHORTENER_PATTERN = new RegExp(
 )
 
 // Bold and italic in a text are Unicode lookalike letters (the compose bar
-// writes them), which no plain-text test matches. Every rule reads the
-// message through this, so a styled restricted word cannot slip past and a
-// styled name still counts. Only that block is folded: NFKC on the whole
+// writes them), which no plain-text test matches. The word, link and name
+// rules read the message through this, so a styled restricted word cannot
+// slip past and a styled name still counts; the opt-out and disclaimer are
+// checked as sent. Only that block is folded: NFKC on the whole
 // message would also rewrite characters the candidate typed on purpose.
 export const toPlainSmsText = (script: string): string =>
   script.replace(/[\u{1D400}-\u{1D7FF}]/gu, (char) => char.normalize('NFKC'))
