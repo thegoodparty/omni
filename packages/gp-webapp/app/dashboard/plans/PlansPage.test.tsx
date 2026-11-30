@@ -211,6 +211,19 @@ describe('PlansPage', () => {
     ).toBeInTheDocument()
   })
 
+  it('describes each feature under its title on the phone cards', () => {
+    render(<PlansPage highlightTeam={false} backTo={null} />)
+    const pro = within(screen.getByTestId('plan-card-pro'))
+    expect(
+      pro.getByText('Find voters and build target lists'),
+    ).toBeInTheDocument()
+    expect(
+      within(screen.getByTestId('plan-card-team')).getByText(
+        'Add a campaign manager and volunteers',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('tags the credit as a Bonus on the phone cards', () => {
     render(<PlansPage highlightTeam={false} backTo={null} />)
     expect(
