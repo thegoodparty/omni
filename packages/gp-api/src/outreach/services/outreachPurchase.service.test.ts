@@ -255,6 +255,34 @@ describe('OutreachPurchaseHandlerService', () => {
     })
   })
 
+  describe('getProductName', () => {
+    it('names a non-p2p send by its count', async () => {
+      await expect(
+        service.getProductName(
+          { ...baseMetadata, campaignId: 1, outreachType: 'text' },
+          calcTextAmountInCents(500),
+        ),
+      ).resolves.toBe('Text outreach: 500 texts')
+    })
+
+    it('names a p2p send by the texts billed off its list', async () => {
+      mockServerLeadsLoaded(1240)
+
+      await expect(
+        service.getProductName({ ...baseMetadata, campaignId: 1 }, 0),
+      ).resolves.toBe('Text outreach: 1,240 texts')
+    })
+
+    it('names a hold by the texts its amount covers', async () => {
+      await expect(
+        service.getProductName(
+          { ...baseMetadata, campaignId: 1, winSmsHoldBillingEnabled: true },
+          calcTextAmountInCents(800),
+        ),
+      ).resolves.toBe('Text outreach: 800 texts')
+    })
+  })
+
   describe('calculateAmount', () => {
     it("uses server-side pricing off the draft's own list", async () => {
       mockServerLeadsLoaded(500)

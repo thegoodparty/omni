@@ -17,6 +17,7 @@ import {
 import { MAX_AUDIENCE_RECIPIENTS } from 'src/contacts/utils/audienceResolution.util'
 import { OrganizationsService } from 'src/organizations/services/organizations.service'
 import { PurchaseHandler } from 'src/payments/purchase.types'
+import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { FREE_TEXTS_OFFER } from 'src/shared/constants/freeTextsOffer'
 import {
   calcTextAmountInCents,
@@ -210,6 +211,29 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
     )
     const remainder = undiscounted - creditCents
     return remainder < WIN_SMS_HOLD_MIN_CENTS && creditCents > 0 ? 0 : remainder
+  }
+
+  // The texts this checkout pays for. A hold covers exactly the texts its
+  // amount buys (the same count the send cap is set to); otherwise it is the
+  // send's whole count, free texts and credit included.
+  async getProductName(
+    metadata: OutreachPurchaseMetadata,
+    amountInCents: number,
+  ): Promise<string> {
+    const { contactCount, campaignId, outreachType, outreachId } = metadata
+    const count =
+      outreachType !== 'p2p'
+        ? contactCount
+        : metadata.winSmsHoldBillingEnabled
+          ? maxTextsForAmountInCents(amountInCents)
+          : campaignId
+            ? await this.resolveBilledContactCount(
+                await this.findPayableDraft(outreachId, campaignId),
+                campaignId,
+                contactCount,
+              )
+            : contactCount
+    return outreachPaymentDescription('text', count)
   }
 
   // What reserve() would take for this send: min(balance, estimate), and

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { subMinutes } from 'date-fns'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import type { JobRun, ScheduleData } from '@/jobs/jobs.registry'
@@ -290,6 +291,7 @@ export class OutreachRobocallFreshChargeService extends createPrismaBase(
           outreachId: String(outreachId),
           userId: userId != null ? String(userId) : '',
         },
+        description: outreachPaymentDescription('robocall', completedCallCount),
       })
     } catch (err) {
       if (err instanceof StripeChargeDeclinedError) {

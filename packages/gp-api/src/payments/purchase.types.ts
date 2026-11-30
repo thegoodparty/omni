@@ -61,6 +61,11 @@ export type CheckoutSessionPaymentFailedHandler<Metadata> = (
 export interface PurchaseHandler<Metadata> {
   validatePurchase(metadata: Metadata): Promise<void | Stripe.PaymentIntent>
   calculateAmount(metadata: Metadata): Promise<number>
-  getProductName?(metadata: Metadata): string
+  // Called after calculateAmount, with what it returned, so a handler can
+  // name what was bought ("Text outreach: 1,240 texts").
+  getProductName?(
+    metadata: Metadata,
+    amountInCents: number,
+  ): string | Promise<string>
   getProductDescription?(metadata: Metadata): string | undefined
 }
