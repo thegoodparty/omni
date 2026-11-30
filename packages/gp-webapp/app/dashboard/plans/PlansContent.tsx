@@ -18,9 +18,6 @@ export const PlansContent = ({
 }: PlansContentProps): React.JSX.Element => {
   const { plan: currentPlan, heldPlan, onSubscription } = usePlan()
   const highlighted: PlanKey = highlightTeam ? 'team' : 'pro'
-  // Only a Free campaign is told which plan we recommend.
-  const recommended: PlanKey | null =
-    currentPlan === 'free' ? highlighted : null
   const offerFor = (plan: PlanKey): { href: string | null } | null => {
     const column = planColumnsFor(heldPlan, onSubscription).find(
       (c) => c.plan === plan,
@@ -49,7 +46,6 @@ export const PlansContent = ({
           heldPlan={heldPlan}
           onSubscription={onSubscription}
           highlighted={highlighted}
-          recommended={recommended}
           offerFor={offerFor}
         />
       </div>
@@ -59,7 +55,6 @@ export const PlansContent = ({
           heldPlan={heldPlan}
           onSubscription={onSubscription}
           highlighted={highlighted}
-          recommended={recommended}
           offerFor={offerFor}
         />
       </div>

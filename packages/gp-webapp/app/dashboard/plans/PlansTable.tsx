@@ -25,8 +25,6 @@ interface PlansTableProps {
   heldPlan: PlanKey
   onSubscription?: boolean
   highlighted: PlanKey
-  // The plan to caption "Recommended"; null for a campaign that is not on Free.
-  recommended: PlanKey | null
   offerFor: (plan: PlanKey) => { href: string | null } | null
 }
 
@@ -37,7 +35,6 @@ export const PlansTable = ({
   heldPlan,
   onSubscription,
   highlighted,
-  recommended,
   offerFor,
 }: PlansTableProps): React.JSX.Element => (
   <Card className="px-6">
@@ -47,16 +44,9 @@ export const PlansTable = ({
         <TableHeader>
           <TableRow>
             <TableHead className="align-middle">
-              <div className="flex flex-col gap-1">
-                <span className="text-base font-semibold text-foreground">
-                  {PLANS_COPY.compare}
-                </span>
-                {recommended && (
-                  <span className="text-sm font-normal text-muted-foreground">
-                    {PLANS_COPY.recommend(recommended)}
-                  </span>
-                )}
-              </div>
+              <span className="text-base font-semibold text-foreground">
+                {PLANS_COPY.compare}
+              </span>
             </TableHead>
             {planColumnsFor(heldPlan, onSubscription).map((column) => (
               <TableHead

@@ -21,8 +21,6 @@ interface PlanCardsProps {
   heldPlan: PlanKey
   onSubscription?: boolean
   highlighted: PlanKey
-  // The plan the page recommends; null for a campaign that is not on Free.
-  recommended: PlanKey | null
   offerFor: (plan: PlanKey) => { href: string | null } | null
 }
 
@@ -35,7 +33,6 @@ export const PlanCards = ({
   heldPlan,
   onSubscription,
   highlighted,
-  recommended,
   offerFor,
 }: PlanCardsProps): React.JSX.Element => {
   const rank = (plan: PlanKey): number =>
@@ -47,11 +44,6 @@ export const PlanCards = ({
     PLAN_COLUMNS.find((c) => c.plan === highlighted)?.name ?? ''
   return (
     <div className="flex flex-col gap-4">
-      {recommended && (
-        <p className="text-sm text-muted-foreground">
-          {PLANS_COPY.recommend(recommended)}
-        </p>
-      )}
       {columns.map((column) => (
         <div
           key={column.plan}

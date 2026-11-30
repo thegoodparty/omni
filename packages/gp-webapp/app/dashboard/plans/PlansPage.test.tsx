@@ -147,10 +147,9 @@ describe('PlansPage', () => {
     expect(screen.queryByText(/Upgrade to Team anytime/)).toBeNull()
   })
 
-  it('recommends Pro under Compare plans and keeps every plan caption', () => {
+  it('captions every plan and tints Pro, with no recommendation line', () => {
     render(<PlansPage highlightTeam={false} backTo={null} />)
-    const header = screen.getByRole('columnheader', { name: /Compare plans/ })
-    expect(header).toHaveTextContent('We recommend Pro for your campaign.')
+    expect(screen.queryByText(/We recommend/)).toBeNull()
     const table = within(screen.getByRole('table'))
     expect(table.getByText('Just getting started')).toBeInTheDocument()
     expect(
@@ -159,20 +158,16 @@ describe('PlansPage', () => {
     expect(
       table.getByText('Best for bigger races with a team'),
     ).toBeInTheDocument()
-    expect(screen.getAllByTestId('recommended-panel')).toHaveLength(1)
+    expect(
+      screen.getByTestId('recommended-panel').closest('th'),
+    ).toHaveTextContent('Join Pro')
   })
 
-  it('recommends Team when opened from the invite gate', () => {
+  it('tints Team when opened from the invite gate', () => {
     render(<PlansPage highlightTeam backTo={null} />)
     expect(
-      screen.getByRole('columnheader', { name: /Compare plans/ }),
-    ).toHaveTextContent('We recommend Team for you and your teammates.')
-  })
-
-  it('says nothing about a recommendation for a campaign already on a paid plan', () => {
-    mockPlan.current = 'pro'
-    render(<PlansPage highlightTeam={false} backTo={null} />)
-    expect(screen.queryByText(/We recommend/)).toBeNull()
+      screen.getByTestId('recommended-panel').closest('th'),
+    ).toHaveTextContent('Join Team')
   })
 
   it('lists the rows in the Nov 23 order with the new copy', () => {
