@@ -41,14 +41,18 @@ const PlansSheetHost = (): React.JSX.Element => {
         if (!next) window.history.replaceState(null, '', withPlansParam(null))
       }}
       wide
+      headerless
       header={
         <DrawerTitle className="sr-only">{PLANS_COPY.heading}</DrawerTitle>
       }
     >
-      <PlansContent
-        highlightTeam={shownPlan === 'team'}
-        checkoutBackTo={plansSheetReturnHref(pathname ?? '', shownPlan)}
-      />
+      {/* No header row here, so the content only clears the corner X. */}
+      <div className="pt-10">
+        <PlansContent
+          highlightTeam={shownPlan === 'team'}
+          checkoutBackTo={plansSheetReturnHref(pathname ?? '', shownPlan)}
+        />
+      </div>
     </OutreachSheet>
   )
 }
