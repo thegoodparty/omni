@@ -1100,7 +1100,7 @@ var ProductMap = (function () {
     name: 'Create a door-knocking route',
     route: '/dashboard/door-knocking',
     src: 'packages/gp-webapp/app/dashboard/door-knocking/native/createFlow/CreateListFlow.tsx + createFlowSteps.ts',
-    note: 'five steps on the outreach shell, a sixth for an event invite or a question, and a closing screen',
+    note: 'five steps on the outreach shell, and a sixth for an event invite or a question',
     intro: [
       'warn',
       'One event pair covers every step',
@@ -1194,16 +1194,6 @@ var ProductMap = (function () {
           ['Voter Outreach - Flow Step Viewed', 'draw'],
           ['Voter Outreach - Flow Step Completed', 'draw'],
         ],
-      },
-      {
-        id: 'success',
-        t: 'Your campaign is ready',
-        state: 'none',
-        evs: [],
-        empty: {
-          src: 'packages/gp-webapp/app/dashboard/door-knocking/native/createFlow/CreateCampaignSuccess.tsx',
-          why: 'The closing screen sits outside the stepper, so the shell fires no Flow Step event here, and the screen has no <code>trackEvent</code> of its own. The campaign was already created on the step before, so this screen adds no drop-off of its own.',
-        },
       },
     ],
     offstep: {
