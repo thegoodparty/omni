@@ -31,18 +31,20 @@ import {
   PLAN_BONUS_PILL,
   PRO_COPY,
   PRO_COPY_SMS_CLOSED,
+  VOTER_DATA_PRO_COPY,
   withPlanPriceBullet,
-  type GateChannel,
+  type PitchChannel,
 } from './gateCopy'
 
 const CHANNEL_ICON: Record<
-  GateChannel,
+  PitchChannel,
   ComponentType<{ className?: string }>
 > = {
   sms: MessageSquareIcon,
   robocall: PhoneIcon,
   door: DoorOpenIcon,
   'phone-bank': HeadsetIcon,
+  'voter-data': UsersIcon,
 }
 
 // Each channel's tint: the design's `CHANNEL_TINT`, a brand-palette 200 step
@@ -51,7 +53,7 @@ const CHANNEL_ICON: Record<
 // header and the check circles sit at fractions of it so the icon circle
 // still reads against the header behind it.
 const CHANNEL_TINT: Record<
-  GateChannel,
+  PitchChannel,
   { border: string; header: string; circle: string; check: string }
 > = {
   sms: {
@@ -78,10 +80,16 @@ const CHANNEL_TINT: Record<
     circle: 'bg-brand-red-200',
     check: 'bg-brand-red-200/55',
   },
+  'voter-data': {
+    border: 'border-brand-midnight-200',
+    header: 'bg-brand-midnight-200/45',
+    circle: 'bg-brand-midnight-200',
+    check: 'bg-brand-midnight-200/55',
+  },
 }
 
 interface ProPitchPanelProps {
-  channel: GateChannel
+  channel: PitchChannel
   hideValue?: boolean
   verifyDefaultOpen?: boolean
 }
@@ -102,7 +110,11 @@ export const ProPitchPanel = ({
   const tint = CHANNEL_TINT[channel]
   const ChannelIcon = sellsClosedSms ? UsersIcon : CHANNEL_ICON[channel]
   const planPitch = useContextualPlanPitch()
-  const baseCopy = sellsClosedSms ? PRO_COPY_SMS_CLOSED : PRO_COPY[channel]
+  const baseCopy = sellsClosedSms
+    ? PRO_COPY_SMS_CLOSED
+    : channel === 'voter-data'
+      ? VOTER_DATA_PRO_COPY
+      : PRO_COPY[channel]
   const pitch = planPitch.enabled
     ? withPlanPriceBullet(baseCopy, planPitch)
     : baseCopy
