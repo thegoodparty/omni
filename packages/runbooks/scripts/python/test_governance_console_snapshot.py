@@ -79,7 +79,7 @@ def test_build_flag_queue_groups_by_cause_and_keeps_the_digest_key():
         _record(event_type="B", rank=2, status="dormant",
                 call_site_count=0, call_site_retired_date="2026-09-01"),
         _record(event_type="C", rank=7, status="instrumented_never_observed"),
-    ], "dismissed_causes": {}}
+    ]}
 
     queue = gcs.build_flag_queue(report)
 
@@ -100,47 +100,11 @@ def test_build_flag_queue_leads_with_the_cause_holding_an_okr_break():
                 call_site_count=0, call_site_retired_date="2026-09-01"),
         _record(event_type="OKR", rank=6, elevated=True, okr="activated_serve_users"),
         _record(event_type="D", rank=6, elevated=True),
-    ], "dismissed_causes": {}}
+    ]}
     queue = gcs.build_flag_queue(report)
     assert queue[0]["okr_break"] == ["OKR"]
     assert all(item["okr_break"] == [] for item in queue[1:])
     assert [item["rank"] for item in queue[1:]] == sorted(item["rank"] for item in queue[1:])
-
-
-def test_build_flag_queue_marks_undismissable_causes():
-    report = {"flagged": [
-        _record(event_type="Counter", rank=0, status="active",
-                call_site_count=0, event_count_30d=1471),
-    ], "dismissed_causes": {}}
-
-    [item] = gcs.build_flag_queue(report)
-
-    assert item["id"] == "counter_blind_spot"
-    assert item["dismissable"] is False
-
-
-def test_build_flag_queue_marks_a_dated_call_site_cause_dismissable():
-    report = {"flagged": [
-        _record(event_type="A", rank=2, status="dormant",
-                call_site_count=0, call_site_retired_date="2026-09-01"),
-    ], "dismissed_causes": {}}
-
-    [item] = gcs.build_flag_queue(report)
-
-    assert item["id"] == "call_site_removed@2026-09-01"
-    assert item["dismissable"] is True
-
-
-def test_build_flag_queue_carries_an_existing_dismissal_rather_than_hiding_it():
-    report = {"flagged": [
-        _record(event_type="A", rank=7, status="instrumented_never_observed",
-                dismissed_cause="Serve has not shipped yet"),
-    ], "dismissed_causes": {"never_observed": "Serve has not shipped yet"}}
-
-    [item] = gcs.build_flag_queue(report)
-
-    assert item["dismissed"] == {"reason": "Serve has not shipped yet"}
-    assert item["count"] == 1
 
 
 def test_build_flag_queue_evidence_carries_what_a_ruling_needs():
@@ -148,7 +112,7 @@ def test_build_flag_queue_evidence_carries_what_a_ruling_needs():
         _record(event_type="A", rank=1, status="orphaned_firing",
                 event_count_30d=373, last_seen_date="2026-09-13",
                 divergence="declared not-in-use but still firing"),
-    ], "dismissed_causes": {}}
+    ]}
 
     [item] = gcs.build_flag_queue(report)
 
@@ -182,7 +146,7 @@ def test_stranded_call_sites_recommend_a_govern_write_not_an_investigation():
     report = {"flagged": [
         _record(event_type="A", rank=2, status="dormant",
                 call_site_count=0, call_site_retired_date="2026-09-01"),
-    ], "dismissed_causes": {}}
+    ]}
 
     [item] = gcs.build_flag_queue(report)
 
@@ -194,7 +158,7 @@ def test_orphaned_firing_recommends_looking_because_it_points_both_ways():
     report = {"flagged": [
         _record(event_type="A", rank=1, status="orphaned_firing",
                 divergence="declared not-in-use but still firing"),
-    ], "dismissed_causes": {}}
+    ]}
 
     [item] = gcs.build_flag_queue(report)
 
@@ -206,24 +170,24 @@ def test_the_judgment_causes_get_no_recommendation():
         _record(event_type="A", rank=7, status="instrumented_never_observed"),
         _record(event_type="B", rank=8, status="dormant"),
         _record(event_type="C", rank=6, status="dormant", elevated=True),
-    ], "dismissed_causes": {}}
+    ]}
 
     queue = gcs.build_flag_queue(report)
 
     assert [item["recommended"] for item in queue] == ["", "", ""]
 
 
-def test_an_undismissable_cause_is_not_offered_the_dismiss_verb():
+def test_a_flag_is_never_offered_the_dismiss_verb():
     report = {"flagged": [
-        _record(event_type="Counter", rank=0, status="active",
+        _record(event_type="A", rank=2, status="active",
                 call_site_count=0, event_count_30d=1471),
-    ], "dismissed_causes": {}}
+    ]}
 
     [item] = gcs.build_flag_queue(report)
 
-    assert "dismiss" not in item["verbs"]
+    assert item["id"] == "call_site_removed@unknown"
     assert set(item["verbs"]) == {"govern", "ticket", "investigate"}
-    assert item["recommended"] == "ticket"
+    assert item["dismissable"] is False and item["dismissed"] is None
 
 
 # --- event cards --------------------------------------------------------------
@@ -372,6 +336,8 @@ def test_a_govern_correction_is_not_described_as_a_retirement():
 def test_a_permanent_verb_says_that_it_is_permanent():
     """Permanence is the property that decides how carefully a row is worth reading."""
     for queue, effects in gcs.VERB_EFFECTS.items():
+        if "dismiss" not in effects:
+            continue
         if queue == "surface":
             # Not forever like the other three: a relabel dismissal is read back
             # against the same signal, so it clears on its own once the event's code
@@ -392,22 +358,6 @@ def test_the_snapshot_carries_the_effects_once_not_per_item():
 
 
 # --- signal caveats -----------------------------------------------------------
-
-
-def test_the_counter_canary_carries_its_blind_spot_and_how_to_check():
-    """The worked example: the row that cost forty minutes on the first real run."""
-    report = {"flagged": [
-        _record(event_type="Counter", rank=0, status="active",
-                call_site_count=0, event_count_30d=1471),
-    ], "dismissed_causes": {}}
-
-    [item] = gcs.build_flag_queue(report)
-    caveat = item["caveat"]
-
-    assert "nothing in the code sends it" in caveat["means"]
-    assert "really was deleted" in caveat["wrong"]
-    assert "removal date" in caveat["check"]
-    assert "count_call_sites" in caveat["names"]
 
 
 PROSE_FIELDS = ("measured", "means", "wrong", "check")
@@ -472,7 +422,7 @@ def test_a_dated_call_site_cause_carries_the_same_caveat_as_an_undated_one():
                 call_site_count=0, call_site_retired_date="2026-09-01"),
         _record(event_type="B", rank=2, status="dormant",
                 call_site_count=0, call_site_retired_date="2026-07-14"),
-    ], "dismissed_causes": {}}
+    ]}
 
     first, second = gcs.build_flag_queue(report)
 
@@ -614,7 +564,6 @@ def test_evidence_carries_when_it_was_instrumented_and_how_long_ago():
         "run_date": "2026-09-28",
         "flagged": [_record(event_type="A", rank=7,
                             status="instrumented_never_observed")],
-        "dismissed_causes": {},
     }
     code = {"A": {"instrumented_commit": "abc", "instrumented_pr": "2002",
                   "instrumented_date": "2026-09-25"}}
@@ -632,7 +581,6 @@ def test_days_since_is_none_when_nothing_knows_the_date():
         "run_date": "2026-09-28",
         "flagged": [_record(event_type="A", rank=7,
                             status="instrumented_never_observed")],
-        "dismissed_causes": {},
     }
 
     [item] = gcs.build_flag_queue(report, {})
@@ -648,7 +596,6 @@ def test_a_never_fired_cause_explains_why_none_of_it_is_elevated():
         "run_date": "2026-09-28",
         "flagged": [_record(event_type="A", rank=7, family=None,
                             status="instrumented_never_observed")],
-        "dismissed_causes": {},
     }
 
     [item] = gcs.build_flag_queue(report, {})
@@ -665,7 +612,6 @@ def test_a_partly_elevated_cause_says_how_many_and_why():
             _record(event_type="B", rank=2, family="win_outreach", elevated=False,
                     call_site_count=0, call_site_retired_date="2026-09-01"),
         ],
-        "dismissed_causes": {},
     }
 
     [item] = gcs.build_flag_queue(report, {})
@@ -684,7 +630,6 @@ def test_evidence_puts_the_oldest_first_and_the_undated_last():
             _record(event_type="ancient", rank=7,
                     status="instrumented_never_observed"),
         ],
-        "dismissed_causes": {},
     }
     code = {
         "fresh": {"instrumented_commit": "a", "instrumented_pr": "1",
@@ -904,7 +849,7 @@ def test_main_wires_the_code_axis_into_the_written_snapshot(tmp_path):
                               "elevated_missing": [], "other_missing_count": 0},
         "flagged": [_record(event_type="E", rank=2, status="dormant",
                             call_site_count=0, call_site_retired_date="2026-09-01")],
-        "records": [], "proposals": [], "anchor_alignment": [], "dismissed_causes": {},
+        "records": [], "proposals": [], "anchor_alignment": [],
     })
     gaps = _write(tmp_path / "gaps.json", {})
     explorer = _write(tmp_path / "explorer.json", {
@@ -935,14 +880,13 @@ def test_main_refuses_a_missing_input(tmp_path, capsys):
 
 
 def test_no_flag_sentence_promises_a_silence_the_pipeline_cannot_write():
-    """Only a cause-level dismissal silences anything. A ticket, or any ruling on events
-    picked out of a cause, is raised again next run, and its sentence must say so."""
+    """Nothing silences a flag. A ticket on events picked out of a cause is raised again
+    next run, and its sentence must say so."""
     flags = gcs.VERB_EFFECTS["flags"]
 
+    assert "dismiss" not in flags
     assert "stop" not in flags["ticket"].lower()
-    for verdict in ("dismiss:event", "ticket:event"):
-        assert "raised again next run" in flags[verdict], verdict
-        assert "no expiry" not in flags[verdict] and "Permanent" not in flags[verdict]
+    assert "raised again next run" in flags["ticket:event"]
 
 
 # --- the surface queue ---------------------------------------------------------
@@ -1040,8 +984,7 @@ def test_a_report_without_removals_still_builds():
 
 
 def test_a_dormant_cause_with_a_watched_member_offers_unwatch():
-    report = {"flagged": [_record(event_type="W", rank=6, elevated=True)],
-              "dismissed_causes": {}}
+    report = {"flagged": [_record(event_type="W", rank=6, elevated=True)]}
 
     [item] = gcs.build_flag_queue(report)
 
@@ -1051,8 +994,7 @@ def test_a_dormant_cause_with_a_watched_member_offers_unwatch():
 
 
 def test_unwatch_is_not_offered_when_no_member_is_watched():
-    report = {"flagged": [_record(event_type="W", rank=6, elevated=True, on_watchlist=False)],
-              "dismissed_causes": {}}
+    report = {"flagged": [_record(event_type="W", rank=6, elevated=True, on_watchlist=False)]}
 
     [item] = gcs.build_flag_queue(report)
 
@@ -1061,8 +1003,7 @@ def test_unwatch_is_not_offered_when_no_member_is_watched():
 
 def test_unwatch_is_not_offered_on_a_non_dormant_cause():
     report = {"flagged": [_record(event_type="A", rank=2, call_site_count=0,
-                                  call_site_retired_date="2026-09-01")],
-              "dismissed_causes": {}}
+                                  call_site_retired_date="2026-09-01")]}
 
     [item] = gcs.build_flag_queue(report)
 
@@ -1083,8 +1024,7 @@ def test_a_gap_without_a_value_keeps_accept():
 
 
 def test_unwatch_is_not_offered_for_a_qualified_okr_legs_base_event():
-    report = {"flagged": [_record(event_type="W", rank=6, elevated=True, okr_base=True)],
-              "dismissed_causes": {}}
+    report = {"flagged": [_record(event_type="W", rank=6, elevated=True, okr_base=True)]}
 
     [item] = gcs.build_flag_queue(report)
 

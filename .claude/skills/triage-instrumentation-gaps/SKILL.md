@@ -111,8 +111,8 @@ credentials. Never rule on a guessed report.
 - **Read `books/analytics-governance-gotchas.md` before ruling on anything.** It is the
   symptom table of traps that produced confident, wrong verdicts here.
 - **Every write to `monitored_events.yaml` goes through `monitored_events_edit.py`**
-  (`add-event`, `dismiss`, `keep`, `remove-event`). It checks membership, refuses the two
-  undismissable causes, and edits as text. A hand edit is only for what it does not cover
+  (`add-event`, `dismiss`, `keep`, `remove-event`). It checks membership and edits as
+  text. A hand edit is only for what it does not cover
   (a behavior surface, a caveat, an `intents:` row), and then as text, never through a
   YAML dumper.
 - **Never edit product code.** An accepted gap becomes a ticket or goes to

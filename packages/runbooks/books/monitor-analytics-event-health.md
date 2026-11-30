@@ -76,9 +76,9 @@ queues.
 | instrumented_never_observed | found in code, not retired | never in catalog | possible broken instrumentation; flag once 30 days past `instrumented_date` (`NEVER_OBSERVED_GRACE_DAYS`). Before that it is counted in the digest as "too new to judge", not flagged. An undated row, or an elevated event (watchlist, onboarding, activation, compliance), gets no grace |
 | system | n/a | n/a | auto-tracked (`page`, `[Amplitude] …`); anomaly-watched, never a status flag |
 
-Severity ranks (0 = loudest): 0 OKR anchor dormant (latched), see DATA-2421, or counter
-blind spot — zero call sites but firing normally, a tooling alert, see DATA-2106 · 1 orphaned-firing / declared-not-in-use-still-firing · 2 call-site
-removed, name constant survives (DATA-2046) · 3 anomaly drop on an active elevated event · 4
+Severity ranks (0 = loudest): 0 OKR anchor dormant (latched), see DATA-2421 · 1
+orphaned-firing / declared-not-in-use-still-firing · 2 call-site removed, name constant
+survives (DATA-2046) · 3 anomaly drop on an active elevated event · 4
 anomaly drop on any active/system event · 5 intent divergence · 6 dormant elevated · 7
 instrumented-never-observed, past its 30-day grace · 8 dormant (collapsed to a single tail line in the digest).
 
@@ -117,8 +117,8 @@ follow-up when a flag needs a verdict.
 **Known gotchas, pitfalls, traps, false positives and false negatives** in this process are
 indexed as a symptom table in [analytics-governance-gotchas.md](analytics-governance-gotchas.md) —
 scan it before ruling on any flag. The plain words are spelled out here on purpose: the
-rank-0 and rank-2 sections below are two of the entries, and a search for "gotcha" or
-"pitfall" does not find a section headed "Rank 0 — counter blind spot".
+rank-2 section below is one of the entries, and a search for "gotcha" or "pitfall" does
+not find it by its heading.
 
 1. **Find the instrumentation.** `rg -F "<event_type>" packages/` in the omni repo. Note where
    it fires (gp-webapp `trackEvent` or gp-api `AnalyticsService.track`).
@@ -156,29 +156,9 @@ This flag's propose-and-confirm flow (never auto-decide):
    Govern (dev + prod), embedding the PR/commit as code-removal proof. The monitor itself
    never writes a status.
 
-Note: `call_site_count = 0` with the event **still firing normally** (active, no anomaly)
-never reaches rank 2 — it surfaces as rank 0 instead (below). Rank 2 requires a firing
-flatline (dormant, an anomaly drop on still-active code), **or** a 30-day window that
-straddles the call site's removal: firing that all predates `call_site_retired_date` is a
-fresh retirement draining, not a live event, so it takes the retirement path rather than
-the canary (DATA-2427).
-
-### Rank 0 — counter blind spot (DATA-2106)
-
-These render in their own digest section and are kept out of the triage queue and the Slack post: a bug in our counter should not compete for attention with a product finding.
-
-A rank-0 flag is a contradiction: the provenance CSV says zero call sites, but the event is
-firing normally. A client event cannot fire without a call site, so the call-site counter is
-blind to how the reference is written — not the event dead. Fix the counter, not the event:
-
-1. Find the real reference: `rg -F "<leaf key>" packages/gp-webapp` (search the leaf key,
-   e.g. `MediaRequested`, not the full key-path — the full path is exactly what the counter
-   failed to see).
-2. Identify the shape. Aliased (`const x = EVENTS.<prefix>`) and Prettier-wrapped key-paths
-   are counted since DATA-2106, so a rank-0 flag means a NEW shape.
-3. Extend `count_call_sites` in `scripts/python/amplitude_event_provenance_backfill.py`
-   (tests first), re-run the walk, and confirm the count is non-zero.
-4. Never route a rank-0 event into the rank-2 retirement propose-and-confirm flow.
+Note: an event **still firing normally** with `call_site_count = 0` also lands at rank 2
+(DATA-2721). Old app versions keep sending an event after its code goes, and when the
+provenance walk cannot date the removal the cause reads `call_site_removed@unknown`.
 
 ## Stage 3 — keep the watchlist honest (additions and removals)
 
@@ -286,14 +266,8 @@ legible only as part of a count.
 file is the longitudinal record, so every row a pass produced stays in it and a flag can
 still be traced across weeks.
 
-**Counter blind spots** sit in their own section, below the queue and outside it. They are
-our call-site counter failing to see a reference, not a product finding, and they are not
-posted to Slack. Fix the counter (see Rank 0 below).
-
-A cause someone has ruled on is struck through and still counted, never removed, so a
-cluster that keeps growing after it was waved through is still visible. Dismissing one is
-the triage skill's Queue 0. `okr_anchor_dormant` and `counter_blind_spot` cannot be
-dismissed: the loader refuses them and the digest prints a "Dismissal refused" line.
+A cause cannot be dismissed. It clears when it stops applying: the events are retired in
+Govern, re-pointed, or unwatched.
 
 ### Post the digest to Slack (`--slack`, DATA-2057 + DATA-2174)
 

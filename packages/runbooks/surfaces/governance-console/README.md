@@ -14,7 +14,7 @@ Design doc: `docs/superpowers/specs/2026-09-28-event-health-console-design.md`
 ## How you act on a row
 
 Rule on a row with the buttons. Each queue has its own verbs, in its own words: a flag
-can be fixed in Govern, dismissed, ticketed or looked into; a gap can be accepted,
+can be fixed in Govern, ticketed or looked into; a gap can be accepted,
 dismissed or deferred. The judgment is recorded the moment you click, in this browser,
 keyed by the run it was made against. Nothing is submitted, and a half-finished session
 loses nothing.
@@ -266,7 +266,7 @@ to files that already exist and are already read back. Per-event review needs
 this ticket and is not built. Until it is, a reviewed flag is a note in the handoff and
 the digest will raise it again.
 
-The same gap covers `dismiss` and `ticket` on events picked out of a cause. The only silencing write is a `cause:` row, which quiets every event under that cause, now and later, so a subset cannot be quieted without quieting the rest. The page says so in the tooltip and in the review panel (`dismiss:event` and `ticket:event` in `VERB_EFFECTS`), and the skill applies neither as a file write. They are raised again next run, and an event leaves the cause on its own once the cause stops applying to it.
+The same gap covers `ticket` on events picked out of a cause. Nothing silences a flag: the page says so in the tooltip and in the review panel (`ticket:event` in `VERB_EFFECTS`), and the skill applies it as a ticket, not a file write. The events are raised again next run, and an event leaves the cause on its own once the cause stops applying to it.
 
 Judgments live in `localStorage`, so they are per-browser and can be lost by clearing
 site data. That is deliberate for now: the artifact database only exists on a published
@@ -319,7 +319,7 @@ digest raising the item again.
 
 | Queue | Decision goes to |
 | --- | --- |
-| Flagged causes | a `cause:` row in `monitored_events.yaml` |
+| Flagged causes | Amplitude Govern through `event-metadata`, a ClickUp ticket, or an `events:` row removed from `monitored_events.yaml` |
 | Instrumentation gaps | `instrumentation_gaps.json` |
 | Watchlist proposals | an `events:` row added or removed, a `dismissed:` row, or a `kept:` row in `monitored_events.yaml` |
 | Registry vs semantic layer | a behavior edit or a `dismissed:` row with `metric:` in `monitored_events.yaml`, or a gp-data-platform PR |
@@ -354,13 +354,10 @@ ambiguity the card's fields resolve, and the explorer's copy should probably fol
   because that is the rule that makes the Slack digest post it red every run
   (`digest_triage.is_okr_break`, shared by both). By rank alone, a dormant OKR event (rank
   6) sat tenth of twelve while the digest called it the one thing to act on.
-- **Two causes can never be dismissed.** `okr_anchor_dormant` means a number the company
-  steers by is wrong right now; `counter_blind_spot` means our call-site counter is
-  blind, not that the event is dead. `load_cause_dismissals` refuses both and the digest
-  prints the refusal, so the page shows a note instead of an affordance.
-- **The cause key is shown verbatim** under each flag row (`call_site_removed@2026-09-01`).
-  That exact string is what a dismissal row has to carry, qualifier included, or it
-  silently matches nothing.
+- **A flag cannot be dismissed.** It clears when its cause stops applying. Triage
+  rules event by event, and a whole-cause silence was never used.
+- **The cause key is shown verbatim** under each flag row (`call_site_removed@2026-09-01`),
+  the same string the digest prints, so the two can be matched by eye.
 - **The snapshot is its own prior state.** Each build reads the file it is about to
   replace and takes `prior_flagged` from it. There is no second state file. A first
   build therefore reports every flag as new, which is correct and not a bug.
