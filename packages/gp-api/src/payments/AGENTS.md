@@ -56,14 +56,12 @@ ambiguous or missing links must be investigated, not inferred from email.
 `setIsPro` commits the link, entitlement, plan columns and upgrade timestamp
 under the campaign row lock. Replays don’t create another upgrade.
 
-**Cutover:** Dev and PR previews default to invoice-only Pro grants. Dev's
-release smoke test requires a real test-mode checkout webhook; previews
-exercise the same handler with the actual paid test invoice delivered
-in-process. Production keeps the legacy fallback until dev checkout and
-renewal pass and live Stripe delivers `invoice.paid` for both. Then set
-`stripeProInvoiceOnly=true` on the prod stack. Set it to `false` and redeploy
-through the release train to roll back. One-time and staff grants are
-unaffected.
+**Cutover:** All deployed environments default to invoice-only Pro grants.
+Dev's release smoke test requires a real test-mode checkout webhook;
+previews exercise the same handler with the actual paid test invoice
+delivered in-process. During rollout the old handlers remain available:
+set `stripeProInvoiceOnly=false` on the affected stack and redeploy through
+the release train to roll back. One-time and staff grants are unaffected.
 
 Where Pro state lives (there is no subscription table):
 
