@@ -738,6 +738,45 @@ describe('the warm welcome', () => {
     ])
   })
 
+  it('keeps a date they corrected on an earlier visit when they confirm it', async () => {
+    reduceMotion()
+    const user = userEvent.setup()
+    const calls = mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-meeting' }),
+      meetings: [
+        meetingRow(FIRST_MEETING, { meetingTime: '18:30', source: 'official' }),
+        meetingRow(addDays(TODAY, 40)),
+      ],
+    })
+    renderFlow()
+
+    await press(user, 'Yes, that’s it')
+    expect(
+      await heading(`${longDay(FIRST_MEETING)} it is.`),
+    ).toBeInTheDocument()
+    expect(calls.cleared).toBe(0)
+    expect(calls.stated).toEqual([])
+  })
+
+  it('clears a date they corrected earlier once they no longer know it', async () => {
+    reduceMotion()
+    const user = userEvent.setup()
+    const calls = mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-meeting' }),
+      meetings: [
+        meetingRow(FIRST_MEETING, { meetingTime: '18:30', source: 'official' }),
+      ],
+    })
+    renderFlow()
+
+    await press(user, 'That’s not right')
+    await press(user, 'I don’t know yet')
+    expect(
+      await heading('That’s okay. We’ll find it and let you know.'),
+    ).toBeInTheDocument()
+    expect(calls.cleared).toBe(1)
+  })
+
   it('stays on the date when a correction cannot be saved', async () => {
     reduceMotion()
     const user = userEvent.setup()

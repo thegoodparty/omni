@@ -387,19 +387,21 @@ const WarmWelcomeFlow = ({
     checkpoint(next)
   }
 
-  // A date the official corrects is saved, so their Meeting Briefing follows
-  // it. Confirming the date we found, or not knowing yet, clears one saved
-  // earlier.
+  // A date the official gives is saved, so their Meeting Briefing follows
+  // it, and confirming one they gave on an earlier visit keeps it. Confirming
+  // the date we found, or not knowing yet, clears one saved earlier.
   const [statedNow, setStated] = useState<boolean | null>(null)
   const stated = statedNow ?? statedEarlier
   const answerMeeting = async (next: MeetingAnswer): Promise<boolean> => {
     setSaving(true)
     try {
-      if (next.kind === 'corrected') {
-        await clientRequest('PUT /v1/meetings/first-meeting', {
-          meetingDate: toDayString(next.meeting.day),
-          meetingTime: toTimeString(next.meeting.startMinutes),
-        })
+      if (next.meeting?.source === 'picked') {
+        if (next.kind === 'corrected' || !stated) {
+          await clientRequest('PUT /v1/meetings/first-meeting', {
+            meetingDate: toDayString(next.meeting.day),
+            meetingTime: toTimeString(next.meeting.startMinutes),
+          })
+        }
         setStated(true)
       } else if (stated) {
         await clientRequest('DELETE /v1/meetings/first-meeting', {})
