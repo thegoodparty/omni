@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef } from 'react'
 
 // One rounded, non-interactive tint behind the recommended column, drawn from
-// inside its header cell so it has no breaks at row borders. It reaches 20px
-// above the header and 20px below the last row, which only a measurement of
+// inside its header cell so it has no breaks at row borders. It reaches 8px
+// above the header and 8px below the last row, which only a measurement of
 // the table can say, so it follows the table's height. Design: Piece-f36k.
-const OVERHANG_PX = 20
+const OVERHANG_PX = 8
 
 export const RecommendedPanel = (): React.JSX.Element => {
   const ref = useRef<HTMLDivElement>(null)
@@ -33,7 +33,7 @@ export const RecommendedPanel = (): React.JSX.Element => {
       ref={ref}
       aria-hidden
       data-testid="recommended-panel"
-      className="pointer-events-none absolute inset-x-0 -top-5 -z-10 rounded-[20px]"
+      className="pointer-events-none absolute inset-x-0 -top-2 -z-10 rounded-[20px]"
       style={{
         backgroundColor:
           'color-mix(in oklab, var(--color-primary) 5%, transparent)',
