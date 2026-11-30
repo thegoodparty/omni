@@ -172,6 +172,49 @@ describe('POST /v1/outreach/sms/draft', () => {
     )
   })
 
+  it('writes a fresh draft for the list it goes to', async () => {
+    jsonCompletion.mockResolvedValue(llmDraft('A note.'))
+    const list = await service.prisma.voterFileFilter.create({
+      data: {
+        name: 'Seniors in Ward 3',
+        organizationSlug: orgSlug,
+        age65Plus: true,
+      },
+    })
+
+    const res = await postDraft({
+      purpose: 'introduce_myself',
+      tone: 'warm',
+      listId: list.id,
+    })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const userPrompt = jsonCompletion.mock.calls[0]?.[0].messages.find(
+      (m: { role: string }) => m.role === 'user',
+    )?.content
+    expect(userPrompt).toContain('"Seniors in Ward 3" (ages 65 and over)')
+  })
+
+  it('leaves the list out of a polish', async () => {
+    jsonCompletion.mockResolvedValue(llmDraft('A tighter version.'))
+    const list = await service.prisma.voterFileFilter.create({
+      data: { name: 'Seniors in Ward 3', organizationSlug: orgSlug },
+    })
+
+    const res = await postDraft({
+      purpose: 'custom',
+      tone: 'direct',
+      currentDraft: 'Town hall is Saturday at noon at the library.',
+      listId: list.id,
+    })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const userPrompt = jsonCompletion.mock.calls[0]?.[0].messages.find(
+      (m: { role: string }) => m.role === 'user',
+    )?.content
+    expect(userPrompt).not.toContain('Who this text goes to')
+  })
+
   it('never injects a purpose structure into a polish', async () => {
     jsonCompletion.mockResolvedValue(llmDraft('A tighter version.'))
 

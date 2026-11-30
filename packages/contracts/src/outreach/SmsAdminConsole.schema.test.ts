@@ -208,6 +208,22 @@ describe('styled letters', () => {
     ).toEqual(['janedoe.com)', 'https://x.org/a.'])
   })
 
+  it('fails a styled opt-out or disclaimer, which carriers read as styled', () => {
+    expect(
+      checkSmsStandards(compliant.replace('Reply STOP', '𝗥𝗲𝗽𝗹𝘆 𝗦𝗧𝗢𝗣'), context)
+        .failures,
+    ).toEqual(['opt_out_line'])
+    expect(
+      checkSmsStandards(
+        compliant.replace(
+          'Paid for by Friends of Jane',
+          '𝗣𝗮𝗶𝗱 𝗳𝗼𝗿 𝗯𝘆 Friends of Jane',
+        ),
+        context,
+      ).failures,
+    ).toEqual(['paid_for_by'])
+  })
+
   it('flags a styled link, which a phone cannot open', () => {
     const script = compliant.replace('https://janedoe.com/plan', '𝗷𝗮𝗻𝗲𝗱𝗼𝗲.𝗰𝗼𝗺')
     expect(checkSmsStandards(script, context).failures).toEqual(['invalid_url'])

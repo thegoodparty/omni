@@ -265,13 +265,15 @@ export const checkSmsStandards = (
 ): SmsStandardsVerdict => {
   const script = toPlainSmsText(message)
   const failures: SmsStandardsRule[] = []
-  const lower = script.toLowerCase()
+  // The opt-out and the disclaimer are checked as sent: a carrier reads the
+  // lookalike letters, not the plain ones they fold to.
+  const lower = message.toLowerCase()
 
   // Whole word, as deriveSmsProtectedParts matches it: "reply stoppage"
   // must fail here rather than pass with nothing for Improve to keep.
   // A quoted STOP ("Reply "STOP" to opt out") is the same instruction, so a
   // person retyping the line is not held to our exact punctuation.
-  if (!/reply\s+["'“”‘’]?stop\b/i.test(script)) {
+  if (!/reply\s+["'“”‘’]?stop\b/i.test(message)) {
     failures.push('opt_out_line')
   }
   if (!script.includes('{first_name}')) {
@@ -294,7 +296,7 @@ export const checkSmsStandards = (
     failures.push('candidate_name')
   }
   const committeeTokens = nameTokensOf([context.committeeName])
-  const hasPaidForBy = /paid\s+for\s+by/i.test(script)
+  const hasPaidForBy = /paid\s+for\s+by/i.test(message)
   const hasCommitteeToken =
     committeeTokens.length === 0 ||
     committeeTokens.some((token) => lower.includes(token))
