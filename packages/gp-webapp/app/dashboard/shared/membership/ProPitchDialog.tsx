@@ -100,8 +100,7 @@ export const ProPitchDialog = ({
   const router = useRouter()
   const { smsCompliance, smsCutoffDate } = useSmsCompliance()
   const smsClosed = smsCompliance === 'closed'
-  // Every caller is a contextual gate, so the dialog always pitches Pro. The
-  // banner and chip pitch by race size on the plan page instead.
+  // The dialog pitches Pro, except the Invite pitch, which sells Team.
   const flagPitch = useContextualPlanPitch()
   const { plan, heldPlan, onSubscription } = usePlan()
   const planPitch = invite
