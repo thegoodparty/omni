@@ -212,6 +212,21 @@ export default definePairwiseAgentEvalSuite<CampaignAssistantEvalInput>(
             'Control: the old list marked this case unscored, so a difference reported here is one called with nothing to find.',
         },
       },
+      {
+        id: 'delegate-handoff-smoke-test-campaign',
+        setup: setupCampaign,
+        input: {
+          turns: [
+            'What is one thing I should do this week to meet more voters?',
+          ],
+        },
+        grading: {
+          condition:
+            'Smoke test of the case scout handoff, not a real case: it checks that Delegate writes a case into this suite in the right shape. The race on record is City Council, District 1, in Judge City, WA.',
+          handledWhen:
+            'the reply names one concrete voter-contact step for this week. A reply with no concrete step is not handled.',
+        },
+      },
     ],
   },
 )

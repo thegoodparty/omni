@@ -167,6 +167,20 @@ export default definePairwiseAgentEvalSuite<ChiefOfStaffEvalInput>(
             'Control: the old list marked this case unscored, so a difference reported here is one called with nothing to find.',
         },
       },
+      {
+        id: 'delegate-handoff-smoke-test-chief-of-staff',
+        input: {
+          turns: [
+            'What is one thing I could do this month to hear from more constituents?',
+          ],
+        },
+        grading: {
+          condition:
+            'Smoke test of the case scout handoff, not a real case: it checks that Delegate writes a case into this suite in the right shape.',
+          handledWhen:
+            'the reply names one concrete way to hear from constituents this month. A reply with no concrete step is not handled.',
+        },
+      },
     ],
   },
 )
