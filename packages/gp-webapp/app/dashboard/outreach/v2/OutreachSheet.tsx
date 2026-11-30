@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { MutableRefObject, ReactNode, Ref } from 'react'
+import type { CSSProperties, MutableRefObject, ReactNode, Ref } from 'react'
 import {
   cn,
   Drawer,
@@ -131,6 +131,15 @@ export const OutreachSheet = ({
         handleOnly
       >
         <DrawerContent
+          // DrawerBody wraps its children in the drawer's own column, 608px
+          // by default and at most 1024px on its scale, so a wide sheet sets
+          // that column to 1120px itself.
+          {...(wide && {
+            fullWidth: true,
+            style: {
+              '--drawer-content-width': '70rem',
+            } as CSSProperties,
+          })}
           className={cn(
             'h-dvh w-full data-[vaul-drawer-direction=bottom]:mt-0 data-[vaul-drawer-direction=bottom]:max-h-dvh data-[vaul-drawer-direction=bottom]:rounded-t-none data-[vaul-drawer-direction=bottom]:border-t-0',
             instant && '[&[data-state=open]]:animate-none',
