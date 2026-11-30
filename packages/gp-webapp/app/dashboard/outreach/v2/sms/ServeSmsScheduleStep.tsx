@@ -62,9 +62,9 @@ export const SERVE_SMS_SCHEDULE_COPY = {
   // POLLS_SCHEDULING_COPY with the noun swapped for SMS. The test file pins
   // the two to the same tail, so the window can only be changed in one place.
   body: 'All messages are sent at 11am local time. You can schedule at least 2 business days in advance, and no more than 30 days out.',
-  nameLabel: 'Campaign name',
+  nameLabel: 'Name',
   namePlaceholder: 'e.g. Street repaving update',
-  nameHint: 'Internal name for this outreach campaign in your history.',
+  nameHint: 'Only you see this name, in your outreach history.',
   dateLabel: 'Send date',
   sendTimeLine: (timeZone: string) => `Sends at 11:00 AM (${timeZone}).`,
   completionLine: (date: string) => `Estimated completion: ${date}.`,

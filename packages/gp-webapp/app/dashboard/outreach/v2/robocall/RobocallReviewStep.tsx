@@ -121,7 +121,7 @@ export const RobocallReviewStep = ({
     <div className="space-y-6">
       <Intro
         channel="robocall"
-        title={lines ? 'Review and pay' : 'Review your campaign'}
+        title={lines ? 'Review and pay' : 'Ready to send your robocall?'}
         body={
           lines
             ? 'Review your details and pay.'
@@ -139,7 +139,7 @@ export const RobocallReviewStep = ({
               {CHANNEL_META.robocall.label}
             </p>
             <p className="truncate text-sm text-muted-foreground">
-              {campaignName || 'Untitled campaign'}
+              {campaignName || 'Untitled robocall'}
             </p>
           </div>
         </div>

@@ -409,7 +409,7 @@ export const RobocallPayStep = ({
                 {CHANNEL_META.robocall.label}
               </p>
               <p className="truncate text-sm text-muted-foreground">
-                {campaignName || 'Untitled campaign'}
+                {campaignName || 'Untitled robocall'}
               </p>
             </div>
           </div>

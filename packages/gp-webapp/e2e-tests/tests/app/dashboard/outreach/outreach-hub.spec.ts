@@ -34,7 +34,7 @@ test.describe('outreach hub — default-on channel tiles', () => {
 
     await page.goto('/dashboard/outreach')
     await expect(
-      page.getByRole('heading', { name: 'Create a campaign' }),
+      page.getByRole('heading', { name: 'Send outreach' }),
     ).toBeVisible({ timeout: 30_000 })
 
     for (const name of [
@@ -55,7 +55,7 @@ test.describe('outreach hub — default-on channel tiles', () => {
 
     await page.goto('/dashboard/outreach')
     await expect(
-      page.getByRole('heading', { name: 'Create a campaign' }),
+      page.getByRole('heading', { name: 'Send outreach' }),
     ).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: /^Social media/ }).click()
 
@@ -98,7 +98,7 @@ test.describe('outreach hub — default-on channel tiles', () => {
     // this doesn't hit a strict-mode ambiguity.
     await expect(
       page.getByRole('cell', {
-        name: 'No campaigns yet. Pick a channel above to create your first.',
+        name: 'No outreach yet. Pick a channel above to send your first.',
       }),
     ).toBeVisible({ timeout: 30_000 })
   })
@@ -140,7 +140,7 @@ test.describe('outreach hub — in-flow gate', () => {
 
     await page.goto('/dashboard/outreach')
     await expect(
-      page.getByRole('heading', { name: 'Create a campaign' }),
+      page.getByRole('heading', { name: 'Send outreach' }),
     ).toBeVisible({ timeout: 30_000 })
 
     await page.getByRole('button', { name: /^SMS/ }).click()

@@ -26,7 +26,7 @@ export const SERVE_SMS_PURPOSE_LABELS: Record<ServeSmsPurpose, string> = {
 
 // Also the Win flow's auto-name fallback, so a Serve send with no purpose
 // yet reads the same as a Win one.
-const FALLBACK_NAME = 'Text campaign'
+const FALLBACK_NAME = 'Text message'
 
 // Deliberately a second record rather than a derivation of the labels above,
 // mirroring serveSocialPurposes.ts and servePhoneBankingPurposes.ts: a label

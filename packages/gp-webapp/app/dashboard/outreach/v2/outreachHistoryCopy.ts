@@ -18,24 +18,24 @@ interface OutreachHistoryCopy {
 }
 
 const WIN_HISTORY_COPY: OutreachHistoryCopy = {
-  activeTitle: 'Active campaigns',
-  archivedTitle: 'Archived campaigns',
-  activeCaption: "Every campaign you've sent, most recent first.",
-  archivedCaption: 'Completed and cancelled campaigns from earlier cycles.',
-  emptyFiltered: 'No campaigns match your filters.',
-  emptyArchived: 'No archived campaigns.',
+  activeTitle: 'Your outreach',
+  archivedTitle: 'Archived outreach',
+  activeCaption: "Everything you've sent, most recent first.",
+  archivedCaption: 'Completed and cancelled outreach you have archived.',
+  emptyFiltered: 'Nothing matches your filters.',
+  emptyArchived: 'No archived outreach.',
   emptyAllArchived:
-    'All your campaigns are archived. Click “Archive” to view them.',
-  emptyNone: 'No campaigns yet. Pick a channel above to create your first.',
-  nameColumn: 'Campaign',
-  untitled: 'Untitled campaign',
+    'All your outreach is archived. Click “Archive” to view it.',
+  emptyNone: 'No outreach yet. Pick a channel above to send your first.',
+  nameColumn: 'Outreach',
+  untitled: 'Untitled outreach',
   callResults: (count) =>
     `${count.toLocaleString()} supporter${count === 1 ? '' : 's'}`,
-  archiveError: "Couldn't archive this campaign. Please try again.",
-  restoreError: "Couldn't restore this campaign. Please try again.",
-  markDone: 'Mark campaign done',
+  archiveError: "Couldn't archive this outreach. Please try again.",
+  restoreError: "Couldn't restore this outreach. Please try again.",
+  markDone: 'Mark outreach done',
   audienceSection: 'Voter list used',
-  turfsSection: 'Turfs in this campaign',
+  turfsSection: 'Turfs in this outreach',
 }
 
 const SERVE_HISTORY_COPY: OutreachHistoryCopy = {

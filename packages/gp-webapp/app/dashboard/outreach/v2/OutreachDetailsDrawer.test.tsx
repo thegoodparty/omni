@@ -263,7 +263,7 @@ describe('OutreachDetailsDrawer — phone banking', () => {
     render(<OutreachDetailsDrawer row={inProgressRow} onOpenChange={vi.fn()} />)
 
     expect(
-      await screen.findByText(/couldn't load this campaign's call progress/),
+      await screen.findByText(/couldn't load the call progress/),
     ).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Continue calling' }),
@@ -805,7 +805,7 @@ describe('OutreachDetailsDrawer — payment-failed robocall', () => {
 
     await screen.findByRole('button', { name: 'Update card and resend' })
     expect(
-      screen.queryByRole('button', { name: 'Cancel campaign' }),
+      screen.queryByRole('button', { name: 'Cancel text' }),
     ).not.toBeInTheDocument()
   })
 })
@@ -1150,13 +1150,13 @@ describe('OutreachDetailsDrawer — door knocking', () => {
     )
 
     expect(
-      await screen.findByRole('button', { name: 'Mark campaign done' }),
+      await screen.findByRole('button', { name: 'Mark outreach done' }),
     ).toBeInTheDocument()
     // Every way into a walk belongs to a turf. Counted rather than queried
     // for absence, because the rows carry the same label: what must not
     // exist is a walk link OUTSIDE the turfs.
     const turfs = screen
-      .getByText('Turfs in this campaign')
+      .getByText('Turfs in this outreach')
       .closest('section') as HTMLElement
     expect(
       within(turfs).getAllByRole('link', { name: 'Continue knocking' }),
@@ -1185,7 +1185,7 @@ describe('OutreachDetailsDrawer — door knocking', () => {
       />,
     )
 
-    await screen.findByText('Turfs in this campaign')
+    await screen.findByText('Turfs in this outreach')
     expect(
       screen.queryByRole('link', { name: 'Export this list to PDF' }),
     ).not.toBeInTheDocument()
@@ -1376,7 +1376,7 @@ describe('OutreachDetailsDrawer — door knocking', () => {
     )
 
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Mark campaign done' }),
+      await screen.findByRole('button', { name: 'Mark outreach done' }),
     )
 
     expect(
@@ -1421,7 +1421,7 @@ describe('OutreachDetailsDrawer — door knocking', () => {
     )
 
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Mark campaign done' }),
+      await screen.findByRole('button', { name: 'Mark outreach done' }),
     )
     const dialog = await screen.findByRole('alertdialog')
     await userEvent.click(
@@ -1453,7 +1453,7 @@ describe('OutreachDetailsDrawer — door knocking', () => {
     )
 
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Mark campaign done' }),
+      await screen.findByRole('button', { name: 'Mark outreach done' }),
     )
     const dialog = await screen.findByRole('alertdialog')
     await userEvent.click(
@@ -1464,7 +1464,7 @@ describe('OutreachDetailsDrawer — door knocking', () => {
   })
 
   // Already done, so there is nothing to finish and nothing to continue into.
-  it('offers neither Continue nor Mark campaign done once every turf is done', async () => {
+  it('offers neither Continue nor Mark outreach done once every turf is done', async () => {
     api.mock('GET /v1/outreach/:id', {
       status: 200,
       data: doorKnockingDetail('in_progress'),
@@ -1481,12 +1481,12 @@ describe('OutreachDetailsDrawer — door knocking', () => {
       />,
     )
 
-    await screen.findByText('Turfs in this campaign')
+    await screen.findByText('Turfs in this outreach')
     expect(
       screen.queryByRole('link', { name: 'Continue knocking' }),
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: 'Mark campaign done' }),
+      screen.queryByRole('button', { name: 'Mark outreach done' }),
     ).not.toBeInTheDocument()
   })
 
@@ -1812,7 +1812,7 @@ describe('OutreachDetailsDrawer — cancel before send', () => {
 
   // Candidate editing was removed (product decision 2026-09-02): a
   // cancel-window row offers Cancel and nothing else.
-  it('offers Cancel campaign only — never Edit — on a cancelable row', async () => {
+  it('offers Cancel text only — never Edit — on a cancelable row', async () => {
     mockNoReceipt()
     api.mock('GET /v1/outreach/:id', {
       status: 200,
@@ -1827,7 +1827,7 @@ describe('OutreachDetailsDrawer — cancel before send', () => {
       <OutreachDetailsDrawer row={scheduledSmsRow} onOpenChange={vi.fn()} />,
     )
     expect(
-      await screen.findByRole('button', { name: 'Cancel campaign' }),
+      await screen.findByRole('button', { name: 'Cancel text' }),
     ).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Edit campaign' }),
@@ -1864,13 +1864,13 @@ describe('OutreachDetailsDrawer — cancel before send', () => {
     )
 
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Cancel campaign' }),
+      await screen.findByRole('button', { name: 'Cancel text' }),
     )
-    expect(await screen.findByText('Cancel this campaign?')).toBeInTheDocument()
+    expect(await screen.findByText('Cancel this text?')).toBeInTheDocument()
 
     // The dialog's destructive action shares the trigger's name.
     const dialogButtons = screen.getAllByRole('button', {
-      name: 'Cancel campaign',
+      name: 'Cancel text',
     })
     await userEvent.click(
       dialogButtons[dialogButtons.length - 1] as HTMLElement,
@@ -1879,7 +1879,7 @@ describe('OutreachDetailsDrawer — cancel before send', () => {
     expect(cancelParams).toEqual({ id: '41' })
     expect(onOpenChange).toHaveBeenCalledWith(false)
     expect(successSnackbar).toHaveBeenCalledWith(
-      'Campaign canceled. Your refund will arrive in 5-10 business days.',
+      'Text canceled. Your refund will arrive in 5-10 business days.',
     )
   })
 
@@ -1899,7 +1899,7 @@ describe('OutreachDetailsDrawer — cancel before send', () => {
       (await screen.findAllByText('Likely voters — SMS')).length,
     ).toBeGreaterThan(0)
     expect(
-      screen.queryByRole('button', { name: 'Cancel campaign' }),
+      screen.queryByRole('button', { name: 'Cancel text' }),
     ).not.toBeInTheDocument()
   })
 
@@ -1949,7 +1949,7 @@ describe('OutreachDetailsDrawer — cancel before send', () => {
     )
 
     expect(
-      screen.queryByRole('button', { name: 'Cancel campaign' }),
+      screen.queryByRole('button', { name: 'Cancel text' }),
     ).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Delete' }),

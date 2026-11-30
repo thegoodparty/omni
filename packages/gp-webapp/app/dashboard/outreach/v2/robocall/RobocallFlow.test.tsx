@@ -488,7 +488,7 @@ const gotoSchedule = async (
   await user.click(
     await screen.findByRole('button', { name: /Continue \(80\)/ }),
   )
-  await screen.findByLabelText('Campaign name')
+  await screen.findByLabelText('Name')
 }
 
 // Schedule -> set a comfortably-future date + time -> Continue, landing on the
@@ -512,7 +512,7 @@ const gotoCompose = async (
 }
 
 // Compose -> record + save (passes compliance via the beforeEach mock) ->
-// Continue, landing on the review ("Review your campaign") step.
+// Continue, landing on the review ("Ready to send your robocall?") step.
 const gotoReview = async (
   purposeLabel = 'Persuade likely voters',
   onClose: () => void = vi.fn(),
@@ -614,7 +614,7 @@ describe('RobocallFlow', () => {
     })
     await user.click(continueBtn)
     // Advancing lands on the schedule ("When") step, not the placeholder.
-    expect(await screen.findByLabelText('Campaign name')).toBeInTheDocument()
+    expect(await screen.findByLabelText('Name')).toBeInTheDocument()
   })
 
   it('disables Continue while the reachable count is loading', async () => {
@@ -726,7 +726,7 @@ describe('RobocallFlow', () => {
     // Name step -> Create list -> POST /voter-file/filter -> schedule step.
     await user.type(screen.getByLabelText('mock list name'), 'My landline list')
     await user.click(screen.getByRole('button', { name: 'Create list' }))
-    expect(await screen.findByLabelText('Campaign name')).toBeInTheDocument()
+    expect(await screen.findByLabelText('Name')).toBeInTheDocument()
   })
 
   it('surfaces an inline create error without advancing', async () => {
@@ -872,7 +872,7 @@ describe('RobocallFlow', () => {
     expect(
       screen.getByText(/We recommend mid-morning or early evening/),
     ).toBeInTheDocument()
-    expect(screen.getByLabelText('Campaign name')).toHaveValue(
+    expect(screen.getByLabelText('Name')).toHaveValue(
       'Renters in 98103 robocall',
     )
     expect(screen.getByText('Pick a date')).toBeInTheDocument()
@@ -886,7 +886,7 @@ describe('RobocallFlow', () => {
 
   it('refreshes the auto-filled name when a different list is chosen', async () => {
     await gotoSchedule()
-    expect(screen.getByLabelText('Campaign name')).toHaveValue(
+    expect(screen.getByLabelText('Name')).toHaveValue(
       'Renters in 98103 robocall',
     )
 
@@ -899,7 +899,7 @@ describe('RobocallFlow', () => {
       await screen.findByRole('button', { name: /Continue \(80\)/ }),
     )
 
-    expect(await screen.findByLabelText('Campaign name')).toHaveValue(
+    expect(await screen.findByLabelText('Name')).toHaveValue(
       'All registered voters robocall',
     )
   })
@@ -1035,7 +1035,7 @@ describe('RobocallFlow', () => {
     // Back to schedule, then re-advance: the saved clip is gone, so Continue
     // is locked again until the user re-records (no stale-clip pass-through).
     await user.click(screen.getByLabelText('Back'))
-    await screen.findByLabelText('Campaign name')
+    await screen.findByLabelText('Name')
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     await screen.findByText(/Read the script below into your microphone/)
 
@@ -1278,7 +1278,7 @@ describe('RobocallFlow', () => {
 
     // Back to the purpose step: compose -> schedule -> audience -> purpose.
     await user.click(screen.getByLabelText('Back'))
-    await screen.findByLabelText('Campaign name')
+    await screen.findByLabelText('Name')
     await user.click(screen.getByLabelText('Back'))
     await user.click(screen.getByLabelText('Back'))
     await screen.findByText('Write my own script')
@@ -1291,7 +1291,7 @@ describe('RobocallFlow', () => {
     await user.click(
       await screen.findByRole('button', { name: /Continue \(80\)/ }),
     )
-    await screen.findByLabelText('Campaign name')
+    await screen.findByLabelText('Name')
     await user.click(screen.getByRole('button', { name: 'Continue' }))
 
     // Custom textarea shows and the stale error card is gone.
@@ -1687,7 +1687,7 @@ describe('RobocallFlow', () => {
 
     // Back out to the purpose step and switch to "Introduce".
     await user.click(screen.getByLabelText('Back')) // -> schedule
-    await screen.findByLabelText('Campaign name')
+    await screen.findByLabelText('Name')
     await user.click(screen.getByLabelText('Back')) // -> audience
     await user.click(screen.getByLabelText('Back')) // -> purpose
     await user.click(screen.getByText('Introduce myself to voters'))
@@ -1704,7 +1704,7 @@ describe('RobocallFlow', () => {
     await user.click(
       await screen.findByRole('button', { name: /Continue \(80\)/ }),
     )
-    await screen.findByLabelText('Campaign name')
+    await screen.findByLabelText('Name')
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     await screen.findByText('a draft')
 
@@ -1841,7 +1841,10 @@ describe('RobocallFlow', () => {
     // The pre-send summary reads back the audience, its reachable count, the
     // rented caller-ID number, and the estimated cost (80 * $0.045 = $3.60).
     expect(
-      screen.getByRole('heading', { name: 'Review your campaign', level: 3 }),
+      screen.getByRole('heading', {
+        name: 'Ready to send your robocall?',
+        level: 3,
+      }),
     ).toBeInTheDocument()
     expect(screen.getByText('Renters in 98103')).toBeInTheDocument()
     expect(screen.getByText('80')).toBeInTheDocument()
@@ -1889,7 +1892,7 @@ describe('RobocallFlow', () => {
     await user.click(screen.getByRole('button', { name: 'Create list' }))
 
     // Schedule: set a comfortably-future date + time and advance.
-    await screen.findByLabelText('Campaign name')
+    await screen.findByLabelText('Name')
     await user.click(screen.getByText('Pick a date'))
     await user.click(await screen.findByText('mock-pick-future'))
     await user.click(screen.getByRole('combobox', { name: /Send time/ }))
@@ -2814,7 +2817,9 @@ describe('RobocallFlow', () => {
       expect(
         screen.queryByRole('button', { name: 'Save draft' }),
       ).not.toBeInTheDocument()
-      expect(screen.queryByText('Review your campaign')).not.toBeInTheDocument()
+      expect(
+        screen.queryByText('Ready to send your robocall?'),
+      ).not.toBeInTheDocument()
     })
 
     // The FIRST time a recommendation is taken there is no saved list yet, so
@@ -2912,7 +2917,7 @@ describe('RobocallFlow', () => {
       await user.click(screen.getByRole('button', { name: 'Join Pro to send' }))
 
       const dialog = await screen.findByRole('dialog', {
-        name: 'Join Pro to send this campaign',
+        name: 'Join Pro to send this robocall',
       })
       expect(
         within(dialog).getByRole('button', { name: 'Join Pro for $299' }),
@@ -2939,7 +2944,7 @@ describe('RobocallFlow', () => {
       await user.click(
         within(
           await screen.findByRole('dialog', {
-            name: 'Join Pro to send this campaign',
+            name: 'Join Pro to send this robocall',
           }),
         ).getByRole('button', { name: 'Close' }),
       )
@@ -2947,7 +2952,7 @@ describe('RobocallFlow', () => {
       await waitFor(() =>
         expect(
           screen.queryByRole('dialog', {
-            name: 'Join Pro to send this campaign',
+            name: 'Join Pro to send this robocall',
           }),
         ).not.toBeInTheDocument(),
       )
@@ -2972,14 +2977,14 @@ describe('RobocallFlow', () => {
       await user.click(screen.getByRole('button', { name: 'Join Pro to send' }))
       expect(
         await screen.findByRole('dialog', {
-          name: 'Join Pro to send this campaign',
+          name: 'Join Pro to send this robocall',
         }),
       ).toBeInTheDocument()
       expect(bodies).toHaveLength(1)
     })
 
     describe('reopening a saved draft that needs Pro, with per-campaign pricing on', () => {
-      const PITCH = 'Join Pro to send this campaign'
+      const PITCH = 'Join Pro to send this robocall'
 
       const openSaved = (resumeStartsOnWizard = false) => {
         planFlagRef.enabled = true
@@ -3014,7 +3019,7 @@ describe('RobocallFlow', () => {
 
         expect(screen.queryByTestId('pro-upgrade-flow')).not.toBeInTheDocument()
         expect(
-          screen.getByLabelText('Campaign name', { selector: 'input' }),
+          screen.getByLabelText('Name', { selector: 'input' }),
         ).toBeInTheDocument()
       })
 
@@ -3105,7 +3110,7 @@ describe('RobocallFlow', () => {
 
       await user.click(screen.getByRole('button', { name: 'Finish upgrade' }))
 
-      expect(await screen.findByLabelText('Campaign name')).toBeInTheDocument()
+      expect(await screen.findByLabelText('Name')).toBeInTheDocument()
       expect(
         screen.queryByRole('button', { name: 'Continue to payment' }),
       ).not.toBeInTheDocument()
@@ -3147,7 +3152,7 @@ describe('RobocallFlow', () => {
         />,
       )
 
-      await screen.findByLabelText('Campaign name')
+      await screen.findByLabelText('Name')
       await waitFor(() =>
         expect(
           screen.queryByText(
@@ -3222,7 +3227,7 @@ describe('RobocallFlow', () => {
         />,
       )
 
-      await screen.findByLabelText('Campaign name')
+      await screen.findByLabelText('Name')
       expect(screen.queryByText(GATE_LINE)).not.toBeInTheDocument()
       // Purpose and compose were settled when the draft was saved; Back
       // reaches only the audience step, to send to a different list.
@@ -3303,7 +3308,7 @@ describe('RobocallFlow', () => {
 
       // Lands on schedule; the past send date is not pre-filled, so Continue
       // stays disabled until a fresh future date is picked.
-      await screen.findByLabelText('Campaign name')
+      await screen.findByLabelText('Name')
       expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
 
       await user.click(screen.getByText('Pick a date'))
@@ -3380,7 +3385,7 @@ describe('RobocallFlow', () => {
         />,
       )
 
-      await screen.findByLabelText('Campaign name')
+      await screen.findByLabelText('Name')
       await user.click(screen.getByLabelText('Back'))
 
       // The audience step is as far back as a resume goes.
@@ -3398,7 +3403,7 @@ describe('RobocallFlow', () => {
         await screen.findByRole('button', { name: /Continue \(80\)/ }),
       )
 
-      await screen.findByLabelText('Campaign name')
+      await screen.findByLabelText('Name')
       await user.click(screen.getByText('Pick a date'))
       await user.click(await screen.findByText('mock-pick-future'))
       await user.click(screen.getByRole('combobox', { name: /Send time/ }))
@@ -3443,7 +3448,7 @@ describe('RobocallFlow', () => {
         />,
       )
 
-      await screen.findByLabelText('Campaign name')
+      await screen.findByLabelText('Name')
       await user.click(screen.getByText('Pick a date'))
       await user.click(await screen.findByText('mock-pick-future'))
       await user.click(screen.getByRole('combobox', { name: /Send time/ }))
@@ -3455,7 +3460,7 @@ describe('RobocallFlow', () => {
       await screen.findByRole('button', { name: 'Continue to payment' })
       await user.click(screen.getByLabelText('Back'))
 
-      expect(await screen.findByLabelText('Campaign name')).toBeInTheDocument()
+      expect(await screen.findByLabelText('Name')).toBeInTheDocument()
     })
 
     // A free-offer link that lands on a saved draft carries the offer's
@@ -3510,7 +3515,7 @@ describe('RobocallFlow', () => {
         />,
       )
 
-      await screen.findByLabelText('Campaign name')
+      await screen.findByLabelText('Name')
       await user.click(screen.getByLabelText('Back'))
 
       expect(
@@ -3521,7 +3526,7 @@ describe('RobocallFlow', () => {
       ).toBeInTheDocument()
       expect(await screen.findByText('Renters in 98103')).toBeInTheDocument()
       await new Promise((resolve) => setTimeout(resolve, 300))
-      expect(screen.queryByLabelText('Campaign name')).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Name')).not.toBeInTheDocument()
       mockFreeOffer = { offer: null }
     })
 
@@ -3543,7 +3548,7 @@ describe('RobocallFlow', () => {
         />,
       )
 
-      await screen.findByLabelText('Campaign name')
+      await screen.findByLabelText('Name')
       await user.click(screen.getByText('Pick a date'))
       await user.click(await screen.findByText('mock-pick-future'))
       await user.click(screen.getByRole('combobox', { name: /Send time/ }))
@@ -3635,7 +3640,7 @@ describe('RobocallFlow', () => {
         await screen.findByRole('button', { name: /Continue \(80\)/ }),
       )
 
-      expect(await screen.findByLabelText('Campaign name')).toBeInTheDocument()
+      expect(await screen.findByLabelText('Name')).toBeInTheDocument()
       expect(screen.queryByText(GATE_LINE)).not.toBeInTheDocument()
     })
   })

@@ -190,7 +190,7 @@ describe('OutreachDetailsDrawer — edit message', () => {
     })
     render(<OutreachDetailsDrawer row={row} onOpenChange={vi.fn()} />)
     expect(
-      await screen.findByRole('button', { name: 'Cancel campaign' }),
+      await screen.findByRole('button', { name: 'Cancel text' }),
     ).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Edit message' }),

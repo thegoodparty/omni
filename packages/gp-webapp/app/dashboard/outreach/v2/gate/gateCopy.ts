@@ -100,13 +100,13 @@ export const PITCH_PANEL_COPY = {
   verifyRows: [
     'We register your campaign',
     'You receive a PIN to verify your identity',
-    'Start sending SMS campaigns once approved',
+    'Start sending texts once approved',
   ],
   verifyFeePill: 'We cover the $120 registration fee',
 }
 
 export const INTERSTITIAL_COPY = {
-  title: 'Join Pro to send this campaign',
+  title: 'Join Pro to send this text',
   cta: 'Join Pro',
   dismiss: 'Maybe later',
 }
@@ -247,7 +247,7 @@ export const EXPLAINER_COPY = {
       ? `Join ${planName} to start knocking`
       : channel === 'phone-bank'
         ? `Join ${planName} to call this list`
-        : `Join ${planName} to send this campaign`,
+        : `Join ${planName} to send this ${channel === 'robocall' ? 'robocall' : 'text'}`,
   titleVerify: (noun: string): string =>
     `One more step before this ${noun} can send`,
   titleInReview: 'Your campaign verification is in review',

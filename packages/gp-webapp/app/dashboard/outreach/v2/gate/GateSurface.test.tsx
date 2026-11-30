@@ -17,7 +17,7 @@ const renderSurface = (onOpenChange = vi.fn()) =>
     <GateSurface
       open
       onOpenChange={onOpenChange}
-      title="Join Pro to send this campaign"
+      title="Join Pro to send this text"
       footer={<button type="button">Join Pro for $299</button>}
     >
       <p>The pitch</p>
@@ -35,7 +35,7 @@ describe('GateSurface', () => {
 
     expect(
       await screen.findByRole('dialog', {
-        name: 'Join Pro to send this campaign',
+        name: 'Join Pro to send this text',
       }),
     ).toHaveAttribute('data-slot', 'dialog-content')
     expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull()
@@ -51,7 +51,7 @@ describe('GateSurface', () => {
 
     expect(
       await screen.findByRole('dialog', {
-        name: 'Join Pro to send this campaign',
+        name: 'Join Pro to send this text',
       }),
     ).toHaveAttribute('data-slot', 'drawer-content')
     expect(document.querySelector('[data-slot="dialog-content"]')).toBeNull()

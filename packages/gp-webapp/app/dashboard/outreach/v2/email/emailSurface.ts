@@ -61,7 +61,7 @@ export const WIN_EMAIL_SURFACE: EmailSurface = {
         'Only people you imported with an email address can get email.',
       pickerBodyAction: 'Upload contacts',
       filtersTitle: 'Build a voter list',
-      filtersBody: 'Pick filters to define who this campaign reaches.',
+      filtersBody: 'Pick filters to define who this list reaches.',
       nameTitle: 'Name your list',
       nameBody: 'You can rename it any time.',
       reachVerb: 'Email',

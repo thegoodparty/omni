@@ -102,8 +102,7 @@ export const draftFooterAction = (
   return { label: resumeCta, disabled: false }
 }
 
-export const AUTOMATIC_NOTE =
-  'This campaign is sending automatically. No action needed.'
+export const AUTOMATIC_NOTE = 'This is sending automatically. No action needed.'
 
 // The `done` mode's primary slot — the canvas's "Show results", or "Show post"
 // on social. Both are exported and imported by nothing, on purpose: neither has

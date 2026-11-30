@@ -160,7 +160,7 @@ describe('InterstitialStep with per-campaign pricing on', () => {
     render(<InterstitialStep />)
 
     expect(
-      screen.getByRole('dialog', { name: 'Join Pro to send this campaign' }),
+      screen.getByRole('dialog', { name: 'Join Pro to send this robocall' }),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Join Pro for $299' }),

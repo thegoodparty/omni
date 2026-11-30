@@ -61,7 +61,7 @@ describe('gateCopy plan copy', () => {
     const copy = planInterstitialCopy(buildPlanPitch(true, true, false), 'sms')
 
     expect(copy).toEqual({
-      title: 'Join Pro to send this campaign',
+      title: 'Join Pro to send this text',
       cta: 'Join Pro for $299',
       seeAllPlans: 'See all plans',
     })
@@ -70,8 +70,8 @@ describe('gateCopy plan copy', () => {
   it.each([
     ['door', 'Join Pro to start knocking'],
     ['phone-bank', 'Join Pro to call this list'],
-    ['sms', 'Join Pro to send this campaign'],
-    ['robocall', 'Join Pro to send this campaign'],
+    ['sms', 'Join Pro to send this text'],
+    ['robocall', 'Join Pro to send this robocall'],
   ] as const)('titles the %s pitch for what Pro unlocks', (channel, title) => {
     expect(
       planInterstitialCopy(buildPlanPitch(true, true, false), channel).title,
@@ -96,8 +96,6 @@ describe('gateCopy plan copy', () => {
   )
 
   it('keeps the Pro explainer title by default', () => {
-    expect(EXPLAINER_COPY.titleFree('sms')).toBe(
-      'Join Pro to send this campaign',
-    )
+    expect(EXPLAINER_COPY.titleFree('sms')).toBe('Join Pro to send this text')
   })
 })

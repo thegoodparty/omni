@@ -106,7 +106,7 @@ const STEP_TITLES: Record<StepId, string> = {
   audience: 'Who do you want to reach?',
   schedule: 'When should it go out?',
   compose: 'What do you want to say?',
-  review: 'Review your campaign',
+  review: 'Ready to send your robocall?',
   pay: 'Payment',
 }
 
@@ -123,7 +123,7 @@ const ROBOCALL_AUDIENCE_COPY: OutreachAudienceCopy = {
   pickerBody:
     'Select a list or create a new one. Lists include all voters with a landline.',
   filtersTitle: 'Build a voter list',
-  filtersBody: 'Pick filters to define who this campaign reaches.',
+  filtersBody: 'Pick filters to define who this list reaches.',
   nameTitle: 'Name your list',
   nameBody: 'You can rename it any time.',
   reachVerb: 'Reach',
@@ -807,9 +807,7 @@ export const RobocallFlow = ({
     const listName = audience.selectedList?.name
     // Clamp to the name field's own maxLength (60): setCampaignName bypasses the
     // input's limit, so a long list name would otherwise auto-fill over-length.
-    const auto = (
-      listName ? `${listName} robocall` : 'Robocall campaign'
-    ).slice(0, 60)
+    const auto = (listName ? `${listName} robocall` : 'Robocall').slice(0, 60)
     if (campaignName.trim() === '' || campaignName === lastAutoName.current) {
       setCampaignName(auto)
       lastAutoName.current = auto

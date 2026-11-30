@@ -264,7 +264,7 @@ test.describe('Win SMS send', () => {
     await expect(reviewHeading).toBeVisible({ timeout: 30_000 })
 
     const scheduleButton = page.getByRole('button', {
-      name: 'Schedule campaign',
+      name: 'Schedule text',
     })
     const completeButton = page.getByRole('button', {
       name: 'Complete Purchase',

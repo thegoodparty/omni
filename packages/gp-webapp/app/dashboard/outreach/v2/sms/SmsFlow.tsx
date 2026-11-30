@@ -262,7 +262,7 @@ const WIN_SMS_AUDIENCE_COPY: OutreachAudienceCopy = {
   pickerBody:
     'Select a list or create a new one. Lists include all voters with a mobile number.',
   filtersTitle: 'Build a voter list',
-  filtersBody: 'Pick filters to define who this campaign reaches.',
+  filtersBody: 'Pick filters to define who this list reaches.',
   nameTitle: 'Name your list',
   nameBody: 'You can rename it any time.',
   reachVerb: 'Message',
@@ -287,7 +287,7 @@ const SERVE_SMS_AUDIENCE_COPY: OutreachAudienceCopy = {
 // The fallback name part when no list is picked yet. Purpose-independent on
 // Win — the auto-name is list-and-date driven there, and no Win SMS purpose
 // carries a name suggestion.
-const WIN_SMS_NAME_FALLBACK = 'Text campaign'
+const WIN_SMS_NAME_FALLBACK = 'Text message'
 
 // Win picks a date AND an hourly slot inside a 48-hour floor and a 9am-8pm
 // window, because Peerly enforces exactly that. Serve picks a date only and
@@ -562,7 +562,6 @@ export const SuccessScreen = ({
   // A credit-priced send (per-campaign pricing on): the Nov 23 board's copy
   // and layout. Everything else keeps the original screen.
   const priced = creditBeforeCents !== null
-  const campaignLabel = priced ? 'SMS campaign' : 'sms campaign'
   // The Stripe charge is only the card's share; the line item is the full
   // price, so the credit that covered the rest goes back on top of it. A
   // hold already authorized the full price, credit and all.
@@ -617,8 +616,7 @@ export const SuccessScreen = ({
             : 'Scheduled!'}
         </h2>
         <p className="text-muted-foreground">
-          Your {campaignLabel} will reach {contactCount.toLocaleString()}{' '}
-          recipients
+          Your text will reach {contactCount.toLocaleString()} recipients
           {sendAt
             ? ` starting ${sendDateLabel(sendAt, timeZone)} at ${sendTimeLabel(sendAt, timeZone)}.`
             : ' soon.'}
@@ -640,7 +638,7 @@ export const SuccessScreen = ({
             <dl className="space-y-1.5 text-sm">
               <div className="flex justify-between gap-4">
                 <dt className="text-muted-foreground">
-                  SMS campaign, {contactCount.toLocaleString()} recipients
+                  Text message, {contactCount.toLocaleString()} recipients
                 </dt>
                 <dd className="text-foreground">
                   ${lineItemDollars.toFixed(2)}
@@ -2096,7 +2094,7 @@ export const SmsFlow = ({
             message: composedMessage,
             script: composedMessage,
             ...(aiDraftToStore ? { aiDraft: aiDraftToStore } : {}),
-            title: `P2P Outreach - Campaign ${campaign.id}`,
+            title: 'Text message',
             // Offset-annotated time in the campaign's zone, not
             // toISOString(): the server slices the first 10 chars as the
             // send DAY for Peerly, and the UTC rendering puts evening sends
@@ -2942,7 +2940,7 @@ export const SmsFlow = ({
           />
           {(reachableOverCap || builderOverCap) && (
             <p className="mt-4 text-sm text-destructive" role="alert">
-              {`This list reaches over ${SMS_MAX_RECIPIENTS.toLocaleString()} people, which is more than one text campaign can send to. Narrow your filters and try again.`}
+              {`This list reaches over ${SMS_MAX_RECIPIENTS.toLocaleString()} people, which is more than one text can send to. Narrow your filters and try again.`}
             </p>
           )}
           {audience.createListError && (

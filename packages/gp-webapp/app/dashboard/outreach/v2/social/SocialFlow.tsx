@@ -683,7 +683,7 @@ export const SocialFlow = ({
       )}
       {saveMutation.isError && !saved && (
         <p className="mt-4 text-sm text-destructive">
-          We couldn&apos;t save this campaign. Try again.
+          We couldn&apos;t save this post. Try again.
         </p>
       )}
     </OutreachFlowShell>

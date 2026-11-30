@@ -210,7 +210,7 @@ const WhatWeHeardPage = ({ outreachId, isServe }: WhatWeHeardPageProps) => {
       // flash and then change.
       navHeader={{
         label: outreach
-          ? outreach.name || outreach.title || 'Untitled campaign'
+          ? outreach.name || outreach.title || 'Untitled outreach'
           : '',
       }}
     >

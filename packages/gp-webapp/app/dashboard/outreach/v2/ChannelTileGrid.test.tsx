@@ -657,10 +657,10 @@ describe('ChannelTileGrid — header with per-campaign pricing', () => {
     renderGrid({ onCreateEmail: vi.fn() })
 
     expect(
-      screen.getByRole('heading', { name: 'Create a campaign' }),
+      screen.getByRole('heading', { name: 'Send outreach' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText('Pick a channel to draft and send a new campaign.'),
+      screen.getByText('Pick a channel to draft and send.'),
     ).toBeInTheDocument()
     expect(
       screen.queryByTestId('outreach-credit-balance'),

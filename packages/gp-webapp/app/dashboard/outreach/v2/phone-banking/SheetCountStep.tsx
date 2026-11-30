@@ -120,7 +120,7 @@ export const SheetCountStep = ({
       {overCapacity && (
         <Alert variant="destructive">
           <AlertDescription>
-            {`Up to ${maxReach.toLocaleString()} contacts will be included in this campaign. Contacts already called in an earlier campaign from this list are excluded automatically — if more remain afterward, create another campaign with this same list to continue.`}
+            {`Up to ${maxReach.toLocaleString()} contacts will be on this call list. Anyone already called from this list is left off. If more remain, make another call list from it.`}
           </AlertDescription>
         </Alert>
       )}

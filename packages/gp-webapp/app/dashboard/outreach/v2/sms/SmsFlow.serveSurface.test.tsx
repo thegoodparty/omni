@@ -297,7 +297,7 @@ describe('SmsFlow (Serve surface)', () => {
     await screen.findByRole('button', { name: 'Remove image' })
     await user.click(screen.getByRole('button', { name: 'Continue' }))
 
-    const nameField = await screen.findByLabelText('Campaign name')
+    const nameField = await screen.findByLabelText('Name')
     expect(nameField).toHaveValue('Northside residents')
 
     await user.click(
@@ -858,7 +858,7 @@ describe('SERVE_SMS_SURFACE', () => {
     expect(SERVE_SMS_SURFACE.nameSuggestion('explain_decision')).toBe(
       'Decision update texts',
     )
-    expect(SERVE_SMS_SURFACE.nameSuggestion('')).toBe('Text campaign')
+    expect(SERVE_SMS_SURFACE.nameSuggestion('')).toBe('Text message')
   })
 
   it('sends at a fixed morning hour rather than an hourly slot', () => {
