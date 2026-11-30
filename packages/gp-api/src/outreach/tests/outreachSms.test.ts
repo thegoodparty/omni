@@ -13,6 +13,9 @@ let orgSlug: string
 beforeEach(async () => {
   const llmSvc = service.app.get(LlmService)
   vi.spyOn(llmSvc, 'jsonCompletion').mockImplementation(jsonCompletion)
+  // A fresh draft picks its angle at random; 0 is the Candidate Success
+  // structure, which these tests assert on.
+  vi.spyOn(Math, 'random').mockReturnValue(0)
 
   const campaignId = 998
   orgSlug = `campaign-${campaignId}`
@@ -57,6 +60,7 @@ describe('POST /v1/outreach/sms/draft', () => {
     expect(res.status).toBe(HttpStatus.CREATED)
     expect(res.data).toEqual({
       draft: 'A short note asking neighbors for their vote.',
+      angle: 'standard',
     })
 
     expect(jsonCompletion).toHaveBeenCalledTimes(1)
