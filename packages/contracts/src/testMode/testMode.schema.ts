@@ -113,6 +113,7 @@ export const CreateTestOrganizationRequestSchema = z.discriminatedUnion(
       race: TestModeRaceSchema,
       onboarding: TestModeOnboardingPresetSchema,
       term: TestModeTermPresetSchema,
+      civicPanel: TestModeCivicPanelPresetSchema.optional(),
     }),
   ],
 )
