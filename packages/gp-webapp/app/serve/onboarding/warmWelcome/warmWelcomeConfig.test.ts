@@ -252,6 +252,17 @@ describe('WARM_WELCOME_COPY', () => {
     expect(WARM_WELCOME_COPY.briefing.agenda(meeting)).toBe('Agenda, Jan 7')
   })
 
+  it('says what the Meeting Briefing covers', () => {
+    expect(WARM_WELCOME_COPY.briefing.lede).toBe(
+      'Your Meeting Briefing will cover everything on the agenda, including constituent research and open questions.',
+    )
+  })
+
+  it('labels the two facts on a Priorities card', () => {
+    expect(WARM_WELCOME_COPY.priorities.interest).toBe('Resident interest')
+    expect(WARM_WELCOME_COPY.priorities.firstWin).toBe('Time to first win')
+  })
+
   it('says when to expect the Meeting Briefing without promising a day', () => {
     expect(WARM_WELCOME_COPY.briefing.title).toEqual({
       lead: 'Your first Meeting Briefing should be ready around',
@@ -281,9 +292,6 @@ describe('WARM_WELCOME_COPY', () => {
     expect(
       WARM_WELCOME_COPY.meeting.askTitle({ ...meeting, name: '' }).lead,
     ).toBe('It looks like your first meeting is')
-    expect(WARM_WELCOME_COPY.briefing.lede(null)).toBe(
-      'What’s on the agenda, what it costs, what people in your district think, and what to ask.',
-    )
     expect(WARM_WELCOME_COPY.residents.mapTitle(null)).toBe(
       'Here’s what people in your district are saying.',
     )

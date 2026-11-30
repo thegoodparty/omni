@@ -34,7 +34,10 @@ export type ResidentsView = 'see' | 'ask' | 'invite' | 'when' | 'done'
 export interface PanelOffer {
   goal: number
   sendHour: number
+  // How far ahead invites can be scheduled, and how far a saved plan for
+  // "After I'm sworn in" can look.
   maxDaysOut: number
+  planMaxDaysOut: number
 }
 
 export interface PanelSetup {
@@ -59,10 +62,13 @@ const DOCK_DELAY_MS: Record<ResidentsView, number> = {
 const Invite = ({
   chunk,
   editing,
+  onEdit,
   onChange,
 }: {
   chunk: string
   editing: boolean
+  // Tapping the part they can change starts editing, as the button does.
+  onEdit: () => void
   onChange: (next: string) => void
 }): React.JSX.Element => {
   const copy = WARM_WELCOME_COPY.residents
@@ -121,6 +127,7 @@ const Invite = ({
             aria-readonly={!editing}
             contentEditable={editing ? 'plaintext-only' : undefined}
             suppressContentEditableWarning
+            onClick={editing ? undefined : onEdit}
             onInput={(event) => onChange(event.currentTarget.textContent ?? '')}
           >
             {seed}
@@ -197,7 +204,7 @@ export const ResidentsStep = ({
           today,
           swornIn,
           sendHour: offer.sendHour,
-          maxDaysOut: offer.maxDaysOut,
+          planMaxDaysOut: offer.planMaxDaysOut,
         })
       : [],
   )
@@ -370,7 +377,12 @@ export const ResidentsStep = ({
                 <span>{copy.inviteLedeEnd}</span>
               </Words>
             </p>
-            <Invite chunk={chunk} editing={editing} onChange={setChunk} />
+            <Invite
+              chunk={chunk}
+              editing={editing}
+              onEdit={() => setEditing(true)}
+              onChange={setChunk}
+            />
           </div>
         )}
         {shown === 'when' && offer && (

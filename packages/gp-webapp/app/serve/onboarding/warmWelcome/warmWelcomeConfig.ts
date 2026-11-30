@@ -289,8 +289,7 @@ export const WARM_WELCOME_COPY = {
       accent: '2 days before',
       tail: 'your meeting.',
     } satisfies AccentTitle,
-    lede: (place: string | null): string =>
-      `What’s on the agenda, what it costs, what people in ${place ?? 'your district'} think, and what to ask.`,
+    lede: 'Your Meeting Briefing will cover everything on the agenda, including constituent research and open questions.',
     remindPrompt: 'Want a reminder via text when it’s ready?',
     noReminder: 'That’s okay',
     remind: 'Remind me',
@@ -392,7 +391,7 @@ export const WARM_WELCOME_COPY = {
       medium: 'Medium',
       low: 'Low',
     } satisfies Record<ResidentInterest, string>,
-    firstWin: 'First win',
+    firstWin: 'Time to first win',
     firstWinWord: {
       weeks: 'Weeks',
       months: 'Months',

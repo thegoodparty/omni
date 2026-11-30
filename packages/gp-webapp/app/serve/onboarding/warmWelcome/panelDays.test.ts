@@ -14,7 +14,7 @@ const WEDNESDAY = new Date(2026, 10, 25)
 const FRIDAY = new Date(2026, 10, 27)
 
 const options = (today: Date, swornIn: Date | null = null) =>
-  sendOptions({ today, swornIn, sendHour: 11, maxDaysOut: 89 })
+  sendOptions({ today, swornIn, sendHour: 11, planMaxDaysOut: 365 })
 
 describe('earliestSend', () => {
   it('is tomorrow on a weekday', () => {
@@ -84,23 +84,31 @@ describe('sendOptions', () => {
     ).toEqual(['first', 'weekday', 'pick'])
   })
 
-  it('leaves it out when it is further off than invites can be set', () => {
+  it('still offers it when it is further off than invites can be scheduled', () => {
+    // Monday, March 15, 2027: 110 days out. It is saved as a plan.
+    const sworn = options(WEDNESDAY, new Date(2027, 2, 15)).find(
+      (option) => option.key === 'sworn',
+    )
+    expect(sworn?.date).toEqual(new Date(2027, 2, 15))
+  })
+
+  it('leaves it out when it is further off than a plan can look', () => {
     expect(
-      options(WEDNESDAY, new Date(2027, 2, 15)).map((option) => option.key),
+      options(WEDNESDAY, new Date(2028, 0, 3)).map((option) => option.key),
     ).toEqual(['first', 'weekday', 'pick'])
   })
 })
 
 describe('canSendOn', () => {
   it('takes a weekday from tomorrow up to the limit', () => {
-    expect(canSendOn(new Date(2026, 10, 26), WEDNESDAY, 89)).toBe(true)
-    expect(canSendOn(new Date(2027, 1, 22), WEDNESDAY, 89)).toBe(true)
+    expect(canSendOn(new Date(2026, 10, 26), WEDNESDAY, 29)).toBe(true)
+    expect(canSendOn(new Date(2026, 11, 24), WEDNESDAY, 29)).toBe(true)
   })
 
   it('refuses today, a weekend and a day past the limit', () => {
-    expect(canSendOn(WEDNESDAY, WEDNESDAY, 89)).toBe(false)
-    expect(canSendOn(new Date(2026, 10, 28), WEDNESDAY, 89)).toBe(false)
-    expect(canSendOn(new Date(2027, 1, 23), WEDNESDAY, 89)).toBe(false)
+    expect(canSendOn(WEDNESDAY, WEDNESDAY, 29)).toBe(false)
+    expect(canSendOn(new Date(2026, 10, 28), WEDNESDAY, 29)).toBe(false)
+    expect(canSendOn(new Date(2026, 11, 25), WEDNESDAY, 29)).toBe(false)
   })
 })
 

@@ -5,6 +5,7 @@ import { addDays, format, isWeekend, startOfDay } from 'date-fns'
 import type {
   CivicPanelSummary,
   ManagedCivicPanel,
+  ManagedCivicPanelPlan,
   OnboardingFocus,
   FocusOption,
   ResidentVoicesResponse,
@@ -171,6 +172,11 @@ interface Calls {
     consentVersion: string
     firstSendDate?: string
   }[]
+  plan: {
+    inviteMessage: string
+    consentVersion: string
+    firstSendDate: string
+  }[]
   focus: { shownKeys: string[]; focusKey: string }[]
   stated: { meetingDate: string; meetingTime: string }[]
   cleared: number
@@ -183,6 +189,7 @@ const mockLoad = ({
   voices = VOICES,
   goal = 240 as number | null,
   built = null as { firstSendDate: string } | null,
+  planned = null as ManagedCivicPanelPlan | null,
   focus = { kind: 'community', options: CARDS } as Pick<
     OnboardingFocus,
     'kind' | 'options'
@@ -195,11 +202,13 @@ const mockLoad = ({
   // Null stands for an office that cannot have a Civic Panel.
   goal?: number | null
   built?: { firstSendDate: string } | null
+  planned?: ManagedCivicPanelPlan | null
   focus?: Pick<OnboardingFocus, 'kind' | 'options'>
 } = {}): Calls => {
   const calls: Calls = {
     saves: [],
     panel: [],
+    plan: [],
     focus: [],
     stated: [],
     cleared: 0,
@@ -268,6 +277,19 @@ const mockLoad = ({
       data: { panel },
     })
   }
+  api.mock('GET /v1/contacts/civic-panel/managed/plan', {
+    status: goal === null ? 404 : 200,
+    data: { plan: planned },
+  })
+  api.mock('PUT /v1/contacts/civic-panel/managed/plan', ({ body }) => {
+    calls.plan.push(body)
+    return {
+      status: 200,
+      data: {
+        plan: { ...body, createdAt: new Date('2026-11-30T00:00:00.000Z') },
+      },
+    }
+  })
   api.mock('POST /v1/contacts/civic-panel/managed', ({ body }) => {
     calls.panel.push(body)
     return { status: 200, data: { panel: null } }
@@ -426,6 +448,11 @@ describe('the warm welcome', () => {
       }),
     ).toBeInTheDocument()
     expect(
+      paragraph(
+        'Your Meeting Briefing will cover everything on the agenda, including constituent research and open questions.',
+      ),
+    ).toBeInTheDocument()
+    expect(
       paragraph('Want a reminder via text when it’s ready?'),
     ).toBeInTheDocument()
 
@@ -508,8 +535,8 @@ describe('the warm welcome', () => {
     expect(cards).toHaveLength(3)
     expect(cards[0]).toHaveTextContent('The flyering rule downtown')
     expect(cards[0]).toHaveTextContent('Resident interestHigh')
-    expect(cards[0]).toHaveTextContent('First winWeeks')
-    expect(cards[1]).toHaveTextContent('First winA year or more')
+    expect(cards[0]).toHaveTextContent('Time to first winWeeks')
+    expect(cards[1]).toHaveTextContent('Time to first winA year or more')
     expect(cards[2]).toHaveTextContent('Resident interestLow')
     expect(
       screen.queryByRole('button', { name: 'Start with this' }),
@@ -869,6 +896,96 @@ describe('the warm welcome', () => {
     expect(calls.panel[0]?.inviteMessage).toContain(
       'please reply with JOIN. Thank you!\n\nThis is a nonpartisan panel.',
     )
+  })
+
+  it('starts editing when the editable part of the invite is tapped', async () => {
+    reduceMotion()
+    const user = userEvent.setup()
+    mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-residents' }),
+      voices: { voices: [], syntheticCount: 0 },
+    })
+    renderFlow()
+
+    await press(user, 'Yes')
+    expect(
+      await screen.findByRole('button', { name: 'Edit message' }),
+    ).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('textbox', {
+        name: 'The part of the invitation you can change',
+      }),
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Done editing' }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves a swearing-in more than 30 days away as a plan, not an approval', async () => {
+    reduceMotion()
+    const user = userEvent.setup()
+    const farMeeting = addDays(TODAY, 45)
+    const calls = mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-meeting' }),
+      meetings: [meetingRow(farMeeting)],
+      voices: { voices: [], syntheticCount: 0 },
+    })
+    renderFlow()
+
+    await press(user, 'Yes, that’s it')
+    await press(user, 'Let’s keep going')
+    await press(user, 'That’s okay')
+    await press(user, 'Yes')
+    await press(user, 'Pick a day')
+    await user.click(
+      await screen.findByRole('radio', { name: /After I’m sworn in/ }),
+    )
+    await press(user, 'Set it up')
+
+    let sworn = farMeeting
+    while (isWeekend(sworn)) sworn = addDays(sworn, 1)
+    expect(
+      await heading(`All set! We’ll start texting on ${longDay(sworn)}.`),
+    ).toBeInTheDocument()
+    expect(calls.panel).toEqual([])
+    expect(calls.plan).toHaveLength(1)
+    expect(calls.plan[0]?.firstSendDate).toBe(iso(sworn))
+    expect(calls.plan[0]?.inviteMessage).toContain(
+      'Reply JOIN to share your perspectives.',
+    )
+
+    await press(user, 'Let’s keep going')
+    await waitFor(() =>
+      expect(eventProps('Serve Onboarding - Residents Completed')).toEqual([
+        expect.objectContaining({
+          civicPanel: 'planned',
+          firstSendChoice: 'sworn',
+        }),
+      ]),
+    )
+  })
+
+  it('shows a plan saved on an earlier visit as set', async () => {
+    reduceMotion()
+    const user = userEvent.setup()
+    const planDay = addDays(TODAY, 60)
+    const calls = mockLoad({
+      office: buildOffice({ onboardingStep: 'warm-residents' }),
+      planned: {
+        inviteMessage: 'saved',
+        consentVersion: 'v',
+        firstSendDate: iso(planDay),
+        createdAt: new Date('2026-11-30T00:00:00.000Z'),
+      },
+    })
+    renderFlow()
+
+    await press(user, 'Next')
+    expect(
+      await heading(`All set! We’ll start texting on ${longDay(planDay)}.`),
+    ).toBeInTheDocument()
+    expect(calls.plan).toEqual([])
+    expect(calls.panel).toEqual([])
   })
 
   it('stays on the day when the Civic Panel cannot be set up', async () => {

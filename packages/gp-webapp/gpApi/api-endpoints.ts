@@ -172,7 +172,9 @@ import type {
   CivicPanelSummary,
   CIVIC_PANEL_SEGMENT,
   ApproveManagedCivicPanelInput,
+  ManagedCivicPanelPlanResponse,
   ManagedCivicPanelResponse,
+  SaveManagedCivicPanelPlanInput,
   UpdateManagedCivicPanelInput,
   CivicPanelReachList,
   CivicPanelReachOptions,
@@ -1864,6 +1866,16 @@ export type APIEndpoints = {
   'POST /v1/contacts/civic-panel/managed': {
     Request: ApproveManagedCivicPanelInput
     Response: ManagedCivicPanelResponse
+  }
+  // The first-invite day an official chose that is further out than invites
+  // can be scheduled ("After I'm sworn in"), kept until it is within reach.
+  'GET /v1/contacts/civic-panel/managed/plan': {
+    Request: {}
+    Response: ManagedCivicPanelPlanResponse
+  }
+  'PUT /v1/contacts/civic-panel/managed/plan': {
+    Request: SaveManagedCivicPanelPlanInput
+    Response: ManagedCivicPanelPlanResponse
   }
   'PATCH /v1/contacts/civic-panel/managed': {
     Request: UpdateManagedCivicPanelInput

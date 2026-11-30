@@ -9,7 +9,10 @@ import {
   AlertDescription,
 } from '@styleguide/components/ui/alert'
 import { InfoIcon } from '@styleguide/components/ui/icons'
-import { MANAGED_PANEL_FIRST_SEND_MAX_DAYS } from '@goodparty_org/contracts'
+import {
+  MANAGED_PANEL_FIRST_SEND_MAX_DAYS,
+  MANAGED_PANEL_PLAN_MAX_DAYS,
+} from '@goodparty_org/contracts'
 import { clientRequest } from 'gpApi/typed-request'
 import type {
   ElectedOffice,
@@ -43,7 +46,7 @@ import {
   type FirstMeeting,
 } from './firstMeeting'
 import { MeetingStep, type MeetingAnswer } from './MeetingStep'
-import { readyWeekLabel, sendDayLong } from './panelDays'
+import { canSendOn, readyWeekLabel, sendDayLong } from './panelDays'
 import { PrioritiesStep } from './PrioritiesStep'
 import { RecapStep, type RecapRow } from './RecapStep'
 import { prefersReducedMotion } from './Reveal'
@@ -206,11 +209,16 @@ const WarmWelcomeFlow = ({
     staleTime: Infinity,
     retry: false,
     queryFn: async () => {
-      const [summary, managed] = await Promise.all([
+      const [summary, managed, planned] = await Promise.all([
         clientRequest('GET /v1/contacts/civic-panel', {}),
         clientRequest('GET /v1/contacts/civic-panel/managed', {}),
+        clientRequest('GET /v1/contacts/civic-panel/managed/plan', {}),
       ])
-      return { goal: summary.data.progress.goal, panel: managed.data.panel }
+      return {
+        goal: summary.data.progress.goal,
+        panel: managed.data.panel,
+        plan: planned.data.plan,
+      }
     },
   })
 
@@ -275,15 +283,19 @@ const WarmWelcomeFlow = ({
         goal: panelQuery.data.goal,
         sendHour: PANEL_SEND_HOUR,
         maxDaysOut: PANEL_MAX_DAYS_OUT,
+        planMaxDaysOut: MANAGED_PANEL_PLAN_MAX_DAYS,
       }
     : null
   const builtPanel = panelQuery.data?.panel
   const [setUpDay, setSetUpDay] = useState<Date | null>(null)
+  // The day they chose was further out than invites can be scheduled, so it
+  // was saved as a plan they confirm later, not as a panel being built.
+  const [plannedNow, setPlannedNow] = useState(false)
   const panelDay =
     setUpDay ??
     (builtPanel && builtPanel.status !== 'stopped'
       ? parseDay(builtPanel.progress.firstSendDate)
-      : null)
+      : parseDay(panelQuery.data?.plan?.firstSendDate))
 
   const focus = focusQuery.data
   const cards = focus?.options ?? []
@@ -416,11 +428,16 @@ const WarmWelcomeFlow = ({
   const setUpPanel = async (setup: PanelSetup): Promise<boolean> => {
     setSaving(true)
     try {
-      await clientRequest('POST /v1/contacts/civic-panel/managed', {
+      const approval = {
         inviteMessage: composeInvite(setup.chunk),
         consentVersion: PANEL_CONSENT_VERSION,
         firstSendDate: toDayString(setup.firstSend),
-      })
+      }
+      const reachable = canSendOn(setup.firstSend, today, PANEL_MAX_DAYS_OUT)
+      await (reachable
+        ? clientRequest('POST /v1/contacts/civic-panel/managed', approval)
+        : clientRequest('PUT /v1/contacts/civic-panel/managed/plan', approval))
+      setPlannedNow(!reachable)
       setSetUpDay(setup.firstSend)
       return true
     } catch (err) {
@@ -611,7 +628,6 @@ const WarmWelcomeFlow = ({
             <BriefingStep
               meeting={meeting}
               name={fullName}
-              place={place}
               onRemind={remind}
               onNext={(reminder) =>
                 advance('warm-briefing', { textReminder: reminder })
@@ -636,7 +652,8 @@ const WarmWelcomeFlow = ({
               onSetUp={setUpPanel}
               onNext={({ panel, sawComments, edited, choice }) =>
                 advance('warm-residents', {
-                  civicPanel: panel,
+                  civicPanel:
+                    panel === 'set_up' && plannedNow ? 'planned' : panel,
                   sawComments,
                   editedInvite: edited,
                   firstSendChoice: choice,

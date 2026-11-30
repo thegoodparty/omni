@@ -121,13 +121,11 @@ const Doc = ({
 export const BriefingStep = ({
   meeting,
   name,
-  place,
   onRemind,
   onNext,
 }: {
   meeting: FirstMeeting
   name: string | null
-  place: string | null
   // They asked for the text. Saved behind the move, so it never holds it.
   onRemind: () => void
   onNext: (reminder: boolean) => void
@@ -139,7 +137,7 @@ export const BriefingStep = ({
   const [reminded, setReminded] = useState(false)
   const promptRise = useRise(2300)
   const titleWords = accentWords(copy.title)
-  const lede = copy.lede(place)
+  const lede = copy.lede
 
   const nextRef = useRef(onNext)
   nextRef.current = onNext

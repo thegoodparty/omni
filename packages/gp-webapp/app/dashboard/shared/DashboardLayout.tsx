@@ -22,6 +22,7 @@ import {
 import { MenuIcon, XMarkIcon } from '@styleguide/components/ui/icons'
 import { useOrganization } from '@shared/organization-picker'
 import ImpersonationBanner from '@shared/user/ImpersonationBanner'
+import { CivicPanelPlanConfirm } from './CivicPanelPlanConfirm'
 import { ElectedOfficeTermDatesModalController } from './ElectedOfficeTermDatesModalController'
 import { useIsImpersonating } from '@shared/hooks/useIsImpersonating'
 import {
@@ -196,6 +197,7 @@ const DashboardLayout = ({
         {!hideMenu && <MobileMenuTrigger />}
         <ImpersonationBanner />
         <ElectedOfficeTermDatesModalController />
+        <CivicPanelPlanConfirm />
         {navHeader && (
           <DashboardNavHeader
             icon={navHeader.icon}

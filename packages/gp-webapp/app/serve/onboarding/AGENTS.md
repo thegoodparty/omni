@@ -88,13 +88,17 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   locked lines from `composeManagedInvite`), the day is one of
   `sendOptions`, and "Set it up" posts
   `/v1/contacts/civic-panel/managed` with its own `consentVersion`. An
-  invite sent on or after their first day in office drops "-elect". Both
+  invite sent on or after their first day in office drops "-elect". Invites
+  cannot be scheduled more than 30 days out, so "After I'm sworn in" beyond
+  that is saved as a plan (`PUT .../managed/plan`), not an approval; the
+  dashboard's `CivicPanelPlanConfirm` asks them to confirm once the day is
+  within reach, and that confirmation is the approval. Both
   reads sit behind `serve-citizen-panels` in gp-api; where they 404, the
   panel is not offered and its recap row is left out. A panel already
   being built skips the ask.
 - **Priorities**: `GET /v1/priorities/onboarding/focus` (the search behind
   it is started when the flow opens). A tease, then the cards with Resident
-  interest and First win; picking one brings up a verdict
+  interest and Time to first win; picking one brings up a verdict
   (`focusVerdict`) and "Start with this", which saves
   `PUT /v1/priorities/onboarding/focus`. gp-api keeps what was shown and
   what was picked.
@@ -125,9 +129,9 @@ bodies on one canvas (`ConfettiLayer`), cleared whenever the step changes;
 Events: one Viewed / Completed pair per step (`WARM_WELCOME_EVENTS`: You
 Won, First Meeting, Meeting Briefing, Residents, First Focus, Recap).
 Completed carries: `hasPopulation`, `hasVotes`; `meetingAnswer`,
-`calendar`; `textReminder`; `civicPanel` (set_up, skipped, unavailable),
-`sawComments`, `editedInvite`, `firstSendChoice`; `shown`, `kind`,
-`focusKind`, `residentInterest`, `firstWin`.
+`calendar`; `textReminder`; `civicPanel` (set_up, planned, skipped,
+unavailable), `sawComments`, `editedInvite`, `firstSendChoice`; `shown`,
+`kind`, `focusKind`, `residentInterest`, `firstWin`.
 
 ## Ever-Pro winners (the Win to Serve handoff)
 

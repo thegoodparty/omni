@@ -2672,3 +2672,8 @@
     width: auto;
   }
 }
+
+/* The part of the invite they can change is tappable: it starts editing. */
+.ww .bubble:not(.editing) .chunk {
+  cursor: text;
+}
