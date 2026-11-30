@@ -3,6 +3,7 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Prisma, User } from './generated/prisma'
 import axios, { AxiosInstance } from 'axios'
 import { randomBytes } from 'crypto'
+import { Agent } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
 import jwt from 'jsonwebtoken'
 import { Client } from 'pg'
@@ -49,6 +50,15 @@ const HOOK_TIMEOUT_MS = 60_000
 // message, which names it, rather than a bare test timeout.
 const SETTLE_TIMEOUT_MS = 20_000
 const SETTLE_POLL_MS = 100
+
+// A test that fires a burst with Promise.all opens one connection per request
+// in the same tick, before the app in this same process gets a turn to accept
+// any of them. The kernel holds the unaccepted ones in the listener's queue,
+// which macOS caps at kern.ipc.somaxconn (128) whatever backlog listen() asks
+// for, and it resets every connection past that: a burst of 129 fails with
+// ECONNRESET on a Mac and passes on Linux CI. Under the cap, the rest of the
+// burst waits in the client for a free socket instead.
+const CLIENT_MAX_SOCKETS = 100
 
 /**
  * Empty every table, then seed the one user the suite authenticates as.
@@ -329,6 +339,10 @@ export const useTestService = ({
     // Create Axios client targeting the test server
     client = axios.create({
       baseURL: `http://127.0.0.1:${port}`,
+      httpAgent: new Agent({
+        keepAlive: true,
+        maxSockets: CLIENT_MAX_SOCKETS,
+      }),
       // We should frequently be testing for non-200 status codes. So, disable
       // automatic throwing on status codes, in favor of using explicit assertions
       // for success/failure in the test code.

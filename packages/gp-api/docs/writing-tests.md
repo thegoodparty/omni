@@ -61,6 +61,8 @@ See `src/users/services/users.service.test.ts` and `src/polls/polls.test.ts` for
 
 **No timers run.** pg-boss schedules never fire on their cron in a suite; run one with `service.jobs.runSchedule(name)` (`src/jobs/AGENTS.md` § Tests). The harness also boots the app with no `@Timeout` startup hook registered and no sessions flush timer started, so nothing writes rows mid-suite that a test is counting (ENG-11423). A suite that needs them, for example to assert what `SchedulerRegistry` holds, passes `useTestService({ scheduler: true })`; they then fire on real timers, so scope each assertion to rows the test owns. `src/test-service.scheduler.test.ts` and `src/users/services/sessions.service.test.ts` cover it.
 
+**`service.client` keeps at most 100 connections open.** A burst sent with `Promise.all` waits in the client past that, so a test can send as many requests as it likes but never has more than 100 in flight. Without the cap, every request opens its own connection in the same tick, and macOS resets each one past the 128 its listen queue holds (`kern.ipc.somaxconn`): a 200-request burst failed with `ECONNRESET` on a Mac and passed on Linux CI. `src/elections/controllers/electionReadCache.test.ts` sends one.
+
 ## Pattern 2: Direct instantiation
 
 For code with no route that you can build with a few hand-rolled deps.
