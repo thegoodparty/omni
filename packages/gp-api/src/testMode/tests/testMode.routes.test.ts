@@ -3,9 +3,15 @@ import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
 import { ElectedOfficeService } from '@/electedOffice/services/electedOffice.service'
 import { ElectionsService } from '@/elections/services/elections.service'
 import { RacesService } from '@/elections/services/races.service'
+import { PersonsService } from '@/electionDb/persons/persons.service'
 import { FeaturesService } from '@/features/services/features.service'
 import { ManagedPanelFundingReconcileService } from '@/outreach/services/managedPanelFundingReconcile.service'
+import { CensusTractNameService } from '@/contacts/services/censusTractName.service'
 import { ContactsService } from '@/contacts/services/contacts.service'
+import {
+  ACS_COUNT_KEYS,
+  type AcsCounts,
+} from '@/peopleDb/databricks/districtCensusSql.util'
 import {
   CENSUS_COMPOSITION_SOURCE,
   type CensusCompositionSource,
@@ -16,7 +22,9 @@ import { useTestService } from '@/test-service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import {
   answersNeeded,
+  type CivicPanelSummary,
   CreateTestOrganizationRequest,
+  type PriorityResults,
   panelGoalMembers,
   RaceListItem,
   TestModeState,
@@ -643,29 +651,136 @@ describe('POST /v1/test-mode/apply civicPanel', () => {
     expect(res.status).toBe(HttpStatus.CONFLICT)
   })
 
-  it('stores no warehouse read for its answers', async () => {
+  const stubDistrict = () =>
+    vi
+      .spyOn(service.app.get(ContactsService), 'resolveEligibleDistrict')
+      .mockResolvedValue({ districtId: 'district_1' } as Awaited<
+        ReturnType<ContactsService['resolveEligibleDistrict']>
+      >)
+
+  it('reads its answers against the real frame, never sending made-up people', async () => {
     const created = await createOrg(officeBundle())
     await apply(created.slug, { family: 'civicPanel', preset: 'answers_in' })
     const priority = await fixturePriority(created.slug)
-    vi.spyOn(
-      service.app.get(ContactsService),
-      'resolveEligibleDistrict',
-    ).mockResolvedValue({ districtId: 'district_1' } as Awaited<
-      ReturnType<ContactsService['resolveEligibleDistrict']>
-    >)
+    stubDistrict()
     const readInputs = vi
       .spyOn(
         service.app.get<CensusCompositionSource>(CENSUS_COMPOSITION_SOURCE),
         'readInputs',
       )
-      .mockResolvedValue(null)
+      .mockResolvedValue({
+        frame: [
+          { count: 600, values: { age: '35to44', gender: 'female' } },
+          { count: 400, values: { age: '65plus', gender: 'male' } },
+        ],
+        answers: [],
+        raceNameable: false,
+      })
 
     const read = await service.app
       .get(PriorityReadService)
       .currentRead(priority!.id)
 
-    expect(read).toBeNull()
-    expect(readInputs).not.toHaveBeenCalled()
+    expect(readInputs).toHaveBeenCalledWith(
+      expect.objectContaining({ answers: [] }),
+    )
+    const answers = Object.fromEntries(
+      (read?.result.groups ?? []).map((group) => [
+        `${group.dimension}:${group.value}`,
+        group.answers,
+      ]),
+    )
+    expect(answers).toEqual({
+      'age:35to44': 60,
+      'age:65plus': 40,
+      'gender:female': 60,
+      'gender:male': 40,
+    })
+  })
+
+  it('seats its made-up members across the real tracts', async () => {
+    const created = await createOrg(officeBundle())
+    await apply(created.slug, { family: 'civicPanel', preset: 'full' })
+    stubDistrict()
+    vi.spyOn(
+      service.app.get(CensusTractNameService),
+      'fillMissing',
+    ).mockResolvedValue()
+    const weightingInputs = vi
+      .spyOn(
+        service.app.get<CensusCompositionSource>(CENSUS_COMPOSITION_SOURCE),
+        'weightingInputs',
+      )
+      .mockResolvedValue({
+        cells: [],
+        census: {
+          district: Object.fromEntries(
+            ACS_COUNT_KEYS.map((key) => [key, 0]),
+          ) as AcsCounts,
+          tractAdults: new Map([
+            ['37021002503', 600],
+            ['37021002504', 400],
+          ]),
+        },
+      })
+
+    const res = await service.client.get<CivicPanelSummary>(
+      '/v1/contacts/civic-panel',
+      { headers: { 'x-organization-slug': created.slug } },
+    )
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(weightingInputs).toHaveBeenCalledWith(
+      expect.objectContaining({ personIds: [] }),
+    )
+    const members = Object.fromEntries(
+      (res.data.composition?.places ?? []).map((place) => [
+        place.key,
+        place.members,
+      ]),
+    )
+    expect(members).toEqual({ '37021002503': 150, '37021002504': 100 })
+  })
+
+  it('maps and groups its made-up answers on the results page', async () => {
+    const created = await createOrg(officeBundle())
+    await apply(created.slug, { family: 'civicPanel', preset: 'answers_in' })
+    const priority = await fixturePriority(created.slug)
+    stubDistrict()
+    vi.spyOn(
+      service.app.get<CensusCompositionSource>(CENSUS_COMPOSITION_SOURCE),
+      'readInputs',
+    ).mockResolvedValue({
+      frame: [
+        { count: 600, values: { age: '35to44', gender: 'female' } },
+        { count: 400, values: { age: '65plus', gender: 'male' } },
+      ],
+      answers: [],
+      raceNameable: false,
+    })
+    const themeCells = vi.spyOn(
+      service.app.get<CensusCompositionSource>(CENSUS_COMPOSITION_SOURCE),
+      'themeCells',
+    )
+    vi.spyOn(
+      service.app.get(PersonsService),
+      'getDistrictVoterDensityCells',
+    ).mockResolvedValue([
+      { lat: 35.6, lng: -82.5, count: 300 },
+      { lat: 35.7, lng: -82.6, count: 100 },
+    ])
+    await service.app.get(PriorityReadService).currentRead(priority!.id)
+
+    const res = await service.client.get<PriorityResults>(
+      `/v1/priorities/${priority!.id}/results`,
+      { headers: { 'x-organization-slug': created.slug } },
+    )
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.points).toHaveLength(answersNeeded())
+    expect(res.data.groups.length).toBeGreaterThan(0)
+    expect(res.data.themes.every((theme) => theme.voices)).toBe(true)
+    expect(themeCells).not.toHaveBeenCalled()
   })
 
   it('reads back the preset it wrote when milestones coincide', async () => {

@@ -1,6 +1,6 @@
 ---
 title: Test mode's civic panel writes made-up rows on the test org, and the jobs skip test orgs
-status: active
+status: superseded
 decided_by: [bryclevgp]
 date: 2026-11-26
 code: ['#4103']
@@ -10,6 +10,7 @@ scope:
   - packages/gp-api/src/priorities/services/priorityRead.service.ts
   - packages/gp-api/src/priorities/services/priorityAnswerCoding.service.ts
   - packages/gp-api/src/outreach/services/managedPanelFundingReconcile.service.ts
+superseded_by: 2026-11-30-test-mode-people-spread-across-the-real-census.md
 ---
 
 # Test mode's civic panel writes made-up rows on the test org, and the jobs skip test orgs
