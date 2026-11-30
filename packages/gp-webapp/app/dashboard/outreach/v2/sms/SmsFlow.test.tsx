@@ -1013,6 +1013,8 @@ describe('SmsFlow', () => {
       expect(calls).toHaveLength(1)
       expect(calls[0]).toMatchObject({
         purpose: 'event_invite',
+        // The picked list, so gp-api writes the draft for it.
+        listId: expect.any(Number),
         event: {
           date: '2026-09-12',
           time: '18:30',

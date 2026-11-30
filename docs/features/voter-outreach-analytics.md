@@ -259,6 +259,8 @@ poll's, these sit beside the shared properties, not in `outreachEventProps`:
 | ------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `messageSource`     | `'ai' \| 'ai_edited' \| 'seeded' \| 'seeded_edited' \| 'resumed' \| 'own'` | the sent text is the AI's last draft as it was, edited from it, a carried-in message (chat card, task, Know Your Opponent) as it was or edited, a saved draft resumed, or the candidate's own |
 | `usedImproveWithAi` | boolean                                                                    | Improve with AI ran at least once, a tone pill on the candidate's own words included                                                                                                          |
+| `aiDraftEditShare`  | number                                                                     | Win, when an AI draft was written and not resumed: how much of it the candidate changed before sending, 0 (as drafted) to 1 (rewritten), by character edit distance                           |
+| `draftAngle`        | string                                                                     | Win, with `aiDraftEditShare`: the shape the fresh draft took (`standard` is the Candidate Success structure; the rest are in gp-api `smsDraftAngles.util.ts`)                                 |
 
 The AI's draft itself is stored on the row as `outreach.ai_draft` whenever the
 flow's AI wrote into the field. Diff it against what was sent to see how people

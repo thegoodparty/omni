@@ -179,6 +179,7 @@ import {
   profilePhotoFile,
   withSampleFirstName,
 } from './smsCompose.util'
+import { editShare } from './smsDraftEdits.util'
 import {
   createServeSms,
   useServeSmsIdentification,
@@ -300,6 +301,8 @@ interface SmsFlowDraftInput {
   tone: SocialTone
   currentDraft?: string
   event?: OutreachEventDetails
+  // Win only: the list the text goes to, so the draft is written for it.
+  listId?: number
 }
 
 // A caller-supplied surface parametrizes the purpose cards and their intro,
@@ -330,7 +333,10 @@ export interface SmsFlowSurface {
   // so Win's verdict keeps demanding it on both client and server.
   ignoredStandardsRules: readonly SmsStandardsRule[]
   endpoints: {
-    draft: (input: SmsFlowDraftInput) => Promise<string>
+    // `angle` is which shape a fresh Win draft took, for analytics.
+    draft: (
+      input: SmsFlowDraftInput,
+    ) => Promise<{ draft: string; angle?: string }>
     // Serve only. Win's create is `createOutreach` inside the flow's own
     // review-step effect and is not routed through the surface -- the two
     // send paths diverge completely below compose, so there is nothing for
@@ -358,7 +364,7 @@ const WIN_SMS_SURFACE: SmsFlowSurface = {
         'POST /v1/outreach/sms/draft',
         input as SmsDraftRequest,
       )
-      return data.draft
+      return data
     },
   },
 }
@@ -379,11 +385,12 @@ export const SERVE_SMS_SURFACE: SmsFlowSurface = {
   ignoredStandardsRules: ['paid_for_by'],
   endpoints: {
     draft: async (input) => {
+      const { purpose, tone, currentDraft, event } = input
       const { data } = await clientRequest(
         'POST /v1/outreach/serve/sms/draft',
-        input as ServeSmsDraftRequest,
+        { purpose, tone, currentDraft, event } as ServeSmsDraftRequest,
       )
-      return data.draft
+      return { draft: data.draft }
     },
     create: createServeSms,
   },
@@ -831,6 +838,8 @@ export const SmsFlow = ({
   // opened it with. The send is compared against them, and the AI's draft is
   // stored beside it, so we can learn how people edit what the AI writes.
   const [aiDraft, setAiDraft] = useState<string | null>(null)
+  // Which shape the current AI draft took; analytics only.
+  const [aiDraftAngle, setAiDraftAngle] = useState<string | null>(null)
   const [seededMessage, setSeededMessage] = useState<string | null>(null)
   const usedImproveRef = useRef(false)
   // The AI draft from before the change Undo takes back, so an undone
@@ -1159,6 +1168,7 @@ export const SmsFlow = ({
     const seededShown = loadMessage(seeded)
     setSeededMessage(initialScript ? seededShown : null)
     setAiDraft(null)
+    setAiDraftAngle(null)
     usedImproveRef.current = false
     seedUncheckedRef.current = initialScript || null
     setOwnWords(Boolean(initialScript))
@@ -1557,9 +1567,12 @@ export const SmsFlow = ({
         tone: nextTone,
         ...(currentDraft === undefined ? {} : { currentDraft }),
         ...(event ? { event } : {}),
+        ...(!surface.isServe && audience.selectedListId !== null
+          ? { listId: audience.selectedListId }
+          : {}),
       },
       {
-        onSuccess: (generated) => {
+        onSuccess: ({ draft: generated, angle }) => {
           if (requestId !== draftRequestRef.current) return
           setUndoText(priorOwnWords ? priorMessage : null)
           undoAiDraftRef.current = aiDraft
@@ -1582,6 +1595,7 @@ export const SmsFlow = ({
                 )
               : keepSystemRegions(generated)
           setAiDraft(loadMessage(full))
+          if (currentDraft === undefined) setAiDraftAngle(angle ?? null)
           if (currentDraft !== undefined) usedImproveRef.current = true
           setOwnWords(currentDraft !== undefined)
           // Only fresh drafts are remembered per tone: a polish is of the
@@ -1611,6 +1625,7 @@ export const SmsFlow = ({
       selected === 'custom' ? composeMessage('', footerCommittee) : ''
     loadMessage(start)
     setAiDraft(null)
+    setAiDraftAngle(null)
     setSeededMessage(null)
     usedImproveRef.current = false
     setOwnWords(selected === 'custom')
@@ -1627,6 +1642,8 @@ export const SmsFlow = ({
       draftRequestRef.current += 1
       setMessage('')
       setAiDraft(null)
+      setAiDraftAngle(null)
+      setAiDraftAngle(null)
       usedImproveRef.current = false
       setOwnWords(false)
       setToneDrafts({})
@@ -2222,6 +2239,12 @@ export const SmsFlow = ({
       }),
       messageSource: messageSource(),
       usedImproveWithAi: usedImproveRef.current,
+      ...(!resumed && aiDraft !== null
+        ? {
+            aiDraftEditShare: editShare(aiDraft, composedMessage),
+            ...(aiDraftAngle ? { draftAngle: aiDraftAngle } : {}),
+          }
+        : {}),
     })
     await onScheduled()
   }

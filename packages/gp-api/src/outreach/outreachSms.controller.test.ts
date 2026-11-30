@@ -19,12 +19,16 @@ const campaign = {
 } as unknown as CampaignWith<'user'>
 
 const buildController = () => {
-  const generateDraft = vi.fn().mockResolvedValue('draft text')
+  const generateDraft = vi.fn().mockResolvedValue({ draft: 'draft text' })
   const generationService = {
     generateDraft,
   } as unknown as OutreachSmsGenerationService
+  const buildAudienceContext = vi
+    .fn()
+    .mockResolvedValue(['Who this text goes to: Neighbors.'])
   const composeContext = {
     buildCampaignContext: vi.fn().mockResolvedValue([]),
+    buildAudienceContext,
   } as unknown as OutreachComposeContextService
   const organizations = {
     resolvePositionNameByOrganizationSlug: vi
@@ -45,7 +49,7 @@ const buildController = () => {
     tcrCompliance,
     createMockLogger(),
   )
-  return { controller, generateDraft, findFirst }
+  return { controller, generateDraft, findFirst, buildAudienceContext }
 }
 
 describe('OutreachSmsController.draft', () => {
@@ -85,5 +89,34 @@ describe('OutreachSmsController.draft', () => {
       channel: 'peerly',
       ignoredRules: [],
     })
+  })
+
+  it('writes a fresh draft for the list it goes to', async () => {
+    const { controller, generateDraft, buildAudienceContext } =
+      buildController()
+
+    await controller.draft(requester, campaign, {
+      purpose: 'introduce_myself',
+      tone: 'warm',
+      listId: 41,
+    })
+
+    expect(buildAudienceContext).toHaveBeenCalledWith(campaign, 41)
+    expect(generateDraft.mock.calls[0]?.[4]).toContain(
+      'Who this text goes to: Neighbors.',
+    )
+  })
+
+  it('leaves the audience out of a polish', async () => {
+    const { controller, buildAudienceContext } = buildController()
+
+    await controller.draft(requester, campaign, {
+      purpose: 'custom',
+      tone: 'warm',
+      currentDraft: "Hello {first_name}, it's Jared. Reply STOP to opt out.",
+      listId: 41,
+    })
+
+    expect(buildAudienceContext).not.toHaveBeenCalled()
   })
 })

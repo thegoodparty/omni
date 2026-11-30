@@ -38,6 +38,7 @@ export interface SmsImproveProtection {
 // and a second miss is better reported than looped on.
 const IMPROVE_ATTEMPTS = 2
 import { eventDetailsContext } from '../util/eventDetails.util'
+import { SMS_DRAFT_ANGLES } from '../util/smsDraftAngles.util'
 
 // The per-surface voice a draft/improve request writes in. Win and Serve
 // share every other piece of this pipeline (the LLM call plumbing, the tone
@@ -269,6 +270,19 @@ export const WIN_SMS_VOICE: SmsVoiceConfig<SmsPurpose> = {
   customFreshRefusal: 'Custom-purpose messages are written by the candidate',
 }
 
+export const pickSmsDraftAngle = (
+  purpose: SmsPurpose,
+  random: () => number = Math.random,
+): { id: string; structure: string } | null => {
+  const angles = [
+    ...(PURPOSE_STRUCTURES[purpose]
+      ? [{ id: 'standard', structure: PURPOSE_STRUCTURES[purpose] }]
+      : []),
+    ...SMS_DRAFT_ANGLES[purpose],
+  ]
+  return angles[Math.floor(random() * angles.length)] ?? null
+}
+
 const countOptOutLines = (message: string): number =>
   message.match(/reply\s+["'“”‘’]?stop\b/gi)?.length ?? 0
 
@@ -301,26 +315,38 @@ export class OutreachSmsGenerationService {
     this.logger.setContext(OutreachSmsGenerationService.name)
   }
 
-  // The Win entry point, unchanged: same five arguments, same strings out.
-  // A defaulted `voice` parameter would need an unsafe cast to satisfy the
-  // generic below, so Win's voice is bound here instead.
-  generateDraft(
+  // The Win entry point. A defaulted `voice` parameter would need an unsafe
+  // cast to satisfy the generic below, so Win's voice is bound here instead.
+  // A fresh draft takes a random angle for its purpose (the Candidate
+  // Success structure is one of them), so candidates' texts stop reading
+  // alike; an Improve keeps the author's structure and has no angle.
+  async generateDraft(
     input: SmsDraftInput<SmsPurpose>,
     candidateName: string,
     office: string,
     userId: string,
     campaignContext: string[] = [],
     protection?: SmsImproveProtection,
-  ): Promise<string> {
-    return this.generateDraftWithVoice(
+  ): Promise<{ draft: string; angle?: string }> {
+    const angle = input.currentDraft ? null : pickSmsDraftAngle(input.purpose)
+    const draft = await this.generateDraftWithVoice(
       input,
       candidateName,
       office,
       userId,
       campaignContext,
-      WIN_SMS_VOICE,
+      angle
+        ? {
+            ...WIN_SMS_VOICE,
+            purposeStructures: {
+              ...PURPOSE_STRUCTURES,
+              [input.purpose]: angle.structure,
+            },
+          }
+        : WIN_SMS_VOICE,
       protection,
     )
+    return angle ? { draft, angle: angle.id } : { draft }
   }
 
   // Shared by Win and Serve; the voice carries everything that differs.

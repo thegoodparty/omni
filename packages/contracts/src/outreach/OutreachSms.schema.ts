@@ -30,10 +30,15 @@ export const SmsDraftRequestSchema = z.object({
   currentDraft: z.string().min(1).max(SMS_COMPOSED_MAX_LENGTH).optional(),
   // An event invite's date, time and place, written into a fresh draft.
   event: OutreachEventDetailsSchema.optional(),
+  // The saved list the text goes to, so a fresh draft is written for that
+  // audience and does not repeat the last text it got.
+  listId: z.number().int().positive().optional(),
 })
 export type SmsDraftRequest = z.infer<typeof SmsDraftRequestSchema>
 
 export const SmsDraftResponseSchema = z.object({
   draft: z.string().min(1).max(SMS_COMPOSED_MAX_LENGTH),
+  // Which shape a fresh draft took (analytics); absent on an Improve.
+  angle: z.string().optional(),
 })
 export type SmsDraftResponse = z.infer<typeof SmsDraftResponseSchema>
