@@ -3,7 +3,7 @@ title: Analytics governance publishes to its own pages, not a Google Sheet, and 
 status: active
 decided_by: [datawithtristan]
 date: 2026-11-30
-code: []
+code: ['#4131']
 scope:
   - .github/workflows/analytics-governance.yml
   - packages/runbooks/scripts/python/event_state_*.py
