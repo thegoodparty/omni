@@ -81,6 +81,7 @@ export function ElectedOfficeTermDatesModal({
         id: office.id,
         termStartDate: toApiDate(termStartDate),
         termEndDate: toApiDate(termEndDate),
+        termConfirmed: true,
       })
       if (!res.ok) throw new Error('Failed to save term dates')
       onSaved()

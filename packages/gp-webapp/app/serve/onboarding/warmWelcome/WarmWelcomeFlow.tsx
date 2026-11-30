@@ -258,8 +258,9 @@ const WarmWelcomeFlow = ({
   // A meeting the official stated on an earlier visit comes back from gp-api
   // as theirs, so it still counts as confirmed.
   const statedEarlier = found?.source === 'picked'
-  // Their first day in office: the term on file, else the first meeting
-  // they confirmed here.
+  // The day "After I'm sworn in" means for the invites: the term start on
+  // file, else the first meeting they confirmed here, which they attend as
+  // a member. It only picks a day to send on; it is never saved as a term.
   const confirmedDay = answer
     ? (answer.meeting?.day ?? null)
     : statedEarlier
@@ -457,9 +458,9 @@ const WarmWelcomeFlow = ({
   }
 
   // Done is the completion save: it makes the office live, which starts
-  // Meeting Briefings and the full community issues run. A term that is not
-  // on file yet starts on the first meeting they confirmed here; gp-api
-  // works out its end. No pledge was shown, so pledgedAt is left as it is.
+  // Meeting Briefings and the full community issues run. The welcome has no
+  // term step and never sets a term; the dashboard asks them to confirm it.
+  // No pledge was shown, so pledgedAt is left as it is.
   const finish = async (): Promise<void> => {
     setSaving(true)
     try {
@@ -468,9 +469,6 @@ const WarmWelcomeFlow = ({
         party,
         onboardingCompletedAt: new Date().toISOString(),
         onboardingStep: 'warm-recap',
-        ...(!office.termStartDate && swornIn
-          ? { termStartDate: toDayString(swornIn) }
-          : {}),
       })
       await trackServeOnboarding(WARM_WELCOME_EVENTS['warm-recap'].completed, {
         electedOfficeId: office.id,

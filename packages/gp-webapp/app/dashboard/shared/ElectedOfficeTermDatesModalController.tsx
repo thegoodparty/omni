@@ -9,22 +9,39 @@ import type { ElectedOffice } from 'gpApi/api-endpoints'
 import { buildDisabledRanges } from 'app/serve/onboarding/termDates.shared'
 import { ElectedOfficeTermDatesModal } from './ElectedOfficeTermDatesModal'
 
-// Someone who just won finishes the warm welcome without a term step: their
-// term starts on the first meeting they confirmed, or is not known yet. The
-// product asks them later, not the moment they land on the Serve home.
+// Someone who just won finishes the warm welcome without a term step. The
+// product asks them afterwards, not the moment they land on the Serve home.
 const WELCOME_GRACE_MS = 24 * 60 * 60 * 1000
 
-// Prompt offices that finished serve onboarding but lack a term bound (legacy
-// and prefill offices, and a winner whose term the welcome could not fill).
-// An office still mid-onboarding is sent back there by the dashboard, so
-// prompting it here would double-prompt.
-const isMissingTermDates = (office: ElectedOffice): boolean => {
+const finishedWelcome = (office: ElectedOffice): boolean =>
+  office.campaignId != null && office.onboardingStep === 'warm-recap'
+
+const missingDates = (office: ElectedOffice): boolean =>
+  !office.termStartDate || !office.termEndDate
+
+// Prompt a finished office that lacks a term bound (legacy and prefill
+// offices), and every winner who finished the warm welcome until they have
+// confirmed their term themselves: the term decides when they are up for
+// re-election and when they have left office, so a BallotReady prefill is
+// not enough. An office still mid-onboarding is sent back there by the
+// dashboard, so prompting it here would double-prompt.
+const needsTermDates = (office: ElectedOffice): boolean => {
   if (office.onboardingCompletedAt == null) return false
-  if (office.termStartDate && office.termEndDate) return false
+  const welcomed = finishedWelcome(office)
+  if (!missingDates(office) && !(welcomed && !office.termConfirmedAt)) {
+    return false
+  }
   const justWelcomed =
-    office.campaignId != null &&
+    welcomed &&
     Date.now() - Date.parse(office.onboardingCompletedAt) < WELCOME_GRACE_MS
   return !justWelcomed
+}
+
+const CONFIRM_COPY = {
+  title: 'Confirm your term dates',
+  description:
+    'We found these in public election records. Check them so your GoodParty.org tools stay accurate.',
+  saveLabel: 'Confirm term dates',
 }
 
 /**
@@ -69,7 +86,7 @@ export function ElectedOfficeTermDatesModalController(): React.JSX.Element | nul
   if (!selectedOrg?.electedOfficeId) return null
 
   const target = offices.find(
-    (o) => o.id === selectedOrg.electedOfficeId && isMissingTermDates(o),
+    (o) => o.id === selectedOrg.electedOfficeId && needsTermDates(o),
   )
   if (!target) return null
 
@@ -83,6 +100,7 @@ export function ElectedOfficeTermDatesModalController(): React.JSX.Element | nul
       // next, and the modal closes once every office is complete.
       onSaved={() => void loadOffices()}
       onDismiss={() => setDismissed(true)}
+      {...(missingDates(target) ? {} : CONFIRM_COPY)}
     />
   )
 }

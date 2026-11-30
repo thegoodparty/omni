@@ -23,6 +23,7 @@ const mockEO: ElectedOffice = {
   onboardingStep: null,
   briefingTextReminderAt: null,
   briefingTextReminderSentAt: null,
+  termConfirmedAt: null,
   winSource: null,
   createdAt: new Date(),
   updatedAt: new Date(),

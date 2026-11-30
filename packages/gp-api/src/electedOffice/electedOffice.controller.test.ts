@@ -1311,22 +1311,12 @@ describe('ElectedOfficeController', () => {
       expect(result.data.termStartDate).toBe('2027-01-04')
     })
 
-    describe('a winner finishing with the term they know', () => {
+    describe('a winner finishing without a term step', () => {
       const DONE = {
         party: 'independent',
         onboardingCompletedAt: '2026-11-25T12:00:00.000Z',
         onboardingStep: 'warm-recap',
       }
-
-      const termLengthOnFile = (frequency: number[] | null) =>
-        vi
-          .spyOn(
-            service.app.get(ElectionsService),
-            'getElectionFrequencyByBrHashId',
-          )
-          .mockResolvedValue(
-            frequency && { frequency, electionDate: '2026-11-03T00:00:00Z' },
-          )
 
       const winOfficeForRace = async () => {
         await service.prisma.campaign.update({
@@ -1373,8 +1363,11 @@ describe('ElectedOfficeController', () => {
         })
       })
 
-      it('starts the term on the first meeting date and ends it the term length later', async () => {
-        const lookup = termLengthOnFile([4])
+      it('never works a term out from a start date and the seat’s term length', async () => {
+        const lookup = vi.spyOn(
+          service.app.get(ElectionsService),
+          'getElectionFrequencyByBrHashId',
+        )
         const id = await winOfficeForRace()
 
         const done = await service.client.put(`/v1/elected-office/${id}`, {
@@ -1385,106 +1378,10 @@ describe('ElectedOfficeController', () => {
         expect(done.status).toBe(200)
         expect(done.data).toMatchObject({
           termStartDate: '2027-01-07',
-          termEndDate: '2031-01-07',
-          termLengthDays: 1461,
-          isActive: true,
-        })
-        expect(lookup).toHaveBeenCalledWith('Z2lk-race')
-      })
-
-      it('takes the first gap of a staggered cadence as the term length', async () => {
-        termLengthOnFile([2, 4])
-        const id = await winOfficeForRace()
-
-        const done = await service.client.put(`/v1/elected-office/${id}`, {
-          ...DONE,
-          termStartDate: '2027-01-07',
-        })
-
-        expect(done.data.termEndDate).toBe('2029-01-07')
-      })
-
-      it.each([
-        ['the race has no cadence', []],
-        ['the race cannot be read', null],
-      ])(
-        'keeps the start and leaves the end open when %s',
-        async (_, frequency) => {
-          termLengthOnFile(frequency)
-          const id = await winOfficeForRace()
-
-          const done = await service.client.put(`/v1/elected-office/${id}`, {
-            ...DONE,
-            termStartDate: '2027-01-07',
-          })
-
-          expect(done.status).toBe(200)
-          expect(done.data).toMatchObject({
-            onboardingCompletedAt: '2026-11-25T12:00:00.000Z',
-            termStartDate: '2027-01-07',
-            termEndDate: null,
-            isActive: true,
-          })
-        },
-      )
-
-      it('keeps an end date the office already has', async () => {
-        const lookup = termLengthOnFile([4])
-        const id = await winOfficeForRace()
-        await service.prisma.electedOffice.update({
-          where: { id },
-          data: { termEndDate: new Date('2030-12-01') },
-        })
-
-        const done = await service.client.put(`/v1/elected-office/${id}`, {
-          ...DONE,
-          termStartDate: '2027-01-07',
-        })
-
-        expect(done.data.termEndDate).toBe('2030-12-01')
-        expect(lookup).not.toHaveBeenCalled()
-      })
-
-      it('derives nothing on a write that does not finish onboarding', async () => {
-        const lookup = termLengthOnFile([4])
-        const id = await winOfficeForRace()
-
-        const saved = await service.client.put(`/v1/elected-office/${id}`, {
-          termStartDate: '2027-01-07',
-        })
-
-        expect(saved.data.termEndDate).toBeNull()
-        expect(lookup).not.toHaveBeenCalled()
-      })
-
-      it('finishes a re-elected incumbent whose first meeting falls in the term they hold', async () => {
-        termLengthOnFile([4])
-        const heldOrg = await service.prisma.organization.create({
-          data: { slug: `eo-held-${Date.now()}`, ownerId: service.user.id },
-        })
-        await service.prisma.electedOffice.create({
-          data: {
-            userId: service.user.id,
-            organizationSlug: heldOrg.slug,
-            termStartDate: new Date('2023-01-10'),
-            termEndDate: new Date('2027-01-12'),
-            onboardingCompletedAt: new Date('2023-01-11'),
-          },
-        })
-        const id = await winOfficeForRace()
-
-        const done = await service.client.put(`/v1/elected-office/${id}`, {
-          ...DONE,
-          termStartDate: '2026-12-08',
-        })
-
-        expect(done.status).toBe(200)
-        expect(done.data).toMatchObject({
-          onboardingCompletedAt: '2026-11-25T12:00:00.000Z',
-          termStartDate: null,
           termEndDate: null,
-          isActive: true,
+          termConfirmedAt: null,
         })
+        expect(lookup).not.toHaveBeenCalled()
       })
 
       it('still refuses a full term that overlaps an office they hold', async () => {
@@ -1508,6 +1405,64 @@ describe('ElectedOfficeController', () => {
         })
 
         expect(done.status).toBe(409)
+      })
+    })
+
+    describe('the holder confirming their term', () => {
+      it('stamps the confirmation when the dates come with it', async () => {
+        const created = await createElectedOffice({ onboardingStep: 'confirm' })
+        expect(created.data.termConfirmedAt).toBeNull()
+
+        const result = await service.client.put(
+          `/v1/elected-office/${created.data.id}`,
+          {
+            termStartDate: '2027-01-04',
+            termEndDate: '2031-01-04',
+            termConfirmed: true,
+          },
+        )
+
+        expect(result.status).toBe(200)
+        expect(result.data.termConfirmedAt).toEqual(expect.any(String))
+        expect(result.data.termStartDate).toBe('2027-01-04')
+      })
+
+      it('confirms dates already on the office, such as a BallotReady prefill', async () => {
+        const created = await createElectedOffice({
+          termStartDate: '2027-01-04',
+          termEndDate: '2031-01-04',
+        })
+        expect(created.data.termConfirmedAt).toBeNull()
+
+        const result = await service.client.put(
+          `/v1/elected-office/${created.data.id}`,
+          { termConfirmed: true },
+        )
+
+        expect(result.status).toBe(200)
+        expect(result.data.termConfirmedAt).toEqual(expect.any(String))
+      })
+
+      it('refuses a confirmation with a date still missing', async () => {
+        const created = await createElectedOffice({ onboardingStep: 'confirm' })
+
+        const result = await service.client.put(
+          `/v1/elected-office/${created.data.id}`,
+          { termStartDate: '2027-01-04', termConfirmed: true },
+        )
+
+        expect(result.status).toBe(400)
+      })
+
+      it('leaves it unconfirmed on a write that does not say so', async () => {
+        const created = await createElectedOffice({ onboardingStep: 'confirm' })
+
+        const result = await service.client.put(
+          `/v1/elected-office/${created.data.id}`,
+          { termStartDate: '2027-01-04', termEndDate: '2031-01-04' },
+        )
+
+        expect(result.data.termConfirmedAt).toBeNull()
       })
     })
 
@@ -1693,6 +1648,22 @@ describe('ElectedOfficeController', () => {
         m2mToken: { sub: 'svc' },
         user: undefined,
       }) as unknown as IncomingRequest
+
+    it('rejects an M2M update that confirms the term for the holder', async () => {
+      const created = await createElectedOffice({
+        termStartDate: '2025-01-01',
+        termEndDate: '2029-01-01',
+      })
+      const controller = service.app.get(ElectedOfficeController)
+
+      await expect(
+        controller.update(
+          created.data.id,
+          { termConfirmed: true } as never,
+          m2mRequest(),
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException)
+    })
 
     it('rejects an M2M update that sets onboardingCompletedAt', async () => {
       // onboardingCompletedAt gates the serve-onboarding redirect; an M2M token

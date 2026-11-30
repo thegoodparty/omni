@@ -75,6 +75,7 @@ export const electedOfficeToApi = (
   selfReported: record.selfReported,
   onboardingStep: record.onboardingStep,
   briefingTextReminderAt: record.briefingTextReminderAt?.toISOString() ?? null,
+  termConfirmedAt: record.termConfirmedAt?.toISOString() ?? null,
   userId: record.userId,
   campaignId: record.campaignId ?? null,
   createdAt: record.createdAt.toISOString(),

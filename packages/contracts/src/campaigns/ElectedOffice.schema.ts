@@ -25,6 +25,9 @@ export const ElectedOfficeSchema = z.object({
   // Briefing is ready (ISO), or null. Written with the boolean
   // `briefingTextReminder` on PUT /v1/elected-office/:id.
   briefingTextReminderAt: z.string().nullable(),
+  // When the holder confirmed their term dates themselves (ISO), or null.
+  // Written with `termConfirmed: true` on PUT /v1/elected-office/:id.
+  termConfirmedAt: z.string().nullable(),
   userId: z.number(),
   campaignId: z.number().nullable(),
   createdAt: z.string(),

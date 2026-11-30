@@ -551,9 +551,12 @@ describe('the warm welcome', () => {
       expect(calls.saves.at(-1)).toMatchObject({
         party: 'independent',
         onboardingStep: 'warm-recap',
-        termStartDate: iso(FIRST_MEETING),
       }),
     )
+    // The welcome never sets a term, not even from the meeting they
+    // confirmed: the dashboard asks them to confirm it.
+    expect(calls.saves.at(-1)).not.toHaveProperty('termStartDate')
+    expect(calls.saves.at(-1)).not.toHaveProperty('termEndDate')
     expect(calls.saves.at(-1)?.onboardingCompletedAt).toEqual(
       expect.any(String),
     )
@@ -952,24 +955,6 @@ describe('the warm welcome', () => {
     expect(
       await heading('Most officials only hear from the loudest voices.'),
     ).toBeInTheDocument()
-  })
-
-  it('finishes with no term date when they never confirmed a meeting', async () => {
-    reduceMotion()
-    const user = userEvent.setup()
-    const calls = mockLoad({
-      office: buildOffice({ onboardingStep: 'warm-recap' }),
-      meetings: [],
-    })
-    renderFlow()
-
-    await press(user, 'Done')
-    await waitFor(() =>
-      expect(calls.saves.at(-1)).toMatchObject({
-        onboardingStep: 'warm-recap',
-      }),
-    )
-    expect(calls.saves.at(-1)).not.toHaveProperty('termStartDate')
   })
 
   it('says so and stays when Done cannot be saved', async () => {

@@ -55,6 +55,11 @@ model ElectedOffice {
   briefingTextReminderAt     DateTime? @map("briefing_text_reminder_at")
   briefingTextReminderSentAt DateTime? @map("briefing_text_reminder_sent_at")
 
+  // When the holder confirmed the term dates on this office themselves. A
+  // term BallotReady prefilled, or that nobody has entered, is not confirmed.
+  // The dashboard asks a winner who finished the warm welcome until it is.
+  termConfirmedAt DateTime? @map("term_confirmed_at")
+
   user   User? @relation(fields: [userId], references: [id], onDelete: Cascade)
   userId Int   @map("user_id")
 

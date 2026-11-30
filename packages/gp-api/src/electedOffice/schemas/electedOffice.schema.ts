@@ -104,6 +104,9 @@ export const UpdateElectedOfficeSchema = z
     // The holder's yes or no to one text when their first Meeting Briefing is
     // ready. Stored as briefingTextReminderAt; see electedOffice.prisma.
     briefingTextReminder: z.boolean().optional(),
+    // The holder saying the term dates on this office are right, sent with
+    // or after the dates themselves. Stored as termConfirmedAt.
+    termConfirmed: z.literal(true).optional(),
   })
   .superRefine(refineTermDates)
 

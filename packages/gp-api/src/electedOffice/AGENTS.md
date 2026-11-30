@@ -4,15 +4,15 @@ An elected official's seat in Serve. Each `ElectedOffice` owns an
 `eo-<id>` organization (`organizationSlug`); deleting that org cascades the
 office and everything either of them owns.
 
-| File                                  | What                                                                                          |
-| ------------------------------------- | --------------------------------------------------------------------------------------------- |
+| File                                  | What                                                                                           |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `services/electedOffice.service.ts`   | `create` (idempotent per user and per campaign, non-overlapping terms) and `update`            |
-| `services/winOffice.service.ts`       | Dormant offices for wins, offices prepared ahead of a result, the daily sweep                 |
+| `services/winOffice.service.ts`       | Dormant offices for wins, offices prepared ahead of a result, the daily sweep                  |
 | `util/winOffice.util.ts`              | `campaignWinState`: what a campaign's result says and which source said it; `canPrepareOffice` |
-| `util/electedOffice.util.ts`          | `isPreparedOffice`: the one predicate for "prepared, so invisible"; `deriveIsActive`          |
-| `services/winTerm.service.ts`         | A winner's term from their BallotReady office-holder record; the seat's term length in years  |
-| `services/crmOfficeHolder.service.ts` | HubSpot Office Holder sync on every office write                                              |
-| `electedOffice.controller.ts`         | `/v1/elected-office`; `PUT /:id` with `onboardingCompletedAt` is the pledge                   |
+| `util/electedOffice.util.ts`          | `isPreparedOffice`: the one predicate for "prepared, so invisible"; `deriveIsActive`           |
+| `services/winTerm.service.ts`         | A winner's term from their BallotReady office-holder record                                    |
+| `services/crmOfficeHolder.service.ts` | HubSpot Office Holder sync on every office write                                               |
+| `electedOffice.controller.ts`         | `/v1/elected-office`; `PUT /:id` with `onboardingCompletedAt` is the pledge                    |
 
 ## Dormant until the pledge
 
@@ -29,32 +29,31 @@ win offices all get their first runs at the pledge.
 
 `PUT /:id` refuses `onboardingCompletedAt` on an office with no `campaignId`
 unless it has both term dates. A win office (`campaignId` set) finishes with
-whatever term it has, because a new winner often does not know it yet
-(`docs/adr/2026-11-25-a-win-office-finishes-without-term-dates.md`):
+whatever term it has, because the warm welcome has no term step
+(`docs/adr/2026-11-25-a-win-office-finishes-without-term-dates.md`). Nothing
+fills a term in for them: no term is worked out from a first meeting date, an
+election date or the seat's term length. The only prefill is the winner's own
+BallotReady office-holder record (`WinTermService.forWinner`), and that is
+not confirmed either.
 
-- Serve onboarding sends the first meeting date the winner confirmed as
-  `termStartDate` on the finishing write. With a start and no end, in the body
-  or stored, gp-api sets `termEndDate` to the start plus the seat's term
-  length: `WinTermService.termYears`, the first gap of `Race.frequency` for
-  the campaign's `details.raceId`. With no length on file the end stays null.
-- If that term overlaps another office the user holds (a re-elected
-  incumbent's first meeting falls in the term they already have), the write
-  still finishes the office and leaves its term dates as they were. Any other
-  overlap is still a 409.
-- With no dates at all it finishes too.
+**The holder confirms the term.** `termConfirmed: true` on `PUT /:id` stamps
+`termConfirmedAt`; it needs both dates, in the body or stored, and is refused
+from an M2M token. The webapp's `ElectedOfficeTermDatesModalController` asks
+every winner who finished the warm welcome until that stamp is set, with the
+BallotReady dates filled in when there are any, and asks any finished office
+missing a date. The term decides when someone is up for re-election and when
+they have left office, so it is never set without the holder saying so.
 
 A finished win office with no end date reads as held: `deriveIsActive` (the
 API's `isActive`) and `isHeldOffice` (the org list's `status`, the order of
 `sortOrganizations`, and `EligibilityService`) all go through the same
 predicate. `sortOrganizations` still does not lead with an office whose
-`termStartDate` is ahead. Nothing on the server asks for the missing dates:
-the webapp's `ElectedOfficeTermDatesModalController` prompts on every
-dashboard load for a finished office missing either one.
+`termStartDate` is ahead.
 
 ## Writes only the holder makes
 
-`onboardingCompletedAt`, `selfReported`, `onboardingStep` and
-`briefingTextReminder` are refused from an M2M token. `briefingTextReminder`
+`onboardingCompletedAt`, `selfReported`, `onboardingStep`,
+`briefingTextReminder` and `termConfirmed` are refused from an M2M token. `briefingTextReminder`
 (a boolean on `PUT /:id`) is the holder's yes to one text when their first
 Meeting Briefing is ready: true stamps `briefingTextReminderAt` and keeps the
 first stamp, false clears it. The text itself is HubSpot's

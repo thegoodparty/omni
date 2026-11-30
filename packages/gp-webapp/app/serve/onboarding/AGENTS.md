@@ -102,19 +102,17 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   Done. A skipped panel's row carries a chevron back to the ask.
 
 **Done is the completion save**: `PUT /v1/elected-office/:id` with the
-party, `onboardingCompletedAt`, `onboardingStep: 'warm-recap'`, and, when
-the office has no term on file, `termStartDate` set to the first meeting
-they confirmed; gp-api works out the end from the race's term length, and
-lets a win office finish with no dates at all. It sends no `pledgedAt`. The
-frame then slides closed, the stage goes dark, and it leaves through
-`/post-auth-redirect` like the stepper. The dashboard's term-dates prompt
-waits a day before asking a winner for a date still missing.
+party, `onboardingCompletedAt` and `onboardingStep: 'warm-recap'`. It sends
+no `pledgedAt` and no term dates: the welcome never sets a term (a first
+meeting is not the start of one), and gp-api lets a win office finish
+without. The frame then slides closed, the stage goes dark, and it leaves
+through `/post-auth-redirect` like the stepper. From the next day the
+dashboard's term-dates prompt asks every winner who finished here to add
+their term, or to confirm the one BallotReady prefilled (`termConfirmed`).
 
 Each forward move writes its step id to `onboardingStep` behind the move.
 gp-api's `SERVE_ONBOARDING_STEPS` lists the `warm-*` ids; a checkpoint the
-warm welcome does not know (the stepper's `confirm`) starts at the win. A
-meeting confirmed on an earlier visit is not remembered unless they
-corrected it, so a resumed flow sends no term start.
+warm welcome does not know (the stepper's `confirm`) starts at the win.
 
 Motion follows the design's rule that nothing snaps: `Words` and `Rise`
 bring content in with buttons last, steps slide sideways, states inside a

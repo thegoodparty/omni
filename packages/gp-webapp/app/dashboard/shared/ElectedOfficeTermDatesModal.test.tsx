@@ -72,6 +72,7 @@ describe('ElectedOfficeTermDatesModal', () => {
           id: 'eo-7',
           termStartDate: '2025-01-01',
           termEndDate: '2029-01-01',
+          termConfirmed: true,
         },
       )
     })

@@ -3351,6 +3351,9 @@ export type ElectedOffice = {
   votesReceived?: number | null
   // When they asked for a text once their first Meeting Briefing is ready.
   briefingTextReminderAt?: string | null
+  // When they confirmed their term dates themselves. A BallotReady prefill
+  // is not confirmed until they do.
+  termConfirmedAt?: string | null
 }
 
 // `GET /v1/elected-office/mine` adds whether the office's linked Win campaign
@@ -3378,4 +3381,6 @@ export type ElectedOfficeInput = {
   customPositionName?: string | null
   // True asks for a text when the first Meeting Briefing is ready.
   briefingTextReminder?: boolean
+  // The holder saying the term dates are right. Needs both dates.
+  termConfirmed?: true
 }
