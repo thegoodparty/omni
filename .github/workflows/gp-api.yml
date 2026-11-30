@@ -133,9 +133,10 @@ jobs:
             --exit-code
 
       # Guards for the Databricks CDC publication (deploy/AGENTS.md, "Postgres
-      # objects"): every table in public has a primary key and is published,
-      # and no column named like a secret slips in unreviewed. Needs the
-      # migrations applied, so it deploys them to a scratch database first.
+      # objects"): every table in public has a primary key, the publication is
+      # a schema publication on public, and no column named like a secret
+      # slips in unreviewed. The SQL file runs after the migrations, so it
+      # deploys them to a scratch database first.
       - name: Check Databricks CDC publication
         working-directory: ${{ env.WORKSPACE }}
         env:
