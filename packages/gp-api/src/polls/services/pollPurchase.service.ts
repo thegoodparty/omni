@@ -112,7 +112,7 @@ export class PollPurchaseHandlerService implements PurchaseHandler<unknown> {
   getProductName(rawMetadata: unknown): string {
     const metadata = PollPurchaseMetadataSchema.parse(rawMetadata)
     return outreachPaymentDescription(
-      'poll',
+      'text',
       metadata.pollPurchaseType === PollPurchaseType.expansion
         ? metadata.count
         : metadata.audienceSize,

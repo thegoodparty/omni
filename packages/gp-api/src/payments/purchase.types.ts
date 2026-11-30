@@ -62,7 +62,7 @@ export interface PurchaseHandler<Metadata> {
   validatePurchase(metadata: Metadata): Promise<void | Stripe.PaymentIntent>
   calculateAmount(metadata: Metadata): Promise<number>
   // Called after calculateAmount, with what it returned, so a handler can
-  // name what was bought ("Text outreach: 1,240 texts").
+  // name what was bought ("1,240 text messages").
   getProductName?(
     metadata: Metadata,
     amountInCents: number,

@@ -3,12 +3,12 @@ import { outreachPaymentDescription } from './outreachPaymentDescription.util'
 
 describe('outreachPaymentDescription', () => {
   it.each([
-    ['text', 1240, 'Text outreach: 1,240 texts'],
-    ['text', 1, 'Text outreach: 1 text'],
-    ['poll', 500, 'Poll: 500 texts'],
-    ['robocall', 3000, 'Robocall outreach: 3,000 calls'],
-    ['email', 25, 'Email outreach: 25 emails'],
-  ] as const)('describes %s x%d as %s', (kind, count, expected) => {
-    expect(outreachPaymentDescription(kind, count)).toBe(expected)
+    ['text', 1240, '1,240 text messages'],
+    ['text', 1, '1 text message'],
+    ['call', 3000, '3,000 calls'],
+    ['email', 2000, '2,000 emails'],
+    ['email', 1, '1 email'],
+  ] as const)('describes %s x%d as %s', (unit, count, expected) => {
+    expect(outreachPaymentDescription(unit, count)).toBe(expected)
   })
 })

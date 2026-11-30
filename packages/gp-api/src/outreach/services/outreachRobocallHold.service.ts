@@ -426,7 +426,7 @@ export class OutreachRobocallHoldService extends createPrismaBase(
           userId: String(user.id),
         },
         description: outreachPaymentDescription(
-          'robocall',
+          'call',
           authorizedBillableCount,
         ),
       })

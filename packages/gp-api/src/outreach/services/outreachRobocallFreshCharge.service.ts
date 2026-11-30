@@ -291,7 +291,7 @@ export class OutreachRobocallFreshChargeService extends createPrismaBase(
           outreachId: String(outreachId),
           userId: userId != null ? String(userId) : '',
         },
-        description: outreachPaymentDescription('robocall', completedCallCount),
+        description: outreachPaymentDescription('call', completedCallCount),
       })
     } catch (err) {
       if (err instanceof StripeChargeDeclinedError) {

@@ -29,8 +29,8 @@ Filename note: `paymentEventsService.ts` intentionally lacks the `.service` suff
 - **`PurchaseType` is the typed extension point.** Adding a new purchase kind: add to the enum, add a metadata type, register a `PurchaseHandler<Metadata>` (`validatePurchase` / `calculateAmount` / optional `getProductName` / `getProductDescription`) in `PurchaseService`. Don't add ad-hoc payment paths outside this module.
   `getProductName` runs after `calculateAmount` and gets its amount, so an
   outreach handler names what was bought with its count
-  (`util/outreachPaymentDescription.util.ts`: "Text outreach: 1,240 texts",
-  "Poll: 500 texts"). The name is also the session PaymentIntent's
+  (`util/outreachPaymentDescription.util.ts`: "1,240 text messages",
+  "300 calls", "2,000 emails"). The name is also the session PaymentIntent's
   `description`, and the robocall and email holds and the robocall fresh
   charge pass the same kind of description, so no outreach payment shows in
   Stripe as a bare `pi_` id.

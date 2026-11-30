@@ -262,7 +262,7 @@ describe('OutreachPurchaseHandlerService', () => {
           { ...baseMetadata, campaignId: 1, outreachType: 'text' },
           calcTextAmountInCents(500),
         ),
-      ).resolves.toBe('Text outreach: 500 texts')
+      ).resolves.toBe('500 text messages')
     })
 
     it('names a p2p send by the texts billed off its list', async () => {
@@ -270,7 +270,7 @@ describe('OutreachPurchaseHandlerService', () => {
 
       await expect(
         service.getProductName({ ...baseMetadata, campaignId: 1 }, 0),
-      ).resolves.toBe('Text outreach: 1,240 texts')
+      ).resolves.toBe('1,240 text messages')
     })
 
     it('names a hold by the texts its amount covers', async () => {
@@ -279,7 +279,7 @@ describe('OutreachPurchaseHandlerService', () => {
           { ...baseMetadata, campaignId: 1, winSmsHoldBillingEnabled: true },
           calcTextAmountInCents(800),
         ),
-      ).resolves.toBe('Text outreach: 800 texts')
+      ).resolves.toBe('800 text messages')
     })
   })
 

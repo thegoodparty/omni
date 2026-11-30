@@ -1,18 +1,17 @@
-const KINDS = {
-  text: { label: 'Text outreach', one: 'text', many: 'texts' },
-  poll: { label: 'Poll', one: 'text', many: 'texts' },
-  robocall: { label: 'Robocall outreach', one: 'call', many: 'calls' },
-  email: { label: 'Email outreach', one: 'email', many: 'emails' },
+const UNITS = {
+  text: { one: 'text message', many: 'text messages' },
+  call: { one: 'call', many: 'calls' },
+  email: { one: 'email', many: 'emails' },
 } as const
 
-export type OutreachPaymentKind = keyof typeof KINDS
+export type OutreachPaymentUnit = keyof typeof UNITS
 
-// What a payment reads as in Stripe (the product, the payment, the receipt):
-// "Text outreach: 1,240 texts".
+// What an outreach payment reads as in Stripe (the product, the payment, the
+// receipt): the messages it paid for, "1,240 text messages".
 export const outreachPaymentDescription = (
-  kind: OutreachPaymentKind,
+  unit: OutreachPaymentUnit,
   count: number,
 ): string => {
-  const { label, one, many } = KINDS[kind]
-  return `${label}: ${count.toLocaleString('en-US')} ${count === 1 ? one : many}`
+  const { one, many } = UNITS[unit]
+  return `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`
 }
