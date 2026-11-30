@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { cleanWebsiteIssues } from '@/websites/util/serializeWebsiteIssues.util'
-import { Campaign, Prisma } from '../../generated/prisma'
+import {
+  Campaign,
+  OutreachStatus,
+  OutreachType,
+  Prisma,
+} from '../../generated/prisma'
 
 // Prompt-size discipline: the story field allows 10k chars and plan
 // sections are unbounded lists; compose prompts target short outputs, so
@@ -10,6 +15,46 @@ const STORY_MAX_CHARS = 2000
 const SECTION_ITEM_MAX = 5
 const SECTION_ITEM_MAX_CHARS = 300
 const ISSUES_MAX = 10
+
+const LIST_NAME_MAX_CHARS = 80
+const PREVIOUS_TEXT_MAX_CHARS = 800
+
+const AGE_LABELS = {
+  age18_24: '18 to 24',
+  age25_34: '25 to 34',
+  age35_49: '35 to 49',
+  age50_64: '50 to 64',
+  age65Plus: '65 and over',
+} as const
+const TURNOUT_LABELS = {
+  audienceSuperVoters: 'very likely voters',
+  audienceLikelyVoters: 'likely voters',
+  audienceUnreliableVoters: 'occasional voters',
+  audienceUnlikelyVoters: 'unlikely voters',
+} as const
+const AGE_KEYS = [
+  'age18_24',
+  'age25_34',
+  'age35_49',
+  'age50_64',
+  'age65Plus',
+] as const
+const TURNOUT_KEYS = [
+  'audienceSuperVoters',
+  'audienceLikelyVoters',
+  'audienceUnreliableVoters',
+  'audienceUnlikelyVoters',
+] as const
+
+// A text that never went out (unpaid, a saved draft, canceled, refused) is
+// not one the audience received.
+const NOT_RECEIVED: OutreachStatus[] = [
+  OutreachStatus.pending_payment,
+  OutreachStatus.draft,
+  OutreachStatus.canceled,
+  OutreachStatus.failed,
+  OutreachStatus.denied,
+]
 
 const trim = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`
@@ -163,5 +208,68 @@ export class OutreachComposeContextService extends createPrismaBase(
     }
 
     return blocks
+  }
+
+  // Who a Win text goes to and what that list last got from this campaign,
+  // so a fresh draft is written for them and does not repeat itself.
+  async buildAudienceContext(
+    campaign: Campaign,
+    listId: number,
+  ): Promise<string[]> {
+    if (!campaign.organizationSlug) return []
+    const [list, previous] = await Promise.all([
+      this.client.voterFileFilter.findFirst({
+        where: { id: listId, organizationSlug: campaign.organizationSlug },
+        select: {
+          name: true,
+          age18_24: true,
+          age25_34: true,
+          age35_49: true,
+          age50_64: true,
+          age65Plus: true,
+          audienceSuperVoters: true,
+          audienceLikelyVoters: true,
+          audienceUnreliableVoters: true,
+          audienceUnlikelyVoters: true,
+        },
+      }),
+      this.client.outreach.findFirst({
+        where: {
+          campaignId: campaign.id,
+          voterFileFilterId: listId,
+          outreachType: OutreachType.p2p,
+          status: { notIn: NOT_RECEIVED },
+          script: { not: null },
+        },
+        orderBy: { createdAt: Prisma.SortOrder.desc },
+        select: { script: true },
+      }),
+    ])
+    if (!list) return []
+    const ages = AGE_KEYS.filter((key) => list[key]).map(
+      (key) => AGE_LABELS[key],
+    )
+    const turnout = TURNOUT_KEYS.filter((key) => list[key]).map(
+      (key) => TURNOUT_LABELS[key],
+    )
+    const details = [
+      ...(ages.length > 0 ? [`ages ${ages.join(', ')}`] : []),
+      ...turnout,
+    ]
+    return [
+      `Who this text goes to: a list the candidate named "${trim(
+        list.name ?? 'Untitled',
+        LIST_NAME_MAX_CHARS,
+      )}"${details.length > 0 ? ` (${details.join('; ')})` : ''}. ` +
+        'Write it for these people.',
+      ...(previous?.script
+        ? [
+            'This list already got this text from the campaign:\n' +
+              trim(previous.script, PREVIOUS_TEXT_MAX_CHARS) +
+              '\nTake a different angle. Do not reuse its opening, its ' +
+              'structure or its phrasing.',
+          ]
+        : []),
+    ]
   }
 }
