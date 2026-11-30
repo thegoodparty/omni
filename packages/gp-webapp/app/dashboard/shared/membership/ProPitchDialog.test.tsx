@@ -7,7 +7,6 @@ import type { Campaign } from 'helpers/types'
 import { router } from 'helpers/test-utils/router-mocking'
 import { trackEvent, EVENTS } from 'helpers/analyticsHelper'
 import { MEMBERSHIP_COPY } from './membershipCopy'
-import { PLAN_PRICING } from '@goodparty_org/contracts'
 import { ProPitchDialog } from './ProPitchDialog'
 
 vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
@@ -250,7 +249,7 @@ describe('ProPitchDialog', () => {
 
     it('pitches Pro at the Pro price with no legacy price copy', () => {
       mockPlanFlag.enabled = true
-      renderPitch(PLAN_PRICING.teamRecommendVoterThreshold)
+      renderPitch(10_000)
 
       expect(
         screen.getByText('Join Pro to unlock voter data and outreach'),
@@ -273,7 +272,7 @@ describe('ProPitchDialog', () => {
 
     it('lists the four Pro rows with the credit on texts and robocalls', () => {
       mockPlanFlag.enabled = true
-      renderPitch(PLAN_PRICING.teamRecommendVoterThreshold)
+      renderPitch(10_000)
 
       const rows = screen.getAllByRole('listitem')
       expect(
@@ -290,7 +289,7 @@ describe('ProPitchDialog', () => {
 
     it('pitches Pro at a contextual gate whatever the race size', async () => {
       mockPlanFlag.enabled = true
-      renderPitch(PLAN_PRICING.teamRecommendVoterThreshold + 1)
+      renderPitch(10_001)
 
       expect(
         screen.getByText('Join Pro to unlock voter data and outreach'),
@@ -523,7 +522,7 @@ describe('ProPitchDialog', () => {
     })
 
     it('keeps the legacy copy and no plans link with the flag off', () => {
-      renderPitch(PLAN_PRICING.teamRecommendVoterThreshold + 1)
+      renderPitch(10_001)
 
       expect(screen.getByText(MEMBERSHIP_COPY.pitch.pill)).toBeInTheDocument()
       expect(screen.queryByText('See all plans')).not.toBeInTheDocument()

@@ -334,6 +334,7 @@ describe('StripeService.createOffSessionCharge', () => {
     amountInCents: 450,
     robocallId: 42,
     metadata: { outreachId: '42' },
+    description: '100 calls',
   }
 
   it('charges off-session with a stable idempotency key and returns the intent id', async () => {
@@ -474,6 +475,7 @@ describe('StripeService.createManualCaptureHold', () => {
     robocallId: 42,
     attempt: 0,
     metadata: { outreachId: '42' },
+    description: '100 calls',
   }
 
   it('places a manual-capture hold and returns the capture deadline', async () => {
@@ -570,6 +572,7 @@ describe('StripeService.createOutreachManualCaptureHold', () => {
     holdAttempt: 2,
     offSession: false,
     metadata: { outreachId: '42', holdAttempt: '2' },
+    description: '5,000 emails',
   }
 
   it('places an on-session hold under the outreach hold key', async () => {
@@ -598,6 +601,7 @@ describe('StripeService.createOutreachManualCaptureHold', () => {
       capture_method: 'manual',
       confirm: true,
       automatic_payment_methods: { enabled: true, allow_redirects: 'never' },
+      description: '5,000 emails',
       metadata: { outreachId: '42', holdAttempt: '2' },
       expand: ['latest_charge'],
     })
@@ -1019,6 +1023,7 @@ describe('StripeService.createCustomCheckoutSession', () => {
 
     const args = firstOrThrow(sessionsCreate.mock.calls)[0]
     expect(args.payment_intent_data).toEqual({
+      description: 'SMS Outreach',
       receipt_email: email,
       capture_method: 'manual',
     })
@@ -1043,7 +1048,10 @@ describe('StripeService.createCustomCheckoutSession', () => {
     )
 
     const args = firstOrThrow(sessionsCreate.mock.calls)[0]
-    expect(args.payment_intent_data).toEqual({ receipt_email: email })
+    expect(args.payment_intent_data).toEqual({
+      description: 'SMS Outreach',
+      receipt_email: email,
+    })
   })
 })
 

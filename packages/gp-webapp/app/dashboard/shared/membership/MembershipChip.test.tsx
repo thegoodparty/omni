@@ -8,7 +8,6 @@ import { CAMPAIGN_VERIFICATION_PATH } from 'app/dashboard/campaign-verification/
 import type { MembershipState } from './deriveMembershipState'
 import { CampaignContext } from '@shared/hooks/CampaignProvider'
 import type { Campaign } from 'helpers/types'
-import { PLAN_PRICING } from '@goodparty_org/contracts'
 import { MEMBERSHIP_COPY } from './membershipCopy'
 import { MembershipChip } from './MembershipChip'
 
@@ -245,12 +244,12 @@ describe('MembershipChip plan copy', () => {
     )
   })
 
-  it('reads the same and opens the plan page on Team when Team is recommended', async () => {
+  it('opens the plan page on Pro in a large race', async () => {
     const user = userEvent.setup()
     mockPlanFlag.enabled = true
     setup({
       state: membership({ tier: 'free' }),
-      registeredVoters: PLAN_PRICING.teamRecommendVoterThreshold + 1,
+      registeredVoters: 10_001,
     })
 
     expect(screen.getByRole('button')).toHaveTextContent(/^Upgrade$/)
@@ -258,7 +257,7 @@ describe('MembershipChip plan copy', () => {
 
     await user.click(screen.getByRole('button'))
 
-    expect(router.push).toHaveBeenCalledWith('/dashboard/plans?highlight=team')
+    expect(router.push).toHaveBeenCalledWith('/dashboard/plans')
     expect(screen.queryByText(/^pitch:/)).toBeNull()
   })
 })

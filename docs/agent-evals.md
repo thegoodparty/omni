@@ -33,7 +33,7 @@ See [the case scout gate suite](../packages/gp-api/src/caseScout/caseScoutGate.e
 
 ## Pairwise suites
 
-Default-export `definePairwiseAgentEvalSuite<Input>(name, { mode, profile, run, cases })`. `mode` is `win` or `serve`. `profile` sets the test identity and its campaign race and election state, or its elected office and term. Each attempt on each side gets a fresh test user and org. A case supplies an `id`, `input`, optional async `setup(ctx)`, and optional `grading`. Set up state through the signed-in API or another agent, not by writing database rows. Return the text to grade from `run(input, ctx)`.
+Default-export `definePairwiseAgentEvalSuite<Input>(name, { mode, profile, run, cases })`. `mode` is `win` or `serve`. `profile` sets the test identity and its campaign race and election state, or its elected office and term. Each attempt on each side gets a fresh test user and org. Leave `profile` empty unless a case reads the candidate's name: the name is also the campaign slug, and gp-api gives up after 100 suffixes on a shared dev database, so a suite that reuses one name fails every run at test-user `POST /v1/campaigns` once that namespace fills. A case supplies an `id`, `input`, optional async `setup(ctx)`, and optional `grading`. Set up state through the signed-in API or another agent, not by writing database rows. Return the text to grade from `run(input, ctx)`.
 
 Use `ctx.runAgent(name, input)` for background agents. It starts a run and polls the run routes, which exist only in dev and previews. The routes pick the engine. Read the returned status and artifact rather than choosing an engine inside the suite.
 

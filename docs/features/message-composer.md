@@ -126,8 +126,8 @@ This is the atom spec. Nothing gets locked that is not on these lists.
 
 ### Peerly SMS (Win)
 
-Seven rules in `checkSmsStandards`, run identically client-side every keystroke
-and server-side at scheduling. The last two forbid text rather than require it,
+Eight rules in `checkSmsStandards`, run identically client-side every keystroke
+and server-side at scheduling. The last three forbid text rather than require it,
 so they lock nothing: Peerly refuses that text only at job creation, which runs
 after payment.
 
@@ -140,6 +140,7 @@ after payment.
 | `length`           | composed script under 2000 (`P2P_SCRIPT_MAX_LENGTH`)                                       | UI caps earlier at 1000                           |
 | `link_shortener`   | no host from `LINK_SHORTENER_HOSTS` (bit.ly, tinyurl.com, ...)                             | the candidate pasting the full address            |
 | `restricted_word`  | no whole word from `SMS_RESTRICTED_WORDS`, the words prod has seen Peerly refuse           | the candidate rewording                           |
+| `invalid_url`      | `findSmsUrlIssues`: no link with punctuation right after it, none malformed                | the candidate fixing the address                  |
 
 Not in the standards check but still required: Peerly rejects a P2P job with no
 image (`P2P_ERROR_MESSAGES.IMAGE_REQUIRED`).

@@ -8,6 +8,7 @@ import {
   ServiceUnavailableException,
   Type,
 } from '@nestjs/common'
+import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { ModuleRef } from '@nestjs/core'
 import { EMAIL_MIN_CHARGE_CENTS } from '@goodparty_org/contracts'
 import { addDays, addHours, isAfter, subMinutes } from 'date-fns'
@@ -181,7 +182,11 @@ export class PaymentHoldsService
   ): Promise<SaveCardAndPlanResult> {
     const row = await this.model.findUnique({
       where: { outreachId },
-      include: { outreach: { select: { date: true } } },
+      include: {
+        outreach: {
+          select: { date: true, email: { select: { recipientCap: true } } },
+        },
+      },
     })
     if (!row || row.state !== OutreachHoldState.placing) {
       throw new ConflictException('This payment hold is not being placed')
@@ -219,6 +224,16 @@ export class PaymentHoldsService
           holdAttempt: String(row.holdAttempt),
           channel: row.channel,
         },
+        // Read from the row, so a replay of this attempt sends the same
+        // parameters and Stripe honors its idempotency key.
+        description:
+          row.channel === OutreachType.email &&
+          row.outreach.email?.recipientCap != null
+            ? outreachPaymentDescription(
+                'email',
+                row.outreach.email.recipientCap,
+              )
+            : 'Outreach',
       })
     } catch (err) {
       if (err instanceof StripeOutreachHoldDeclinedError) {

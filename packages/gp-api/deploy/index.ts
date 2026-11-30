@@ -5,6 +5,7 @@ import { createChatAttachmentsBucket } from './components/chat-attachments-bucke
 import { createContactUploadsBucket } from './components/contact-uploads-bucket'
 import { createCampaignPlanSharesBucket } from './components/campaign-plan-shares-bucket'
 import { createDatabricksFederation } from './components/databricks-federation'
+import { createDatabricksReplication } from './components/databricks-replication'
 import { createAssetsBucket } from './components/assets-bucket'
 import { createAssetsRouter } from './components/assets-router'
 import { createGrafanaResources } from './components/grafana'
@@ -256,6 +257,25 @@ export = async () => {
       })
     : undefined
 
+  // The Lakeflow Connect CDC pipeline's path into Aurora: its own NLB, because
+  // RDS Proxy cannot carry replication. Dev only for now. See
+  // components/databricks-replication.ts.
+  const databricksReplicationName = select({
+    preview: undefined,
+    dev: 'gp-api-db-dev-replication',
+    prod: undefined,
+  })
+
+  // Created ahead of the RDS security group, whose inline ingress names it.
+  const databricksReplicationNlbSecurityGroup = databricksReplicationName
+    ? new aws.ec2.SecurityGroup('databricksReplicationNlbSecurityGroup', {
+        name: `${databricksReplicationName}-nlb`,
+        description:
+          'Databricks replication NLB, open to Databricks serverless',
+        vpcId,
+      })
+    : undefined
+
   // With the shared preview DB the per-PR cluster is skipped, so its security
   // group and subnet group would be orphaned — skip them too.
   const rdsSecurityGroup = skipPerPrRds
@@ -306,6 +326,17 @@ export = async () => {
                   toPort: 5432,
                   description: 'databricks serverless via federation rds proxy',
                   securityGroups: [databricksFederationProxySecurityGroup.id],
+                },
+              ]
+            : []),
+          ...(databricksReplicationNlbSecurityGroup
+            ? [
+                {
+                  protocol: 'tcp',
+                  fromPort: 5432,
+                  toPort: 5432,
+                  description: 'databricks serverless via replication nlb',
+                  securityGroups: [databricksReplicationNlbSecurityGroup.id],
                 },
               ]
             : []),
@@ -468,6 +499,21 @@ export = async () => {
           proxySecurityGroup: databricksFederationProxySecurityGroup,
           rdsSecurityGroupId: rdsSecurityGroup.id,
           clusterIdentifier: rdsCluster.clusterIdentifier,
+        })
+      : undefined
+
+  const databricksReplication =
+    databricksReplicationName &&
+    databricksReplicationNlbSecurityGroup &&
+    rdsSecurityGroup &&
+    rdsCluster
+      ? createDatabricksReplication({
+          name: databricksReplicationName,
+          vpcId,
+          publicSubnetIds: vpcSubnetIds.public,
+          nlbSecurityGroup: databricksReplicationNlbSecurityGroup,
+          rdsSecurityGroupId: rdsSecurityGroup.id,
+          writerEndpoint: rdsCluster.endpoint,
         })
       : undefined
 
@@ -1146,5 +1192,6 @@ jwIDAQAB
   return {
     serviceUrl: service.url,
     databricksFederationHost: databricksFederation?.nlb.dnsName,
+    databricksReplicationHost: databricksReplication?.nlb.dnsName,
   }
 }

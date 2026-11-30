@@ -287,6 +287,7 @@ export class StripeService {
     robocallId,
     attempt,
     metadata,
+    description,
   }: {
     customerId: string
     paymentMethodId: string
@@ -294,6 +295,7 @@ export class StripeService {
     robocallId: number
     attempt: number
     metadata: Record<string, string>
+    description: string
   }): Promise<{ paymentIntentId: string; captureBefore: Date }> {
     let intent: Stripe.PaymentIntent
     try {
@@ -307,6 +309,7 @@ export class StripeService {
           confirm: true,
           off_session: true,
           metadata,
+          description,
         },
         // The key has to be unique across every database on one Stripe
         // account. PR previews each have their own database on one test
@@ -367,6 +370,7 @@ export class StripeService {
     holdAttempt,
     offSession,
     metadata,
+    description,
   }: {
     customerId: string
     paymentMethodId: string
@@ -375,6 +379,7 @@ export class StripeService {
     holdAttempt: number
     offSession: boolean
     metadata: Record<string, string>
+    description: string
   }): Promise<{ paymentIntentId: string; captureBefore: Date }> {
     let intent: Stripe.PaymentIntent
     try {
@@ -395,6 +400,7 @@ export class StripeService {
           },
           ...(offSession ? { off_session: true } : {}),
           metadata,
+          description,
           expand: ['latest_charge'],
         },
         {
@@ -498,12 +504,14 @@ export class StripeService {
     amountInCents,
     robocallId,
     metadata,
+    description,
   }: {
     customerId: string
     paymentMethodId: string
     amountInCents: number
     robocallId: number
     metadata: Record<string, string>
+    description: string
   }): Promise<{ paymentIntentId: string }> {
     let intent: Stripe.PaymentIntent
     try {
@@ -520,6 +528,7 @@ export class StripeService {
           // by metadata and reconcile it WITHOUT charging again — the hold PI
           // carries the same outreachId, so kind is what distinguishes them.
           metadata: { ...metadata, kind: ROBOCALL_FRESH_CHARGE_KIND },
+          description,
         },
         // The customer is in the key for the same reason as the hold's.
         { idempotencyKey: `robocall-fresh-charge-${customerId}-${robocallId}` },
@@ -1051,16 +1060,14 @@ export class StripeService {
       // receipt_email is unchanged; capture_method 'manual' is added only when
       // the caller asked for a hold (Win SMS hold billing), so every other
       // checkout keeps its immediate (automatic) capture byte-for-byte.
-      ...(email || payload.manualCapture
-        ? {
-            payment_intent_data: {
-              ...(email ? { receipt_email: email } : {}),
-              ...(payload.manualCapture
-                ? { capture_method: 'manual' as const }
-                : {}),
-            },
-          }
-        : {}),
+      // The payment carries the product name as its description, so the
+      // Stripe dashboard and the receipt say what was bought instead of a
+      // bare pi_ id.
+      payment_intent_data: {
+        description: payload.productName,
+        ...(email ? { receipt_email: email } : {}),
+        ...(payload.manualCapture ? { capture_method: 'manual' as const } : {}),
+      },
       line_items: [
         {
           price_data: {

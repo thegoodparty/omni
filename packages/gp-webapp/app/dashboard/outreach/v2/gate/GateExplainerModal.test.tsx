@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
-import { PLAN_PRICING } from '@goodparty_org/contracts'
 import { CampaignContext } from '@shared/hooks/CampaignProvider'
 import type { Campaign } from 'helpers/types'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
@@ -131,14 +130,14 @@ describe('GateExplainerModal', () => {
     )
   })
 
-  it('pitches Pro, never Team, on a race over the Team threshold', () => {
+  it('pitches Pro, never Team, in a large race', () => {
     planFlag.enabled = true
     render(
       <CampaignContext.Provider
         value={[
           {
             raceTargetMetrics: {
-              registeredVoters: PLAN_PRICING.teamRecommendVoterThreshold + 1,
+              registeredVoters: 10_001,
             },
           } as unknown as Campaign,
         ]}

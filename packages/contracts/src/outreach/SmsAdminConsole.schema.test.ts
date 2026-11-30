@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { checkSmsStandards } from './SmsAdminConsole.schema'
+import {
+  checkSmsStandards,
+  findSmsLinks,
+  findSmsUrlIssues,
+  toPlainSmsText,
+} from './SmsAdminConsole.schema'
 
 // A compliant baseline every case below edits, so a failure names the one rule
 // under test rather than the four the fixture forgot.
@@ -116,6 +121,113 @@ describe('checkSmsStandards restricted_word', () => {
       expect(verdict.failures).not.toContain('restricted_word')
     },
   )
+})
+
+describe('checkSmsStandards invalid_url', () => {
+  const withLink = (link: string) =>
+    compliant.replace('https://janedoe.com/plan', link)
+
+  it.each([
+    ['https://janedoe.com/plan.', 'https://janedoe.com/plan'],
+    ['janedoe.com.', 'janedoe.com'],
+    ['www.janedoe.com,', 'www.janedoe.com'],
+    ['janedoe.com/vote!', 'janedoe.com/vote'],
+    ['(janedoe.com.)', 'janedoe.com'],
+  ])('flags trailing punctuation on %s', (link, fixed) => {
+    const verdict = checkSmsStandards(withLink(link), context)
+
+    expect(verdict.failures).toEqual(['invalid_url'])
+    expect(findSmsUrlIssues(withLink(link))).toEqual([
+      expect.objectContaining({ issue: 'trailing_punctuation', fixed }),
+    ])
+  })
+
+  it.each([
+    'htps://janedoe.com',
+    'https:/janedoe.com',
+    'https//janedoe.com',
+    'https:///janedoe.com',
+    'https://janedoe',
+    'https://janedoe..com',
+    'janedoe..com',
+    'www.janedoe',
+    'https://www.janedoe',
+  ])('flags a malformed address: %s', (link) => {
+    expect(checkSmsStandards(withLink(link), context).failures).toEqual([
+      'invalid_url',
+    ])
+    expect(findSmsUrlIssues(withLink(link))).toEqual([
+      expect.objectContaining({ issue: 'malformed' }),
+    ])
+  })
+
+  it.each([
+    'https://janedoe.com/plan',
+    'https://janedoe.com/plan?ref=sms#top',
+    '(janedoe.com)',
+    '(see janedoe.com).',
+    '"janedoe.com",',
+    'JaneDoe.org',
+    'Email help@janedoe.com.',
+    'Meet us in St. Louis, e.g. downtown, U.S. 1.',
+    'Note: polls open at 7.',
+  ])('passes %s', (link) => {
+    expect(checkSmsStandards(withLink(link), context).failures).toEqual([])
+  })
+})
+
+describe('styled letters', () => {
+  // What the compose bar writes for bold and italic.
+  const bold = '𝗩𝗼𝘁𝗲 𝘁𝗿𝗮𝗻𝘀𝗳𝗲𝗿'
+  const italic = '𝘑𝘢𝘯𝘦'
+
+  it('reads bold and italic letters as plain', () => {
+    expect(toPlainSmsText(`${bold} ${italic} 🗳️`)).toBe('Vote transfer Jane 🗳️')
+  })
+
+  it('catches a styled restricted word', () => {
+    const verdict = checkSmsStandards(
+      compliant.replace('Read the plan', `${bold}. Read the plan`),
+      context,
+    )
+    expect(verdict.failures).toEqual(['restricted_word'])
+  })
+
+  it('counts a styled name as the name', () => {
+    const verdict = checkSmsStandards(
+      compliant.replace('Jane Doe', '𝗝𝗮𝗻𝗲 𝗗𝗼𝗲'),
+      context,
+    )
+    expect(verdict.failures).toEqual([])
+  })
+
+  it('finds where each link sits', () => {
+    const script = 'See (janedoe.com) or https://x.org/a. St. Louis'
+    expect(
+      findSmsLinks(script).map(({ start, end }) => script.slice(start, end)),
+    ).toEqual(['janedoe.com)', 'https://x.org/a.'])
+  })
+
+  it('fails a styled opt-out or disclaimer, which carriers read as styled', () => {
+    expect(
+      checkSmsStandards(compliant.replace('Reply STOP', '𝗥𝗲𝗽𝗹𝘆 𝗦𝗧𝗢𝗣'), context)
+        .failures,
+    ).toEqual(['opt_out_line'])
+    expect(
+      checkSmsStandards(
+        compliant.replace(
+          'Paid for by Friends of Jane',
+          '𝗣𝗮𝗶𝗱 𝗳𝗼𝗿 𝗯𝘆 Friends of Jane',
+        ),
+        context,
+      ).failures,
+    ).toEqual(['paid_for_by'])
+  })
+
+  it('flags a styled link, which a phone cannot open', () => {
+    const script = compliant.replace('https://janedoe.com/plan', '𝗷𝗮𝗻𝗲𝗱𝗼𝗲.𝗰𝗼𝗺')
+    expect(checkSmsStandards(script, context).failures).toEqual(['invalid_url'])
+  })
 })
 
 describe('checkSmsStandards opt_out_line', () => {
