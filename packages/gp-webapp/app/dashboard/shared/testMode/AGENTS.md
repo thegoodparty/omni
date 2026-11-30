@@ -16,12 +16,10 @@ before changing what a preset does.
 
 ## Gates
 
-- The item renders only when `staff-test-mode` is on **and** the email ends
-  in `@goodparty.org`. `@test.goodparty.org` accounts do not see it, though
-  gp-api's `TestModeGuard` would let them through (`isInternalUser` covers
-  both domains). The UI gate is the narrower one on purpose.
-- gp-api evaluates the flag itself. The e2e override cookie only flips the
-  webapp side, so a spec also needs the API to serve the flag to its user.
+- The item renders only when the email ends in `@goodparty.org`.
+  `@test.goodparty.org` accounts do not see it, though gp-api's
+  `TestModeGuard` would let them through (`isInternalUser` covers both
+  domains). The UI gate is the narrower one on purpose.
 
 ## Gotchas
 

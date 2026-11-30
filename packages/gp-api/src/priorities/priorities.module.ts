@@ -1,3 +1,4 @@
+import { PersonsModule } from '@/electionDb/persons/persons.module'
 import { Module, forwardRef } from '@nestjs/common'
 import { ElectedOfficeModule } from '@/electedOffice/electedOffice.module'
 import { ElectionsModule } from '@/elections/elections.module'
@@ -25,6 +26,7 @@ import { PriorityThemeCommentsService } from './services/priorityThemeComments.s
     LlmModule,
     OrganizationsModule,
     PersonProfilesModule,
+    PersonsModule,
   ],
   controllers: [PrioritiesController],
   providers: [
