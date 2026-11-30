@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkSmsStandards } from './SmsAdminConsole.schema'
+import { checkSmsStandards, findSmsUrlIssues } from './SmsAdminConsole.schema'
 
 // A compliant baseline every case below edits, so a failure names the one rule
 // under test rather than the four the fixture forgot.
@@ -116,6 +116,55 @@ describe('checkSmsStandards restricted_word', () => {
       expect(verdict.failures).not.toContain('restricted_word')
     },
   )
+})
+
+describe('checkSmsStandards invalid_url', () => {
+  const withLink = (link: string) =>
+    compliant.replace('https://janedoe.com/plan', link)
+
+  it.each([
+    ['https://janedoe.com/plan.', 'https://janedoe.com/plan'],
+    ['janedoe.com.', 'janedoe.com'],
+    ['www.janedoe.com,', 'www.janedoe.com'],
+    ['janedoe.com/vote!', 'janedoe.com/vote'],
+    ['(janedoe.com.)', 'janedoe.com'],
+  ])('flags trailing punctuation on %s', (link, fixed) => {
+    const verdict = checkSmsStandards(withLink(link), context)
+
+    expect(verdict.failures).toEqual(['invalid_url'])
+    expect(findSmsUrlIssues(withLink(link))).toEqual([
+      expect.objectContaining({ issue: 'trailing_punctuation', fixed }),
+    ])
+  })
+
+  it.each([
+    'htps://janedoe.com',
+    'https:/janedoe.com',
+    'https//janedoe.com',
+    'https:///janedoe.com',
+    'https://janedoe',
+    'https://janedoe..com',
+    'janedoe..com',
+  ])('flags a malformed address: %s', (link) => {
+    expect(checkSmsStandards(withLink(link), context).failures).toEqual([
+      'invalid_url',
+    ])
+    expect(findSmsUrlIssues(withLink(link))).toEqual([
+      expect.objectContaining({ issue: 'malformed' }),
+    ])
+  })
+
+  it.each([
+    'https://janedoe.com/plan',
+    'https://janedoe.com/plan?ref=sms#top',
+    '(janedoe.com)',
+    'JaneDoe.org',
+    'Email help@janedoe.com.',
+    'Meet us in St. Louis, e.g. downtown, U.S. 1.',
+    'Note: polls open at 7.',
+  ])('passes %s', (link) => {
+    expect(checkSmsStandards(withLink(link), context).failures).toEqual([])
+  })
 })
 
 describe('checkSmsStandards opt_out_line', () => {

@@ -47,6 +47,7 @@ export const SMS_STANDARDS_RULE_VALUES = [
   'length',
   'link_shortener',
   'restricted_word',
+  'invalid_url',
 ] as const
 export const SmsStandardsRuleSchema = z.enum(SMS_STANDARDS_RULE_VALUES)
 export type SmsStandardsRule = z.infer<typeof SmsStandardsRuleSchema>
@@ -130,6 +131,84 @@ export const findSmsRestrictedWords = (script: string): string[] =>
     ),
   )
 
+// A link the texting vendor cannot deliver: a period or comma typed straight
+// after it (the vendor keeps it as part of the address), or an address that
+// is not well formed ("htps://", "https:/", "goodparty..org"). Like the
+// shortener check, the vendor only fails these after the candidate has paid.
+export type SmsUrlIssueKind = 'trailing_punctuation' | 'malformed'
+
+export interface SmsUrlIssue {
+  url: string
+  issue: SmsUrlIssueKind
+  // What to write instead: the address without its trailing punctuation.
+  fixed?: string
+}
+
+// Bare domains are only read as links under these endings, so "St. Louis",
+// "e.g." and "U.S." are never mistaken for one.
+const BARE_DOMAIN_TLDS = [
+  'com',
+  'org',
+  'net',
+  'gov',
+  'edu',
+  'us',
+  'io',
+  'co',
+  'info',
+  'vote',
+  'app',
+  'me',
+  'biz',
+  'site',
+  'page',
+  'link',
+  'ly',
+]
+
+const BARE_DOMAIN_PATTERN = new RegExp(
+  `^[a-z0-9-]+(?:\\.[a-z0-9-]*)*\\.(?:${BARE_DOMAIN_TLDS.join('|')})(?=$|[^a-z0-9-])`,
+  'i',
+)
+const SCHEME_LIKE_PATTERN = /^[a-z]+:\/|^[a-z]+\/\//i
+const VALID_SCHEME_PATTERN = /^https?:\/\/(?!\/)/i
+const TRAILING_PUNCTUATION = /[.,!?;:]+$/
+const LEADING_WRAPPERS = /^[(\["'“‘<]+/
+const CLOSING_WRAPPERS = /[)\]"'”’>]+$/
+
+const isWellFormedHost = (host: string): boolean => {
+  if (!/^[a-z0-9.-]+$/i.test(host)) return false
+  const labels = host.split('.')
+  if (labels.length < 2) return false
+  if (labels.some((label) => !label || /^-|-$/.test(label))) return false
+  return /^[a-z]{2,}$/i.test(labels[labels.length - 1] ?? '')
+}
+
+export const findSmsUrlIssues = (script: string): SmsUrlIssue[] =>
+  script
+    .split(/\s+/)
+    .map((token) => token.replace(LEADING_WRAPPERS, ''))
+    .filter((token) => token !== '' && !token.includes('@'))
+    .flatMap((token): SmsUrlIssue[] => {
+      const schemeLike = SCHEME_LIKE_PATTERN.test(token)
+      const isLink =
+        schemeLike || /^www\./i.test(token) || BARE_DOMAIN_PATTERN.test(token)
+      if (!isLink) return []
+      const unwrapped = token.replace(CLOSING_WRAPPERS, '')
+      const url = unwrapped.replace(TRAILING_PUNCTUATION, '')
+      const address = url.replace(/^https?:\/\//i, '')
+      const host = address.split(/[/?#:]/)[0] ?? ''
+      if (
+        (schemeLike && !VALID_SCHEME_PATTERN.test(url)) ||
+        !isWellFormedHost(host)
+      ) {
+        return [{ url: unwrapped, issue: 'malformed' }]
+      }
+      return url === unwrapped
+        ? []
+        : [{ url: unwrapped, issue: 'trailing_punctuation', fixed: url }]
+    })
+
 // A name's words of 3+ letters, in their original case. Whole-word
 // matching (`findWords`) is already case-insensitive, and lowercasing first
 // is not safe for it: "İ".toLowerCase() is two characters ("i" plus a
@@ -196,6 +275,9 @@ export const checkSmsStandards = (
   }
   if (findSmsRestrictedWords(script).length > 0) {
     failures.push('restricted_word')
+  }
+  if (findSmsUrlIssues(script).length > 0) {
+    failures.push('invalid_url')
   }
 
   return { passed: failures.length === 0, failures }

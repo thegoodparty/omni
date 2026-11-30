@@ -8,6 +8,7 @@ import {
   mergeTagToken,
   SMS_RESTRICTED_WORDS,
   type SmsStandardsRule,
+  type SmsUrlIssue,
   SOCIAL_TONE_VALUES,
   type SocialTone,
 } from '@goodparty_org/contracts'
@@ -120,6 +121,8 @@ interface SmsComposeStepProps {
   // The restricted words the message actually contains, so the error names
   // only those.
   restrictedWords?: string[]
+  // The links the message gets wrong, so the error names the first one.
+  urlIssues?: SmsUrlIssue[]
   unfilledBrackets: string[]
   // Set when the message carries a civic panel JOIN line it may not send.
   joinLineError?: string
@@ -187,6 +190,35 @@ interface StandardsFailureCopy {
   addBackLabel?: string
 }
 
+const PUNCTUATION_NAMES: Record<string, string> = {
+  '.': 'period',
+  ',': 'comma',
+  '!': 'exclamation point',
+  '?': 'question mark',
+  ';': 'semicolon',
+  ':': 'colon',
+}
+
+const invalidUrlCopy = (
+  issue: SmsUrlIssue | undefined,
+): StandardsFailureCopy => {
+  if (issue?.issue === 'trailing_punctuation' && issue.fixed !== undefined) {
+    const mark = issue.url.charAt(issue.fixed.length)
+    return {
+      problem: `Invalid URL, remove the trailing ${PUNCTUATION_NAMES[mark] ?? 'punctuation'}.`,
+      fix: 'Change it to:',
+      line: issue.fixed,
+    }
+  }
+  return {
+    problem: 'Invalid URL, the URL is malformed.',
+    fix: issue
+      ? 'Use the full web address, like https://example.com:'
+      : 'Use the full web address, like https://example.com.',
+    ...(issue && { line: issue.url }),
+  }
+}
+
 // The greeting as the official reads it in the field, not the merge token.
 const GREETING_EXAMPLE = 'Hello [First name],'
 
@@ -196,10 +228,12 @@ export const standardsFailureCopy = (
     identificationExample,
     paidForByText,
     restrictedWords = [],
+    urlIssues = [],
   }: {
     identificationExample: string
     paidForByText: string | null
     restrictedWords?: readonly string[]
+    urlIssues?: readonly SmsUrlIssue[]
   },
 ): StandardsFailureCopy => {
   if (rule === 'candidate_name') {
@@ -242,6 +276,9 @@ export const standardsFailureCopy = (
       fix: 'Paste the full web address instead.',
     }
   }
+  if (rule === 'invalid_url') {
+    return invalidUrlCopy(urlIssues[0])
+  }
   if (rule === 'restricted_word') {
     const words =
       restrictedWords.length > 0 ? restrictedWords : SMS_RESTRICTED_WORDS
@@ -262,6 +299,7 @@ export const SmsComposeStep = ({
   onToneChange,
   standardsFailures,
   restrictedWords,
+  urlIssues,
   unfilledBrackets,
   joinLineError,
   identificationExample,
@@ -658,6 +696,7 @@ export const SmsComposeStep = ({
                 identificationExample,
                 paidForByText,
                 restrictedWords,
+                urlIssues,
               })
               return (
                 <div

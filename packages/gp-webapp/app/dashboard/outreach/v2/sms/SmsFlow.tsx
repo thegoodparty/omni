@@ -33,6 +33,7 @@ import {
   checkSmsStandards,
   CIVIC_PANEL_JOIN_REFUSED_MESSAGE,
   findSmsRestrictedWords,
+  findSmsUrlIssues,
   findCivicPanelJoinLine,
   MANAGED_CIVIC_PANEL_CONSENT_VERSION,
   mergeTagToken,
@@ -2992,6 +2993,7 @@ export const SmsFlow = ({
             onToneChange={handleToneChange}
             standardsFailures={standards.failures}
             restrictedWords={findSmsRestrictedWords(composedMessage)}
+            urlIssues={findSmsUrlIssues(composedMessage)}
             unfilledBrackets={bracketsToFill}
             {...(pastedJoinLine && {
               joinLineError: CIVIC_PANEL_JOIN_REFUSED_MESSAGE,

@@ -38,6 +38,9 @@ export const STANDARDS_RULE_LABELS: Record<SmsStandardsRule, string> = {
   link_shortener:
     'Contains a shortened link (e.g. bit.ly), which the vendor rejects',
   restricted_word: 'Contains a word the vendor rejects (e.g. "sexual")',
+  invalid_url:
+    'Contains an invalid URL (e.g. a trailing period), which the vendor ' +
+    'cannot deliver',
 }
 
 export type QueueTab = 'awaiting' | 'booked' | 'sent' | 'denied' | 'canceled'

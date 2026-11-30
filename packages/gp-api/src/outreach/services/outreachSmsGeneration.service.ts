@@ -187,6 +187,8 @@ export const SMS_LOCKED_LINES_AND_STYLE_RULE = [
   '  app adds the one the message needs.',
   '- Never use an em dash or an en dash. Use a period or a comma.',
   '- Never use the word "just".',
+  '- Never put a period, comma or other punctuation right after a link.',
+  '  End the sentence before the link or leave the link last on its line.',
 ].join('\n')
 
 // The flow wraps the body in system-owned regions (identification intro
