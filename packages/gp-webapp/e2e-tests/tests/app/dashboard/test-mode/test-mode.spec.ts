@@ -1,19 +1,13 @@
 import { randomUUID } from 'crypto'
 import { expect, test, type Page } from 'src/fixtures/test'
 import type { AxiosInstance } from 'axios'
-import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
 import { authenticateTestUser } from 'tests/utils/api-registration'
 
 // Staff Test mode (ENG-11230). The sidebar item renders only for
 // @goodparty.org emails, so the staff specs sign in a
 // qa-<uuid>+clerk_test@goodparty.org
 // user: the shape gp-api's isTestUser matches (stubbed vendors, swept by
-// sweepTestUsers) and dev's staff-test-mode segment targets. gp-api's
-// TestModeGuard evaluates the flag itself; the override cookie only reaches
-// the webapp, so these specs also rely on dev serving the flag to that
-// segment (previews read the same GoodParty Dev Amplitude project).
-
-const STAFF_TEST_MODE_FLAG = 'staff-test-mode'
+// sweepTestUsers) and gp-api's TestModeGuard admits as internal.
 
 type TestModeState = {
   organizations: { slug: string; name: string; type: string }[]
@@ -66,10 +60,6 @@ const pickOption = async (
 }
 
 test.describe('staff test mode', () => {
-  test.beforeEach(async ({ page }) => {
-    await setFlagOverrides(page, { [STAFF_TEST_MODE_FLAG]: 'on' })
-  })
-
   test('is not offered to a non-staff account', async ({ page }) => {
     await authenticateTestUser(page)
     await gotoDashboard(page)

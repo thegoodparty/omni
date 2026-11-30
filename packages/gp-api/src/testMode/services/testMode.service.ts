@@ -521,7 +521,7 @@ export class TestModeService {
     const now = new Date()
     const onboarded = body.onboarding === 'complete'
     const term = onboarded ? termDates(body.term, startOfDay(now)) : null
-    return this.insertElectedOfficeOrganization(user, {
+    const slug = await this.insertElectedOfficeOrganization(user, {
       positionId,
       customPositionName: match.position.name,
       termStartDate: term?.termStartDate ?? null,
@@ -531,6 +531,14 @@ export class TestModeService {
       selfReported: true,
       campaignId: null,
     })
+    if (body.civicPanel && body.civicPanel !== 'none') {
+      const office =
+        await this.organizations.client.electedOffice.findUniqueOrThrow({
+          where: { organizationSlug: slug },
+        })
+      await this.civicPanel.apply(office, user.id, body.civicPanel)
+    }
+    return slug
   }
 
   private async insertElectedOfficeOrganization(

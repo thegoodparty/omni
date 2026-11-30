@@ -86,7 +86,6 @@ const officeBundle = (
 const campaignIdOf = (slug: string) =>
   parseInt(slug.replace('campaign-', ''), 10)
 
-let isFeatureEnabled: ReturnType<typeof vi.fn>
 let trackCampaign: ReturnType<typeof vi.fn>
 let setIsPro: ReturnType<typeof vi.fn>
 let electedOfficeCreate: ReturnType<typeof vi.fn>
@@ -121,9 +120,10 @@ const createRealOrg = async () => {
 }
 
 beforeEach(() => {
-  isFeatureEnabled = vi
-    .spyOn(service.app.get(FeaturesService), 'isFeatureEnabled')
-    .mockResolvedValue(true) as unknown as ReturnType<typeof vi.fn>
+  vi.spyOn(
+    service.app.get(FeaturesService),
+    'isFeatureEnabled',
+  ).mockResolvedValue(true)
   vi.spyOn(service.app.get(RacesService), 'getRacesByZip').mockResolvedValue([
     RACE,
   ])
@@ -154,14 +154,6 @@ describe('GET /v1/test-mode', () => {
 
     expect(res.status).toBe(HttpStatus.OK)
     expect(res.data).toEqual({ organizations: [], active: null })
-  })
-
-  it('refuses when the staff-test-mode flag is off', async () => {
-    isFeatureEnabled.mockResolvedValue(false)
-
-    const res = await service.client.get('/v1/test-mode')
-
-    expect(res.status).toBe(HttpStatus.FORBIDDEN)
   })
 
   it('reports the active org families when the header names a test org', async () => {
@@ -631,6 +623,13 @@ describe('POST /v1/test-mode/apply civicPanel', () => {
         where: { organizationSlug: created.slug },
       }),
     ).toBe(0)
+  })
+
+  it('creates an office already in the chosen panel state', async () => {
+    const created = await createOrg(officeBundle({ civicPanel: 'halfway' }))
+
+    expect(created.families.civicPanel?.current).toBe('halfway')
+    expect(await members(created.slug)).toBe(Math.ceil(goal / 2))
   })
 
   it('refuses a test campaign', async () => {
