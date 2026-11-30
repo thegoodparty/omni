@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { useRouter } from 'next/navigation'
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import { startOfDay } from 'date-fns'
@@ -45,6 +52,8 @@ import {
   type CalendarId,
   type FirstMeeting,
 } from './firstMeeting'
+import { isRated, useShownFocus } from './focusCards'
+import { FOCUS_POLL_LIMIT_MS, FOCUS_POLL_MS } from './focusTiming'
 import { MeetingStep, type MeetingAnswer } from './MeetingStep'
 import { canSendOn, readyWeekLabel, sendDayLong } from './panelDays'
 import { PrioritiesStep } from './PrioritiesStep'
@@ -138,10 +147,6 @@ const Loading = (): React.JSX.Element => (
 // What the first screen and the breadcrumb need is worth a short wait, not
 // a long one. Anything slower joins the flow when it lands.
 const FIRST_PAINT_WAIT_MS = 4000
-// The search for local issues takes 25 to 55 seconds; it is asked about
-// this often, for this long.
-const FOCUS_POLL_MS = 4000
-const FOCUS_POLL_LIMIT_MS = 120_000
 // gp-api counts the limit from the Pacific calendar day, which can be a day
 // behind this browser's, so the last day it allows is left off here.
 const PANEL_MAX_DAYS_OUT = MANAGED_PANEL_FIRST_SEND_MAX_DAYS - 1
@@ -222,31 +227,46 @@ const WarmWelcomeFlow = ({
     },
   })
 
-  // The issues to pick a focus from. The search for local ones starts with
-  // the flow, so it is done by the time the official gets there.
+  // The issues to pick a focus from. The search that finds local ones and
+  // rates the cards starts with the flow, so it is usually done by the time
+  // the official gets to Priorities. The cards are read again for as long as
+  // that search runs, and once more when the step comes on show, so the step
+  // never shows cards as they were when the welcome opened.
   const [focusStartedAt] = useState(() => Date.now())
-  const searchStarted = useRef(false)
-  useEffect(() => {
-    if (searchStarted.current) return
-    searchStarted.current = true
+  const searchStart = useRef<Promise<void> | null>(null)
+  const startSearch = useCallback((): Promise<void> => {
     const post = () => clientRequest('POST /v1/community-issues/onboarding', {})
-    post()
+    searchStart.current ??= post()
       .catch(post)
+      .then(() => undefined)
       .catch((err: Error) =>
         reportClientError(err, { context: 'serveWarmWelcome.issueSearch' }),
       )
+    return searchStart.current
   }, [])
+  useEffect(() => {
+    void startSearch()
+  }, [startSearch])
+  const onPriorities = useRef(false)
   const focusQuery = useQuery({
     queryKey: ['serve-warm-welcome-focus', office.id] as const,
     retry: false,
-    queryFn: () =>
-      clientRequest('GET /v1/priorities/onboarding/focus', {}).then(
-        (res) => res.data,
-      ),
+    staleTime: 0,
+    // Read once the search is queued, so `searchPending` is never a no that
+    // only means the search has not been asked for yet.
+    queryFn: async () => {
+      await startSearch()
+      const { data } = await clientRequest(
+        'GET /v1/priorities/onboarding/focus',
+        {},
+      )
+      return data
+    },
     refetchInterval: (query) =>
       query.state.data?.searchPending &&
-      query.state.data.options.length === 0 &&
-      Date.now() - focusStartedAt < FOCUS_POLL_LIMIT_MS
+      !query.state.data.saved &&
+      (onPriorities.current ||
+        Date.now() - focusStartedAt < FOCUS_POLL_LIMIT_MS)
         ? FOCUS_POLL_MS
         : false,
   })
@@ -298,9 +318,9 @@ const WarmWelcomeFlow = ({
       : parseDay(panelQuery.data?.plan?.firstSendDate))
 
   const focus = focusQuery.data
-  const cards = focus?.options ?? []
+  const options = useMemo(() => focus?.options ?? [], [focus])
   const focusSearching =
-    cards.length === 0 &&
+    options.length === 0 &&
     (focusQuery.isLoading ||
       (focus?.searchPending === true &&
         Date.now() - focusStartedAt < FOCUS_POLL_LIMIT_MS))
@@ -312,7 +332,7 @@ const WarmWelcomeFlow = ({
     foundMeeting: found !== null,
     meetingKnown: meeting !== null,
     residents: voices.length > 0 || offer !== null,
-    priorities: cards.length > 0 || focusSearching,
+    priorities: options.length > 0 || focusSearching,
   })
 
   const [waitOver, setWaitOver] = useState(false)
@@ -357,6 +377,29 @@ const WarmWelcomeFlow = ({
       electedOfficeId: office.id,
     })
   }, [step, office.id])
+
+  // The cards the Priorities step has on screen. They are read again when
+  // the step comes on show, and only a read made since then can say that
+  // the search is over and nothing more is coming.
+  const [prioritiesSince, setPrioritiesSince] = useState<number | null>(null)
+  const refetchFocus = focusQuery.refetch
+  useEffect(() => {
+    onPriorities.current = step === 'warm-priorities'
+    if (step !== 'warm-priorities') return
+    setPrioritiesSince(Date.now())
+    void refetchFocus()
+  }, [step, refetchFocus])
+  const readSince =
+    prioritiesSince !== null &&
+    Math.max(focusQuery.dataUpdatedAt, focusQuery.errorUpdatedAt) >=
+      prioritiesSince
+  const cards = useShownFocus({
+    options,
+    active: step === 'warm-priorities',
+    current: readSince,
+    searchOver: focusQuery.isError || focus?.searchPending === false,
+    saved: !!focus?.saved,
+  })
 
   const [saving, setSaving] = useState(false)
   const [exiting, setExiting] = useState(false)
@@ -451,14 +494,20 @@ const WarmWelcomeFlow = ({
     }
   }
 
+  // What is saved and sent is what was on screen: a card shown without its
+  // facts is not among `ratedKeys`, and its two values go out as null.
   const saveFocus = async (): Promise<void> => {
-    const card = cards.find((each) => each.key === picked)
-    if (!card || saving) return
+    const card = cards?.find((each) => each.key === picked)
+    if (!cards || !card || saving) return
     setSaving(true)
     try {
       const { data: saved } = await clientRequest(
         'PUT /v1/priorities/onboarding/focus',
-        { shownKeys: cards.map((each) => each.key), focusKey: card.key },
+        {
+          shownKeys: cards.map((each) => each.key),
+          ratedKeys: cards.filter(isRated).map((each) => each.key),
+          focusKey: card.key,
+        },
       )
       setFocusLine(saved.recapLine)
       advance('warm-priorities', {
@@ -542,7 +591,7 @@ const WarmWelcomeFlow = ({
   ) : null
 
   const copy = WARM_WELCOME_COPY.recap
-  const pickedCard = cards.find((each) => each.key === picked)
+  const pickedCard = options.find((each) => each.key === picked)
   const recapRows: RecapRow[] = [
     meeting
       ? { key: 'meeting', icon: 'file', line: copy.briefing(meeting) }
@@ -671,7 +720,6 @@ const WarmWelcomeFlow = ({
               kind={focus?.kind ?? 'community'}
               place={place}
               words={words}
-              searching={focusSearching}
               saving={saving}
               picked={picked}
               onPick={setPickedKey}

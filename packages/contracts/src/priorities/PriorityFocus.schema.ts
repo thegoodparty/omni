@@ -6,14 +6,15 @@ import {
 } from '../generated/enums'
 
 // `key` is a Priority id for `ran_on` and a CommunityIssue id for
-// `community`, as on the onboarding options.
+// `community`, as on the onboarding options. A fact is null until a search
+// has rated the card: nothing stands in for a rating that does not exist.
 export const FocusOptionSchema = z.object({
   key: z.string(),
   kind: PriorityFocusOptionKindSchema,
   title: z.string(),
   description: z.string(),
-  residentInterest: ResidentInterestSchema,
-  firstWin: FirstWinHorizonSchema,
+  residentInterest: ResidentInterestSchema.nullable(),
+  firstWin: FirstWinHorizonSchema.nullable(),
   // Completes "We'll help you make progress on ___."
   recapLine: z.string(),
 })
@@ -26,13 +27,14 @@ export const OnboardingFocusKindSchema = z.enum(ONBOARDING_FOCUS_KINDS)
 
 export type OnboardingFocusKind = z.infer<typeof OnboardingFocusKindSchema>
 
-// One card as it was shown when the official picked, facts included.
+// One card as it was shown when the official picked. Both facts are null on
+// a card that was on screen without them.
 export const SavedFocusOptionSchema = z.object({
   key: z.string(),
   kind: PriorityFocusOptionKindSchema,
   title: z.string(),
-  residentInterest: ResidentInterestSchema,
-  firstWin: FirstWinHorizonSchema,
+  residentInterest: ResidentInterestSchema.nullable(),
+  firstWin: FirstWinHorizonSchema.nullable(),
   picked: z.boolean(),
 })
 
@@ -64,8 +66,11 @@ export type OnboardingFocus = z.infer<typeof OnboardingFocusSchema>
 
 // `shownKeys` is every card key on screen when the official picked, in the
 // order shown; `focusKey` is the one they picked and must be among them.
+// `ratedKeys` is the cards that had their two facts on screen: a card left
+// out is saved without facts, whatever has been rated since.
 export const SetOnboardingFocusInputSchema = z.object({
   shownKeys: z.array(z.string().min(1)).min(1).max(20),
+  ratedKeys: z.array(z.string().min(1)).max(20),
   focusKey: z.string().min(1),
 })
 

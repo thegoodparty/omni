@@ -37,10 +37,19 @@ const confetti = vi.hoisted(() => ({
   pour: vi.fn(),
   burst: vi.fn(),
   addSurface: vi.fn(),
+  makeRoom: vi.fn(),
   clear: vi.fn(),
   destroy: vi.fn(),
 }))
 vi.mock('./confetti', () => ({ createConfetti: () => confetti }))
+
+// The Priorities step waits up to 20 seconds for its cards to be rated and
+// asks again every 2. The same rules run here on a shorter clock.
+vi.mock('./focusTiming', () => ({
+  FOCUS_WAIT_LIMIT_MS: 400,
+  FOCUS_POLL_MS: 50,
+  FOCUS_POLL_LIMIT_MS: 120_000,
+}))
 
 const impersonation = vi.hoisted(() => ({ active: false }))
 vi.mock('@shared/hooks/useIsImpersonating', () => ({
@@ -177,9 +186,10 @@ interface Calls {
     consentVersion: string
     firstSendDate: string
   }[]
-  focus: { shownKeys: string[]; focusKey: string }[]
+  focus: { shownKeys: string[]; ratedKeys: string[]; focusKey: string }[]
   stated: { meetingDate: string; meetingTime: string }[]
   cleared: number
+  focusNow: OnboardingFocus
 }
 
 const mockLoad = ({
@@ -212,6 +222,12 @@ const mockLoad = ({
     focus: [],
     stated: [],
     cleared: 0,
+    focusNow: {
+      kind: 'community',
+      options: [],
+      searchPending: false,
+      saved: null,
+    },
   }
   api.mock('GET /v1/elected-office/current', { status: 200, data: office })
   api.mock('GET /v1/elected-office/mine', {
@@ -298,10 +314,13 @@ const mockLoad = ({
     status: 200,
     data: { queued: true },
   })
-  api.mock('GET /v1/priorities/onboarding/focus', {
+  // `calls.focusNow` is what gp-api answers with; a test changes it to
+  // stand for the search finishing while the welcome is open.
+  calls.focusNow = { ...focus, searchPending: false, saved: null }
+  api.mock('GET /v1/priorities/onboarding/focus', () => ({
     status: 200,
-    data: { ...focus, searchPending: false, saved: null },
-  })
+    data: calls.focusNow,
+  }))
   api.mock('PUT /v1/priorities/onboarding/focus', ({ body }) => {
     calls.focus.push(body)
     const picked = focus.options.find((each) => each.key === body.focusKey)
@@ -547,7 +566,11 @@ describe('the warm welcome', () => {
     await press(user, 'Start with this')
     expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
     expect(calls.focus).toEqual([
-      { shownKeys: ['c1', 'c2', 'c3'], focusKey: 'c1' },
+      {
+        shownKeys: ['c1', 'c2', 'c3'],
+        ratedKeys: ['c1', 'c2', 'c3'],
+        focusKey: 'c1',
+      },
     ])
 
     const recap = screen.getByRole('region', { name: 'Recap' })
@@ -1080,6 +1103,148 @@ describe('the warm welcome', () => {
     renderFlow()
     expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
     expect(crumbs()).not.toContain('Priorities')
+  })
+
+  describe('Priorities before the cards are rated', () => {
+    const UNRATED = CARDS.map((each) => ({
+      ...each,
+      residentInterest: null,
+      firstWin: null,
+    }))
+    const pending = (options: FocusOption[]): OnboardingFocus => ({
+      kind: 'ran_on',
+      options,
+      searchPending: true,
+      saved: null,
+    })
+    const rated: OnboardingFocus = {
+      kind: 'ran_on',
+      options: CARDS,
+      searchPending: false,
+      saved: null,
+    }
+    const cardsOnShow = () =>
+      screen.findAllByRole('radio', {}, { timeout: 4000 })
+
+    it('reads the cards again when the step comes on show, not as they were when the welcome opened', async () => {
+      reduceMotion()
+      const user = userEvent.setup()
+      const calls = mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-residents' }),
+        voices: { voices: [], syntheticCount: 0 },
+      })
+      // Read at the open: not rated, and nothing says a search is running.
+      calls.focusNow = { ...pending(UNRATED), searchPending: false }
+      renderFlow()
+      expect(
+        await heading('Most officials only hear from the loudest voices.'),
+      ).toBeInTheDocument()
+
+      calls.focusNow = rated
+      await press(user, 'Skip for now')
+
+      expect(
+        await heading('Let’s get another win under your belt.'),
+      ).toBeInTheDocument()
+      const cards = await cardsOnShow()
+      expect(cards[0]).toHaveTextContent('Resident interestHigh')
+      expect(cards[0]).toHaveTextContent('Time to first winWeeks')
+      expect(
+        screen.queryByText('Finding issues in your community'),
+      ).not.toBeInTheDocument()
+    })
+
+    it('waits for the rating, then shows the cards with their facts', async () => {
+      reduceMotion()
+      const calls = mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-priorities' }),
+      })
+      calls.focusNow = pending(UNRATED)
+      renderFlow()
+
+      expect(
+        await screen.findByText('Finding issues in your community'),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+      expect(screen.queryByText('Medium')).not.toBeInTheDocument()
+
+      calls.focusNow = rated
+
+      const cards = await cardsOnShow()
+      expect(cards).toHaveLength(3)
+      expect(cards[0]).toHaveTextContent('Resident interestHigh')
+      expect(cards[2]).toHaveTextContent('Time to first winMonths')
+      expect(
+        screen.queryByText('Finding issues in your community'),
+      ).not.toBeInTheDocument()
+    })
+
+    it('shows the cards without facts once the wait has run its limit, and claims nothing', async () => {
+      reduceMotion()
+      const user = userEvent.setup()
+      const calls = mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-priorities' }),
+      })
+      calls.focusNow = pending(UNRATED)
+      renderFlow()
+
+      const cards = await cardsOnShow()
+      expect(cards.map((each) => each.textContent)).toEqual([
+        'The flyering rule downtown',
+        'The downtown street redesign',
+        'A crossing guard at the school',
+      ])
+      expect(screen.queryByText('Resident interest')).not.toBeInTheDocument()
+      expect(screen.queryByText('Time to first win')).not.toBeInTheDocument()
+
+      await user.click(cards[0]!)
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Good choice. We’ll help you work toward it.',
+      )
+
+      await press(user, 'Start with this')
+      expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
+      expect(calls.focus).toEqual([
+        { shownKeys: ['c1', 'c2', 'c3'], ratedKeys: [], focusKey: 'c1' },
+      ])
+      expect(eventProps('Serve Onboarding - First Focus Completed')).toEqual([
+        expect.objectContaining({
+          shown: 3,
+          residentInterest: null,
+          firstWin: null,
+        }),
+      ])
+    })
+
+    it('adds facts that land late to the cards, and leaves the verdict they are reading alone', async () => {
+      reduceMotion()
+      const user = userEvent.setup()
+      const calls = mockLoad({
+        office: buildOffice({ onboardingStep: 'warm-priorities' }),
+      })
+      calls.focusNow = pending(UNRATED)
+      renderFlow()
+
+      const cards = await cardsOnShow()
+      await user.click(cards[0]!)
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Good choice. We’ll help you work toward it.',
+      )
+
+      calls.focusNow = rated
+
+      await waitFor(() =>
+        expect(cards[0]).toHaveTextContent('Resident interestHigh'),
+      )
+      expect(cards[1]).toHaveTextContent('Time to first winA year or more')
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Good choice. We’ll help you work toward it.',
+      )
+
+      await press(user, 'Start with this')
+      expect(await heading('You’re all set, Anna.')).toBeInTheDocument()
+      expect(calls.focus[0]?.ratedKeys).toEqual(['c1', 'c2', 'c3'])
+    })
   })
 
   it('offers the Civic Panel again from the recap when it was skipped', async () => {

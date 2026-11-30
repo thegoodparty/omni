@@ -198,10 +198,18 @@ const VERDICTS: Record<string, [string, string]> = {
   ],
 }
 
+// A card picked before it was rated: the line claims nothing about
+// residents or time, because nothing is known yet.
+const UNRATED_VERDICT = {
+  title: 'Good choice.',
+  text: 'We’ll help you work toward it.',
+}
+
 export const focusVerdict = (
-  interest: ResidentInterest,
-  firstWin: FirstWin,
+  interest: ResidentInterest | null,
+  firstWin: FirstWin | null,
 ): { title: string; text: string } => {
+  if (interest === null || firstWin === null) return UNRATED_VERDICT
   const [title, text] = VERDICTS[`${INTEREST_RANK[interest]}${firstWin}`] ?? [
     'Good choice.',
     'We’ll help you get it moving.',

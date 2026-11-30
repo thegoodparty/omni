@@ -1,5 +1,6 @@
-/// One card the official was shown when they picked their focus, with both
-/// facts as the card showed them. `key` is a Priority id for `ran_on` and a
+/// One card the official was shown when they picked their focus, as the
+/// card showed it: both facts, or none when the card was on screen before a
+/// search had rated it. `key` is a Priority id for `ran_on` and a
 /// CommunityIssue id for `community`, as on the onboarding options.
 model PriorityFocusOption {
   id       String              @id @default(cuid())
@@ -11,10 +12,10 @@ model PriorityFocusOption {
   kind     PriorityFocusOptionKind
   title    String
 
-  residentInterest       ResidentInterest @map("resident_interest")
-  residentInterestSource FocusFactSource  @map("resident_interest_source")
-  firstWin               FirstWinHorizon  @map("first_win")
-  firstWinSource         FocusFactSource  @map("first_win_source")
+  residentInterest       ResidentInterest? @map("resident_interest")
+  residentInterestSource FocusFactSource?  @map("resident_interest_source")
+  firstWin               FirstWinHorizon?  @map("first_win")
+  firstWinSource         FocusFactSource?  @map("first_win_source")
 
   picked Boolean
 

@@ -13,32 +13,28 @@ const RECAP_LINE_MAX_LENGTH = 80
 // A card as the welcome shows it, plus where each fact came from. The
 // sources are stored with the pick and never returned to a client.
 export type FocusCard = FocusOption & {
-  residentInterestSource: FocusFactSource
-  firstWinSource: FocusFactSource
+  residentInterestSource: FocusFactSource | null
+  firstWinSource: FocusFactSource | null
 }
 
-type Fact<T> = { value: T; source: FocusFactSource }
+type Fact<T> =
+  | { value: T; source: FocusFactSource }
+  | { value: null; source: null }
 
-// The welcome never leaves a line blank: a fact no search has placed yet
-// reads Medium or Months until the real value lands.
-const factOr = <T>(
+// A fact exists only once a search has placed it and said where it came
+// from. Until then it is null: nothing stands in for it.
+export const ratedFact = <T>(
   value: T | null,
   source: FocusFactSource | null,
-  fallback: T,
 ): Fact<T> =>
   value !== null && source !== null
     ? { value, source }
-    : { value: fallback, source: FocusFactSource.default }
+    : { value: null, source: null }
 
-export const residentInterestFact = (
-  value: ResidentInterest | null,
-  source: FocusFactSource | null,
-): Fact<ResidentInterest> => factOr(value, source, ResidentInterest.medium)
-
-export const firstWinFact = (
-  value: FirstWinHorizon | null,
-  source: FocusFactSource | null,
-): Fact<FirstWinHorizon> => factOr(value, source, FirstWinHorizon.months)
+// The welcome shows a card's two facts together or not at all.
+export const isRated = (
+  card: Pick<FocusOption, 'residentInterest' | 'firstWin'>,
+): boolean => card.residentInterest !== null && card.firstWin !== null
 
 // A model's phrase for "We'll help you make progress on ___.", or null when
 // it is unusable and the card falls back to its title.
@@ -50,10 +46,11 @@ export const cleanRecapLine = (
 }
 
 // Something many residents are asking for that could see a first win in
-// weeks, or failing that months. A placeholder first win never qualifies.
+// weeks, or failing that months. A card with no first win yet never
+// qualifies.
 const isQuickWin = (card: FocusCard, horizons: FirstWinHorizon[]): boolean =>
   card.residentInterest === ResidentInterest.high &&
-  card.firstWinSource !== FocusFactSource.default &&
+  card.firstWin !== null &&
   horizons.includes(card.firstWin)
 
 const QUICK_HORIZONS = [FirstWinHorizon.weeks, FirstWinHorizon.months]

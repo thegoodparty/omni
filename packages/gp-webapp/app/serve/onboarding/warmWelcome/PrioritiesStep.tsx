@@ -22,12 +22,21 @@ import {
   type ResidentInterest,
 } from './warmWelcomeConfig'
 
+// A card's two facts are both there or both null: a card no search has
+// rated yet shows its title alone.
 export interface FocusCard {
   key: string
   title: string
-  residentInterest: ResidentInterest
-  firstWin: FirstWin
+  residentInterest: ResidentInterest | null
+  firstWin: FirstWin | null
+  // The facts arrived after the card was on screen, so they fade in.
+  lateFacts?: boolean
 }
+
+// Cards that come in after the page has settled rise in at once.
+const LATE_CARD_GAP_MS = 120
+// A card grows as late facts fold in; the confetti is checked after.
+const FACTS_FOLD_MS = 650
 
 // The tease holds the stage on its own before the real page.
 const TEASE_MS = 2900
@@ -90,23 +99,24 @@ const Title = ({
 // issue with how much residents care and how soon a first win could come,
 // lined up so the cards can be compared at a glance. Picking one folds the
 // intro away and brings up a short verdict and the button.
+//
+// The two facts are a search's rating. Until the cards are rated the step
+// says it is finding issues; nothing stands in for a rating.
 export const PrioritiesStep = ({
-  cards,
+  cards: shownCards,
   kind,
   place,
   words,
-  searching,
   saving,
   picked,
   onPick,
   onNext,
 }: {
-  cards: FocusCard[]
+  // Null while the cards are not ready to show.
+  cards: FocusCard[] | null
   kind: FocusKind
   place: string | null
   words: OfficeWords
-  // The search for local issues is still running and has found none yet.
-  searching: boolean
   saving: boolean
   picked: string | null
   onPick: (key: string) => void
@@ -120,10 +130,47 @@ export const PrioritiesStep = ({
   const offset = entered ? 0 : stepOffset
   const [verdictRun, setVerdictRun] = useState(0)
   const cardsRef = useRef<HTMLDivElement>(null)
+  const confetti = useConfetti()
+  const waiting = shownCards === null
+  const cards = shownCards ?? []
   const chosen = cards.find((card) => card.key === picked)
-  const verdict = chosen
-    ? focusVerdict(chosen.residentInterest, chosen.firstWin)
-    : null
+
+  // The verdict is what they read when they picked. Facts that land on the
+  // card afterwards do not rewrite it.
+  const chosenRef = useRef(chosen)
+  chosenRef.current = chosen
+  const [verdict, setVerdict] = useState<{
+    key: string
+    title: string
+    text: string
+  } | null>(null)
+  const chosenKey = chosen?.key ?? null
+  useEffect(() => {
+    const card = chosenRef.current
+    if (!card) return
+    setVerdict({
+      key: card.key,
+      ...focusVerdict(card.residentInterest, card.firstWin),
+    })
+  }, [chosenKey])
+
+  // Cards that were not ready when the page came in arrive late, and facts
+  // can arrive later still. Either can leave the confetti's pile no room.
+  const [cameLate, setCameLate] = useState(false)
+  useEffect(() => {
+    if (shown === 'main' && waiting) setCameLate(true)
+  }, [shown, waiting])
+  const layout = cards
+    .map((card) => `${card.key}:${card.residentInterest === null ? 0 : 1}`)
+    .join('|')
+  const lateLayout = cameLate || cards.some((card) => card.lateFacts)
+  useEffect(() => {
+    if (!lateLayout || !layout) return
+    const timer = setTimeout(() => {
+      if (cardsRef.current) confetti.makeRoom(cardsRef.current)
+    }, FACTS_FOLD_MS)
+    return () => clearTimeout(timer)
+  }, [lateLayout, layout, confetti])
 
   useEffect(() => {
     const timer = setTimeout(
@@ -196,11 +243,14 @@ export const PrioritiesStep = ({
                     {lede}
                   </Words>
                 </p>
-                <Caption>
-                  {cards.length > 0
-                    ? copy.caption(kind, place)
-                    : searching
-                      ? copy.searching
+                <Caption
+                  key={waiting ? 'waiting' : 'cards'}
+                  delay={cameLate && !waiting ? 0 : 1050}
+                >
+                  {waiting
+                    ? copy.searching
+                    : cards.length > 0
+                      ? copy.caption(kind, place)
                       : ''}
                 </Caption>
               </div>
@@ -217,7 +267,9 @@ export const PrioritiesStep = ({
                   className={cx('pk ui', picked === card.key && 'on')}
                   role="radio"
                   aria-checked={picked === card.key}
-                  style={vars({ '--d': `${offset + 1200 + 120 * index}ms` })}
+                  style={vars({
+                    '--d': `${cameLate ? LATE_CARD_GAP_MS * index : offset + 1200 + 120 * index}ms`,
+                  })}
                   onClick={() => {
                     if (picked && picked !== card.key) {
                       setVerdictRun((run) => run + 1)
@@ -228,18 +280,7 @@ export const PrioritiesStep = ({
                   <span className="head">
                     <span className="t">{card.title}</span>
                   </span>
-                  <span className="facts">
-                    <span className="row">
-                      <span className="k">{copy.interest}</span>
-                      <b>{copy.interestWord[card.residentInterest]}</b>
-                    </span>
-                    <span className="row">
-                      <span className="k">{copy.firstWin}</span>
-                      <b className={WIN_CLASS[card.firstWin]}>
-                        {copy.firstWinWord[card.firstWin]}
-                      </b>
-                    </span>
-                  </span>
+                  <CardFacts card={card} />
                 </Tap>
               ))}
             </div>
@@ -266,12 +307,38 @@ export const PrioritiesStep = ({
   )
 }
 
+// A card's two facts, or nothing. The wrapper is always there so that facts
+// landing on a card already on screen can fold open instead of snapping in.
+const CardFacts = ({ card }: { card: FocusCard }): React.JSX.Element => {
+  const copy = WARM_WELCOME_COPY.priorities
+  const { residentInterest, firstWin } = card
+  const rated = residentInterest !== null && firstWin !== null
+  return (
+    <span className={cx('factsfold', !rated && 'off')}>
+      {rated && (
+        <span className="facts">
+          <span className="row">
+            <span className="k">{copy.interest}</span>
+            <b>{copy.interestWord[residentInterest]}</b>
+          </span>
+          <span className="row">
+            <span className="k">{copy.firstWin}</span>
+            <b className={WIN_CLASS[firstWin]}>{copy.firstWinWord[firstWin]}</b>
+          </span>
+        </span>
+      )}
+    </span>
+  )
+}
+
 const Caption = ({
+  delay,
   children,
 }: {
+  delay: number
   children: React.ReactNode
 }): React.JSX.Element => (
-  <p className="cap ui" style={useRise(1050)}>
+  <p className="cap ui" style={useRise(delay)}>
     {children}
   </p>
 )

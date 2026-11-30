@@ -21,10 +21,10 @@ import { EVENTS } from 'src/vendors/segment/segment.types'
 import type { SegmentTrackEventProperties } from 'src/vendors/segment/segment.types'
 import {
   cleanRecapLine,
-  firstWinFact,
   focusCards,
   focusKindOf,
-  residentInterestFact,
+  isRated,
+  ratedFact,
   type FocusCard,
 } from '../util/focusCards.util'
 import {
@@ -60,11 +60,8 @@ const byRanOnOrder = (a: Priority, b: Priority): number =>
   a.id.localeCompare(b.id)
 
 const ranOnCard = (row: Priority): FocusCard => {
-  const interest = residentInterestFact(
-    row.residentInterest,
-    row.residentInterestSource,
-  )
-  const firstWin = firstWinFact(row.firstWin, row.firstWinSource)
+  const interest = ratedFact(row.residentInterest, row.residentInterestSource)
+  const firstWin = ratedFact(row.firstWin, row.firstWinSource)
   return {
     key: row.id,
     kind: PriorityFocusOptionKind.ran_on,
@@ -81,7 +78,7 @@ const ranOnCard = (row: Priority): FocusCard => {
 // A community issue's priority is its resident interest: both lists rate it
 // from resident attention in local sources.
 const communityCard = (issue: CommunityIssue): FocusCard => {
-  const firstWin = firstWinFact(issue.firstWin, issue.firstWinSource)
+  const firstWin = ratedFact(issue.firstWin, issue.firstWinSource)
   return {
     key: issue.id,
     kind: PriorityFocusOptionKind.community,
@@ -232,9 +229,10 @@ export class PriorityFocusService extends createPrismaBase(
   // earlier save here made live is archived once it is no longer the pick.
   async set(
     office: OfficeRef,
-    { shownKeys, focusKey }: SetOnboardingFocusInput,
+    { shownKeys, ratedKeys, focusKey }: SetOnboardingFocusInput,
   ): Promise<SetOnboardingFocusResult> {
     const keys = [...new Set(shownKeys)]
+    const shownWithFacts = new Set(ratedKeys)
     if (!keys.includes(focusKey)) {
       throw new BadRequestException('The focus must be one of the cards shown')
     }
@@ -306,18 +304,26 @@ export class PriorityFocusService extends createPrismaBase(
         where: { choiceId: saved.id },
       })
       await tx.priorityFocusOption.createMany({
-        data: cards.map((card, position) => ({
-          choiceId: saved.id,
-          position,
-          key: card.key,
-          kind: card.kind,
-          title: card.title,
-          residentInterest: card.residentInterest,
-          residentInterestSource: card.residentInterestSource,
-          firstWin: card.firstWin,
-          firstWinSource: card.firstWinSource,
-          picked: card.key === focusKey,
-        })),
+        // The record is of the screen, not of the database: a card that was
+        // on screen without its facts is saved without them, even when a
+        // rating has landed since.
+        data: cards.map((card, position) => {
+          const withFacts = shownWithFacts.has(card.key) && isRated(card)
+          return {
+            choiceId: saved.id,
+            position,
+            key: card.key,
+            kind: card.kind,
+            title: card.title,
+            residentInterest: withFacts ? card.residentInterest : null,
+            residentInterestSource: withFacts
+              ? card.residentInterestSource
+              : null,
+            firstWin: withFacts ? card.firstWin : null,
+            firstWinSource: withFacts ? card.firstWinSource : null,
+            picked: card.key === focusKey,
+          }
+        }),
       })
 
       return {

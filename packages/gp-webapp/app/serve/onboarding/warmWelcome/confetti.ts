@@ -15,6 +15,9 @@ export interface Confetti {
   burst: (from: Element, count?: number, above?: Element | null) => void
   // The element's top edge becomes a surface pieces can settle on.
   addSurface: (surface: Element) => void
+  // Fades the lot away when the lowest thing on the step no longer leaves a
+  // pile's height over the floor: content that arrived after the pop.
+  makeRoom: (above: Element) => void
   // Fades the lot away and stops.
   clear: () => void
   destroy: () => void
@@ -243,6 +246,17 @@ export const createConfetti = (
   }
   window.addEventListener('pointermove', onPointerMove, { passive: true })
 
+  const clear = (): void => {
+    if (!engine) return
+    canvas.style.opacity = '0'
+    clearTimeout(fadeTimer)
+    fadeTimer = setTimeout(() => {
+      stop()
+      context.setTransform(1, 0, 0, 1, 0, 0)
+      context.clearRect(0, 0, canvas.width, canvas.height)
+    }, FADE_MS)
+  }
+
   return {
     pour: () => {
       start()
@@ -291,16 +305,17 @@ export const createConfetti = (
         ),
       )
     },
-    clear: () => {
-      if (!engine) return
-      canvas.style.opacity = '0'
-      clearTimeout(fadeTimer)
-      fadeTimer = setTimeout(() => {
-        stop()
-        context.setTransform(1, 0, 0, 1, 0, 0)
-        context.clearRect(0, 0, canvas.width, canvas.height)
-      }, FADE_MS)
+    makeRoom: (above) => {
+      if (!engine || clipY !== null) return
+      const box = canvas.getBoundingClientRect()
+      if (
+        box.top + floorY - above.getBoundingClientRect().bottom <
+        PILE_ROOM_PX
+      ) {
+        clear()
+      }
     },
+    clear,
     destroy: () => {
       clearTimeout(fadeTimer)
       stop()

@@ -50,11 +50,21 @@ const BRIEFING_LINE =
   'Your Meeting Briefing will cover everything on the agenda, including constituent research and open questions.'
 // The seed route's default meeting time.
 const SEEDED_TIME = '6:00 pm'
+// The welcome has long holds, and Priorities can wait 20 seconds for its
+// cards to be rated, so these run past the suite's two minute default.
+const WELCOME_TIMEOUT_MS = 240_000
 
 const meetingAsk = (page: Page, day: Date) =>
   heading(page, new RegExp(`${longDay(day)} at ${SEEDED_TIME}\\.`))
 
 const focusCards = (page: Page) => page.locator('.ww .picks').getByRole('radio')
+
+// The cards come on show once they are rated, or after the screen's own 20
+// second wait without their facts. Either way there are three.
+const expectFocusCards = async (page: Page): Promise<void> => {
+  await expect(heading(page, FOCUS)).toBeVisible({ timeout: 30_000 })
+  await expect(focusCards(page)).toHaveCount(3, { timeout: 30_000 })
+}
 
 const currentOffice = async (client: AxiosInstance): Promise<WelcomeOffice> => {
   const { data } = await client.get<WelcomeOffice>('/v1/elected-office/current')
@@ -150,8 +160,7 @@ const yesToEverything = async (
   await onScreen('civic-panel-set')
   await pressDock(page, 'Let’s keep going')
 
-  await expect(heading(page, FOCUS)).toBeVisible({ timeout: 30_000 })
-  await expect(focusCards(page)).toHaveCount(3)
+  await expectFocusCards(page)
   await onScreen('priorities')
   await pressWhenIn(focusCards(page).first())
   await expect(page.locator('.ww .verdict')).toBeVisible()
@@ -170,29 +179,43 @@ const yesToEverything = async (
 // On Priorities the cards are built to be compared at a glance: the same
 // height, every label and value starting at the same place on each, and
 // nothing wrapping onto a second line.
+//
+// The two facts are a live search's rating. A card shows both or neither,
+// and which it is on a preview depends on whether that search has finished,
+// so both are accepted and the alignment is checked on the cards with facts.
 const expectCardsLineUp = async (page: Page): Promise<void> => {
-  const shape = await cardShapes(page)
-  expect(shape.heights).toHaveLength(3)
-  expect.soft(new Set(shape.heights).size, 'cards share one height').toBe(1)
-  for (const lefts of [shape.labelLefts, shape.valueLefts]) {
-    expect(lefts[0]).toHaveLength(2)
-    for (const card of lefts) {
-      expect.soft(card, 'same place on every card').toEqual(lefts[0])
+  const cards = await cardShapes(page)
+  expect(cards).toHaveLength(3)
+  for (const card of cards) {
+    expect
+      .soft([card.labels, card.values], 'both facts or none')
+      .toEqual(card.labels === 0 ? [0, 0] : [2, 2])
+  }
+  for (const group of [
+    cards.filter((card) => card.labels > 0),
+    cards.filter((card) => card.labels === 0),
+  ]) {
+    const [first] = group
+    if (!first) continue
+    for (const card of group) {
+      expect.soft(card.height, 'cards share one height').toBe(first.height)
+      expect.soft(card.labelLefts, 'labels line up').toEqual(first.labelLefts)
+      expect.soft(card.valueLefts, 'values line up').toEqual(first.valueLefts)
+      expect
+        .soft(
+          card.lines.every((count) => count === 1),
+          'one line each',
+        )
+        .toBe(true)
     }
   }
-  expect
-    .soft(
-      shape.lines.flat().every((count) => count === 1),
-      'one line each',
-    )
-    .toBe(true)
 }
 
 test.describe('the warm welcome, yes to everything', () => {
   test('on a desktop: every screen in order, to Done and the dashboard', async ({
     page,
   }) => {
-    test.setTimeout(180_000)
+    test.setTimeout(WELCOME_TIMEOUT_MS)
     await page.setViewportSize({ width: 1280, height: 800 })
     // The welcome's motion is timed; with it reduced every screen shows its
     // end state at once, so the pictures are sharp. The other answers below
@@ -268,7 +291,7 @@ test.describe('the warm welcome, yes to everything', () => {
   test('on a phone: nothing scrolls sideways and the buttons stay on screen', async ({
     page,
   }) => {
-    test.setTimeout(180_000)
+    test.setTimeout(WELCOME_TIMEOUT_MS)
     await page.setViewportSize({ width: 375, height: 812 })
     await page.emulateMedia({ reducedMotion: 'reduce' })
     const pageErrors = watchPageErrors(page)
@@ -301,7 +324,7 @@ test.describe('the warm welcome, yes to everything', () => {
 test('the other answers: a corrected date is kept, no reminder, no panel', async ({
   page,
 }) => {
-  test.setTimeout(180_000)
+  test.setTimeout(WELCOME_TIMEOUT_MS)
   await page.setViewportSize({ width: 1280, height: 800 })
   const pageErrors = watchPageErrors(page)
   const { client, meetingDay } = await setupWelcomeWinner(page, { staff: true })
@@ -364,7 +387,7 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
 
   // "Skip for now": no panel, and the Recap offers it again.
   await pressDock(page, 'Skip for now')
-  await expect(heading(page, FOCUS)).toBeVisible({ timeout: 30_000 })
+  await expectFocusCards(page)
   await pressWhenIn(focusCards(page).first())
   await pressDock(page, 'Start with this')
 
@@ -397,7 +420,7 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
 test('a winner partway through the old onboarding starts at You won, and leaving any screen comes back to it', async ({
   page,
 }) => {
-  test.setTimeout(180_000)
+  test.setTimeout(WELCOME_TIMEOUT_MS)
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const pageErrors = watchPageErrors(page)
@@ -458,7 +481,7 @@ test('a winner partway through the old onboarding starts at You won, and leaving
     pressDock(page, 'Skip for now'),
   )
   await page.reload()
-  await expect(heading(page, FOCUS)).toBeVisible({ timeout: 30_000 })
+  await expectFocusCards(page)
 
   await pressWhenIn(focusCards(page).first())
   await untilCheckpoint(page, 'warm-recap', () =>

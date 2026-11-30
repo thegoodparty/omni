@@ -13,13 +13,14 @@ import { prefersReducedMotion } from './Reveal'
 
 type ConfettiControls = Pick<
   Confetti,
-  'pour' | 'burst' | 'addSurface' | 'clear'
+  'pour' | 'burst' | 'addSurface' | 'makeRoom' | 'clear'
 >
 
 const ConfettiContext = createContext<ConfettiControls>({
   pour: () => undefined,
   burst: () => undefined,
   addSurface: () => undefined,
+  makeRoom: () => undefined,
   clear: () => undefined,
 })
 
@@ -74,6 +75,7 @@ export const ConfettiLayer = ({
       burst: (from, count, above) =>
         run((confetti) => confetti.burst(from, count, above)),
       addSurface: (surface) => run((confetti) => confetti.addSurface(surface)),
+      makeRoom: (above) => confettiRef.current?.makeRoom(above),
       clear: () => {
         epochRef.current += 1
         confettiRef.current?.clear()

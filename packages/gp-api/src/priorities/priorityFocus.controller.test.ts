@@ -30,10 +30,15 @@ const eoHeaders = () => ({ headers: { 'x-organization-slug': eoOrgSlug } })
 const getFocus = async () =>
   (await service.client.get<OnboardingFocus>(PATH, eoHeaders())).data
 
-const putFocus = (shownKeys: string[], focusKey: string) =>
+// By default every card shown had its facts on screen, where it has any.
+const putFocus = (
+  shownKeys: string[],
+  focusKey: string,
+  ratedKeys: string[] = shownKeys,
+) =>
   service.client.put<SetOnboardingFocusResult>(
     PATH,
-    { shownKeys, focusKey },
+    { shownKeys, ratedKeys, focusKey },
     eoHeaders(),
   )
 
@@ -276,7 +281,7 @@ describe('welcome focus cards', () => {
     ])
   })
 
-  it('never leaves a fact blank before the search has rated a card', async () => {
+  it('leaves a fact empty until a search has rated the card', async () => {
     await createRanOn('Slow the traffic on Day Avenue', 1)
     await createIssue('Picture Main Street', 1, {
       priority: CommunityIssuePriority.high,
@@ -298,18 +303,18 @@ describe('welcome focus cards', () => {
       })),
     ).toEqual([
       {
-        residentInterest: 'medium',
-        firstWin: 'months',
+        residentInterest: null,
+        firstWin: null,
         recapLine: 'Slow the traffic on Day Avenue',
       },
       {
         residentInterest: 'high',
-        firstWin: 'months',
+        firstWin: null,
         recapLine: 'Picture Main Street',
       },
       {
         residentInterest: 'low',
-        firstWin: 'months',
+        firstWin: null,
         recapLine: 'The flyering ordinance',
       },
     ])
@@ -492,8 +497,8 @@ describe('saving the focus', () => {
           key: ranOn.id,
           kind: 'ran_on',
           title: 'Slow the traffic on Day Avenue',
-          residentInterest: 'medium',
-          firstWin: 'months',
+          residentInterest: null,
+          firstWin: null,
           picked: false,
         },
         {
@@ -508,8 +513,8 @@ describe('saving the focus', () => {
           key: mainStreet.id,
           kind: 'community',
           title: 'Picture Main Street',
-          residentInterest: 'medium',
-          firstWin: 'months',
+          residentInterest: null,
+          firstWin: null,
           picked: false,
         },
       ],
@@ -547,12 +552,50 @@ describe('saving the focus', () => {
         position: 1,
         key: mainStreet.id,
         kind: 'community',
-        residentInterest: 'medium',
-        residentInterestSource: 'local_sources',
-        firstWin: 'months',
-        firstWinSource: 'default',
+        residentInterest: null,
+        residentInterestSource: null,
+        firstWin: null,
+        firstWinSource: null,
         picked: false,
       },
+    ])
+  })
+
+  it('saves a card that was on screen without its facts as unrated, whatever has been rated since', async () => {
+    const ranOn = await createRanOn('Slow the traffic on Day Avenue', 1, {
+      residentInterest: ResidentInterest.high,
+      firstWin: FirstWinHorizon.weeks,
+    })
+    const flyers = await createIssue('The flyering ordinance', 1, {
+      priority: CommunityIssuePriority.low,
+      firstWin: FirstWinHorizon.months,
+    })
+
+    // Both are rated by now, but only the ordinance had its facts on screen.
+    await putFocus([ranOn.id, flyers.id], ranOn.id, [flyers.id])
+
+    const saved = await service.app.get(PriorityFocusService).savedFor(eoId)
+    expect(saved?.options).toMatchObject([
+      {
+        key: ranOn.id,
+        residentInterest: null,
+        residentInterestSource: null,
+        firstWin: null,
+        firstWinSource: null,
+        picked: true,
+      },
+      {
+        key: flyers.id,
+        residentInterest: 'low',
+        residentInterestSource: 'local_sources',
+        firstWin: 'months',
+        firstWinSource: 'local_sources',
+        picked: false,
+      },
+    ])
+    expect((await getFocus()).saved?.shown).toMatchObject([
+      { key: ranOn.id, residentInterest: null, firstWin: null },
+      { key: flyers.id, residentInterest: 'low', firstWin: 'months' },
     ])
   })
 

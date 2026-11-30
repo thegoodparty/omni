@@ -298,18 +298,23 @@ export const offLadderText = (
     return [...found.values()]
   }, LADDER[width])
 
+// One Priorities card as it is on screen. A card has its two facts or it has
+// none: the welcome never shows a rating that does not exist, and the search
+// that rates the cards is live on a preview, so either is honest.
 export interface CardShape {
-  heights: number[]
-  // For each card: where each label and each value starts, from the card's
-  // own left edge, and how many lines each one takes.
-  labelLefts: number[][]
-  valueLefts: number[][]
-  lines: number[][]
+  height: number
+  // How many labels and values the card shows: 2 and 2, or 0 and 0.
+  labels: number
+  values: number
+  // Where each label and each value starts, from the card's own left edge.
+  labelLefts: number[]
+  valueLefts: number[]
+  // How many lines each label and value takes.
+  lines: number[]
 }
 
-export const cardShapes = (page: Page): Promise<CardShape> =>
+export const cardShapes = (page: Page): Promise<CardShape[]> =>
   page.evaluate(() => {
-    const cards = [...document.querySelectorAll('.ww .picks .pk')]
     const round = (value: number): number => Math.round(value * 2) / 2
     const lineCount = (element: Element): number => {
       const style = getComputedStyle(element)
@@ -317,28 +322,21 @@ export const cardShapes = (page: Page): Promise<CardShape> =>
         parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.3
       return Math.round(element.getBoundingClientRect().height / lineHeight)
     }
-    return {
-      heights: cards.map((card) => round(card.getBoundingClientRect().height)),
-      labelLefts: cards.map((card) =>
-        [...card.querySelectorAll('.facts .k')].map((label) =>
-          round(
-            label.getBoundingClientRect().left -
-              card.getBoundingClientRect().left,
-          ),
-        ),
-      ),
-      valueLefts: cards.map((card) =>
-        [...card.querySelectorAll('.facts b')].map((value) =>
-          round(
-            value.getBoundingClientRect().left -
-              card.getBoundingClientRect().left,
-          ),
-        ),
-      ),
-      lines: cards.map((card) =>
-        [...card.querySelectorAll('.facts .k, .facts b')].map(lineCount),
-      ),
-    }
+    return [...document.querySelectorAll('.ww .picks .pk')].map((card) => {
+      const left = card.getBoundingClientRect().left
+      const labels = [...card.querySelectorAll('.facts .k')]
+      const values = [...card.querySelectorAll('.facts b')]
+      const fromLeft = (element: Element): number =>
+        round(element.getBoundingClientRect().left - left)
+      return {
+        height: round(card.getBoundingClientRect().height),
+        labels: labels.length,
+        values: values.length,
+        labelLefts: labels.map(fromLeft),
+        valueLefts: values.map(fromLeft),
+        lines: [...labels, ...values].map(lineCount),
+      }
+    })
   })
 
 export interface Fit {

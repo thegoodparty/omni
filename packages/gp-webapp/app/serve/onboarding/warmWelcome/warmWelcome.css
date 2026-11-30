@@ -2069,6 +2069,31 @@
   padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
 }
+/* The facts fold open when a rating lands on a card already on screen. An
+   unrated card holds an empty fold, pulled up so it adds no gap. */
+.ww .pk .factsfold {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 0.55s cubic-bezier(0.2, 0.8, 0.2, 1),
+    margin-top 0.55s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.45s ease 0.12s;
+}
+.ww .pk .factsfold > .facts {
+  overflow: hidden;
+  min-height: 0;
+}
+.ww .pk .factsfold.off {
+  grid-template-rows: 0fr;
+  margin-top: -12px;
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ww .pk .factsfold {
+    transition: none;
+  }
+}
 .ww .pk .row {
   display: grid;
   gap: 4px;

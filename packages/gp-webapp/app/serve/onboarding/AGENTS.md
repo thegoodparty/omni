@@ -102,6 +102,20 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
   (`focusVerdict`) and "Start with this", which saves
   `PUT /v1/priorities/onboarding/focus`. gp-api keeps what was shown and
   what was picked.
+
+  **The two facts are a search's rating, and nothing stands in for one**
+  (Olly Farshi, Nov 30). A card gp-api has not rated comes back with both
+  facts null. `useShownFocus` (`focusCards.ts`) decides what is on screen:
+  the cards are read again while the search runs and once more when the step
+  comes on show, and the step says "Finding issues in your community" until
+  every card is rated. After 20 seconds on screen (`FOCUS_WAIT_LIMIT_MS`,
+  `focusTiming.ts`) it shows the cards with titles only, and a pick's
+  verdict claims nothing ("Good choice. We'll help you work toward it.").
+  A rating that lands later folds into the cards; a value on screen never
+  changes, the cards on screen stay the same cards, and the verdict someone
+  is reading is not rewritten. The save sends `ratedKeys`, the cards that
+  had facts on screen, and First Focus Completed sends null for an unrated
+  pick's two values. A card shows both facts or neither.
 - **Recap**: three rows (the briefing, the focus, the Civic Panel), then
   Done. A skipped panel's row carries a chevron back to the ask.
 

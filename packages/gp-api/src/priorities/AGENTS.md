@@ -45,15 +45,18 @@ and
   three, the top community issues by rank fill up to three. Of those, when no
   ran-on card is already a quick win (resident interest high, first win in
   weeks or months), the first one in weeks, else the first in months, takes
-  the last slot if it ranks below the ones shown. A placeholder first win
-  never counts as a quick win. `kind` is `ran_on`, `community` or `mixed` by
+  the last slot if it ranks below the ones shown. A card with no first win
+  yet never counts as a quick win. `kind` is `ran_on`, `community` or `mixed` by
   what the cards are, and `community` when there are none. `searchPending`
   is the same job state `GET /v1/priorities/onboarding` reads.
-- **Both facts, never blank.** A community issue's resident interest is its
+- **Both facts, or none.** A community issue's resident interest is its
   `priority`; its first win is `CommunityIssue.firstWin`. A ran-on card reads
-  `Priority.residentInterest` and `Priority.firstWin`. A value no search has
-  placed yet reads `medium` or `months`, and `recapLine` (the phrase that
-  completes "We'll help you make progress on ___.") falls back to the title.
+  `Priority.residentInterest` and `Priority.firstWin`. A fact no search has
+  placed yet is null: nothing stands in for a rating that does not exist
+  (Olly Farshi, Nov 30). The welcome waits for the rating and shows a card's
+  two facts together or not at all (`isRated`). An unrated card's `recapLine`
+  (the phrase that completes "We'll help you make progress on \_\_\_.") is its
+  title.
 - **Rating what they ran on** (`PriorityFocusRatingService`, inside the
   `communityIssueOnboarding` job, beside the starter search). Only for an
   office with a `campaignId`, and only while something is unrated: its live
@@ -65,9 +68,11 @@ and
   and not counts). `residentInterestSource` and `firstWinSource` record
   `local_sources` or `estimate`, and a value is `local_sources` only when the
   model named a source URL. **No route returns the two source columns.** A
-  failed search is logged at error and leaves the placeholders; the next
+  failed search is logged at error and leaves the cards unrated; the next
   onboarding start tries again.
-- **Saving** (`PUT /v1/priorities/onboarding/focus`, `{ shownKeys, focusKey }`).
+- **Saving** (`PUT /v1/priorities/onboarding/focus`,
+  `{ shownKeys, ratedKeys, focusKey }`). `ratedKeys` is the cards that had
+  their two facts on screen at the pick.
   A picked community issue becomes a `community_issue` priority carrying the
   card's facts; a ran-on card already is one. `Priority.focusedAt` marks it,
   cleared on every other row of the office, and `listActive` returns it
@@ -76,8 +81,10 @@ and
   shown key must be one of the office's ran-on priorities or top community
   issues, else 400.
 - **What was shown** (`PriorityFocusChoice`, one per office, and
-  `PriorityFocusOption`, one per card: key, kind, title, both facts and their
-  sources as shown, picked or not). Nothing shows it yet. Other modules read
+  `PriorityFocusOption`, one per card: key, kind, title, picked or not, and
+  both facts with their sources as shown. A card that was on screen without
+  its facts is saved with all four null, even when a rating has landed since:
+  the record is of the screen, not of the database). Nothing shows it yet. Other modules read
   it through `PriorityFocusService.savedFor(electedOfficeId)`, exported from
   `PrioritiesModule`. The GET returns it as `saved`, without the sources, and
   once it exists the GET returns the cards that were shown rather than a

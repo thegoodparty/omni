@@ -72,11 +72,9 @@ enum FirstWinHorizon {
   year_or_more
 }
 
-// Where a card's fact came from. `default` is the placeholder a card shows
-// before the onboarding search has rated it; it is recorded only on a shown
-// card (PriorityFocusOption), never on a priority or a community issue.
+// Where a card's fact came from. A fact no search has rated has no source
+// and no value.
 enum FocusFactSource {
   local_sources
   estimate
-  default
 }

@@ -234,7 +234,7 @@ describe('rating what a winner ran on', () => {
     expect(dispatchSpy()).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the fallback while the search runs, then the real values', async () => {
+  it('shows no facts while the search runs, then the real values', async () => {
     await createOffice(RAN_ON)
     await createRatedIssue()
     let releaseSearch: () => void = () => undefined
@@ -253,8 +253,8 @@ describe('rating what a winner ran on', () => {
     expect(during.searchPending).toBe(true)
     expect(during.options[0]).toMatchObject({
       title: 'Slow the traffic on Day Avenue',
-      residentInterest: 'medium',
-      firstWin: 'months',
+      residentInterest: null,
+      firstWin: null,
       recapLine: 'Slow the traffic on Day Avenue',
     })
 
@@ -270,7 +270,7 @@ describe('rating what a winner ran on', () => {
     })
   })
 
-  it('keeps the fallback when the search fails and rates on the next attempt', async () => {
+  it('leaves a card unrated when the search fails and rates on the next attempt', async () => {
     await createOffice(RAN_ON)
     await createRatedIssue()
     vi.mocked(searchSpy()).mockRejectedValueOnce(new Error('Gemini down'))
@@ -289,14 +289,14 @@ describe('rating what a winner ran on', () => {
       options: [
         {
           title: 'Slow the traffic on Day Avenue',
-          residentInterest: 'medium',
-          firstWin: 'months',
+          residentInterest: null,
+          firstWin: null,
           recapLine: 'Slow the traffic on Day Avenue',
         },
         {
           title: 'More housing people can afford',
-          residentInterest: 'medium',
-          firstWin: 'months',
+          residentInterest: null,
+          firstWin: null,
           recapLine: 'More housing people can afford',
         },
         { title: 'The flyering ordinance' },
@@ -398,8 +398,8 @@ describe('rating what a winner ran on', () => {
     expect(dispatchSpy()).toHaveBeenCalledTimes(1)
     expect((await getFocus()).options[0]).toMatchObject({
       title: 'Library hours',
-      residentInterest: 'medium',
-      firstWin: 'months',
+      residentInterest: null,
+      firstWin: null,
     })
   })
 })
