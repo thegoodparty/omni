@@ -1,10 +1,16 @@
+import { AnalyticsService } from '@/analytics/analytics.service'
 import { CampaignsService } from '@/campaigns/services/campaigns.service'
 import { CrmCampaignsService } from '@/campaigns/services/crmCampaigns.service'
+import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { RaceOpponentService } from '@/raceOpponent/services/raceOpponent.service'
+import { VoterFileDownloadAccessService } from '@/shared/services/voterFileDownloadAccess.service'
 import { useTestService } from '@/test-service'
+import { EVENTS } from '@/vendors/segment/segment.types'
 import { SlackService } from '@/vendors/slack/services/slack.service'
 import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import { addDays, format } from 'date-fns'
+import { PinoLogger } from 'nestjs-pino'
 import Stripe from 'stripe'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CampaignPlanLevel, PlanPricingModel } from '../generated/prisma'
@@ -268,6 +274,105 @@ describe('POST /v1/payments/events — invoice.paid', () => {
       planPricingModel: PlanPricingModel.one_time,
       planEndedAt: null,
     })
+  })
+
+  it('runs the Pro upgrade effects only once and uses the server ballot level', async () => {
+    const campaign = await seedCampaign({ ballotLevel: 'LOCAL' })
+    const subscriptionId = 'sub_invoice_effects'
+    mockSubscription(subscriptionId, {
+      userId: String(service.user.id),
+      campaignId: String(campaign.id),
+    })
+    const district = { id: 'd1', state: 'CA', l2Type: 'City', l2Name: 'Acme' }
+    const resolveDistrict = vi
+      .spyOn(
+        service.app.get(OrganizationsService),
+        'getDistrictAndBallotLevelForOrgSlug',
+      )
+      .mockResolvedValue({ district, ballotLevel: 'FEDERAL' })
+    const voterFileAlert = vi
+      .spyOn(
+        service.app.get(VoterFileDownloadAccessService),
+        'downloadAccessAlert',
+      )
+      .mockResolvedValue(undefined)
+    const kickoff = vi
+      .spyOn(
+        service.app.get(CampaignTcrComplianceService),
+        'enqueueAgenticKickoffIfNeeded',
+      )
+      .mockImplementation(async (campaignId) => {
+        expect((await readCampaign(campaignId)).isPro).toBe(true)
+      })
+    const track = vi.spyOn(service.app.get(AnalyticsService), 'track')
+
+    const invoice = paidInvoice(subscriptionId)
+    expect((await deliverStripeEvent(invoice)).status).toBe(200)
+    expect((await deliverStripeEvent(invoice)).status).toBe(200)
+
+    expect(kickoff).toHaveBeenCalledExactlyOnceWith(campaign.id)
+    expect(resolveDistrict).toHaveBeenCalledExactlyOnceWith(campaign.slug)
+    expect(voterFileAlert).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: campaign.id }),
+      expect.objectContaining({ id: service.user.id }),
+      district,
+      'FEDERAL',
+    )
+    expect(track).toHaveBeenCalledExactlyOnceWith(
+      service.user.id,
+      EVENTS.Account.ProUpgradeComplete,
+      {
+        pro: true,
+        plan: 'pro',
+        pricingModel: 'subscription',
+        paymentMethod: 'card',
+        upgradeFrom: 'free',
+      },
+    )
+  })
+
+  it('keeps Pro and acknowledges Stripe when kickoff and notifications fail', async () => {
+    const campaign = await seedCampaign()
+    const subscriptionId = 'sub_invoice_failed_effects'
+    mockSubscription(subscriptionId, {
+      userId: String(service.user.id),
+      campaignId: String(campaign.id),
+    })
+    const log = vi.spyOn(PinoLogger.prototype, 'error')
+    const kickoffError = new Error('queue unavailable')
+    const slackError = new Error('slack unavailable')
+    const voterFileError = new Error('voter-file alert unavailable')
+    vi.spyOn(
+      service.app.get(CampaignTcrComplianceService),
+      'enqueueAgenticKickoffIfNeeded',
+    ).mockRejectedValueOnce(kickoffError)
+    vi.spyOn(service.app.get(SlackService), 'message').mockRejectedValue(
+      slackError,
+    )
+    vi.spyOn(
+      service.app.get(VoterFileDownloadAccessService),
+      'downloadAccessAlert',
+    ).mockRejectedValueOnce(voterFileError)
+
+    expect((await deliverStripeEvent(paidInvoice(subscriptionId))).status).toBe(
+      200,
+    )
+    expect(await readCampaign(campaign.id)).toMatchObject({
+      isPro: true,
+      details: { subscriptionId },
+    })
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({ error: kickoffError }),
+      expect.stringContaining('agentic compliance kickoff'),
+    )
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: slackError }),
+      expect.stringContaining('send Slack message'),
+    )
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: voterFileError }),
+      expect.stringContaining('send voter file alert'),
+    )
   })
 
   it('repairs a legacy subscription only if it has an existing campaign link', async () => {
