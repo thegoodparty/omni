@@ -130,7 +130,7 @@ events:
 #
 #   id:            stable snake_case key
 #   question:      the plain-English thing this behavior lets us answer
-#   question_ref:  ClickUp task id in the Analytics Questions list (the intake identity)
+#   question_ref:  optional ClickUp task id where the question was first asked
 #   answers:       optional extra questions this behavior contributes to (composite questions)
 #   product:       win | serve | both
 #   metric:        optional sem metric name(s) this behavior answers (string or list). A
@@ -210,7 +210,7 @@ behaviors:
         instrumented_by: "Voter Data - List Created"          # source=outreachBuilder, recommendedList, ...
       - path: packages/gp-webapp/app/dashboard/door-knocking/native/createFlow/CreateListFlow.tsx
         label: door_knocking_list
-        instrumented_by: "Voter Data - List Created"          # also Door Knocking - List Created
+        instrumented_by: "Voter Data - List Created"          # also Outreach - Door Knocking List Created
       - path: packages/gp-webapp/app/dashboard/outreach/v2/phone-banking/PhoneBankingFlow.tsx
         label: phone_banking_call_list
         instrumented_by: "Voter Data - List Created"          # saved via useOutreachAudience
@@ -287,7 +287,7 @@ behaviors:
         instrumented_by: "Outreach - Campaign Completed"
       - path: packages/gp-webapp/app/dashboard/door-knocking/native/createFlow/CreateListFlow.tsx
         label: door_knocking_list_created
-        instrumented_by: "Door Knocking - List Created"
+        instrumented_by: "Outreach - Door Knocking List Created"
     review: {interval_days: 90, last_reviewed: 2026-08-13, reviewed_by: tristan@goodparty.org}
 
   - id: campaign_plan_viewed
