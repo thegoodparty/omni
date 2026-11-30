@@ -1,6 +1,6 @@
 ---
 title: The case scout sends each night's batch to Delegate in dev and prod; previews never hold the webhook keys
-status: active
+status: superseded
 decided_by: [dealvz]
 date: 2026-11-25
 code: ['#4085']
@@ -9,7 +9,7 @@ scope:
   - packages/gp-api/deploy/index.ts
   - packages/gp-api/deploy/gp-api-secret-keys.ts
 supersedes: []
-superseded_by:
+superseded_by: 2026-11-30-case-scout-prod-prs-merge-automatically.md
 ---
 
 # The case scout sends each night's batch to Delegate in dev and prod; previews never hold the webhook keys

@@ -4,8 +4,10 @@ The nightly case scout turns real chat failures into fictional universal-judge
 cases. Each night it reads the day's chats, scores each session on Opus, drafts
 a fictional case for the worst ones, runs every draft through the PII gate, and
 hands the night's de-identified cases to the Delegate swarm, which writes them
-into the code-form chat suites and opens the PR. Design: the Universal Judge
-Case Iteration TDD; decision record:
+into the code-form chat suites and opens the PR. A prod batch's PR merges
+itself once its checks pass and the review bot approves; a dev batch's PR
+is a draft that never merges. Design: the Universal Judge Case Iteration
+TDD; decision record:
 `docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`.
 
 **On in dev and prod, and both send to Delegate.** Nothing runs unless
@@ -13,7 +15,7 @@ Case Iteration TDD; decision record:
 Nothing is sent to Delegate unless `CASE_SCOUT_SEND_TO_DELEGATE=true`, which
 dev and prod set and previews do not. With it off, each night's handoff is
 held in the bucket for a person to read; either way the Slack note posts.
-Decision record: `docs/adr/2026-11-25-case-scout-sends-to-delegate-in-prod.md`.
+Decision record: `docs/adr/2026-11-30-case-scout-prod-prs-merge-automatically.md`.
 
 **gp-api never opens a PR or holds a GitHub key.** It reads transcripts, so
 the one thing that leaves it is the handoff: gated, de-identified strings and
