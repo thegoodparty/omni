@@ -11,7 +11,10 @@ For choosing, writing, and running suites, see [Writing agent evals](../../docs/
 - **Every case runs 3 times on each side.** `ATTEMPTS_PER_SIDE`, not configurable.
 - **Every run gets a new test user**, and so a new org, through
   `@goodparty_org/test-users`. A case's three attempts share the suite's
-  `profile`, so only the identity is new.
+  `profile`, so only the identity is new. Leave `profile` empty unless a case
+  reads the name: it is also the campaign slug, and gp-api stops after 100
+  suffixes on a shared dev database, so a suite reusing one name fails every
+  run at test-user setup once that namespace fills.
 - **Output is a string**: the exact text the judge reads. A background suite
   serializes its artifact.
 - **Setup goes through public routes, or runs another agent.** Never writes rows.

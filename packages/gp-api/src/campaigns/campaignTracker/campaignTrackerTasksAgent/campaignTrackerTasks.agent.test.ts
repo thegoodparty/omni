@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { agentManifest } from '@/agents/manifest'
-import { CAMPAIGN_TRACKER_TASKS_PROMPT } from './campaignTrackerTasks.prompt'
 import {
   CampaignTrackerTasksInputSchema,
   CampaignTrackerTasksOutputSchema,
 } from './campaignTrackerTasks.schema'
+import { campaignTrackerTasksAgent } from './campaignTrackerTasks.agent'
 import { listCampaignTrackerTasks } from './listCampaignTrackerTasks.tool'
 
-// The definition the registry holds. Reading it off the registry would import
-// the whole agent graph, and what is worth checking is the shape the registry
-// requires: an input that owns the run, an output the manifest can express.
+// The definition the registry holds, imported directly rather than through the
+// registry, which would import every agent. What is worth checking is the shape
+// the registry requires: an input that owns the run, an output the manifest can
+// express, and the tools the model is given.
 describe('campaign_tracker_tasks agent', () => {
   it('owns its run through organizationSlug', () => {
     expect(
@@ -58,10 +59,13 @@ describe('campaign_tracker_tasks agent', () => {
   })
 
   it('gives the model the tracker read and no tool that spends money', () => {
-    expect(Object.keys({ listCampaignTrackerTasks })).toEqual([
+    expect(Object.keys(campaignTrackerTasksAgent.tools).sort()).toEqual([
+      'checkLink',
+      'fetchPage',
       'listCampaignTrackerTasks',
+      'renderPage',
+      'webSearch',
     ])
-    expect(CAMPAIGN_TRACKER_TASKS_PROMPT).toContain('listCampaignTrackerTasks')
   })
 
   // The tool takes no identity from the model: the run's own organization

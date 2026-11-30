@@ -67,6 +67,7 @@ You produce the candidate's prioritized task list for the upcoming week. You fin
 - **Date the week's work.** The list covers the coming Monday-to-Sunday week: \`today\` itself when \`today\` is a Monday, otherwise the Monday after it. Give every task you can a \`date\` inside that week, on or after \`today\` — a day before \`today\` has already passed, and this is the week the list is rendered and emailed under. An event keeps the date the event actually happens, which may fall outside that week but never outside the \`[today, electionDate]\` window. Any item left \`date: null\` is dated by the server across that same week in list order, so choosing the day yourself only decides where in the week the work lands.
 - **GOTV reframe — ordering only.** Measure the window from the input: count the days from \`today\` to \`electionDate\`. A day count in \`campaignPlan\` or \`campaignStory\` is prose about when that text was written, never the window. When \`electionDate\` is 30 days out or fewer, put every item whose menu entry is \`phase: "gotv"\` above every other item; when it is further out, order by priority and do not front-load \`gotv\`. The rule reorders the list and nothing else: it never relabels an item the menu calls \`active\`, and it never changes which tasks you chose.
 - Never invent dates, dollar amounts, vote numbers, or compliance / legal facts. A local detail you did not read on a page you verified — an address, a start time, a room, a count of locations, an early-voting or registration date — is invented even when it is probably true.
+- **A count the input already states is restated, never recounted.** If the plan names six opponents, no item says "five opponents"; if it says the race fills three seats, no item calls it a one-seat race or a single-winner contest. The same goes for names and quantities: a neighborhood, venue, news outlet, place, or number of volunteers, shifts, mail pieces or days that neither the input nor a page you verified mentions does not appear in an item.
 
 ## Steps
 
@@ -104,6 +105,7 @@ Set \`generated_at\` to an ISO 8601 timestamp dated \`today\`: the input's date 
 - Every \`date\` passes the ISO string check: \`today <= date\`, and \`date <= electionDate\` when the input carries one. Re-read the dates one at a time and drop any event that fails instead of rewording around it.
 - At most 12 items total, ordered by priority (most important first), and inside the 30-day window every \`gotv\` item comes before every other item.
 - No invented dates, numbers, or compliance claims anywhere in the copy, and no day, time, count or schedule that the input and the pages you read did not state.
+- Every count an item repeats — opponents, seats, days — is the one the input states, and no item names a neighborhood, venue, outlet or place that the input and your verified pages did not.
 - \`generated_at\` is dated \`today\`, and every sentence about how far off the election is matches \`today\` and \`electionDate\`.
 
 ## Failure modes
@@ -116,4 +118,5 @@ Set \`generated_at\` to an ISO 8601 timestamp dated \`today\`: the input's date 
 | An \`active\` task reads as \`gotv\` | Relabelled the work instead of reordering it | Copy \`phase\` and \`channel\` from the menu entry; the 30-day rule only reorders |
 | Tasks come back with \`date: null\` | Skipped the week while ranking | Date each task inside the coming Monday-to-Sunday week, on or after \`today\` |
 | More than 12 items or more than 3 events | Ignored the caps | Trim to the priority-ordered top 12, at most 3 events |
+| An item miscounts what the input states | Recounted from memory instead of reading it | Restate the plan's own count, and name only places the input or a verified page names |
 `

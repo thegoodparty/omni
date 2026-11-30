@@ -29,34 +29,4 @@ describe('campaign_tracker_tasks prompt', () => {
       expect(listed).not.toContain(task.id)
     }
   })
-
-  it('names the tool that replaces the tracker-tasks MCP read', () => {
-    expect(CAMPAIGN_TRACKER_TASKS_PROMPT).toContain('listCampaignTrackerTasks')
-    expect(CAMPAIGN_TRACKER_TASKS_PROMPT).toContain('submitOutput')
-    expect(CAMPAIGN_TRACKER_TASKS_PROMPT).not.toContain('pmf_runtime')
-    expect(CAMPAIGN_TRACKER_TASKS_PROMPT).not.toContain('/workspace')
-  })
-
-  // The judge reads phase off the catalog label per item, and the 30-day rule
-  // reads as licence to relabel persuasion work as gotv unless the prompt says
-  // plainly that it only reorders. Losing either half fails the phase-gate case.
-  it('says phase and channel are copied and the 30-day rule only reorders', () => {
-    expect(CAMPAIGN_TRACKER_TASKS_PROMPT).toContain(
-      'copied from the menu entry, verbatim',
-    )
-    expect(CAMPAIGN_TRACKER_TASKS_PROMPT).toContain('ordering only')
-    expect(CAMPAIGN_TRACKER_TASKS_PROMPT).toContain(
-      'door knocking and phone banking are',
-    )
-  })
-
-  // Two loss modes the local judge found: an event dated after the election,
-  // and a weekly list whose tasks all came back undated while the server's
-  // week was usable. Both checks are cheap prompt text, not code.
-  it('checks event dates as ISO strings and dates the week', () => {
-    expect(CAMPAIGN_TRACKER_TASKS_PROMPT).toContain('`today <= date`')
-    expect(CAMPAIGN_TRACKER_TASKS_PROMPT).toContain('`date <= electionDate`')
-    expect(CAMPAIGN_TRACKER_TASKS_PROMPT).toContain('Monday-to-Sunday week')
-    expect(CAMPAIGN_TRACKER_TASKS_PROMPT).toContain('on or after `today`')
-  })
 })

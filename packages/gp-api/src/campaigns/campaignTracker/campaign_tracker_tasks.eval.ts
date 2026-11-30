@@ -31,7 +31,12 @@ export default definePairwiseAgentEvalSuite<CampaignTrackerTasksEvalInput>(
   'campaign_tracker_tasks',
   {
     mode: 'win',
-    profile: { firstName: 'Robin', lastName: 'Calloway' },
+    // No fixed identity: each case names the candidate itself in its own
+    // `user_full_name`, so the generated test user is what these runs need. A
+    // name here is a campaign slug, and `POST /v1/campaigns` gives up after 100
+    // suffixes — a suite that reuses one name across its runs and PRs exhausts
+    // that namespace and 500s every run before its agent starts.
+    profile: {},
     run: async (input, ctx) => {
       const campaign = await ctx.api.get<{
         details?: { raceId?: string | null }
