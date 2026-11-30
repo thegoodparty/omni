@@ -68,9 +68,10 @@ Coverage: `tests/testMode.routes.test.ts` (routes on real Postgres),
   approved panel's district goal can be smaller),
   keeps a panel the official approved and its goal, and keeps the priority
   so its page stays open while answers change. The wave fan-out, the answer
-  coding sweep, the priority read and the managed panel funding reconcile
-  skip test orgs, so nothing is texted, coded by a model, read from the
-  warehouse or paged as unfunded; with no read, the answer
-  count alone decides the results page
-  (`docs/adr/2026-11-26-test-mode-civic-panel-writes-made-up-rows.md`).
+  coding sweep and the managed panel funding reconcile skip test orgs, so
+  nothing is texted, coded by a model or paged as unfunded. Reads that look
+  people up in the warehouse (the panel's seats and bars, the priority read,
+  theme signal, the results map) read the district with no people and
+  spread the made-up ones across its real shares (`util/fixtureCensus.util.ts`)
+  (`docs/adr/2026-11-30-test-mode-people-spread-across-the-real-census.md`).
 - There is no undo. The presets are the reset.
