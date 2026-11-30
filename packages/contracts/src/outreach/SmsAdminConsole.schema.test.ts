@@ -165,6 +165,8 @@ describe('checkSmsStandards invalid_url', () => {
     'https://janedoe.com/plan',
     'https://janedoe.com/plan?ref=sms#top',
     '(janedoe.com)',
+    '(see janedoe.com).',
+    '"janedoe.com",',
     'JaneDoe.org',
     'Email help@janedoe.com.',
     'Meet us in St. Louis, e.g. downtown, U.S. 1.',

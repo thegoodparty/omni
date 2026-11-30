@@ -180,9 +180,10 @@ const BARE_DOMAIN_PATTERN = new RegExp(
 )
 const SCHEME_LIKE_PATTERN = /^[a-z]+:\/|^[a-z]+\/\//i
 const VALID_SCHEME_PATTERN = /^https?:\/\/(?!\/)/i
-const TRAILING_PUNCTUATION = /[.,!?;:]+$/
+// Whatever ends the token after the address: punctuation, a closing bracket
+// or quote, in any order ("(see janedoe.com).").
+const TRAILING_CHARS = /[.,!?;:)\]"'”’>]+$/
 const LEADING_WRAPPERS = /^[(\["'“‘<]+/
-const CLOSING_WRAPPERS = /[)\]"'”’>]+$/
 
 const isWellFormedHost = (host: string): boolean => {
   if (!/^[a-z0-9.-]+$/i.test(host)) return false
@@ -221,8 +222,11 @@ export const findSmsUrlIssues = (script: string): SmsUrlIssue[] =>
       if (!isLinkLike(token)) return []
       // A styled link is not a link a phone can open.
       if (token !== styled) return [{ url: styled, issue: 'malformed' }]
-      const unwrapped = token.replace(CLOSING_WRAPPERS, '')
-      const url = unwrapped.replace(TRAILING_PUNCTUATION, '')
+      const tail = TRAILING_CHARS.exec(token)?.[0] ?? ''
+      const url = token.slice(0, token.length - tail.length)
+      // Only punctuation typed right after the address breaks it; a bracket
+      // or quote first, then a period, is how sentences end.
+      const unwrapped = url + (/^[.,!?;:]+/.exec(tail)?.[0] ?? '')
       const address = url.replace(/^https?:\/\//i, '')
       const host = address.split(/[/?#:]/)[0] ?? ''
       if (
