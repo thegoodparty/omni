@@ -7,7 +7,6 @@ import type { Campaign } from 'helpers/types'
 import { router } from 'helpers/test-utils/router-mocking'
 import { trackEvent, EVENTS } from 'helpers/analyticsHelper'
 import { MEMBERSHIP_COPY } from './membershipCopy'
-import { PLAN_PRICING } from '@goodparty_org/contracts'
 import { ProPitchDialog } from './ProPitchDialog'
 
 vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
@@ -196,6 +195,51 @@ describe('ProPitchDialog', () => {
     )
   })
 
+  it('shows a voter data wall the outreach gate, with voter data copy', async () => {
+    mockPlanFlag.enabled = true
+    const user = userEvent.setup()
+    render(
+      <ProPitchDialog
+        source="contacts"
+        channel="voter-data"
+        open
+        onOpenChange={vi.fn()}
+      />,
+    )
+
+    expect(
+      screen.getByRole('dialog', { name: 'Join Pro to unlock voter data' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Unlock voter data and build targeted lists'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Pay $299 once for your plan, good for your whole race'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('$175 outreach credit to get started'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Campaign verification included')).toBeNull()
+    expect(screen.queryByText('Door knocking and phone banking')).toBeNull()
+    expect(screen.getByRole('link', { name: 'See all plans' })).toHaveAttribute(
+      'href',
+      '/dashboard/plans',
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Join Pro for $299' }))
+
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.InterstitialCompleted,
+      { channel: 'voter-data', plan: 'free' },
+    )
+    expect(router.push).toHaveBeenCalledWith(
+      expect.stringContaining('channel=voter-data'),
+    )
+    expect(router.push).toHaveBeenCalledWith(
+      expect.stringContaining('plan=pro'),
+    )
+  })
+
   it('drops the verification tile and shows the closed reason once texting has closed', () => {
     render(
       <CampaignContext.Provider
@@ -250,7 +294,7 @@ describe('ProPitchDialog', () => {
 
     it('pitches Pro at the Pro price with no legacy price copy', () => {
       mockPlanFlag.enabled = true
-      renderPitch(PLAN_PRICING.teamRecommendVoterThreshold)
+      renderPitch(10_000)
 
       expect(
         screen.getByText('Join Pro to unlock voter data and outreach'),
@@ -273,7 +317,7 @@ describe('ProPitchDialog', () => {
 
     it('lists the four Pro rows with the credit on texts and robocalls', () => {
       mockPlanFlag.enabled = true
-      renderPitch(PLAN_PRICING.teamRecommendVoterThreshold)
+      renderPitch(10_000)
 
       const rows = screen.getAllByRole('listitem')
       expect(
@@ -290,7 +334,7 @@ describe('ProPitchDialog', () => {
 
     it('pitches Pro at a contextual gate whatever the race size', async () => {
       mockPlanFlag.enabled = true
-      renderPitch(PLAN_PRICING.teamRecommendVoterThreshold + 1)
+      renderPitch(10_001)
 
       expect(
         screen.getByText('Join Pro to unlock voter data and outreach'),
@@ -523,7 +567,7 @@ describe('ProPitchDialog', () => {
     })
 
     it('keeps the legacy copy and no plans link with the flag off', () => {
-      renderPitch(PLAN_PRICING.teamRecommendVoterThreshold + 1)
+      renderPitch(10_001)
 
       expect(screen.getByText(MEMBERSHIP_COPY.pitch.pill)).toBeInTheDocument()
       expect(screen.queryByText('See all plans')).not.toBeInTheDocument()

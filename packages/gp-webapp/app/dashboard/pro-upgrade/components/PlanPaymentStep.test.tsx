@@ -108,7 +108,6 @@ const setup = ({
     onSubscription: false,
     planEndsAt: null,
     creditCents: 0,
-    recommendTeam: false,
   })
 }
 

@@ -1,4 +1,7 @@
 import { Metadata } from 'next'
+import { auth } from '@clerk/nextjs/server'
+import { resolveEnvironment } from '@/shared/util/gpEnvironment'
+import { isStripeLivemode } from '@/shared/util/stripeDashboard.util'
 import { UserSection } from './components/UserSection'
 import { ViewLayout } from './components/ViewLayout'
 import { listCampaigns } from '@/app/dashboard/campaigns/actions'
@@ -19,10 +22,14 @@ export default async function Page({ params }: PageProps) {
   const [userId] = validateNumericParams(id)
   const { data: campaigns } = await listOrEmpty(listCampaigns(userId))
   const isPro = campaigns.some((c) => c.isPro === true)
+  const { orgId } = await auth()
+  const stripeLivemode = orgId
+    ? isStripeLivemode(resolveEnvironment(orgId))
+    : false
 
   return (
     <ViewLayout>
-      <UserSection isPro={isPro} />
+      <UserSection isPro={isPro} stripeLivemode={stripeLivemode} />
     </ViewLayout>
   )
 }

@@ -129,5 +129,3 @@ Owning docs carry the full explanations:
   model, severity ranks, and the rank-0 / rank-2 triage flows.
 - [refresh-event-provenance.md](refresh-event-provenance.md) — the provenance walk and the
   CSV's columns.
-- [refresh-event-state-surface.md](refresh-event-state-surface.md) — the consumer
-  event-state sheet.

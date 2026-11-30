@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common'
 import { z } from 'zod'
 import { OutreachStatus, OutreachType, Prisma } from 'src/generated/prisma'
+import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { PurchaseHandler } from 'src/payments/purchase.types'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { calcTextAmountInCents } from 'src/shared/util/textPricing.util'
@@ -115,8 +116,12 @@ export class OutreachServeSmsPurchaseHandlerService
     return calcTextAmountInCents(payable.textCount)
   }
 
-  getProductName(): string {
-    return 'Constituent text messages'
+  async getProductName(rawMetadata: unknown): Promise<string> {
+    const metadata = this.parseMetadata(rawMetadata)
+    const payable = metadata.expansionId
+      ? await this.loadPayableExpansion(metadata)
+      : await this.loadPayableDraft(metadata)
+    return outreachPaymentDescription('text', payable.textCount)
   }
 
   /**

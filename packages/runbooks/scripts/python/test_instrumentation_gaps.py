@@ -1199,13 +1199,9 @@ def test_main_no_judge_writes_empty_state_with_pending_note(tmp_path):
     assert "Judgment unavailable" in log.read_text()
 
 
-def test_gaps_urls_env_overrides_and_derivation(monkeypatch):
+def test_gaps_urls_env_overrides_and_defaults(monkeypatch):
     monkeypatch.delenv("GP_GAPS_BROWSE_URL", raising=False)
-    monkeypatch.delenv("GP_GAPS_TAB_GID", raising=False)
-    monkeypatch.setenv("GP_EVENT_STATE_SHEET_ID", "SID")
-    assert ig.gaps_browse_url() == "https://docs.google.com/spreadsheets/d/SID/edit"
-    monkeypatch.setenv("GP_GAPS_TAB_GID", "42")
-    assert ig.gaps_browse_url().endswith("#gid=42")
+    assert ig.gaps_browse_url().startswith("https://claude.ai/artifact/")
     monkeypatch.setenv("GP_GAPS_BROWSE_URL", "https://x")
     assert ig.gaps_browse_url() == "https://x"
     monkeypatch.setenv("GP_GAPS_FEEDBACK_URL", "https://fb")

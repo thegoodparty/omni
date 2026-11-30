@@ -56,7 +56,6 @@ const setup = (
     onSubscription: false,
     planEndsAt: null,
     creditCents: 0,
-    recommendTeam: false,
   })
   vi.mocked(useProUpgradeCarry).mockReturnValue({
     ...carry,

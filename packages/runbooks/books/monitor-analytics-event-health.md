@@ -16,7 +16,7 @@ runs and for the stage-2 code investigation, which is agent work the schedule ca
 the workflow against `main` with `dry_run: true` (`gh workflow run analytics-governance.yml
 --ref main -f dry_run=true`). It runs every read and compute step and uploads the
 `analytics-event-health-report` artifact, but posts no digest or failure notice, commits no
-state, opens or updates no PR, and writes nothing to the sheet or ClickUp. It must target
+state, and opens or updates no PR. It must target
 `main`: the Databricks federation policy rejects a dispatch from any other branch. Dry runs
 are named "Analytics governance (dry run)", and the heartbeat ignores them, so one cannot
 mask a missed scheduled run. The artifact is a real report on live data, so the triage
@@ -246,22 +246,6 @@ entries to the event-metadata skill:
    presence no longer means a block was written — check `gpmeta.intent` and
    `gpmeta.supersession` specifically; a prose-only record leaves both null. If the
    blocks already match the payload, the batch was already written; never re-run it.
-
-## Stage 5 — refresh the consumer surface (independent, non-fatal)
-
-After the monitor's run and log/state write-back (Stage 1), bring the event-state Google
-Sheet current. Its status column is recomputed live from the underlying data, so this path
-needs no override — a plain refresh is enough:
-
-```bash
-scripts/shell/refresh-event-state.sh
-```
-
-On a host without the shared Sheets credentials the wrapper exits 0 with `…not configured…;
-skipping` — that is expected, not an error; the sheet is refreshed by whichever configured
-host runs the monitor. If it fails for another reason, note it and continue — the monitor run
-has already completed its own work; re-run the wrapper manually once the issue is resolved.
-Do not fail the monitor run on a refresh error.
 
 ## gp-meta parsing spec (from the SOP)
 
