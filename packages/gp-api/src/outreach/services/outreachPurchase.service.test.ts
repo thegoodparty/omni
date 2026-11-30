@@ -256,30 +256,23 @@ describe('OutreachPurchaseHandlerService', () => {
   })
 
   describe('getProductName', () => {
-    it('names a non-p2p send by its count', async () => {
-      await expect(
+    it('names a send by the count it checked out with', () => {
+      expect(
         service.getProductName(
-          { ...baseMetadata, campaignId: 1, outreachType: 'text' },
-          calcTextAmountInCents(500),
+          { ...baseMetadata, campaignId: 1, contactCount: 1240 },
+          0,
         ),
-      ).resolves.toBe('500 text messages')
+      ).toBe('1,240 text messages')
+      expect(mockPeerlyPhoneListCapture.findFirst).not.toHaveBeenCalled()
     })
 
-    it('names a p2p send by the texts billed off its list', async () => {
-      mockServerLeadsLoaded(1240)
-
-      await expect(
-        service.getProductName({ ...baseMetadata, campaignId: 1 }, 0),
-      ).resolves.toBe('1,240 text messages')
-    })
-
-    it('names a hold by the texts its amount covers', async () => {
-      await expect(
+    it('names a hold by the texts its amount covers', () => {
+      expect(
         service.getProductName(
           { ...baseMetadata, campaignId: 1, winSmsHoldBillingEnabled: true },
           calcTextAmountInCents(800),
         ),
-      ).resolves.toBe('800 text messages')
+      ).toBe('800 text messages')
     })
   })
 

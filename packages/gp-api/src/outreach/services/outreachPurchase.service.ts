@@ -214,26 +214,25 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
   }
 
   // The texts this checkout pays for. A hold covers exactly the texts its
-  // amount buys (the same count the send cap is set to); otherwise it is the
-  // send's whole count, free texts and credit included.
-  async getProductName(
-    metadata: OutreachPurchaseMetadata,
+  // amount buys (the same count the send cap is set to). Otherwise it is the
+  // count the candidate checked out with: naming must not read the list from
+  // Peerly a second time, which could disagree with the price or fail the
+  // checkout.
+  getProductName(
+    {
+      contactCount,
+      outreachType,
+      winSmsHoldBillingEnabled,
+    }: OutreachPurchaseMetadata,
     amountInCents: number,
-  ): Promise<string> {
-    const { contactCount, campaignId, outreachType, outreachId } = metadata
+  ): string {
     const count =
-      outreachType !== 'p2p'
-        ? contactCount
-        : metadata.winSmsHoldBillingEnabled
-          ? maxTextsForAmountInCents(amountInCents)
-          : campaignId
-            ? await this.resolveBilledContactCount(
-                await this.findPayableDraft(outreachId, campaignId),
-                campaignId,
-                contactCount,
-              )
-            : contactCount
-    return outreachPaymentDescription('text', count)
+      outreachType === 'p2p' && winSmsHoldBillingEnabled
+        ? maxTextsForAmountInCents(amountInCents)
+        : contactCount
+    return count > 0
+      ? outreachPaymentDescription('text', count)
+      : 'Text messages'
   }
 
   // What reserve() would take for this send: min(balance, estimate), and
