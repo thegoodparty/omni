@@ -3,7 +3,7 @@ title: Stripe payments link to campaigns by PaymentIntent metadata, read back wi
 status: active
 decided_by: [agent]
 date: 2026-11-30
-code: [] # add the PR number when it opens
+code: ['#4128']
 scope:
   - packages/gp-api/src/vendors/stripe/**
   - packages/gp-api/src/payments/**
