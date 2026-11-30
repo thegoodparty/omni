@@ -773,7 +773,7 @@ behaviors:
 # on recovery or on an upstream anchored_on change, and a counter blind spot is our own
 # tooling. A row naming either is ignored and reported in the digest.
 dismissed:
-  - {metric: win_activated_users, event: "Door Knocking - List Created", reason: "building a walk list is preparation to reach voters, not outreach; the finished turf fires Outreach - Campaign Completed and each knocked door fires Outreach - Door Knocking Door Logged, which are the legs", date: "2026-09-24"}
+  - {metric: win_activated_users, event: "Outreach - Door Knocking List Created", reason: "building a walk list is preparation to reach voters, not outreach; the finished turf fires Outreach - Campaign Completed and each knocked door fires Outreach - Door Knocking Door Logged, which are the legs", date: "2026-09-24"}
   - {metric: win_activated_users, event: "Robocall - Scheduled", reason: "fires at robocall draft-create on an unpaid row; activation counts the pay commit, which the shared Voter Outreach - Campaign Scheduled terminal emits", date: "2026-09-24"}
   - {event: "Briefing Assistant - Attachment Clicked", reason: "UI micro-interaction, not a funnel milestone", date: "2026-08-06"}
   - {event: "Pro Upgrade - Texting Setup Banner Viewed", reason: "step impression; the paired '* Completed' event carries the funnel signal", date: "2026-08-06"}

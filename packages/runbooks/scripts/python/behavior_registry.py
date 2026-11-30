@@ -171,7 +171,7 @@ def load_validated_behaviors(path: Path = WATCHLIST) -> list[dict]:
     snapshot still fails its step loudly.
 
     catalog_event_types is the set of names the registry itself uses, not the live Amplitude
-    catalog: an instrumented-but-not-yet-ingested event (`Door Knocking - List Created`, PR #1220)
+    catalog: an instrumented-but-not-yet-ingested event (as `Door Knocking - List Created` was after PR #1220)
     is legitimate and would turn rule 3 red on the first scheduled run. Checking instrumented_by
     against the live catalog is deferred to DATA-2302.
     """

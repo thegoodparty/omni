@@ -495,6 +495,16 @@ def test_main_notify_metadata_posts_when_configured(monkeypatch):
     assert rc == 0
     assert len(tx.calls) == 1
     assert tx.calls[0]["json"]["channel"] == "C0BECEK0603"
+    assert slk.EXPLORER_URL in json.dumps(tx.calls[0]["json"])
+
+
+def test_digest_parent_links_the_explorer_in_both_layouts():
+    legacy, _ = slk.build_digest_blocks(RESULT, CHANGES, PRIOR)
+    tiered, _ = slk.build_digest_blocks(
+        _tiered_result(), {"new": [], "resolved": [], "still_open": [], "escalated": []},
+        {}, set(), triage=_triage([]))
+    assert slk.EXPLORER_URL in json.dumps(legacy)
+    assert slk.EXPLORER_URL in json.dumps(tiered)
 
 
 def test_main_notify_metadata_is_nonfatal_on_slack_error(monkeypatch, capsys):
