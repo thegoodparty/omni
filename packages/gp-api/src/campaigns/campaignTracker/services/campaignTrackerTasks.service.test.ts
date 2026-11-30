@@ -1,17 +1,25 @@
+import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { z } from 'zod'
+import { useTestService } from '@/test-service'
 import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
 import { parseIsoDateAsUTC } from 'src/shared/util/date.util'
 import {
   CampaignTaskType,
+  CampaignTrackerTask,
   ExperimentRunStatus,
 } from '../../../generated/prisma'
-import { CampaignTrackerTasksService } from './campaignTrackerTasks.service'
+import {
+  CampaignTrackerTasksService,
+  trackerArtifactSchema,
+} from './campaignTrackerTasks.service'
 import {
   BALLOT_ACCESS_TASK_TITLES,
   CAMPAIGN_STORY_TASK_TITLES,
 } from './staticTrackerTasks.util'
 import { CAMPAIGN_TRACKER_EXPERIMENT_TYPE } from '../campaignTracker.consts'
 import { SlackChannel } from 'src/vendors/slack/slackService.types'
+import { S3Service } from 'src/vendors/aws/services/s3.service'
 
 // Direct-instantiation unit test (mirrors campaignStrategy.cap.test.ts): the
 // service reads through this.model / this.client (both resolved from _prisma),
@@ -1137,5 +1145,280 @@ describe('CampaignTrackerTasksService.generateNow', () => {
     h.prisma.campaign.findUnique.mockResolvedValueOnce(null)
     await expect(h.service.generateNow({ id: 999 } as never)).rejects.toThrow()
     expect(h.experimentRuns.dispatchRun).not.toHaveBeenCalled()
+  })
+})
+
+// The append is a real transaction with a real advisory lock, and the result
+// job is at-least-once (an SQS redelivery, a retried consumer). It runs
+// against the booted app and the test database rather than the mocked client
+// above, because a mocked $transaction has no lock, no isolation and no
+// rollback: the race and the lock are the things under test.
+describe('CampaignTrackerTasksService append against the database', () => {
+  const db = useTestService()
+
+  const DB_ARTIFACT: z.infer<typeof trackerArtifactSchema> = {
+    generated_at: '2026-11-26T00:00:00Z',
+    tasks: [
+      {
+        kind: 'task',
+        catalog_id: 'get-ein',
+        title: 'Get your EIN',
+        description: 'Apply for your federal tax ID.',
+        phase: 'preLaunch',
+        channel: 'general',
+        date: null,
+        address: null,
+        url: null,
+      },
+      {
+        kind: 'event',
+        catalog_id: null,
+        title: 'Ward 2 town hall',
+        description: 'Meet the neighbors.',
+        phase: 'active',
+        channel: 'event',
+        date: '2026-12-05',
+        address: null,
+        url: 'https://example.test/event',
+      },
+    ],
+  }
+
+  const seedCampaign = async () => {
+    const slug = `tracker-source-run-${randomUUID()}`
+    await db.prisma.organization.create({
+      data: { slug, ownerId: db.user.id },
+    })
+    return db.prisma.campaign.create({
+      data: {
+        userId: db.user.id,
+        slug,
+        organizationSlug: slug,
+        isActive: true,
+        details: { electionDate: '2099-11-03' },
+      },
+    })
+  }
+
+  const dynamicRows = (campaignId: number) =>
+    db.prisma.campaignTrackerTask.findMany({
+      where: { campaignId, isDefaultTask: false },
+      orderBy: [{ week: 'asc' }, { title: 'asc' }],
+    })
+
+  const pmfRun = (organizationSlug: string, runId = `run-${randomUUID()}`) =>
+    ({
+      runId,
+      status: ExperimentRunStatus.COMPLETED,
+      experimentType: CAMPAIGN_TRACKER_EXPERIMENT_TYPE,
+      organizationSlug,
+      artifactBucket: 'bucket',
+      artifactKey: 'key',
+    }) as never
+
+  // Restored per test rather than via vi.restoreAllMocks(): the harness stubs
+  // session verification and the election lookups with spies of its own, and
+  // restoring all mocks tears those down for every test that follows.
+  const spies: Array<{ mockRestore: () => void }> = []
+  const spyOnGetFile = () => {
+    const spy = vi.spyOn(db.app.get(S3Service), 'getFile')
+    spies.push(spy)
+    return spy
+  }
+  const stubArtifact = (artifact: unknown = DB_ARTIFACT) =>
+    spyOnGetFile().mockResolvedValue(JSON.stringify(artifact))
+
+  // The run's artifact read is a step both deliveries pass before the stamp
+  // check, so a barrier there makes the overlap a certainty rather than a
+  // guess. The trigger then holds the first insert inside its transaction
+  // while the second delivery reaches the stamp read: without the advisory
+  // lock that read finds nothing, and both deliveries append a generation.
+  const holdAppendsOpen = async () => {
+    await db.prisma.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION test_slow_tracker_append() RETURNS trigger AS $$
+      BEGIN PERFORM pg_sleep(0.3); RETURN NULL; END;
+      $$ LANGUAGE plpgsql
+    `)
+    await db.prisma.$executeRawUnsafe(`
+      CREATE TRIGGER test_slow_tracker_append
+      BEFORE INSERT ON campaign_tracker_tasks
+      FOR EACH STATEMENT EXECUTE FUNCTION test_slow_tracker_append()
+    `)
+  }
+
+  // DDL outlives the row cleanup between tests.
+  afterEach(async () => {
+    for (const spy of spies.splice(0)) spy.mockRestore()
+    await db.prisma.$executeRawUnsafe(
+      'DROP TRIGGER IF EXISTS test_slow_tracker_append ON campaign_tracker_tasks',
+    )
+  })
+
+  // A generation completes two ways: gp-api's engine calls onTrackerArtifact
+  // with the run's own output, the PMF Engine's result consumer appends from
+  // the S3 artifact. Both are the product's, so a rollback either way has to
+  // land the same rows.
+  it('writes the same rows on either completion path', async () => {
+    const fromGpApi = await seedCampaign()
+    const fromPmf = await seedCampaign()
+    stubArtifact()
+    const tracker = db.app.get(CampaignTrackerTasksService)
+
+    await tracker.onTrackerArtifact(
+      {
+        runId: `run-${randomUUID()}`,
+        organizationSlug: fromGpApi.organizationSlug ?? '',
+      },
+      DB_ARTIFACT,
+    )
+    await tracker.onExperimentRunCompleted(
+      pmfRun(fromPmf.organizationSlug ?? ''),
+    )
+
+    // Everything but the row's own identity: two campaigns' rows differ by id,
+    // campaign and the run they came from, and the content is what must match.
+    const content = ({
+      title,
+      description,
+      phase,
+      flowType,
+      week,
+      date,
+      link,
+      isDefaultTask,
+      completed,
+    }: CampaignTrackerTask) => ({
+      title,
+      description,
+      phase,
+      flowType,
+      week,
+      date: date.toISOString(),
+      link,
+      isDefaultTask,
+      completed,
+    })
+    expect((await dynamicRows(fromGpApi.id)).map(content)).toEqual(
+      (await dynamicRows(fromPmf.id)).map(content),
+    )
+  })
+
+  it('stamps its rows with the run that produced them', async () => {
+    const campaign = await seedCampaign()
+    stubArtifact()
+    const runId = `run-${randomUUID()}`
+
+    await db.app
+      .get(CampaignTrackerTasksService)
+      .onExperimentRunCompleted(pmfRun(campaign.organizationSlug ?? '', runId))
+
+    const rows = await dynamicRows(campaign.id)
+    expect(rows).toHaveLength(2)
+    expect(rows.every((row) => row.sourceRunId === runId)).toBe(true)
+    expect(new Set(rows.map((row) => row.week))).toEqual(new Set([1]))
+  })
+
+  // Two real deliveries of one run at once, which is what the at-least-once
+  // guarantee actually produces. Exactly one generation lands.
+  it('appends one generation when two deliveries of the same run race', async () => {
+    const campaign = await seedCampaign()
+    await holdAppendsOpen()
+    const runId = `run-${randomUUID()}`
+    const run = pmfRun(campaign.organizationSlug ?? '', runId)
+
+    let arrived = 0
+    let releaseBoth: () => void = () => undefined
+    const bothArrived = new Promise<void>((resolve) => {
+      releaseBoth = resolve
+    })
+    spyOnGetFile().mockImplementation(async () => {
+      arrived += 1
+      if (arrived === 2) releaseBoth()
+      await bothArrived
+      return JSON.stringify(DB_ARTIFACT)
+    })
+
+    const tracker = db.app.get(CampaignTrackerTasksService)
+    await Promise.all([
+      tracker.onExperimentRunCompleted(run),
+      tracker.onExperimentRunCompleted(run),
+    ])
+
+    const rows = await dynamicRows(campaign.id)
+    expect(rows).toHaveLength(2)
+    expect(new Set(rows.map((row) => row.week))).toEqual(new Set([1]))
+    expect(new Set(rows.map((row) => row.sourceRunId))).toEqual(
+      new Set([runId]),
+    )
+  })
+
+  it('appends nothing the second time the same run delivers', async () => {
+    const campaign = await seedCampaign()
+    stubArtifact()
+    const run = pmfRun(campaign.organizationSlug ?? '')
+    const tracker = db.app.get(CampaignTrackerTasksService)
+
+    await tracker.onExperimentRunCompleted(run)
+    await tracker.onExperimentRunCompleted(run)
+
+    expect(await dynamicRows(campaign.id)).toHaveLength(2)
+  })
+
+  // Reaching the same state the lock produces, without racing for it: the first
+  // delivery's rows are down, so the second one's read finds the stamp.
+  it('skips a run whose rows an earlier delivery already committed', async () => {
+    const campaign = await seedCampaign()
+    stubArtifact()
+    const runId = `run-${randomUUID()}`
+    await db.prisma.campaignTrackerTask.create({
+      data: {
+        campaignId: campaign.id,
+        title: 'Get your EIN',
+        description: 'Apply for your federal tax ID.',
+        week: 1,
+        date: new Date('2099-01-05T00:00:00.000Z'),
+        isDefaultTask: false,
+        sourceRunId: runId,
+      },
+    })
+
+    await db.app
+      .get(CampaignTrackerTasksService)
+      .onExperimentRunCompleted(pmfRun(campaign.organizationSlug ?? '', runId))
+
+    expect(await dynamicRows(campaign.id)).toHaveLength(1)
+  })
+
+  // A different run is the next generation, not a replay: appending a new week
+  // beside the previous one is the weekly cron's whole job.
+  it('appends the next generation for a different run', async () => {
+    const campaign = await seedCampaign()
+    stubArtifact()
+    const tracker = db.app.get(CampaignTrackerTasksService)
+
+    await tracker.onExperimentRunCompleted(
+      pmfRun(campaign.organizationSlug ?? ''),
+    )
+    await tracker.onExperimentRunCompleted(
+      pmfRun(campaign.organizationSlug ?? ''),
+    )
+
+    const rows = await dynamicRows(campaign.id)
+    expect(rows).toHaveLength(4)
+    expect(new Set(rows.map((row) => row.week))).toEqual(new Set([1, 2]))
+  })
+
+  it('appends nothing when onTrackerArtifact runs again for the same run', async () => {
+    const campaign = await seedCampaign()
+    const tracker = db.app.get(CampaignTrackerTasksService)
+    const run = {
+      runId: `run-${randomUUID()}`,
+      organizationSlug: campaign.organizationSlug ?? '',
+    }
+
+    await tracker.onTrackerArtifact(run, DB_ARTIFACT)
+    await tracker.onTrackerArtifact(run, DB_ARTIFACT)
+
+    expect(await dynamicRows(campaign.id)).toHaveLength(2)
   })
 })
