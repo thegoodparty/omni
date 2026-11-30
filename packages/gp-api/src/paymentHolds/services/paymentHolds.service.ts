@@ -8,6 +8,7 @@ import {
   ServiceUnavailableException,
   Type,
 } from '@nestjs/common'
+import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { ModuleRef } from '@nestjs/core'
 import { EMAIL_MIN_CHARGE_CENTS } from '@goodparty_org/contracts'
 import { addDays, addHours, isAfter, subMinutes } from 'date-fns'
@@ -183,7 +184,12 @@ export class PaymentHoldsService
       where: { outreachId },
       include: {
         outreach: {
-          select: { date: true, campaignId: true, organizationSlug: true },
+          select: {
+            date: true,
+            campaignId: true,
+            organizationSlug: true,
+            email: { select: { recipientCap: true } },
+          },
         },
       },
     })
@@ -226,6 +232,16 @@ export class PaymentHoldsService
           ...(campaignId != null ? { campaignId: String(campaignId) } : {}),
           ...(organizationSlug != null ? { organizationSlug } : {}),
         },
+        // Read from the row, so a replay of this attempt sends the same
+        // parameters and Stripe honors its idempotency key.
+        description:
+          row.channel === OutreachType.email &&
+          row.outreach.email?.recipientCap != null
+            ? outreachPaymentDescription(
+                'email',
+                row.outreach.email.recipientCap,
+              )
+            : 'Outreach',
       })
     } catch (err) {
       if (err instanceof StripeOutreachHoldDeclinedError) {

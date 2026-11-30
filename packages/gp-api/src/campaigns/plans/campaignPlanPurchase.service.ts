@@ -40,8 +40,7 @@ import { holdsOneTimePlan } from './planState.util'
 
 // Checkout metadata arrives as numbers from PurchaseService and as strings
 // from the Stripe session at fulfillment, so the ids are coerced.
-// calculateAmount gets no userId, and getProductName only the client's
-// metadata, so each reads just what it is given.
+// calculateAmount gets no userId, so each reads just what it is given.
 const PricedPlanSchema = PlanPurchaseMetadataSchema.extend({
   campaignId: z.coerce.number().int().positive(),
 })

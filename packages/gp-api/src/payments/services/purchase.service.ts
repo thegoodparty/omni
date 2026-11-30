@@ -207,7 +207,7 @@ export class PurchaseService {
     }
 
     const productName = handler.getProductName
-      ? handler.getProductName(dto.metadata)
+      ? await handler.getProductName(mergedMetadata, amount)
       : this.getDefaultProductName(dto.type)
     const productDescription = handler.getProductDescription
       ? handler.getProductDescription(dto.metadata)
