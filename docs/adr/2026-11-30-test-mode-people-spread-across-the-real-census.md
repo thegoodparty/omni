@@ -3,7 +3,7 @@ title: Test mode's made-up people are spread across the district's real census s
 status: active
 decided_by: [bryclevgp]
 date: 2026-11-30
-code: ['#PENDING']
+code: ['#4115']
 scope:
   - packages/gp-api/src/testMode/**
   - packages/gp-api/src/managedPanelWaves/**
