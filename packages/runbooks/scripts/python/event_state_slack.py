@@ -1,8 +1,7 @@
 """Push analytics event-lifecycle updates to Slack (DATA-2057).
 
-A third sink alongside ``event_state_gsheet.py``. The Sheet + ClickUp page are *pull*
-surfaces holding full current state; this is the *push* stream. Two independent sources
-feed one dedicated channel:
+The analytics events explorer is the *pull* surface holding full current state; this is
+the *push* stream. Two independent sources feed one dedicated channel:
 
 - **Source A — real-time metadata changes**: fired from the ``event-metadata`` skill
   after a confirmed Amplitude write (the single governance-write choke point, so it
@@ -12,9 +11,9 @@ feed one dedicated channel:
   a delta-led parent message plus a threaded detail reply, quiet-gated by ``should_post``.
 
 Credential model: a **shared Slack bot token** (``SLACK_APP_BOT_TOKEN``) + ``chat.postMessage``,
-never a personal OAuth token (the recurring Sheets pain point). ``chat.postMessage`` (not an
-incoming webhook) is required because the digest reply threads under the parent via
-``thread_ts`` — webhooks cannot thread. Posts go out via ``requests`` (already a dep).
+never a personal OAuth token. ``chat.postMessage`` (not an incoming webhook) is required
+because the digest reply threads under the parent via ``thread_ts`` — webhooks cannot
+thread. Posts go out via ``requests`` (already a dep).
 
 The pure block builders (``build_metadata_blocks``, ``build_digest_blocks``) and the
 ``should_post`` gate have no IO and are unit-tested with fixtures; the poster takes an
@@ -59,16 +58,9 @@ RED_CHUNK_SIZE = 5
 YELLOW_CHUNK_SIZE = 8
 
 
-def sheet_url() -> str | None:
-    """The event-state sheet link for post footers. Prefer an explicit
-    ``GP_EVENT_STATE_SHEET_URL`` override, else derive it from ``GP_EVENT_STATE_SHEET_ID``
-    (already set for the DATA-2052 gSheet sink, so no new config is needed). None when
-    neither is set — the post then just omits the link."""
-    explicit = os.environ.get("GP_EVENT_STATE_SHEET_URL")
-    if explicit:
-        return explicit
-    sheet_id = os.environ.get("GP_EVENT_STATE_SHEET_ID")
-    return f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit" if sheet_id else None
+# The published explorer republishes to the same URL. Kept equal to surfaces/shared/
+# partials.py LINKS by test_surface_partials.
+EXPLORER_URL = "https://claude.ai/artifact/8RStnYhwdSB9r2guuWiw3A"
 
 
 # --- Block Kit helpers (pure) -------------------------------------------------
@@ -92,7 +84,7 @@ def build_metadata_blocks(change: dict) -> list[dict]:
 
     ``change`` carries: ``event``, ``change_type`` (created|retired|superseded|updated),
     ``status``, ``product``, ``family``, ``purpose``, ``source`` (PR # or "manual"),
-    ``author``, ``supersession``, ``sheet_url``, and (for updates) ``changed`` — the list
+    ``author``, ``supersession``, ``explorer_url``, and (for updates) ``changed`` — the list
     of fields that changed. Only ``event`` and ``change_type`` are required; the rest
     render when present.
     """
@@ -120,8 +112,8 @@ def build_metadata_blocks(change: dict) -> list[dict]:
 
     footer_bits = [b for b in (change.get("source"),
                                f"@{change['author']}" if change.get("author") else None) if b]
-    if change.get("sheet_url"):
-        footer_bits.append(f"<{change['sheet_url']}|📄 Event-state sheet>")
+    if change.get("explorer_url"):
+        footer_bits.append(f"<{change['explorer_url']}|📄 Events explorer>")
     if footer_bits:
         blocks.append(_context(" · ".join(footer_bits)))
     return blocks
@@ -204,7 +196,7 @@ def build_gap_thread_blocks(gap: dict) -> list[dict]:
     # total (falling back to len(new_gaps) when absent, so older payloads still render).
     new_count = gap.get("new_count", len(new_gaps))
     if new_count > len(new_gaps):
-        body += f"\n…and {new_count - len(new_gaps)} more (see the gaps tab)"
+        body += f"\n…and {new_count - len(new_gaps)} more (see the console)"
     blocks = [_section(body)]
     links = [b for b in (
         f"<{gap['browse_url']}|📄 Browse gaps>" if gap.get("browse_url") else None,
@@ -320,7 +312,7 @@ def _yellow_section_blocks(items: list[dict]) -> list[dict]:
     shown = items[:YELLOW_CAP]
     lines = [f"• `{i['event_type']}`  {i.get('headline') or ''}" for i in shown]
     if len(items) > YELLOW_CAP:
-        lines.append(f"…and {len(items) - YELLOW_CAP} more (see the sheet)")
+        lines.append(f"…and {len(items) - YELLOW_CAP} more (see the explorer)")
     blocks = []
     for start in range(0, len(lines), YELLOW_CHUNK_SIZE):
         body = "\n".join(lines[start:start + YELLOW_CHUNK_SIZE])
@@ -360,7 +352,7 @@ def _fyi_thread_lines(fyi: list[dict]) -> list[str]:
     if len(lines) > TRANSITION_CAP:
         overflow = len(lines) - TRANSITION_CAP
         lines = lines[:TRANSITION_CAP]
-        lines.append(f"…and {overflow} more (see the sheet)")
+        lines.append(f"…and {overflow} more (see the explorer)")
     return lines
 
 
@@ -375,7 +367,7 @@ def build_digest_blocks(
     """Return ``(parent_blocks, thread_blocks)`` for a Source B health-digest post.
 
     Parent = delta-led: status transitions + newly flagged/resolved events, headline
-    anomaly/proposal counts, the status breakdown, and the Sheet link. Thread = fuller
+    anomaly/proposal counts, the status breakdown, and the explorer link. Thread = fuller
     detail: per-event firing anomalies with numbers, watchlist proposals, and the full
     status breakdown. ``prior_state`` (``{event_type: status}`` from the last run) lets
     escalated events render as ``prior → current``; ``None`` (first run) degrades to ``?``.
@@ -394,7 +386,6 @@ def build_digest_blocks(
     anomalies = _new_anomalies(result, prior_anomalous)
     proposals = result.get("proposals") or []
     label_findings = result.get("label_findings") or []
-    link = sheet_url()
 
     parent: list[dict] = [
         _header(f"📊 Analytics event health & instrumentation gaps — {result.get('run_date')}")
@@ -404,7 +395,7 @@ def build_digest_blocks(
         shown = lines[:TRANSITION_CAP]
         body = f"*{n_changes} change(s) since last run*\n" + "\n".join(shown)
         if len(lines) > TRANSITION_CAP:
-            body += f"\n…and {len(lines) - TRANSITION_CAP} more (see the sheet)"
+            body += f"\n…and {len(lines) - TRANSITION_CAP} more (see the explorer)"
         parent.append(_section(body))
     else:
         parent.append(_section("No status changes since last run."))
@@ -423,10 +414,7 @@ def build_digest_blocks(
     breakdown = " · ".join(f"{k} {v}" for k, v in sorted(sc.items(), key=lambda x: -x[1]))
     parent.append(_context(f"Catalog: {breakdown}  ({result.get('total_events', sum(sc.values()))} total)"))
 
-    if link:
-        parent.append(_context(f"<{link}|🔗 Full event-state sheet> · 🧵 details in thread"))
-    else:
-        parent.append(_context("🧵 details in thread"))
+    parent.append(_context(f"<{EXPLORER_URL}|🔗 Events explorer> · 🧵 details in thread"))
 
     # --- thread ---
     thread: list[dict] = []
@@ -443,7 +431,7 @@ def build_digest_blocks(
             f"• `{p['event_type']}`  family: {p.get('family') or '—'}" for p in proposals[:TRANSITION_CAP]
         )
         if len(proposals) > TRANSITION_CAP:
-            rows += f"\n…and {len(proposals) - TRANSITION_CAP} more (see the sheet)"
+            rows += f"\n…and {len(proposals) - TRANSITION_CAP} more (see the explorer)"
         thread.append(_section(f"*Watchlist proposals*\n{rows}"))
     if label_findings:
         rows = "\n".join(f"• `{r['event_type']}`  {r['kind']}" for r in label_findings[:TRANSITION_CAP])
@@ -477,7 +465,6 @@ def _build_tiered_blocks(
     fyi = _tier_items(triage, "fyi")
     proposals = result.get("proposals") or []
     label_findings = result.get("label_findings") or []
-    link = sheet_url()
 
     parent: list[dict] = [_header(f"📊 Analytics event health — {result.get('run_date')}")]
     if red:
@@ -510,10 +497,7 @@ def _build_tiered_blocks(
         parent.append(_context("⚙️ triage judgment unavailable this run (rules-tier fallback)"))
     if gap is not None and not gap_has_news(gap):
         parent.append(_context(build_gap_summary_line(gap)))
-    if link:
-        parent.append(_context(f"<{link}|🔗 Full event-state sheet> · 🧵 details in thread"))
-    else:
-        parent.append(_context("🧵 details in thread"))
+    parent.append(_context(f"<{EXPLORER_URL}|🔗 Events explorer> · 🧵 details in thread"))
 
     # --- thread: the detail that used to be the parent wall ---
     thread: list[dict] = []
@@ -533,7 +517,7 @@ def _build_tiered_blocks(
             f"• `{p['event_type']}`  family: {p.get('family') or '—'}" for p in proposals[:TRANSITION_CAP]
         )
         if len(proposals) > TRANSITION_CAP:
-            rows += f"\n…and {len(proposals) - TRANSITION_CAP} more (see the sheet)"
+            rows += f"\n…and {len(proposals) - TRANSITION_CAP} more (see the explorer)"
         thread.append(_section(f"*Watchlist proposals*\n{rows}"))
     if label_findings:
         rows = "\n".join(f"• `{r['event_type']}`  {r['kind']}" for r in label_findings[:TRANSITION_CAP])
@@ -670,9 +654,6 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--source", help="PR # or 'manual (dev feedback)'")
     m.add_argument("--author", help="author handle (no @)")
     m.add_argument("--supersession", help="supersession lineage line")
-    m.add_argument("--sheet-url", default=sheet_url(),
-                   help="event-state sheet URL (defaults to GP_EVENT_STATE_SHEET_URL, else "
-                   "derived from GP_EVENT_STATE_SHEET_ID)")
     m.add_argument("--changed", help="comma-separated changed fields (for --change updated)")
     args = parser.parse_args(argv)
 
@@ -694,7 +675,7 @@ def main(argv: list[str] | None = None) -> int:
         "source": args.source,
         "author": args.author,
         "supersession": args.supersession,
-        "sheet_url": args.sheet_url,
+        "explorer_url": EXPLORER_URL,
         "changed": [c.strip() for c in args.changed.split(",")] if args.changed else None,
     }
     # Non-fatal, like Source B: the Amplitude write (via the event-metadata skill) has

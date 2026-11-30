@@ -83,9 +83,8 @@ cd ../../surfaces/event-explorer && python3 build.py
 fails if any placeholder is left unfilled.
 
 `--series` adds the 9-week sparkline data; without it the rest still builds and the
-sparklines read "no data". The builder reads `event_state_assembler.assemble()`, the
-same rows the event-state sheet gets, so the page and the sheet cannot disagree and no
-Google credential is involved. `build.py` needs no credentials at all.
+sparklines read "no data". The builder reads `event_state_assembler.assemble()`.
+`build.py` needs no credentials at all.
 
 `data/event-explorer.json` is committed so the page builds with no credentials.
 Republish to the **same URL** so the link people already have keeps working.
@@ -155,5 +154,4 @@ parses it. 11 of 22 resolve; DATA-2507 is the fix.
   the filing a declaration instead. The prefix stays as the fallback because it groups
   449 of 592 events with no tagging work; 99 events have no prefix at all and sit in
   "Uncategorised" until something tags them.
-- **`ANSWERS` and `USED_BY` in the snapshot builder are hand-kept.** They retire when
-  the Analytics Questions list gets an "Answer link" field (DATA-2509).
+- **`ANSWERS` and `USED_BY` in the snapshot builder are hand-kept.**

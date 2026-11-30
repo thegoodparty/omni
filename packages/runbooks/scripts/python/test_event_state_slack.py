@@ -29,7 +29,7 @@ CREATED = {
     "source": "PR #591",
     "author": "tristan",
     "supersession": "original",
-    "sheet_url": "https://sheet.example/events",
+    "explorer_url": "https://explorer.example/events",
 }
 
 RETIRED = {
@@ -42,7 +42,7 @@ RETIRED = {
     "source": "manual (dev feedback)",
     "author": "tristan",
     "supersession": "superseded by Share Link Copied",
-    "sheet_url": "https://sheet.example/events",
+    "explorer_url": "https://explorer.example/events",
 }
 
 # result / changes shaped like analytics_event_health.reconcile() + diff_flagged()
@@ -69,27 +69,6 @@ CHANGES = {"new": ["donation_submitted", "meeting_rsvp"], "resolved": [],
 QUIET = {"new": [], "resolved": [], "still_open": ["x"], "escalated": []}
 
 
-# --- sheet_url derivation ----------------------------------------------------
-
-
-def test_sheet_url_prefers_explicit_override(monkeypatch):
-    monkeypatch.setenv("GP_EVENT_STATE_SHEET_URL", "https://custom/link")
-    monkeypatch.setenv("GP_EVENT_STATE_SHEET_ID", "abc123")
-    assert slk.sheet_url() == "https://custom/link"
-
-
-def test_sheet_url_derives_from_sheet_id(monkeypatch):
-    monkeypatch.delenv("GP_EVENT_STATE_SHEET_URL", raising=False)
-    monkeypatch.setenv("GP_EVENT_STATE_SHEET_ID", "abc123")
-    assert slk.sheet_url() == "https://docs.google.com/spreadsheets/d/abc123/edit"
-
-
-def test_sheet_url_none_when_unset(monkeypatch):
-    monkeypatch.delenv("GP_EVENT_STATE_SHEET_URL", raising=False)
-    monkeypatch.delenv("GP_EVENT_STATE_SHEET_ID", raising=False)
-    assert slk.sheet_url() is None
-
-
 # --- Source A: build_metadata_blocks -----------------------------------------
 
 
@@ -102,7 +81,7 @@ def test_metadata_created_headline_and_fields():
     assert "active" in text and "win_onboarding" in text
     assert "onboarding step" in text.lower()
     assert "PR #591" in text and "tristan" in text
-    assert "https://sheet.example/events" in text
+    assert "https://explorer.example/events" in text
 
 
 def test_metadata_retired_shows_supersession():
@@ -318,7 +297,7 @@ def _gap_with_new(run_date="2026-08-03"):
         "new_gaps": [{"rank": 1, "id": "a", "surface_type": "route",
                       "rubric_rule": "flow", "dashboard_question": "q",
                       "location": "app/x/page.tsx"}],
-        "browse_url": "https://sheet", "feedback_url": "https://gh",
+        "browse_url": "https://console", "feedback_url": "https://gh",
     }
 
 
@@ -516,6 +495,16 @@ def test_main_notify_metadata_posts_when_configured(monkeypatch):
     assert rc == 0
     assert len(tx.calls) == 1
     assert tx.calls[0]["json"]["channel"] == "C0BECEK0603"
+    assert slk.EXPLORER_URL in json.dumps(tx.calls[0]["json"])
+
+
+def test_digest_parent_links_the_explorer_in_both_layouts():
+    legacy, _ = slk.build_digest_blocks(RESULT, CHANGES, PRIOR)
+    tiered, _ = slk.build_digest_blocks(
+        _tiered_result(), {"new": [], "resolved": [], "still_open": [], "escalated": []},
+        {}, set(), triage=_triage([]))
+    assert slk.EXPLORER_URL in json.dumps(legacy)
+    assert slk.EXPLORER_URL in json.dumps(tiered)
 
 
 def test_main_notify_metadata_is_nonfatal_on_slack_error(monkeypatch, capsys):
@@ -693,7 +682,7 @@ def test_fyi_thread_lines_capped_with_overflow():
     fyi = [_titem(f"E{i}", "fyi", change="escalated", pr=None) for i in range(20)]
     lines = slk._fyi_thread_lines(fyi)
     assert len(lines) == slk.TRANSITION_CAP + 1
-    assert lines[-1] == "…and 5 more (see the sheet)"
+    assert lines[-1] == "…and 5 more (see the explorer)"
     joined = "\n".join(lines[:-1])
     assert "E0" in joined and "E14" in joined
     assert "E19" not in joined

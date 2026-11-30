@@ -77,6 +77,17 @@ def test_pages_link_to_each_other(built):
     assert explorer in built["console"] and map_ in built["console"]
 
 
+def test_slack_posts_link_the_published_pages(monkeypatch):
+    sys.path.insert(0, str(SURFACES / "shared"))
+    from partials import LINKS
+    import event_state_slack
+    import instrumentation_gaps
+
+    monkeypatch.delenv("GP_GAPS_BROWSE_URL", raising=False)
+    assert event_state_slack.EXPLORER_URL == LINKS["__EXPLORER_URL__"]
+    assert instrumentation_gaps.gaps_browse_url() == LINKS["__CONSOLE_URL__"]
+
+
 def test_inline_refuses_an_unfilled_placeholder():
     sys.path.insert(0, str(SURFACES / "shared"))
     from partials import inline
