@@ -104,7 +104,7 @@ Ask, verbatim: "Should `<metric>` count `<event_key>`?" Never decide it yourself
 - **no** → `uv run monitored_events_edit.py dismiss --event "<event_key>" --metric <metric> --reason "<why>" --date <run_date>`,
   and add one sentence to the behavior's caveat naming the surface as outside the metric.
 - **defer** → leave it. If the reviewer defers to the semantic-layer owners, file a Data
-  backlog ticket carrying the drafted addition; otherwise the draft goes in the omni PR
+  backlog ticket (list `901326391561`) carrying the drafted addition; otherwise the draft goes in the omni PR
   body under a Queue C heading.
 
 ## `intents:` rows

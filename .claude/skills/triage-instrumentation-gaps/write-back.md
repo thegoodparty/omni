@@ -72,6 +72,7 @@ Once every queue with rows is ruled:
      write carried. A reader who only reads the diff will otherwise conclude it did not
      happen.
    - Every per-event ruling that has no store yet, and that the digest will raise it again.
+   - Queue 0 causes sent to Diagnose, with what it concluded.
    - Queue A gaps handed to `instrument-analytics-event`, with the resulting event or PR.
    - Queue C: the gp-data-platform PR links, and any drafted `anchored_on` addition that
      has no ticket.
