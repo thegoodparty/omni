@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { checkSmsStandards, findSmsUrlIssues } from './SmsAdminConsole.schema'
+import {
+  checkSmsStandards,
+  findSmsLinks,
+  findSmsUrlIssues,
+  toPlainSmsText,
+} from './SmsAdminConsole.schema'
 
 // A compliant baseline every case below edits, so a failure names the one rule
 // under test rather than the four the fixture forgot.
@@ -164,6 +169,44 @@ describe('checkSmsStandards invalid_url', () => {
     'Note: polls open at 7.',
   ])('passes %s', (link) => {
     expect(checkSmsStandards(withLink(link), context).failures).toEqual([])
+  })
+})
+
+describe('styled letters', () => {
+  // What the compose bar writes for bold and italic.
+  const bold = '𝗩𝗼𝘁𝗲 𝘁𝗿𝗮𝗻𝘀𝗳𝗲𝗿'
+  const italic = '𝘑𝘢𝘯𝘦'
+
+  it('reads bold and italic letters as plain', () => {
+    expect(toPlainSmsText(`${bold} ${italic} 🗳️`)).toBe('Vote transfer Jane 🗳️')
+  })
+
+  it('catches a styled restricted word', () => {
+    const verdict = checkSmsStandards(
+      compliant.replace('Read the plan', `${bold}. Read the plan`),
+      context,
+    )
+    expect(verdict.failures).toEqual(['restricted_word'])
+  })
+
+  it('counts a styled name as the name', () => {
+    const verdict = checkSmsStandards(
+      compliant.replace('Jane Doe', '𝗝𝗮𝗻𝗲 𝗗𝗼𝗲'),
+      context,
+    )
+    expect(verdict.failures).toEqual([])
+  })
+
+  it('finds where each link sits', () => {
+    const script = 'See (janedoe.com) or https://x.org/a. St. Louis'
+    expect(
+      findSmsLinks(script).map(({ start, end }) => script.slice(start, end)),
+    ).toEqual(['janedoe.com)', 'https://x.org/a.'])
+  })
+
+  it('flags a styled link, which a phone cannot open', () => {
+    const script = compliant.replace('https://janedoe.com/plan', '𝗷𝗮𝗻𝗲𝗱𝗼𝗲.𝗰𝗼𝗺')
+    expect(checkSmsStandards(script, context).failures).toEqual(['invalid_url'])
   })
 })
 

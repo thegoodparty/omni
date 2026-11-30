@@ -148,6 +148,42 @@ describe('TokenField', () => {
     expect(editor.state.doc).toBe(before)
   })
 
+  it('reports the selection as offsets into the flat value', async () => {
+    const { editor, ref } = await mount({ value: 'Hi {first_name}.\nVote now' })
+    expect(ref.current?.getSelection()).toBeNull()
+    const start = positionOf(editor, 'Vote')
+    act(() => {
+      editor.commands.setTextSelection({ from: start, to: start + 4 })
+    })
+    expect(ref.current?.getSelection()).toEqual({ start: 17, end: 21 })
+  })
+
+  it('rewrites the selected text in place and keeps tokens', async () => {
+    const { editor, ref, onChange } = await mount({
+      value: 'Hi {first_name}, vote now. Reply STOP to opt out.',
+    })
+    const from = positionOf(editor, 'Hi')
+    const to = positionOf(editor, ' now')
+    act(() => {
+      editor.commands.setTextSelection({ from, to })
+    })
+    act(() => ref.current?.transformSelection((text) => text.toUpperCase()))
+    expect(onChange).toHaveBeenLastCalledWith(
+      'HI {first_name}, VOTE now. Reply STOP to opt out.',
+    )
+  })
+
+  it('refuses to rewrite a protected phrase', async () => {
+    const { editor, ref, onChange, onBlockedEdit } = await mount()
+    const from = positionOf(editor, 'STOP')
+    act(() => {
+      editor.commands.setTextSelection({ from, to: from + 4 })
+    })
+    act(() => ref.current?.transformSelection((text) => text.toLowerCase()))
+    await waitFor(() => expect(onBlockedEdit).toHaveBeenCalledWith(OPT_OUT))
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('inserts multi-line text as a line break at the cursor, not extra lines', async () => {
     const { editor, ref, onChange } = await mount({
       value: 'Before after',

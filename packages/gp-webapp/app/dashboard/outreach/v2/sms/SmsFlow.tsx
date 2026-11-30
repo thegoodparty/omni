@@ -34,6 +34,8 @@ import {
   CIVIC_PANEL_JOIN_REFUSED_MESSAGE,
   findSmsRestrictedWords,
   findSmsUrlIssues,
+  findSmsLinks,
+  deriveSmsProtectedParts,
   findCivicPanelJoinLine,
   MANAGED_CIVIC_PANEL_CONSENT_VERSION,
   mergeTagToken,
@@ -2994,6 +2996,27 @@ export const SmsFlow = ({
             standardsFailures={standards.failures}
             restrictedWords={findSmsRestrictedWords(composedMessage)}
             urlIssues={findSmsUrlIssues(composedMessage)}
+            {...(!surface.isServe &&
+              !managed && {
+                formatting: {
+                  lockedRanges: [
+                    ...deriveSmsProtectedParts(message, {
+                      candidateNames: identificationNames,
+                      committeeName: footerCommittee,
+                    }).flatMap((part) =>
+                      part.kind === 'phrase'
+                        ? [
+                            {
+                              start: part.start,
+                              end: part.start + part.text.length,
+                            },
+                          ]
+                        : [],
+                    ),
+                    ...findSmsLinks(message),
+                  ],
+                },
+              })}
             unfilledBrackets={bracketsToFill}
             {...(pastedJoinLine && {
               joinLineError: CIVIC_PANEL_JOIN_REFUSED_MESSAGE,

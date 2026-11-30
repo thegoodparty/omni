@@ -1549,6 +1549,8 @@ export {
   SMS_RESTRICTED_WORDS,
   findSmsRestrictedWords,
   findSmsUrlIssues,
+  findSmsLinks,
+  toPlainSmsText,
   type SmsUrlIssue,
   type SmsUrlIssueKind,
   deriveSmsProtectedParts,

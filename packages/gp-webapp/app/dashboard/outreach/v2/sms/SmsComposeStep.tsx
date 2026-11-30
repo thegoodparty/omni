@@ -47,6 +47,7 @@ import {
   useDictation,
 } from 'app/dashboard/shared/dictation/useDictation'
 import { Intro } from '../social/Intro'
+import { SmsFormatBar } from './SmsFormatBar'
 import {
   compressImageToSmsCap,
   IMAGE_ACCEPT,
@@ -168,6 +169,9 @@ interface SmsComposeStepProps {
     caption: string
     lockedLines: string
   }
+  // Turns on the bold, italic and emoji bar (Win new texts). The ranges are
+  // where styling is refused, as offsets into `message`.
+  formatting?: { lockedRanges: { start: number; end: number }[] }
   // 'edit' is the candidate changing a text that is already scheduled: no
   // tone, no AI draft and an image that is shown but cannot be swapped,
   // because the Peerly job keeps the image it was built with.
@@ -324,9 +328,15 @@ export const SmsComposeStep = ({
   continueAttempts,
   onDictated,
   managedInvite,
+  formatting,
   mode = 'create',
 }: SmsComposeStepProps) => {
   const isEdit = mode === 'edit'
+  const [formatError, setFormatError] = useState<string | null>(null)
+  // An edit makes the last refusal stale.
+  useEffect(() => {
+    setFormatError(null)
+  }, [message])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const dropzoneRef = useRef<HTMLButtonElement>(null)
   const fieldRef = useRef<TokenFieldRef>(null)
@@ -628,60 +638,81 @@ export const SmsComposeStep = ({
             </div>
           ) : null}
 
-          <div className="-mx-4 -mb-4 mt-4 flex items-center justify-end gap-1 border-t border-border p-2">
-            {canUndo && !isEdit && (
-              <Button
-                type="button"
-                variant="link"
-                size="small"
-                className="h-auto px-2"
-                onClick={onUndo}
-              >
-                Undo
-              </Button>
+          <div
+            className={cn(
+              '-mx-4 -mb-4 mt-4 flex items-center gap-1 border-t border-border p-2',
+              formatting ? 'justify-between' : 'justify-end',
             )}
-            {!isEdit && (!isImprove || hasWrittenBody) && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="small"
-                className="text-muted-foreground"
-                // The polish endpoint takes a message within the limit; over
-                // it, the note below says to shorten it first.
-                disabled={isDrafting || (isImprove && overLimit)}
-                onClick={onAiAction}
-              >
-                {isDrafting ? (
-                  <Loader2Icon className="size-4 animate-spin" />
-                ) : isImprove ? (
-                  <SparklesIcon className="size-4" />
-                ) : (
-                  <RefreshIcon className="size-4" />
-                )}
-                {isImprove ? 'Improve with AI' : 'Regenerate'}
-              </Button>
+          >
+            {formatting && (
+              <SmsFormatBar
+                fieldRef={fieldRef}
+                message={message}
+                lockedRanges={formatting.lockedRanges}
+                disabled={isDrafting}
+                onError={setFormatError}
+              />
             )}
-            <IconButton
-              type="button"
-              variant={isRecording ? 'destructive' : 'ghost'}
-              size="small"
-              aria-label={isRecording ? 'Stop dictation' : 'Dictate message'}
-              disabled={isDrafting || dictation.status === 'stopping'}
-              onClick={() => {
-                void toggleDictation()
-              }}
-              className={cn(!isRecording && 'text-muted-foreground')}
-            >
-              {dictationBusy ? (
-                <Loader2Icon className="size-4 animate-spin" aria-hidden />
-              ) : isRecording ? (
-                <SquareIcon className="size-4 fill-current" aria-hidden />
-              ) : (
-                <MicIcon className="size-5" aria-hidden />
+            <div className="flex items-center gap-1">
+              {canUndo && !isEdit && (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="small"
+                  className="h-auto px-2"
+                  onClick={onUndo}
+                >
+                  Undo
+                </Button>
               )}
-            </IconButton>
+              {!isEdit && (!isImprove || hasWrittenBody) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="small"
+                  className="text-muted-foreground"
+                  // The polish endpoint takes a message within the limit; over
+                  // it, the note below says to shorten it first.
+                  disabled={isDrafting || (isImprove && overLimit)}
+                  onClick={onAiAction}
+                >
+                  {isDrafting ? (
+                    <Loader2Icon className="size-4 animate-spin" />
+                  ) : isImprove ? (
+                    <SparklesIcon className="size-4" />
+                  ) : (
+                    <RefreshIcon className="size-4" />
+                  )}
+                  {isImprove ? 'Improve with AI' : 'Regenerate'}
+                </Button>
+              )}
+              <IconButton
+                type="button"
+                variant={isRecording ? 'destructive' : 'ghost'}
+                size="small"
+                aria-label={isRecording ? 'Stop dictation' : 'Dictate message'}
+                disabled={isDrafting || dictation.status === 'stopping'}
+                onClick={() => {
+                  void toggleDictation()
+                }}
+                className={cn(!isRecording && 'text-muted-foreground')}
+              >
+                {dictationBusy ? (
+                  <Loader2Icon className="size-4 animate-spin" aria-hidden />
+                ) : isRecording ? (
+                  <SquareIcon className="size-4 fill-current" aria-hidden />
+                ) : (
+                  <MicIcon className="size-5" aria-hidden />
+                )}
+              </IconButton>
+            </div>
           </div>
         </Card>
+        {formatError && (
+          <p role="status" className="text-xs text-destructive">
+            {formatError}
+          </p>
+        )}
         {dictation.status === 'error' && dictation.error !== null && (
           <p className="text-xs text-destructive">
             Dictation didn&apos;t start: {dictation.error}. Check your

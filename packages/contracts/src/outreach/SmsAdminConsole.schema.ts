@@ -108,6 +108,14 @@ const LINK_SHORTENER_PATTERN = new RegExp(
   'i',
 )
 
+// Bold and italic in a text are Unicode lookalike letters (the compose bar
+// writes them), which no plain-text test matches. Every rule reads the
+// message through this, so a styled restricted word cannot slip past and a
+// styled name still counts. Only that block is folded: NFKC on the whole
+// message would also rewrite characters the candidate typed on purpose.
+export const toPlainSmsText = (script: string): string =>
+  script.replace(/[\u{1D400}-\u{1D7FF}]/gu, (char) => char.normalize('NFKC'))
+
 // Words the texting vendor refuses outright. Like the shortener hosts above,
 // the vendor checks this only at job creation, after the candidate has paid:
 // "Message cannot contain the content-restricted word(s): 'sexual'" put a
@@ -127,7 +135,7 @@ export const SMS_RESTRICTED_WORDS = ['sexual', 'stop2end', 'transfer'] as const
 export const findSmsRestrictedWords = (script: string): string[] =>
   SMS_RESTRICTED_WORDS.filter((word) =>
     new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, 'iu').test(
-      script,
+      toPlainSmsText(script),
     ),
   )
 
@@ -184,16 +192,35 @@ const isWellFormedHost = (host: string): boolean => {
   return /^[a-z]{2,}$/i.test(labels[labels.length - 1] ?? '')
 }
 
+const isLinkLike = (token: string): boolean =>
+  SCHEME_LIKE_PATTERN.test(token) ||
+  /^www\./i.test(token) ||
+  BARE_DOMAIN_PATTERN.test(token)
+
+// Where each link sits in the message, so the composer can keep bold and
+// italic off it.
+export const findSmsLinks = (
+  script: string,
+): { start: number; end: number }[] =>
+  [...script.matchAll(/\S+/g)].flatMap((match) => {
+    const lead = LEADING_WRAPPERS.exec(match[0])?.[0].length ?? 0
+    const token = toPlainSmsText(match[0].slice(lead))
+    if (token === '' || token.includes('@') || !isLinkLike(token)) return []
+    const start = match.index + lead
+    return [{ start, end: match.index + match[0].length }]
+  })
+
 export const findSmsUrlIssues = (script: string): SmsUrlIssue[] =>
   script
     .split(/\s+/)
     .map((token) => token.replace(LEADING_WRAPPERS, ''))
     .filter((token) => token !== '' && !token.includes('@'))
-    .flatMap((token): SmsUrlIssue[] => {
+    .flatMap((styled): SmsUrlIssue[] => {
+      const token = toPlainSmsText(styled)
       const schemeLike = SCHEME_LIKE_PATTERN.test(token)
-      const isLink =
-        schemeLike || /^www\./i.test(token) || BARE_DOMAIN_PATTERN.test(token)
-      if (!isLink) return []
+      if (!isLinkLike(token)) return []
+      // A styled link is not a link a phone can open.
+      if (token !== styled) return [{ url: styled, issue: 'malformed' }]
       const unwrapped = token.replace(CLOSING_WRAPPERS, '')
       const url = unwrapped.replace(TRAILING_PUNCTUATION, '')
       const address = url.replace(/^https?:\/\//i, '')
@@ -227,9 +254,10 @@ const nameTokensOf = (names: (string | null | undefined)[]): string[] =>
   nameWordsOf(names).map((token) => token.toLowerCase())
 
 export const checkSmsStandards = (
-  script: string,
+  message: string,
   context: { candidateNames?: string[]; committeeName?: string | null } = {},
 ): SmsStandardsVerdict => {
+  const script = toPlainSmsText(message)
   const failures: SmsStandardsRule[] = []
   const lower = script.toLowerCase()
 
@@ -267,7 +295,7 @@ export const checkSmsStandards = (
   if (!hasPaidForBy || !hasCommitteeToken) {
     failures.push('paid_for_by')
   }
-  if (script.length > P2P_SCRIPT_MAX_LENGTH) {
+  if (message.length > P2P_SCRIPT_MAX_LENGTH) {
     failures.push('length')
   }
   if (LINK_SHORTENER_PATTERN.test(script)) {
@@ -276,7 +304,7 @@ export const checkSmsStandards = (
   if (findSmsRestrictedWords(script).length > 0) {
     failures.push('restricted_word')
   }
-  if (findSmsUrlIssues(script).length > 0) {
+  if (findSmsUrlIssues(message).length > 0) {
     failures.push('invalid_url')
   }
 
