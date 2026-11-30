@@ -3,7 +3,7 @@ title: The case scout's prod PRs merge automatically once checks pass and the re
 status: active
 decided_by: [dealvz]
 date: 2026-11-30
-code: ['#PR']
+code: ['#4118']
 scope:
   - packages/gp-api/src/caseScout/**
   - packages/gp-api/src/chats/general/campaign-manager/campaign_assistant.eval.ts
