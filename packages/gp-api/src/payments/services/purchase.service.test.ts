@@ -199,7 +199,7 @@ describe('PurchaseService', () => {
       expect(
         mockStripeService.createCustomCheckoutSession,
       ).toHaveBeenCalledWith(
-        { id: mockUser.id, email: mockUser.email, customerId: undefined },
+        mockUser,
         expect.objectContaining({
           purchaseType: PurchaseType.TEXT,
           amount: 5000,
@@ -371,7 +371,7 @@ describe('PurchaseService', () => {
       expect(
         mockStripeService.createCustomCheckoutSession,
       ).toHaveBeenCalledWith(
-        { id: mockUser.id, email: mockUser.email, customerId: undefined },
+        mockUser,
         expect.objectContaining({
           type: PaymentType.OUTREACH_PURCHASE,
           purchaseType: PurchaseType.SERVE_TEXT,
@@ -424,7 +424,7 @@ describe('PurchaseService', () => {
       expect(
         mockStripeService.createCustomCheckoutSession,
       ).toHaveBeenCalledWith(
-        { id: mockUser.id, email: mockUser.email, customerId: undefined },
+        mockUser,
         expect.objectContaining({
           productName: 'Poll Credits',
         }),

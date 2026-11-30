@@ -758,6 +758,30 @@ export class StripeService {
     return res.data.map((intent) => intent.id)
   }
 
+  // Every PaymentIntent stamped with the campaign's id, read up to maxPages
+  // pages. Search is eventually consistent, so a payment from the last minute
+  // or so can be missing.
+  async searchPaymentIntentsByCampaign(
+    campaignId: number,
+    maxPages: number,
+  ): Promise<{ intents: Stripe.PaymentIntent[]; hasMore: boolean }> {
+    const intents: Stripe.PaymentIntent[] = []
+    let page: string | undefined
+    for (let read = 0; read < maxPages; read++) {
+      const res = await this.stripe.paymentIntents.search({
+        query: `metadata['campaignId']:'${campaignId}'`,
+        limit: 100,
+        ...(page ? { page } : {}),
+      })
+      intents.push(...res.data)
+      if (!res.has_more || !res.next_page) {
+        return { intents, hasMore: false }
+      }
+      page = res.next_page
+    }
+    return { intents, hasMore: true }
+  }
+
   // Cancels a hold and THROWS on failure — the strict counterpart to the
   // best-effort voidHold. The hold_pending recovery sweep uses this: if the
   // cancel fails it must NOT proceed to revert the draft (that would release the
@@ -995,12 +1019,7 @@ export class StripeService {
   }
 
   async createCustomCheckoutSession(
-    {
-      id: userId,
-      email,
-      customerId,
-    }: Pick<User, 'id' | 'email'> &
-      Pick<NonNullable<User['metaData']>, 'customerId'>,
+    user: User,
     payload: CustomCheckoutSessionPayload,
   ): Promise<{
     id: string
@@ -1018,6 +1037,11 @@ export class StripeService {
       )
 
     const isPlan = payload.purchaseType === PurchaseType.PLAN
+    const { id: userId, email } = user
+    // Pinned like the Pro session: an email-only session mints a new Stripe
+    // customer per completed checkout, scattering one payer's history.
+    const customerId = await this.ensureCustomer(user)
+    const { campaignId, organizationSlug } = payload.metadata ?? {}
 
     const session = await this.stripe.checkout.sessions.create({
       ui_mode: 'custom',
@@ -1035,32 +1059,30 @@ export class StripeService {
       payment_method_types: isPlan
         ? ['card', 'afterpay_clearpay']
         : ['card', 'amazon_pay'],
-      ...(customerId
-        ? { customer: customerId }
-        : email
-          ? { customer_email: email }
-          : {}),
-      // A plan buyer gets a Stripe Customer and an invoice so Billing history
-      // can open Stripe's hosted portal.
-      ...(isPlan
-        ? {
-            ...(customerId ? {} : { customer_creation: 'always' as const }),
-            invoice_creation: { enabled: true },
-          }
-        : {}),
-      // receipt_email is unchanged; capture_method 'manual' is added only when
-      // the caller asked for a hold (Win SMS hold billing), so every other
-      // checkout keeps its immediate (automatic) capture byte-for-byte.
-      ...(email || payload.manualCapture
-        ? {
-            payment_intent_data: {
-              ...(email ? { receipt_email: email } : {}),
-              ...(payload.manualCapture
-                ? { capture_method: 'manual' as const }
-                : {}),
-            },
-          }
-        : {}),
+      customer: customerId,
+      // What the payer enters at checkout is saved to their own customer.
+      // Nothing syncs GP profile edits to it (product call).
+      customer_update: { name: 'auto', address: 'auto' },
+      // A plan buyer gets an invoice so Billing history can open Stripe's
+      // hosted portal.
+      ...(isPlan ? { invoice_creation: { enabled: true } } : {}),
+      // capture_method 'manual' is added only when the caller asked for a
+      // hold (Win SMS hold billing), so every other checkout keeps its
+      // immediate (automatic) capture. The GP ids go on the PaymentIntent as
+      // well as the session because refunds, disputes and the admin campaign
+      // payments search only see the PaymentIntent.
+      payment_intent_data: {
+        ...(email ? { receipt_email: email } : {}),
+        ...(payload.manualCapture ? { capture_method: 'manual' as const } : {}),
+        metadata: {
+          userId: String(userId),
+          ...(campaignId != null ? { campaignId: String(campaignId) } : {}),
+          ...(organizationSlug != null
+            ? { organizationSlug: String(organizationSlug) }
+            : {}),
+          purchaseType: payload.purchaseType,
+        },
+      },
       line_items: [
         {
           price_data: {

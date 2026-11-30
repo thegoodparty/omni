@@ -181,7 +181,11 @@ export class PaymentHoldsService
   ): Promise<SaveCardAndPlanResult> {
     const row = await this.model.findUnique({
       where: { outreachId },
-      include: { outreach: { select: { date: true } } },
+      include: {
+        outreach: {
+          select: { date: true, campaignId: true, organizationSlug: true },
+        },
+      },
     })
     if (!row || row.state !== OutreachHoldState.placing) {
       throw new ConflictException('This payment hold is not being placed')
@@ -204,6 +208,7 @@ export class PaymentHoldsService
       throw new BadRequestException('This send has no scheduled time')
     }
     const sendAt = row.outreach.date
+    const { campaignId, organizationSlug } = row.outreach
 
     let held: { paymentIntentId: string; captureBefore: Date }
     try {
@@ -218,6 +223,8 @@ export class PaymentHoldsService
           outreachId: String(outreachId),
           holdAttempt: String(row.holdAttempt),
           channel: row.channel,
+          ...(campaignId != null ? { campaignId: String(campaignId) } : {}),
+          ...(organizationSlug != null ? { organizationSlug } : {}),
         },
       })
     } catch (err) {

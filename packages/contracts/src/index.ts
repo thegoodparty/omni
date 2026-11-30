@@ -617,6 +617,14 @@ export {
   type PlanReceipt,
 } from './payments/PlanReceipt.schema'
 export {
+  AdminCampaignPaymentStatusSchema,
+  AdminCampaignPaymentSchema,
+  AdminCampaignPaymentsSchema,
+  type AdminCampaignPaymentStatus,
+  type AdminCampaignPayment,
+  type AdminCampaignPayments,
+} from './payments/AdminCampaignPayments.schema'
+export {
   CampaignPlanSchema,
   PlanPricingModelSchema,
   PlanPurchaseMetadataSchema,

@@ -194,6 +194,58 @@ describe('saveCardAndPlan', () => {
     })
   })
 
+  it('stamps a Serve hold with its organization and no campaign', async () => {
+    const outreachId = await createSend(addDays(new Date(), 2))
+
+    await plan(outreachId)
+
+    expect(placeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: {
+          outreachId: String(outreachId),
+          holdAttempt: '0',
+          channel: OutreachType.email,
+          organizationSlug: ORG_SLUG,
+        },
+      }),
+    )
+  })
+
+  it('stamps a Win hold with its campaign and organization', async () => {
+    const slug = 'win-payment-holds'
+    await service.prisma.organization.create({
+      data: { slug, ownerId: service.user.id },
+    })
+    const campaign = await service.prisma.campaign.create({
+      data: {
+        slug,
+        organizationSlug: slug,
+        userId: service.user.id,
+        details: {},
+      },
+    })
+    const { id: outreachId } = await service.prisma.outreach.create({
+      data: {
+        campaignId: campaign.id,
+        organizationSlug: slug,
+        outreachType: OutreachType.email,
+        status: OutreachStatus.pending_payment,
+        date: addDays(new Date(), 2),
+      },
+    })
+
+    await plan(outreachId)
+
+    expect(placeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({
+          campaignId: String(campaign.id),
+          organizationSlug: slug,
+        }),
+      }),
+    )
+  })
+
   it('creates the row in placing before Stripe is called', async () => {
     const outreachId = await createSend(addDays(new Date(), 1))
     let stateDuringPlacement: OutreachHoldState | undefined

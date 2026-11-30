@@ -4,7 +4,7 @@ Stripe-backed payments. Two controllers, both mounted under `/payments`:
 
 - `payments.controller.ts` — `POST /payments/events` (Stripe webhook receiver) and `PATCH /payments/fix-missing-customer-id` (admin maintenance).
 - `purchase.controller.ts` — checkout flows under `/payments/purchase/*`: create/complete Stripe Custom Checkout sessions, billing-portal redirects, and free-purchase fast paths. This is the entry point external callers (websites, outreach, polls) use.
-  One-time custom sessions pin `payment_method_types` to card / Amazon Pay (`PLAN` sessions are card and Afterpay, no Amazon Pay, per the Nov 23 checkout design; Afterpay confirmed Nov 18, and open an invoice and a Stripe Customer) and Pro subscription sessions to card — Stripe's automatic set would add BNPL options (Klarna, Affirm) that are off-brand for campaign charges (product call, Aug 2026), and US bank debit was dropped from both 2026-09-22 because it settles days after checkout (see "Draft-first outreach fulfillment").
+  One-time custom sessions pin `payment_method_types` to card / Amazon Pay (`PLAN` sessions are card and Afterpay, no Amazon Pay, per the Nov 23 checkout design; Afterpay confirmed Nov 18, and open an invoice) and Pro subscription sessions to card — Stripe's automatic set would add BNPL options (Klarna, Affirm) that are off-brand for campaign charges (product call, Aug 2026), and US bank debit was dropped from both 2026-09-22 because it settles days after checkout (see "Draft-first outreach fulfillment").
 
 `PurchaseService` orchestrates a typed purchase → checkout session → fulfillment flow. `PaymentsService` is a thinner Stripe wrapper used internally; rarely the right place to start.
 
@@ -43,6 +43,37 @@ Filename note: `paymentEventsService.ts` intentionally lacks the `.service` suff
   `campaignAdmin`) applies — a manager paying for a one-time purchase
   (texts, domains, polls) with their own card is intentional (product
   decision, 2026-07-28), not a gap. Neither route carries `@OwnerOnly()`.
+
+## Customers and campaign linkage
+
+Every checkout pins the payer's own Stripe customer. `createCustomCheckoutSession`
+calls `StripeService.ensureCustomer` (the same set-if-absent CAS Pro checkout
+and the outreach holds use) and passes `customer`, never `customer_email` or
+`customer_creation`, so one payer has one customer. A campaign manager paying
+for a candidate's campaign stays on the manager's customer (product call); the
+campaign is reached through metadata, not the customer. `customer_update`
+saves the name and address entered at checkout to that customer. Nothing syncs
+GP profile name or email edits to Stripe (product call), and `receipt_email`
+is still the GP email.
+
+The GP ids go on the PaymentIntent as well as the session, because refunds,
+disputes and Stripe's payment list only see the intent:
+`payment_intent_data.metadata` carries `userId`, `campaignId`,
+`organizationSlug` (each when known) and `purchaseType`. Email holds add
+`campaignId`/`organizationSlug` from the `Outreach` row, robocall holds
+already carry `campaignId`/`userId`, and the robocall fresh charge adds
+`campaignId`. The values are fixed per attempt, so a retried create under the
+same idempotency key sends identical params.
+
+M2M `GET /v1/admin/campaigns/:id/payments` (`AdminCampaignPaymentsController`,
+contracts `AdminCampaignPaymentsSchema`) reads them back with Stripe's
+PaymentIntent search on `metadata['campaignId']`, up to three pages of 100,
+newest first, with `hasMore` past that; a Stripe failure is a 502. Only
+payments made after this linkage shipped carry the id, and Pro subscription
+invoices do not, so neither is listed. Search lags about a minute. Previews
+share one Stripe test account and repeat campaign ids, so a preview's list can
+include another preview's payments. gp-admin shows it on the campaign page.
+Decision record: `docs/adr/2026-11-30-stripe-payments-link-to-campaigns-by-metadata.md`.
 
 ## Pro subscription lifecycle
 

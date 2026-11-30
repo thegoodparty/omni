@@ -393,8 +393,8 @@ export class CampaignPlanPurchaseService
       { timeout: 20_000 },
     )
 
-    // The plan session creates a Stripe Customer when the buyer had none;
-    // portal-session reads it from the user's metadata.
+    // Plan sessions opened before checkout pinned the buyer's customer
+    // created one at Stripe; portal-session reads it from the user's metadata.
     if (sessionCustomerId) {
       await this.users.setCustomerIdIfAbsent(userId, sessionCustomerId)
     }
