@@ -1,5 +1,5 @@
 import { BadGatewayException, BadRequestException } from '@nestjs/common'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   CIVIC_PANEL_JOIN_LINE,
   SERVE_SMS_PURPOSE_VALUES,
@@ -57,6 +57,11 @@ const promptsOf = (jsonCompletion: ReturnType<typeof vi.fn>) => {
 // The Win surface calls generateDraft, the five-argument entry point that
 // binds WIN_SMS_VOICE.
 describe('OutreachSmsGenerationService — Win entry point', () => {
+  // Some cases pin Math.random; undo it even when an assertion fails.
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it('builds the candidate context lines', async () => {
     const { service, jsonCompletion } = buildService()
 
@@ -116,7 +121,6 @@ describe('OutreachSmsGenerationService — Win entry point', () => {
     expect(promptsOf(jsonCompletion).userPrompt).not.toContain(
       WIN_SMS_VOICE.purposeStructures.introduce_myself,
     )
-    vi.restoreAllMocks()
   })
 
   it('keeps the template it is given, so a tone change keeps the shape', async () => {
@@ -134,7 +138,6 @@ describe('OutreachSmsGenerationService — Win entry point', () => {
     expect(story?.id).toBe('story')
     expect(result.template).toBe('story')
     expect(promptsOf(jsonCompletion).userPrompt).toContain(story?.structure)
-    vi.restoreAllMocks()
   })
 
   it('keeps the Candidate Success structure as one of the templates', () => {

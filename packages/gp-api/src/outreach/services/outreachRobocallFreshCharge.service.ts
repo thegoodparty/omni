@@ -254,6 +254,7 @@ export class OutreachRobocallFreshChargeService extends createPrismaBase(
     }
 
     const userId = draft.outreach.campaign?.user?.id
+    const { campaignId } = draft.outreach
 
     // IDEMPOTENT-FOREVER GUARD: before charging, check whether a prior attempt's
     // charge already SUCCEEDED at Stripe (a stale-charging recovery whose commit
@@ -290,6 +291,7 @@ export class OutreachRobocallFreshChargeService extends createPrismaBase(
         metadata: {
           outreachId: String(outreachId),
           userId: userId != null ? String(userId) : '',
+          ...(campaignId != null ? { campaignId: String(campaignId) } : {}),
         },
         description: outreachPaymentDescription('call', completedCallCount),
       })
