@@ -24,6 +24,14 @@ export const ALL_PLANS_PATH = '/dashboard/plans'
 export const ALL_PLANS_HIGHLIGHT_PARAM = 'highlight'
 export const SEE_ALL_PLANS_LABEL = 'See all plans'
 
+// The plan a plans link highlights, read back off its own href.
+export const planFromAllPlansHref = (href: string): PitchedPlan =>
+  new URL(href, 'http://plans.invalid').searchParams.get(
+    ALL_PLANS_HIGHLIGHT_PARAM,
+  ) === 'team'
+    ? 'team'
+    : 'pro'
+
 export const formatPlanCents = (cents: number): string => {
   const whole = cents % 100 === 0
   return new Intl.NumberFormat('en-US', {

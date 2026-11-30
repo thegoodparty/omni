@@ -1,0 +1,97 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { usePathname, useSearchParams } from 'next/navigation'
+import { render } from 'helpers/test-utils/render'
+import { router } from 'helpers/test-utils/router-mocking'
+import { SeeAllPlansLink } from '../shared/plan/SeeAllPlansLink'
+import { PlansSheetProvider } from './PlansSheet'
+
+vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
+  useWinPerCampaignPricingFlag: () => ({ ready: true, enabled: true }),
+}))
+vi.mock('../shared/membership/deriveMembershipState', () => ({
+  usePlan: () => ({ plan: 'free', heldPlan: 'free', onSubscription: false }),
+}))
+
+const showSheet = (query: string) =>
+  vi
+    .mocked(useSearchParams)
+    .mockReturnValue(
+      new URLSearchParams(query) as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    )
+
+beforeEach(() => {
+  vi.mocked(usePathname).mockReturnValue('/dashboard/contacts')
+  showSheet('')
+  window.history.replaceState(null, '', '/dashboard/contacts')
+})
+
+describe('PlansSheetProvider', () => {
+  it('opens the plans over the current page instead of navigating away', async () => {
+    const pushState = vi.spyOn(window.history, 'pushState')
+    render(
+      <PlansSheetProvider>
+        <SeeAllPlansLink href="/dashboard/plans?highlight=team" />
+      </PlansSheetProvider>,
+    )
+
+    await userEvent.click(screen.getByRole('link', { name: 'See all plans' }))
+
+    expect(pushState).toHaveBeenCalledWith(
+      null,
+      '',
+      '/dashboard/contacts?plans=team',
+    )
+    expect(router.push).not.toHaveBeenCalled()
+  })
+
+  it('shows the plans in a sheet while ?plans= is set, and closes it with the X', async () => {
+    window.history.replaceState(null, '', '/dashboard/contacts?plans=pro')
+    showSheet('plans=pro')
+    const replaceState = vi.spyOn(window.history, 'replaceState')
+    render(
+      <PlansSheetProvider>
+        <p>Voter data</p>
+      </PlansSheetProvider>,
+    )
+
+    const sheet = await screen.findByRole('dialog')
+    expect(sheet).toHaveTextContent('Unlock voter data and outreach')
+    expect(
+      screen.getAllByRole('link', { name: /Join Pro/ })[0],
+    ).toHaveAttribute(
+      'href',
+      expect.stringContaining(
+        `back=${encodeURIComponent('/dashboard/contacts?plans=pro')}`,
+      ),
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/dashboard/contacts')
+  })
+
+  it('stays closed without the param', () => {
+    render(
+      <PlansSheetProvider>
+        <p>Voter data</p>
+      </PlansSheetProvider>,
+    )
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('SeeAllPlansLink outside the dashboard layout', () => {
+  it('is a plain link to the plans page', () => {
+    render(<SeeAllPlansLink href="/dashboard/plans" />)
+
+    expect(screen.getByRole('link', { name: 'See all plans' })).toHaveAttribute(
+      'href',
+      '/dashboard/plans',
+    )
+  })
+})

@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { Button } from '@styleguide'
 import { useContextualPlanPitch } from 'app/dashboard/shared/plan/usePlanPitch'
 import { SEE_ALL_PLANS_LABEL } from 'app/dashboard/shared/plan/planPitch'
+import { useSeeAllPlans } from 'app/dashboard/shared/plan/useSeeAllPlans'
 import type { GateChannel } from './gateCopy'
 import { GateSurface } from './GateSurface'
 import { ProPitchPanel } from './ProPitchPanel'
@@ -33,6 +34,7 @@ export const ProGateDialog = ({
   onSeeAllPlans,
 }: ProGateDialogProps): React.JSX.Element => {
   const planPitch = useContextualPlanPitch()
+  const { onLinkClick } = useSeeAllPlans()
 
   return (
     <GateSurface
@@ -45,7 +47,10 @@ export const ProGateDialog = ({
             {ctaLabel}
           </Button>
           <Button asChild variant="ghost" className="w-full">
-            <Link href={planPitch.allPlansHref} onClick={onSeeAllPlans}>
+            <Link
+              href={planPitch.allPlansHref}
+              onClick={onLinkClick(planPitch.allPlansHref, onSeeAllPlans)}
+            >
               {SEE_ALL_PLANS_LABEL}
             </Link>
           </Button>

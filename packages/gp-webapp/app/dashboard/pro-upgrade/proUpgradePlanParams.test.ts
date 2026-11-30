@@ -4,6 +4,7 @@ import {
   parseProUpgradeCarry,
   parsePlansBackTo,
   parseReturnTo,
+  plansSheetReturnHref,
   plansHrefWithBackTo,
 } from './proUpgradePlanParams'
 
@@ -141,5 +142,28 @@ describe('carryQueryString', () => {
         fromPro: false,
       }),
     ).toBe('')
+  })
+})
+
+describe('plans sheet round trip through checkout', () => {
+  it('returns to the page the sheet was open over, with the sheet open', () => {
+    expect(plansSheetReturnHref('/dashboard/contacts', 'team')).toBe(
+      '/dashboard/contacts?plans=team',
+    )
+    expect(parseReturnTo('/dashboard/contacts?plans=team')).toBe(
+      '/dashboard/contacts?plans=team',
+    )
+  })
+
+  it('falls back to the plans page from a page it cannot return to', () => {
+    expect(plansSheetReturnHref('/dashboard/campaign-plan', 'pro')).toBe(
+      '/dashboard/plans',
+    )
+  })
+
+  it('drops a plans value it does not know', () => {
+    expect(parseReturnTo('/dashboard/contacts?plans=gold')).toBe(
+      '/dashboard/contacts',
+    )
   })
 })

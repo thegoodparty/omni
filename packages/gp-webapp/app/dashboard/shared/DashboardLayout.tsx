@@ -10,6 +10,7 @@ import { NAV_LABELS, type NavHeaderIconKey } from './navLabels'
 import { useUser } from '@shared/hooks/useUser'
 import { useCampaign } from '@shared/hooks/useCampaign'
 import { ProUpgradePrompt } from './ProUpgradePrompt'
+import { PlansSheetProvider } from '../plans/PlansSheet'
 import { usePathname, useRouter } from 'next/navigation'
 import { Campaign } from 'helpers/types'
 import {
@@ -186,36 +187,38 @@ const DashboardLayout = ({
   )
 
   return (
-    <SidebarProvider>
-      {!hideMenu && (
-        <Sidebar>
-          <DashboardMenu pathname={currentPath} />
-        </Sidebar>
-      )}
-      <SidebarInset className="bg-[#f5f5f5]">
-        {!hideMenu && <MobileMenuTrigger />}
-        <ImpersonationBanner />
-        <ElectedOfficeTermDatesModalController />
-        {navHeader && (
-          <DashboardNavHeader
-            icon={navHeader.icon}
-            label={navHeader.label}
-            centered={navHeader.centered}
-            hasAction={navHeaderActionCount > 0}
-            actionSlotRef={setNavHeaderActionSlot}
-          />
+    <PlansSheetProvider>
+      <SidebarProvider>
+        {!hideMenu && (
+          <Sidebar>
+            <DashboardMenu pathname={currentPath} />
+          </Sidebar>
         )}
-        <NavHeaderActionSlotContext.Provider value={navHeaderActionSlotValue}>
-          {hideChatDock ? (
-            pageBody
-          ) : (
-            <DashboardCampaignManagerChat>
-              {pageBody}
-            </DashboardCampaignManagerChat>
+        <SidebarInset className="bg-[#f5f5f5]">
+          {!hideMenu && <MobileMenuTrigger />}
+          <ImpersonationBanner />
+          <ElectedOfficeTermDatesModalController />
+          {navHeader && (
+            <DashboardNavHeader
+              icon={navHeader.icon}
+              label={navHeader.label}
+              centered={navHeader.centered}
+              hasAction={navHeaderActionCount > 0}
+              actionSlotRef={setNavHeaderActionSlot}
+            />
           )}
-        </NavHeaderActionSlotContext.Provider>
-      </SidebarInset>
-    </SidebarProvider>
+          <NavHeaderActionSlotContext.Provider value={navHeaderActionSlotValue}>
+            {hideChatDock ? (
+              pageBody
+            ) : (
+              <DashboardCampaignManagerChat>
+                {pageBody}
+              </DashboardCampaignManagerChat>
+            )}
+          </NavHeaderActionSlotContext.Provider>
+        </SidebarInset>
+      </SidebarProvider>
+    </PlansSheetProvider>
   )
 }
 

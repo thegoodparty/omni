@@ -72,6 +72,9 @@ interface OutreachSheetProps {
   // viewport says otherwise. The motion for that transition belongs to the
   // surface being opened, not to the sheet getting out of its way.
   instant?: boolean
+  // A 1120px column for content wider than a flow step (the plan comparison
+  // table) instead of the flows' 608px.
+  wide?: boolean
 }
 
 // The outreach flow sheet: FULL SCREEN (prototype `drawerShell` full mode —
@@ -89,7 +92,9 @@ export const OutreachSheet = ({
   children,
   bodyRef,
   instant = false,
+  wide = false,
 }: OutreachSheetProps) => {
+  const column = wide ? 'max-w-[1120px]' : 'max-w-[608px]'
   const {
     ref: scrollRef,
     hasContentAbove,
@@ -133,7 +138,12 @@ export const OutreachSheet = ({
           closeClassName={
             hideClose
               ? 'hidden'
-              : 'top-4 right-4 z-30 size-10 rounded-full lg:right-[max(1.5rem,calc((100%-608px)/2))]'
+              : cn(
+                  'top-4 right-4 z-30 size-10 rounded-full',
+                  wide
+                    ? 'lg:right-[max(1.5rem,calc((100%-1120px)/2))]'
+                    : 'lg:right-[max(1.5rem,calc((100%-608px)/2))]',
+                )
           }
           // Never dismiss on outside interactions: clicking inside the discard
           // confirm counts as "outside" this content, and Radix re-delivers that
@@ -157,7 +167,7 @@ export const OutreachSheet = ({
               !headerless && hasContentAbove && 'border-b border-border',
             )}
           >
-            <div className="mx-auto w-full max-w-[608px]">{header}</div>
+            <div className={cn('mx-auto w-full', column)}>{header}</div>
           </DrawerHeader>
           {/* The body is a flex column all the way down — DrawerBody's own
             column div included, via the child selector — so a step that wants
@@ -167,7 +177,7 @@ export const OutreachSheet = ({
             ref={mergedBodyRef}
             className="flex flex-col px-6 py-5 [&>div]:flex [&>div]:flex-1 [&>div]:flex-col"
           >
-            <div className="mx-auto flex w-full max-w-[608px] flex-1 flex-col">
+            <div className={cn('mx-auto flex w-full flex-1 flex-col', column)}>
               {children}
             </div>
           </DrawerBody>
@@ -178,7 +188,7 @@ export const OutreachSheet = ({
               hasContentBelow && 'border-t border-border',
             )}
           >
-            <div ref={setFooterSlot} className="mx-auto w-full max-w-[608px]" />
+            <div ref={setFooterSlot} className={cn('mx-auto w-full', column)} />
           </div>
           {footer && (
             <DrawerFooter
@@ -187,7 +197,7 @@ export const OutreachSheet = ({
                 hasContentBelow && 'border-t border-border',
               )}
             >
-              <div className="mx-auto flex w-full max-w-[608px] flex-col gap-2">
+              <div className={cn('mx-auto flex w-full flex-col gap-2', column)}>
                 {footer}
               </div>
             </DrawerFooter>

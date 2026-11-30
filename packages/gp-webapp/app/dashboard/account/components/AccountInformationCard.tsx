@@ -27,6 +27,7 @@ import {
   formatPlanCents,
 } from 'app/dashboard/shared/plan/planPitch'
 import { plansHrefWithBackTo } from 'app/dashboard/pro-upgrade/proUpgradePlanParams'
+import { useSeeAllPlans } from 'app/dashboard/shared/plan/useSeeAllPlans'
 import { formatPlanEndDate } from 'app/dashboard/shared/plan/formatPlanEndDate'
 import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import { AccountSettingsButton } from 'app/dashboard/profile/components/AccountSettingsButton'
@@ -68,6 +69,7 @@ export const AccountInformationCard = ({
   const { enabled: planPricingEnabled } = useWinPerCampaignPricingFlag()
   const { plan, heldPlan, onSubscription, planEndsAt } = usePlan()
   const [teamPitchOpen, setTeamPitchOpen] = useState(false)
+  const { onLinkClick } = useSeeAllPlans()
   const [campaign] = useCampaign()
   const role = useOrganizationRole()
   const paidPlan = buildPlanPitch(true, planPricingEnabled, plan === 'team')
@@ -213,7 +215,10 @@ export const AccountInformationCard = ({
           </div>
           <div className="flex justify-end">
             <Button asChild>
-              <Link href={plansHrefWithBackTo('/dashboard/account')}>
+              <Link
+                href={plansHrefWithBackTo('/dashboard/account')}
+                onClick={onLinkClick(plansHrefWithBackTo('/dashboard/account'))}
+              >
                 See plans
               </Link>
             </Button>

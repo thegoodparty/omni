@@ -1,0 +1,74 @@
+import { Suspense, useCallback, useState, type ReactNode } from 'react'
+import { usePathname, useSearchParams } from 'next/navigation'
+import { DrawerTitle } from '@styleguide'
+import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
+import { OutreachSheet } from '../outreach/v2/OutreachSheet'
+import {
+  PLANS_SHEET_PARAM,
+  parsePlansSheetParam,
+  plansSheetReturnHref,
+} from '../pro-upgrade/proUpgradePlanParams'
+import type { PitchedPlan } from '../shared/plan/planPitch'
+import { PlansSheetContext } from '../shared/plan/useSeeAllPlans'
+import { PlansContent } from './PlansContent'
+import { PLANS_COPY } from './plansCopy'
+
+// The current URL with `?plans=` set or removed. Written straight to
+// history: the App Router keeps useSearchParams in step with pushState and
+// replaceState without a server round trip, so the page underneath never
+// reloads its data to open or close the sheet.
+const withPlansParam = (plan: PitchedPlan | null): string => {
+  const url = new URL(window.location.href)
+  if (plan) url.searchParams.set(PLANS_SHEET_PARAM, plan)
+  else url.searchParams.delete(PLANS_SHEET_PARAM)
+  return `${url.pathname}${url.search}${url.hash}`
+}
+
+const PlansSheetHost = (): React.JSX.Element => {
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const { enabled } = useWinPerCampaignPricingFlag()
+  const plan = parsePlansSheetParam(searchParams?.get(PLANS_SHEET_PARAM))
+  // Holds the last plan shown so the content stays put while the sheet
+  // slides away after the param is gone.
+  const [shownPlan, setShownPlan] = useState<PitchedPlan>(plan ?? 'pro')
+  if (plan && plan !== shownPlan) setShownPlan(plan)
+
+  return (
+    <OutreachSheet
+      open={enabled && plan !== null}
+      onOpenChange={(next) => {
+        if (!next) window.history.replaceState(null, '', withPlansParam(null))
+      }}
+      wide
+      header={
+        <DrawerTitle className="sr-only">{PLANS_COPY.heading}</DrawerTitle>
+      }
+    >
+      <PlansContent
+        highlightTeam={shownPlan === 'team'}
+        checkoutBackTo={plansSheetReturnHref(pathname ?? '', shownPlan)}
+      />
+    </OutreachSheet>
+  )
+}
+
+// Mounted by DashboardLayout, so "See all plans" anywhere in the dashboard
+// opens the plans over the current page. Browser Back closes it.
+export const PlansSheetProvider = ({
+  children,
+}: {
+  children: ReactNode
+}): React.JSX.Element => {
+  const open = useCallback((plan: PitchedPlan) => {
+    window.history.pushState(null, '', withPlansParam(plan))
+  }, [])
+  return (
+    <PlansSheetContext.Provider value={open}>
+      {children}
+      <Suspense fallback={null}>
+        <PlansSheetHost />
+      </Suspense>
+    </PlansSheetContext.Provider>
+  )
+}
