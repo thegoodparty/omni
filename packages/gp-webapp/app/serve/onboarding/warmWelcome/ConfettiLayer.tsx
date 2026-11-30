@@ -71,7 +71,8 @@ export const ConfettiLayer = ({
     }
     return {
       pour: () => run((confetti) => confetti.pour()),
-      burst: (from, count) => run((confetti) => confetti.burst(from, count)),
+      burst: (from, count, above) =>
+        run((confetti) => confetti.burst(from, count, above)),
       addSurface: (surface) => run((confetti) => confetti.addSurface(surface)),
       clear: () => {
         epochRef.current += 1

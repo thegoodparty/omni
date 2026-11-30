@@ -124,7 +124,11 @@ step hand off vertically (`useHandoff`), the frame slides open and closed,
 and reduced motion shows every end state at once. A step names its footer
 buttons with `useDock(id, delay, actions)`. Confetti is Matter.js rigid
 bodies on one canvas (`ConfettiLayer`), cleared whenever the step changes;
-`matter-js` and `maplibre-gl` load on first use.
+`matter-js` and `maplibre-gl` load on first use. Pieces pile up on the
+footer's top edge only where there is room: the Priorities pop passes its
+cards to `burst`, and when they end less than 56px above the footer (a
+phone) the pieces fall away behind the footer instead of piling against the
+last card.
 
 Events: one Viewed / Completed pair per step (`WARM_WELCOME_EVENTS`: You
 Won, First Meeting, Meeting Briefing, Residents, First Focus, Recap).

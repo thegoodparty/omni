@@ -9,8 +9,10 @@ type MatterModule = typeof Matter
 export interface Confetti {
   // Pieces pour from the top of the stage for a few seconds.
   pour: () => void
-  // A pop from an element, without the pour.
-  burst: (from: Element, count?: number) => void
+  // A pop from an element, without the pour. `above` is the lowest thing on
+  // the step: when it leaves less than a pile's height over the floor, the
+  // pieces do not pile up. They fall away behind the floor instead.
+  burst: (from: Element, count?: number, above?: Element | null) => void
   // The element's top edge becomes a surface pieces can settle on.
   addSurface: (surface: Element) => void
   // Fades the lot away and stops.
@@ -23,6 +25,8 @@ const FADE_MS = 650
 const WIDE_STAGE_PX = 1100
 const BURST_PIECES = 26
 const MAX_STEP_MS = 16.667
+const PILE_ROOM_PX = 56
+const FLOOR_DEPTH_PX = 120
 
 // The brand's reds and blues, and white. Read from the design tokens when
 // the canvas starts, since a canvas cannot use a CSS variable.
@@ -65,6 +69,9 @@ export const createConfetti = (
   let width = 0
   let height = 0
   let floorY = 0
+  let floorBody: Matter.Body | null = null
+  // Where drawing stops while pieces fall through: the floor's top edge.
+  let clipY: number | null = null
   let ratio = 1
   let pointer: { x: number; y: number; vx: number } | null = null
   let lastPointer: { x: number; y: number } | null = null
@@ -103,6 +110,12 @@ export const createConfetti = (
   const draw = (): void => {
     context.setTransform(ratio, 0, 0, ratio, 0, 0)
     context.clearRect(0, 0, width, height)
+    if (clipY !== null) {
+      context.save()
+      context.beginPath()
+      context.rect(0, 0, width, clipY)
+      context.clip()
+    }
     for (const piece of pieces) {
       context.save()
       context.translate(piece.body.position.x, piece.body.position.y)
@@ -116,6 +129,7 @@ export const createConfetti = (
       )
       context.restore()
     }
+    if (clipY !== null) context.restore()
   }
 
   const tick = (now: number): void => {
@@ -172,6 +186,8 @@ export const createConfetti = (
       M.Engine.clear(engine)
     }
     engine = null
+    floorBody = null
+    clipY = null
     pieces = []
   }
 
@@ -197,11 +213,15 @@ export const createConfetti = (
       positionIterations: 8,
       velocityIterations: 6,
     })
+    floorBody = M.Bodies.rectangle(
+      width / 2,
+      floorY + FLOOR_DEPTH_PX / 2,
+      width + 400,
+      FLOOR_DEPTH_PX,
+      { isStatic: true, friction: 0.6 },
+    )
     M.Composite.add(engine.world, [
-      M.Bodies.rectangle(width / 2, floorY + 60, width + 400, 120, {
-        isStatic: true,
-        friction: 0.6,
-      }),
+      floorBody,
       M.Bodies.rectangle(-60, height / 2, 120, height * 3, { isStatic: true }),
       M.Bodies.rectangle(width + 60, height / 2, 120, height * 3, {
         isStatic: true,
@@ -228,9 +248,19 @@ export const createConfetti = (
       start()
       spawnUntil = performance.now() + POUR_MS
     },
-    burst: (from, count = BURST_PIECES) => {
+    burst: (from, count = BURST_PIECES, above = null) => {
       if (!engine) start()
       const box = canvas.getBoundingClientRect()
+      if (floorBody) {
+        const through =
+          !!above &&
+          box.top + floorY - above.getBoundingClientRect().bottom < PILE_ROOM_PX
+        M.Body.setPosition(floorBody, {
+          x: width / 2,
+          y: through ? height + 160 : floorY + FLOOR_DEPTH_PX / 2,
+        })
+        clipY = through ? floorY : null
+      }
       const source = from.getBoundingClientRect()
       const x = source.left - box.left + source.width / 2
       const y = source.top - box.top + source.height / 2

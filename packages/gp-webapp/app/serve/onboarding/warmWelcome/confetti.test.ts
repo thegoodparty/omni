@@ -12,6 +12,9 @@ const fakeContext = () => ({
   rotate: vi.fn(),
   fillRect: vi.fn(),
   restore: vi.fn(),
+  beginPath: vi.fn(),
+  rect: vi.fn(),
+  clip: vi.fn(),
   fillStyle: '',
 })
 
@@ -115,6 +118,47 @@ describe('createConfetti', () => {
     expect(x).toBeGreaterThan(460)
     expect(x).toBeLessThan(540)
     expect(y).toBeLessThan(430)
+  })
+
+  describe('a pop on a step whose content ends near the footer', () => {
+    const icon = document.createElement('span')
+    icon.getBoundingClientRect = () => box(200, 40, 480, 40)
+    const cardsEndingAt = (bottom: number): HTMLElement => {
+      const cards = document.createElement('div')
+      cards.getBoundingClientRect = () => box(bottom - 300, 300)
+      return cards
+    }
+    const lowestPiece = (): number =>
+      Math.max(...context.translate.mock.calls.slice(-44).map(([, y]) => y))
+
+    it('piles up on the footer when there is room for a pile', () => {
+      confetti?.burst(icon, 44, cardsEndingAt(660))
+      step(900)
+      expect(lowestPiece()).toBeLessThanOrEqual(720)
+      expect(context.clip).not.toHaveBeenCalled()
+    })
+
+    it('falls away behind the footer when there is not', () => {
+      confetti?.burst(icon, 44, cardsEndingAt(699))
+      step(900)
+      // Every piece ends up below the screen, nothing is drawn past the
+      // footer's top edge, and the loop stops once they have settled.
+      const ys = context.translate.mock.calls.slice(-44).map(([, y]) => y)
+      expect(Math.min(...ys)).toBeGreaterThan(800)
+      expect(context.rect).toHaveBeenLastCalledWith(0, 0, 1000, 720)
+      expect(context.clip).toHaveBeenCalled()
+      expect(frames).toHaveLength(0)
+    })
+
+    it('piles up again on the next pop that has room', () => {
+      confetti?.burst(icon, 44, cardsEndingAt(699))
+      step(900)
+      context.clip.mockClear()
+      confetti?.burst(icon, 44)
+      step(900)
+      expect(lowestPiece()).toBeLessThanOrEqual(720)
+      expect(context.clip).not.toHaveBeenCalled()
+    })
   })
 
   it('fades out and clears everything when a step is left', () => {

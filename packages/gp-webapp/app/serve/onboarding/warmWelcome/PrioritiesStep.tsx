@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { SparklesIcon } from '@styleguide/components/ui/icons'
 import { useConfetti } from './ConfettiLayer'
 import { cx, Tap, vars } from './parts'
@@ -45,7 +45,13 @@ const WIN_CLASS: Record<FirstWin, string> = {
 
 // "Let's get another win under your belt." The word win swells once as it
 // lands, a blue to red sweep runs through it, and confetti pops out of it.
-const Title = (): React.JSX.Element => {
+// Where the cards end too close to the footer for a pile to fit, as on a
+// phone, the pieces fall away behind the footer.
+const Title = ({
+  cardsRef,
+}: {
+  cardsRef: RefObject<HTMLDivElement | null>
+}): React.JSX.Element => {
   const copy = WARM_WELCOME_COPY.priorities
   const offset = useEntranceOffset()
   const confetti = useConfetti()
@@ -58,12 +64,14 @@ const Title = (): React.JSX.Element => {
     const timer = setTimeout(
       () => {
         setPulse(true)
-        if (winRef.current) confetti.burst(winRef.current, 44)
+        if (winRef.current) {
+          confetti.burst(winRef.current, 44, cardsRef.current)
+        }
       },
       offset + winAt * WORD_STAGGER_MS + PULSE_AFTER_MS,
     )
     return () => clearTimeout(timer)
-  }, [offset, winAt, confetti])
+  }, [offset, winAt, confetti, cardsRef])
 
   return (
     <h1 style={{ maxWidth: '20ch' }}>
@@ -111,6 +119,7 @@ export const PrioritiesStep = ({
   const { shown, entered } = handoff
   const offset = entered ? 0 : stepOffset
   const [verdictRun, setVerdictRun] = useState(0)
+  const cardsRef = useRef<HTMLDivElement>(null)
   const chosen = cards.find((card) => card.key === picked)
   const verdict = chosen
     ? focusVerdict(chosen.residentInterest, chosen.firstWin)
@@ -172,7 +181,7 @@ export const PrioritiesStep = ({
             className={cx('col center', handoffClass(handoff))}
             style={{ gap: 22, width: '100%' }}
           >
-            <Title />
+            <Title cardsRef={cardsRef} />
             <div className={cx('fold', chosen && 'off')}>
               <div>
                 <p className="lede" style={{ maxWidth: '52ch' }}>
@@ -197,6 +206,7 @@ export const PrioritiesStep = ({
               </div>
             </div>
             <div
+              ref={cardsRef}
               className="picks"
               role="radiogroup"
               aria-label={copy.group(kind)}
