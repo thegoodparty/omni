@@ -676,6 +676,19 @@ jobs:
           path: ${{ env.WORKSPACE }}/e2e-tests/blob-report
           retention-days: 7
 
+      # Pictures the Serve welcome specs take of each screen
+      # (e2e-tests/src/helpers/warmWelcome.helper.ts). An artifact of their
+      # own, never part of the Playwright report: that report is published to
+      # an address anyone with the link can open.
+      - name: Upload welcome pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: e2e-warm-welcome-pictures-${{ matrix.shard }}
+          path: ${{ env.WORKSPACE }}/e2e-tests/warm-welcome-pictures
+          if-no-files-found: ignore
+          retention-days: 7
+
   # Merge the shard blob reports, publish, comment, and gate the merge.
   # always(): run even when a shard failed (so the report + comment still post),
   # but the gate keeps it aligned with the shards (PRs and main pushes only). On

@@ -141,12 +141,14 @@ export const setupElectedOfficeUser = async (
 export const setupProCampaignUser = async (
   page: Page,
   raceOptions?: TestUserOptions['race'],
+  userOverrides?: TestUserOptions['user'],
 ): Promise<SetupResult> => {
   // Default to the same office setupElectedOfficeUser pins: a district with
   // real L2 voter data, so the Contacts surface has rows to exercise.
   const { user, client } = await authenticateTestUser(page, {
     isolated: true,
     race: raceOptions ?? DEFAULT_TEST_RACE,
+    ...(userOverrides && { user: userOverrides }),
   })
 
   await withGatewayRetry('POST /v1/campaigns/mine/test-set-pro', () =>
