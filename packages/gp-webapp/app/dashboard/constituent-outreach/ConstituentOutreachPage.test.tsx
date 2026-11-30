@@ -455,7 +455,7 @@ describe('ConstituentOutreachPage — Serve outreach history', () => {
     expect(await screen.findByText('Adapted for facebook')).toBeInTheDocument()
     expect(serveDetailCalls).toBeGreaterThan(0)
     expect(
-      screen.queryByText(/couldn't load this campaign's posts/),
+      screen.queryByText(/couldn't load these posts/),
     ).not.toBeInTheDocument()
   })
 
@@ -528,7 +528,7 @@ describe('ConstituentOutreachPage — Serve outreach history', () => {
     )
     await screen.findAllByText('Write your call script')
     await waitFor(() => expect(scriptText()).not.toBe(''))
-    await user.type(screen.getByLabelText('Campaign name'), 'Maple calls')
+    await user.type(screen.getByLabelText('Name'), 'Maple calls')
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     await screen.findAllByText(
       'How many call sheets would you like me to create?',
@@ -614,7 +614,7 @@ describe('ConstituentOutreachPage — Serve outreach history', () => {
     expect(await screen.findByText('4 of 10 reached')).toBeInTheDocument()
     expect(serveDetailCalls).toBeGreaterThan(0)
     expect(
-      screen.queryByText(/couldn't load this campaign's call progress/),
+      screen.queryByText(/couldn't load the call progress/),
     ).not.toBeInTheDocument()
   })
 })
