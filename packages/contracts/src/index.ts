@@ -1729,6 +1729,13 @@ export {
 } from './residentVoices/ResidentVoices.schema'
 
 export {
+  ContactStatsBucketSchema,
+  type ContactStatsBucket,
+  ContactsStatsSchema,
+  type ContactsStats,
+} from './people/ContactsStats.schema'
+
+export {
   MAX_OVERLAP_SAVED_FILTER_SETS,
   PeopleOverlapCountRequestSchema,
   type PeopleOverlapCountRequest,

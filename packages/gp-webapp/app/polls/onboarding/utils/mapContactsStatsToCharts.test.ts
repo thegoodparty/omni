@@ -15,7 +15,7 @@ const buildStats = (
   overrides: Partial<ContactsStats['buckets']> = {},
 ): ContactsStats => ({
   districtId: 'district-1',
-  computedAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
   totalConstituents: 100,
   totalConstituentsWithCellPhone: 50,
   districtPopulation: null,
