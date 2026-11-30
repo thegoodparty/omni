@@ -417,7 +417,11 @@ export class OutreachEmailAudienceService extends createPrismaBase(
   }
 
   // The same count over everyone already written, for a delivery that
-  // resumes after an earlier one wrote some pages.
+  // resumes after an earlier one wrote some pages. OFFSET 0 keeps each
+  // recipient-table lookup one index probe per row. Without it the planner
+  // may join instead, and when autovacuum analyzed the table while a page
+  // was uncommitted it believes the table is empty and scans all of it for
+  // every row.
   private async countFresh(
     outreachEmailId: number,
     suppressionSlugs: string[],
@@ -437,6 +441,7 @@ export class OutreachEmailAudienceService extends createPrismaBase(
           WHERE p.sender_id = r.sender_id
             AND p.email = r.email
             AND p.sent_at IS NOT NULL
+          OFFSET 0
         )
         AND NOT EXISTS (
           SELECT 1 FROM outreach_email_recipient b
@@ -449,6 +454,7 @@ export class OutreachEmailAudienceService extends createPrismaBase(
                 AND b.bounce_type IS DISTINCT FROM 'Transient'
               )
             )
+          OFFSET 0
         )
     `
     return row?.fresh ?? 0
