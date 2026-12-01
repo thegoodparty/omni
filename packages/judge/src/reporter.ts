@@ -4,7 +4,13 @@ import type { suiteVerdictAnnotation } from './annotation'
 import type { ArmsSeen } from './armVersion'
 import type { HandledValue, MaterialChange, OrientedChange } from './grade'
 import type { NotJudgedAttempt } from './pairwise'
-import type { SuiteVerdict } from './stats'
+import {
+  ATTEMPTS_PER_PASS,
+  type CaseTally,
+  type PossibleRegression,
+  type RecheckSkip,
+  type SuiteVerdict,
+} from './stats'
 
 // A cell's text is run- or model-derived, and the table is rendered as markdown
 // in a job summary and in a PR comment. Escaping the HTML entities alone leaves
@@ -53,11 +59,54 @@ const shortCommits = (commits: readonly string[]): string =>
     ? commits.map((commit) => escapeCell(commit.slice(0, 7))).join(' → ')
     : 'not read'
 
+const SKIP_WORDS: Record<RecheckSkip, string> = {
+  over_cap: 'over the re-check cap',
+  base_changed: 'base changed between passes',
+  base_unreadable: 'base commit could not be read',
+  candidate_changed: 'the candidate changed',
+  too_few_pairs: 'fewer than two pairs judged',
+}
+
+const possibleWords = ({
+  outcome,
+  attempts,
+  outOf,
+  reason,
+}: PossibleRegression): string => {
+  switch (outcome) {
+    case 'not_repeated':
+      return 'not repeated'
+    case 'weak':
+      return `repeated weakly: ${attempts.length} of ${outOf}`
+    case 'known_noisy':
+      return 'also regresses with no change'
+    case 'not_rechecked':
+      return `re-check did not run: ${reason === undefined ? 'no reason recorded' : SKIP_WORDS[reason]}`
+  }
+}
+
+const recheckWords = ({ recheck }: CaseTally): string => {
+  if (recheck === undefined) return 'not needed'
+  switch (recheck.outcome) {
+    case 'confirmed':
+      return 'confirmed'
+    case 'not_repeated':
+      return 'not repeated'
+    case 'weak':
+      return 'repeated weakly'
+    case 'known_noisy':
+      return 'also regresses with no change'
+    case 'not_rechecked':
+      return `did not run: ${recheck.reason === undefined ? 'no reason recorded' : SKIP_WORDS[recheck.reason]}`
+  }
+}
+
 export const renderPairwiseVerdicts = (
   modules: ReadonlyArray<TestModule>,
 ): string => {
   const rows: string[] = []
   const changeRows: string[] = []
+  const possibleRows: string[] = []
   const caseRows: string[] = []
   const notJudgedRows: string[] = []
   const armRows: string[] = []
@@ -96,6 +145,7 @@ export const renderPairwiseVerdicts = (
       if (!pairwiseVerdict) continue
       const verdict = JSON.parse(pairwiseVerdict.message) as SuiteVerdict
       const { confirmed, cases, judged, notJudged } = verdict
+      const possible = verdict.possible ?? []
       const label = pairwiseVoid ? VOID_LABEL : verdict.label
       if (pairwiseVoid) anyVoid = true
       const arms = pairwiseArms ?? NO_ARMS
@@ -123,6 +173,7 @@ export const renderPairwiseVerdicts = (
           notJudged,
           regressions,
           improvements,
+          possible.length,
           ties,
           disagreements,
         ].join(' | '),
@@ -134,7 +185,9 @@ export const renderPairwiseVerdicts = (
             escapeCell(change.caseId),
             escapeCell(change.criterion),
             change.direction === 'worse' ? 'regression' : 'improvement',
-            change.attempts.length,
+            // A confirmed regression has been through the re-check, so it was
+            // read over both passes; an improvement over pass 1 alone.
+            `${change.attempts.length} of ${change.direction === 'worse' ? 2 * ATTEMPTS_PER_PASS : ATTEMPTS_PER_PASS}`,
             escapeCell(
               shorten(
                 change.attempts
@@ -144,6 +197,17 @@ export const renderPairwiseVerdicts = (
                   .join(' / '),
               ),
             ),
+          ].join(' | '),
+        )
+      for (const entry of possible)
+        possibleRows.push(
+          [
+            escapeCell(suite.fullName),
+            escapeCell(entry.caseId),
+            escapeCell(entry.criterion),
+            `${entry.attempts.length} of ${entry.outOf}`,
+            entry.betterAttempts,
+            possibleWords(entry),
           ].join(' | '),
         )
       for (const tally of cases)
@@ -156,6 +220,7 @@ export const renderPairwiseVerdicts = (
             tally.notJudged,
             tally.ties,
             tally.disagreements.length,
+            recheckWords(tally),
             tally.confirmed.length
               ? escapeCell(
                   tally.confirmed
@@ -175,8 +240,8 @@ export const renderPairwiseVerdicts = (
     '',
     '## Pairwise eval verdicts',
     '',
-    '| Suite | Verdict | Judged pairs | Not judged | Confirmed regressions | Confirmed improvements | Ties | Disagreements |',
-    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+    '| Suite | Verdict | Judged pairs | Not judged | Confirmed regressions | Confirmed improvements | Possible regressions | Ties | Disagreements |',
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     ...rows.sort().map((row) => `| ${row} |`),
     '',
     ...(anyVoid
@@ -197,11 +262,23 @@ export const renderPairwiseVerdicts = (
       ? [
           '### Confirmed changes',
           '',
-          'A change is confirmed when both grading orders read the same criterion in the same direction in at least two attempts of one case.',
+          'A change is confirmed when both grading orders read the same criterion in the same direction in at least two attempts of one case. A regression must then repeat on a re-check of that case, with at least five of the six attempts reading it worse and none better.',
           '',
           '| Suite | Case | Criterion | Direction | Attempts | Evidence |',
-          '| --- | --- | --- | --- | ---: | --- |',
+          '| --- | --- | --- | --- | --- | --- |',
           ...changeRows.map((row) => `| ${row} |`),
+          '',
+        ]
+      : []),
+    ...(possibleRows.length
+      ? [
+          '### Possible regressions',
+          '',
+          'Confirmed in the first pass, not by the re-check. Not WORSE, and not a pass either: read the attempts before deciding.',
+          '',
+          '| Suite | Case | Criterion | Attempts worse | Attempts better | Re-check |',
+          '| --- | --- | --- | --- | ---: | --- |',
+          ...possibleRows.map((row) => `| ${row} |`),
           '',
         ]
       : []),
@@ -209,8 +286,8 @@ export const renderPairwiseVerdicts = (
       ? [
           '### Cases',
           '',
-          '| Suite | Case | Verdict | Judged | Not judged | Ties | Disagreements | Confirmed |',
-          '| --- | --- | --- | ---: | ---: | ---: | ---: | --- |',
+          '| Suite | Case | Verdict | Judged | Not judged | Ties | Disagreements | Re-check | Confirmed |',
+          '| --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- |',
           ...caseRows.map((row) => `| ${row} |`),
           '',
         ]
@@ -356,12 +433,14 @@ export default class PairwiseReporter implements Reporter {
     const results = collectPairwiseResults(modules)
     const verdictsFile = process.env.JUDGE_VERDICTS_FILE
     if (verdictsFile) {
-      // The guard reads only the label and the arm commits; nothing about the
-      // evidence belongs in a file whose one consumer is a switch.
-      const verdicts = results.map(({ suite, label, arms }) => ({
+      // The guard reads only the label, the arm commits and how many possible
+      // regressions to mention; nothing about the evidence belongs in a file
+      // whose one consumer is a switch.
+      const verdicts = results.map(({ suite, label, arms, verdict }) => ({
         suite,
         label,
         arms,
+        possible: verdict.possible?.length ?? 0,
       }))
       writeFileSync(verdictsFile, JSON.stringify(verdicts))
     }
