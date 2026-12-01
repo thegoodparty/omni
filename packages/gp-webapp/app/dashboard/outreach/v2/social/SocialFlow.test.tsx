@@ -5,6 +5,7 @@ import type { Editor } from '@tiptap/react'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import type {
+  OutreachDetail,
   ServeSocialDraftRequest,
   ServeSocialGenerateRequest,
   SocialAsset,
@@ -231,6 +232,7 @@ describe('SocialFlow', () => {
     expect(await screen.findByText('Your posts are ready!')).toBeInTheDocument()
     expect(onSaved).toHaveBeenCalledWith(
       expect.objectContaining({ id: 77, outreachType: 'socialMedia' }),
+      null,
     )
   })
 
@@ -1246,6 +1248,7 @@ describe('SocialFlow with the serve surface', () => {
     expect(await screen.findByText('Your posts are ready!')).toBeInTheDocument()
     expect(onSaved).toHaveBeenCalledWith(
       expect.objectContaining({ id: 77, outreachType: 'socialMedia' }),
+      null,
     )
   })
 
@@ -1286,5 +1289,194 @@ describe('SocialFlow with the serve surface', () => {
     const nextdoorCard = screen.getByRole('button', { name: /Nextdoor/ })
     expect(nextdoorCard).not.toHaveAttribute('aria-disabled', 'true')
     expect(nextdoorCard).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
+describe('SocialFlow saved drafts', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    dictationInput = null
+  })
+
+  const draftRow = (
+    overrides: Partial<OutreachDetail> = {},
+  ): OutreachDetail => ({
+    ...savedDetail,
+    id: 91,
+    status: 'draft' as const,
+    name: 'Introduction posts',
+    social: undefined,
+    draftState: {
+      channel: 'social' as const,
+      step: 'platforms' as const,
+      purpose: 'introduce_myself',
+      tone: 'direct' as const,
+      message: 'My saved words.',
+      ownWords: true,
+      platforms: ['facebook' as const, 'instagram' as const],
+    },
+    ...overrides,
+  })
+
+  const openDraftingFlow = (
+    props: Partial<Parameters<typeof SocialFlow>[0]> = {},
+  ) => {
+    const onClose = vi.fn()
+    const onSaved = vi.fn()
+    const onDraftSaved = vi.fn()
+    render(
+      <SocialFlow
+        source="outreach_page"
+        open
+        onClose={onClose}
+        onSaved={onSaved}
+        onDraftSaved={onDraftSaved}
+        savesDrafts
+        {...props}
+      />,
+    )
+    return { onClose, onSaved, onDraftSaved }
+  }
+
+  it('saves a draft once the message is written and keeps it on Exit', async () => {
+    mockDraft()
+    const creates: unknown[] = []
+    const updates: unknown[] = []
+    api.mock('POST /v1/outreach/drafts', ({ body }) => {
+      creates.push(body)
+      return { status: 200, data: draftRow() }
+    })
+    api.mock('PUT /v1/outreach/drafts/:id', ({ body }) => {
+      updates.push(body)
+      return { status: 200, data: draftRow() }
+    })
+    const { onClose, onDraftSaved } = openDraftingFlow()
+
+    await advanceToPlatforms()
+    await waitFor(() => expect(creates).toHaveLength(1))
+    expect(creates[0]).toMatchObject({
+      outreachType: 'socialMedia',
+      name: 'Introduction posts',
+      draftState: {
+        channel: 'social',
+        step: 'platforms',
+        purpose: 'introduce_myself',
+      },
+    })
+
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(updates).toHaveLength(1)
+    expect(onDraftSaved).toHaveBeenCalled()
+    expect(screen.queryByText('Discard changes?')).toBeNull()
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.Outreach.Draft.Saved,
+      expect.objectContaining({
+        medium: 'socialMedia',
+        outreachCampaignId: 91,
+      }),
+    )
+  })
+
+  it('stays open and says so when the Exit save fails', async () => {
+    mockDraft()
+    api.mock('POST /v1/outreach/drafts', { status: 500, data: {} })
+    const { onClose } = openDraftingFlow()
+
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await awaitComposeDraft(
+      draftFor({ purpose: 'introduce_myself', tone: 'warm' }),
+    )
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+    expect(
+      await screen.findByText("Couldn't save your draft. Try again."),
+    ).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('reopens a draft where it was left and removes it on Save', async () => {
+    mockGenerate()
+    const saves: unknown[] = []
+    api.mock('POST /v1/outreach/social', ({ body }) => {
+      saves.push(body)
+      return { status: 200, data: savedDetail }
+    })
+    api.mock('PUT /v1/outreach/drafts/:id', { status: 200, data: draftRow() })
+    const { onSaved } = openDraftingFlow({ resumeDraft: draftRow() })
+
+    expect(
+      (await screen.findAllByText('Where do you want to share it?')).length,
+    ).toBeGreaterThan(0)
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('Adapted for facebook')).toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('Introduction posts')
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('Your posts are ready!')).toBeInTheDocument()
+    expect(saves[0]).toMatchObject({
+      draftMessage: 'My saved words.',
+      sourceDraftOutreachId: 91,
+    })
+    expect(onSaved).toHaveBeenCalledWith(expect.anything(), 91)
+  })
+
+  it("keeps a reopened draft's campaign-plan task on the saved post", async () => {
+    mockGenerate()
+    const saves: unknown[] = []
+    api.mock('POST /v1/outreach/social', ({ body }) => {
+      saves.push(body)
+      return { status: 200, data: savedDetail }
+    })
+    api.mock('PUT /v1/outreach/drafts/:id', { status: 200, data: draftRow() })
+    openDraftingFlow({
+      resumeDraft: { ...draftRow(), trackerTaskId: 'task-9' },
+    })
+
+    await screen.findAllByText('Where do you want to share it?')
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByText('Adapted for facebook')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await screen.findByText('Your posts are ready!')
+    expect(saves[0]).toMatchObject({ trackerTaskId: 'task-9' })
+  })
+
+  it('saves an official draft on the Serve route', async () => {
+    api.mock('POST /v1/outreach/serve/social/draft', ({ body }) => ({
+      status: 200,
+      data: { draft: draftFor(body) },
+    }))
+    const creates: unknown[] = []
+    api.mock('POST /v1/outreach/serve/drafts', ({ body }) => {
+      creates.push(body)
+      return { status: 200, data: draftRow() }
+    })
+    openDraftingFlow({ surface: SERVE_SOCIAL_SURFACE })
+
+    await user.click(screen.getByText('Explain a recent decision'))
+    await awaitComposeDraft(
+      draftFor({ purpose: 'explain_decision', tone: 'warm' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    await waitFor(() => expect(creates).toHaveLength(1))
+    expect(creates[0]).not.toHaveProperty('trackerTaskId')
+  })
+
+  it('asks to discard on Exit when drafts are off', async () => {
+    mockDraft()
+    const { onClose } = openDraftingFlow({ savesDrafts: false })
+
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await awaitComposeDraft(
+      draftFor({ purpose: 'introduce_myself', tone: 'warm' }),
+    )
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+    expect(await screen.findByText('Discard changes?')).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

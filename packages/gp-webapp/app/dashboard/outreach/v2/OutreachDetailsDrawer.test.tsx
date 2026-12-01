@@ -671,6 +671,64 @@ describe('OutreachDetailsDrawer — draft rows', () => {
     expect(onResumeDraft).toHaveBeenCalledWith(emailDraftRow)
   })
 
+  it('names a saved social post Finish post, with no Pro step', async () => {
+    const socialDraftRow = {
+      ...draftRow,
+      outreachType: 'socialMedia',
+      name: 'Town hall posts',
+    } as HistoryRow
+    const onResumeDraft = vi.fn()
+    render(
+      <OutreachDetailsDrawer
+        row={socialDraftRow}
+        onOpenChange={vi.fn()}
+        membership={membership({ tier: 'pro', texting: 'needs_verification' })}
+        onResumeDraft={onResumeDraft}
+      />,
+    )
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Finish post' }),
+    )
+
+    expect(onResumeDraft).toHaveBeenCalledWith(socialDraftRow)
+  })
+
+  it("deletes an office's call list draft through the Serve route", async () => {
+    const callDraftRow = {
+      ...draftRow,
+      outreachType: 'nativePhoneBanking',
+      name: 'Saturday calls',
+    } as HistoryRow
+    let deleted = false
+    api.mock('DELETE /v1/outreach/serve/drafts/:id', () => {
+      deleted = true
+      return { status: 200, data: undefined }
+    })
+    render(
+      <OutreachDetailsDrawer
+        row={callDraftRow}
+        onOpenChange={vi.fn()}
+        isServe
+        onResumeDraft={vi.fn()}
+      />,
+    )
+
+    expect(
+      await screen.findByRole('button', { name: 'Finish outreach' }),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(
+      await screen.findByText(/This deletes the saved call list/),
+    ).toBeInTheDocument()
+    const dialog = screen.getByRole('alertdialog')
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete' }),
+    )
+
+    await waitFor(() => expect(deleted).toBe(true))
+  })
+
   it('holds a closed texting draft disabled and explains why on hover', async () => {
     const user = userEvent.setup()
     const onResumeDraft = vi.fn()
@@ -927,6 +985,50 @@ describe('OutreachDetailsDrawer — assignees (ENG-11056 / ENG-11059)', () => {
       status: 200,
       data: { members: [], pendingInvites: [] },
     })
+  })
+
+  it('offers no assignment on a call list that is still a draft', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: { ...baseDetail, status: 'draft' },
+    })
+    render(
+      <OutreachDetailsDrawer
+        row={{ ...inProgressRow, status: 'draft' }}
+        onOpenChange={vi.fn()}
+      />,
+    )
+
+    await screen.findAllByText('GOTV calls')
+    expect(screen.queryByText('Assign someone')).not.toBeInTheDocument()
+  })
+
+  it("shows a social draft's picked platforms", async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: {
+        ...baseDetail,
+        outreachType: 'socialMedia',
+        status: 'draft',
+        draftState: {
+          channel: 'social',
+          step: 'platforms',
+          purpose: 'introduce_myself',
+          tone: 'warm',
+          message: 'Hello.',
+          ownWords: true,
+          platforms: ['facebook', 'instagram', 'x', 'nextdoor'],
+        },
+      },
+    })
+    render(
+      <OutreachDetailsDrawer
+        row={{ ...inProgressRow, outreachType: 'socialMedia', status: 'draft' }}
+        onOpenChange={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText('4 platforms')).toBeInTheDocument()
   })
 
   // Team accounts are a Win feature — the roles being assigned are campaign

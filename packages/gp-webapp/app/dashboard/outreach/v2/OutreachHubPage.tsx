@@ -130,6 +130,11 @@ const OutreachHubContent = ({
   // and a campaign can hold one draft of each.
   const [robocallResumeDraft, setRobocallResumeDraft] =
     useState<OutreachDetail | null>(null)
+  // A paid campaign's saved social post or call list, reopened from its row.
+  const [socialResumeDraft, setSocialResumeDraft] =
+    useState<OutreachDetail | null>(null)
+  const [phoneBankingResumeDraft, setPhoneBankingResumeDraft] =
+    useState<OutreachDetail | null>(null)
   // Which gesture resumed the draft. The drawer's own CTA already made the
   // Pro pitch, so it opens the wizard directly; a tile or deep link lands on
   // the pause screen first.
@@ -238,10 +243,51 @@ const OutreachHubContent = ({
   const handleRowClick = (row: HistoryRow) => {
     setDetailsRow(row)
   }
+  // Social and phone banking drafts are a paid campaign's, kept several to a
+  // type, so only their own row reopens them; a tile always starts anew.
+  const openFlowDraft = (row: HistoryRow) => {
+    if (openingChannelRef.current) return
+    openingChannelRef.current = true
+    fetchOutreachDetail(row.id).then(
+      (detail) => {
+        openingChannelRef.current = false
+        seedOutreachDetail(detail)
+        const social = detail.outreachType === 'socialMedia'
+        trackEvent(EVENTS.Outreach.Draft.Resumed, {
+          ...outreachEventProps({
+            channel: outreachChannel(detail.outreachType),
+            isServe: false,
+            outreachCampaignId: detail.id,
+            ...(detail.name ? { campaignName: detail.name } : {}),
+          }),
+          channel: social ? 'social' : 'phone-bank',
+          source: 'row',
+        })
+        if (social) {
+          setSocialResumeDraft(detail)
+          setSocialFlowOpen(true)
+          return
+        }
+        setPhoneBankingResumeDraft(detail)
+        setPhoneBankingFlowOpen(true)
+      },
+      () => {
+        openingChannelRef.current = false
+      },
+    )
+  }
+
   const handleResumeDraft = (row: HistoryRow) => {
     // Email's flow is its own page, which loads the draft by id.
     if (isEmailRow(row)) {
       router.push(emailDraftHref(row.id))
+      return
+    }
+    if (
+      row.outreachType === 'socialMedia' ||
+      row.outreachType === 'nativePhoneBanking'
+    ) {
+      openFlowDraft(row)
       return
     }
     const channel = DRAFT_CHANNELS[row.outreachType ?? '']
@@ -299,11 +345,14 @@ const OutreachHubContent = ({
   // The save response is the created row: seed the detail cache (so the
   // drawer and the "N platforms" metric never refetch it) and prepend it to
   // the history without a list refetch.
-  const handleSocialSaved = (detail: OutreachDetail) => {
+  const handleSocialSaved = (
+    detail: OutreachDetail,
+    replacedDraftId: number | null,
+  ) => {
     seedOutreachDetail(detail)
     setOutreaches([
       { ...detail, outreachType: 'socialMedia' },
-      ...(outreaches ?? []),
+      ...(outreaches ?? []).filter((o) => o.id !== replacedDraftId),
     ])
   }
 
@@ -313,7 +362,11 @@ const OutreachHubContent = ({
   // Status is in_progress (not completed) to match what
   // phoneBankingList.service.ts actually creates — historyStatus.util.ts
   // maps that to "In progress" for the native channels.
-  const handlePhoneBankingSaved = (outreachId: number, name: string) => {
+  const handlePhoneBankingSaved = (
+    outreachId: number,
+    name: string,
+    replacedDraftId: number | null,
+  ) => {
     setOutreaches([
       {
         id: outreachId,
@@ -326,7 +379,7 @@ const OutreachHubContent = ({
         // bottom despite being prepended.
         createdAt: new Date().toISOString(),
       },
-      ...(outreaches ?? []),
+      ...(outreaches ?? []).filter((o) => o.id !== replacedDraftId),
     ])
   }
 
@@ -428,11 +481,15 @@ const OutreachHubContent = ({
         onClose={() => {
           setSocialFlowOpen(false)
           setComposeSeeds(null)
+          setSocialResumeDraft(null)
         }}
         onSaved={handleSocialSaved}
+        savesDrafts={!keepsOneDraft}
+        resumeDraft={socialResumeDraft}
+        onDraftSaved={refetchOutreaches}
         prefill={composeSeeds?.socialPrefill}
         tracker={composeSeeds?.tracker}
-        source={composeFlowSource}
+        source={socialResumeDraft ? 'draft' : composeFlowSource}
       />
       <RobocallFlow
         open={robocallFlowOpen}
@@ -460,10 +517,14 @@ const OutreachHubContent = ({
           setPhoneBankingFlowOpen(false)
           setComposeSeeds(null)
           setTilePreselect(null)
+          setPhoneBankingResumeDraft(null)
         }}
         onSaved={handlePhoneBankingSaved}
+        savesDrafts={!keepsOneDraft}
+        resumeDraft={phoneBankingResumeDraft}
+        onDraftSaved={refetchOutreaches}
         tracker={composeSeeds?.tracker}
-        source={composeFlowSource}
+        source={phoneBankingResumeDraft ? 'draft' : composeFlowSource}
         preselectedListId={composeSeeds?.listId ?? tilePreselect?.listId}
         preselectedRecommendedVariant={
           composeSeeds?.recommendedVariant ?? tilePreselect?.recommendedVariant

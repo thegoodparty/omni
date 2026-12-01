@@ -775,6 +775,23 @@ export type APIEndpoints = {
     Response: OutreachDetail
   }
 
+  // An official's saved social and phone banking drafts: org-scoped with no
+  // campaign, never capped. 404 for a row that isn't this org's Serve draft.
+  'POST /v1/outreach/serve/drafts': {
+    Request: CreateOutreachDraftRequest
+    Response: OutreachDetail
+  }
+
+  'PUT /v1/outreach/serve/drafts/:id': {
+    Request: UpdateOutreachDraftRequest
+    Response: OutreachDetail
+  }
+
+  'DELETE /v1/outreach/serve/drafts/:id': {
+    Request: {}
+    Response: undefined
+  }
+
   // Serve's org-scoped list/detail reads (ENG-10970): siblings of
   // `GET /v1/outreach` / `GET /v1/outreach/:id`, scoped by organizationSlug
   // rather than campaignId. Empty array is a valid response (a fresh org has

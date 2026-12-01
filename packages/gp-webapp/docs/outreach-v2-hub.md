@@ -107,6 +107,26 @@ row (membership decides once it loads; until then the campaign's `isPro`,
 which gp-api caps drafts by). `Outreach - Draft Saved`, `Draft Resumed` and `Draft Deleted` carry
 `outreachEventProps` (medium, product, list, outreach id), keeping `channel`.
 
+**A paid campaign's social post and call list, and every office's, save the
+same way** (`savesDrafts` on `SocialFlow` and `PhoneBankingFlow`: the hub
+passes it for a paid campaign, `ConstituentOutreachPage` always). The flow's
+state rides in `draftState` (step, purpose, tone, the message or script, and
+platforms or sheet count, plus the question or event a call list was drafted
+for) through `helpers/createOutreachDraft`'s `createFlowDraft` /
+`updateFlowDraft`: `/v1/outreach/drafts` on Win, `/v1/outreach/serve/drafts`
+on Serve. Social first saves leaving compose; phone banking leaving the script
+(it carries the picked list as `voterFileFilterId`). Exit saves once more with
+"Draft saved". A free campaign keeps today's Discard prompt, and a chat card's
+post or list (it carries a proposal link) and a civic panel invite never
+save. The finished save or create sends `sourceDraftOutreachId`, gp-api
+deletes the draft in the same write, and `onSaved` hands the page that id to
+drop from history. These drafts reopen only from their own row
+(`resumeDraft`), on the step they were left at; a call list whose saved list
+is gone reopens on choosing one. Their drawer CTA reads "Finish post" or
+"Finish outreach", their pill reads Draft on both products (nothing to clear),
+and their People and Results cells read a dash. A Serve one deletes through
+`DELETE /v1/outreach/serve/drafts/:id`.
+
 **A `draft` row opens the details drawer like every other row, and the
 drawer is where it is finished or discarded** (design: the drawer's `verify`
 footer). `OutreachDetailsDrawer` takes the hub's `membership`, so the row's

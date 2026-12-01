@@ -95,6 +95,14 @@ export const draftLabelFor = (
   row: HistoryRow,
   membership: MembershipState | null,
 ): string | null => {
+  // A social post or call list has nothing to clear: it is saved by a paid
+  // campaign or an office, and finishing it costs nothing.
+  if (
+    row.outreachType === 'socialMedia' ||
+    row.outreachType === 'nativePhoneBanking'
+  ) {
+    return DRAFT_LABELS.ready
+  }
   if (!membership) return null
   // Only the texting channels gate on TCR/CV verification — a robocall or
   // other Pro-only draft has nothing left to clear but the send itself.
