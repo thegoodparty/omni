@@ -26,6 +26,10 @@ export const CreateOutreachDraftRequestSchema = z
     // When a paid candidate plans to send it. A draft is not scheduled, so
     // this never becomes the send's date until the resume schedules it.
     plannedSendAt: z.coerce.date().optional(),
+    // How many people the list reached when the draft was saved, for the
+    // history row. Display only: a draft holds the list, not its members, and
+    // the send recounts at schedule time.
+    plannedRecipientCount: z.coerce.number().int().nonnegative().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.outreachType === 'robocall' && data.proposalKey) {

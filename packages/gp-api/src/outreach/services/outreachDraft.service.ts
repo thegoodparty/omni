@@ -53,6 +53,7 @@ type P2pDraftFields = {
   voterFileFilterId: number
   trackerTaskId: string | undefined
   plannedSendAt: Date | undefined
+  plannedRecipientCount: number | undefined
 }
 
 // A free campaign keeps one draft per channel, so the wizard resumes it rather
@@ -145,6 +146,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
       voterFileFilterId: input.voterFileFilterId,
       trackerTaskId: input.trackerTaskId,
       plannedSendAt: input.plannedSendAt,
+      plannedRecipientCount: input.plannedRecipientCount,
     }
     return input.proposalKey
       ? await this.saveProposalP2pDraft(campaign, input.proposalKey, fields)
@@ -297,6 +299,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
             voterFileFilterId: input.voterFileFilterId,
             trackerTaskId: input.trackerTaskId,
             plannedSendAt: input.plannedSendAt,
+            plannedRecipientCount: input.plannedRecipientCount,
           },
         })
         await tx.outreachRobocall.create({
@@ -361,6 +364,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
       voterFileFilterId: input.voterFileFilterId,
       trackerTaskId: input.trackerTaskId,
       plannedSendAt: input.plannedSendAt ?? null,
+      plannedRecipientCount: input.plannedRecipientCount ?? null,
       ...(imageUrl ? { imageUrl } : {}),
     })
     if (imageUrl && row.imageUrl && row.imageUrl !== imageUrl) {
@@ -398,6 +402,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
             voterFileFilterId: input.voterFileFilterId,
             trackerTaskId: input.trackerTaskId,
             plannedSendAt: input.plannedSendAt ?? null,
+            plannedRecipientCount: input.plannedRecipientCount ?? null,
           },
         })
         if (count === 0) throw draftNoLongerDraft()

@@ -96,6 +96,10 @@ capped: it saves a draft for every send it builds ahead of time. A draft may
 carry `plannedSendAt`, the day the candidate plans to send it; it is its own
 column and never `date`, because the send and hold sweeps read `date` and a
 draft is not a send (`docs/adr/2026-12-01-outreach-draft-planned-send-at-is-its-own-column.md`).
+It may also carry `plannedRecipientCount`, how many people its list reached
+when it was saved, which the history's People column shows. That is its own
+column too, never `textCount`: wave funding reads `textCount` on draft rows to
+bill, and this number comes from the client, so it is display only.
 `PUT /outreach/drafts/:id` replaces a draft's fields in place (the flow saves
 on every step and on Exit): a texting draft keeps its image unless a new file
 rides along, and a robocall draft's new recording is compliance-checked like a

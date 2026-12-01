@@ -116,6 +116,10 @@ model Outreach {
   // send and hold sweeps read: a draft must not be picked up as a send.
   // Copied into the send's own date by the flow at resume.
   plannedSendAt                     DateTime?                          @map("planned_send_at")
+  // How many people a draft's list reached when it was saved, shown on the
+  // history row. Draft-only and never `textCount`, which wave funding reads
+  // to bill: this number comes from the client and is display only.
+  plannedRecipientCount             Int?                               @map("planned_recipient_count")
   // The user's local calendar day for the send ("YYYY-MM-DD"), captured
   // from the offset-annotated create payload. `date` is a UTC instant, so
   // deriving the day from it at finalize time shifts evening sends onto

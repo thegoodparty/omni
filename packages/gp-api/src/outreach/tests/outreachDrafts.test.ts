@@ -141,9 +141,10 @@ const postForm = (form: FormData) =>
 
 const createP2pDraft = (
   name = 'Weekend texts',
-  { proposalKey, listId = filterId } = {} as {
+  { proposalKey, listId = filterId, plannedRecipientCount } = {} as {
     proposalKey?: string
     listId?: number
+    plannedRecipientCount?: number
   },
 ) => {
   const form = new FormData()
@@ -151,6 +152,9 @@ const createP2pDraft = (
   form.append('name', name)
   form.append('voterFileFilterId', String(listId))
   if (proposalKey) form.append('proposalKey', proposalKey)
+  if (plannedRecipientCount !== undefined) {
+    form.append('plannedRecipientCount', String(plannedRecipientCount))
+  }
   form.append('script', 'Hi {first_name}, this is Jane. Reply STOP to opt out.')
   form.append('file', Buffer.from('fake-image-bytes'), {
     filename: 'image.png',
@@ -638,6 +642,21 @@ describe('GET /v1/outreach', () => {
     expect(res.status).toBe(HttpStatus.OK)
     const ids = res.data.map((row: { id: number }) => row.id)
     expect(ids).toContain(created.data.id)
+  })
+
+  it('lists a draft with the people its list reached, and no send counts', async () => {
+    const created = await createP2pDraft('Weekend texts', {
+      plannedRecipientCount: 31705,
+    })
+
+    const res = await service.client.get('/v1/outreach', orgHeaders())
+
+    const listed = res.data.find(
+      (row: { id: number }) => row.id === created.data.id,
+    )
+    expect(listed.plannedRecipientCount).toBe(31705)
+    expect(listed.textCount).toBeNull()
+    expect(listed.billableTextCount).toBeNull()
   })
 
   // A declined pay-time hold leaves the robocall pending_payment on the spine
@@ -1528,12 +1547,17 @@ describe('drafts for a paid campaign', () => {
   it('keeps the planned send time on a robocall draft', async () => {
     const res = await service.client.post(
       '/v1/outreach/drafts',
-      { ...robocallDraftBody(), plannedSendAt: PLANNED },
+      {
+        ...robocallDraftBody(),
+        plannedSendAt: PLANNED,
+        plannedRecipientCount: 1200,
+      },
       orgHeaders(),
     )
 
     expect(res.status).toBe(HttpStatus.CREATED)
     expect(res.data.plannedSendAt).toBe(PLANNED)
+    expect(res.data.plannedRecipientCount).toBe(1200)
     expect(res.data.date).toBeNull()
   })
 })
@@ -1553,6 +1577,7 @@ describe('PUT /v1/outreach/drafts/:id', () => {
     form.append('voterFileFilterId', String(filterId))
     form.append('script', 'Hi {first_name}, Jane again. Reply STOP to opt out.')
     form.append('plannedSendAt', '2026-12-15T15:00:00.000Z')
+    form.append('plannedRecipientCount', '842')
     if (withImage) {
       form.append('file', Buffer.from('new-image-bytes'), {
         filename: 'new-image.png',
@@ -1572,6 +1597,7 @@ describe('PUT /v1/outreach/drafts/:id', () => {
     expect(res.data.name).toBe('Renamed texts')
     expect(res.data.script).toContain('Jane again')
     expect(res.data.plannedSendAt).toBe('2026-12-15T15:00:00.000Z')
+    expect(res.data.plannedRecipientCount).toBe(842)
     expect(res.data.imageUrl).toBe(`https://${ASSET_DOMAIN}/${IMAGE_KEY}`)
     expect(res.data.status).toBe(OutreachStatus.draft)
     expect(uploadFile).not.toHaveBeenCalled()
@@ -1667,12 +1693,14 @@ describe('PUT /v1/outreach/drafts/:id', () => {
         ...robocallDraftBody(),
         name: 'Renamed robocall',
         callbackNumber: '+15125550199',
+        plannedRecipientCount: 640,
       },
       orgHeaders(),
     )
 
     expect(res.status).toBe(HttpStatus.OK)
     expect(res.data.name).toBe('Renamed robocall')
+    expect(res.data.plannedRecipientCount).toBe(640)
     expect(res.data.robocall?.audioKey).toBe(AUDIO_KEY)
     expect(res.data.robocall?.callbackNumber).toBe('+15125550199')
     expect(deleteObject).not.toHaveBeenCalled()
