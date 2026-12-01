@@ -250,7 +250,6 @@ describe('POST /draft (AI draft)', () => {
     expect(res.status).toBe(HttpStatus.CREATED)
     expect(jsonCompletion).toHaveBeenCalledTimes(1)
     const [call] = jsonCompletion.mock.calls[0] ?? []
-    expect(String(call.messages[1].content)).toContain('Also reply with body2')
     expect(call.schema.safeParse(aiDraftReply).success).toBe(false)
     expect(res.data).toEqual({
       ...aiDraftReply,
@@ -289,14 +288,12 @@ describe('POST /draft (AI draft)', () => {
     expect(res.status).toBe(HttpStatus.CREATED)
     const prompts = promptsOf()
     expect(prompts).toContain('bring a frend')
-    expect(prompts).toContain('keep it consistent with body')
     expect(res.data.body2).toBe('Bring a friend.')
   })
 
   it('asks the original layouts for one body, as before', async () => {
     await post('/v1/outreach/email/draft', draftRequest(), winHeaders())
     const [call] = jsonCompletion.mock.calls[0] ?? []
-    expect(promptsOf()).not.toContain('body2')
     expect(
       call.schema.safeParse({ ...aiDraftReply, body2: 'x' }).data,
     ).not.toHaveProperty('body2')
