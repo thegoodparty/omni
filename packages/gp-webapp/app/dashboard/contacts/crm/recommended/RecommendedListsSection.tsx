@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Button, LockIcon, ProBadge, Skeleton } from '@styleguide'
+import { Button, Skeleton } from '@styleguide'
+import { ProLockedLockup } from 'app/dashboard/shared/plan/ProLockedLockup'
 import {
   ROBOCALL_FREE_OFFER_VARIANT,
   type RecommendedList,
@@ -64,15 +65,7 @@ export default function RecommendedListsSection() {
 
   const body = !canUseProFeatures ? (
     <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-border bg-card px-4 py-6">
-      <div className="flex items-center gap-2">
-        <ProBadge />
-        <span
-          aria-label="Locked"
-          className="inline-flex size-6 items-center justify-center rounded-full bg-primary-light text-muted-foreground"
-        >
-          <LockIcon className="size-3.5" />
-        </span>
-      </div>
+      <ProLockedLockup />
       <p className="text-sm text-muted-foreground">
         Recommended voter lists are a Pro feature. Upgrade to see who to reach
         and why.
