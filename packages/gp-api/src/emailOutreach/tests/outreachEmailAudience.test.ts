@@ -170,9 +170,17 @@ const prepare = async (outreachEmailId: number) => {
 }
 
 // One full page plus a short one: the least that takes a second delivery.
-// Every row is a write, and the single prepare worker holds up the next test
-// while it works.
 const AUDIENCE_PAST_ONE_PAGE = MAX_RESULTS_PER_PAGE + 500
+// Only every thousandth person has an email, so the pages stay full while
+// the send writes a handful of rows. Writing a row per person held the
+// single prepare worker past settle() on a loaded CI runner, and the next
+// test's job waited behind it.
+const SPARSE_EMAIL_EVERY = 1000
+const sparseEmail = (index: number) =>
+  index % SPARSE_EMAIL_EVERY === 0 ? `person${index}@example.com` : null
+const SPARSE_AUDIENCE_WITH_EMAIL = Math.ceil(
+  AUDIENCE_PAST_ONE_PAGE / SPARSE_EMAIL_EVERY,
+)
 
 describe('prepare resolves the audience', () => {
   it('reads only the pages the cap needs from a very large list', async () => {
@@ -209,7 +217,7 @@ describe('prepare resolves the audience', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const start = new Date()
     vi.setSystemTime(start)
-    const { pages } = stubAudience(AUDIENCE_PAST_ONE_PAGE)
+    const { pages } = stubAudience(AUDIENCE_PAST_ONE_PAGE, sparseEmail)
     vi.spyOn(
       service.app.get(ContactsService),
       'findContactsForFilter',
@@ -219,13 +227,13 @@ describe('prepare resolves the audience', () => {
       pages.push({ afterId: pagination.afterId, length: 10_000 })
       return page(
         Array.from({ length: 10_000 }, (_, i) =>
-          makePerson(personId(i), `person${i}@example.com`),
+          makePerson(personId(i), sparseEmail(i)),
         ),
       )
     })
     const send = vi.spyOn(service.app.get(JobsService), 'send')
     const { outreachEmailId } = await pendingSend({
-      recipientCap: AUDIENCE_PAST_ONE_PAGE,
+      recipientCap: SPARSE_AUDIENCE_WITH_EMAIL,
       warmingStep: 2,
     })
 
@@ -243,7 +251,7 @@ describe('prepare resolves the audience', () => {
     expect(row.audienceCursor).toBe(personId(AUDIENCE_PAST_ONE_PAGE - 1))
     expect(row.preparedAt).not.toBeNull()
     expect(await recipientsOf(outreachEmailId)).toHaveLength(
-      AUDIENCE_PAST_ONE_PAGE,
+      SPARSE_AUDIENCE_WITH_EMAIL,
     )
   })
 
