@@ -108,10 +108,16 @@ export class OrdinanceCodePersistService extends createPrismaBase(
       if (!raw) throw new Error('artifact is missing or empty')
       const artifact = OrdinanceArtifactSchema.parse(JSON.parse(raw))
       await this.persistRecord(
-        run,
+        {
+          runId: run.runId,
+          organizationSlug: run.organizationSlug,
+          createdAt: run.createdAt,
+          artifactBucket: run.artifactBucket,
+          artifactKey: run.artifactKey,
+          agentRunId: null,
+          experimentRunId: run.runId,
+        },
         artifact,
-        run.artifactBucket,
-        run.artifactKey,
       )
     } catch (error) {
       this.logger.error(
@@ -131,41 +137,47 @@ export class OrdinanceCodePersistService extends createPrismaBase(
   }
 
   private async persistRecord(
-    run: ExperimentRun,
+    source: {
+      runId: string
+      organizationSlug: string
+      createdAt: Date
+      artifactBucket?: string | null
+      artifactKey?: string | null
+      agentRunId: string | null
+      experimentRunId: string | null
+    },
     artifact: OrdinanceArtifact,
-    artifactBucket: string,
-    artifactKey: string,
   ): Promise<void> {
     // An artifactKey pointing at another run's or org's artifact must never
     // write this org's record, so refuse to persist unless the artifact was
     // generated for exactly this run and org.
-    if (artifact.organization_slug !== run.organizationSlug) {
+    if (artifact.organization_slug !== source.organizationSlug) {
       throw new Error(
         `artifact org ${artifact.organization_slug} does not match ` +
-          `run org ${run.organizationSlug}`,
+          `run org ${source.organizationSlug}`,
       )
     }
     // the experiment contract sanctions 'unknown' when the runner env lacks
     // RUN_ID; only a concrete mismatching id indicates a mispointed artifact
     if (
       artifact.generated_for_run_id !== 'unknown' &&
-      artifact.generated_for_run_id !== run.runId
+      artifact.generated_for_run_id !== source.runId
     ) {
       throw new Error(
         `artifact run ${artifact.generated_for_run_id} does not match ` +
-          `run ${run.runId}`,
+          `run ${source.runId}`,
       )
     }
 
     await this.client.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${ORDINANCE_PERSIST_ADVISORY_LOCK_KEY}::integer, hashtext(${run.organizationSlug})::integer)`
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${ORDINANCE_PERSIST_ADVISORY_LOCK_KEY}::integer, hashtext(${source.organizationSlug})::integer)`
       const existing = await tx.ordinanceCodeRecord.findUnique({
-        where: { organizationSlug: run.organizationSlug },
+        where: { organizationSlug: source.organizationSlug },
         include: { experimentRun: { select: { createdAt: true } } },
       })
 
       // SQS redelivery replays a result the record already reflects.
-      if (existing?.experimentRunId === run.runId) return
+      if (existing?.experimentRunId === source.runId) return
 
       // An older run's late result must never overwrite what a newer run
       // already verified. Compare dispatch times run-to-run — verifiedAt is
@@ -175,13 +187,13 @@ export class OrdinanceCodePersistService extends createPrismaBase(
       if (
         existing &&
         producingRunCreatedAt &&
-        isBefore(run.createdAt, producingRunCreatedAt)
+        isBefore(source.createdAt, producingRunCreatedAt)
       ) {
         this.logger.info(
           {
-            runId: run.runId,
-            organizationSlug: run.organizationSlug,
-            runCreatedAt: run.createdAt,
+            runId: source.runId,
+            organizationSlug: source.organizationSlug,
+            runCreatedAt: source.createdAt,
             recordRunCreatedAt: producingRunCreatedAt,
           },
           'ordinance persist skipped: run older than current record',
@@ -194,11 +206,11 @@ export class OrdinanceCodePersistService extends createPrismaBase(
       // that actually found the code.
       if (existing?.codeFound && !artifact.code_found) {
         const supersededNote =
-          `run ${run.runId} at ${artifact.generated_at} concluded ` +
+          `run ${source.runId} at ${artifact.generated_at} concluded ` +
           `${artifact.data_quality}; record retained`
         if (existing.supersededNote === supersededNote) return
         await tx.ordinanceCodeRecord.update({
-          where: { organizationSlug: run.organizationSlug },
+          where: { organizationSlug: source.organizationSlug },
           data: { supersededNote },
         })
         return
@@ -212,18 +224,23 @@ export class OrdinanceCodePersistService extends createPrismaBase(
         place: artifact.jurisdiction.place,
         state: artifact.jurisdiction.state,
         verifiedEvidence: artifact.jurisdiction.verified_evidence,
-        artifactBucket,
-        artifactKey,
+        artifactBucket: source.artifactBucket ?? null,
+        artifactKey: source.artifactKey ?? null,
         // Clamp to now: an agent-authored future timestamp must not freeze the
         // org out of its refresh cycle by pushing verifiedAt past every cutoff.
         verifiedAt: min([parseISO(artifact.generated_at), new Date()]),
-        experimentRunId: run.runId,
+        // Exactly one engine's link survives a write: a revert-era build writes
+        // experimentRunId and leaves agentRunId alone, so naming this run's own
+        // column and clearing the other is what keeps every reader pointed at
+        // the run that actually wrote this record.
+        agentRunId: source.agentRunId,
+        experimentRunId: source.experimentRunId,
         supersededNote: null,
       }
 
       await tx.ordinanceCodeRecord.upsert({
-        where: { organizationSlug: run.organizationSlug },
-        create: { organizationSlug: run.organizationSlug, ...data },
+        where: { organizationSlug: source.organizationSlug },
+        create: { organizationSlug: source.organizationSlug, ...data },
         update: data,
       })
     })

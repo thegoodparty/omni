@@ -1,6 +1,6 @@
 ---
 title: Universal Judge verdicts follow confirmed changes on individual cases
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-11-25
 code: ['#4075']
@@ -9,7 +9,7 @@ scope:
   - packages/judge/src/stats.ts
   - packages/judge/src/reporter.ts
 supersedes: []
-superseded_by:
+superseded_by: 2026-11-30-a-suite-is-worse-only-when-a-case-repeats-a-strong-regression.md
 ---
 
 # Universal Judge verdicts follow confirmed changes on individual cases

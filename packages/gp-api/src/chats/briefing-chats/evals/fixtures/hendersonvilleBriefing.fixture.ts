@@ -17,6 +17,7 @@ const briefing: MeetingBriefing = {
   meetingTime: '6:30 PM',
   meetingTimezone: 'America/New_York',
   experimentRunId: 'run-hville-2026-05-19',
+  agentRunId: null,
   artifactBucket: 'briefing-artifacts',
   artifactKey: 'office-hendersonville-council/2026-05-19.md',
   createdAt: new Date('2026-05-12T12:00:00.000Z'),

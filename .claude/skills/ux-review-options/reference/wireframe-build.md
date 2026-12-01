@@ -69,7 +69,7 @@ Cards are 12px radius with a 1px border. Don't change those.
 
 ## Wireframe feel
 
-- **Neutral surfaces.** Page background `--brand-surface-secondary`, panels
+- **Neutral surfaces.** Page background `--base-muted`, panels
   `--brand-surface-primary` or `--brand-surface-tertiary`, text from the
   `--brand-text-*` tokens, borders `--brand-border-primary`. Blue
   (`--goodparty-blue-500`) shows only on the main action per screen, links and

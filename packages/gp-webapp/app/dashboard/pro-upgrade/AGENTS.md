@@ -58,7 +58,7 @@ charged through the other.
   (no stepper, one line item for the difference). `from=pro` rides the
   success return URL so the success step knows only the difference was paid.
 - **Copy and navigation (Nov 23 boards).** Guidance's Payment row reads
-  "...for $299, one payment for your whole race."; Back off it goes to the page
+  "...for $299, one payment for your whole campaign."; Back off it goes to the page
   that carried the candidate in (`back=<path>` on the entry URL, set by
   `planCheckoutHref`'s third argument from the plans page,
   exact-path allowlist like `returnTo`, which also keeps a plans page's own

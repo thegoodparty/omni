@@ -58,7 +58,7 @@ const GuidanceStep = (): React.JSX.Element => {
   )
   const allRows = buildRows(
     planPricing
-      ? `Add your payment details to activate ${planName} for ${planPrice}, one payment for your whole race.`
+      ? `Add your payment details to activate ${planName} for ${planPrice}, one payment for your whole campaign.`
       : SUBSCRIPTION_PAYMENT_BODY,
   )
   const { smsCompliance, smsCutoffDate, generalElectionDate } =

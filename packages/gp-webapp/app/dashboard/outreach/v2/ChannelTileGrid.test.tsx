@@ -222,7 +222,7 @@ describe('ChannelTileGrid — SMS tile once gp-api closes texting', () => {
       const onCreateSms = vi.fn()
       renderGrid({ onCreateSms })
 
-      expect(screen.getByText('Not available for this race')).toBeVisible()
+      expect(screen.getByText('Not available for this campaign')).toBeVisible()
       await user.hover(screen.getByText('SMS'))
 
       expect(

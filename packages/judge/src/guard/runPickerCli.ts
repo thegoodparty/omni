@@ -1,14 +1,22 @@
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { NoObjectGeneratedError } from 'ai'
 import { z } from 'zod'
 import { createJudgeModel } from '../judgeModel'
-import { CODE_MAP, type SuiteDirectory } from './codeMap'
+import { CODE_MAP } from './codeMap'
 import { PICKER_MODEL, PickerOutputSchema } from './picker'
+import { suiteDirectoriesFrom, suiteOfEvalFile } from './reach'
 import { runPicker, type CallPicker } from './runPicker'
-import { unsweepableReasonFor } from './sweepable'
+import { parsePreviewAgents, unsweepableReasonFor } from './sweepable'
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..')
+
+const PREVIEW_AGENTS_FILE = 'packages/gp-api/deploy/agentsOnGpApi.ts'
 
 const EnvSchema = z.object({
   GUARD_CHANGED_PATHS_FILE: z.string().min(1),
@@ -24,9 +32,6 @@ const readLines = (file: string): string[] =>
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l.length > 0)
-
-const stemOf = (evalFile: string): string =>
-  path.posix.basename(evalFile, '.eval.ts')
 
 // A schema failure keeps the model's raw text, so runPicker can save it as a
 // debugging artifact and fall back to the floor.
@@ -56,25 +61,11 @@ export const main = async (): Promise<void> => {
     .map((s) => s.trim())
     .filter((s) => s.length > 0)
   const evalFiles = readLines(env.GUARD_EVAL_FILES_FILE)
-  const registryIds = evalFiles.map(stemOf)
-
-  const suiteDirectories: SuiteDirectory[] = []
-  for (const file of evalFiles) {
-    const dir = `${path.posix.dirname(file)}/`
-    const existing = suiteDirectories.findIndex((d) => d.path === dir)
-    if (existing === -1) {
-      suiteDirectories.push({ path: dir, suites: [stemOf(file)] })
-    } else {
-      const entry = suiteDirectories[existing]
-      suiteDirectories[existing] = {
-        path: dir,
-        suites: [...(entry?.suites ?? []), stemOf(file)],
-      }
-    }
-  }
+  const registryIds = evalFiles.map(suiteOfEvalFile)
+  const suiteDirectories = suiteDirectoriesFrom(evalFiles)
 
   const readEvalAtHead = (suite: string): string | undefined => {
-    const file = evalFiles.find((f) => stemOf(f) === suite)
+    const file = evalFiles.find((f) => suiteOfEvalFile(f) === suite)
     if (file === undefined) return undefined
     // Paths are repo-relative; the CLI runs from packages/judge.
     const absolute = path.resolve(REPO_ROOT, file)
@@ -86,6 +77,18 @@ export const main = async (): Promise<void> => {
     }
   }
 
+  const previewAgents = parsePreviewAgents(
+    existsSync(path.resolve(REPO_ROOT, PREVIEW_AGENTS_FILE))
+      ? readFileSync(path.resolve(REPO_ROOT, PREVIEW_AGENTS_FILE), 'utf8')
+      : '',
+  )
+  if (previewAgents === undefined) {
+    console.log(
+      `::warning::could not read PREVIEW_AGENTS_ON_GP_API from ${PREVIEW_AGENTS_FILE}; ` +
+        'suites a preview cannot run are not skipped',
+    )
+  }
+
   const result = await runPicker(
     {
       changedPaths,
@@ -95,7 +98,10 @@ export const main = async (): Promise<void> => {
       suiteDirectories,
       registryIds,
     },
-    { callPicker, unsweepableReason: unsweepableReasonFor(readEvalAtHead) },
+    {
+      callPicker,
+      unsweepableReason: unsweepableReasonFor(readEvalAtHead, previewAgents),
+    },
   )
 
   writeOutput(env.GITHUB_OUTPUT, 'final_suites', result.finalSuites.join(','))
@@ -103,6 +109,8 @@ export const main = async (): Promise<void> => {
   writeOutput(env.GITHUB_OUTPUT, 'failure_reason', result.failureReason ?? '')
   writeOutput(env.GITHUB_OUTPUT, 'title', result.title)
   writeOutput(env.GITHUB_OUTPUT, 'summary', result.summary)
+  writeOutput(env.GITHUB_OUTPUT, 'model_called', String(result.modelCalled))
+  writeOutput(env.GITHUB_OUTPUT, 'skipped_note', result.skippedNote)
 
   if (result.rawOutput !== undefined) {
     writeFileSync(env.GUARD_RAW_OUTPUT_FILE, result.rawOutput, 'utf8')
@@ -115,9 +123,11 @@ export const main = async (): Promise<void> => {
 
   console.log(
     `::notice::guard picker: status=${result.pickerStatus} ` +
+      `model_called=${result.modelCalled} ` +
       `final=${result.finalSuites.join(',') || '(none)'} ` +
       `added=${result.added.map((a) => a.suite).join(',') || '(none)'} ` +
-      `dropped=${result.droppedIds.join(',') || '(none)'} ` +
+      `dropped=${result.dropped.map((d) => d.suite).join(',') || '(none)'} ` +
+      `over_cap=${result.overCap.map((a) => a.suite).join(',') || '(none)'} ` +
       `unsweepable=${
         result.unsweepable.map((s) => s.suite).join(',') || '(none)'
       }`,

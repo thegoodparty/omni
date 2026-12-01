@@ -28,6 +28,12 @@ export type EmailStep = (typeof EMAIL_STEP_ORDER)[number]
 export const emailDraftHref = (id: number): string =>
   `/dashboard/outreach/email?draft=${id}`
 
+// A photo_letter draft (made through the API or an agent) holds a signature
+// and a second photo this flow can't read back, and every save replaces the
+// whole draft, so opening one here would erase them.
+export const editsInFlow = (draft: Pick<EmailDraft, 'content'>): boolean =>
+  draft.content.layout !== 'photo_letter'
+
 // The warming ladder from the TDD, indexed by the sender's `warmingStep`.
 const WARMING_CAPS = [1_000, 5_000, 25_000, 100_000, 250_000] as const
 
