@@ -53,7 +53,7 @@ anything else, from the repo root, and fix what is missing without asking:
   session has neither unless the person added `VERCEL_TOKEN` to the cloud
   environment's variables. If neither works, tell the person now, before the
   work starts, not at the end: the run goes on, and they can add the token
-  (a Vercel access token on the good-party team) to publish next time. A
+  to publish next time, as `docs/development.md` "Cloud sessions" says. A
   local path is no use from a cloud session, so there the hand-back
   publishes `index.html` with the session's Claude Artifact tool if it has
   one, and otherwise says the page is unpublished.

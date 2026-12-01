@@ -120,6 +120,17 @@ The default sample is 250 residents.
 If you'd rather set up by hand: `nvm use`, `npm install`, then copy each app's
 `.env.example` / `.env.local` template before starting it.
 
+## Cloud sessions (Claude Code on the web)
+
+A cloud session starts from a fresh clone with none of your laptop's logins,
+so `npx vercel login` is missing and agents can't publish artifacts
+(`.claude/skills/artifacts/`, which `gp-design` and `build-shape` use). To
+publish from one, add `VERCEL_TOKEN` to your cloud environment's environment
+variables. Make the token at https://vercel.com/account/tokens with your
+goodparty.org account, scoped to the good-party team, with an expiry.
+`publish.sh` picks it up on its own. The token acts as you: keep it in your own
+environment, and never paste it into a chat, a file or a commit.
+
 ## Patched dependencies
 
 `patches/` holds `patch-package` patches that the root `postinstall` applies to
