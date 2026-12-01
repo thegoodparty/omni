@@ -22,6 +22,7 @@ import { PlanBadge } from '../plan/PlanBadge'
 import { MEMBERSHIP_COPY, membershipPlanCopy } from './membershipCopy'
 import { ProPitchDialog } from './ProPitchDialog'
 import { PinDialog } from './PinDialog'
+import { useSeeAllPlans } from 'app/dashboard/shared/plan/useSeeAllPlans'
 
 export type MembershipAction = 'pitch' | 'verify' | 'pin' | 'schedule' | null
 
@@ -112,6 +113,7 @@ export const MembershipBanner = (): React.JSX.Element | null => {
   const { ready, state, tcrCompliance } = useMembershipState()
   const { smsCompliance, smsCutoffDate } = useSmsCompliance()
   const planPitch = usePlanPitch()
+  const seeAllPlans = useSeeAllPlans()
   const [pitchOpen, setPitchOpen] = useState(false)
   const [pinOpen, setPinOpen] = useState(false)
 
@@ -137,7 +139,7 @@ export const MembershipBanner = (): React.JSX.Element | null => {
     if (action === 'pitch') {
       // Flag on, the banner opens the plan comparison page instead of the
       // pitch dialog.
-      if (planPitch.enabled) router.push(planPitch.allPlansHref)
+      if (planPitch.enabled) seeAllPlans.go(planPitch.allPlansHref)
       else setPitchOpen(true)
     } else if (action === 'verify') router.push(CAMPAIGN_VERIFICATION_PATH)
     else if (action === 'pin') setPinOpen(true)

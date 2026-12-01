@@ -288,7 +288,10 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    crops each control the design adds (not under `data-source`, not
    `data-inert`) at rest, on hover and on keyboard focus in
    `screens/controls/`, reporting a step it can't take and a control with
-   no visible focus. Run it once per batch of fixes, not after each fix: fix
+   no visible focus. It reports a screen no exported path reaches, and it
+   opens every menu, select and popover trigger on every screen, in the
+   review page's phone frame and at 1280, reporting any open menu, popover,
+   drawer or dialog the frame cuts off (`learned.md` rule 50). Run it once per batch of fixes, not after each fix: fix
    everything a run reports, then run it again; after a fix to a few
    screens, `--only a/editor,a/review` reshoots just those. Fix every
    accessibility line on markup the design adds; one on a screen copied as
@@ -341,7 +344,9 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
     with a goodparty.org account that can assign `*.artifacts.goodparty.org`
     aliases. If `publish.sh` deploys but can't assign the alias, stop: don't
     share the raw deployment URL, tell the person their Vercel account needs
-    that access, and hand back the local `index.html` meanwhile.
+    that access, and hand back the local `index.html` meanwhile. With no
+    `vercel login` and no `VERCEL_TOKEN` (step 0 of `SKILL.md` already told
+    the person), hand back the local `index.html` the same way.
     Then open the published page, `?view=desktop` and `?view=build`, at 1280
     and 375: the views show only the flow or the build shape, with the whole
     bottom bar in view. The artifact host adds a bar to every page, so a page
