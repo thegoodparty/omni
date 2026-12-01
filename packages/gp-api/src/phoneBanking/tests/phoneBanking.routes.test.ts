@@ -699,7 +699,7 @@ describe('phone banking routes', () => {
         orgHeaders(),
       )
       expect(res.status).toBe(400)
-      expect(res.data.message).toContain('try again to get the next batch')
+      expect(res.data.message).toContain('Try again to get the next batch')
     })
 
     it('a prior-batch person whose number got suppressed 400s as empty, not exhausted', async () => {
