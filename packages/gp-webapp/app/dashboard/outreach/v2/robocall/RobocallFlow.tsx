@@ -766,10 +766,21 @@ export const RobocallFlow = ({
     if (!audience.selectedListId || !audioUpload.key || !callbackNumber) {
       return null
     }
+    const audioKey = audioUpload.key
     return createRobocallDraft(
-      draftFields(audience.selectedListId, audioUpload.key, callbackNumber),
-    )
+      draftFields(audience.selectedListId, audioKey, callbackNumber),
+    ).then((result) => {
+      if (result.draft) savedAudioKeyRef.current = audioKey
+      return result
+    })
   }
+
+  // The recording the saved draft holds. Going Back to re-record drops the
+  // new upload, so a save before the next recording keeps this one.
+  const savedAudioKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (open) savedAudioKeyRef.current = null
+  }, [open])
 
   // What every save of this call writes, a full replace on an update.
   const draftFields = (
@@ -793,12 +804,17 @@ export const RobocallFlow = ({
   // A paid candidate's saves after the first. A reopened draft that was not
   // re-recorded keeps the recording it was saved with.
   const updateDraftRow = async (id: number) => {
-    const audioKey = audioUpload.key ?? savedDraft?.robocall?.audioKey
+    const audioKey =
+      audioUpload.key ??
+      savedAudioKeyRef.current ??
+      savedDraft?.robocall?.audioKey
     if (!audience.selectedListId || !audioKey || !callbackNumber) return null
-    return updateOutreachDraft(
+    const saved = await updateOutreachDraft(
       id,
       draftFields(audience.selectedListId, audioKey, callbackNumber),
     )
+    if (saved) savedAudioKeyRef.current = audioKey
+    return saved
   }
 
   // A new purpose, or backing out of compose, drops the recording: it was

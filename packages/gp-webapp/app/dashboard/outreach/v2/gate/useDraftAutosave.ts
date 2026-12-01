@@ -1,5 +1,3 @@
-'use client'
-
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { OutreachDetail } from '@goodparty_org/contracts'
 import type { CreateOutreachDraftResult } from 'helpers/createOutreachDraft'
