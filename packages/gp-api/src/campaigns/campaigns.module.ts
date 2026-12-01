@@ -37,6 +37,7 @@ import { CampaignTasksService } from './tasks/services/campaignTasks.service'
 import { CampaignTrackerController } from './campaignTracker/campaignTracker.controller'
 import { CampaignTrackerTasksService } from './campaignTracker/services/campaignTrackerTasks.service'
 import { CampaignTrackerDispatchService } from './campaignTracker/services/campaignTrackerDispatch.service'
+import { CampaignPlanSendRemindersService } from './campaignTracker/services/campaignPlanSendReminders.service'
 import { CampaignTcrComplianceController } from './tcrCompliance/campaignTcrCompliance.controller'
 import { CampaignTcrComplianceService } from './tcrCompliance/services/campaignTcrCompliance.service'
 import { CvPreSubmissionValidationService } from './tcrCompliance/services/cvPreSubmissionValidation.service'
@@ -97,6 +98,7 @@ import { PublicCampaignsService } from './services/public-campaigns.service'
     CampaignTasksService,
     CampaignTrackerTasksService,
     CampaignTrackerDispatchService,
+    CampaignPlanSendRemindersService,
     CampaignTcrComplianceService,
     CvPreSubmissionValidationService,
     ComplianceStateService,

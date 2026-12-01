@@ -7,15 +7,16 @@ overview: `docs/features/campaign-tracker-v3.md`.
 
 ## Key files
 
-| File                                          | Role                                                                                                                                                                                                           |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `services/campaignTrackerTasks.service.ts`    | Core. Bootstrap (atomic claim + materialize + dispatch), dispatch params, artifact persistence (append), completion.                                                                                           |
-| `services/campaignTrackerDispatch.service.ts` | `campaignTrackerWeekly` pg-boss schedule (Thursday 15:00 UTC, env-gated, active/non-demo cohort), one `campaignTrackerRegen` job per campaign; primary-loss gate (tears down outreach + skips).                |
-| `services/staticTrackerTasks.util.ts`         | Builds the static catalog rows **and** the 7 deterministic outreach rows (`buildOutreachTrackerTaskRows`) from `@goodparty_org/contracts` at bootstrap; owns the ballot-stage read (`needsBallotAccessTasks`). |
-| `campaignTracker.controller.ts`               | `/campaigns/tracker-tasks` GET (also an `@McpTool`) + complete/uncomplete + skip/unskip + `POST generate` (non-prod manual override).                                                                          |
-| `campaignTrackerTasksAgent/`                  | `campaign_tracker_tasks` on gp-api's own agents: the agent definition, the prompt, the manifest's schemas, and `listCampaignTrackerTasks` (the MCP tool's successor).                                          |
-| `schemas/trackerTaskResponse.schema.ts`       | `@ResponseSchema` for the GET (required for the MCP tool).                                                                                                                                                     |
-| `campaignTracker.consts.ts`                   | Experiment type, `CHANNEL_TO_FLOW_TYPE` (the canonical map).                                                                                                                                                   |
+| File                                            | Role                                                                                                                                                                                                           |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `services/campaignTrackerTasks.service.ts`      | Core. Bootstrap (atomic claim + materialize + dispatch), dispatch params, artifact persistence (append), completion.                                                                                           |
+| `services/campaignTrackerDispatch.service.ts`   | `campaignTrackerWeekly` pg-boss schedule (Thursday 15:00 UTC, env-gated, active/non-demo cohort), one `campaignTrackerRegen` job per campaign; primary-loss gate (tears down outreach + skips).                |
+| `services/staticTrackerTasks.util.ts`           | Builds the static catalog rows **and** the 7 deterministic outreach rows (`buildOutreachTrackerTaskRows`) from `@goodparty_org/contracts` at bootstrap; owns the ballot-stage read (`needsBallotAccessTasks`). |
+| `campaignTracker.controller.ts`                 | `/campaigns/tracker-tasks` GET (also an `@McpTool`) + complete/uncomplete + skip/unskip + `POST generate` (non-prod manual override).                                                                          |
+| `services/campaignPlanSendReminders.service.ts` | `campaignPlanSendReminders` pg-boss schedule (daily 14:09 UTC), one `campaignPlanSendRemindersCampaign` job per campaign; fires `Campaign Plan - Send Reminder Triggered` for HubSpot's nudge emails.          |
+| `campaignTrackerTasksAgent/`                    | `campaign_tracker_tasks` on gp-api's own agents: the agent definition, the prompt, the manifest's schemas, and `listCampaignTrackerTasks` (the MCP tool's successor).                                          |
+| `schemas/trackerTaskResponse.schema.ts`         | `@ResponseSchema` for the GET (required for the MCP tool).                                                                                                                                                     |
+| `campaignTracker.consts.ts`                     | Experiment type, `CHANNEL_TO_FLOW_TYPE` (the canonical map).                                                                                                                                                   |
 
 ## Patterns / non-obvious logic
 
@@ -44,6 +45,23 @@ overview: `docs/features/campaign-tracker-v3.md`.
   that reads completion; only the webapp's next-task pick passes over a
   `notForMe` task (`isTrackerTaskSetAside`). `snoozedUntil` is no longer set.
 
+- **Rescheduling hands the date to the candidate.** `PUT /reschedule/:id`
+  (`{ date: 'YYYY-MM-DD', source? }`) sets the task's `date` and stamps
+  `rescheduledAt`; `alignTrackerTaskDates` leaves a rescheduled row alone, as
+  it does a put-off one. It replaces a `later` put-off (clears it) but leaves
+  `notForMe` alone. Same 400s as put-off for tasks dated by fact, plus a done
+  task, a day already passed (a day of slack for time zones) and a day after
+  Election Day. Fires `Campaign Plan - Task Rescheduled` with both dates.
+- **Send reminders come from here, not ClickUp.** `campaignPlanSendReminders`
+  finds open, not-set-aside text/robocall default rows 3 days out, today or
+  yesterday, and its per-campaign job first runs
+  `completeTasksWithScheduledOutreach` and `alignTrackerTaskDates` (so the
+  rows match what the candidate sees), then fires one
+  `Campaign Plan - Send Reminder Triggered` per campaign a day for the most
+  urgent send (`dayOf`, then `dayAfter`, then `threeDaysBefore`). The
+  messageId is `<taskId>:reminder:<stage>:<dueDate>`, so a moved date gets
+  fresh reminders. HubSpot owns the emails; a send scheduled without the plan
+  task's id does not close the task, so it does not stop its reminders.
 - **Append, never replace (the central rule).** `appendGeneration` (behind both
   completion paths, below) stamps each run's rows with
   `week = max(existing dynamic week) + 1` and never deletes prior generations.
