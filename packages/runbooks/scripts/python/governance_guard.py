@@ -8,8 +8,8 @@ call went into another file that runs); the page behind a path-qualified
 leg removed; an OKR call-site file no longer imported; an event's last call site removed
 while its registry key survives; a monitored_events.yaml surface path this change made
 stale; a monitored_events.yaml this change made unparseable. Warns: a HubSpot-used backend
-event removed from the registry; a new event key with a malformed name, no provenance
-row or no product label; an intent row added in this change that clears nothing; a new
+event removed from the registry; a new event key with a malformed name or no product
+label; an intent row added in this change that clears nothing; a new
 webapp page no frontend event can fire from (DATA-2754, always a warning: the guard cannot
 see gp-api events), and a new webapp event no E2E spec asserts (warn-only until the block
 date in DATA-2861).
@@ -800,7 +800,6 @@ _TITLES = {
     "intent_unused": "Intent row clears nothing",
     "hubspot_event_removed": "HubSpot event removed",
     "naming": "Event name",
-    "no_provenance_row": "No provenance row",
     "no_product_label": "No product label",
     "surface_moved": "Event now fires from a different place",
     "invalid_relabel": "Relabel row is not valid",
@@ -974,11 +973,9 @@ def new_key_warnings(base: Snapshot, head: Snapshot) -> list[Finding]:
             out.append(Finding("naming", "warn", name,
                                "New event names use 'Area - Object Action' with no colon and no 'Click'.",
                                "Rename it per the instrument-analytics-event skill before it ships."))
-        if name not in head.provenance_events:
-            out.append(Finding("no_provenance_row", "warn", name,
-                               "New event with no provenance row.",
-                               "Run the instrument-analytics-event skill's provenance upsert step."))
-        elif not head.provenance_products.get(name):
+        # The Monday walk fills a missing provenance row on its own, so only a row that
+        # exists can be missing its product label.
+        if name in head.provenance_events and not head.provenance_products.get(name):
             out.append(Finding("no_product_label", "warn", name,
                                "New event with no product label.",
                                "Run the event-metadata step (it writes the Govern product tag), then "

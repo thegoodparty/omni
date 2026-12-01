@@ -55,7 +55,11 @@ Once every queue with rows is ruled:
    **Updates to this book happen only here, with a human in the loop.** The scheduled
    Monday/Thursday runs read the book (it is pasted into both judges' prompts — see
    `governance_gotchas.py`) and never write to it.
-2. `git status` should show only the state this session changed:
+2. **Name one thing this run could delete.** Pick one component (a cause, a queue, a
+   check, a Slack section, a doc) whose output changed no decision this session, and
+   propose deleting it in the PR body with the evidence. One line is enough; "nothing" is
+   an answer only when every component drove a ruling.
+3. `git status` should show only the state this session changed:
    `instrumentation_data/instrumentation_gaps.json` (Queue A),
    `instrumentation_data/surface_drift.json` (Queue D), `monitored_events.yaml` (any
    dismissal, watchlist add/remove/keep, case 1 edit or `intents:` deletion), and
@@ -63,7 +67,7 @@ Once every queue with rows is ruled:
 
    **A Govern write produces no file change**, so an empty diff after a session of Govern
    writes is correct. Do not go looking for something to commit.
-3. Invoke **`ship-pr`** to open one PR against `main`, titled for the run
+4. Invoke **`ship-pr`** to open one PR against `main`, titled for the run
    (`chore(governance): triage <run_date> — gap + watchlist + alignment review`). The body
    lists, per queue that had rows, what was accepted, dismissed (with reason), ticketed
    (with link) and deferred, plus:
@@ -76,7 +80,7 @@ Once every queue with rows is ruled:
    - Queue A gaps handed to `instrument-analytics-event`, with the resulting event or PR.
    - Queue C: the gp-data-platform PR links, and any drafted `anchored_on` addition that
      has no ticket.
-4. For each finding cleared, name the analytics guard rule that would have caught it at
+5. For each finding cleared, name the analytics guard rule that would have caught it at
    PR time, or `escaped`. A cause that escapes twice becomes a proposed guard rule in the
    same PR.
 

@@ -4,6 +4,8 @@ import { format, parseISO } from 'date-fns'
 import { z } from 'zod'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { buildSlug } from 'src/shared/util/slug.util'
+import { isJsonObject } from '@/shared/util/objects.util'
+import type { Prisma } from '../../generated/prisma'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { renderBriefingPdf } from './briefingPdf.renderer'
 import {
@@ -100,6 +102,19 @@ export class BriefingPdfService extends createPrismaBase(
     super()
   }
 
+  // The artifact as JSON text, from the row's cache when it has one and from
+  // its object when it does not. A native row has no object to fall back to,
+  // so a row with neither is a 404 rather than an S3 read of a null key.
+  private async artifactBody(row: {
+    artifact: Prisma.JsonValue | null
+    artifactBucket: string | null
+    artifactKey: string | null
+  }): Promise<string | null> {
+    if (isJsonObject(row.artifact)) return JSON.stringify(row.artifact)
+    if (row.artifactBucket === null || row.artifactKey === null) return null
+    return (await this.s3.getFile(row.artifactBucket, row.artifactKey)) ?? null
+  }
+
   /**
    * Look up a briefing by its UUID, load its artifact from S3, and render a
    * PDF buffer. All failure modes collapse to `NotFoundException()` (no
@@ -118,6 +133,7 @@ export class BriefingPdfService extends createPrismaBase(
         meetingDate: true,
         meetingTime: true,
         meetingTimezone: true,
+        artifact: true,
         artifactBucket: true,
         artifactKey: true,
         // The running header carries "Briefing for <EO name>" by product
@@ -145,7 +161,11 @@ export class BriefingPdfService extends createPrismaBase(
       throw new NotFoundException()
     }
 
-    const raw = await this.s3.getFile(row.artifactBucket, row.artifactKey)
+    // The row first: a gp-api run keeps its artifact in the JSONB column and
+    // writes no object, so a native briefing renders from the row it already
+    // read. The S3 read below is the fallback for a PMF Engine row, or one
+    // whose cache was never filled.
+    const raw = await this.artifactBody(row)
     if (!raw) {
       // Intentionally leave the bucket/key out of the warn line: artifact
       // keys typically embed the briefing id (the share secret) and other

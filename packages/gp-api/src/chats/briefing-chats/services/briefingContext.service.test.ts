@@ -78,9 +78,10 @@ const createExperimentRun = async (organizationSlug: string) =>
 
 const createBriefing = async (params: {
   electedOfficeId: string
-  experimentRunId: string
-  artifactBucket: string
-  artifactKey: string
+  experimentRunId: string | null
+  artifactBucket: string | null
+  artifactKey: string | null
+  artifact?: PrismaJson.MeetingBriefingArtifact
   meetingDate?: Date
 }) =>
   service.prisma.meetingBriefing.create({
@@ -89,6 +90,7 @@ const createBriefing = async (params: {
       experimentRunId: params.experimentRunId,
       artifactBucket: params.artifactBucket,
       artifactKey: params.artifactKey,
+      ...(params.artifact ? { artifact: params.artifact } : {}),
       meetingDate: params.meetingDate ?? new Date('2026-06-01T00:00:00Z'),
       meetingTime: '18:00',
       meetingTimezone: 'America/New_York',
@@ -384,6 +386,57 @@ describe('BriefingContextService', () => {
       await expect(
         ctx.loadContext(annotation.id, service.user.id),
       ).rejects.toBeInstanceOf(BadGatewayException)
+    })
+  })
+
+  describe('native row', () => {
+    const nativeArtifact = {
+      briefing_status: 'briefing_ready' as const,
+      meeting_date: '2026-06-01',
+      executive_summary: { lead_in: 'Native row.', items: [] },
+    }
+
+    it('reads the JSONB artifact of a native row whose S3 pointers are null', async () => {
+      const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
+      const briefing = await createBriefing({
+        electedOfficeId: electedOffice.id,
+        experimentRunId: null,
+        artifactBucket: null,
+        artifactKey: null,
+        artifact: nativeArtifact,
+      })
+      const convo = await createConversation(service.user.id)
+      const annotation = await createAnnotation({
+        authorUserId: service.user.id,
+        kind: AnnotationKind.chat,
+        resourceId: briefing.id,
+        chatConversationId: convo.id,
+      })
+
+      const result = await ctx.loadContext(annotation.id, service.user.id)
+
+      expect(JSON.parse(result.artifactContent)).toEqual(nativeArtifact)
+    })
+
+    it('throws NotFoundException for a native row with no artifact and no pointers', async () => {
+      const { electedOffice } = await createOrgAndElectedOffice(service.user.id)
+      const briefing = await createBriefing({
+        electedOfficeId: electedOffice.id,
+        experimentRunId: null,
+        artifactBucket: null,
+        artifactKey: null,
+      })
+      const convo = await createConversation(service.user.id)
+      const annotation = await createAnnotation({
+        authorUserId: service.user.id,
+        kind: AnnotationKind.chat,
+        resourceId: briefing.id,
+        chatConversationId: convo.id,
+      })
+
+      await expect(
+        ctx.loadContext(annotation.id, service.user.id),
+      ).rejects.toBeInstanceOf(NotFoundException)
     })
   })
 

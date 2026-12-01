@@ -2,14 +2,14 @@ import { Injectable, NotFoundException } from '@nestjs/common'
 import { formatISO } from 'date-fns'
 import { z } from 'zod'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
-import { S3Service } from '@/vendors/aws/services/s3.service'
 import { OrdinanceQualityLoopService } from '@/ordinances/services/ordinanceQualityLoop.service'
+import { OrdinanceCodeReadService } from '@/ordinances/services/ordinanceCodeRead.service'
+import type { OrdinanceTocEntry } from '@/ordinances/services/ordinanceCodeRead.service'
 import { Ordinance, OrdinanceQualityLoopStatus } from '@/generated/prisma'
 import {
   OrdinanceCodeResponseSchema,
   type OrdinanceCodeResponse,
 } from '@/ordinances/schemas/getOrdinanceCode.schema'
-import { OrdinanceArtifactSchema } from '@/ordinances/schemas/ordinanceArtifact.schema'
 import {
   OrdinanceAuthoritySchema,
   OrdinanceClarifyAnswersSchema,
@@ -42,11 +42,6 @@ export const ORDINANCE_READ_SECTIONS = [
 ] as const
 export type OrdinanceReadSection = (typeof ORDINANCE_READ_SECTIONS)[number]
 
-export interface OrdinanceTocEntry {
-  title: string
-  number?: string
-}
-
 export type OrdinanceCodeSourceResult =
   | {
       available: true
@@ -66,7 +61,7 @@ export class OrdinanceFlowToolsService extends createPrismaBase(
   MODELS.Ordinance,
 ) {
   constructor(
-    private readonly s3: S3Service,
+    private readonly ordinanceCode: OrdinanceCodeReadService,
     private readonly qualityLoop: OrdinanceQualityLoopService,
   ) {
     super()
@@ -433,11 +428,7 @@ export class OrdinanceFlowToolsService extends createPrismaBase(
           'confirm the source before relying on it.',
       }
     }
-    const toc = await this.readArtifactToc(
-      record.artifactBucket,
-      record.artifactKey,
-      organizationSlug,
-    )
+    const toc = await this.readArtifactToc(record, organizationSlug)
     return {
       available: true,
       source: parsed.data,
@@ -451,16 +442,15 @@ export class OrdinanceFlowToolsService extends createPrismaBase(
   }
 
   private async readArtifactToc(
-    bucket: string,
-    key: string,
+    record: {
+      artifactBucket: string | null
+      artifactKey: string | null
+      agentRunId: string | null
+    },
     organizationSlug: string,
   ): Promise<OrdinanceTocEntry[] | null> {
     try {
-      const raw = await this.s3.getFile(bucket, key)
-      if (!raw) return null
-      const artifact = OrdinanceArtifactSchema.safeParse(JSON.parse(raw))
-      if (!artifact.success || !artifact.data.toc?.length) return null
-      return artifact.data.toc
+      return await this.ordinanceCode.readArtifactToc(record)
     } catch (err) {
       this.logger.warn(
         { err, organizationSlug },

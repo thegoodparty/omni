@@ -201,13 +201,13 @@ def test_a_surface_path_already_stale_on_main_does_not_block():
     assert gg.stale_surface_paths(base, head) == []
 
 
-def test_a_new_key_with_a_colon_and_no_provenance_row_warns():
+def test_a_new_key_with_a_colon_warns_on_its_name():
     web = WEB_REG.replace("    Saved: 'Settings - Saved',\n",
                           "    Saved: 'Settings - Saved',\n    Click: 'Settings - Page: Click Save',\n")
     base = gg.build_snapshot(tree({}, provenance="event_type\nSettings - Saved\n"))
     head = gg.build_snapshot(tree({}, web=web, provenance="event_type\nSettings - Saved\n"))
     rules = sorted(f.rule for f in gg.new_key_warnings(base, head))
-    assert rules == ["naming", "no_provenance_row"]
+    assert rules == ["naming"]
 
 
 def _new_event_snaps(product: str):
@@ -243,12 +243,13 @@ def test_new_event_with_product_is_quiet():
     assert gg.new_key_warnings(base, head) == []
 
 
-def test_a_new_event_with_no_row_warns_once():
+def test_a_new_event_with_no_row_is_quiet():
+    # The Monday walk writes the row; a warning here only repeated what it was about to do.
     web = WEB_REG.replace("    Saved: 'Settings - Saved',\n",
                           "    Saved: 'Settings - Saved',\n    Opened: 'Settings - Opened',\n")
     base = gg.build_snapshot(tree({}))
     head = gg.build_snapshot(tree({}, web=web))
-    assert [f.rule for f in gg.new_key_warnings(base, head)] == ["no_provenance_row"]
+    assert gg.new_key_warnings(base, head) == []
 
 
 def test_a_directory_surface_counts_as_present_by_its_files():
