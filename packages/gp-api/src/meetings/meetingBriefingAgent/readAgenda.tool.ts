@@ -1,8 +1,12 @@
 import { z } from 'zod'
 import { parseIsoDateAsUTC } from '@/shared/util/date.util'
 import {
+  chargePageChars,
   chargeSearch,
+  markPagesRead,
+  pagesAlreadyRead,
   parsedPacket,
+  remainingPageChars,
   type PacketSource,
 } from './agendaPacketCache'
 import { PrismaService } from '@/prisma/prisma.service'
@@ -104,10 +108,10 @@ const readAgendaInput = z.object({
 
 // The pages a search found, with a short excerpt of each, and no page bodies.
 //
-// A packet is read in full only by asking for it 8 pages at a time, which on a
-// 278-page packet is 35 calls and the whole document in context. A search answers
-// "where is this item" from the parse that already happened, so the model reads
-// the pages that matter instead of the packet.
+// A packet is read in full only by asking for it 8 pages at a time, so a long
+// one costs a call per 8 pages with the whole document in context. A search
+// answers "where is this item" from the parse that already happened, so the
+// model reads the pages that matter instead of the packet.
 const searchPacket = (
   pageText: Map<number, string>,
   find: string,
@@ -434,26 +438,78 @@ export const readAgenda = defineTool({
             (_, i) => i + 1,
           )
 
+    // A page this run already received IN FULL is answered with a reference,
+    // not the text again: the earlier tool message is still in the conversation
+    // and still carries the evidence, so re-sending the body would grow the
+    // conversation for nothing. A page that came back cut is NOT in this set,
+    // so asking for it again is charged and says it was cut.
+    const already = pagesAlreadyRead(ctx.runId, cacheKey)
     const selected: { page: number; text: string }[] = []
+    const alreadyRead: number[] = []
+    // Pages returned cut short, so the result can name them rather than let a
+    // caller assume it saw them whole.
+    const incomplete: number[] = []
+    const charged: number[] = []
     let chars = 0
     let truncated = false
+    let budgetSpent = false
+
+    const cut = (pageNumber: number, text: string, room: number): void => {
+      // Charge only what is returned, and record the page as incomplete: a
+      // partial page must never be marked complete, or re-reading it would be
+      // free and silently short.
+      const granted = chargePageChars(ctx.runId, Math.min(text.length, room))
+      if (granted.granted > 0) {
+        selected.push({
+          page: pageNumber,
+          text: text.slice(0, granted.granted),
+        })
+        chars += granted.granted
+      }
+      incomplete.push(pageNumber)
+      if (granted.granted < Math.min(text.length, room)) budgetSpent = true
+    }
+
     for (const pageNumber of requested) {
       if (pageNumber > parsed.total) continue
       const text = parsed.pageText.get(pageNumber) ?? ''
+      if (already.has(pageNumber)) {
+        // A reference costs no budget and no page body. If this call is already
+        // full, the page is still reported as a reference rather than dropped.
+        alreadyRead.push(pageNumber)
+        continue
+      }
       if (chars + text.length > CHARS_PER_CALL) {
-        const room = CHARS_PER_CALL - chars
-        if (room > 0) {
-          selected.push({ page: pageNumber, text: text.slice(0, room) })
-          chars += room
-        }
+        cut(pageNumber, text, CHARS_PER_CALL - chars)
         truncated = true
         break
       }
+      const granted = chargePageChars(ctx.runId, text.length)
+      if (granted.granted < text.length) {
+        // The run has read a briefing's worth already. Hand back what the
+        // budget still allows, and say plainly that the budget stopped it.
+        budgetSpent = true
+        if (granted.granted > 0) {
+          selected.push({
+            page: pageNumber,
+            text: text.slice(0, granted.granted),
+          })
+        }
+        incomplete.push(pageNumber)
+        break
+      }
       selected.push({ page: pageNumber, text })
+      charged.push(pageNumber)
       chars += text.length
     }
+    markPagesRead(ctx.runId, cacheKey, charged)
 
-    const returned = new Set(selected.map((page) => page.page))
+    // A page answered by reference was answered: it is not something the caller
+    // still needs, so it must not appear in `pagesNotReturned`.
+    const returned = new Set([
+      ...selected.map((page) => page.page),
+      ...alreadyRead,
+    ])
     const notReturned = requested.filter(
       (page) => page <= parsed.total && !returned.has(page),
     )
@@ -465,6 +521,29 @@ export const readAgenda = defineTool({
       pagesNotReturned: notReturned,
       truncated,
       nextPages: truncated || notReturned.length > 0 ? notReturned : [],
+      ...(alreadyRead.length > 0 && {
+        already_read: alreadyRead,
+        already_read_hint:
+          `Pages ${alreadyRead.join(', ')} were returned in full earlier in ` +
+          'this conversation; read them from that result rather than here. ' +
+          'This is not new text and adds no evidence.',
+      }),
+      ...(incomplete.length > 0 && {
+        pages_incomplete: incomplete,
+        pages_incomplete_hint:
+          `Pages ${incomplete.join(', ')} came back CUT SHORT by this call's ` +
+          "size or the run's page budget. They are not complete: read them " +
+          'again for the rest, and do not claim full coverage of them.',
+      }),
+      ...(budgetSpent && {
+        page_budget_exhausted: true,
+        remaining_page_chars: remainingPageChars(ctx.runId),
+        hint:
+          "This run has read a briefing's worth of packet text and no more " +
+          'page text will be returned. Write the briefing from the pages you ' +
+          'already have, cite only those pages, and leave out what you could ' +
+          'not read rather than describing it.',
+      }),
     }
   },
 })

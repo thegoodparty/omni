@@ -37,6 +37,15 @@ export const PARSE_DEADLINE_MS = 60_000
 // it), so letting 100 loops parse at once is the failure this exists to stop.
 export const MAX_CONCURRENT_PARSES = 2
 
+// Page text one run may receive across every document it reads.
+//
+// The per-call cap bounds one result. It says nothing about a run that reads
+// several documents a few pages at a time — a packet, a portal page, per-item
+// attachments — which together exceed any single result's bound. Reaching this
+// is not an error: it means the run has a briefing's worth of text and should
+// write from what it has.
+export const MAX_PAGE_CHARS_PER_RUN = 240_000
+
 // Searches a run may make against one document.
 //
 // A search is cheap (it reads the parse already in memory) but it is still a
@@ -57,18 +66,58 @@ type Entry = {
   expiresAt: number
 }
 
-// Searches spent, per run and cache key. Separate from the parse budget: a
+// Searches spent, per run and document. Separate from the parse budget: a
 // search never parses, and a run that has used its parses can still search a
 // document already in the cache.
-const searches = new Map<string, number>()
-
-// Charge one search to a run and document. False once the budget is spent.
 export const chargeSearch = (runId: string, source: string): boolean => {
-  const key = keyOf(runId, source)
-  const spent = searches.get(key) ?? 0
+  const budget = budgetFor(runId)
+  const spent = budget.searches.get(source) ?? 0
   if (spent >= MAX_SEARCHES_PER_RUN) return false
-  searches.set(key, spent + 1)
+  budget.searches.set(source, spent + 1)
   return true
+}
+
+// The pages of a document this run has already received IN FULL.
+//
+// Only complete pages are recorded. A page that came back cut to fit a call or
+// a budget is not complete, so it is never served from here and never counts as
+// read: re-reading it is charged, and the result says it was cut.
+export const pagesAlreadyRead = (runId: string, source: string): Set<number> =>
+  budgets.get(runId)?.pages.get(source) ?? new Set<number>()
+
+// Record pages as returned in full.
+export const markPagesRead = (
+  runId: string,
+  source: string,
+  pages: readonly number[],
+): void => {
+  if (pages.length === 0) return
+  const budget = budgetFor(runId)
+  const known = budget.pages.get(source) ?? new Set<number>()
+  for (const page of pages) known.add(page)
+  budget.pages.set(source, known)
+}
+
+// What is left of a run's page-text budget.
+export const remainingPageChars = (runId: string): number =>
+  MAX_PAGE_CHARS_PER_RUN - (budgets.get(runId)?.pageChars ?? 0)
+
+// Charge page text to a run, and report what it may still receive.
+//
+// Text already returned is never charged twice, because a read of a page this
+// run already read is served from its own earlier result: the caller asks
+// `alreadyRead` first and only charges what is new. That is what keeps a
+// repeated or racing read from being blocked, while a run that keeps pulling
+// new pages still runs out.
+export const chargePageChars = (
+  runId: string,
+  chars: number,
+): { granted: number; remaining: number } => {
+  const budget = budgetFor(runId)
+  const remaining = Math.max(0, MAX_PAGE_CHARS_PER_RUN - budget.pageChars)
+  const granted = Math.min(chars, remaining)
+  budget.pageChars += granted
+  return { granted, remaining: remaining - granted }
 }
 
 const entries = new Map<string, Entry>()
@@ -83,8 +132,35 @@ const pending = new Map<string, Promise<PacketText>>()
 // from cached entries would hand that run a fresh budget every time another run
 // happened to parse. `touchedAt` is what lets an idle run be forgotten — the
 // only reason to drop one.
-type RunBudget = { sources: Set<string>; touchedAt: number }
+//
+// Searches spent and pages already returned live here too, keyed by document,
+// so they expire with the run rather than in a separate map that outlives it.
+type RunBudget = {
+  sources: Set<string>
+  touchedAt: number
+  pageChars: number
+  searches: Map<string, number>
+  pages: Map<string, Set<number>>
+}
 const budgets = new Map<string, RunBudget>()
+
+const budgetFor = (runId: string): RunBudget => {
+  const now = Date.now()
+  const found = budgets.get(runId)
+  if (found !== undefined) {
+    found.touchedAt = now
+    return found
+  }
+  const fresh: RunBudget = {
+    sources: new Set<string>(),
+    touchedAt: now,
+    pageChars: 0,
+    searches: new Map(),
+    pages: new Map(),
+  }
+  budgets.set(runId, fresh)
+  return fresh
+}
 let activeParses = 0
 const waiting: Array<() => void> = []
 
@@ -196,12 +272,7 @@ export const parsedPacket = async (
   // check that runs before admission lets five concurrent sources all see room
   // and all parse. A failure stays charged on purpose — a run that keeps asking
   // for a 75 MB document it cannot read must not be able to loop forever.
-  const budget = budgets.get(runId) ?? {
-    sources: new Set<string>(),
-    touchedAt: now,
-  }
-  budget.touchedAt = now
-  budgets.set(runId, budget)
+  const budget = budgetFor(runId)
   if (
     !budget.sources.has(source) &&
     budget.sources.size >= MAX_PARSES_PER_RUN
@@ -270,6 +341,12 @@ const evictIfFull = (now: number): void => {
   // The evicted run keeps its budget: eviction is about memory, and a run that
   // has spent its parses has spent them whether or not its text is still held.
   sweepExpired(now)
+}
+
+// Tests only: run the idle-budget sweep at a chosen time, so a suite can prove
+// a run's read and search metadata is released without waiting out the TTL.
+export const sweepIdleBudgetsForTest = (now: number): void => {
+  sweepIdleBudgets(now)
 }
 
 // Tests only: the cache is process state, and a suite that leaves it full makes
