@@ -1,4 +1,5 @@
 import {
+  AgentRunStatus,
   ExperimentRun,
   ExperimentRunStatus,
   MeetingResourceLocationType,
@@ -7,6 +8,7 @@ import {
 import { subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
+import { AgentsService } from '@/agents/agents.service'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { CommunityIssueDispatchService } from '@/communityIssues/services/communityIssueDispatch.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -271,6 +273,96 @@ describe('POST /v1/elected-office dispatches schedule only (briefing chains via 
       .onElectedOfficeCreated(electedOffice)
 
     expect(dispatchSpy).not.toHaveBeenCalled()
+  })
+
+  // The switch picks the engine for a new dispatch; it cannot change the fact
+  // that an office's schedule already ran on the other one. Reading only the
+  // switched-to table found no run and started a second paid schedule the
+  // office did not need.
+  it('skips schedule dispatch when the org’s schedule ran on the PMF Engine before the switch flipped', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
+    const suffix = Date.now()
+    const owner = await service.prisma.user.create({
+      data: {
+        email: `dedup-flip-${suffix}@example.com`,
+        clerkId: `clerk-${suffix}`,
+        firstName: 'Test',
+        lastName: 'Official',
+      },
+    })
+    const orgSlug = `eo-dedup-flip-${suffix}`
+    await service.prisma.organization.create({
+      data: {
+        slug: orgSlug,
+        ownerId: owner.id,
+        positionId: `br-pos-dedup-flip-${suffix}`,
+      },
+    })
+    const electedOffice = await service.prisma.electedOffice.create({
+      data: { organizationSlug: orgSlug, userId: owner.id },
+    })
+    await seedScheduleForOrg(orgSlug)
+
+    mockResolveServeContext({
+      state: 'MN',
+      positionName: 'City Council',
+      isServeIcp: true,
+    })
+    const dispatchSpy = vi
+      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .mockResolvedValue(undefined)
+    const runSpy = vi
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run' })
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onElectedOfficeCreated(electedOffice)
+
+    expect(runSpy).not.toHaveBeenCalled()
+    expect(dispatchSpy).not.toHaveBeenCalled()
+  })
+
+  // Control for the test above: the same setup with the PMF run removed does
+  // dispatch, so the assertions there can fail. Without this, a gate-less
+  // implementation would pass the dedup test by never resolving a context.
+  it('dispatches the same office when no schedule run exists to dedupe on', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_schedule')
+    const suffix = Date.now()
+    const owner = await service.prisma.user.create({
+      data: {
+        email: `dedup-flip-control-${suffix}@example.com`,
+        clerkId: `clerk-control-${suffix}`,
+        firstName: 'Test',
+        lastName: 'Official',
+      },
+    })
+    const orgSlug = `eo-dedup-flip-control-${suffix}`
+    await service.prisma.organization.create({
+      data: {
+        slug: orgSlug,
+        ownerId: owner.id,
+        positionId: `br-pos-dedup-control-${suffix}`,
+      },
+    })
+    const electedOffice = await service.prisma.electedOffice.create({
+      data: { organizationSlug: orgSlug, userId: owner.id },
+    })
+
+    mockResolveServeContext({
+      state: 'MN',
+      positionName: 'City Council',
+      isServeIcp: true,
+    })
+    const runSpy = vi
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run' })
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onElectedOfficeCreated(electedOffice)
+
+    expect(runSpy).toHaveBeenCalledTimes(1)
   })
 
   it('re-dispatches when the only existing schedule run failed', async () => {
@@ -598,6 +690,93 @@ describe('MeetingBriefingsService.onExperimentRunCompleted', () => {
     expect(row?.experimentRunId).toBe(briefingRun.runId)
     expect(row?.artifact?.meeting_name).toBe('City Council')
     expect(row?.artifact?.location).toBe('Council Chambers')
+  })
+
+  it('replaces a native row on PMF completion, clearing the AgentRun it named', async () => {
+    // The rollback path: a row a gp-api run wrote, then a PMF run lands on the
+    // same (office, date) after the engine line is reverted. The row is the
+    // slot, so it keeps its id; its pointers and provenance become the PMF
+    // run's, and the run that produced neither must not still be named.
+    const orgSlug = `eo-native-then-pmf-${Date.now()}`
+    await service.prisma.organization.create({
+      data: { slug: orgSlug, ownerId: service.user.id },
+    })
+    const eo = await service.prisma.electedOffice.create({
+      data: {
+        onboardingCompletedAt: new Date(),
+        organizationSlug: orgSlug,
+        userId: service.user.id,
+      },
+    })
+    const nativeRun = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'meeting_briefing',
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'a-shape-hash',
+        input: { organizationSlug: orgSlug, meetingDate: '2026-06-08' },
+        artifact: {
+          briefing_status: 'briefing_ready',
+          meeting_date: '2026-06-08',
+          meeting_time: '19:00',
+          meeting_timezone: 'America/Chicago',
+          meeting_name: 'City Council',
+          location: 'Council Chambers',
+        },
+      },
+    })
+    const nativeRow = await service.prisma.meetingBriefing.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-06-08'),
+        meetingTime: '19:00',
+        meetingTimezone: 'America/Chicago',
+        agentRunId: nativeRun.id,
+        artifactBucket: null,
+        artifactKey: null,
+        artifact: {
+          briefing_status: 'briefing_ready',
+          meeting_date: '2026-06-08',
+        },
+      },
+    })
+    const pmfRun = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: orgSlug,
+        experimentType: 'meeting_briefing',
+        status: ExperimentRunStatus.COMPLETED,
+        artifactBucket: 'briefing-bucket',
+        artifactKey: 'briefing.json',
+        params: { elected_office_id: eo.id },
+      },
+    })
+    mockS3({
+      'briefing.json': JSON.stringify({
+        briefing_status: 'briefing_ready',
+        meeting_date: '2026-06-08',
+        meeting_time: '19:00',
+        meeting_timezone: 'America/Chicago',
+        meeting_name: 'City Council',
+        location: 'Council Chambers',
+      }),
+    })
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onExperimentRunCompleted(pmfRun)
+
+    const rows = await service.prisma.meetingBriefing.findMany({
+      where: { electedOfficeId: eo.id },
+    })
+    expect(rows).toHaveLength(1)
+    const row = rows[0]!
+    expect(row.id).toBe(nativeRow.id)
+    // Exactly one provenance: the run that wrote what the row holds.
+    expect(row.experimentRunId).toBe(pmfRun.runId)
+    expect(row.agentRunId).toBeNull()
+    expect(row.artifactBucket).toBe('briefing-bucket')
+    expect(row.artifactKey).toBe('briefing.json')
   })
 
   it('does not write a row when meeting_time is missing or malformed', async () => {

@@ -9,6 +9,7 @@ import { ElectedOfficeService } from 'src/electedOffice/services/electedOffice.s
 import { Poll } from 'src/generated/prisma'
 import { isUniqueConstraintError } from 'src/prisma/util/prismaErrors.util'
 import { PurchaseHandler } from 'src/payments/purchase.types'
+import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { calcTextAmountInCents } from 'src/shared/util/textPricing.util'
 import { UsersService } from 'src/users/services/users.service'
 import { StripeService } from 'src/vendors/stripe/services/stripe.service'
@@ -106,6 +107,16 @@ export class PollPurchaseHandlerService implements PurchaseHandler<unknown> {
     return metadata.pollPurchaseType === PollPurchaseType.expansion
       ? calcTextAmountInCents(metadata.count)
       : calcTextAmountInCents(metadata.audienceSize)
+  }
+
+  getProductName(rawMetadata: unknown): string {
+    const metadata = PollPurchaseMetadataSchema.parse(rawMetadata)
+    return outreachPaymentDescription(
+      'text',
+      metadata.pollPurchaseType === PollPurchaseType.expansion
+        ? metadata.count
+        : metadata.audienceSize,
+    )
   }
 
   async handlePollPostPurchase(

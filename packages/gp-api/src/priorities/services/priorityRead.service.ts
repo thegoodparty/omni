@@ -8,6 +8,7 @@ import { JobsService } from '@/jobs/jobs.service'
 import type { JobRun } from '@/jobs/jobs.registry'
 import type { PersonAnswer } from '@/peopleDb/databricks/districtCensusSql.util'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { fixtureCells, marginalsOf } from '@/testMode/util/fixtureCensus.util'
 import {
   countGroups,
   type PriorityGroupRead,
@@ -255,7 +256,14 @@ export class PriorityReadService extends createPrismaBase(MODELS.PriorityRead) {
       .resolveEligibleDistrict(organization)
       .catch(() => null)
     if (!district) return null
-    const inputs = await this.census.readInputs({ ...district, answers })
+    // A test org's answers are Test mode's made-up people, whom the
+    // warehouse has never heard of: the district's real frame, with the
+    // answers spread across its shares instead of looked up.
+    const fixture = organization.testModeCreatedAt !== null
+    const inputs = await this.census.readInputs({
+      ...district,
+      answers: fixture ? [] : answers,
+    })
     if (!inputs) {
       // Most often a warehouse that did not answer: retried, and stored as
       // no read only once the attempts are spent.
@@ -264,8 +272,13 @@ export class PriorityReadService extends createPrismaBase(MODELS.PriorityRead) {
       }
       return null
     }
+    const answerCells = fixture
+      ? fixtureCells(marginalsOf(inputs.frame), answers.length).map(
+          ({ values, count }) => ({ values, answers: count }),
+        )
+      : inputs.answers
     return {
-      result: { groups: countGroups(inputs.frame, inputs.answers) },
+      result: { groups: countGroups(inputs.frame, answerCells) },
       raceNameable: inputs.raceNameable,
       answersNeeded: frameAnswersNeeded(inputs.frame),
     }

@@ -178,10 +178,12 @@ const WIN_AREAS: ProductArea[] = [
     inside: [
       'Five channels: SMS, Robocall, Social media, Phone banking, and Door knocking',
       'Door knocking opens its own page rather than a flow here',
-      'Where per-campaign pricing is on, the top of Voter Outreach shows your outreach credit left and about how many texts it buys, and the text, robocall and email tiles show their price (3.5¢ a text, 4.5¢ a call, 1¢ an email with a 50-email minimum). Review for a text, robocall or email shows Cost, the outreach credit taken off it and the Total, with the credit left after it sends. A send the credit covers has nothing to pay; a bigger one pays the rest by card. There is no Add credit button. The screen after booking shows the credit used and Charged today',
+      'Each channel tile shows its price: $0.035/text, $0.045/call, $0.01/email, and Free for social media, phone banking and door knocking. Where per-campaign pricing is on, the email tile reads 1¢ each, 50¢ minimum',
+      'Where per-campaign pricing is on, the top of Voter Outreach is headed Send outreach, with Outreach credit and the balance beside the title, or under it on a phone, and no texts estimate; the history below is titled Active outreach, and an empty value in it shows a dash. Review for a text, robocall or email is headed Review and pay and shows Cost, the outreach credit taken off it (the row names the credit left after the send) and the Total. A send the credit covers has nothing to pay; a bigger one pays the rest by card. On a text, Schedule outreach or Complete purchase is in the footer beside Back, and the payment details sit above Preview message. There is no Add credit button. The screen after booking shows the credit used and Charged today',
       'To add turfs to a door knocking campaign, open it in the outreach history and press Add turf beside Turfs in this campaign. The new turfs use the campaign’s list and talking points',
       'Each channel starts by asking who to reach, which reads from your saved lists',
-      'A text asks for the message before the date it goes out: purpose, who to reach, message, date, then review and pay. Where the text preview is on for a candidate, an image attached on the message step shows there with corners to drag, to choose what voters see (a GIF is used whole), then a Does this look right? step shows the message and image as they appear on a phone, between the message and the date; Back goes to the message and Continue goes on to the date. Review and pay shows the same phone',
+      'A text asks for the message before the date it goes out: purpose, who to reach, message, date, then review and pay. Where the text preview is on for a candidate, an image attached on the message step shows there with Crop and Remove image under it: press Crop to drag the corners and choose what voters see, then Done (a GIF is used whole), then a Does this look right? step shows the message and image as they appear on a phone, between the message and the date; Back goes to the message and Continue goes on to the date. Review and pay shows the same phone',
+      'On a new text, the bar under the message has Bold and Italic, which style the words you select, and an emoji button. Texts have no real formatting, so styled words are sent as lookalike letters, which count as 2 characters each. Your name, a link, the Paid for by line and the opt-out line cannot be styled. An emoji goes in where the cursor is',
       'Where the text preview is on for a candidate, a scheduled text’s details drawer shows its message as the phone preview, with the image and the first name filled in, and has an Edit message button above Cancel campaign. It opens What do you want to change? with the message and Cancel to go back to the drawer, then its preview, with the image shown but not changeable, and Save changes updates the text. Once the text is queued for sending the button goes away and the drawer says so',
       'Where the text preview is on for a candidate, a scheduled text can be tried out before it sends. The screen after booking and the text’s details panel in the outreach history both have a Send a test box: your own number is filled in, Add a number allows up to five, each added number has a remove button, empty added boxes are ignored, each number shows whether it was sent or is not a cell number, and a line above says how many numbers the test reached. A text still being set up asks you to try again in a minute',
       'Picking an event invite for a text, phone banking or door knocking asks for the event date, start time and place first, and the draft writes them in',
@@ -211,7 +213,7 @@ const WIN_AREAS: ProductArea[] = [
       'Once an email starts going out, its page shows Results: how many were sent, delivered, opened, clicked, bounced and marked as spam, each with its share of the emails sent. The numbers lag the send and keep growing for a while after the emails go out, since opens and clicks come in as people read them. Opened shows as approximate because some email apps, Apple Mail among them, open every email on their own, so it can count people who never read it. Results are counts only; the page does not list who opened or clicked',
       'Sending an email needs Pro',
       'For everyone with an email, or the list picked, the who to reach step shows the most the email can cost and the price of each email',
-      'In the outreach history an email reads Scheduled, Sending or Done, and its row shows how many were delivered. Opening a sent email shows its Statistics (delivered, opened, clicked, bounced and marked as spam) and the email itself. The channel filter has Email once you have one',
+      'In the outreach history an email reads Scheduled, Sending or Done, and its row shows how many people clicked and the click-through rate. Opening a sent email shows its Statistics (delivered, not delivered, clicked, opted out, opened and marked as spam) and the email itself. The channel filter has Email once you have one',
       'An email left before paying is saved as a draft in the outreach history. Open its row and press Schedule email to pick up where you left off, on the first step still to finish, with everything you wrote, the list and the send time kept. If the list was deleted it asks who to reach again, and a send time that has passed becomes As soon as it’s paid',
       'Replies to an email go to the address shown on the review step. To change it, use the change link there; the new address is confirmed from an email sent to it',
       'Every email has an unsubscribe link, and people who unsubscribe are left off later sends from your campaign. A send that many emails bounce or that people mark as spam pauses while we review it',
@@ -295,8 +297,9 @@ const WIN_AREAS: ProductArea[] = [
     ],
   },
   {
-    // No tab: reached from "See all plans" in the Pro and Team pitches. Only
-    // exists while the per-campaign pricing flag is on.
+    // No tab: reached from the sidebar banner, the phone top bar's Upgrade
+    // chip, the Account page, and "See all plans" in the Pro and Team pitches.
+    // Only exists while the per-campaign pricing flag is on.
     navId: null,
     name: 'Plans',
     path: '/dashboard/plans',
@@ -307,11 +310,11 @@ const WIN_AREAS: ProductArea[] = [
       `Free costs nothing. Pro is ${usd(PLAN_PRICING.proCents)} and Team is ${usd(PLAN_PRICING.teamCents)}, each paid once for the whole campaign`,
       `Pro and Team include ${usd(PLAN_PRICING.includedCreditCents)} in outreach credit for texts and robocalls. Team adds logins for teammates`,
       `Joining Team from Pro costs the ${usd(PLAN_PRICING.teamCents - PLAN_PRICING.proCents)} difference, and the outreach credit comes along`,
-      'When the campaign agent drafts a text or call on the Free plan, the card keeps the draft and its button reads Join Pro to send (Join Team to send for a large race). It opens the plan pitch',
+      'When the campaign agent drafts a text or call on the Free plan, the card shows the draft message, who it goes to and the send date when the agent suggests one. It has two buttons. Edit (or the message itself) opens the outreach flow with the draft, and the Pro pitch comes up when they try to send. On a text, Join Pro to send opens the flow with the Pro pitch over it; on a call, it opens the Pro pitch on its own. Both pitch Pro, whatever the race size',
       'The current plan is marked, and its button is off',
       'Pro and Team each have a button that starts the upgrade. A Pro campaign pays only the difference to join Team',
     ],
-    gate: 'No tab. Reached from See all plans in a Pro or Team pitch, and only for campaigns on per-campaign pricing.',
+    gate: 'No tab. Reached from the Upgrade banner in the left rail, the Upgrade chip in the phone top bar, the Account page, and See all plans in a Pro or Team pitch. Only for campaigns on per-campaign pricing.',
   },
   {
     // No tab: candidates reach this from the membership status shown at the
@@ -463,7 +466,7 @@ const SERVE_AREAS: ProductArea[] = [
     modes: ['serve'],
     does: 'Commission a poll of the district and read the results. It is no longer in the left rail. New polls are created and opened from Outreach; past polls open from a constituent’s record.',
     inside: [
-      'Each poll in the list opens its own results page. Until a poll goes out it shows its message and send date; after that it shows how many were texted, how many responded, the response rate and the opt-out rate, and refreshes by itself',
+      'Each poll in the list opens its own results page. Until a poll goes out it shows its message and send date; after that it shows how many were texted, then how many responded, did not respond and opted out, each with its share of the texts sent, and refreshes by itself',
       'Under 20 responses it says Not enough responses yet and shows no themes. From 20 up it shows up to 5 top themes with their mentions and an "N new" tag for responses since the last read, plus an Other responses card for replies that fit no theme. Poll confidence, high or low, is worked out by GoodParty.org',
       'Opening a theme lists its responses. Filter them by All, Unread or Favorited, tap the heart to keep one, and open one to see when it arrived and, if the person is in your constituents, their status with a link to their record. A response counts as read once you open it',
       'Gather more feedback is on the results page for a poll that has gone out, and in the low-confidence and Not enough responses alerts. It asks how many more constituents to text: the minimum for a reliable sample, everyone you have not messaged yet, or a dollar amount. It never texts anyone the poll already reached',
@@ -481,6 +484,7 @@ const SERVE_AREAS: ProductArea[] = [
       'Four channels: Social media, SMS, Phone banking, and Door knocking. Where self-serve polls are on, a fifth, Poll / Survey, sits beside them',
       'Poll / Survey walks topic, who, question, date, then review and pay. Picking a topic drafts the question; the tone (Neutral, Warm, Direct, Friendly) and Regenerate rewrite it, the question is checked for bias once the official stops typing, and a question flagged as leading people toward an answer cannot continue until it is reworded, by hand or with Improve with AI. It goes to a random sample of constituents, sized for a reliable read, or to a saved list. The greeting and the opt-out line are fixed. It is paid per text at checkout and then held for review, within 2 business days, before it sends at 11am local on the date chosen',
       'Door knocking opens its own page rather than a flow here',
+      'Each channel card shows its price: $0.035/text for SMS and Poll / Survey, $0.01/email, and Free for social media, phone banking and door knocking',
       'To add turfs to a door knocking campaign, open it in the outreach history and press Add turf beside Turfs in this outreach. The new turfs use the campaign’s list and talking points',
       'What has gone out is listed under Your outreach, most recent first. A finished text shows its responses and unsubscribes, and a phone banking row shows how many people need a follow-up',
       'SMS drafts a text, picks a saved constituent list, and is paid for before it sends',

@@ -8,8 +8,10 @@ import {
   caseScoutBucketName,
   delegateWebhookSecret,
   delegateWebhookUrl,
+  ESTIMATED_COST_PER_CALL_USD,
   handoffEnvironment,
   sendsToDelegate,
+  spendCapUsd,
 } from '../caseScout.config'
 import type {
   Bundle,
@@ -168,9 +170,15 @@ export class CaseScoutHandoffService {
     record: RunRecord
     delivery: Delivery | undefined
   }): Promise<void> {
-    const monthSpend = (
-      await this.bucket.readMonthRecords(runId.slice(0, 7))
-    ).reduce((total, night) => total + night.spendUsd.total, 0)
+    const monthRecords = await this.bucket.readMonthRecords(runId.slice(0, 7))
+    const monthMeasured = monthRecords.reduce(
+      (total, night) => total + (night.measuredSpendUsd?.total ?? 0),
+      0,
+    )
+    const unmeasuredNights = monthRecords.filter(
+      (night) => night.measuredSpendUsd === undefined,
+    ).length
+    const usd = (amount: number) => `$${amount.toFixed(2)}`
     const handoffKey = `${caseScoutBucketName()}/runs/${runId}/handoff.json`
     const handoffLine = delivery
       ? `Handoff: sent to Delegate (webhook-id ${delivery.webhookId})`
@@ -184,32 +192,57 @@ export class CaseScoutHandoffService {
         `- \`${drafted.caseId}\` (${agentId}, severity ${severity}), ` +
         `conversation \`${conversationIds[index]}\``,
     )
+    const heldConversationIds = bundle.held.map(
+      ({ case: drafted }) =>
+        sources[drafted.caseId]?.conversationId ?? 'unknown',
+    )
+    const heldLines = bundle.held.map(
+      ({ agentId, severity, case: drafted, reason }, index) =>
+        `- \`${drafted.caseId}\` (${agentId}, severity ${severity}), ` +
+        `conversation \`${heldConversationIds[index]}\`: ${reason}`,
+    )
     const table =
       environment === 'prod'
         ? 'gp_api_pg.public.agent_message'
         : 'gp_api_pg_dev.public.agent_message'
+    const queried = [...conversationIds, ...heldConversationIds]
     const query =
-      conversationIds.length > 0
+      queried.length > 0
         ? `SELECT * FROM ${table} WHERE conversation_id IN ` +
-          `(${conversationIds.map((id) => `'${id}'`).join(', ')}) ` +
+          `(${queried.map((id) => `'${id}'`).join(', ')}) ` +
           'ORDER BY conversation_id, `index`'
         : `-- no cases tonight; nothing to query from ${table}`
-    const { counts, spendUsd } = record
+    const { counts, spendUsd, measuredSpendUsd } = record
     const text = [
       `*Case scout, ${runId}*`,
       handoffLine,
       '',
       'Cases:',
       ...(caseLines.length > 0 ? caseLines : ['(none)']),
+      ...(heldLines.length > 0
+        ? [
+            '',
+            `Held for a person (dates), in ${caseScoutBucketName()}/runs/` +
+              `${runId}/bundle.json:`,
+            ...heldLines,
+          ]
+        : []),
       '',
       'Databricks query:',
       `\`\`\`${query}\`\`\``,
       '',
       `Counts: covered=${counts.covered}, needsSetup=${counts.needsSetup}, ` +
         `gated=${counts.gated}, capped=${counts.capped}, ` +
-        `listFull=${counts.listFull}`,
-      `Spend: tonight $${spendUsd.total.toFixed(2)}, ` +
-        `month to date $${monthSpend.toFixed(2)}`,
+        `listFull=${counts.listFull}, heldForDate=${counts.heldForDate}`,
+      'Spend (measured, at list prices): tonight ' +
+        (measuredSpendUsd ? usd(measuredSpendUsd.total) : 'not measured') +
+        `, month to date ${usd(monthMeasured)}` +
+        (unmeasuredNights > 0
+          ? ` (leaves out ${unmeasuredNights} unmeasured ` +
+            `${unmeasuredNights === 1 ? 'night' : 'nights'})`
+          : ''),
+      `Spend cap (estimate, ${usd(ESTIMATED_COST_PER_CALL_USD)} a call): ` +
+        `tonight ${usd(spendUsd.total)} of ${usd(spendCapUsd())}`,
     ].join('\n')
 
     const posted = await this.slack.message(

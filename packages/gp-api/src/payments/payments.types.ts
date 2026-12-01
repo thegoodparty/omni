@@ -5,10 +5,9 @@ export const WebhookEventType = {
     'checkout.session.async_payment_succeeded',
   CheckoutSessionAsyncPaymentFailed: 'checkout.session.async_payment_failed',
   CheckoutSessionExpired: 'checkout.session.expired',
-  CustomerSubscriptionCreated: 'customer.subscription.created',
+  InvoicePaid: 'invoice.paid',
   CustomerSubscriptionDeleted: 'customer.subscription.deleted',
   CustomerSubscriptionUpdated: 'customer.subscription.updated',
-  CustomerSubscriptionResumed: 'customer.subscription.resumed',
   // Stripe exposes event types only as string-literal discriminants on its
   // event interfaces (Stripe.PaymentMethodDetachedEvent /
   // Stripe.ChargeDisputeCreatedEvent), not as named constants — these mirror

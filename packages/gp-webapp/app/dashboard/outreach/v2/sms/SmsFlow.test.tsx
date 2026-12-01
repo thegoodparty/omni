@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Editor } from '@tiptap/react'
 import type { CropperProps, CropperRef } from 'react-advanced-cropper'
 import userEvent from '@testing-library/user-event'
@@ -17,7 +17,11 @@ import { SmsFlow, SuccessScreen } from './SmsFlow'
 import { cropImageFile } from './smsCrop.util'
 import type { OutreachGateState } from '../gate/useOutreachGate'
 import { gateRef } from '../gate/testing/mockReactiveGate'
-import { SMS_GREETING_PREVIEW, SMS_GREETING } from './smsCompose.util'
+import {
+  SMS_GREETING_PREVIEW,
+  SMS_GREETING,
+  profilePhotoFile,
+} from './smsCompose.util'
 import type { TcrCompliance } from 'helpers/types'
 
 // The gate's own flag/membership plumbing has its own tests; here the flow's
@@ -40,11 +44,18 @@ vi.mock('app/dashboard/pro-upgrade/components/ProUpgradeFlow', () => ({
   default: ({
     onComplete,
     onExit,
+    onFirstStepBack,
   }: {
     onComplete: () => void
     onExit: () => void
+    onFirstStepBack?: () => void
   }) => (
     <div data-testid="pro-upgrade-flow">
+      {onFirstStepBack && (
+        <button type="button" onClick={onFirstStepBack}>
+          Wizard back
+        </button>
+      )}
       <button type="button" onClick={onComplete}>
         Finish upgrade
       </button>
@@ -71,6 +82,11 @@ vi.mock('react-advanced-cropper', () => ({
 vi.mock('./smsCrop.util', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./smsCrop.util')>()
   return { ...actual, cropImageFile: vi.fn(actual.cropImageFile) }
+})
+
+vi.mock('./smsCompose.util', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./smsCompose.util')>()
+  return { ...actual, profilePhotoFile: vi.fn(actual.profilePhotoFile) }
 })
 
 vi.mock('helpers/createOutreachDraft', () => ({
@@ -125,6 +141,15 @@ vi.mock('app/shared/experiments/winSmsHoldFlag', () => ({
   useWinSmsHoldFlag: () => ({ ready: true, enabled: winSmsHoldRef.enabled }),
 }))
 
+// Per-campaign pricing flag: off keeps the gate exactly as it was.
+const planFlagRef = vi.hoisted(() => ({ enabled: false }))
+vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
+  useWinPerCampaignPricingFlag: () => ({
+    ready: true,
+    enabled: planFlagRef.enabled,
+  }),
+}))
+
 const winSmsPreviewRef = vi.hoisted(() => ({ enabled: false }))
 vi.mock('app/shared/experiments/winSmsPreviewEditFlag', () => ({
   useWinSmsPreviewEditFlag: () => ({
@@ -132,6 +157,25 @@ vi.mock('app/shared/experiments/winSmsPreviewEditFlag', () => ({
     enabled: winSmsPreviewRef.enabled,
   }),
 }))
+
+// Per-campaign pricing's credit hook, passed through unless a test pins it.
+const creditOverride = vi.hoisted(() => ({
+  value: null as { active: boolean; balanceCents: number } | null,
+}))
+vi.mock(
+  'app/dashboard/outreach/util/outreachCredit',
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import('app/dashboard/outreach/util/outreachCredit')
+      >()
+    return {
+      ...actual,
+      useOutreachCredit: () =>
+        creditOverride.value ?? actual.useOutreachCredit(),
+    }
+  },
+)
 
 const completeFreePurchase = vi.fn(
   async (
@@ -163,6 +207,7 @@ const campaignState = vi.hoisted(() => {
     isPro: true,
     hasFreeTextsOffer: true,
     ownerName: 'Jane Doe',
+    ownerAvatar: undefined as string | undefined,
     positionName: undefined as string | undefined,
     details: { normalizedOffice: 'City Council' } as {
       normalizedOffice?: string
@@ -212,7 +257,10 @@ const mockDraft = () => {
     calls.push(body)
     return {
       status: 200,
-      data: { draft: `AI body (${body.tone}) for ${body.purpose}` },
+      data: {
+        draft: `AI body (${body.tone}) for ${body.purpose}`,
+        template: 'story',
+      },
     }
   })
   return calls
@@ -293,6 +341,7 @@ describe('SmsFlow', () => {
     campaignState.campaign = campaignState.base()
     winSmsHoldRef.enabled = false
     winSmsPreviewRef.enabled = false
+    planFlagRef.enabled = false
     // Reset the module mock a pay-before-ready test overrides to 'building', so
     // it never leaks a non-ready build into a later test.
     vi.mocked(getP2pPhoneListBuildStatus).mockResolvedValue({
@@ -342,6 +391,7 @@ describe('SmsFlow', () => {
   })
 
   afterEach(() => {
+    creditOverride.value = null
     vi.useRealTimers()
   })
 
@@ -459,7 +509,7 @@ describe('SmsFlow', () => {
       ).toBeInTheDocument()
     })
   })
-  it('runs purpose → audience → compose → schedule → review and schedules free', async () => {
+  const runFreeFlowToScheduled = async () => {
     const draftCalls = mockDraft()
     let receiptCalls = 0
     api.mock('GET /v1/outreach/:id/receipt', () => {
@@ -562,6 +612,7 @@ describe('SmsFlow', () => {
       expect.objectContaining({
         messageSource: 'ai',
         usedImproveWithAi: false,
+        draftTemplate: 'story',
       }),
     )
     expect(completeFreePurchase).toHaveBeenCalledWith(
@@ -578,11 +629,75 @@ describe('SmsFlow', () => {
     // the endpoint must never be called (it would 404 the free row).
     expect(
       screen.getByText(
-        /Your sms campaign will reach 1,200 recipients starting/,
+        /Your sms campaign will reach 1,200 recipients starting/i,
       ),
     ).toBeInTheDocument()
     expect(screen.queryByText('Receipt')).not.toBeInTheDocument()
     expect(receiptCalls).toBe(0)
+  }
+
+  it('runs purpose → audience → compose → schedule → review and schedules free', async () => {
+    await runFreeFlowToScheduled()
+    // Pricing off: Done is the screen's own body button.
+    const done = screen.getAllByRole('button', { name: 'Done' })
+    expect(done).toHaveLength(1)
+    expect(done[0]?.closest('.space-y-6')).not.toBeNull()
+  })
+
+  it('puts Done in the flow footer once the send is credit-priced', async () => {
+    creditOverride.value = { active: true, balanceCents: 0 }
+    await runFreeFlowToScheduled()
+    const done = screen.getAllByRole('button', { name: 'Done' })
+    expect(done).toHaveLength(1)
+    expect(done[0]?.closest('.space-y-6')).toBeNull()
+  })
+
+  it('books a credit-covered send from the footer under per-campaign pricing', async () => {
+    planFlagRef.enabled = true
+    campaignState.campaign.hasFreeTextsOffer = false
+    creditOverride.value = { active: true, balanceCents: 17500 }
+    mockDraft()
+    const { onScheduled } = openFlow()
+
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Likely voters'))
+    await user.click(
+      await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
+    )
+    await screen.findByRole('textbox', { name: 'Message body' })
+    await attachImage()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled(),
+    )
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await user.click(await screen.findByText('Pick a date'))
+    await user.click(await screen.findByRole('button', { name: dayName(4) }))
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    expect(
+      await screen.findByRole('heading', { level: 3, name: 'Review and pay' }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText('Outreach credit ($133.00 left after)'),
+    ).toBeInTheDocument()
+    const schedule = await screen.findByRole('button', {
+      name: 'Schedule outreach',
+    })
+    // The button is the shell footer's, beside Back, not the step body's.
+    expect(schedule.closest('.space-y-6')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Schedule campaign' }),
+    ).toBeNull()
+
+    await user.click(schedule)
+
+    await waitFor(() => expect(onScheduled).toHaveBeenCalledTimes(1))
+    expect(completeFreePurchase).toHaveBeenCalledWith(
+      'TEXT',
+      expect.objectContaining({ outreachId: 55 }),
+    )
   })
 
   it('stops a list over the 200,000 send cap at the audience step', async () => {
@@ -902,6 +1017,8 @@ describe('SmsFlow', () => {
       expect(calls).toHaveLength(1)
       expect(calls[0]).toMatchObject({
         purpose: 'event_invite',
+        // The picked list, so gp-api writes the draft for it.
+        listId: expect.any(Number),
         event: {
           date: '2026-09-12',
           time: '18:30',
@@ -1064,11 +1181,17 @@ describe('SmsFlow', () => {
         calls.push(body)
         return {
           status: 200,
-          data: {
-            draft: body.currentDraft
-              ? body.currentDraft.replace('Vote soon.', 'Please vote soon!')
-              : `AI body (${body.tone}) for ${body.purpose}`,
-          },
+          data: body.currentDraft
+            ? {
+                draft: body.currentDraft.replace(
+                  'Vote soon.',
+                  'Please vote soon!',
+                ),
+              }
+            : {
+                draft: `AI body (${body.tone}) for ${body.purpose}`,
+                template: 'question',
+              },
         }
       })
       return calls
@@ -1109,6 +1232,18 @@ describe('SmsFlow', () => {
       await waitFor(() =>
         expect(editor.getText({ blockSeparator: '\n' })).toBe(COMPOSED_DRAFT),
       )
+    })
+
+    it('keeps the draft template when the tone changes', async () => {
+      const calls = mockDraftAndImprove()
+      const { box } = await reachCompose()
+      expect(calls[0]?.template).toBeUndefined()
+
+      await user.click(screen.getByRole('radio', { name: 'Direct' }))
+
+      await waitFor(() => expect(calls).toHaveLength(2))
+      expect(calls[1]).toMatchObject({ tone: 'direct', template: 'question' })
+      await waitFor(() => expect(box).toHaveTextContent(/AI body \(direct\)/))
     })
 
     it('offers Regenerate on an untouched draft and Improve once edited', async () => {
@@ -2667,6 +2802,563 @@ describe('SmsFlow', () => {
       expect(onScheduled).toHaveBeenCalledTimes(1)
     })
 
+    // Flag on, the free build reaches the review step and the gate is a
+    // dialog over it, not a banner and an inline screen.
+    describe('with per-campaign pricing on', () => {
+      const GATE_TITLE = 'Join Pro to send this campaign'
+
+      beforeEach(() => {
+        planFlagRef.enabled = true
+        gateRef.set(FREE_GATE)
+        mockDraft()
+        mockFreeAudience()
+      })
+
+      const reachReview = async () => {
+        await buildToName()
+        await user.click(screen.getByRole('button', { name: 'Continue' }))
+        return screen.findByRole('button', { name: 'Join Pro to send' })
+      }
+
+      it('shows no gate banner and no lock on the channel badge', async () => {
+        openFlow()
+
+        await user.click(screen.getByText('Introduce myself to voters'))
+
+        expect(screen.queryByText(GATE_LINE)).not.toBeInTheDocument()
+        expect(document.querySelector('.lucide-lock')).toBeNull()
+      })
+
+      it('writes no draft until the review button is pressed', async () => {
+        openFlow()
+
+        await reachReview()
+
+        expect(vi.mocked(createOutreachDraft)).not.toHaveBeenCalled()
+        expect(
+          screen.queryByRole('dialog', { name: GATE_TITLE }),
+        ).not.toBeInTheDocument()
+      })
+
+      it('saves the draft and opens the gate over the still-visible review', async () => {
+        openFlow()
+
+        await user.click(await reachReview())
+
+        const dialog = await screen.findByRole('dialog', { name: GATE_TITLE })
+        expect(dialog).toHaveTextContent('Join Pro to send this campaign')
+        expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledWith(
+          expect.objectContaining({ name: 'Likely voters' }),
+          expect.any(File),
+        )
+        expect(
+          within(dialog).getByRole('button', { name: 'Join Pro for $299' }),
+        ).toBeInTheDocument()
+        expect(
+          within(dialog).queryByRole('button', { name: /Maybe later/ }),
+        ).not.toBeInTheDocument()
+        // The step behind it is still mounted, not replaced by the wizard.
+        expect(screen.queryByTestId('pro-upgrade-flow')).not.toBeInTheDocument()
+        // (aria-hidden behind the modal, but still mounted.)
+        expect(
+          screen.getByRole('button', {
+            name: 'Join Pro to send',
+            hidden: true,
+          }),
+        ).toBeInTheDocument()
+      })
+
+      it('hands the dialog to the wizard on Join Pro and back again on Back', async () => {
+        openFlow()
+        await user.click(await reachReview())
+
+        await user.click(
+          await screen.findByRole('button', { name: 'Join Pro for $299' }),
+        )
+
+        expect(
+          await screen.findByTestId('pro-upgrade-flow'),
+        ).toBeInTheDocument()
+        expect(
+          screen.queryByRole('dialog', { name: GATE_TITLE }),
+        ).not.toBeInTheDocument()
+
+        await user.click(screen.getByRole('button', { name: 'Wizard back' }))
+
+        expect(
+          await screen.findByRole('dialog', { name: GATE_TITLE }),
+        ).toHaveTextContent('Join Pro to send this campaign')
+        expect(screen.queryByTestId('pro-upgrade-flow')).not.toBeInTheDocument()
+      })
+
+      // A chat card's flow carries the card's key, so its draft has a slot of
+      // its own: the hub's saved draft neither 409s it into resuming the old
+      // audience nor is replaced by it.
+      describe('opened by a chat card', () => {
+        const PROPOSAL_KEY = '6f1c2b3a-4d5e-4f60-8a71-92b3c4d5e6f7'
+        const CARD_MESSAGE = 'Early voting opens Saturday at the library.'
+
+        const openCardFlow = (openProGate: boolean) => {
+          const onClose = vi.fn()
+          render(
+            <SmsFlow
+              source="campaign_manager"
+              open
+              {...(openProGate && { openProGate })}
+              initialScript={CARD_MESSAGE}
+              preselectedListId={41}
+              audienceSettled
+              proposalLink={{ proposalKey: PROPOSAL_KEY }}
+              onClose={onClose}
+              onScheduled={vi.fn().mockResolvedValue(undefined)}
+              tcrCompliance={TCR_FIXTURE}
+            />,
+          )
+          return { onClose }
+        }
+
+        const withHeadshot = () => {
+          campaignState.campaign = {
+            ...campaignState.base(),
+            ownerAvatar: 'https://assets.example.org/jane.png',
+          }
+          vi.mocked(profilePhotoFile).mockResolvedValue(
+            new File(['x'.repeat(100)], 'profile-photo.png', {
+              type: 'image/png',
+            }),
+          )
+        }
+
+        const expectReview = () =>
+          expect(
+            screen.getAllByText('Review and verify').length,
+          ).toBeGreaterThan(0)
+
+        const closeGate = async () =>
+          user.click(
+            within(
+              await screen.findByRole('dialog', { name: GATE_TITLE }),
+            ).getByRole('button', { name: 'Close' }),
+          )
+
+        it('goes from Join Pro to send to the review step with the gate over it', async () => {
+          withHeadshot()
+          openCardFlow(true)
+
+          const dialog = await screen.findByRole('dialog', { name: GATE_TITLE })
+
+          // The review step is the one behind the dialog, not the message.
+          expectReview()
+          expect(
+            screen.getByRole('button', {
+              name: 'Join Pro to send',
+              hidden: true,
+            }),
+          ).toBeInTheDocument()
+          expect(screen.queryByText('What do you want to say?')).toBeNull()
+          expect(
+            within(dialog).getByRole('button', { name: 'Join Pro for $299' }),
+          ).toBeInTheDocument()
+          expect(screen.queryByTestId('pro-upgrade-flow')).toBeNull()
+        })
+
+        it('saves the draft under the card key before the gate opens', async () => {
+          withHeadshot()
+          openCardFlow(true)
+
+          await screen.findByRole('dialog', { name: GATE_TITLE })
+
+          expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledTimes(1)
+          expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledWith(
+            expect.objectContaining({
+              outreachType: 'p2p',
+              voterFileFilterId: 41,
+              proposalKey: PROPOSAL_KEY,
+              script: expect.stringContaining('Early voting opens Saturday'),
+            }),
+            expect.any(File),
+          )
+        })
+
+        it('stays on the review step when the gate is closed', async () => {
+          withHeadshot()
+          const { onClose } = openCardFlow(true)
+
+          await closeGate()
+
+          await waitFor(() =>
+            expect(
+              screen.queryByRole('dialog', { name: GATE_TITLE }),
+            ).not.toBeInTheDocument(),
+          )
+          expect(onClose).not.toHaveBeenCalled()
+          expectReview()
+          expect(
+            screen.getByRole('button', { name: 'Join Pro to send' }),
+          ).toBeInTheDocument()
+        })
+
+        it('saves the draft again and reopens the gate from the review button', async () => {
+          withHeadshot()
+          openCardFlow(true)
+          await closeGate()
+
+          await user.click(
+            await screen.findByRole('button', { name: 'Join Pro to send' }),
+          )
+
+          expect(
+            await screen.findByRole('dialog', { name: GATE_TITLE }),
+          ).toBeInTheDocument()
+          // Same key both times, so the server updates the one draft.
+          expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledTimes(2)
+          const keys = vi
+            .mocked(createOutreachDraft)
+            .mock.calls.map(([payload]) => payload.proposalKey)
+          expect(keys).toEqual([PROPOSAL_KEY, PROPOSAL_KEY])
+        })
+
+        it('reports the campaign created once for a draft saved twice', async () => {
+          withHeadshot()
+          vi.mocked(createOutreachDraft).mockResolvedValue({
+            draft: { id: 77 } as OutreachDetail,
+            conflictId: null,
+          })
+          openCardFlow(true)
+          await closeGate()
+          await user.click(
+            await screen.findByRole('button', { name: 'Join Pro to send' }),
+          )
+          await screen.findByRole('dialog', { name: GATE_TITLE })
+
+          const created = vi
+            .mocked(trackEvent)
+            .mock.calls.filter(
+              ([event]) =>
+                event === EVENTS.Dashboard.VoterContact.CampaignCreated,
+            )
+          expect(created).toHaveLength(1)
+        })
+
+        // The card's headshot is what lets the flow skip the message step.
+        // Without one the candidate adds it there, and the gate holds until
+        // review.
+        it('holds the gate on the headshot step and opens it at review', async () => {
+          openCardFlow(true)
+
+          expect(
+            (await screen.findAllByText('What do you want to say?')).length,
+          ).toBeGreaterThan(0)
+          expect(
+            screen.queryByRole('dialog', { name: GATE_TITLE }),
+          ).not.toBeInTheDocument()
+          expect(vi.mocked(createOutreachDraft)).not.toHaveBeenCalled()
+
+          await attachImage()
+          await waitFor(() =>
+            expect(
+              screen.getByRole('button', { name: 'Continue' }),
+            ).toBeEnabled(),
+          )
+          // Adding the headshot is not review: still no gate.
+          expect(
+            screen.queryByRole('dialog', { name: GATE_TITLE }),
+          ).not.toBeInTheDocument()
+
+          await user.click(screen.getByRole('button', { name: 'Continue' }))
+          await screen.findByRole('heading', {
+            level: 3,
+            name: 'What do you want to call this campaign?',
+          })
+          expect(
+            screen.queryByRole('dialog', { name: GATE_TITLE }),
+          ).not.toBeInTheDocument()
+          await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+          expect(
+            await screen.findByRole('dialog', { name: GATE_TITLE }),
+          ).toBeInTheDocument()
+          expectReview()
+          expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledWith(
+            expect.objectContaining({ proposalKey: PROPOSAL_KEY }),
+            expect.any(File),
+          )
+        })
+
+        // Edit opens the flow on the draft with no gate; the review button
+        // meets the gate the way the hub's does, over the review step.
+        it('puts the gate over the review step from the review button after Edit', async () => {
+          const { onClose } = openCardFlow(false)
+
+          await screen.findAllByText('What do you want to say?')
+          expect(
+            screen.queryByRole('dialog', { name: GATE_TITLE }),
+          ).not.toBeInTheDocument()
+          await attachImage()
+          await waitFor(() =>
+            expect(
+              screen.getByRole('button', { name: 'Continue' }),
+            ).toBeEnabled(),
+          )
+          await user.click(screen.getByRole('button', { name: 'Continue' }))
+          await user.click(
+            await screen.findByRole('button', { name: 'Continue' }),
+          )
+          await user.click(
+            await screen.findByRole('button', { name: 'Join Pro to send' }),
+          )
+
+          expect(
+            await screen.findByRole('dialog', { name: GATE_TITLE }),
+          ).toBeInTheDocument()
+          expectReview()
+          expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledWith(
+            expect.objectContaining({ proposalKey: PROPOSAL_KEY }),
+            expect.any(File),
+          )
+
+          await closeGate()
+          await waitFor(() =>
+            expect(
+              screen.queryByRole('dialog', { name: GATE_TITLE }),
+            ).not.toBeInTheDocument(),
+          )
+          expect(onClose).not.toHaveBeenCalled()
+          expectReview()
+
+          // A card's draft updates in place, so pressing again writes again
+          // under the same key rather than reopening the pitch unwritten.
+          await user.click(
+            screen.getByRole('button', { name: 'Join Pro to send' }),
+          )
+          expect(
+            await screen.findByRole('dialog', { name: GATE_TITLE }),
+          ).toBeInTheDocument()
+          expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledTimes(2)
+          for (const call of vi.mocked(createOutreachDraft).mock.calls) {
+            expect(call[0]).toEqual(
+              expect.objectContaining({ proposalKey: PROPOSAL_KEY }),
+            )
+          }
+        })
+
+        it('does not open the gate for a flow opened without it', async () => {
+          withHeadshot()
+          openCardFlow(false)
+
+          await screen.findAllByText('What do you want to say?')
+          expect(
+            screen.queryByRole('dialog', { name: GATE_TITLE }),
+          ).not.toBeInTheDocument()
+          expect(vi.mocked(createOutreachDraft)).not.toHaveBeenCalled()
+        })
+      })
+
+      it('sends no card key from the hub, whose draft keeps the one-per-campaign slot', async () => {
+        openFlow()
+        await user.click(await reachReview())
+        await screen.findByRole('dialog', { name: GATE_TITLE })
+
+        expect(
+          vi.mocked(createOutreachDraft).mock.calls[0]?.[0],
+        ).not.toHaveProperty('proposalKey')
+      })
+
+      const closePitch = async () =>
+        user.click(
+          within(
+            await screen.findByRole('dialog', { name: GATE_TITLE }),
+          ).getByRole('button', { name: 'Close' }),
+        )
+
+      it('keeps the review step and the saved draft on the X', async () => {
+        const { onClose } = openFlow()
+        await user.click(await reachReview())
+        await closePitch()
+
+        await waitFor(() =>
+          expect(
+            screen.queryByRole('dialog', { name: GATE_TITLE }),
+          ).not.toBeInTheDocument(),
+        )
+        expect(onClose).not.toHaveBeenCalled()
+        expect(
+          screen.getByRole('button', { name: 'Join Pro to send' }),
+        ).toBeInTheDocument()
+        expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledTimes(1)
+
+        // The row is saved, so the button opens the pitch for it again
+        // instead of writing a second draft into the one-per-campaign slot.
+        await user.click(
+          screen.getByRole('button', { name: 'Join Pro to send' }),
+        )
+        expect(
+          await screen.findByRole('dialog', { name: GATE_TITLE }),
+        ).toBeInTheDocument()
+        expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledTimes(1)
+      })
+
+      // The saved row is what the pitch will convert, so the review it sits
+      // on cannot be walked back and edited out from under it.
+      it('has no Back off the review once the draft is saved', async () => {
+        openFlow()
+        await user.click(await reachReview())
+        await closePitch()
+        await waitFor(() =>
+          expect(
+            screen.queryByRole('dialog', { name: GATE_TITLE }),
+          ).not.toBeInTheDocument(),
+        )
+
+        expect(
+          screen.queryByRole('button', { name: 'Back' }),
+        ).not.toBeInTheDocument()
+      })
+
+      it('opens the pitch over the existing draft review when the save meets a 409', async () => {
+        vi.mocked(createOutreachDraft).mockResolvedValue({
+          draft: null,
+          conflictId: 55,
+        })
+        api.mock('GET /v1/outreach/:id', {
+          status: 200,
+          data: draftDetail({ id: 55 }),
+        })
+        const { onClose } = openFlow()
+        await user.click(await reachReview())
+
+        const dialog = await screen.findByRole('dialog', { name: GATE_TITLE })
+
+        expect(dialog).toBeInTheDocument()
+        expect(screen.queryByTestId('pro-upgrade-flow')).not.toBeInTheDocument()
+        expect(screen.getAllByText('Review and verify').length).toBeGreaterThan(
+          0,
+        )
+        expect(
+          screen.queryByText('When do you want to send it?'),
+        ).not.toBeInTheDocument()
+
+        await closePitch()
+
+        await waitFor(() =>
+          expect(
+            screen.queryByRole('dialog', { name: GATE_TITLE }),
+          ).not.toBeInTheDocument(),
+        )
+        expect(onClose).not.toHaveBeenCalled()
+        expect(
+          screen.getByRole('button', { name: 'Join Pro to send' }),
+        ).toBeInTheDocument()
+      })
+
+      describe('reopening a saved draft that needs Pro', () => {
+        const openSaved = (resumeStartsOnWizard = false) => {
+          const onClose = vi.fn()
+          render(
+            <SmsFlow
+              source="outreach_page"
+              open
+              onClose={onClose}
+              onScheduled={vi.fn().mockResolvedValue(undefined)}
+              tcrCompliance={TCR_FIXTURE}
+              resumeDraft={draftDetail()}
+              resumeStartsOnWizard={resumeStartsOnWizard}
+            />,
+          )
+          return { onClose }
+        }
+
+        it('puts the pitch over the draft at its review step, not over a blank sheet', async () => {
+          openSaved()
+
+          const dialog = await screen.findByRole('dialog', { name: GATE_TITLE })
+
+          expect(dialog).toHaveTextContent('Join Pro to send this campaign')
+          expect(
+            screen.queryByTestId('pro-upgrade-flow'),
+          ).not.toBeInTheDocument()
+          // The summary is mounted behind the dialog (aria-hidden by it).
+          expect(
+            screen.getAllByText('Review and verify').length,
+          ).toBeGreaterThan(0)
+          expect(
+            screen.getByRole('button', {
+              name: 'Join Pro to send',
+              hidden: true,
+            }),
+          ).toBeInTheDocument()
+          expect(
+            screen.queryByText('When do you want to send it?'),
+          ).not.toBeInTheDocument()
+          expect(vi.mocked(createOutreachDraft)).not.toHaveBeenCalled()
+        })
+
+        it('returns to that review step on the X, the draft intact', async () => {
+          const { onClose } = openSaved()
+          await closePitch()
+
+          await waitFor(() =>
+            expect(
+              screen.queryByRole('dialog', { name: GATE_TITLE }),
+            ).not.toBeInTheDocument(),
+          )
+          expect(onClose).not.toHaveBeenCalled()
+          expect(
+            screen.getByRole('button', { name: 'Join Pro to send' }),
+          ).toBeEnabled()
+
+          await user.click(
+            screen.getByRole('button', { name: 'Join Pro to send' }),
+          )
+          expect(
+            await screen.findByRole('dialog', { name: GATE_TITLE }),
+          ).toBeInTheDocument()
+          expect(vi.mocked(createOutreachDraft)).not.toHaveBeenCalled()
+        })
+
+        it('lands on the schedule step after Join Pro completes', async () => {
+          openSaved()
+          await user.click(
+            await screen.findByRole('button', { name: 'Join Pro for $299' }),
+          )
+          await screen.findByTestId('pro-upgrade-flow')
+
+          act(() => gateRef.set(CLEARED_GATE))
+          await user.click(
+            screen.getByRole('button', { name: 'Finish upgrade' }),
+          )
+
+          expect(
+            await screen.findByText('When do you want to send it?'),
+          ).toBeInTheDocument()
+        })
+
+        // The drawer's own "Upgrade to Pro" already made the pitch.
+        it('opens the wizard from the drawer and leaves the review behind it on exit', async () => {
+          const { onClose } = openSaved(true)
+
+          expect(
+            await screen.findByTestId('pro-upgrade-flow'),
+          ).toBeInTheDocument()
+          expect(
+            screen.queryByRole('dialog', { name: GATE_TITLE }),
+          ).not.toBeInTheDocument()
+
+          await user.click(screen.getByRole('button', { name: 'Finish later' }))
+
+          await waitFor(() =>
+            expect(
+              screen.queryByTestId('pro-upgrade-flow'),
+            ).not.toBeInTheDocument(),
+          )
+          expect(onClose).not.toHaveBeenCalled()
+          expect(
+            screen.getByRole('button', { name: 'Join Pro to send' }),
+          ).toBeInTheDocument()
+        })
+      })
+    })
+
     it('switches into resume mode when a draft already exists', async () => {
       gateRef.set(FREE_GATE)
       mockDraft()
@@ -3439,9 +4131,111 @@ describe('SuccessScreen outreach credit', () => {
       />,
     )
 
-    expect(await screen.findByText('Outreach credit used')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Outreach credit used ($0.00 left after)'),
+    ).toBeInTheDocument()
     expect(screen.getByText('\u2212$42.00')).toBeInTheDocument()
     expect(screen.getByText('Charged today')).toBeInTheDocument()
+  })
+
+  it('shows the full price as the line item when credit covers part of it', async () => {
+    api.mock('GET /v1/outreach/:id', detail(2750))
+    api.mock('GET /v1/outreach/:id/receipt', {
+      status: 200,
+      data: {
+        amount: 56.5,
+        cardBrand: 'visa',
+        cardLast4: '4242',
+        receiptUrl: 'https://pay.stripe.com/receipts/rcpt_2',
+        paidAt: '2026-08-24T12:00:00.000Z',
+      },
+    })
+    const onDone = vi.fn()
+    render(
+      <SuccessScreen
+        contactCount={2400}
+        sendAt={new Date('2026-09-08T10:00:00')}
+        outreachId={57}
+        paid
+        creditBeforeCents={2750}
+        onDone={onDone}
+      />,
+    )
+
+    expect(await screen.findByText('Payment successful')).toBeInTheDocument()
+    expect(
+      screen.getByText(/^Your SMS campaign will reach 2,400 recipients/),
+    ).toBeInTheDocument()
+    const lineItem = (await screen.findByText('SMS campaign, 2,400 recipients'))
+      .parentElement as HTMLElement
+    expect(within(lineItem).getByText('$84.00')).toBeInTheDocument()
+    expect(
+      screen.getByText('Outreach credit used ($0.00 left after)'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('\u2212$27.50')).toBeInTheDocument()
+    const charged = screen.getByText('Charged today')
+      .parentElement as HTMLElement
+    expect(within(charged).getByText('$56.50')).toBeInTheDocument()
+
+    // Board row order: line item, cost per outreach, credit, card, charged.
+    const labels = Array.from(document.querySelectorAll('dt')).map(
+      (el) => el.textContent,
+    )
+    expect(labels).toEqual([
+      'SMS campaign, 2,400 recipients',
+      'Cost per outreach',
+      'Outreach credit used ($0.00 left after)',
+      'Card',
+    ])
+
+    // Download sits inside the receipt card; Done lives in the flow footer,
+    // so the screen itself renders no Done.
+    const card = screen.getByText('Receipt').closest('[data-slot="card"]')
+    expect(
+      within(card as HTMLElement).getByRole('button', {
+        name: 'Download receipt',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
+  })
+
+  it('shows a credit-covered hold as authorized, not charged', async () => {
+    api.mock('GET /v1/outreach/:id', detail(16734))
+    api.mock('GET /v1/outreach/:id/receipt', {
+      status: 200,
+      data: {
+        amount: 167.34,
+        cardBrand: 'visa',
+        cardLast4: '4242',
+        receiptUrl: null,
+        paidAt: null,
+      },
+    })
+    render(
+      <SuccessScreen
+        contactCount={4781}
+        sendAt={null}
+        outreachId={57}
+        paid
+        held
+        creditBeforeCents={20000}
+        onDone={vi.fn()}
+      />,
+    )
+
+    expect(
+      await screen.findByText('Outreach credit used ($32.66 left after)'),
+    ).toBeInTheDocument()
+    const lineItem = screen.getByText('SMS campaign, 4,781 recipients')
+      .parentElement as HTMLElement
+    expect(within(lineItem).getByText('$167.34')).toBeInTheDocument()
+    expect(screen.getByText('\u2212$167.34')).toBeInTheDocument()
+    const authorized = screen.getByText('Authorized')
+      .parentElement as HTMLElement
+    expect(within(authorized).getByText('$167.34')).toBeInTheDocument()
+    const charged = screen.getByText('Charged today')
+      .parentElement as HTMLElement
+    expect(within(charged).getByText('$0.00')).toBeInTheDocument()
   })
 
   it('shows no credit rows when the send did not run on credit', () => {

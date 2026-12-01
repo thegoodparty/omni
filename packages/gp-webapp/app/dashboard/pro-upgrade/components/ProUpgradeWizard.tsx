@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { CAMPAIGN_VERIFICATION_PATH } from 'app/dashboard/campaign-verification/campaignVerificationPath'
+import { useCampaign } from '@shared/hooks/useCampaign'
 import { usePlan } from 'app/dashboard/shared/membership/deriveMembershipState'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
 import {
@@ -74,13 +75,21 @@ const ProUpgradeWizard = ({
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
-  const { plan: heldPlan } = usePlan()
+  const { heldPlan, onSubscription } = usePlan()
+  const [campaign] = useCampaign()
   // Read once: later step URLs carry the same values back, but state is what
   // survives a step that was pushed without them.
   const [carry, setCarry] = useState<ProUpgradeCarry>(() =>
     parseProUpgradeCarry(searchParams),
   )
   const carryRef = useRef(carry)
+  // The entry sends a paid campaign that does not hold Team (a Pro holder, or a
+  // granted Pro with no plan) asking for Team straight to payment, alone.
+  const teamUpgrade =
+    carry.plan === 'team' &&
+    !onSubscription &&
+    heldPlan !== 'team' &&
+    (heldPlan === 'pro' || Boolean(campaign?.isPro))
   const markFromPro = useCallback(() => {
     carryRef.current = { ...carryRef.current, fromPro: true }
     setCarry(carryRef.current)
@@ -113,16 +122,36 @@ const ProUpgradeWizard = ({
     // The off-order filing-instructions route is only ever entered from the
     // filing-status step, so Back targets it explicitly: router.back() would
     // leave the wizard entirely for a candidate who arrived via a direct URL
-    // (bookmark, emailed link). Guidance is the first ordered step, so it
-    // falls through to router.back() instead.
+    // (bookmark, emailed link). Guidance is the first ordered step, and every
+    // step move is a push, so history cannot say where the candidate came
+    // from: it goes to the page that carried them in (`back`), else the
+    // dashboard.
+    // A Pro holder buying Team is derived to payment alone, so payment is
+    // their first step and Back leaves the way guidance does.
+    const firstStep =
+      orderIndex === 0 ||
+      (currentStep === PRO_UPGRADE_STEP.PAYMENT &&
+        carryRef.current.plan === 'team' &&
+        !onSubscription &&
+        heldPlan !== 'team' &&
+        (heldPlan === 'pro' || Boolean(campaign?.isPro)))
     if (currentStep === PRO_UPGRADE_STEP.FILING_INSTRUCTIONS) {
       router.push(stepHref(PRO_UPGRADE_STEP.STATUS))
-    } else if (orderIndex > 0) {
+    } else if (!firstStep) {
       router.push(stepHref(stepOrder[orderIndex - 1]!))
     } else {
-      router.back()
+      router.push(carryRef.current.backTo ?? '/dashboard')
     }
-  }, [currentStep, orderIndex, stepOrder, router, stepHref])
+  }, [
+    currentStep,
+    orderIndex,
+    stepOrder,
+    router,
+    stepHref,
+    heldPlan,
+    campaign?.isPro,
+    onSubscription,
+  ])
 
   const exit = useCallback(() => router.push('/dashboard'), [router])
   const handleChromeExit = useCallback(() => {
@@ -140,6 +169,13 @@ const ProUpgradeWizard = ({
     () => router.push(smsClosed ? '/dashboard' : CAMPAIGN_VERIFICATION_PATH),
     [smsClosed, router],
   )
+
+  // gp-api refuses a plan purchase on a monthly subscription, so a direct visit
+  // to the Team checkout goes back instead of rendering it.
+  const blockedTeam = carry.plan === 'team' && onSubscription
+  useEffect(() => {
+    if (blockedTeam) router.replace(carry.backTo ?? '/dashboard')
+  }, [blockedTeam, router, carry.backTo])
 
   const contextValue = useMemo<ProUpgradeWizardContextValue>(
     () => ({
@@ -159,6 +195,8 @@ const ProUpgradeWizard = ({
     [carry, markFromPro],
   )
 
+  if (blockedTeam) return <></>
+
   return (
     <ProUpgradeWizardContext.Provider value={contextValue}>
       <ProUpgradeCarryContext.Provider value={carryValue}>
@@ -168,9 +206,7 @@ const ProUpgradeWizard = ({
           }
           position={
             // Design: Pro to Team is one step, so there is no stepper.
-            carry.plan === 'team' && heldPlan === 'pro'
-              ? null
-              : stepPosition(currentStep)
+            teamUpgrade ? null : stepPosition(currentStep)
           }
           onExit={handleChromeExit}
         >

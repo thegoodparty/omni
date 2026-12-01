@@ -9,7 +9,10 @@ export type EvalMode = 'win' | 'serve'
 
 export type SuiteProfile = {
   // The name the test identity is given, so a case's attempts read as one
-  // person under three accounts.
+  // person under three accounts. Leave it unset unless a case reads the name:
+  // it is also the campaign slug, and gp-api gives up after 100 suffixes on a
+  // shared dev database, so a suite that reuses one name fails every run at
+  // test-user setup once that namespace is full.
   firstName?: string
   lastName?: string
   // win: the real office the campaign runs for. The district the agent sees is
@@ -84,8 +87,9 @@ export type CaseGrading = {
   condition?: string
   // A pass/fail rule the judge checks on each run, as a sentence.
   handledWhen?: string
-  // Extra questions, name to question, each scored 1 to 5 on both sides. They
-  // come on top of the suite's default dimensions.
+  // Extra criteria, name to question, on top of the suite's default ones. The
+  // grader reads each on its own: which output behaves materially better, or
+  // neither.
   dimensions?: Record<string, string>
 }
 

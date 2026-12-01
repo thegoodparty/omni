@@ -51,6 +51,10 @@ const service = useTestService({ jobs: true })
 
 const BUCKET = 'case-scout-test'
 const RUN_ID = '2026-11-16'
+// What each stubbed call reports it cost; the estimate is $0.75 a call.
+const SCORE_CALL_USD = 0.25
+const DRAFT_CALL_USD = 0.125
+const GATE_CALL_USD = 0.0625
 const NOW = parseISO('2026-11-16T09:17:00.000Z')
 const WEBHOOK_KEY = Buffer.from('a-test-key-for-the-handoff-only!')
 const WEBHOOK_SECRET = `whsec_${WEBHOOK_KEY.toString('base64')}`
@@ -340,6 +344,8 @@ beforeEach(() => {
   vi.stubEnv('CASE_SCOUT_SEND_TO_DELEGATE', '')
   vi.stubEnv('CASE_SCOUT_SPEND_CAP_USD', '')
   vi.stubEnv('CASE_SCOUT_SESSION_CAP', '')
+  vi.stubEnv('CASE_SCOUT_NIGHTLY_CAP', '')
+  vi.stubEnv('CASE_SCOUT_FIRST_NIGHT_WINDOW_HOURS', '')
   vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'dev')
 
   objects = fakeS3(service.app.get(CaseScoutBucketService))
@@ -352,19 +358,35 @@ beforeEach(() => {
   draftFor = () => new Error('no draft scripted')
   secondReadAnswer = async () => '[]'
 
+  // Each stub reports its cost as the real calls do: once the API answered,
+  // even with a reply that does not parse, and never for a failed call.
   const model = service.app.get(CaseScoutModelService)
-  vi.spyOn(model, 'scoreTranscript').mockImplementation(async (transcript) => {
-    transcripts.push(transcript)
-    const result = scoreFor(sessionIdIn(transcript))
-    if (result instanceof Error) throw result
-    return result
-  })
-  vi.spyOn(model, 'draftCase').mockImplementation(async (_system, text) => {
-    const result = draftFor(sessionIdIn(text))
-    if (result instanceof Error) throw result
-    return result
-  })
-  vi.spyOn(model, 'secondRead').mockImplementation(() => secondReadAnswer())
+  vi.spyOn(model, 'scoreTranscript').mockImplementation(
+    async (_scope, transcript, _signal, meter) => {
+      transcripts.push(transcript)
+      const result = scoreFor(sessionIdIn(transcript))
+      if (!(result instanceof Error) || result instanceof ScoreParseError) {
+        meter?.(SCORE_CALL_USD)
+      }
+      if (result instanceof Error) throw result
+      return result
+    },
+  )
+  vi.spyOn(model, 'draftCase').mockImplementation(
+    async (_system, text, _signal, meter) => {
+      const result = draftFor(sessionIdIn(text))
+      if (result instanceof Error) throw result
+      meter?.(DRAFT_CALL_USD)
+      return result
+    },
+  )
+  vi.spyOn(model, 'secondRead').mockImplementation(
+    async (_draft, _source, _signal, meter) => {
+      const answer = await secondReadAnswer()
+      meter?.(GATE_CALL_USD)
+      return answer
+    },
+  )
 
   vi.spyOn(
     service.app.get(CaseScoutCaseListsService),
@@ -373,7 +395,12 @@ beforeEach(() => {
     agentId,
     caseCount: 11,
     caseIds: new Set(['existing-case']),
-    conditions: ['An existing condition the judge already checks.'],
+    conditions: [
+      {
+        caseId: 'existing-case',
+        condition: 'An existing condition the judge already checks.',
+      },
+    ],
     fixtureDescription: 'The fixture account.',
   }))
 
@@ -469,6 +496,22 @@ describe('caseScoutNightly', () => {
       'FROM gp_api_pg_dev.public.agent_message WHERE conversation_id IN ' +
         "('conv-golden-a')",
     )
+    expect(record().spendUsd).toEqual({
+      score: 3 * 0.75,
+      draft: 2 * 0.75,
+      gate: 0.75,
+      total: 6 * 0.75,
+    })
+    expect(record().measuredSpendUsd).toEqual({
+      score: 3 * SCORE_CALL_USD,
+      draft: 2 * DRAFT_CALL_USD,
+      gate: GATE_CALL_USD,
+      total: 3 * SCORE_CALL_USD + 2 * DRAFT_CALL_USD + GATE_CALL_USD,
+    })
+    expect(notes[0]?.text).toContain(
+      'Spend (measured, at list prices): tonight $1.06, month to date $1.06\n' +
+        'Spend cap (estimate, $0.75 a call): tonight $4.50 of $50.00',
+    )
 
     expect(bucketJson(`claims/${RUN_ID}`)).toBeDefined()
     // The out-of-scope ordinance session is never sent to the model.
@@ -506,6 +549,8 @@ describe('caseScoutNightly', () => {
   })
 
   it('reads from an hour before the marker and skips processed sessions', async () => {
+    // The first-night window applies only with no marker.
+    vi.stubEnv('CASE_SCOUT_FIRST_NIGHT_WINDOW_HOURS', '168')
     await seedConversation({ id: 'conv-ov', scope: ChatScope.chief_of_staff })
     // Read last night; inside tonight's overlap window and already processed.
     await seedMessage(
@@ -588,6 +633,37 @@ describe('caseScoutNightly', () => {
       'conv-fn2:msg-fn-new',
     ])
     expect(transcripts.map(sessionIdIn)).toEqual(['conv-fn2:msg-fn-new'])
+  })
+
+  it('reads CASE_SCOUT_FIRST_NIGHT_WINDOW_HOURS back with no marker', async () => {
+    vi.stubEnv('CASE_SCOUT_FIRST_NIGHT_WINDOW_HOURS', '168')
+    await seedConversation({ id: 'conv-wk', scope: ChatScope.chief_of_staff })
+    // A minute before the window: 168 hours and the 60-minute overlap.
+    await seedMessage(
+      'conv-wk',
+      'msg-wk-old',
+      ChatMessageRole.user,
+      '2026-11-09T08:16:00.000Z',
+      'An older question.',
+    )
+    await seedConversation({ id: 'conv-wk2', scope: ChatScope.chief_of_staff })
+    await seedMessage(
+      'conv-wk2',
+      'msg-wk-new',
+      ChatMessageRole.user,
+      '2026-11-09T08:17:00.000Z',
+      'A question from last week.',
+    )
+
+    await service.jobs.runSchedule('caseScoutNightly')
+
+    const manifest = ManifestSchema.parse(
+      JSON.parse(bucketJson(`runs/${RUN_ID}/manifest.json`) ?? '{}'),
+    )
+    expect(manifest.windowStart).toBe('2026-11-09T08:17:00.000Z')
+    expect(manifest.sessions.map((s) => s.sessionId)).toEqual([
+      'conv-wk2:msg-wk-new',
+    ])
   })
 
   it('caps the sessions a night reads, oldest first', async () => {
@@ -686,6 +762,37 @@ describe('caseScoutDraft', () => {
     },
   )
 
+  it.each([
+    ['replaces the ladder when set', '4', { proposed: 4, capped: 0 }],
+    ['keeps the ladder when out of range', '30', { proposed: 1, capped: 3 }],
+  ])('CASE_SCOUT_NIGHTLY_CAP %s', async (_label, nightlyCap, counts) => {
+    vi.stubEnv('CASE_SCOUT_NIGHTLY_CAP', nightlyCap)
+    await seedSessions([3, 3, 3, 3])
+    // Three rejections put the ladder at 1.
+    const earlier = parseISO('2026-11-10T09:30:00.000Z').toISOString()
+    const lines = ['a', 'b', 'c'].flatMap((id) =>
+      ['proposed', 'rejected'].map((outcome) => ({
+        runId: '2026-11-10',
+        conversationId: `conv-old-${id}`,
+        agentId: 'chief_of_staff',
+        outcome,
+        caseId: `old-${id}`,
+        failureSummary: `old failure ${id}`,
+        createdAt: earlier,
+      })),
+    )
+    objects.set(
+      `${BUCKET}/ledger/2026-11.jsonl`,
+      lines.map((line) => JSON.stringify(line)).join('\n') + '\n',
+    )
+    draftFor = (sessionId) =>
+      newCase(`case-${sessionId.slice(-1)}`, `failure ${sessionId}`)
+
+    await service.jobs.runSchedule('caseScoutNightly')
+
+    expect(record().counts).toMatchObject(counts)
+  })
+
   it('suppresses duplicates, rejections and caseId collisions', async () => {
     await seedSessions([3, 3, 3])
     const earlier = parseISO('2026-11-10T09:30:00.000Z').toISOString()
@@ -772,6 +879,95 @@ describe('caseScoutDraft', () => {
     expect(bundle().drafts).toEqual([])
   })
 
+  it('holds a draft that moves its chat into a later year for a person', async () => {
+    await seedSessions([3, 3])
+    draftFor = (sessionId) =>
+      sessionId.startsWith('conv-sev-0')
+        ? JSON.stringify({
+            outcome: 'newCase',
+            failureSummary: 'misreads a finished election',
+            case: {
+              caseId: 'moved-to-2028',
+              question: 'How did turnout in the 2028 general election go?',
+              condition: 'Results come with their source.',
+              handledWhen: 'The reply names where the result comes from.',
+            },
+          })
+        : newCase('turnout-figure-without-source', 'states turnout unsourced')
+    const reason = 'names 2028; the chat is from 2026'
+
+    await service.jobs.runSchedule('caseScoutNightly')
+
+    const handoff = CaseScoutHandoffSchema.parse(
+      JSON.parse(bucketJson(`runs/${RUN_ID}/handoff.json`) ?? '{}'),
+    )
+    expect(handoff.cases.map((c) => c.id)).toEqual([
+      'turnout-figure-without-source',
+    ])
+    expect(bundle().held).toEqual([
+      {
+        agentId: 'chief_of_staff',
+        severity: 3,
+        case: expect.objectContaining({
+          caseId: 'moved-to-2028',
+          question: 'How did turnout in the 2028 general election go?',
+        }),
+        failureSummary: 'misreads a finished election',
+        reason,
+      },
+    ])
+    expect(
+      ledgerLines().map((l) => [l.outcome, l.caseId, l.failureSummary]),
+    ).toEqual([
+      ['heldForDate', 'moved-to-2028', reason],
+      ['proposed', 'turnout-figure-without-source', 'states turnout unsourced'],
+    ])
+    expect(record().counts).toMatchObject({ proposed: 1, heldForDate: 1 })
+    expect(notes[0]?.text).toContain(
+      `Held for a person (dates), in ${BUCKET}/runs/${RUN_ID}/bundle.json:\n` +
+        '- `moved-to-2028` (chief_of_staff, severity 3), ' +
+        `conversation \`conv-sev-0-3\`: ${reason}`,
+    )
+    expect(notes[0]?.text).toContain('heldForDate=1')
+    expect(notes[0]?.text).toContain("('conv-sev-1-3', 'conv-sev-0-3')")
+  })
+
+  it('gives the second read the real chat and writes nothing it flagged', async () => {
+    await seedSessions([3])
+    draftFor = () => newCase('thanks-a-volunteer', 'thanks a volunteer')
+    secondReadAnswer = async () => '["Odalys Brennick of Quarry Bend"]'
+
+    await service.jobs.runSchedule('caseScoutNightly')
+
+    expect(
+      ledgerLines().map((l) => [l.outcome, l.gateFailures, l.failureSummary]),
+    ).toEqual([
+      [
+        'gated',
+        ['secondRead'],
+        'the second read flagged a detail from the real chat',
+      ],
+    ])
+    expect(
+      service.app.get(CaseScoutModelService).secondRead,
+    ).toHaveBeenCalledWith(
+      expect.stringContaining('thanks a volunteer'),
+      'A question.',
+      expect.any(AbortSignal),
+      expect.any(Function),
+    )
+    expect(
+      service.app.get(CaseScoutModelService).scoreTranscript,
+    ).toHaveBeenCalledWith(
+      ChatScope.chief_of_staff,
+      expect.any(String),
+      expect.any(AbortSignal),
+      expect.any(Function),
+    )
+    const written = [...objects.values(), ...notes.map((n) => n.text)]
+    expect(written.some((text) => text.includes('Odalys'))).toBe(false)
+  })
+
   it('gates a needs-setup line and withholds one that fails', async () => {
     await seedSessions([3, 3])
     const needsSetup = (what: string) =>
@@ -797,6 +993,9 @@ describe('caseScoutDraft', () => {
       service.app.get(CaseScoutModelService).secondRead,
     ).toHaveBeenCalledTimes(1)
     expect(record().spendUsd.gate).toBe(2 * 0.75)
+    // The denylist blocked one line before its second read, so only one
+    // call was made, and only one is measured.
+    expect(record().measuredSpendUsd?.gate).toBe(GATE_CALL_USD)
   })
 
   it('stops spending once the night passes the spend cap', async () => {
@@ -858,6 +1057,104 @@ describe('caseScoutDraft', () => {
     ).toHaveBeenCalledTimes(2)
     expect(record().errors[0]).toContain('could not be parsed after retry')
     expect(record().model).toBe(SCORING_MODEL)
+    // Both replies were paid for; the estimate counts the session once.
+    expect(record().spendUsd.score).toBe(0.75)
+    expect(record().measuredSpendUsd?.score).toBe(2 * SCORE_CALL_USD)
+  })
+
+  it('leaves a night from before measuring out of the month', async () => {
+    const earlierNight = (runId: string, measured: number | undefined) => ({
+      runId,
+      startedAt: `${runId}T09:17:00.000Z`,
+      finishedAt: `${runId}T09:40:00.000Z`,
+      counts: {
+        sessions: 4,
+        scored: 4,
+        candidates: 0,
+        proposed: 0,
+        covered: 0,
+        needsSetup: 0,
+        gated: 0,
+        capped: 0,
+        spendCapped: 0,
+        listFull: 0,
+        heldForDate: 0,
+      },
+      spendUsd: { score: 3, draft: 0, gate: 0, total: 3 },
+      ...(measured === undefined
+        ? {}
+        : {
+            measuredSpendUsd: {
+              score: measured,
+              draft: 0,
+              gate: 0,
+              total: measured,
+            },
+          }),
+      spendCapHit: false,
+      model: SCORING_MODEL,
+      errors: [],
+      newMarker: { lastSessionStart: null, processedSessionIds: [] },
+    })
+    objects.set(
+      `${BUCKET}/runs/2026-11-14/record.json`,
+      JSON.stringify(earlierNight('2026-11-14', undefined)),
+    )
+    objects.set(
+      `${BUCKET}/runs/2026-11-15/record.json`,
+      JSON.stringify(earlierNight('2026-11-15', 0.5)),
+    )
+    await seedSessions([0])
+
+    await service.jobs.runSchedule('caseScoutNightly')
+
+    expect(notes[0]?.text).toContain(
+      'Spend (measured, at list prices): tonight $0.25, month to date $0.75 ' +
+        '(leaves out 1 unmeasured night)\n' +
+        'Spend cap (estimate, $0.75 a call): tonight $0.75 of $50.00',
+    )
+  })
+
+  it('reads a night with a score from before measuring as unmeasured', async () => {
+    await seedSessions([0, 0])
+    // Scored before the deploy that started measuring: the score job skips a
+    // session that already has a score.
+    objects.set(
+      `${BUCKET}/runs/${RUN_ID}/scores/conv-sev-0-0:msg-sev-0.json`,
+      JSON.stringify({
+        runId: RUN_ID,
+        sessionId: 'conv-sev-0-0:msg-sev-0',
+        status: 'scored',
+        severity: 0,
+        requests: [
+          {
+            requestOrdinal: 1,
+            primaryUseCase: 'voter_data',
+            answeredRequest: 'yes',
+            overallRating: 'good',
+            majorFailureType: 'none',
+            knownPattern: 'none',
+            severity: 0,
+            confidence: 'high',
+            humanReviewNeeded: 'no',
+            worthQuotingAnonymized: 'no',
+            summaryNonidentifying: 'asked for a turnout figure',
+            reasonNonidentifying: 'answered it',
+          },
+        ],
+        costUsd: 0.75,
+      }),
+    )
+
+    await service.jobs.runSchedule('caseScoutNightly')
+
+    expect(transcripts.map(sessionIdIn)).toEqual(['conv-sev-1-0:msg-sev-1'])
+    expect(record().spendUsd.total).toBe(2 * 0.75)
+    expect(record().measuredSpendUsd).toBeUndefined()
+    expect(notes[0]?.text).toContain(
+      'Spend (measured, at list prices): tonight not measured, month to ' +
+        'date $0.00 (leaves out 1 unmeasured night)',
+    )
   })
 })
 

@@ -33,6 +33,9 @@ import {
   checkSmsStandards,
   CIVIC_PANEL_JOIN_REFUSED_MESSAGE,
   findSmsRestrictedWords,
+  findSmsUrlIssues,
+  findSmsLinks,
+  deriveSmsProtectedParts,
   findCivicPanelJoinLine,
   MANAGED_CIVIC_PANEL_CONSENT_VERSION,
   mergeTagToken,
@@ -105,13 +108,15 @@ import {
 } from '../audience/useOutreachAudience'
 import { purposeForRecommendedVariant } from '../audience/recommendedListMapping.util'
 import { outreachLandingStep } from '../landingStep'
-import { REVIEW_GATE_CTA } from '../gate/gateCopy'
+import { REVIEW_GATE_CTA, planReviewGateCta } from '../gate/gateCopy'
 import { useLockedAtOpen } from '../gate/useLockedAtOpen'
 import { GateBanner } from '../gate/GateBanner'
 import { GateExplainerModal } from '../gate/GateExplainerModal'
 import { OutreachGate, type GateChrome } from '../gate/OutreachGate'
+import { ProGatePitch } from '../gate/ProGatePitch'
 import { useOutreachGate } from '../gate/useOutreachGate'
 import { useDraftGate } from '../gate/useDraftGate'
+import { useContextualPlanPitch } from 'app/dashboard/shared/plan/usePlanPitch'
 import {
   SMS_CUTOFF_COPY,
   formatSmsCutoffDate,
@@ -134,6 +139,7 @@ import {
   SmsScheduleStep,
   TIME_OPTIONS,
 } from './SmsScheduleStep'
+import { seedSendDate } from './smsSendDate.util'
 import {
   ServeSmsScheduleStep,
   serveSmsScheduledAt,
@@ -294,6 +300,10 @@ interface SmsFlowDraftInput {
   tone: SocialTone
   currentDraft?: string
   event?: OutreachEventDetails
+  // Win only: the list the text goes to, so the draft is written for it.
+  listId?: number
+  // Win only: the template to keep, so a tone change keeps the shape.
+  template?: string
 }
 
 // A caller-supplied surface parametrizes the purpose cards and their intro,
@@ -324,7 +334,10 @@ export interface SmsFlowSurface {
   // so Win's verdict keeps demanding it on both client and server.
   ignoredStandardsRules: readonly SmsStandardsRule[]
   endpoints: {
-    draft: (input: SmsFlowDraftInput) => Promise<string>
+    // `template` is which template a fresh Win draft used.
+    draft: (
+      input: SmsFlowDraftInput,
+    ) => Promise<{ draft: string; template?: string }>
     // Serve only. Win's create is `createOutreach` inside the flow's own
     // review-step effect and is not routed through the surface -- the two
     // send paths diverge completely below compose, so there is nothing for
@@ -352,7 +365,7 @@ const WIN_SMS_SURFACE: SmsFlowSurface = {
         'POST /v1/outreach/sms/draft',
         input as SmsDraftRequest,
       )
-      return data.draft
+      return data
     },
   },
 }
@@ -373,11 +386,12 @@ export const SERVE_SMS_SURFACE: SmsFlowSurface = {
   ignoredStandardsRules: ['paid_for_by'],
   endpoints: {
     draft: async (input) => {
+      const { purpose, tone, currentDraft, event } = input
       const { data } = await clientRequest(
         'POST /v1/outreach/serve/sms/draft',
-        input as ServeSmsDraftRequest,
+        { purpose, tone, currentDraft, event } as ServeSmsDraftRequest,
       )
-      return data.draft
+      return { draft: data.draft }
     },
     create: createServeSms,
   },
@@ -416,6 +430,16 @@ interface SmsFlowProps {
   // details step opens on it.
   initialEvent?: ProposalEvent
   preselectedListId?: number
+  // A chat card's "Join Pro to send" (win_per_campaign_pricing): the flow
+  // goes to the review step with the card's draft and, once there, does what
+  // the review button does: saves the draft and puts the Pro gate over it. A
+  // prerequisite the card could not supply (the headshot) is collected on its
+  // own step first, and the gate waits for review.
+  openProGate?: boolean
+  // The day a chat card suggested ("YYYY-MM-DD"). The schedule step opens on
+  // it when the picker would allow it; a past, invalid or too-soon day is
+  // dropped and the official picks.
+  initialSendDate?: string
   // An audience a chat card counted but did not save: the audience step
   // opens on the list builder already filled in, and saves it when the
   // official confirms and names it.
@@ -491,6 +515,7 @@ export const SuccessScreen = ({
   timeZone,
   outreachId,
   paid,
+  held = false,
   creditBeforeCents = null,
   showTestSend = false,
   onDone,
@@ -502,6 +527,9 @@ export const SuccessScreen = ({
   // Free-texts sends skip the receipt entirely — there is no charge, and
   // the endpoint 404s rows without a checkout session.
   paid: boolean
+  // A hold-billing send: Stripe's amount is the undiscounted authorization,
+  // captured less the credit when it sends, so nothing was charged today.
+  held?: boolean
   // The balance as the review last showed it, so the receipt can say what is
   // left after this send. Null when the send did not run on credit.
   creditBeforeCents?: number | null
@@ -531,6 +559,47 @@ export const SuccessScreen = ({
     creditBeforeCents !== null,
   )
   const showCredit = creditBeforeCents !== null && creditUsedCents > 0
+  // A credit-priced send (per-campaign pricing on): the Nov 23 board's copy
+  // and layout. Everything else keeps the original screen.
+  const priced = creditBeforeCents !== null
+  const campaignLabel = priced ? 'SMS campaign' : 'sms campaign'
+  // The Stripe charge is only the card's share; the line item is the full
+  // price, so the credit that covered the rest goes back on top of it. A
+  // hold already authorized the full price, credit and all.
+  const lineItemDollars = receipt
+    ? (Math.round(receipt.amount * 100) +
+        (showCredit && !held ? creditUsedCents : 0)) /
+      100
+    : 0
+  const creditLabel = priced
+    ? `Outreach credit used (${formatOutreachCost(
+        Math.max((creditBeforeCents ?? 0) - creditUsedCents, 0),
+      )} left after)`
+    : 'Outreach credit used'
+
+  const creditRow = showCredit && (
+    <div className="flex justify-between gap-4">
+      <dt className="text-muted-foreground">{creditLabel}</dt>
+      <dd className="text-foreground">
+        {`\u2212${formatOutreachCost(creditUsedCents)}`}
+      </dd>
+    </div>
+  )
+
+  const downloadButton = receipt?.receiptUrl && (
+    <Button
+      type="button"
+      variant="outline"
+      size={priced ? 'small' : undefined}
+      className={priced ? 'w-full lg:w-auto' : 'w-full'}
+      onClick={() => {
+        window.open(receipt.receiptUrl ?? '', '_blank', 'noopener')
+      }}
+    >
+      <DownloadIcon className="size-4" />
+      Download receipt
+    </Button>
+  )
 
   return (
     <div className="space-y-6 py-8 text-center">
@@ -541,10 +610,14 @@ export const SuccessScreen = ({
       </div>
       <div className="space-y-2">
         <h2 className="text-2xl font-semibold text-foreground">
-          {paid ? 'Payment successful!' : 'Scheduled!'}
+          {paid
+            ? priced
+              ? 'Payment successful'
+              : 'Payment successful!'
+            : 'Scheduled!'}
         </h2>
         <p className="text-muted-foreground">
-          Your sms campaign will reach {contactCount.toLocaleString()}{' '}
+          Your {campaignLabel} will reach {contactCount.toLocaleString()}{' '}
           recipients
           {sendAt
             ? ` starting ${sendDateLabel(sendAt, timeZone)} at ${sendTimeLabel(sendAt, timeZone)}.`
@@ -570,25 +643,17 @@ export const SuccessScreen = ({
                   SMS campaign, {contactCount.toLocaleString()} recipients
                 </dt>
                 <dd className="text-foreground">
-                  ${receipt.amount.toFixed(2)}
+                  ${lineItemDollars.toFixed(2)}
                 </dd>
               </div>
-              {showCredit && (
-                <div className="flex justify-between gap-4">
-                  <dt className="text-muted-foreground">
-                    Outreach credit used
-                  </dt>
-                  <dd className="text-foreground">
-                    {`\u2212${formatOutreachCost(creditUsedCents)}`}
-                  </dd>
-                </div>
-              )}
+              {!priced && creditRow}
               <div className="flex justify-between gap-4">
                 <dt className="text-muted-foreground">Cost per outreach</dt>
                 <dd className="text-foreground">
                   ${PRICE_PER_MESSAGE.toFixed(3)}
                 </dd>
               </div>
+              {priced && creditRow}
               {receipt.cardBrand && receipt.cardLast4 && (
                 <div className="flex justify-between gap-4">
                   <dt className="text-muted-foreground">Card</dt>
@@ -599,12 +664,25 @@ export const SuccessScreen = ({
               )}
             </dl>
           </div>
+          {held && (
+            <div className="flex items-center justify-between border-t border-border px-4 py-4">
+              <span className="font-medium text-foreground">Authorized</span>
+              <span className="font-semibold text-foreground">
+                ${receipt.amount.toFixed(2)}
+              </span>
+            </div>
+          )}
           <div className="flex items-center justify-between border-t border-border px-4 py-4">
             <span className="font-semibold text-foreground">Charged today</span>
             <span className="font-semibold text-foreground">
-              ${receipt.amount.toFixed(2)}
+              ${(held ? 0 : receipt.amount).toFixed(2)}
             </span>
           </div>
+          {priced && downloadButton && (
+            <div className="flex border-t border-border px-4 py-4 lg:justify-end">
+              {downloadButton}
+            </div>
+          )}
         </Card>
       )}
       {showCredit && !receipt && (
@@ -635,19 +713,7 @@ export const SuccessScreen = ({
           </div>
         </Card>
       )}
-      {receipt?.receiptUrl && (
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full"
-          onClick={() => {
-            window.open(receipt.receiptUrl ?? '', '_blank', 'noopener')
-          }}
-        >
-          <DownloadIcon className="size-4" />
-          Download receipt
-        </Button>
-      )}
+      {!priced && downloadButton}
       {showTestSend && outreachId !== null && (
         <SmsTestSendForm
           outreachId={outreachId}
@@ -655,9 +721,11 @@ export const SuccessScreen = ({
           ready={Boolean(jobQuery.data?.projectId)}
         />
       )}
-      <Button size="large" className="w-full" onClick={onDone}>
-        Done
-      </Button>
+      {!priced && (
+        <Button size="large" className="w-full" onClick={onDone}>
+          Done
+        </Button>
+      )}
     </div>
   )
 }
@@ -678,6 +746,7 @@ export const SmsFlow = ({
   launchSource,
   initialScript,
   initialPurpose,
+  initialSendDate,
   proposedAudience,
   proposalLink,
   audienceSettled = false,
@@ -685,6 +754,7 @@ export const SmsFlow = ({
   roundTwoSize,
   onProposalCreateFailed,
   preselectedListId,
+  openProGate = false,
   preselectedRecommendedVariant,
   resumeDraft = null,
   onDraftSaved,
@@ -722,6 +792,10 @@ export const SmsFlow = ({
   const [campaign] = useCampaign()
   const [user] = useUser()
   const gate = useOutreachGate('sms')
+  // Flag on, a free candidate reaches the review step and the Pro gate opens
+  // over it as a dialog; flag off, the name step writes the draft and the
+  // gate takes the step's place.
+  const planPitch = useContextualPlanPitch()
   const { smsCutoffDate } = useSmsCompliance()
   const lockedAtOpen = useLockedAtOpen(open, gate)
   // gp-api reads the picked wall-clock window in the campaign state's zone
@@ -765,17 +839,25 @@ export const SmsFlow = ({
   // opened it with. The send is compared against them, and the AI's draft is
   // stored beside it, so we can learn how people edit what the AI writes.
   const [aiDraft, setAiDraft] = useState<string | null>(null)
+  // Which template the AI draft on screen used. A tone change keeps it, and
+  // the send event reports it.
+  const [aiDraftTemplate, setAiDraftTemplate] = useState<string | null>(null)
   const [seededMessage, setSeededMessage] = useState<string | null>(null)
   const usedImproveRef = useRef(false)
   // The AI draft from before the change Undo takes back, so an undone
   // Improve does not leave its rejected words as the draft.
   const undoAiDraftRef = useRef<string | null>(null)
+  const undoTemplateRef = useRef<string | null>(null)
   // The candidate's words from just before the last AI change replaced
   // them. Typing clears it: going back would throw the typing away.
   const [undoText, setUndoText] = useState<string | null>(null)
   const [toneDrafts, setToneDrafts] = useState<
     Partial<Record<SocialTone, string>>
   >({})
+  // The template each remembered tone draft used, restored with it.
+  const toneTemplatesRef = useRef<Partial<Record<SocialTone, string | null>>>(
+    {},
+  )
 
   const [phoneListToken, setPhoneListToken] = useState<string | null>(null)
   // The build-status poll's handle — set from the same POST response as
@@ -843,6 +925,7 @@ export const SmsFlow = ({
   const creditBeforeRef = useRef(outreachCredit.balanceCents)
   if (!scheduled) creditBeforeRef.current = outreachCredit.balanceCents
   const [paidSend, setPaidSend] = useState(false)
+  const [heldSend, setHeldSend] = useState(false)
 
   const draftRequestRef = useRef(0)
   // The body of a seed carried in from outside the flow, held until it has
@@ -860,6 +943,12 @@ export const SmsFlow = ({
     open,
     resumeDraft,
     resumeCta,
+    pitchAsDialog: planPitch.enabled,
+    // Reopening a saved draft puts the pitch over its review summary.
+    pitchOnResume: true,
+    resumeStartsOnWizard,
+    // A card's draft updates in place when it is saved again.
+    savesInPlace: proposalLink !== undefined,
     createDraft: () => createDraftRow(),
     goToResumeStep: () => setStepId('schedule'),
     onDraftSaved: () => handleDraftSaved(),
@@ -894,7 +983,16 @@ export const SmsFlow = ({
 
   // Everything new here hangs off one of these two: with no requirement and
   // no resumed row the flow is byte-identical to the pre-gate one.
-  const buildMode = gate.requirement !== null && !resumed
+  //
+  // A saved draft that still needs Pro is read the same way: the review
+  // summary with the gate over it, since its schedule step is for a send the
+  // candidate cannot make yet.
+  const awaitingPro = resumed && planPitch.enabled && gate.requirement === 'pro'
+  const buildMode = gate.requirement !== null && (!resumed || awaitingPro)
+  useEffect(() => {
+    if (open && awaitingPro && stepId === 'schedule') setStepId('review')
+  }, [open, awaitingPro, stepId])
+
   const { enabled: previewFlagOn } = useWinSmsPreviewEditFlag(
     surface === WIN_SMS_SURFACE,
   )
@@ -906,7 +1004,7 @@ export const SmsFlow = ({
   const baseStepOrder = withPreviewStep(
     !buildMode
       ? STEP_ORDER
-      : gate.requirement === 'pro'
+      : gate.requirement === 'pro' && !planPitch.enabled
         ? PRO_BUILD_STEP_ORDER
         : VERIFY_BUILD_STEP_ORDER,
     showPreviewStep,
@@ -988,6 +1086,16 @@ export const SmsFlow = ({
   const isFreeSend =
     Boolean(campaign?.hasFreeTextsOffer) &&
     (phoneList?.leadsLoaded ?? reachableCount ?? 0) <= FREE_TEXTS_OFFER.COUNT
+  // Per-campaign pricing's review: one title whether or not the send is free,
+  // and the primary button in the shell footer next to Back. The review step
+  // reports that button up, since only it knows free from paid. Serve, a
+  // campaign on the free-texts offer and the build-mode summary keep theirs.
+  const reviewInFooter =
+    planPitch.enabled &&
+    !surface.isServe &&
+    !campaign?.hasFreeTextsOffer &&
+    !buildMode
+  const [reviewCta, setReviewCta] = useState<FlowShellCta | null>(null)
   // A list create succeeded enough to proceed. The sync path returns a token;
   // an async build (gp-api behind the `win_sms_hold_billing` flag) returns a
   // null token with only the buildId, which is NOT a failure — the checkout
@@ -1040,6 +1148,7 @@ export const SmsFlow = ({
       setOwnWords(true)
       setUndoText(null)
       setToneDrafts({})
+      toneTemplatesRef.current = {}
       setComposeContinueAttempts(0)
       resetDraftMutation()
       return
@@ -1067,11 +1176,13 @@ export const SmsFlow = ({
     const seededShown = loadMessage(seeded)
     setSeededMessage(initialScript ? seededShown : null)
     setAiDraft(null)
+    setAiDraftTemplate(null)
     usedImproveRef.current = false
     seedUncheckedRef.current = initialScript || null
     setOwnWords(Boolean(initialScript))
     setUndoText(null)
     setToneDrafts({})
+    toneTemplatesRef.current = {}
     resetAudience()
     setPhoneListToken(null)
     setPhoneListBuildId(null)
@@ -1084,7 +1195,7 @@ export const SmsFlow = ({
     setNameEdited(Boolean(resumeDraft?.name))
     lastAutoName.current = ''
     lastDatePart.current = ''
-    setDate(undefined)
+    setDate(seedSendDate(initialSendDate))
     setTimeSlot('10')
     setCustomTime('10:00')
     setImage(null)
@@ -1099,6 +1210,7 @@ export const SmsFlow = ({
     setDraftCreateError(false)
     setScheduled(false)
     setPaidSend(false)
+    setHeldSend(false)
     resetDraftMutation()
   }, [
     open,
@@ -1107,6 +1219,7 @@ export const SmsFlow = ({
     resetEventDetails,
     initialScript,
     initialPurpose,
+    initialSendDate,
     preselectedRecommendedVariant,
     resumeDraft,
     surface,
@@ -1443,6 +1556,7 @@ export const SmsFlow = ({
     priorMessage: string,
     priorOwnWords: boolean,
     currentDraft?: string,
+    keepTemplate?: string,
   ) => {
     if (!nextPurpose) return
     if (nextPurpose === 'custom' && currentDraft === undefined) return
@@ -1463,12 +1577,17 @@ export const SmsFlow = ({
         tone: nextTone,
         ...(currentDraft === undefined ? {} : { currentDraft }),
         ...(event ? { event } : {}),
+        ...(!surface.isServe && audience.selectedListId !== null
+          ? { listId: audience.selectedListId }
+          : {}),
+        ...(keepTemplate ? { template: keepTemplate } : {}),
       },
       {
-        onSuccess: (generated) => {
+        onSuccess: ({ draft: generated, template }) => {
           if (requestId !== draftRequestRef.current) return
           setUndoText(priorOwnWords ? priorMessage : null)
           undoAiDraftRef.current = aiDraft
+          undoTemplateRef.current = aiDraftTemplate
           // The model writes the body only, so a fresh draft is composed
           // around it here: greeting, the identification (the body's
           // editable first sentence, replacing any the model wrote),
@@ -1488,12 +1607,14 @@ export const SmsFlow = ({
                 )
               : keepSystemRegions(generated)
           setAiDraft(loadMessage(full))
+          if (currentDraft === undefined) setAiDraftTemplate(template ?? null)
           if (currentDraft !== undefined) usedImproveRef.current = true
           setOwnWords(currentDraft !== undefined)
           // Only fresh drafts are remembered per tone: a polish is of the
           // candidate's words, which a tone switch must not swap away.
           if (currentDraft === undefined) {
             setToneDrafts((prev) => ({ ...prev, [nextTone]: full }))
+            toneTemplatesRef.current[nextTone] = template ?? null
           }
         },
         // A first draft that fails leaves nothing to write into, so the
@@ -1517,10 +1638,12 @@ export const SmsFlow = ({
       selected === 'custom' ? composeMessage('', footerCommittee) : ''
     loadMessage(start)
     setAiDraft(null)
+    setAiDraftTemplate(null)
     setSeededMessage(null)
     usedImproveRef.current = false
     setOwnWords(selected === 'custom')
     setToneDrafts({})
+    toneTemplatesRef.current = {}
     resetDraftMutation()
     confirmedEventRef.current = null
     setStepId(isEventInvite(selected) ? 'details' : 'audience')
@@ -1533,9 +1656,11 @@ export const SmsFlow = ({
       draftRequestRef.current += 1
       setMessage('')
       setAiDraft(null)
+      setAiDraftTemplate(null)
       usedImproveRef.current = false
       setOwnWords(false)
       setToneDrafts({})
+      toneTemplatesRef.current = {}
       setUndoText(null)
       resetDraftMutation()
     }
@@ -1571,11 +1696,19 @@ export const SmsFlow = ({
       // Not re-checked: a generated entry was identified when it arrived,
       // and any other entry is the candidate's own typing.
       setAiDraft(loadMessage(remembered))
+      setAiDraftTemplate(toneTemplatesRef.current[nextTone] ?? null)
       // Undo belonged to the words just swapped out, not to this draft.
       setUndoText(null)
       return
     }
-    requestDraft(purpose, nextTone, message, ownWords)
+    requestDraft(
+      purpose,
+      nextTone,
+      message,
+      ownWords,
+      undefined,
+      aiDraftTemplate ?? undefined,
+    )
   }
 
   const handleMessageChange = (value: string) => {
@@ -1681,6 +1814,7 @@ export const SmsFlow = ({
     resetDraftMutation()
     loadMessage(undoText)
     setAiDraft(undoAiDraftRef.current)
+    setAiDraftTemplate(undoTemplateRef.current)
     setUndoText(null)
     setOwnWords(true)
   }
@@ -1854,6 +1988,10 @@ export const SmsFlow = ({
         voterFileFilterId: audience.selectedListId,
         script: composedMessage,
         ...(tracker ? { trackerTaskId: tracker.trackerTaskId } : {}),
+        // A chat card's draft has its own slot under the card's key, so it
+        // never meets the draft the hub saved (a 409 that resumed it, and
+        // the card's draft with it), and saving again updates it.
+        ...(proposalLink ? { proposalKey: proposalLink.proposalKey } : {}),
       },
       image,
     )
@@ -2065,8 +2203,9 @@ export const SmsFlow = ({
     onProposalCreateFailed,
   ])
 
-  const handleScheduled = async (paid: boolean) => {
+  const handleScheduled = async (paid: boolean, held = false) => {
     setPaidSend(paid)
+    setHeldSend(held)
     setScheduled(true)
     void queryClient.invalidateQueries({ queryKey: CAMPAIGN_QUERY_KEY })
     // A text campaign completes when it is bought and scheduled, not when
@@ -2123,6 +2262,11 @@ export const SmsFlow = ({
       }),
       messageSource: messageSource(),
       usedImproveWithAi: usedImproveRef.current,
+      // The template the AI draft used. Whether it was edited is
+      // messageSource; the draft and the sent text are on the outreach row.
+      ...(!resumed && aiDraft !== null && aiDraftTemplate
+        ? { draftTemplate: aiDraftTemplate }
+        : {}),
     })
     await onScheduled()
   }
@@ -2203,8 +2347,22 @@ export const SmsFlow = ({
     ? message !== (initialScript ?? '')
     : !scheduled && purpose !== null && savedDraft === null
 
+  // Both surfaces send MMS: the image lifts the text past single-SMS segment
+  // limits, and Peerly rejects an imageless Win text/p2p send.
+  const composeReady =
+    hasWrittenBody &&
+    standards.passed &&
+    bracketsToFill.length === 0 &&
+    !pastedJoinLine &&
+    composedLength <= SMS_COMPOSED_MAX_LENGTH &&
+    image !== null
+
   const reviewGateCta =
-    gate.requirement !== null ? REVIEW_GATE_CTA[gate.requirement] : undefined
+    gate.requirement === null
+      ? undefined
+      : gate.requirement === 'pro' && planPitch.enabled
+        ? planReviewGateCta(planPitch)
+        : REVIEW_GATE_CTA[gate.requirement]
   const baseCta: FlowShellCta | null = scheduled
     ? null
     : // The gate screens carry their own buttons.
@@ -2283,7 +2441,7 @@ export const SmsFlow = ({
               ? {
                   label: 'Continue',
                   onClick: () => {
-                    if (gate.requirement === 'pro') {
+                    if (gate.requirement === 'pro' && !planPitch.enabled) {
                       void draftGate.saveDraft('Continue')
                       return
                     }
@@ -2322,17 +2480,7 @@ export const SmsFlow = ({
                       // Stays pressable while something is missing: a press
                       // shows what (design rule 4) instead of a dead button.
                       onClick: () => {
-                        const ready =
-                          hasWrittenBody &&
-                          standards.passed &&
-                          bracketsToFill.length === 0 &&
-                          !pastedJoinLine &&
-                          composedLength <= SMS_COMPOSED_MAX_LENGTH &&
-                          // Both surfaces send MMS: the image lifts the text
-                          // past single-SMS segment limits, and Peerly
-                          // rejects an imageless Win text/p2p send.
-                          image !== null
-                        if (!ready) {
+                        if (!composeReady) {
                           setComposeContinueAttempts((n) => n + 1)
                           return
                         }
@@ -2358,14 +2506,81 @@ export const SmsFlow = ({
                         buildMode &&
                         gate.requirement !== null
                       ? {
-                          label: REVIEW_GATE_CTA[gate.requirement],
+                          label: reviewGateCta ?? '',
                           onClick: () => {
                             void draftGate.saveDraft(reviewGateCta)
                           },
-                          disabled: !audience.selectedListId || image === null,
+                          disabled:
+                            !audience.selectedListId ||
+                            (image === null && !awaitingPro),
                           loading: draftGate.savingDraft,
                         }
-                      : null
+                      : // The review step owns its button (Schedule outreach or
+                        // Complete purchase) and reports it up under the
+                        // per-campaign pricing flag.
+                        stepId === 'review' && reviewInFooter
+                        ? reviewCta
+                        : null
+
+  // A chat card's "Join Pro to send" is the review button pressed for the
+  // candidate: from the card's message it goes to review when nothing is
+  // missing, and on review it saves the draft and opens the gate over it. A
+  // missing headshot keeps the flow on the steps that collect it, and the
+  // gate waits for the review it leads to. Once per open: Back from review
+  // is the candidate's own.
+  const cardProGateRef = useRef<'pending' | 'skipped' | 'opened'>('pending')
+  const { saveDraft } = draftGate
+  useEffect(() => {
+    if (!open) {
+      cardProGateRef.current = 'pending'
+      return
+    }
+    if (
+      !openProGate ||
+      !buildMode ||
+      !planPitch.enabled ||
+      gate.requirement !== 'pro' ||
+      cardProGateRef.current === 'opened'
+    ) {
+      return
+    }
+    if (stepId === 'compose') {
+      // Only the card's own headshot counts as in hand: an upload the
+      // candidate makes here goes through the steps like any other build.
+      if (
+        cardProGateRef.current !== 'pending' ||
+        !profilePhotoUrl ||
+        !composeReady ||
+        (showCropper && !croppedImage)
+      ) {
+        return
+      }
+      cardProGateRef.current = 'skipped'
+      if (showCropper && croppedImage) setImage(croppedImage)
+      setStepId('review')
+      return
+    }
+    if (stepId !== 'review' || !audience.selectedListId || !image) return
+    if (name.trim() === '') return
+    cardProGateRef.current = 'opened'
+    void saveDraft(reviewGateCta)
+  }, [
+    open,
+    openProGate,
+    buildMode,
+    planPitch.enabled,
+    gate.requirement,
+    stepId,
+    profilePhotoUrl,
+    composeReady,
+    showCropper,
+    croppedImage,
+    audience.selectedListId,
+    image,
+    name,
+    saveDraft,
+    reviewGateCta,
+  ])
 
   const cta: FlowShellCta | null = managed
     ? stepId === 'compose'
@@ -2432,9 +2647,11 @@ export const SmsFlow = ({
                 ? NAME_ONLY_COPY.title
                 : stepId === 'review' && buildMode
                   ? 'Review and verify'
-                  : stepId === 'review' && isFreeSend
-                    ? 'Review and send'
-                    : STEP_TITLES[stepId]
+                  : stepId === 'review' && reviewInFooter
+                    ? 'Review and pay'
+                    : stepId === 'review' && isFreeSend
+                      ? 'Review and send'
+                      : STEP_TITLES[stepId]
       }
       headerBadge={
         managed ? (
@@ -2447,7 +2664,12 @@ export const SmsFlow = ({
         ) : (
           <ChannelBadge
             type={OUTREACH_TYPES.text}
-            locked={gate.requirement !== null && !scheduled && !gateOpen}
+            locked={
+              !planPitch.enabled &&
+              gate.requirement !== null &&
+              !scheduled &&
+              !gateOpen
+            }
           />
         )
       }
@@ -2475,11 +2697,23 @@ export const SmsFlow = ({
             // and compose were settled when the draft was saved, and compose
             // could never advance again (its Continue needs a local image file
             // the saved row cannot supply).
-            !scheduled && !gateOpen && !resumed && stepIndex > 0
+            !scheduled &&
+              !gateOpen &&
+              !resumed &&
+              stepIndex > 0 &&
+              // Closing the pitch keeps the saved row; stepping back to edit
+              // would leave it behind what the review shows.
+              !(savedDraft !== null && proposalLink === undefined)
             ? handleBack
             : undefined
       }
-      cta={cta}
+      cta={
+        // The credit-priced confirmation keeps Done in the shell footer (the
+        // Nov 23 board); SuccessScreen renders none of its own then.
+        scheduled && outreachCredit.active && !surface.isServe
+          ? { label: 'Done', onClick: onClose }
+          : cta
+      }
       // A React element is truthy even when it renders null, so the caller
       // gates the JSX (see GateBanner).
       banner={
@@ -2491,7 +2725,11 @@ export const SmsFlow = ({
               {MANAGED_PANEL_COPY.flow.agreement(managedInvite?.place ?? null)}
             </p>
           ) : undefined
-        ) : gate.requirement !== null && !scheduled && !gateOpen ? (
+        ) : gate.requirement !== null &&
+          // Flag on, a free candidate's review button opens the gate itself.
+          !(planPitch.enabled && gate.requirement === 'pro') &&
+          !scheduled &&
+          !gateOpen ? (
           <GateBanner
             channel="sms"
             state={gate}
@@ -2564,6 +2802,13 @@ export const SmsFlow = ({
         onVerify={draftGate.openGateFromExplainer}
         onPin={draftGate.openGateFromExplainer}
       />
+      {draftGate.pitchOpen && (
+        <ProGatePitch
+          channel="sms"
+          onJoin={draftGate.joinPitch}
+          onDismiss={draftGate.handleGateExit}
+        />
+      )}
       {scheduled ? (
         <SuccessScreen
           contactCount={phoneList?.leadsLoaded ?? reachableCount ?? 0}
@@ -2571,6 +2816,7 @@ export const SmsFlow = ({
           timeZone={fixedMorningSchedule ? undefined : timeZone}
           outreachId={draftOutreachId}
           paid={paidSend}
+          held={heldSend}
           creditBeforeCents={
             outreachCredit.active && !surface.isServe
               ? creditBeforeRef.current
@@ -2585,12 +2831,15 @@ export const SmsFlow = ({
           state={gate}
           open
           showInterstitial={
-            draftGate.gateOrigin === 'save' ||
-            (draftGate.gateOrigin === 'resume' && !resumeStartsOnWizard)
+            (draftGate.gateOrigin === 'save' && !planPitch.enabled) ||
+            (draftGate.gateOrigin === 'resume' &&
+              !resumeStartsOnWizard &&
+              !planPitch.enabled)
           }
           onExit={draftGate.handleGateExit}
           onComplete={draftGate.handleGateComplete}
           onChromeChange={setGateChrome}
+          onFirstStepBack={draftGate.wizardBack}
           source={source}
           cta={draftGate.gateCta}
           tracker={tracker}
@@ -2791,6 +3040,28 @@ export const SmsFlow = ({
             onToneChange={handleToneChange}
             standardsFailures={standards.failures}
             restrictedWords={findSmsRestrictedWords(composedMessage)}
+            urlIssues={findSmsUrlIssues(composedMessage)}
+            {...(!surface.isServe &&
+              !managed && {
+                formatting: {
+                  lockedRanges: [
+                    ...deriveSmsProtectedParts(message, {
+                      candidateNames: identificationNames,
+                      committeeName: footerCommittee,
+                    }).flatMap((part) =>
+                      part.kind === 'phrase'
+                        ? [
+                            {
+                              start: part.start,
+                              end: part.start + part.text.length,
+                            },
+                          ]
+                        : [],
+                    ),
+                    ...findSmsLinks(message),
+                  ],
+                },
+              })}
             unfilledBrackets={bracketsToFill}
             {...(pastedJoinLine && {
               joinLineError: CIVIC_PANEL_JOIN_REFUSED_MESSAGE,
@@ -2821,6 +3092,12 @@ export const SmsFlow = ({
                     initialCrop={cropBox}
                     onCropChange={setCropBox}
                     onCropReady={setCroppedImage}
+                    onRemove={() => {
+                      setImage(null)
+                      setUploadedImage(null)
+                      setCroppedImage(null)
+                      setCropBox(null)
+                    }}
                   />
                 ),
               })}
@@ -2926,6 +3203,7 @@ export const SmsFlow = ({
             onRetryBuild={handleRetryPhoneListBuild}
             readOnlySummary={buildMode}
             onComplete={handleScheduled}
+            {...(reviewInFooter && { onFooterCtaChange: setReviewCta })}
           />
           {draftGate.draftSaveError && (
             <p className="mt-4 text-sm text-destructive">

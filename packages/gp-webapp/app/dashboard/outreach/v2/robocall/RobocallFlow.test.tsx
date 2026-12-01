@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Editor } from '@tiptap/react'
 import userEvent from '@testing-library/user-event'
 import { addDays, format } from 'date-fns'
@@ -52,6 +52,15 @@ vi.mock('../gate/useOutreachGate', async () => {
     await import('../gate/testing/mockReactiveGate')
   return { useOutreachGate: useMockOutreachGate }
 })
+
+// Per-campaign pricing flag: off keeps the gate exactly as it was.
+const planFlagRef = vi.hoisted(() => ({ enabled: false }))
+vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
+  useWinPerCampaignPricingFlag: () => ({
+    ready: true,
+    enabled: planFlagRef.enabled,
+  }),
+}))
 
 // Both mount real Stripe / filing surfaces; the flow only owns whether they
 // are on screen.
@@ -422,6 +431,7 @@ afterEach(() => {
 // every click fires a round of hover events (and re-renders) for nothing.
 let user: ReturnType<typeof userEvent.setup>
 beforeEach(() => {
+  planFlagRef.enabled = false
   user = userEvent.setup({ skipHover: true })
 })
 
@@ -2752,12 +2762,16 @@ describe('RobocallFlow', () => {
       await user.click(screen.getByRole('button', { name: 'Stop recording' }))
       await user.click(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() =>
-        expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled(),
+        expect(
+          screen.getByRole('button', { name: /^(Continue|Join Pro to send)$/ }),
+        ).toBeEnabled(),
       )
     }
 
     const saveDraft = () =>
-      user.click(screen.getByRole('button', { name: 'Continue' }))
+      user.click(
+        screen.getByRole('button', { name: /^(Continue|Join Pro to send)$/ }),
+      )
 
     // The banner rides every build-mode step, so its explainer can open the
     // gate long before there is a draft. Finishing there must hand the
@@ -2885,6 +2899,165 @@ describe('RobocallFlow', () => {
           callbackNumber: '+12025550147',
         }),
       ])
+    })
+
+    it('with per-campaign pricing on, no banner: the compose button opens the pitch as a dialog over the compose step', async () => {
+      planFlagRef.enabled = true
+      gateRef.set(FREE_GATE)
+      mockSaveDraft()
+
+      await buildToCompose()
+      expect(screen.queryByText(GATE_LINE)).not.toBeInTheDocument()
+      expect(screen.queryByText('Pro is needed', { exact: false })).toBeNull()
+      await user.click(screen.getByRole('button', { name: 'Join Pro to send' }))
+
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Join Pro to send this campaign',
+      })
+      expect(
+        within(dialog).getByRole('button', { name: 'Join Pro for $299' }),
+      ).toBeInTheDocument()
+      expect(screen.queryByTestId('pro-upgrade-flow')).not.toBeInTheDocument()
+      expect(document.querySelector('.lucide-lock')).toBeNull()
+      expect(screen.queryByText(GATE_LINE)).not.toBeInTheDocument()
+
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Join Pro for $299' }),
+      )
+
+      expect(await screen.findByTestId('pro-upgrade-flow')).toBeInTheDocument()
+    })
+
+    it('with per-campaign pricing on, the X returns to the compose step with the draft saved', async () => {
+      planFlagRef.enabled = true
+      gateRef.set(FREE_GATE)
+      const bodies = mockSaveDraft()
+      const onClose = vi.fn()
+
+      await buildToCompose(onClose)
+      await user.click(screen.getByRole('button', { name: 'Join Pro to send' }))
+      await user.click(
+        within(
+          await screen.findByRole('dialog', {
+            name: 'Join Pro to send this campaign',
+          }),
+        ).getByRole('button', { name: 'Close' }),
+      )
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', {
+            name: 'Join Pro to send this campaign',
+          }),
+        ).not.toBeInTheDocument(),
+      )
+      expect(onClose).not.toHaveBeenCalled()
+      expect(
+        screen.getByText(/Read the script below into your microphone/),
+      ).toBeInTheDocument()
+      expect(bodies).toHaveLength(1)
+      // What the saved row holds is what gets paid for, so it cannot be
+      // edited from here.
+      expect(
+        screen.queryByRole('button', { name: 'Back' }),
+      ).not.toBeInTheDocument()
+      await waitFor(() =>
+        expect(
+          screen.getByRole('textbox', { name: 'Robocall script' }),
+        ).toHaveAttribute('contenteditable', 'false'),
+      )
+
+      // The row is saved: the button opens the pitch for it again rather
+      // than writing a second draft.
+      await user.click(screen.getByRole('button', { name: 'Join Pro to send' }))
+      expect(
+        await screen.findByRole('dialog', {
+          name: 'Join Pro to send this campaign',
+        }),
+      ).toBeInTheDocument()
+      expect(bodies).toHaveLength(1)
+    })
+
+    describe('reopening a saved draft that needs Pro, with per-campaign pricing on', () => {
+      const PITCH = 'Join Pro to send this campaign'
+
+      const openSaved = (resumeStartsOnWizard = false) => {
+        planFlagRef.enabled = true
+        gateRef.set(FREE_GATE)
+        mockSavedLists()
+        mockFreeAudience()
+        const onClose = vi.fn()
+        render(
+          <RobocallFlow
+            source="outreach_page"
+            open
+            onClose={onClose}
+            resumeDraft={draftDetail()}
+            resumeStartsOnWizard={resumeStartsOnWizard}
+          />,
+        )
+        return { onClose }
+      }
+
+      const closePitch = async () =>
+        user.click(
+          within(await screen.findByRole('dialog', { name: PITCH })).getByRole(
+            'button',
+            { name: 'Close' },
+          ),
+        )
+
+      it('puts the pitch over the draft schedule step, not over a blank sheet', async () => {
+        openSaved()
+
+        await screen.findByRole('dialog', { name: PITCH })
+
+        expect(screen.queryByTestId('pro-upgrade-flow')).not.toBeInTheDocument()
+        expect(
+          screen.getByLabelText('Campaign name', { selector: 'input' }),
+        ).toBeInTheDocument()
+      })
+
+      it('keeps the step on the X, and its button reopens the pitch instead of going on to pay', async () => {
+        const { onClose } = openSaved()
+        await closePitch()
+
+        await waitFor(() =>
+          expect(
+            screen.queryByRole('dialog', { name: PITCH }),
+          ).not.toBeInTheDocument(),
+        )
+        expect(onClose).not.toHaveBeenCalled()
+        expect(
+          screen.queryByRole('button', { name: 'Back' }),
+        ).not.toBeInTheDocument()
+        expect(
+          screen.queryByRole('button', { name: 'Continue' }),
+        ).not.toBeInTheDocument()
+
+        await user.click(
+          screen.getByRole('button', { name: 'Join Pro to send' }),
+        )
+        expect(
+          await screen.findByRole('dialog', { name: PITCH }),
+        ).toBeInTheDocument()
+      })
+
+      it('opens the wizard from the drawer and leaves the step behind it on exit', async () => {
+        const { onClose } = openSaved(true)
+
+        expect(
+          await screen.findByTestId('pro-upgrade-flow'),
+        ).toBeInTheDocument()
+        await user.click(screen.getByRole('button', { name: 'Finish later' }))
+
+        await waitFor(() =>
+          expect(
+            screen.queryByTestId('pro-upgrade-flow'),
+          ).not.toBeInTheDocument(),
+        )
+        expect(onClose).not.toHaveBeenCalled()
+      })
     })
 
     it('switches into resume mode when a draft already exists', async () => {

@@ -45,6 +45,9 @@ import { GateExplainerModal } from '../gate/GateExplainerModal'
 import { OutreachGate, type GateChrome } from '../gate/OutreachGate'
 import { useOutreachGate } from '../gate/useOutreachGate'
 import { useDraftGate } from '../gate/useDraftGate'
+import { planReviewGateCta } from '../gate/gateCopy'
+import { ProGatePitch } from '../gate/ProGatePitch'
+import { useContextualPlanPitch } from 'app/dashboard/shared/plan/usePlanPitch'
 import { useLockedAtOpen } from '../gate/useLockedAtOpen'
 import { CAMPAIGN_QUERY_KEY } from '@shared/hooks/CampaignProvider'
 import { useOutreachCredit } from 'app/dashboard/outreach/util/outreachCredit'
@@ -188,6 +191,8 @@ export const RobocallFlow = ({
   resumeCta,
 }: RobocallFlowProps) => {
   const gate = useOutreachGate('robocall')
+  // Flag on, the draft save opens the Pro gate as a dialog over the step.
+  const planPitch = useContextualPlanPitch()
   const lockedAtOpen = useLockedAtOpen(open, gate)
   const [stepId, setStepId] = useState<StepId>('purpose')
   const [purpose, setPurpose] = useState<RobocallPurpose | null>(null)
@@ -229,6 +234,10 @@ export const RobocallFlow = ({
     open,
     resumeDraft,
     resumeCta,
+    pitchAsDialog: planPitch.enabled,
+    // Reopening a saved draft puts the pitch over its schedule step.
+    pitchOnResume: true,
+    resumeStartsOnWizard,
     createDraft: () => createDraftRow(),
     goToResumeStep: () => setStepId('schedule'),
     onDraftSaved: () => handleDraftSaved(),
@@ -266,6 +275,13 @@ export const RobocallFlow = ({
   // Everything new here hangs off one of these two: with no requirement and
   // no resumed row the flow is byte-identical to the pre-gate one.
   const buildMode = gate.requirement !== null && !resumed
+  // Closing the pitch keeps the saved row, and pressing the button again
+  // reopens the pitch for it without a write. What the row holds is what the
+  // candidate pays for, so nothing before it can be edited from here.
+  const draftKept = savedDraft !== null && !resumed
+  // A saved draft that still needs Pro keeps the step it resumes on behind
+  // the pitch, and its button reopens the pitch instead of going on to pay.
+  const awaitingPro = resumed && planPitch.enabled && gate.requirement === 'pro'
   const stepOrder = buildMode ? BUILD_STEP_ORDER : STEP_ORDER
 
   const recommendedListIntent = purpose
@@ -1022,39 +1038,53 @@ export const RobocallFlow = ({
             loading: audience.createRecommendedListPending,
           }
 
+  // Flag on, a free campaign's button names what it does: it saves the draft
+  // and opens the Pro gate over the message step (the SMS review button's
+  // equivalent; robocall has no review step before the gate).
+  const proPitchGate = planPitch.enabled && gate.requirement === 'pro'
+  const composeCtaLabel =
+    buildMode && proPitchGate ? planReviewGateCta(planPitch) : 'Continue'
+
   const cta: FlowShellCta | null = gateOpen
     ? // The gate screens carry their own buttons.
       null
     : stepId === 'audience'
       ? audienceCta
       : stepId === 'schedule'
-        ? {
-            label: 'Continue',
-            onClick: () => {
-              // A resume never re-enters compose: the recording and the
-              // script were settled when the draft was saved.
-              if (resumed) {
-                setStepId('review')
-                return
-              }
-              goToCompose()
-            },
-            disabled:
-              campaignName.trim().length === 0 ||
-              !isScheduleValid ||
-              // The resume prices and dials off this list: nothing to press
-              // until it resolves, and nothing at all if it has been deleted
-              // since the draft was saved.
-              (resumed && !audience.selectedList),
-          }
+        ? awaitingPro
+          ? {
+              label: planReviewGateCta(planPitch),
+              onClick: () => {
+                void draftGate.saveDraft(planReviewGateCta(planPitch))
+              },
+            }
+          : {
+              label: 'Continue',
+              onClick: () => {
+                // A resume never re-enters compose: the recording and the
+                // script were settled when the draft was saved.
+                if (resumed) {
+                  setStepId('review')
+                  return
+                }
+                goToCompose()
+              },
+              disabled:
+                campaignName.trim().length === 0 ||
+                !isScheduleValid ||
+                // The resume prices and dials off this list: nothing to press
+                // until it resolves, and nothing at all if it has been deleted
+                // since the draft was saved.
+                (resumed && !audience.selectedList),
+            }
         : stepId === 'compose'
           ? {
-              label: 'Continue',
+              label: composeCtaLabel,
               // Build mode has nothing to schedule or pay for, so this is
               // where the draft is written and the flow hands to the gate.
               onClick: () => {
                 if (buildMode) {
-                  void draftGate.saveDraft('Continue')
+                  void draftGate.saveDraft(composeCtaLabel)
                   return
                 }
                 setStepId('review')
@@ -1096,7 +1126,12 @@ export const RobocallFlow = ({
         ) : (
           <ChannelBadge
             type={OUTREACH_TYPES.robocall}
-            locked={gate.requirement !== null && !settled && !gateOpen}
+            locked={
+              !planPitch.enabled &&
+              gate.requirement !== null &&
+              !settled &&
+              !gateOpen
+            }
           />
         )
       }
@@ -1111,10 +1146,11 @@ export const RobocallFlow = ({
         // A resume walks back only as far as RESUME_BACK allows, plus the
         // audience builder's own sub-modes once it is there.
         !gateOpen &&
+        !awaitingPro &&
         (resumed
           ? RESUME_BACK[stepId] !== undefined ||
             (stepId === 'audience' && audience.mode !== 'picker')
-          : stepIndex > 0)
+          : stepIndex > 0 && !draftKept)
           ? handleBack
           : undefined
       }
@@ -1122,7 +1158,7 @@ export const RobocallFlow = ({
       // A React element is truthy even when it renders null, so the caller
       // gates the JSX (see GateBanner).
       banner={
-        gate.requirement !== null && !settled && !gateOpen ? (
+        gate.requirement !== null && !proPitchGate && !settled && !gateOpen ? (
           <GateBanner
             channel="robocall"
             state={gate}
@@ -1141,18 +1177,28 @@ export const RobocallFlow = ({
         onVerify={draftGate.openGateFromExplainer}
         onPin={draftGate.openGateFromExplainer}
       />
+      {draftGate.pitchOpen && (
+        <ProGatePitch
+          channel="robocall"
+          onJoin={draftGate.joinPitch}
+          onDismiss={draftGate.handleGateExit}
+        />
+      )}
       {gateOpen ? (
         <OutreachGate
           channel="robocall"
           state={gate}
           open
           showInterstitial={
-            draftGate.gateOrigin === 'save' ||
-            (draftGate.gateOrigin === 'resume' && !resumeStartsOnWizard)
+            (draftGate.gateOrigin === 'save' && !planPitch.enabled) ||
+            (draftGate.gateOrigin === 'resume' &&
+              !resumeStartsOnWizard &&
+              !planPitch.enabled)
           }
           onExit={draftGate.handleGateExit}
           onComplete={draftGate.handleGateComplete}
           onChromeChange={setGateChrome}
+          onFirstStepBack={draftGate.wizardBack}
           source={source}
           cta={draftGate.gateCta}
           tracker={tracker}
@@ -1281,36 +1327,40 @@ export const RobocallFlow = ({
         </>
       ) : stepId === 'compose' ? (
         <>
-          <RobocallComposeStep
-            tone={tone}
-            onToneChange={handleToneChange}
-            script={script}
-            onScriptChange={handleScriptChange}
-            protectedParts={protectedParts}
-            hasWrittenBody={hasWrittenBody}
-            aiAction={aiAction}
-            onAiAction={handleAiAction}
-            isDrafting={draftMutation.isPending}
-            isDraftError={draftMutation.isError}
-            callbackNumber={callbackNumber}
-            isRentingNumber={rentMutation.isPending}
-            rentError={rentMutation.isError}
-            onRetryNumber={rentCallbackNumber}
-            recorder={recorder}
-            maxSeconds={MAX_RECORDING_SECONDS}
-            onSaveRecording={handleSaveRecording}
-            scriptChangedSinceRecording={
-              (recorder.status === 'preview' || recorder.status === 'saved') &&
-              recordedScript !== null &&
-              script !== recordedScript
-            }
-            isUploading={audioUpload.isUploading}
-            uploadError={audioUpload.error}
-            complianceChecking={complianceMutation.isPending}
-            complianceVerdict={complianceMutation.data ?? null}
-            complianceError={complianceMutation.isError}
-            onRetryCompliance={retryCompliance}
-          />
+          <fieldset disabled={draftKept} className="contents">
+            <RobocallComposeStep
+              scriptLocked={draftKept}
+              tone={tone}
+              onToneChange={handleToneChange}
+              script={script}
+              onScriptChange={handleScriptChange}
+              protectedParts={protectedParts}
+              hasWrittenBody={hasWrittenBody}
+              aiAction={aiAction}
+              onAiAction={handleAiAction}
+              isDrafting={draftMutation.isPending}
+              isDraftError={draftMutation.isError}
+              callbackNumber={callbackNumber}
+              isRentingNumber={rentMutation.isPending}
+              rentError={rentMutation.isError}
+              onRetryNumber={rentCallbackNumber}
+              recorder={recorder}
+              maxSeconds={MAX_RECORDING_SECONDS}
+              onSaveRecording={handleSaveRecording}
+              scriptChangedSinceRecording={
+                (recorder.status === 'preview' ||
+                  recorder.status === 'saved') &&
+                recordedScript !== null &&
+                script !== recordedScript
+              }
+              isUploading={audioUpload.isUploading}
+              uploadError={audioUpload.error}
+              complianceChecking={complianceMutation.isPending}
+              complianceVerdict={complianceMutation.data ?? null}
+              complianceError={complianceMutation.isError}
+              onRetryCompliance={retryCompliance}
+            />
+          </fieldset>
           {buildMode && draftGate.draftSaveError && (
             <p className="mt-4 text-sm text-destructive">
               We couldn&apos;t save this draft. Try again.

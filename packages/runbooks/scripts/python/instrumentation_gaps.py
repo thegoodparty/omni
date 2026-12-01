@@ -90,18 +90,11 @@ def gaps_feedback_url() -> str | None:
     )
 
 
-def gaps_browse_url() -> str | None:
-    """Read-only gaps tab in the event-state sheet. Env override, else derived from the sheet
-    id (+ optional gaps tab gid). None when no sheet id is set — the post then omits the link."""
-    explicit = os.environ.get("GP_GAPS_BROWSE_URL")
-    if explicit:
-        return explicit
-    sheet_id = os.environ.get("GP_EVENT_STATE_SHEET_ID")
-    if not sheet_id:
-        return None
-    url = f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit"
-    gid = os.environ.get("GP_GAPS_TAB_GID")
-    return f"{url}#gid={gid}" if gid else url
+def gaps_browse_url() -> str:
+    """The event health console, where the gaps queue is reviewed. Env override, else the
+    published console, which republishes to the same URL. Kept equal to surfaces/shared/
+    partials.py LINKS by test_surface_partials."""
+    return os.environ.get("GP_GAPS_BROWSE_URL") or "https://claude.ai/artifact/VoKnptbR1DMRmtznatSXht"
 
 
 # --- LLM judgment: schema + rubric -------------------------------------------
@@ -1006,7 +999,7 @@ def build_slack_payload(
     delta-led (like the health monitor's new/escalated/resolved), so the Slack signal is
     scoped to gaps first-seen THIS run, not the whole untriaged backlog — a genuinely new
     gap breaks the quiet gate, but an un-triaged backlog never re-nags the channel weekly.
-    The full untriaged set stays browsable in the gaps sheet tab / committed log. new_gaps
+    The full untriaged set stays browsable in the console / committed log. new_gaps
     is that this-run set, sorted by (rank, id), capped at top_n."""
     batch = new_this_run(state, run_date)
     # Low-value gaps never make news on their own; they ride along as a count.
@@ -1442,6 +1435,9 @@ def parse_seed_artifact(text: str) -> dict[str, dict]:
 
 
 _VALID_DISPOSITIONS = {"new", "open", "accepted", "dismissed"}
+# The reviewer's words (and the console handoff's) for the stored values, so a handoff can
+# be pasted into the artifact as written instead of translated by hand first.
+_VERB_DISPOSITIONS = {"accept": "accepted", "dismiss": "dismissed", "defer": "open"}
 
 
 def apply_seed_dispositions(
@@ -1449,9 +1445,10 @@ def apply_seed_dispositions(
 ) -> tuple[dict, int]:
     """Apply reviewer dispositions from a parsed seed artifact back onto the state, for ids
     that exist in state. Ids not in state are skipped (not counted, not added). A disposition
-    outside the valid whitelist (e.g. a typo like "dismiss") is skipped and warned on rather
+    outside the valid whitelist (e.g. a typo like "dismised") is skipped and warned on rather
     than stored verbatim — an unrecognized value would silently drop the entry from the
     digest (is_visible only matches "new") without being tallied by coverage_stats either.
+    The verbs accept / dismiss / defer are read as accepted / dismissed / open.
     first_seen is preserved; only disposition/reason/last_seen change on an applied id.
     Returns (new_state, applied_count)."""
     out = {k: dict(v) for k, v in state.items()}
@@ -1460,7 +1457,7 @@ def apply_seed_dispositions(
     for gid, d in parsed.items():
         if gid not in out:
             continue
-        disposition = d["disposition"]
+        disposition = _VERB_DISPOSITIONS.get(d["disposition"], d["disposition"])
         if disposition not in _VALID_DISPOSITIONS:
             print(
                 f"gap-sweep: skipping {gid!r} — invalid disposition {disposition!r} "

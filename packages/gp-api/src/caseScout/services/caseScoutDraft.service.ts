@@ -7,6 +7,7 @@ import {
   caseScoutEnabled,
   COVERED_SCOPES,
   ESTIMATED_COST_PER_CALL_USD,
+  nightlyCapOverride,
   spendCapUsd,
 } from '../caseScout.config'
 import { SCORING_MODEL } from '../caseScout.prompts'
@@ -15,6 +16,7 @@ import {
   ScoreStatus,
   type Bundle,
   type BundleDraft,
+  type HeldDraft,
   type LedgerLine,
   type Manifest,
   type ManifestSession,
@@ -26,11 +28,13 @@ import {
   type DraftResponse,
 } from '../schemas/caseScoutModel.schema'
 import { nightlyCapForMergeShare, trailingMergeShare } from '../util/cap.util'
+import { findDateDrift } from '../util/dateDrift.util'
 import {
   buildDraftedCase,
   buildDraftingPrompt,
   draftCandidate,
   DraftingError,
+  type Drafter,
 } from '../util/drafting.util'
 import {
   gateDraft,
@@ -154,12 +158,16 @@ export class CaseScoutDraftService {
     const scoringErrors: string[] = []
     const spendCapped = new Set<string>()
     const spend: Spend = { score: 0, draft: 0, gate: 0 }
+    const measured: Spend = { score: 0, draft: 0, gate: 0 }
+    let scoresMeasured = true
     const candidates: Candidate[] = []
 
     for (const session of manifest.sessions) {
       if (!COVERED_SCOPES.has(session.scope)) continue
       const score = scores.get(session.sessionId)
       spend.score += score?.costUsd ?? 0
+      measured.score += score?.measuredCostUsd ?? 0
+      if (score && score.measuredCostUsd === undefined) scoresMeasured = false
       if (!score) {
         scoringErrors.push(`session ${session.sessionId}: no score`)
       } else if (score.status === ScoreStatus.spendCapped) {
@@ -189,16 +197,27 @@ export class CaseScoutDraftService {
         monthKeysCovering(now, RECENT_PROPOSALS_WINDOW_DAYS),
       )
     ).filter((entry) => entry.runId !== runId)
-    const nightlyCap = nightlyCapForMergeShare(trailingMergeShare(history, now))
+    const nightlyCap =
+      nightlyCapOverride() ??
+      nightlyCapForMergeShare(trailingMergeShare(history, now))
     const working: LedgerEntry[] = [...history]
     const caseLists = new Map<string, CaseListInfo>()
     const spendCap = spendCapUsd()
-    const secondRead: SecondReadCall = (text) =>
-      this.model.secondRead(text, job.signal)
+    const drafter: Drafter = {
+      draftCase: (system, transcript, signal) =>
+        this.model.draftCase(system, transcript, signal, (costUsd) => {
+          measured.draft += costUsd
+        }),
+    }
+    const secondRead: SecondReadCall = (text, source) =>
+      this.model.secondRead(text, source, job.signal, (costUsd) => {
+        measured.gate += costUsd
+      })
 
     const drafts: BundleDraft[] = []
     const needsSetup: Bundle['needsSetup'] = []
     const listFull: BundleDraft[] = []
+    const held: HeldDraft[] = []
     const sources: Sources = {}
     const ledgerLines: LedgerLine[] = []
     let drafted = 0
@@ -276,7 +295,7 @@ export class CaseScoutDraftService {
       let result: DraftResponse
       try {
         result = await draftCandidate(
-          this.model,
+          drafter,
           session,
           buildDraftingPrompt({
             agentId,
@@ -394,6 +413,29 @@ export class CaseScoutDraftService {
         case: draftedCase,
         failureSummary,
       }
+
+      // Held, never repaired: the year comes from the drafter, and copying
+      // one from the chat would undo its de-identification.
+      const drift = findDateDrift({
+        userTurns:
+          draftedCase.turns ??
+          (draftedCase.question === undefined ? [] : [draftedCase.question]),
+        sourceTexts: sessionSourceTexts(session),
+        sessionStartedAt: session.startedAt,
+      })
+      if (drift) {
+        held.push({ ...bundled, reason: drift.reason })
+        sources[draftedCase.caseId] = {
+          conversationId,
+          sessionId: candidate.session.sessionId,
+        }
+        line(candidate, DraftOutcome.heldForDate, {
+          caseId: draftedCase.caseId,
+          failureSummary: drift.reason,
+        })
+        continue
+      }
+
       if (caseList.caseCount >= LIST_SOFT_CAP) {
         listFull.push(bundled)
         line(candidate, DraftOutcome.listFull, {
@@ -442,7 +484,7 @@ export class CaseScoutDraftService {
     )
 
     return {
-      bundle: { runId, drafts, needsSetup, listFull, removals: [] },
+      bundle: { runId, drafts, needsSetup, listFull, held, removals: [] },
       sources,
       ledgerLines,
       record: {
@@ -460,8 +502,12 @@ export class CaseScoutDraftService {
           capped: outcomes(DraftOutcome.capped),
           spendCapped: outcomes(DraftOutcome.spendCapped),
           listFull: outcomes(DraftOutcome.listFull),
+          heldForDate: outcomes(DraftOutcome.heldForDate),
         },
         spendUsd: { ...spend, total: totalOf(spend) },
+        measuredSpendUsd: scoresMeasured
+          ? { ...measured, total: totalOf(measured) }
+          : undefined,
         spendCapHit: totalOf(spend) > spendCap,
         model: SCORING_MODEL,
         errors: [...scoringErrors, ...errors],

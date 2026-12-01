@@ -107,6 +107,9 @@ const SMS_STANDARDS_FIXES: Record<SmsStandardsRule, string> = {
   // requireCompliantScript names the words it found instead; this is the
   // fallback the record needs.
   restricted_word: 'remove the words our texting provider rejects',
+  invalid_url:
+    'fix the invalid URL (remove any punctuation right after it and use ' +
+    'the full web address)',
 }
 
 export type FinalizeOutcome = 'finalized' | 'deferred' | 'duplicate_refused'
@@ -1668,20 +1671,39 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         'Results are only available for text campaigns',
       )
     }
-    const [recipients, responded, optedOut] = await Promise.all([
+    const [recipients, responded, optedOut, delivery] = await Promise.all([
       this.client.contactInteractionText.count({ where: { outreachId } }),
+      // One status per person, their last: an opt-out ends the conversation,
+      // so anyone who opted out counts there and nowhere else.
       this.client.contactInteractionText.count({
-        where: { outreachId, respondedAt: { not: null } },
+        where: { outreachId, respondedAt: { not: null }, optedOutAt: null },
       }),
       this.client.contactInteractionText.count({
         where: { outreachId, optedOutAt: { not: null } },
       }),
+      this.client.outreachSmsDelivery.findUnique({ where: { outreachId } }),
     ])
     const contacts =
       recipients > 0
         ? recipients
         : (outreach.billableTextCount ?? outreach.textCount ?? 0)
-    return { contacts, responded, optedOut }
+    // Peerly reports receipts per message, for the whole job, and never per
+    // person, while a send's messages include every follow-up. So the share of
+    // messages that failed is applied to the people texted, and capped at the
+    // people with no reply and no opt-out, since anyone who wrote back was
+    // reached.
+    const receipts = delivery
+      ? delivery.delivered + delivery.failed + delivery.unconfirmed
+      : 0
+    const notDelivered = delivery
+      ? Math.min(
+          receipts > 0
+            ? Math.round((contacts * delivery.failed) / receipts)
+            : 0,
+          Math.max(0, contacts - responded - optedOut),
+        )
+      : null
+    return { contacts, responded, optedOut, notDelivered }
   }
 
   // Shared list query behind both scoped list readers below. Win rows carry

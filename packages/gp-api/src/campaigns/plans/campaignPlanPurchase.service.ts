@@ -12,6 +12,7 @@ import {
   PLAN_PRICING,
   PlanPurchaseMetadataSchema,
   PlanReceipt,
+  PlanReceiptPaymentMethod,
   planEndsAt,
 } from '@goodparty_org/contracts'
 import Stripe from 'stripe'
@@ -39,8 +40,7 @@ import { holdsOneTimePlan } from './planState.util'
 
 // Checkout metadata arrives as numbers from PurchaseService and as strings
 // from the Stripe session at fulfillment, so the ids are coerced.
-// calculateAmount gets no userId, and getProductName only the client's
-// metadata, so each reads just what it is given.
+// calculateAmount gets no userId, so each reads just what it is given.
 const PricedPlanSchema = PlanPurchaseMetadataSchema.extend({
   campaignId: z.coerce.number().int().positive(),
 })
@@ -226,13 +226,24 @@ export class CampaignPlanPurchaseService
       typeof session.payment_intent?.latest_charge === 'object'
         ? session.payment_intent.latest_charge
         : null
-    const card = charge?.payment_method_details?.card
+    const details = charge?.payment_method_details
+    const card = details?.card
+    const wallet = card?.wallet?.type
+    const paymentMethod: PlanReceiptPaymentMethod | null =
+      details?.type === 'afterpay_clearpay'
+        ? 'afterpay'
+        : !card
+          ? null
+          : wallet === 'apple_pay' || wallet === 'google_pay'
+            ? wallet
+            : 'card'
 
     return {
       amountCents: purchase.amountCents,
       paidAt: purchase.createdAt.toISOString(),
       cardBrand: card?.brand ?? null,
       cardLast4: card?.last4 ?? null,
+      paymentMethod,
       receiptUrl: charge?.receipt_url ?? null,
       planEndsAt: planEndsAt(campaign)?.toISOString() ?? null,
     }
@@ -381,8 +392,8 @@ export class CampaignPlanPurchaseService
       { timeout: 20_000 },
     )
 
-    // The plan session creates a Stripe Customer when the buyer had none;
-    // portal-session reads it from the user's metadata.
+    // Plan sessions opened before checkout pinned the buyer's customer
+    // created one at Stripe; portal-session reads it from the user's metadata.
     if (sessionCustomerId) {
       await this.users.setCustomerIdIfAbsent(userId, sessionCustomerId)
     }

@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, it, vi, type TestContext } from 'vitest'
 import axios from 'axios'
 import { DEFAULT_DIMENSIONS } from './grade'
-import { definePairwiseAgentEvalSuite, type PairwiseVitest } from './pairwise'
+import {
+  definePairwiseAgentEvalSuite,
+  MAX_RECHECKS,
+  type PairwiseVitest,
+} from './pairwise'
 import type { Annotate } from './annotation'
+import type { SuiteVerdict } from './stats'
 
 const { generateObject, provision } = vi.hoisted(() => ({
   generateObject: vi.fn(),
@@ -31,12 +36,17 @@ const definition = {
   },
 }
 
-const collect = (env: NodeJS.ProcessEnv) => {
+const collect = (
+  env: NodeJS.ProcessEnv,
+  cases: { id: string; input: object }[] = definition.cases,
+) => {
   const tests: { id: string; run: (context: TestContext) => Promise<void> }[] =
     []
   const meta: {
     pairwiseVerdict?: { message: string }
     pairwiseNotJudged?: { message: string }
+    pairwiseArms?: { base: string[]; candidate: string[] }
+    pairwiseVoid?: boolean
   } = {}
   const hooks: { before?: () => Promise<void>; after?: () => Promise<void> } =
     {}
@@ -64,7 +74,7 @@ const collect = (env: NodeJS.ProcessEnv) => {
     'CLERK_SECRET_KEY',
   ])
     vi.stubEnv(key, env[key])
-  definePairwiseAgentEvalSuite('example', definition)
+  definePairwiseAgentEvalSuite('example', { ...definition, cases })
   return { tests, hooks, skip, describe, meta }
 }
 
@@ -119,7 +129,8 @@ describe('definePairwiseAgentEvalSuite', () => {
       const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
         const request = new Request(input)
         const { hostname, pathname } = new URL(request.url)
-        if (pathname === '/v1/version') return Response.json({})
+        if (pathname === '/v1/version')
+          return Response.json({ commit: `${hostname}-sha` })
         if (request.method === 'POST')
           return Response.json({ runId: `run-${users}` })
         if (!request.headers.has('x-organization-slug'))
@@ -148,17 +159,20 @@ describe('definePairwiseAgentEvalSuite', () => {
         generateObject.mockImplementation(
           async ({ prompt }: { prompt: string }) => ({
             object: {
-              winner:
-                winner === 'tie'
-                  ? 'tie'
-                  : prompt.includes(`OUTPUT A\n${winner}.invalid`)
-                    ? 'A'
-                    : 'B',
               reasoning,
-              dimensions: Object.keys(DEFAULT_DIMENSIONS).map((name) => ({
-                name,
-                A: 4,
-                B: 4,
+              // Slot A names whichever arm's host is in prompt A. A candidate
+              // reaching the same arm in both orders is a confirmed change; a
+              // model that always prefers slot A is a disagreement, and a
+              // `tie` row reads no change at all.
+              changes: Object.keys(DEFAULT_DIMENSIONS).map((criterion) => ({
+                criterion,
+                better:
+                  winner === 'tie'
+                    ? 'none'
+                    : prompt.includes(`OUTPUT A\n${winner}.invalid`)
+                      ? 'A'
+                      : 'B',
+                evidence: `${criterion}: A said one thing, B another`,
               })),
             },
             usage: { inputTokens: 1, outputTokens: 1 },
@@ -175,13 +189,15 @@ describe('definePairwiseAgentEvalSuite', () => {
         expect(results.map(({ status }) => status)).toEqual(
           Array(2).fill(winner === 'failure' ? 'rejected' : 'fulfilled'),
         )
-        expect(provision).toHaveBeenCalledTimes(12)
+        // A case that regresses runs a second pass of three attempts.
+        const runs = winner === 'base' ? 24 : 12
+        expect(provision).toHaveBeenCalledTimes(runs)
         expect(generateObject).toHaveBeenCalledTimes(
-          winner === 'failure' ? 0 : 12,
+          winner === 'failure' ? 0 : runs,
         )
         expect(
           annotate.mock.calls.filter(([, type]) => type === 'pairwise-run'),
-        ).toHaveLength(12)
+        ).toHaveLength(runs)
         expect(annotate).toHaveBeenCalledWith(
           expect.stringContaining('fake-engine'),
           'pairwise-run',
@@ -194,7 +210,7 @@ describe('definePairwiseAgentEvalSuite', () => {
             type === 'pairwise-order' || type === 'pairwise-decision',
         )
         if (winner !== 'failure') {
-          expect(readings).toHaveLength(18)
+          expect(readings).toHaveLength((runs / 2) * 3)
           for (const [message] of readings)
             expect(() => JSON.parse(message)).not.toThrow()
           const orders = readings.filter(([, type]) => type.includes('order'))
@@ -206,6 +222,11 @@ describe('definePairwiseAgentEvalSuite', () => {
         else await expect(hooks.after?.()).resolves.toBeUndefined()
         const verdict = meta.pairwiseVerdict?.message
         expect(JSON.parse(String(verdict))).toMatchObject({ label })
+        expect(meta.pairwiseArms).toEqual({
+          base: ['base.invalid-sha'],
+          candidate: ['candidate.invalid-sha'],
+        })
+        expect(meta.pairwiseVoid).toBe(false)
         const notJudged = JSON.parse(String(meta.pairwiseNotJudged?.message))
         expect(notJudged).toHaveLength(winner === 'failure' ? 12 : 0)
         if (winner === 'failure')
@@ -225,8 +246,9 @@ describe('definePairwiseAgentEvalSuite', () => {
     const runId = 'b5474767-7a55-4029-8b43-e720f85e53b8'
     const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
       const request = new Request(input)
-      const { pathname } = new URL(request.url)
-      if (pathname === '/v1/version') return Response.json({})
+      const { hostname, pathname } = new URL(request.url)
+      if (pathname === '/v1/version')
+        return Response.json({ commit: `${hostname}-sha` })
       if (request.method === 'POST') return Response.json({ runId })
       if (!request.headers.has('x-organization-slug'))
         return Response.json({ message: 'Unauthorized' }, { status: 401 })
@@ -257,6 +279,295 @@ describe('definePairwiseAgentEvalSuite', () => {
     } finally {
       axios.defaults.adapter = adapter
       axios.defaults.env = axiosEnv
+    }
+  })
+
+  it('voids the suite and starts no more runs once the candidate changes', async () => {
+    let pushed = false
+    let candidateRuns = 0
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+      const request = new Request(input)
+      const { hostname, pathname } = new URL(request.url)
+      if (pathname === '/v1/version') {
+        if (hostname !== 'candidate.invalid')
+          return Response.json({ commit: 'base-sha' })
+        return Response.json({ commit: pushed ? 'second-sha' : 'first-sha' })
+      }
+      if (request.method === 'POST') {
+        if (hostname === 'candidate.invalid') candidateRuns += 1
+        return Response.json({ runId: 'run' })
+      }
+      if (!request.headers.has('x-organization-slug'))
+        return Response.json({ message: 'Unauthorized' }, { status: 401 })
+      return Response.json({ status: 'completed', artifact: hostname })
+    })
+    const adapter = axios.defaults.adapter
+    const axiosEnv = axios.defaults.env
+    axios.defaults.adapter = 'fetch'
+    axios.defaults.env = { ...axiosEnv, fetch }
+    try {
+      provision.mockImplementation(
+        async ({ apiRoot }: { apiRoot: string }) => ({
+          client: axios.create({ baseURL: apiRoot }),
+          clerkUserId: 'user',
+          orgSlug: 'org',
+        }),
+      )
+      generateObject.mockResolvedValue({
+        object: { reasoning: 'r', changes: [] },
+        usage: { inputTokens: 1, outputTokens: 1 },
+      })
+      const { hooks, tests, meta } = collect(env)
+      await hooks.before?.()
+      pushed = true
+      const context = { annotate: vi.fn<Annotate>() } as unknown as TestContext
+      const [first] = tests
+      await first?.run(context).catch(() => {})
+      await hooks.after?.().catch(() => {})
+      expect(candidateRuns).toBe(0)
+      expect(meta.pairwiseArms?.candidate).toEqual(['first-sha', 'second-sha'])
+      expect(meta.pairwiseVoid).toBe(true)
+      await expect(hooks.after?.()).rejects.toThrow('example: VOID')
+    } finally {
+      axios.defaults.adapter = adapter
+      axios.defaults.env = axiosEnv
+    }
+  })
+})
+
+type Winner = 'base' | 'candidate' | 'none'
+
+// Fake arms behind axios's fetch adapter, and a fake grader. `commit` answers
+// each arm's /v1/version, `failed` decides whether the nth agent run on that
+// host fails, and `winner` is the grader's reading for its nth call. Every
+// count is read after the passes, which run one after another for a case.
+const fakeArms = ({
+  commit = (host) => `${host}-sha`,
+  failed = () => false,
+  winner,
+}: {
+  commit?: (host: string) => string
+  failed?: (run: number, host: string) => boolean
+  winner: (call: number) => Winner
+}) => {
+  const runs: Record<string, number> = {}
+  let calls = 0
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    const request = new Request(input)
+    const { hostname, pathname } = new URL(request.url)
+    if (pathname === '/v1/version')
+      return Response.json({ commit: commit(hostname) })
+    if (request.method === 'POST') {
+      runs[hostname] = (runs[hostname] ?? 0) + 1
+      return Response.json({ runId: `run-${runs[hostname]}` })
+    }
+    if (!request.headers.has('x-organization-slug'))
+      return Response.json({ message: 'Unauthorized' }, { status: 401 })
+    const run = Number(pathname.split('-').at(-1))
+    return Response.json({
+      status: failed(run, hostname) ? 'failed' : 'completed',
+      artifact: hostname,
+    })
+  })
+  provision.mockImplementation(async ({ apiRoot }: { apiRoot: string }) => ({
+    client: axios.create({ baseURL: apiRoot }),
+    clerkUserId: 'user',
+    orgSlug: 'org',
+  }))
+  generateObject.mockImplementation(async ({ prompt }: { prompt: string }) => {
+    const side = winner(++calls)
+    return {
+      object: {
+        reasoning: 'r',
+        changes: Object.keys(DEFAULT_DIMENSIONS).map((criterion) => ({
+          criterion,
+          better:
+            side === 'none' || criterion !== 'task_success'
+              ? 'none'
+              : prompt.includes(`OUTPUT A\n${side}.invalid`)
+                ? 'A'
+                : 'B',
+          evidence: `${criterion}: A said one thing, B another`,
+        })),
+      },
+      usage: { inputTokens: 1, outputTokens: 1 },
+    }
+  })
+  const adapter = axios.defaults.adapter
+  const axiosEnv = axios.defaults.env
+  axios.defaults.adapter = 'fetch'
+  axios.defaults.env = { ...axiosEnv, fetch }
+  return {
+    runs,
+    calls: () => calls,
+    restore: () => {
+      axios.defaults.adapter = adapter
+      axios.defaults.env = axiosEnv
+    },
+  }
+}
+
+const runSuite = async (
+  cases: { id: string; input: object }[] = [{ id: 'first', input: {} }],
+) => {
+  const { hooks, tests, meta } = collect(env, cases)
+  await hooks.before?.()
+  const context = { annotate: vi.fn<Annotate>() } as unknown as TestContext
+  await Promise.allSettled(tests.map(({ run }) => run(context)))
+  const after = await hooks.after?.().then(
+    () => undefined,
+    (error: Error) => error.message,
+  )
+  return {
+    after,
+    meta,
+    verdict: JSON.parse(String(meta.pairwiseVerdict?.message)) as SuiteVerdict,
+  }
+}
+
+// Two grading calls per attempt, three attempts per pass: a single case's
+// first six calls are pass 1.
+const PASS_ONE_CALLS = 6
+
+describe('the re-check', () => {
+  it('calls a regression that repeats on the same criterion WORSE, after 12 runs', async () => {
+    const arms = fakeArms({ winner: () => 'base' })
+    try {
+      const { after, verdict } = await runSuite()
+      expect(after).toBe('example: WORSE')
+      expect(provision).toHaveBeenCalledTimes(12)
+      expect(verdict.cases[0]?.recheck?.outcome).toBe('confirmed')
+      expect(verdict.confirmed[0]?.attempts).toHaveLength(6)
+      expect(verdict.judged).toBe(3)
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it('lists a regression that does not repeat as possible, not WORSE', async () => {
+    const arms = fakeArms({
+      winner: (call) => (call <= PASS_ONE_CALLS ? 'base' : 'none'),
+    })
+    try {
+      const { after, verdict } = await runSuite()
+      expect(after).toBeUndefined()
+      expect(provision).toHaveBeenCalledTimes(12)
+      expect(verdict.label).toBe('NO DIFFERENCE FOUND')
+      expect(verdict.possible).toEqual([
+        expect.objectContaining({
+          caseId: 'first',
+          criterion: 'task_success',
+          outcome: 'not_repeated',
+        }),
+      ])
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it('runs no second pass for a case that did not regress', async () => {
+    const arms = fakeArms({ winner: () => 'candidate' })
+    try {
+      const { verdict } = await runSuite()
+      expect(provision).toHaveBeenCalledTimes(6)
+      expect(verdict.label).toBe('BETTER')
+      expect(verdict.cases[0]?.recheck).toBeUndefined()
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it('re-checks at most four cases and lists the rest as over the cap', async () => {
+    const arms = fakeArms({ winner: () => 'base' })
+    try {
+      const cases = Array.from({ length: MAX_RECHECKS + 1 }, (_, index) => ({
+        id: `case-${index}`,
+        input: {},
+      }))
+      const { verdict } = await runSuite(cases)
+      expect(provision).toHaveBeenCalledTimes(MAX_RECHECKS * 12 + 6)
+      expect(verdict.label).toBe('WORSE')
+      const capped = verdict.cases.filter(
+        ({ recheck }) => recheck?.reason === 'over_cap',
+      )
+      expect(capped).toHaveLength(1)
+      expect(capped[0]?.possible[0]).toMatchObject({
+        outcome: 'not_rechecked',
+        reason: 'over_cap',
+      })
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it('starts no second pass when the base changed after pass 1', async () => {
+    let calls = () => 0
+    const arms = fakeArms({
+      commit: (host) =>
+        host === 'base.invalid' && calls() >= PASS_ONE_CALLS
+          ? 'base-after'
+          : `${host}-sha`,
+      winner: () => 'base',
+    })
+    calls = arms.calls
+    try {
+      const { after, verdict, meta } = await runSuite()
+      expect(provision).toHaveBeenCalledTimes(6)
+      expect(after).toBe("example: CAN'T JUDGE")
+      expect(verdict.cases[0]?.recheck).toEqual({
+        outcome: 'not_rechecked',
+        reason: 'base_changed',
+      })
+      expect(meta.pairwiseArms?.base).toEqual([
+        'base.invalid-sha',
+        'base-after',
+      ])
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it('starts no second pass, and voids the suite, when the candidate changed after pass 1', async () => {
+    let calls = () => 0
+    const arms = fakeArms({
+      commit: (host) =>
+        host === 'candidate.invalid' && calls() >= PASS_ONE_CALLS
+          ? 'candidate-after'
+          : `${host}-sha`,
+      winner: () => 'base',
+    })
+    calls = arms.calls
+    try {
+      const { after, verdict, meta } = await runSuite()
+      expect(arms.runs['candidate.invalid']).toBe(3)
+      expect(provision).toHaveBeenCalledTimes(6)
+      expect(verdict.cases[0]?.recheck?.reason).toBe('candidate_changed')
+      expect(meta.pairwiseVoid).toBe(true)
+      expect(after).toBe('example: VOID')
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it("is CAN'T JUDGE when every arm run in pass 2 fails", async () => {
+    const arms = fakeArms({
+      failed: (run) => run > 3,
+      winner: () => 'base',
+    })
+    try {
+      const { after, verdict } = await runSuite()
+      expect(provision).toHaveBeenCalledTimes(12)
+      expect(generateObject).toHaveBeenCalledTimes(PASS_ONE_CALLS)
+      expect(after).toBe("example: CAN'T JUDGE")
+      expect(verdict.cases[0]?.recheck).toMatchObject({
+        outcome: 'not_rechecked',
+        reason: 'too_few_pairs',
+      })
+      expect(verdict.possible).toHaveLength(1)
+      expect(verdict.judged).toBe(3)
+      expect(verdict.notJudged).toBe(0)
+    } finally {
+      arms.restore()
     }
   })
 })

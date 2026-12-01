@@ -8,6 +8,7 @@ import ProUpgrade3Compliance from 'app/dashboard/profile/texting-compliance-agen
 import { Campaign, User } from 'helpers/types'
 import { PersonalInformationCard } from './PersonalInformationCard'
 import { AccountInformationCard } from './AccountInformationCard'
+import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import DeleteAccountPage from './DeleteAccountPage'
 
 interface AccountProfilePageProps {
@@ -27,22 +28,27 @@ const AccountProfilePage = ({
 }: AccountProfilePageProps): React.JSX.Element => {
   const organization = useOrganization()
   const isElectedOffice = !!organization?.electedOfficeId
+  const { enabled: sentenceCase } = useWinPerCampaignPricingFlag(false)
 
   return (
     <DashboardLayout pathname="/dashboard/account" wrapperClassName="!p-0">
       <DashboardPageHeader
-        title="Account Settings"
+        title={sentenceCase ? 'Account settings' : 'Account Settings'}
         description="Manage your account settings and configuration."
       />
 
-      <div className="w-full bg-muted px-4 py-6 pb-20 sm:px-8 md:px-16">
+      <div className="w-full px-4 py-6 pb-20 sm:px-8 md:px-16">
         <div className="mx-auto flex w-full max-w-[640px] flex-col gap-4">
           <PersonalInformationCard
             user={user}
             title={
               !isElectedOffice && campaign
-                ? 'Candidate Information'
-                : 'Personal Information'
+                ? sentenceCase
+                  ? 'Candidate information'
+                  : 'Candidate Information'
+                : sentenceCase
+                  ? 'Personal information'
+                  : 'Personal Information'
             }
           />
 

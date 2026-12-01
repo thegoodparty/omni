@@ -91,7 +91,15 @@ satellite fields a resume cannot re-derive — `audioKey` and `callbackNumber`
 — because the resume's own `POST /outreach/robocall` has to send them back;
 the rest of the satellite is billing and settlement state no client reads.
 One active draft per type per campaign, so the wizard resumes rather than
-accumulating half-built sends; the cap check runs INSIDE the insert's
+accumulating half-built sends. A texting draft written from a chat card
+(`proposalKey` on the request, p2p only) is outside that cap and has its own
+slot under the key, so it neither 409s into the hub's draft nor replaces it:
+saving the same card again updates its row in place (the superseded image is
+deleted once the row points at the new one), a card whose earlier text was
+canceled or failed hands the key to the new draft, and a text already past
+checkout, or another org's or channel's key, is a 409. A fresh send under the key (`createUnderProposalKey`) deletes the card's saved draft rather than leaving it keyless in the hub's slot. The hub's own cap
+counts unkeyed drafts only. The convert then moves the keyed row in place, so
+its key makes the proposal sent once paid; the cap check runs INSIDE the insert's
 `Serializable` transaction (with a cheap `preflight` copy before the image
 upload, so a rejected create orphans no S3 object). `deleteDraftRow` is the
 shared teardown (also used by the expiry job): a `status: draft`-guarded
@@ -418,6 +426,16 @@ outreach proposal can carry the same details as `event` (contracts
   the webapp composes around it. This reverses the 2026-09-02 rule that the
   footer is appended out of the model's and candidate's reach
   (`docs/features/message-composer.md`).
+- **A fresh Win SMS draft takes one of several templates for its
+  purpose.** The Candidate Success structure (`standard`) is one of them
+  (`util/smsDraftTemplates.util.ts`, `pickSmsDraftTemplate`), because one
+  structure per purpose made every candidate's text read alike. It is random
+  unless the request names one: a tone change sends back the template on
+  screen so only the tone changes. The response carries the template for
+  analytics. With `listId` the draft also gets
+  `OutreachComposeContextService.buildAudienceContext`: the list's name, ages
+  and turnout, and the last text that list received from the campaign, with
+  an instruction not to repeat it. Improve gets neither.
 - **The candidate a message identifies is the campaign OWNER, never the
   requester.** With team accounts, `@ReqUser()` can be a Campaign Manager, so
   the Win draft/generate endpoints (sms, social, phone banking, robocall,
@@ -666,7 +684,20 @@ false`: it hands back what was built, not a fresh build. A text holds the
   `outreachOptOutReconcile.prisma` (`OutreachOptOutReconcile`: `outreachId`
   primary key, `attemptedAt` — when the opt-out backup pass last asked Peerly
   for that send's flags, kept off the outreach row so it never bumps
-  `updatedAt`). Phone banking's own tables
+  `updatedAt`), `outreachSmsDelivery.prisma` (`OutreachSmsDelivery`:
+  `outreachId` primary key, a Win text's Peerly delivery receipts
+  `delivered` / `failed` / `unconfirmed` and `readAt`, upserted by the inbound
+  sweep after each job's replies (at most every 6 hours a job, through the
+  staff console's own `OutreachSmsAdminService.readDeliveryStats`, so both
+  share one cached, timeboxed read and its numbers; a failed read skips the
+  job's receipts until a later pass) because Peerly keeps a job's stats for about
+  90 days; off the outreach row for the same `updatedAt` reason.
+  `getSmsResults` reports `notDelivered` as the failed share of receipts
+  applied to the people texted, capped at those with no reply and no opt-out,
+  because Peerly counts receipts per message for the whole job and never per
+  person. It also counts each person once by their last status: anyone who
+  opted out is Opted out, never Responded).
+  Phone banking's own tables
   (`PhoneBankingList`, `PhoneBankingListEntry[Person]`,
   `ContactInteractionPhoneBanking`, `PhoneBankingSuppressedPhone`) and
   controller/service live in a separate `src/phoneBanking/` module — this

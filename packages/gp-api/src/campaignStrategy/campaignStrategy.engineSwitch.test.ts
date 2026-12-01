@@ -3,7 +3,11 @@ import { subMinutes } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { AgentRunStatus, OrganizationRole } from '@/generated/prisma'
+import {
+  AgentRunStatus,
+  ExperimentRunStatus,
+  OrganizationRole,
+} from '@/generated/prisma'
 import { useTestService } from '@/test-service'
 import { StrategicLandscapeParamsService } from './services/strategicLandscapeParams.service'
 
@@ -155,6 +159,37 @@ describe('POST /v1/campaignStrategy/mine/strategic-landscape, engine switch', ()
     ).toBe(0)
   })
 
+  // opportunities_and_challenges is the one agent whose input carries the run's
+  // date: the PMF Engine's runner stated it in the system prompt, and the runway
+  // to the election is counted from it. The dispatcher fills it, or the agent's
+  // own input check refuses the run.
+  it('dispatches the switched-on opportunities section with the run’s date', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'opportunities_and_challenges')
+    const campaign = await seedCampaign()
+    stubParams(builtParams())
+    const pmf = stubPmfDispatch()
+
+    const res = await poll()
+
+    expect(res.data).toEqual({ status: 'generating' })
+    const run = await service.prisma.agentRun.findFirstOrThrow({
+      where: {
+        organizationSlug: SLUG,
+        agentName: 'opportunities_and_challenges',
+      },
+    })
+    expect(run.input).toMatchObject({
+      organizationSlug: SLUG,
+      raceId: RACE_ID,
+      today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) as unknown as string,
+    })
+    expect((await planOf(campaign.id)).opportunitiesRunId).toBe(run.id)
+    // The opposition section still went to the PMF Engine on this run.
+    expect(pmf).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: 'opposition_research' }),
+    )
+  })
+
   // The params builder leaves an optional field out by setting it to undefined,
   // and the agent's schema declares it optional but not nullable. Writing null
   // for it failed every dispatch whose story read failed or whose story the byte
@@ -250,6 +285,67 @@ describe('POST /v1/campaignStrategy/mine/strategic-landscape, engine switch', ()
         },
       }),
     ).toBe(1)
+  })
+  // A section's run id is written into whichever table the switch named when it
+  // was dispatched. At a prod flip, or a revert, the plan can name a run on the
+  // engine the switch no longer picks, and reading only the switched-to table
+  // made the section look idle: a second paid run started while the first landed
+  // nowhere the plan points at. The reader asks the other table too.
+  it('reads a section run that the other engine holds, after the switch flips on', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'opposition_research')
+    const campaign = await seedCampaign()
+    const pmfRun = await service.prisma.experimentRun.create({
+      data: {
+        runId: 'pmf-held-run',
+        experimentType: 'opposition_research',
+        organizationSlug: SLUG,
+        status: ExperimentRunStatus.RUNNING,
+        params: {},
+      },
+    })
+    await seedPlan(campaign.id, { oppositionRunId: pmfRun.runId })
+    stubParams(builtParams())
+    const pmf = stubPmfDispatch()
+
+    const res = await poll()
+
+    // In flight, so no new run: the PMF Engine's own run still answers. The
+    // opportunities section is untouched here, and it still dispatches.
+    expect(res.data).toEqual({ status: 'generating' })
+    expect(pmf).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: 'opportunities_and_challenges' }),
+    )
+    expect((await planOf(campaign.id)).oppositionRunId).toBe(pmfRun.runId)
+    expect(
+      await service.prisma.agentRun.count({
+        where: { organizationSlug: SLUG, agentName: 'opposition_research' },
+      }),
+    ).toBe(0)
+  })
+
+  it('reads a section run that gp-api holds, after the switch flips off', async () => {
+    const campaign = await seedCampaign()
+    const agentRun = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'opposition_research',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'a-shape-hash',
+        input: {},
+      },
+    })
+    await seedPlan(campaign.id, { oppositionRunId: agentRun.id })
+    stubParams(builtParams())
+    const pmf = stubPmfDispatch()
+
+    const res = await poll()
+
+    expect(res.data).toEqual({ status: 'generating' })
+    expect(pmf).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: 'opportunities_and_challenges' }),
+    )
+    expect((await planOf(campaign.id)).oppositionRunId).toBe(agentRun.id)
   })
 })
 

@@ -3,6 +3,7 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Prisma, User } from './generated/prisma'
 import axios, { AxiosInstance } from 'axios'
 import { randomBytes } from 'crypto'
+import http from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
 import jwt from 'jsonwebtoken'
 import { Client } from 'pg'
@@ -22,6 +23,7 @@ import {
   withDatabase,
 } from './test-postgres'
 import { ElectionsService } from './elections/services/elections.service'
+import { ElectionReadCacheInterceptor } from './elections/interceptors/electionReadCache.interceptor'
 import { PositionsService } from './electionDb/positions/positions.service'
 import { District } from './elections/types/elections.types'
 import { JobsService } from './jobs/jobs.service'
@@ -332,6 +334,13 @@ export const useTestService = ({
       // automatic throwing on status codes, in favor of using explicit assertions
       // for success/failure in the test code.
       validateStatus: () => true,
+      // A test that awaits a burst of identical requests opens one connection
+      // each, and the kernel resets every connect past the listen backlog
+      // (macOS clamps it to kern.ipc.somaxconn, 128). A 200-request wave then
+      // fails with ECONNRESET before the app sees it, and the test reads that
+      // as the route failing. Keep the client's concurrent connects under the
+      // backlog so a burst measures the route, not the socket limit.
+      httpAgent: new http.Agent({ keepAlive: true, maxSockets: 64 }),
     })
 
     // Add a user authentication token to every request
@@ -358,6 +367,10 @@ export const useTestService = ({
   }, HOOK_TIMEOUT_MS)
 
   beforeEach(async () => {
+    // The election read cache is keyed by URL alone, so a 200 the previous test
+    // warmed would answer this test's identical URL from the previous test's
+    // rows — a page read is asserted against rows this test just wrote.
+    ElectionReadCacheInterceptor.clear()
     const reset = pendingReset
       .catch(() => undefined)
       .then(() => resetDatabase(app.get(PrismaService), tables))

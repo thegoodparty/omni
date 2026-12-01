@@ -416,8 +416,9 @@ export const GLOBAL_ALERTS: Alert[] = [
   },
   // Hand-off rows a person has to pick up. Reads
   // managed_panel.handoff_alarm.count, which each 15-minute overdue sweep adds
-  // to for every stuck row it finds, so a row left alone keeps these firing
-  // (see managedPanelHandoff.metrics.ts).
+  // to for every stuck row whose wave is still open, so a row left alone keeps
+  // these firing until its wave closes or its replies land (see
+  // managedPanelHandoff.metrics.ts).
   {
     slug: 'serve-managed-panel-handoff-needs-human',
     name: '[Serve] Text wave hand-off needs a person',
@@ -427,8 +428,8 @@ export const GLOBAL_ALERTS: Alert[] = [
     for: '0m',
     keepFiringFor: '1h',
     message: [
-      'At least one managed panel text wave hand-off has no replies 54 hours after its send time (the 48-hour reply window plus 6 hours), so the swarm never uploaded its Scale to Win export.',
-      'A Slack notice with the official, outreach id, wave and send time went to #bot-tevyn-api. Check the send went out in Scale to Win, export its replies, and upload them in gp-admin. It keeps firing until the replies are in.',
+      'At least one managed panel text wave hand-off has no replies 54 hours after its send time (the 48-hour reply window plus 6 hours). Either the swarm never uploaded its Scale to Win export, or the wave was never sent at all, and gp-api cannot tell the two apart.',
+      'The outreach ids are in the log line "Text hand-offs flagged as overdue", and the wave job starts posting a stall notice for the wave to #bot-tevyn-api two days past its window. A Slack notice with the official, outreach id, wave and send time went there when the row was first flagged. Check the send in Scale to Win, then export its replies and upload them in gp-admin. It fires while the wave is open and stops when its replies land or the wave closes without them (five days past its window).',
     ].join('\n\n'),
   },
   // ------ Win Warnings ------ //
@@ -520,6 +521,42 @@ export const GLOBAL_ALERTS: Alert[] = [
     message: [
       'Forward Email refused to set up email forwarding for a candidate domain with a 4xx in the 60 seconds ending 30 seconds before this check. The domain gets no `info@<domain>` campaign email, and retrying will not change the answer.',
       'Click *View in Grafana* and search "Forward Email rejected email forwarding setup; not retrying". The line names the `domainId`, `domainName` and `status`, and the error carries Forward Email\'s reason. Fix what it objects to (the domain record or its DNS), and the next deploy sends the job again for any domain still without forwarding.',
+    ].join('\n\n'),
+  },
+  {
+    slug: 'win-domain-registrar-order-rejected',
+    name: '[Win] Registrar refused a domain purchase order, so Pro campaigns cannot buy domains',
+    type: 'log',
+    // DomainsService.completeDomainRegistration answers a refused order with a
+    // 409 (`DOMAIN_REGISTRAR_ORDER_REJECTED`), and 409 is deliberately not a
+    // route error, so nothing else reports it. This line is the only signal,
+    // and it is account-wide: the order is billed to GoodParty's own Vercel
+    // team payment method, so a declined charge fails every campaign's
+    // purchase until a person fixes billing — a billing problem that used to
+    // page as a gp-api gateway fault (ENG-11775). The line also carries
+    // `paid`, because the paid checkout path charges the candidate first: a
+    // refusal there is a charge with no domain, not a no-op.
+    expr: [
+      'sum(count_over_time(',
+      '{service_name="gp-api", deployment_environment_name="$ENV"}',
+      '|= "Domain registrar rejected the purchase order; not retryable"',
+      '[1m])) or vector(0)',
+    ].join(' '),
+    threshold: 0,
+    // An event rule: see EVENT RULES above GLOBAL_ALERTS. Held for an hour so
+    // the retries inside one incident read as one page, which is how it
+    // arrived on 2026-11-24 (three refused orders in 47 seconds, a fourth
+    // eleven minutes later).
+    for: '0m',
+    timeRangeSeconds: 60,
+    timeRangeOffsetSeconds: 30,
+    keepFiringFor: '1h',
+    message: [
+      "The registrar refused a domain purchase order in the last 60 seconds. The order is billed to GoodParty's own Vercel team payment method, so this is not one campaign's problem: while the charge stays declined, no Pro campaign can buy any domain, and every attempt places another order that fails the same way. Nothing was registered.",
+      'Click *View in Grafana* and search "Domain registrar rejected the purchase order; not retryable". The line names the `domainId`, `domainName`, `orderId`, `registrarCode` and `paid`; a `registrarCode` of `payment-failed` means Vercel could not charge our own card.',
+      "`paid: true` means the candidate's own Stripe payment had already succeeded before the registrar refused: that candidate was charged and got no domain, and someone must refund the charge or finish the purchase once billing works. `paid: false` means nothing was charged, because the order came from the agent reservation path.",
+      'A person with access to the GoodParty Vercel team must open Billing and find why the charge was declined (card, limit, expiry, unpaid invoice), then look up that `orderId` in the registrar. Nothing in gp-api can fix this, and retrying the purchase before billing is fixed just leaves another failed order.',
+      'Once billing works, the campaign can purchase again: a refusal suppresses a repeat call for 15 minutes and then the next attempt buys normally. With `paid: false`, tell the campaign owner the domain was not bought and to retry after the fix.',
     ].join('\n\n'),
   },
   {

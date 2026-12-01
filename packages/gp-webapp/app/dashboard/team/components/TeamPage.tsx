@@ -39,18 +39,19 @@ import {
   useOrganization,
   useOrganizationRole,
 } from '@shared/organization-picker'
+import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import { PLAN_PRICING } from '@goodparty_org/contracts'
 import { formatPlanCents } from 'app/dashboard/shared/plan/planPitch'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { format, parseISO } from 'date-fns'
 import {
   ROLE_DESCRIPTIONS,
-  ROLE_LABELS,
   formatName,
   teamQueryKey,
   teamStatsQueryKey,
 } from '../team.util'
 import { ProPitchDialog } from 'app/dashboard/shared/membership/ProPitchDialog'
+import { useRoleLabel } from '../useRoleLabel'
 import { UNAVAILABLE_COPY, useTeamInviteGate } from '../useTeamInviteGate'
 import InviteMemberDrawer from './InviteMemberDrawer'
 
@@ -58,6 +59,8 @@ const TeamPage = (): React.JSX.Element => {
   const organization = useOrganization()
   const role = useOrganizationRole()
   const isOwner = role === 'owner'
+  const { enabled: planPricing } = useWinPerCampaignPricingFlag(false)
+  const getRoleLabel = useRoleLabel()
   const orgSlug = organization?.slug
   // Team accounts are Win-only in Phase 1 (ENG-10816 non-goal: Serve staff
   // accounts are out of scope — every elected-office surface stays
@@ -247,7 +250,7 @@ const TeamPage = (): React.JSX.Element => {
       pathname="/dashboard/team"
       navHeader={{ icon: 'users', label: NAV_LABELS.team }}
     >
-      <div className="w-full bg-muted px-4 py-6 pb-20 sm:px-8 md:px-16">
+      <div className="w-full px-4 py-6 pb-20 sm:px-8 md:px-16">
         <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4">
           <Card className="flex flex-row items-start gap-3 p-6">
             <CircleHelpIcon className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
@@ -257,7 +260,7 @@ const TeamPage = (): React.JSX.Element => {
               </h2>
               <p className="m-0 text-sm text-muted-foreground">
                 <span className="font-medium text-foreground">
-                  Campaign Manager
+                  Campaign manager
                 </span>{' '}
                 {ROLE_DESCRIPTIONS.campaignAdmin}
               </p>
@@ -304,7 +307,9 @@ const TeamPage = (): React.JSX.Element => {
                 {UNAVAILABLE_COPY[unavailableReason]}
               </p>
             )}
-            {gated && isOwner && plan === 'pro' && (
+            {/* Flag on removes this box (ENG-11764: the Team pitch dialog
+                carries the same message); flag off keeps it. */}
+            {!planPricing && gated && isOwner && plan === 'pro' && (
               <div className="rounded-lg bg-muted p-4">
                 <p className="m-0 text-sm font-medium text-foreground">
                   Logins for your team come with Team
@@ -318,7 +323,6 @@ const TeamPage = (): React.JSX.Element => {
                 </p>
               </div>
             )}
-
             {isError ? (
               <p className="m-0 text-sm text-destructive">
                 Couldn’t load your team. Try refreshing the page.
@@ -358,9 +362,7 @@ const TeamPage = (): React.JSX.Element => {
                         <TableCell>
                           {formatName(member.name, member.email)}
                         </TableCell>
-                        <TableCell>
-                          {ROLE_LABELS[member.role] ?? member.role}
-                        </TableCell>
+                        <TableCell>{getRoleLabel(member.role)}</TableCell>
                         <TableCell>{member.email}</TableCell>
                         {renderStatCells(member)}
                         <TableCell>
@@ -391,7 +393,7 @@ const TeamPage = (): React.JSX.Element => {
                                     }
                                   >
                                     <ShieldCheckIcon />
-                                    Make Campaign Manager
+                                    Make {getRoleLabel('campaignAdmin')}
                                   </DropdownMenuItem>
                                 )}
                                 {member.role !== 'volunteer' && (
@@ -473,7 +475,7 @@ const TeamPage = (): React.JSX.Element => {
                       <TableRow key={invite.id}>
                         <TableCell>{invite.name}</TableCell>
                         <TableCell>
-                          {ROLE_LABELS[invite.role] ?? invite.role}
+                          {getRoleLabel(invite.role)}
                           {/* List-scoped volunteer invites (ENG-11049) are
                               created from — and only make sense in the
                               context of — one outreach list, so a bare
