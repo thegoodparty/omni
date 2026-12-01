@@ -9,6 +9,7 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Put,
   UseInterceptors,
 } from '@nestjs/common'
 import {
@@ -16,6 +17,8 @@ import {
   CreateOutreachDraftRequestSchema,
   OutreachDetail,
   OutreachDetailSchema,
+  UpdateOutreachDraftRequest,
+  UpdateOutreachDraftRequestSchema,
 } from '@goodparty_org/contracts'
 import { CacheControls, MimeTypes } from 'http-constants-ts'
 import { ZodValidationPipe } from 'nestjs-zod'
@@ -35,7 +38,8 @@ import { OutreachDraftService } from './services/outreachDraft.service'
 // OutreachNotificationInterceptor, which Slacks CAS on a failure. A draft is
 // not a send attempt, so a failure here must not page anyone — the same
 // reasoning that keeps GET :id on the social controller. No Pro gate either:
-// drafting is what a candidate who cannot send yet is here to do.
+// drafting is what a candidate who cannot send yet is here to do, and a paid
+// one saves drafts to finish later.
 @Controller('outreach')
 @UseCampaign()
 @UseInterceptors(ZodResponseInterceptor)
@@ -74,27 +78,9 @@ export class OutreachDraftController {
       if (!image) {
         throw new BadRequestException('Image is required for a texting draft')
       }
-      if (!image.filename || !image.mimetype) {
-        throw new BadRequestException(
-          'Image filename and MIME type are required for a texting draft',
-        )
-      }
-      // The send path's key embeds the send date; a draft has none, so a
-      // folder of its own per upload keeps two drafts (the hub's and a
-      // card's) from sharing an object that either one's cleanup could take.
-      const imageKey = this.s3.buildKey(
-        `scheduled-campaign/${campaign.slug}/p2p/draft/${randomUUID()}`,
-        image.filename,
-      )
-      const imageUrl = await this.s3.uploadFile(
-        ASSET_DOMAIN,
-        image.data,
-        imageKey,
-        {
-          contentType: image.mimetype,
-          cacheControl: `${CacheControls.MAX_AGE}=${31_536_000}`,
-          baseUrl: `https://${ASSET_DOMAIN}`,
-        },
+      const { imageKey, imageUrl } = await this.uploadDraftImage(
+        campaign,
+        image,
       )
       let id: number
       try {
@@ -130,6 +116,95 @@ export class OutreachDraftController {
       audioKey,
       callbackNumber,
     )
+  }
+
+  // The flow's save on every step and on Exit: a full replace of the draft.
+  // A texting draft keeps its image unless the request carries a new one.
+  @Put('drafts/:id')
+  @UseInterceptors(
+    FilesInterceptor('file', {
+      mode: 'buffer',
+      mimeTypes: [
+        MimeTypes.IMAGE_JPEG,
+        MimeTypes.IMAGE_GIF,
+        MimeTypes.IMAGE_PNG,
+      ],
+    }),
+  )
+  @ResponseSchema(OutreachDetailSchema)
+  async update(
+    @ReqCampaign() campaign: Campaign,
+    @Param('id', ParseIntPipe) id: number,
+    @Body(new ZodValidationPipe(UpdateOutreachDraftRequestSchema))
+    body: UpdateOutreachDraftRequest,
+    @ReqFile() image?: FileUpload,
+  ): Promise<OutreachDetail> {
+    if (body.outreachType === 'p2p') {
+      if (!image) {
+        await this.drafts.updateP2pDraft(campaign, id, body, undefined)
+        return this.drafts.findDraftDetail(campaign, id)
+      }
+      const { imageKey, imageUrl } = await this.uploadDraftImage(
+        campaign,
+        image,
+      )
+      try {
+        await this.drafts.updateP2pDraft(campaign, id, body, imageUrl)
+      } catch (error) {
+        await this.s3
+          .deleteObject(ASSET_DOMAIN, imageKey)
+          .catch(() => undefined)
+        throw error
+      }
+      // The row points at the new image now: from here a failure must not
+      // delete it.
+      return this.drafts.findDraftDetail(campaign, id)
+    }
+    const { audioKey, callbackNumber } = body
+    if (!audioKey || !callbackNumber) {
+      throw new BadRequestException(
+        'audioKey and callbackNumber are required for a robocall draft',
+      )
+    }
+    if (!audioKey.startsWith(`robocall/${campaign.id}/`)) {
+      throw new BadRequestException('Audio does not belong to this campaign')
+    }
+    return this.drafts.updateRobocallDraft(
+      campaign,
+      id,
+      body,
+      audioKey,
+      callbackNumber,
+    )
+  }
+
+  // The send path's key embeds the send date; a draft has none, so a folder
+  // of its own per upload keeps two drafts (the hub's and a card's) from
+  // sharing an object that either one's cleanup could take.
+  private async uploadDraftImage(
+    campaign: Campaign,
+    image: FileUpload,
+  ): Promise<{ imageKey: string; imageUrl: string }> {
+    if (!image.filename || !image.mimetype) {
+      throw new BadRequestException(
+        'Image filename and MIME type are required for a texting draft',
+      )
+    }
+    const imageKey = this.s3.buildKey(
+      `scheduled-campaign/${campaign.slug}/p2p/draft/${randomUUID()}`,
+      image.filename,
+    )
+    const imageUrl = await this.s3.uploadFile(
+      ASSET_DOMAIN,
+      image.data,
+      imageKey,
+      {
+        contentType: image.mimetype,
+        cacheControl: `${CacheControls.MAX_AGE}=${31_536_000}`,
+        baseUrl: `https://${ASSET_DOMAIN}`,
+      },
+    )
+    return { imageKey, imageUrl }
   }
 
   @Delete(':id')

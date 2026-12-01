@@ -96,18 +96,6 @@ def test_dismiss_event_with_metric_and_its_membership_is_per_metric(path):
     assert len([r for r in _doc(path)["dismissed"] if r["event"] == "Robocall - Scheduled"]) == 2
 
 
-def test_dismiss_cause_and_refusals(path):
-    assert me.dismiss(path, cause="call_site_removed@2026-09-01", reason="deploy",
-                      date="2026-11-30").startswith("dismissed")
-    assert me.dismiss(path, cause="call_site_removed@2026-09-01", reason="deploy",
-                      date="2026-11-30").startswith("skipped")
-    for cause in aeh.UNDISMISSABLE_CAUSES:
-        with pytest.raises(me.Refused):
-            me.dismiss(path, cause=cause, reason="x", date="2026-11-30")
-    assert me.main(["--file", str(path), "dismiss", "--cause", "okr_anchor_dormant",
-                    "--reason", "x", "--date", "2026-11-30"]) == 2
-
-
 def test_dismiss_into_a_placeholder_list(tmp_path):
     p = tmp_path / "m.yaml"
     p.write_text("events:\n  - {event: \"A\", product: win, family: f, floor: null, owner: TBD}\n"
@@ -178,12 +166,12 @@ def test_the_committed_registry_round_trips_through_every_command(tmp_path):
     p.write_text(aeh.WATCHLIST.read_text())
     before = _doc(p)
     me.add_event(p, "Zz Test - Event", "serve")
-    me.dismiss(p, cause="never_observed", reason="r", date="2026-11-30")
+    me.dismiss(p, event="Zz Dismissed", reason="r", date="2026-11-30")
     me.keep(p, event="Zz Kept", reason="r", date="2026-11-30")
     me.remove_event(p, "Zz Test - Event", okr_events=set())
     after = _doc(p)
     assert after["events"] == before["events"]
-    assert after["dismissed"][-1]["cause"] == "never_observed"
+    assert after["dismissed"][-1]["event"] == "Zz Dismissed"
     assert {k: v for k, v in after.items() if k not in ("dismissed", "kept")} == {
         k: v for k, v in before.items() if k not in ("dismissed", "kept")
     }

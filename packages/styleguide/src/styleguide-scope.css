@@ -53,9 +53,9 @@
   --color-ring: var(--semantic-border-focus);
 
   /* Muted */
-  --muted: var(--brand-surface-secondary); /* #F7FAFB */
+  --muted: var(--base-muted); /* #F5F5F5 */
   --muted-foreground: var(--brand-text-secondary); /* #70757A */
-  --color-muted: var(--brand-surface-secondary);
+  --color-muted: var(--base-muted);
   --color-muted-foreground: var(--brand-text-secondary);
 
   /* Accent */

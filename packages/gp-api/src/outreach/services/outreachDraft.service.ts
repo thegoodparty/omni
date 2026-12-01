@@ -6,6 +6,7 @@ import {
 import {
   CreateOutreachDraftRequest,
   OutreachDetail,
+  UpdateOutreachDraftRequest,
 } from '@goodparty_org/contracts'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { isSerializationError } from '@/prisma/util/prismaErrors.util'
@@ -51,7 +52,17 @@ type P2pDraftFields = {
   imageUrl: string
   voterFileFilterId: number
   trackerTaskId: string | undefined
+  plannedSendAt: Date | undefined
+  plannedRecipientCount: number | undefined
 }
+
+// A free campaign keeps one draft per channel, so the wizard resumes it rather
+// than stacking half-built sends. A paid one saves a draft for every send it
+// builds ahead of time.
+const capsDrafts = (campaign: Campaign): boolean => !campaign.isPro
+
+const draftNoLongerDraft = (): ConflictException =>
+  new ConflictException('This draft is already being sent')
 
 const draftConflict = (existingId: number): ConflictException =>
   new ConflictException({ message: 'A draft already exists', existingId })
@@ -108,7 +119,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
     input: CreateOutreachDraftRequest,
   ): Promise<void> {
     // A keyed draft is resolved by its key inside the write, not capped.
-    if (!input.proposalKey) {
+    if (!input.proposalKey && capsDrafts(campaign)) {
       await this.assertNoActiveDraft(
         campaign.id,
         DRAFT_OUTREACH_TYPES[input.outreachType],
@@ -134,11 +145,13 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
       imageUrl,
       voterFileFilterId: input.voterFileFilterId,
       trackerTaskId: input.trackerTaskId,
+      plannedSendAt: input.plannedSendAt,
+      plannedRecipientCount: input.plannedRecipientCount,
     }
     return input.proposalKey
       ? await this.saveProposalP2pDraft(campaign, input.proposalKey, fields)
       : (
-          await this.createDraftRow(campaign.id, OutreachType.p2p, (tx) =>
+          await this.createDraftRow(campaign, OutreachType.p2p, (tx) =>
             tx.outreach.create({
               data: this.newP2pDraftData(campaign, fields),
             }),
@@ -273,10 +286,8 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
       complianceResults: this.complianceResults,
       audioBucket: this.audioBucket,
     })
-    const id = await this.createDraftRow(
-      campaign.id,
-      OutreachType.robocall,
-      async (tx) => {
+    const id = await this.claimRecording(audioKey, () =>
+      this.createDraftRow(campaign, OutreachType.robocall, async (tx) => {
         const spine = await tx.outreach.create({
           data: {
             campaignId: campaign.id,
@@ -287,6 +298,8 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
             script: input.script,
             voterFileFilterId: input.voterFileFilterId,
             trackerTaskId: input.trackerTaskId,
+            plannedSendAt: input.plannedSendAt,
+            plannedRecipientCount: input.plannedRecipientCount,
           },
         })
         await tx.outreachRobocall.create({
@@ -300,9 +313,153 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
           },
         })
         return spine.id
-      },
+      }),
     )
     return this.socialService.findDetail({ campaignId: campaign.id }, id)
+  }
+
+  // A recording belongs to one row (unique audio_key). A paid campaign has no
+  // draft cap to stop a second save of the same clip (a double click, a retry
+  // after a save that landed), so the index is what stops it: answered as the
+  // same 409 the cap gives, naming the row that holds the clip.
+  private async claimRecording<T>(
+    audioKey: string,
+    write: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await write()
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        const holder = await this.client.outreachRobocall.findUnique({
+          where: { audioKey },
+          select: { outreachId: true },
+        })
+        if (holder) throw draftConflict(holder.outreachId)
+      }
+      throw err
+    }
+  }
+
+  // The flow saves its draft again on every step and on Exit. A full replace
+  // of what the candidate built, guarded on the row still being a draft: one
+  // converted to a send since the read is no longer the flow's to rewrite.
+  // Returns once the row is written, and reading it back is the caller's: a
+  // failure after the write must not be taken for a failed write, which would
+  // delete the image the row now points at.
+  async updateP2pDraft(
+    campaign: Campaign,
+    id: number,
+    input: UpdateOutreachDraftRequest,
+    imageUrl: string | undefined,
+  ): Promise<void> {
+    const row = await this.requireOwnDraft(campaign, id, OutreachType.p2p)
+    await this.requireOwnFilter(campaign, input.voterFileFilterId)
+    await this.writeDraftFields(id, {
+      name: input.name,
+      script: input.script,
+      message: input.script,
+      voterFileFilterId: input.voterFileFilterId,
+      trackerTaskId: input.trackerTaskId,
+      plannedSendAt: input.plannedSendAt ?? null,
+      plannedRecipientCount: input.plannedRecipientCount ?? null,
+      ...(imageUrl ? { imageUrl } : {}),
+    })
+    if (imageUrl && row.imageUrl && row.imageUrl !== imageUrl) {
+      await this.deleteReplacedImage(id, row.imageUrl)
+    }
+  }
+
+  // A new recording is checked the way a new draft's is, and the old one is
+  // removed once the row points at the new one.
+  async updateRobocallDraft(
+    campaign: Campaign,
+    id: number,
+    input: UpdateOutreachDraftRequest,
+    audioKey: string,
+    callbackNumber: string,
+  ): Promise<OutreachDetail> {
+    const row = await this.requireOwnDraft(campaign, id, OutreachType.robocall)
+    await this.requireOwnFilter(campaign, input.voterFileFilterId)
+    const previousAudioKey = row.robocall?.audioKey ?? null
+    const newRecording = audioKey !== previousAudioKey
+    const compliance = newRecording
+      ? await requireBoundPassingCompliance(audioKey, {
+          s3: this.s3,
+          complianceResults: this.complianceResults,
+          audioBucket: this.audioBucket,
+        })
+      : null
+    await this.claimRecording(audioKey, () =>
+      this.client.$transaction(async (tx) => {
+        const { count } = await tx.outreach.updateMany({
+          where: { id, status: OutreachStatus.draft },
+          data: {
+            name: input.name,
+            script: input.script,
+            voterFileFilterId: input.voterFileFilterId,
+            trackerTaskId: input.trackerTaskId,
+            plannedSendAt: input.plannedSendAt ?? null,
+            plannedRecipientCount: input.plannedRecipientCount ?? null,
+          },
+        })
+        if (count === 0) throw draftNoLongerDraft()
+        await tx.outreachRobocall.update({
+          where: { outreachId: id },
+          data: {
+            callbackNumber,
+            ...(compliance
+              ? {
+                  audioKey,
+                  compliancePassedAt: compliance.checkedAt,
+                  complianceAudioEtag: compliance.audioEtag,
+                }
+              : {}),
+          },
+        })
+      }),
+    )
+    if (newRecording && previousAudioKey) {
+      try {
+        await this.s3.deleteObject(this.audioBucket, previousAudioKey)
+        await this.complianceResults.deleteByAudioKey(previousAudioKey)
+      } catch (error) {
+        this.logger.error(
+          { error: serializeError(error), outreachId: id },
+          'draft updated but its previous recording was not deleted',
+        )
+      }
+    }
+    return this.findDraftDetail(campaign, id)
+  }
+
+  private async requireOwnDraft(
+    campaign: Campaign,
+    id: number,
+    outreachType: OutreachType,
+  ): Promise<DraftRowWithRobocall> {
+    const row = await this.model.findFirst({
+      where: { id, campaignId: campaign.id },
+      include: { robocall: true },
+    })
+    if (!row || row.outreachType !== outreachType) {
+      throw new NotFoundException('Draft not found')
+    }
+    if (row.status !== OutreachStatus.draft) throw draftNoLongerDraft()
+    return row
+  }
+
+  private async writeDraftFields(
+    id: number,
+    data: Prisma.OutreachUncheckedUpdateManyInput,
+  ): Promise<void> {
+    const { count } = await this.model.updateMany({
+      where: { id, status: OutreachStatus.draft },
+      data,
+    })
+    if (count === 0) throw draftNoLongerDraft()
   }
 
   async deleteDraft(campaign: Campaign, id: number): Promise<void> {
@@ -393,10 +550,14 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
   // both are the same 409 to the client, which then resumes the winner. The
   // robocall path additionally has unique(audio_key) behind this.
   private async createDraftRow<T>(
-    campaignId: number,
+    campaign: Campaign,
     outreachType: OutreachType,
     create: (tx: Prisma.TransactionClient) => Promise<T>,
   ): Promise<T> {
+    const campaignId = campaign.id
+    if (!capsDrafts(campaign)) {
+      return this.client.$transaction((tx) => create(tx))
+    }
     try {
       return await this.client.$transaction(
         async (tx) => {

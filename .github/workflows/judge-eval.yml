@@ -158,8 +158,9 @@ jobs:
     if: needs.gate.outputs.pr_number != ''
     runs-on: ubuntu-latest
     # Two arms x three attempts per case, plus grading calls. A background
-    # run is minutes; this is a ceiling for a wedged suite.
-    timeout-minutes: 120
+    # run is minutes; this is a ceiling for a wedged suite. A case that
+    # regresses is run a second time, so a slow one can take twice as long.
+    timeout-minutes: 180
     steps:
       # THE PR HEAD, not the merge commit: the suites are TypeScript in this
       # checkout and Vitest collects `packages/gp-api/src/**/*.eval.ts`

@@ -39,6 +39,9 @@ vi.mock('@shared/hooks/useUser', () => ({
 }))
 vi.mock('@clerk/nextjs', () => ({
   useUser: () => mockUseClerkUser(),
+  // useIsImpersonating reads Clerk's actor claim; Test mode's sidebar item is
+  // gated on it, so the menu needs a non-impersonating session here.
+  useAuth: () => ({ actor: null }),
 }))
 // SidebarProvider/useSidebar derive isMobile from this hook (window.innerWidth
 // under the hood) — mock it directly, same pattern as

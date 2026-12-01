@@ -1,6 +1,6 @@
 ---
 title: The PR guard runs the eval inline and stays green in shadow
-status: active
+status: superseded
 decided_by: [agent]
 date: 2026-11-21
 code: ['#3971']
@@ -10,7 +10,7 @@ scope:
   - .github/scripts/judge-*.sh
   - packages/judge/src/guard/**
 supersedes: ['2026-11-20-the-judge-workflows-are-deleted.md']
-superseded_by:
+superseded_by: 2026-11-30-the-pr-guard-picks-inside-a-code-bound-and-skips-what-it-cannot-compare.md
 ---
 
 # The PR guard runs the eval inline and stays green in shadow

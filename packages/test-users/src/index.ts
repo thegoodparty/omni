@@ -5,7 +5,15 @@ export {
   vercelBypassHeaders,
 } from './config'
 export { createApiClient, withGatewayRetry } from './api'
-export { clerkClient, mintApiToken, mintSignInTicket } from './clerk'
+export {
+  clerkClient,
+  API_TOKEN_TTL_SECONDS,
+  mintActorTicket,
+  mintApiToken,
+  mintSessionToken,
+  mintSignInTicket,
+  startSession,
+} from './clerk'
 export { generateTestUserData, uniquePhone } from './identifiers'
 export {
   applyElectionPreset,
@@ -16,6 +24,7 @@ export {
 } from './race'
 export {
   createTestUser,
+  renewTestUserToken,
   type CreateTestUserOptions,
   type TestUser,
   type TestUserProduct,

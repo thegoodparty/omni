@@ -220,7 +220,7 @@ const DoorKnockingAnsweredMetric = ({ anchorId }: { anchorId: number }) => {
 
 // A robocall's count lives on its satellite, not the spine's text counts,
 // so like phone banking it comes off the detail fetch. A draft has not been
-// priced yet and reads as empty until it is.
+// priced, so RowMetric reads its saved list count instead.
 const RobocallPeopleMetric = ({
   row,
   compact,
@@ -312,7 +312,7 @@ const RowMetric = ({
       />
     )
   }
-  if (row.outreachType === OUTREACH_TYPES.robocall) {
+  if (row.outreachType === OUTREACH_TYPES.robocall && row.status !== 'draft') {
     return (
       <RobocallPeopleMetric
         row={row}
@@ -321,7 +321,12 @@ const RowMetric = ({
       />
     )
   }
-  const sent = row.textCount ?? row.billableTextCount
+  // A draft has no send counts yet; it shows how many people its list reached
+  // when it was saved.
+  const sent =
+    row.status === 'draft'
+      ? row.plannedRecipientCount
+      : (row.textCount ?? row.billableTextCount)
   if (typeof sent === 'number') {
     if (compact) {
       return (
