@@ -1,0 +1,42 @@
+name: Compliance Setup Eval
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/compliance-setup-eval.yml'
+      - 'packages/gp-api/src/agents/**'
+      - 'packages/gp-api/src/campaigns/tcrCompliance/**'
+      - 'packages/gp-api/src/websites/**'
+      - 'packages/gp-api/vitest.evals.config.ts'
+      - 'packages/judge/**'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compliance-setup-eval-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  eval:
+    name: Compliance Setup Eval
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-node-workspace
+        with:
+          app: compliance-setup-eval
+          build-contracts: 'true'
+          prisma-generate-script: generate:prisma:gp-api
+
+      - name: Evaluate Compliance Setup Against Fakes
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: npm run eval -w packages/gp-api -- compliance_setup.eval.ts

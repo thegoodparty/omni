@@ -169,6 +169,7 @@ describe('Nightly10DlcReportService', () => {
   }
   let mockDomain: { findMany: ReturnType<typeof vi.fn> }
   let mockExperimentRun: { findMany: ReturnType<typeof vi.fn> }
+  let mockAgentRun: { findMany: ReturnType<typeof vi.fn> }
   let mockPeerlyIdentity: {
     retrieveCampaignVerifyStatus: ReturnType<typeof vi.fn>
     getIdentityProfile: ReturnType<typeof vi.fn>
@@ -194,6 +195,8 @@ describe('Nightly10DlcReportService', () => {
     // never trip the registry-hold sweep.
     mockResolveNs.mockResolvedValue(['ns1.vercel-dns.com'])
     mockExperimentRun = { findMany: vi.fn().mockResolvedValue([]) }
+    // agenticRunId may point at either engine's run table.
+    mockAgentRun = { findMany: vi.fn().mockResolvedValue([]) }
     // Defaults to "no CV request yet" so tests that don't care about the
     // poll (most of the pre-existing suite) never see an unexpected update.
     mockPeerlyIdentity = {
@@ -210,6 +213,7 @@ describe('Nightly10DlcReportService', () => {
             tcrCompliance: mockModel,
             domain: mockDomain,
             experimentRun: mockExperimentRun,
+            agentRun: mockAgentRun,
           },
         },
         { provide: SlackService, useValue: mockSlack },

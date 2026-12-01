@@ -31,6 +31,7 @@ Agents live with their product: `trending_issues` is
 `src/communityIssues/topCommunityIssuesAgent/`, `meeting_schedule` is
 `src/meetings/meetingScheduleAgent/`, `campaign_tracker_tasks` is
 `src/campaigns/campaignTracker/campaignTrackerTasksAgent/`,
+`compliance_setup` is `src/campaigns/tcrCompliance/complianceSetupAgent/`,
 `opposition_research` is `src/campaignStrategy/oppositionResearch/`, and
 `opportunities_and_challenges` is
 `src/campaignStrategy/opportunitiesAndChallengesAgent/`.
@@ -77,8 +78,14 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   complete), so make it an upsert. It also runs BEFORE the run is marked
   complete, so a re-chain it triggers still sees its own row as `running`: an
   in-flight dedup has to exclude `run.runId`.
-- `onFailure` is optional and runs only when the run ends `failed` — the last
-  attempt threw and it was not a deploy shutdown — after the row says so. An
+- An agent can return a `completion` directive to mark an accepted output as a
+  product failure or start a delayed successor. The runner marks the predecessor
+  superseded and queues the successor in one transaction. The successor starts
+  a new conversation from its input and reads product state again. This is for
+  waits on external state, not multiple stages within one agent run.
+- `onFailure` is optional and runs only when the run ends `failed` after a
+  completion decision or an exhausted attempt, after the row says so. A deploy
+  shutdown does not invoke it. An
   agent whose product chains off its completion needs it, or a failed link
   leaves the next one waiting on a run that never lands. It gets
   `{ runId, input, error }`, and a hook that throws is logged without changing

@@ -328,6 +328,35 @@ describe('agenticComplianceKickoff', () => {
     ).not.toBeNull()
   })
 
+  it('does not dispatch PMF over a queued SDK run after a switch back', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', '')
+    const campaign = await seedCampaign({}, service.user)
+    await service.prisma.agentRun.create({
+      data: {
+        agentName: 'compliance_setup',
+        organizationSlug: campaign.slug,
+        status: 'queued',
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { campaignId: campaign.id },
+      },
+    })
+    const res = await service.client.post(
+      '/v1/campaigns/tcr-compliance/agentic',
+      submission,
+      { headers: { 'x-organization-slug': campaign.slug } },
+    )
+    expect(res.status).toBe(202)
+    await service.jobs.settle()
+
+    expect(dispatchRun).not.toHaveBeenCalled()
+    const record = await service.prisma.tcrCompliance.findUniqueOrThrow({
+      where: { campaignId: campaign.id },
+    })
+    expect(record.kickoffSentAt).not.toBeNull()
+    expect(record.agenticDispatchAttemptedAt).toBeNull()
+  })
+
   it('leaves no claim without a job when the kickoff send fails', async () => {
     const send = vi
       .spyOn(service.app.get(JobsService), 'send')

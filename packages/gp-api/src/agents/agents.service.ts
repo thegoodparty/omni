@@ -63,17 +63,23 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
   }
 
   // The only way to start an agent.
-  async run(name: string, input: unknown): Promise<{ runId: string }> {
+  async run(
+    name: string,
+    input: unknown,
+    options: { tx?: Prisma.TransactionClient } = {},
+  ): Promise<{ runId: string }> {
     const definition = definitionOf(name)
     const parsed = definition.input.parse(input)
-    const runId = await this.client.$transaction((tx) =>
+    const create = (tx: Prisma.TransactionClient) =>
       this.createRun(tx, {
         name,
         organizationSlug: parsed.organizationSlug,
         input: parsed,
         manifest: agentManifest(definition),
-      }),
-    )
+      })
+    const runId = options.tx
+      ? await create(options.tx)
+      : await this.client.$transaction(create)
     return { runId }
   }
 
@@ -147,11 +153,34 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
                 return loopOutput
               },
             )
-      await definition.onArtifact(
-        output,
-        { runId: run.id, input: definition.input.parse(run.input) },
-        context,
-      )
+      const input = definition.input.parse(run.input)
+      await definition.onArtifact(output, { runId: run.id, input }, context)
+      const completion = definition.completion?.(output, input)
+      if (completion?.status === 'continue') {
+        const nextInput = definition.input.parse(completion.input)
+        await this.client.$transaction(async (tx) => {
+          const claim = await tx.agentRun.updateMany({
+            where: { id: run.id, status: AgentRunStatus.running },
+            data: {
+              status: AgentRunStatus.superseded,
+              finishedAt: new Date(),
+            },
+          })
+          if (claim.count === 0) return
+          await this.createRun(tx, {
+            name: run.agentName,
+            organizationSlug: run.organizationSlug,
+            input: nextInput,
+            manifest,
+            startAfter: completion.startAfter,
+          })
+        })
+        return
+      }
+      if (completion?.status === 'failed') {
+        await this.fail(run, completion.error, context)
+        return
+      }
       await this.finish(run, AgentRunStatus.completed)
     } catch (err) {
       // A task shutting down requeues the job without spending an attempt,
@@ -163,26 +192,11 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
         job.signal.aborted && job.signal.reason instanceof JobShutdownError
       const lastAttempt = job.retryCount >= job.retryLimit
       if (lastAttempt && !shuttingDown && !(err instanceof RunStoppedError)) {
-        const message = err instanceof Error ? err.message : String(err)
-        await this.finish(run, AgentRunStatus.failed, message)
-        // After the row says failed, so a hook that re-reads the run sees it.
-        // A hook failure must not change the outcome the row already records:
-        // the run is failed either way, and the job's error is the real one.
-        try {
-          await definitionOf(run.agentName).onFailure?.(
-            {
-              runId: run.id,
-              input: definitionOf(run.agentName).input.parse(run.input),
-              error: message,
-            },
-            context,
-          )
-        } catch (hookError) {
-          this.logger.error(
-            { err: hookError, runId: run.id, agent: run.agentName },
-            'agent onFailure hook threw',
-          )
-        }
+        await this.fail(
+          run,
+          err instanceof Error ? err.message : String(err),
+          context,
+        )
       }
       throw err
     }
@@ -195,6 +209,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       organizationSlug: string
       input: unknown
       manifest: AgentManifest
+      startAfter?: Date
     },
   ): Promise<string> {
     const input = toJson(args.input)
@@ -212,7 +227,14 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       },
       select: { id: true },
     })
-    await this.jobs.send('agentRun', { runId: id }, { tx })
+    await this.jobs.send(
+      'agentRun',
+      { runId: id },
+      {
+        tx,
+        startAfter: args.startAfter,
+      },
+    )
     return id
   }
 
@@ -240,6 +262,25 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       { runId: run.id, supersededBy: freshId, shapeHash },
       'agent run shape changed; started a fresh run',
     )
+  }
+
+  private async fail(run: AgentRun, error: string, context: WorkerContext) {
+    await this.finish(run, AgentRunStatus.failed, error)
+    // After the row says failed, so a hook that re-reads the run sees it.
+    // A hook failure must not change the outcome the row already records:
+    // the run is failed either way, and the job's error is the real one.
+    try {
+      const definition = definitionOf(run.agentName)
+      await definition.onFailure?.(
+        { runId: run.id, input: definition.input.parse(run.input), error },
+        context,
+      )
+    } catch (hookError) {
+      this.logger.error(
+        { err: hookError, runId: run.id, agent: run.agentName },
+        'agent onFailure hook threw',
+      )
+    }
   }
 
   private async finish(

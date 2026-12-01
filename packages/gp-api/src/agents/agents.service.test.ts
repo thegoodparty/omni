@@ -169,6 +169,70 @@ describe('AgentsService', () => {
     artifacts = []
   })
 
+  it('atomically replaces a waiting run with one delayed successor', async () => {
+    const input = await seedOrg('agents-wait')
+    const startAfter = new Date(Date.now() + 60 * 60 * 1000)
+    const completion = vi.fn(() => ({
+      status: 'continue' as const,
+      input: { ...input, topic: 'try again later' },
+      startAfter,
+    }))
+    AGENTS.testAgent = { ...testAgent, completion }
+    try {
+      const calls = scriptedModel()
+      const agents = service.app.get(AgentsService)
+      const { runId } = await agents.run('testAgent', input)
+      service.app.get(JobsService).wakeWorkersForTest(['agentRun'])
+      await vi.waitFor(
+        async () => {
+          const runs = await service.prisma.agentRun.findMany({
+            where: { organizationSlug: input.organizationSlug },
+            orderBy: { createdAt: 'asc' },
+          })
+          expect(runs).toMatchObject([
+            { id: runId, status: AgentRunStatus.superseded },
+            {
+              status: AgentRunStatus.queued,
+              input: { ...input, topic: 'try again later' },
+            },
+          ])
+        },
+        { timeout: 5_000 },
+      )
+      expect(calls).toEqual([0, 1, 2])
+      expect(completion).toHaveBeenCalledTimes(1)
+    } finally {
+      AGENTS.testAgent = testAgent
+    }
+  })
+
+  it('reports a blocked artifact without retrying the model job', async () => {
+    const input = await seedOrg('agents-blocked')
+    AGENTS.testAgent = {
+      ...testAgent,
+      completion: () => ({ status: 'failed', error: 'blocked' }),
+    }
+    try {
+      const calls = scriptedModel()
+      const { runId } = await service.app
+        .get(AgentsService)
+        .run('testAgent', input)
+      await service.jobs.settle()
+
+      expect(
+        await service.prisma.agentRun.findUnique({ where: { id: runId } }),
+      ).toMatchObject({ status: AgentRunStatus.failed, error: 'blocked' })
+      expect(failures).toContainEqual({
+        runId,
+        topic: input.topic,
+        error: 'blocked',
+      })
+      expect(calls).toEqual([0, 1, 2])
+    } finally {
+      AGENTS.testAgent = testAgent
+    }
+  })
+
   it('runs the agent as a job, one AgentMessage row per message, and saves the artifact', async () => {
     const calls = scriptedModel()
     const input = await seedOrg('agents-run')

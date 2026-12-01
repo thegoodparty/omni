@@ -92,7 +92,7 @@ npm run test:coverage -w packages/gp-admin # vitest run --coverage
 
 ## Two agent-run pages
 
-`src/app/dashboard/agent-runs/` is the PMF Engine's `ExperimentRun` list (retry included, `write_agent_runs`). `src/app/dashboard/background-agent-runs/` — nav "Agent Run" — is gp-api's own `AgentRun` table (`src/agents`), read-only: staff look, they cannot retry. Its list filters on agent name, status, organization slug and a created range, and its detail page shows status, input, the artifact JSON, the error and the message transcript by role, with each tool call and result collapsed. No cost column anywhere on that page: no cost is stored, only tokens on the assistant rows. The client resource is `AdminBackgroundAgentRunsResource` over gp-api `/admin/background-agent-runs`; the old page's `AdminAgentRunsResource` is untouched, and both go through `read_agent_runs`.
+`src/app/dashboard/agent-runs/` lists PMF Engine runs and gp-api compliance setup runs. Staff with `write_agent_runs` can retry compliance setup from either engine. `src/app/dashboard/background-agent-runs/` — nav "Agent Run" — is gp-api's own `AgentRun` table (`src/agents`), read-only: staff look, they cannot retry. Its list filters on agent name, status, organization slug and a created range, and its detail page shows status, input, the artifact JSON, the error and the message transcript by role, with each tool call and result collapsed. No cost column anywhere on that page: no cost is stored, only tokens on the assistant rows. The client resource is `AdminBackgroundAgentRunsResource` over gp-api `/admin/background-agent-runs`; the first page uses `AdminAgentRunsResource`, and both go through `read_agent_runs`.
 
 ## Stripe links on the user and campaign pages
 

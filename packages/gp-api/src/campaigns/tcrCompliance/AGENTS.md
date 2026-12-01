@@ -144,17 +144,23 @@ last attempt, dead-letters and pages. In order it:
    deferral loop. Catches kickoffs enqueued before the producer-side gate and
    any path that skips it.
 5. **Atomic dispatch claim** on `agenticRunId IS NULL` (+ TTL on
-   `agenticDispatchAttemptedAt`) → `experimentRunsService.dispatchRun({ type:
-'compliance_setup', ... })`. Stamps `agenticRunId` scoped to the claim timestamp.
+   `agenticDispatchAttemptedAt`). `runsOnGpApi('compliance_setup')` chooses the
+   engine for new work. A queued, running, or waiting run on either engine
+   keeps ownership across a switch. The gp-api path queues the `AgentRun`
+   and saves `agenticRunId` together; the PMF fallback uses its existing
+   SQS dispatch and claim-scoped stamp.
 
-**FAILED and SUPERSEDED runs stay re-dispatchable** — the idempotency skip path
-intentionally excludes both (a re-claim clears `agenticRunId` and re-dispatches with
-`trigger: 'recovery_resume'` so the agent skips completed steps). Don't add them to the
-skip set. `SUPERSEDED` matters because `agenticRunId` is never repointed to the resume
-successor, so it keeps pointing at the superseded predecessor; if that successor later
-`FAILED`, the record would strand here unless `SUPERSEDED` can fall through to the
-retake. `AWAITING_RESUME` _is_ in the skip set — the resume sweep owns those, so the
-kickoff path must not race it.
+The SDK agent lives in `complianceSetupAgent/`. Its seven TypeScript tools
+call the website, domain and TCR services directly for the campaign and
+filing record in the run input. A wait queues a delayed successor that reads
+campaign state again, up to five resumes. The SQS callback and resume sweep
+still serve already-started PMF runs and the rollback path. The deployed
+judge refuses both paths; the PR eval runs the real prompt with fake tools.
+
+**FAILED and SUPERSEDED runs stay re-dispatchable** when there is no active
+successor. `agenticRunId` can point at the predecessor: do not rely on the
+pointer alone or treat it as the latest run. On PMF, `AWAITING_RESUME` is
+active because the resume sweep owns that run.
 
 ## The twice-daily CV status scan (`CvStatusPollService`)
 

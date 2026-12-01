@@ -29,7 +29,7 @@ function ComplianceSummaryCard({
 }: {
   artifact: Record<string, unknown>
 }) {
-  const { stage, domainName, peerlyStatus, blockers } =
+  const { stage, outcome, reason, domainName, peerlyStatus, blockers } =
     parseComplianceSummary(artifact)
 
   return (
@@ -37,6 +37,14 @@ function ComplianceSummaryCard({
       <Flex direction="column" gap="2">
         <Heading size="3">Compliance setup</Heading>
         <DataList.Root>
+          {outcome && (
+            <DataList.Item>
+              <DataList.Label>Outcome</DataList.Label>
+              <DataList.Value>
+                {reason ? `${outcome} — ${reason}` : outcome}
+              </DataList.Value>
+            </DataList.Item>
+          )}
           <DataList.Item>
             <DataList.Label>Stage</DataList.Label>
             <DataList.Value>{stage ?? '—'}</DataList.Value>

@@ -97,10 +97,16 @@ suites keeps its `id` and `grading.condition` as string literals (several
 joined by `+` is fine), or the scout's reader test fails: see
 `packages/gp-api/src/caseScout/AGENTS.md`.
 
+## Compliance setup
+
+`compliance_setup` uses a known-answer suite with the real prompt and model
+and synthetic in-process tools. It checks the tool sequence and outcomes
+without running either deployed agent or making product/vendor calls. The
+`Compliance Setup Eval` PR check runs `compliance_setup.eval.ts`. The deployed
+judge route still refuses this agent; see the [write-action exception](adr/2026-11-30-compliance-setup-is-evaluated-with-fake-tools.md).
+
 ## Agents with no suite
 
-- `compliance_setup`: it buys domains and submits to Peerly, so a judge run
-  would spend real money. The run route refuses it by name.
 - `district_issue_pulse` and `district_issue_snapshot`: nothing dispatches
   them; they are to be deleted.
 - Four `meeting_briefing` cases (`a2-thin`, `a5-injection`, `a7-stale` and

@@ -41,4 +41,32 @@ describe('parseComplianceSummary', () => {
     })
     expect(summary.blockers).toEqual(['real_blocker'])
   })
+
+  it("reads the outcome/reason shape gp-api's engine writes", () => {
+    const summary = parseComplianceSummary({
+      outcome: 'wait',
+      reason: 'domain registration still propagating',
+    })
+    expect(summary).toEqual({
+      stage: undefined,
+      outcome: 'wait',
+      reason: 'domain registration still propagating',
+      domainName: undefined,
+      peerlyStatus: undefined,
+      blockers: [],
+    })
+  })
+
+  it('accepts an outcome with no reason and ignores an unknown outcome', () => {
+    expect(parseComplianceSummary({ outcome: 'blocked' }).outcome).toBe(
+      'blocked'
+    )
+    expect(
+      parseComplianceSummary({ outcome: 'submitted' }).reason
+    ).toBeUndefined()
+    expect(
+      parseComplianceSummary({ outcome: 'exploded' }).outcome
+    ).toBeUndefined()
+    expect(parseComplianceSummary({ outcome: 42 }).outcome).toBeUndefined()
+  })
 })

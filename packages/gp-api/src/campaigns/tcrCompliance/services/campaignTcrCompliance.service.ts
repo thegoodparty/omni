@@ -18,18 +18,25 @@ import {
   subMinutes,
 } from 'date-fns'
 import {
+  AgentRunStatus,
   Campaign,
   ExperimentRun,
+  ExperimentRunStatus,
   OfficeLevel,
   Prisma,
   TcrCompliance,
   TcrComplianceStatus,
   User,
 } from '../../../generated/prisma'
+import { ModuleRef } from '@nestjs/core'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { isPrismaError } from 'src/prisma/util/prismaErrors.util'
 import { JobsService } from '@/jobs/jobs.service'
-import { getUserFullName, isInternalUser } from '../../../users/util/users.util'
+import {
+  getUserFullName,
+  isInternalUser,
+  isTestUser,
+} from '../../../users/util/users.util'
 import {
   getMidnightForDate,
   parseIsoDateAsUTC,
@@ -79,7 +86,7 @@ import { isGenericComplianceContent } from '../../../websites/util/genericConten
 import { AnalyticsService } from 'src/analytics/analytics.service'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import { ExperimentRunsService } from '../../../agentExperiments/services/experimentRuns.service'
-import { ExperimentRunStatus } from '../../../generated/prisma'
+import type { AgentsService } from '../../../agents/agents.service'
 import {
   PeerlyBillingException,
   PEERLY_NO_PAYMENT_METHOD_MESSAGE,
@@ -127,6 +134,57 @@ const AGENTIC_DISPATCH_CLAIM_TTL_MINUTES = 5
 // it elapses the next attempt probes again (and re-alerts if still failing), so
 // registrations resume automatically once billing clears.
 export const PEERLY_BILLING_BLOCK_COOLDOWN_MINUTES = 6 * 60
+
+// The experiment id and gp-api agent name for the agentic compliance flow: one
+// string addresses a run of it on either engine, and
+// AGENTS_ON_GP_API names it when gp-api's engine runs it
+// (deploy/agentsOnGpApi.ts).
+const COMPLIANCE_SETUP_EXPERIMENT_TYPE = 'compliance_setup'
+
+// One run's status, flattened from the two engines' vocabularies into the four
+// questions this service asks of a run. It lives here while both engines are
+// live and goes with the PMF Engine.
+const AGENT_RUN_STAGE = {
+  [AgentRunStatus.queued]: 'live',
+  [AgentRunStatus.running]: 'live',
+  [AgentRunStatus.completed]: 'completed',
+  [AgentRunStatus.failed]: 'failed',
+  [AgentRunStatus.superseded]: 'superseded',
+} as const
+
+const PMF_RUN_STAGE = {
+  [ExperimentRunStatus.QUEUED]: 'live',
+  [ExperimentRunStatus.RUNNING]: 'live',
+  // The PMF Engine's resume sweep owns an AWAITING_RESUME run, so it is live:
+  // dispatching over it would race the successor that sweep is about to start.
+  [ExperimentRunStatus.AWAITING_RESUME]: 'live',
+  [ExperimentRunStatus.COMPLETED]: 'completed',
+  [ExperimentRunStatus.FAILED]: 'failed',
+  [ExperimentRunStatus.SUPERSEDED]: 'superseded',
+} as const
+
+// Everything one dispatch needs, resolved by the kickoff handler before either
+// engine branch runs.
+export type ComplianceSetupDispatchTarget = {
+  organizationSlug: string
+  campaignId: number
+  tcrComplianceId: string
+  clerkUserId: string
+  candidateFirstName: string
+  candidateLastName: string
+  electionDate: string
+  isRecovery: boolean
+  claimTimestamp: Date
+}
+
+export type ComplianceSetupRunRef = {
+  runId: string
+  engine: 'gp_api' | 'pmf'
+  stage: 'live' | 'completed' | 'failed' | 'superseded'
+  // Absent on the by-id read: it answers what a known run is doing, not which
+  // of two runs is newer.
+  createdAt?: Date
+}
 
 const YYYY_MM_DD = /^\d{4}-\d{2}-\d{2}$/
 
@@ -181,6 +239,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     private readonly analytics: AnalyticsService,
     private readonly cvPreSubmissionValidation: CvPreSubmissionValidationService,
     private readonly slack: SlackService,
+    private readonly moduleRef: ModuleRef,
   ) {
     super()
   }
@@ -2289,26 +2348,17 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     // at-least-once job delivery (worker crashes, retries, concurrent
     // workers). Pattern mirrors the Peerly submission claim above. The claim
     // is keyed by agenticRunId being null (no successful dispatch yet) and
-    // either no in-flight claim or a stale one past TTL.
-    const staleBefore = subMinutes(
-      new Date(),
+    // either no in-flight claim or a stale one past TTL. Staff retries take
+    // the same claim with `requireNoRun: false`.
+    let isRecovery = false
+    const { claimed, claimTimestamp } =
+      await this.claimComplianceSetupDispatch(tcrComplianceId)
+    const claimStaleBefore = subMinutes(
+      claimTimestamp,
       AGENTIC_DISPATCH_CLAIM_TTL_MINUTES,
     )
-    const claimTimestamp = new Date()
-    let isRecovery = false
-    const claim = await this.model.updateMany({
-      where: {
-        id: tcrComplianceId,
-        agenticRunId: null,
-        OR: [
-          { agenticDispatchAttemptedAt: null },
-          { agenticDispatchAttemptedAt: { lt: staleBefore } },
-        ],
-      },
-      data: { agenticDispatchAttemptedAt: claimTimestamp },
-    })
 
-    if (claim.count === 0) {
+    if (!claimed) {
       // Idempotency branches intentionally exclude FAILED from the skip path.
       // Per gp-api/CLAUDE.md "Idempotency check breadth", FAILED runs must
       // remain eligible for re-dispatch — dispatchRun writes RUNNING then
@@ -2322,40 +2372,72 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         return
       }
       if (current.agenticRunId) {
-        const existingRun = await this.experimentRunsService.findUnique({
-          where: { runId: current.agenticRunId },
-        })
-        // QUEUED / RUNNING / AWAITING_RESUME / COMPLETED mean a live (or resume-
-        // pending) run already owns this record, so skip. SUPERSEDED falls
-        // through to the retake block below: agenticRunId is never repointed to
-        // the resume successor, so a SUPERSEDED predecessor whose successor later
-        // FAILED would otherwise strand the record forever — it stays
+        const existingRun = await this.findComplianceSetupRunById(
+          current.agenticRunId,
+        )
+        // A live run — or, on the PMF Engine, one waiting to be resumed —
+        // already owns this record, so skip. SUPERSEDED falls through to the
+        // retake block below on both engines: neither ever repoints
+        // `agenticRunId` at the resume successor (the PMF Engine's sweep keeps
+        // the predecessor's id, gp-api's supersede starts a row under a new
+        // id nothing points at), so a SUPERSEDED predecessor whose successor
+        // later FAILED would otherwise strand the record forever — it stays
         // re-dispatchable, exactly as FAILED is.
         if (
           existingRun &&
-          (existingRun.status === ExperimentRunStatus.QUEUED ||
-            existingRun.status === ExperimentRunStatus.RUNNING ||
-            existingRun.status === ExperimentRunStatus.AWAITING_RESUME ||
-            existingRun.status === ExperimentRunStatus.COMPLETED)
+          (existingRun.stage === 'live' || existingRun.stage === 'completed')
         ) {
           this.logger.info(
             {
               tcrComplianceId,
               existingRunId: existingRun.runId,
-              status: existingRun.status,
+              engine: existingRun.engine,
+              stage: existingRun.stage,
             },
             '[TCR Compliance] Agent run already dispatched for record; skipping',
           )
           return
         }
         if (
-          existingRun?.status === ExperimentRunStatus.FAILED ||
-          existingRun?.status === ExperimentRunStatus.SUPERSEDED
+          existingRun &&
+          (existingRun.stage === 'failed' || existingRun.stage === 'superseded')
         ) {
+          // Neither engine repoints `agenticRunId` at the resume successor, so
+          // a FAILED or SUPERSEDED pointer can belong to a predecessor whose
+          // successor already finished the work. Re-dispatching over that
+          // success would buy a second domain and submit the brand twice, so
+          // ask the newest run of this campaign on either engine first.
+          const latestRun = await this.findLatestComplianceSetupRun({
+            organizationSlug: campaign.organizationSlug,
+            campaignId,
+          })
+          if (
+            latestRun?.stage === 'completed' &&
+            latestRun.runId !== current.agenticRunId
+          ) {
+            this.logger.info(
+              {
+                tcrComplianceId,
+                runId: latestRun.runId,
+                engine: latestRun.engine,
+              },
+              '[TCR Compliance] A successor run already completed for this ' +
+                'campaign; not re-dispatching the failed predecessor',
+            )
+            return
+          }
           const retake = await this.model.updateMany({
             where: {
               id: tcrComplianceId,
               agenticRunId: current.agenticRunId,
+              // The retake IS this caller's claim, so it needs the same
+              // staleness guard: a staff retry that just took the slot with
+              // `requireNoRun: false` wrote a fresh timestamp, and clearing
+              // it would let a second run start beside theirs.
+              OR: [
+                { agenticDispatchAttemptedAt: null },
+                { agenticDispatchAttemptedAt: { lt: claimStaleBefore } },
+              ],
             },
             data: {
               agenticRunId: null,
@@ -2374,10 +2456,11 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           // instead of restarting from step 1 (re-buying domain, etc.).
           isRecovery = true
         } else {
-          // experiment_run row is missing — a concurrent worker is mid-dispatch
-          // between its claim and ExperimentRunsService.dispatchRun creating
-          // the experiment_run row. That worker's job retries if it crashes
-          // (claim TTL clears the slot in <=5min).
+          // The run row is missing — a concurrent caller is mid-dispatch
+          // between its claim and the row it creates (the PMF Engine's
+          // dispatchRun, or gp-api's transaction that writes AgentRun and the
+          // pointer together). That caller's job retries if it crashes, and
+          // the claim TTL clears the slot in <=5min.
           this.logger.info(
             { tcrComplianceId, existingRunId: current.agenticRunId },
             '[TCR Compliance] Concurrent dispatch in progress; skipping',
@@ -2393,16 +2476,182 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       }
     }
 
+    // Cross-engine duplicate gate. The record's pointer can lag a run started
+    // by a staff retry, and a revert of the deploy that flipped this agent's
+    // engine leaves runs on the other table the pointer never named — so ask
+    // both engines, by org and campaign, before spending a run. The pointer
+    // is deliberately NOT repointed at a run this caller did not start.
+    const liveRunId = await this.findLiveComplianceSetupRun({
+      organizationSlug: campaign.organizationSlug,
+      campaignId,
+    })
+    if (liveRunId) {
+      // Only this caller's dispatch slot is released. The persisted
+      // `kickoffSentAt` is left exactly as it was: clearing it here would race
+      // the next producer into enqueueing another kickoff and could undo the
+      // grandfathering the cutoff check already gave a record, while the live
+      // run above is the thing that already owns this campaign's work.
+      await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
+      this.logger.info(
+        { campaignId, tcrComplianceId, liveRunId },
+        '[TCR Compliance] A compliance_setup run is already live on an ' +
+          'engine; skipping dispatch',
+      )
+      return
+    }
+
+    const dispatch = await this.dispatchComplianceSetupRun({
+      organizationSlug: campaign.organizationSlug,
+      campaignId,
+      tcrComplianceId,
+      clerkUserId,
+      candidateFirstName: campaign.user.firstName ?? '',
+      candidateLastName: campaign.user.lastName ?? '',
+      electionDate,
+      isRecovery,
+      claimTimestamp,
+    })
+
+    if (!dispatch) {
+      return
+    }
+
+    this.logger.info(
+      { campaignId, tcrComplianceId, runId: dispatch.runId },
+      '[TCR Compliance] Dispatched compliance_setup agent run',
+    )
+  }
+
+  // The engine a new compliance_setup run goes to, read at call time the way
+  // every migrated agent reads it: gp-api's own agent when AGENTS_ON_GP_API
+  // names this experiment, the PMF Engine otherwise. Unset (local, and any env
+  // that has not named it) keeps the PMF Engine, so the switch never moves on
+  // its own.
+  //
+  // Resolved dynamically, not imported statically: the agents registry imports
+  // this agent's tools, which reach back into this module, so a static import
+  // closes a cycle and leaves one side undefined whichever file loaded first.
+  private async complianceSetupRunsOnGpApi(): Promise<boolean> {
+    const { runsOnGpApi } = await import('@/agents/agents.registry.js')
+    return runsOnGpApi(COMPLIANCE_SETUP_EXPERIMENT_TYPE)
+  }
+
+  // Hands one dispatch to the chosen engine. Returns null when nothing was
+  // dispatched and the caller should complete the job (no queue configured in
+  // this env, or a synthetic org). A throw releases the claim and propagates,
+  // so the job retries.
+  private async dispatchComplianceSetupRun(
+    target: ComplianceSetupDispatchTarget,
+  ): Promise<{ runId: string } | null> {
+    const { campaignId, tcrComplianceId, claimTimestamp } = target
+    if (!(await this.complianceSetupRunsOnGpApi())) {
+      return this.dispatchComplianceSetupToPmf(target)
+    }
+
+    // The PMF Engine's dispatchRun makes this check and `run` does not: a
+    // synthetic org must not spend a paid run on either engine.
+    const organization = await this.client.organization.findUnique({
+      where: { slug: target.organizationSlug },
+      select: {
+        owner: { select: { email: true } },
+        testModeCreatedAt: true,
+      },
+    })
+    if (
+      isTestUser({ email: organization?.owner.email ?? '' }) ||
+      organization?.testModeCreatedAt
+    ) {
+      await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
+      this.logger.info(
+        { campaignId, tcrComplianceId },
+        '[TCR Compliance] Skipping compliance_setup agent run for test-user org',
+      )
+      return null
+    }
+
+    const agents = await this.agentsService()
+    const input = {
+      organizationSlug: target.organizationSlug,
+      campaignId,
+      tcrComplianceId,
+      candidateLastName: target.candidateLastName,
+      electionDate: target.electionDate,
+    }
+
+    let run: { runId: string } | null = null
+    try {
+      // One transaction for the run, its job and the pointer: a claim that
+      // expired before the write lands rolls the whole thing back, so this
+      // engine never leaves an orphaned AgentRun behind the way the PMF
+      // Engine's separate write can.
+      run = await this.client.$transaction(async (tx) => {
+        // Re-writing our own timestamp is a no-op in value and a row lock in
+        // effect: a claim that expired while the gate and the site provision
+        // ran fails to match here, and a re-claimant blocks until this
+        // transaction ends, so the run and the pointer can never disagree.
+        const held = await tx.tcrCompliance.updateMany({
+          where: {
+            id: tcrComplianceId,
+            agenticDispatchAttemptedAt: claimTimestamp,
+          },
+          data: { agenticDispatchAttemptedAt: claimTimestamp },
+        })
+        if (held.count === 0) return null
+        const { runId } = await agents.run(
+          COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+          input,
+          { tx },
+        )
+        await tx.tcrCompliance.updateMany({
+          where: {
+            id: tcrComplianceId,
+            agenticDispatchAttemptedAt: claimTimestamp,
+          },
+          data: { agenticRunId: runId },
+        })
+        return { runId }
+      })
+    } catch (err) {
+      await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
+      throw err
+    }
+
+    if (!run) {
+      // The claim expired and a re-claimant took over. Nothing was written,
+      // so there is no orphan to reconcile — its dispatch owns the record.
+      this.logger.error(
+        { campaignId, tcrComplianceId },
+        '[TCR Compliance] Claim expired before the agent run was created; ' +
+          'a re-claimant owns this dispatch',
+      )
+    }
+    return run
+  }
+
+  private async dispatchComplianceSetupToPmf(
+    target: ComplianceSetupDispatchTarget,
+  ): Promise<{ runId: string } | null> {
+    const {
+      organizationSlug,
+      campaignId,
+      tcrComplianceId,
+      clerkUserId,
+      candidateFirstName,
+      candidateLastName,
+      electionDate,
+      isRecovery,
+      claimTimestamp,
+    } = target
     let run: ExperimentRun | undefined
     try {
       run = await this.experimentRunsService.dispatchRun({
-        type: 'compliance_setup',
-        organizationSlug: campaign.organizationSlug,
+        type: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+        organizationSlug,
         clerkUserId,
         params: {
           campaign_id: campaignId,
-          candidate_first_name: campaign.user.firstName ?? '',
-          candidate_last_name: campaign.user.lastName ?? '',
+          candidate_first_name: candidateFirstName,
+          candidate_last_name: candidateLastName,
           clerk_user_id: clerkUserId,
           election_date: electionDate,
           trigger: isRecovery ? 'recovery_resume' : 'initial',
@@ -2413,14 +2662,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       // wrote. A TTL re-claimant (caller B, after our call exceeded TTL) will
       // have a different timestamp, so its in-flight claim isn't disturbed.
       // agenticRunId: null guards against clearing a parallel success.
-      await this.model.updateMany({
-        where: {
-          id: tcrComplianceId,
-          agenticRunId: null,
-          agenticDispatchAttemptedAt: claimTimestamp,
-        },
-        data: { agenticDispatchAttemptedAt: null },
-      })
+      await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
       throw err
     }
 
@@ -2430,21 +2672,14 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       // for the lifetime of this env, so retrying is futile. Roll back the
       // claim, log loudly, and complete the job so it doesn't retry into a
       // dead letter.
-      await this.model.updateMany({
-        where: {
-          id: tcrComplianceId,
-          agenticRunId: null,
-          agenticDispatchAttemptedAt: claimTimestamp,
-        },
-        data: { agenticDispatchAttemptedAt: null },
-      })
+      await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
       this.logger.error(
         { campaignId, tcrComplianceId },
         '[TCR Compliance] Agent dispatch queue not configured; ' +
           'discarding kickoff ' +
           '(set AGENT_DISPATCH_QUEUE_NAME to enable)',
       )
-      return
+      return null
     }
 
     // Stamp the runId scoped to our claim timestamp. If dispatchRun exceeded
@@ -2468,13 +2703,207 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           'experiment_run is orphaned; a dead task is reconciled to FAILED ' +
           'by the gp-ai ECS task-reaper',
       )
-      return
+      return null
     }
 
-    this.logger.info(
-      { campaignId, tcrComplianceId, runId: run.runId },
-      '[TCR Compliance] Dispatched compliance_setup agent run',
+    return { runId: run.runId }
+  }
+
+  // AgentsService is resolved lazily: this service is provided in
+  // CampaignsModule, which does not import AgentsModule, so a constructor
+  // injection would only search a module that cannot hold it.
+  private async agentsService(): Promise<AgentsService> {
+    const { AgentsService: Agents } = await import('@/agents/agents.service.js')
+    return this.moduleRef.get(Agents, { strict: false })
+  }
+
+  // The dispatch slot on the record: null, or held by a claim older than the
+  // TTL. One writer wins, so an at-least-once job, a payment-webhook kickoff
+  // and a staff retry cannot dispatch two runs between them.
+  async claimComplianceSetupDispatch(
+    tcrComplianceId: string,
+    options: { requireNoRun?: boolean } = {},
+  ): Promise<{ claimed: boolean; claimTimestamp: Date }> {
+    const claimTimestamp = new Date()
+    const staleBefore = subMinutes(
+      claimTimestamp,
+      AGENTIC_DISPATCH_CLAIM_TTL_MINUTES,
     )
+    const claim = await this.model.updateMany({
+      where: {
+        id: tcrComplianceId,
+        ...(options.requireNoRun !== false && { agenticRunId: null }),
+        OR: [
+          { agenticDispatchAttemptedAt: null },
+          { agenticDispatchAttemptedAt: { lt: staleBefore } },
+        ],
+      },
+      data: { agenticDispatchAttemptedAt: claimTimestamp },
+    })
+    return { claimed: claim.count > 0, claimTimestamp }
+  }
+
+  // Frees the slot this caller took, scoped to its own timestamp: a TTL
+  // re-claimant wrote a different one, so its in-flight claim is untouched.
+  async releaseComplianceSetupDispatch(
+    tcrComplianceId: string,
+    claimTimestamp: Date,
+    options: { requireNoRun?: boolean } = {},
+  ): Promise<void> {
+    await this.model.updateMany({
+      where: {
+        id: tcrComplianceId,
+        agenticDispatchAttemptedAt: claimTimestamp,
+        ...(options.requireNoRun !== false && { agenticRunId: null }),
+      },
+      data: { agenticDispatchAttemptedAt: null },
+    })
+  }
+
+  // Is a compliance_setup run live on either engine for this campaign? Read
+  // from BOTH tables rather than switching on `runsOnGpApi`: a flip's revert
+  // restores the other engine, and a gate that saw one table would find no run
+  // for a campaign that has one and dispatch a duplicate paid run
+  // (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
+  //
+  // Live means "a run that will still do work": the PMF Engine's QUEUED,
+  // RUNNING and AWAITING_RESUME, gp-api's queued and running. A PMF Engine
+  // SUPERSEDED row shares the id its successor took over, so its successor's
+  // own row is the one to find; gp-api's supersede starts a row under a new id
+  // and the caller's record pointer never names it, which is why a superseded
+  // run does not block a retake by itself.
+  async findLiveComplianceSetupRun({
+    organizationSlug,
+    campaignId,
+    exceptRunId,
+  }: {
+    organizationSlug: string
+    campaignId: number
+    exceptRunId?: string
+  }): Promise<string | null> {
+    const [agentRun, experimentRun] = await Promise.all([
+      this.client.agentRun.findFirst({
+        where: {
+          organizationSlug,
+          agentName: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+          status: {
+            in: [AgentRunStatus.queued, AgentRunStatus.running],
+          },
+          input: { path: ['campaignId'], equals: campaignId },
+          ...(exceptRunId && { id: { not: exceptRunId } }),
+        },
+        orderBy: { createdAt: Prisma.SortOrder.desc },
+        select: { id: true },
+      }),
+      this.client.experimentRun.findFirst({
+        where: {
+          organizationSlug,
+          experimentType: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+          status: {
+            in: [
+              ExperimentRunStatus.QUEUED,
+              ExperimentRunStatus.RUNNING,
+              ExperimentRunStatus.AWAITING_RESUME,
+            ],
+          },
+          params: { path: ['campaign_id'], equals: campaignId },
+          ...(exceptRunId && { runId: { not: exceptRunId } }),
+        },
+        orderBy: { createdAt: Prisma.SortOrder.desc },
+        select: { runId: true },
+      }),
+    ])
+
+    return agentRun?.id ?? experimentRun?.runId ?? null
+  }
+
+  // The newest run of this campaign on either engine, in the shared vocabulary
+  // below. Used to tell "the pointer names a dead predecessor" from "its
+  // successor already finished" — neither engine repoints the record at a
+  // resume successor, so the pointer alone cannot answer that.
+  async findLatestComplianceSetupRun({
+    organizationSlug,
+    campaignId,
+  }: {
+    organizationSlug: string
+    campaignId: number
+  }): Promise<ComplianceSetupRunRef | null> {
+    const [agentRun, experimentRun] = await Promise.all([
+      this.client.agentRun.findFirst({
+        where: {
+          organizationSlug,
+          agentName: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+          input: { path: ['campaignId'], equals: campaignId },
+        },
+        orderBy: { createdAt: Prisma.SortOrder.desc },
+        select: { id: true, status: true, createdAt: true },
+      }),
+      this.client.experimentRun.findFirst({
+        where: {
+          organizationSlug,
+          experimentType: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+          params: { path: ['campaign_id'], equals: campaignId },
+        },
+        orderBy: { createdAt: Prisma.SortOrder.desc },
+        select: { runId: true, status: true, createdAt: true },
+      }),
+    ])
+
+    const fromAgent: ComplianceSetupRunRef | null = agentRun
+      ? {
+          runId: agentRun.id,
+          engine: 'gp_api',
+          stage: AGENT_RUN_STAGE[agentRun.status],
+          createdAt: agentRun.createdAt,
+        }
+      : null
+    const fromExperiment: ComplianceSetupRunRef | null = experimentRun
+      ? {
+          runId: experimentRun.runId,
+          engine: 'pmf',
+          stage: PMF_RUN_STAGE[experimentRun.status],
+          createdAt: experimentRun.createdAt,
+        }
+      : null
+
+    if (!agentRun) return fromExperiment
+    if (!experimentRun) return fromAgent
+    return isAfter(agentRun.createdAt, experimentRun.createdAt)
+      ? fromAgent
+      : fromExperiment
+  }
+
+  // One run's row, whichever engine wrote it, in one shared vocabulary. An id
+  // cannot exist in both tables, so this is a union rather than a preference.
+  async findComplianceSetupRunById(
+    runId: string,
+  ): Promise<ComplianceSetupRunRef | null> {
+    const [agentRun, experimentRun] = await Promise.all([
+      this.client.agentRun.findUnique({
+        where: { id: runId },
+        select: { id: true, status: true },
+      }),
+      this.client.experimentRun.findUnique({
+        where: { runId },
+        select: { runId: true, status: true },
+      }),
+    ])
+
+    if (agentRun) {
+      return {
+        runId: agentRun.id,
+        engine: 'gp_api',
+        stage: AGENT_RUN_STAGE[agentRun.status],
+      }
+    }
+    if (experimentRun) {
+      return {
+        runId: experimentRun.runId,
+        engine: 'pmf',
+        stage: PMF_RUN_STAGE[experimentRun.status],
+      }
+    }
+    return null
   }
 
   async delete(id: string) {

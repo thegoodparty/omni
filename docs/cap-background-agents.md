@@ -229,7 +229,12 @@ dormant and dispatches nothing.
   for any office; `useImminenceGate: true` matches the cron exactly.
 - `POST /v1/community-issues/dispatch` (`AdminOrM2MGuard`) → `dispatchForCohort`.
 - `admin/agent-runs` (`src/admin/agentRuns`, `M2MOnly`) — list, detail (incl. S3
-  artifact + `conversation.log`), and retry (`compliance_setup` only).
+  artifact + `conversation.log`), and retry (`compliance_setup` only). This
+  view reads compliance runs from both engines, including their artifacts and
+  transcripts. Staff retry checks both engines for active work before it uses
+  the current engine switch. A delayed SDK successor counts as active even
+  before its pg-boss job is due. The nightly 10DLC report resolves its run
+  pointers against both tables.
 - `admin/background-agent-runs` (`src/admin/backgroundAgentRuns`, `M2MOnly`) —
   read-only list and detail (run + its `AgentMessage` rows) for the agents that
   run on gp-api's own engine (`src/agents/AGENTS.md`).
