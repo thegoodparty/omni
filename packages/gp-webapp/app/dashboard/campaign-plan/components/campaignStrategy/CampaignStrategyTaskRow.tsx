@@ -13,7 +13,6 @@ import {
 } from '@goodparty_org/contracts'
 import {
   Badge,
-  CalendarIcon,
   CheckIcon,
   CircleSlash2Icon,
   LockIcon,
@@ -34,6 +33,7 @@ import type {
   CampaignStrategyTask,
   TaskChannel,
 } from './campaignStrategy.types'
+import TaskDueDate from './TaskDueDate'
 
 interface CampaignStrategyTaskRowProps {
   task: CampaignStrategyTask
@@ -224,12 +224,6 @@ const CampaignStrategyTaskRow = ({
       : []
     : openTaskItems
 
-  // One line says where the task stands, in the spot the date takes on an
-  // open task: done, not for me, or when it's due. Words and an icon, so it
-  // never rests on color alone.
-  const due =
-    task.completed || task.setAside ? null : taskDueLabel(task.date, new Date())
-
   return (
     <li
       // The plan page scrolls this row into view on arrival.
@@ -258,6 +252,9 @@ const CampaignStrategyTaskRow = ({
         {task.param && (
           <p className="text-muted-foreground text-xs">{task.param}</p>
         )}
+        {/* One line says where the task stands, in the spot the date takes
+            on an open task: done, not for me, or when it's due (a link that
+            moves it). Words and an icon, so it never rests on color alone. */}
         {task.completed ? (
           // Finished work recedes: the same muted gray as its title.
           <p className="text-muted-foreground mt-2 flex items-center gap-1.5 text-sm">
@@ -270,17 +267,7 @@ const CampaignStrategyTaskRow = ({
             Not for me
           </p>
         ) : (
-          due && (
-            <p
-              className={cn(
-                'mt-2 flex items-center gap-1.5 text-sm',
-                due.urgent ? 'text-warning-dark' : 'text-muted-foreground',
-              )}
-            >
-              <CalendarIcon className="size-4 shrink-0" aria-hidden />
-              {due.label}
-            </p>
-          )
+          <TaskDueDate task={task} source="campaign_plan" className="mt-2" />
         )}
         {textClosed && (
           <Tooltip>

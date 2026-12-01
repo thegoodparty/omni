@@ -16,6 +16,7 @@ falls in. The cards are dated, prioritized tasks the candidate checks off. Featu
 | `CampaignStrategySection.tsx` | The section: loading / error / setting-up / generating states, then the phases. Renders only from persisted rows.                                                                                                                                                                                                                                                                                                                                                                                 |
 | `CampaignStrategyTaskRow.tsx` | One task card (date chip, channel icon, completion toggle).                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `CampaignStrategyPhase.tsx`   | One phase's body under its sticky heading: its summary, then its tasks.                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `TaskDueDate.tsx`             | An open task's due line as a link that opens the reschedule picker (Drawer on a phone, Dialog on desktop); on plan rows and Home's card.                                                                                                                                                                                                                                                                                                                                                          |
 | `campaignStrategy.types.ts`   | Render-shape types (`CampaignStrategyPhase`, `…Week`, `…Task`).                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ## Patterns / non-obvious logic
@@ -120,6 +121,15 @@ Task Completed` on Mark done, `source: 'campaign_manager'`), so the arms
   can't be Not for me; the rules live in contracts' `TrackerTaskSkip.ts`,
   shared with gp-api. `buildTrackerStrategy` never makes a not-for-me or put-off task
   the next one (`canBeNext`).
+- **The due date moves the task.** On an open task (plan row or Home's card)
+  the date is a link-blue button (`TaskDueDate`) at every urgency, so it reads
+  as tappable; the words carry how close or late it is. It opens "When do you
+  want to schedule it?", a calendar from today (2 days out for a text or
+  robocall, the send flow's 48 hours) to Election Day, and saves through
+  `useRescheduleTrackerTask` (optimistic, rolled back on a failed save, which
+  keeps the picker open with a line saying so). Tasks dated by the election
+  (`canPutOffTask` false) keep the plain line. Home toasts where a moved task
+  went (`onTaskMoved`). Menus keep Show in 3 days as is.
 - **A row's date line is its status line.** Open tasks show when they're due
   (orange and in words when soon or overdue); a done task says Done (check
   icon), a set-aside one Not for me (circle-slash icon), both in the same

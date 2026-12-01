@@ -7,6 +7,8 @@ import { useTrackerTasks } from '../campaign-plan/components/campaignStrategy/us
 import { useNewTrackerTasks } from '../campaign-plan/components/campaignStrategy/useNewTrackerTasks'
 import { useCampaign } from '@shared/hooks/useCampaign'
 import { FIRST_LANDING_PARAM } from './homeHeadlines'
+import { format } from 'date-fns'
+import { useSnackbar } from 'helpers/useSnackbar'
 
 /**
  * The Campaign Manager dashboard home for the campaign-story cohort: the
@@ -27,6 +29,7 @@ export default function CampaignManagerHome(): React.JSX.Element {
   useNewTrackerTasks(tasks, campaign?.id, {
     onSeePlan: () => router.push('/dashboard/campaign-plan'),
   })
+  const { successSnackbar } = useSnackbar()
   const searchParams = useSearchParams()
   // Read once, so the greeting survives the param being stripped below.
   const [firstLanding] = useState(
@@ -49,7 +52,19 @@ export default function CampaignManagerHome(): React.JSX.Element {
     // grey doesn't show through above it.
     <div className="flex min-h-screen flex-col lg:-mb-24 lg:min-h-[calc(100dvh-3.5rem)] lg:pb-24">
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4 px-4 pt-6 lg:my-auto lg:py-6">
-        <NextTaskCard surface="manager" firstLanding={firstLanding} />
+        <NextTaskCard
+          surface="manager"
+          firstLanding={firstLanding}
+          // A moved task usually leaves the card, so say where it went.
+          onTaskMoved={(title, day) =>
+            successSnackbar(`${title} moved to ${format(day, 'EEE, MMM d')}`, {
+              action: {
+                label: 'See in plan',
+                onClick: () => router.push('/dashboard/campaign-plan'),
+              },
+            })
+          }
+        />
       </div>
     </div>
   )

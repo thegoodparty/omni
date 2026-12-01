@@ -1302,6 +1302,18 @@ export type APIEndpoints = {
     Response: CampaignTrackerTask
   }
 
+  // Moves a task to a day the candidate picks (YYYY-MM-DD). gp-api refuses
+  // tasks dated by the election, done tasks, past days, sends under 48 hours
+  // out and days after Election Day.
+  'PUT /v1/campaigns/tracker-tasks/reschedule/:id': {
+    Request: {
+      id: string
+      date: string
+      source?: 'campaign_plan' | 'campaign_manager'
+    }
+    Response: CampaignTrackerTask
+  }
+
   // Manual generation override, non-prod only (gp-api 404s it in prod). Fire to
   // dispatch a tracker run for the current campaign on demand.
   'POST /v1/campaigns/tracker-tasks/generate': {
