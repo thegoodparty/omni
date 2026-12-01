@@ -37,14 +37,19 @@ export const PARSE_DEADLINE_MS = 60_000
 // it), so letting 100 loops parse at once is the failure this exists to stop.
 export const MAX_CONCURRENT_PARSES = 2
 
-// Page text one run may receive across every document it reads.
+// Page text one ATTEMPT may receive across every document it reads.
 //
-// The per-call cap bounds one result. It says nothing about a run that reads
-// several documents a few pages at a time — a packet, a portal page, per-item
-// attachments — which together exceed any single result's bound. Reaching this
-// is not an error: it means the run has a briefing's worth of text and should
-// write from what it has.
-export const MAX_PAGE_CHARS_PER_RUN = 240_000
+// The per-call cap bounds one result. It says nothing about an attempt that
+// reads several documents a few pages at a time — a packet, a portal page,
+// per-item attachments — which together exceed any single result's bound.
+// Reaching this is not an error: it means the attempt has a briefing's worth of
+// text and should write from what it has.
+//
+// Per attempt, not per run: page-delivery state must match what the attempt's
+// conversation actually contains. A retried run starts a new attempt with its
+// own budget, so this bounds each attempt's conversation and is NOT a
+// fleet-global cap on a run.
+export const MAX_PAGE_CHARS_PER_ATTEMPT = 240_000
 
 // Searches a run may make against one document.
 //
@@ -77,46 +82,84 @@ export const chargeSearch = (runId: string, source: string): boolean => {
   return true
 }
 
-// The pages of a document this run has already received IN FULL.
+// What one attempt has delivered, keyed by the attempt's own AbortSignal.
+//
+// This MUST be per attempt, not per run. A tool result is saved in
+// `onStepFinish`, so an attempt can die between delivering a page and saving
+// it. The retry reuses the `runId` but replays only the saved conversation: if
+// the delivered-page record were run-scoped, the retry would be told
+// `already_read` for text its conversation never contained, and it would either
+// drop the evidence or write a briefing without it.
+//
+// `abortSignal` is created once per attempt in `AgentsService.execute` and
+// handed to every tool in that attempt, so it identifies the attempt exactly.
+// A WeakMap keyed by it is attempt-local by construction and is collected with
+// the attempt — no global record to leak, and no store to clear.
+type AttemptState = { pageChars: number; pages: Map<string, Set<number>> }
+const attempts = new WeakMap<AbortSignal, AttemptState>()
+
+// A call that arrives with no signal cannot be scoped to an attempt, so it gets
+// a record that lives only as long as it is used. The real engine always passes
+// one; this keeps a missing signal from turning into a crash instead of an
+// unscoped read.
+const unscoped = new WeakMap<object, AttemptState>()
+
+const attemptFor = (signal: AbortSignal | undefined): AttemptState => {
+  const key: object | null =
+    signal !== undefined && signal !== null && typeof signal === 'object'
+      ? signal
+      : null
+  const store = key === null ? unscoped : attempts
+  const resolved = key === null ? {} : key
+  const found = store.get(resolved)
+  if (found !== undefined) return found
+  const fresh: AttemptState = { pageChars: 0, pages: new Map() }
+  store.set(resolved, fresh)
+  return fresh
+}
+
+// The pages of a document this ATTEMPT has already delivered in full.
 //
 // Only complete pages are recorded. A page that came back cut to fit a call or
 // a budget is not complete, so it is never served from here and never counts as
 // read: re-reading it is charged, and the result says it was cut.
-export const pagesAlreadyRead = (runId: string, source: string): Set<number> =>
-  budgets.get(runId)?.pages.get(source) ?? new Set<number>()
+export const pagesAlreadyRead = (
+  signal: AbortSignal | undefined,
+  source: string,
+): Set<number> => attemptFor(signal).pages.get(source) ?? new Set<number>()
 
-// Record pages as returned in full.
+// Record pages as delivered in full to this attempt.
 export const markPagesRead = (
-  runId: string,
+  signal: AbortSignal | undefined,
   source: string,
   pages: readonly number[],
 ): void => {
   if (pages.length === 0) return
-  const budget = budgetFor(runId)
-  const known = budget.pages.get(source) ?? new Set<number>()
+  const state = attemptFor(signal)
+  const known = state.pages.get(source) ?? new Set<number>()
   for (const page of pages) known.add(page)
-  budget.pages.set(source, known)
+  state.pages.set(source, known)
 }
 
-// What is left of a run's page-text budget.
-export const remainingPageChars = (runId: string): number =>
-  MAX_PAGE_CHARS_PER_RUN - (budgets.get(runId)?.pageChars ?? 0)
+// What is left of this attempt's page-text budget.
+export const remainingPageChars = (signal: AbortSignal | undefined): number =>
+  MAX_PAGE_CHARS_PER_ATTEMPT - attemptFor(signal).pageChars
 
-// Charge page text to a run, and report what it may still receive.
+// Charge page text to an attempt, and report what it may still receive.
 //
-// Text already returned is never charged twice, because a read of a page this
-// run already read is served from its own earlier result: the caller asks
-// `alreadyRead` first and only charges what is new. That is what keeps a
-// repeated or racing read from being blocked, while a run that keeps pulling
-// new pages still runs out.
+// Text already delivered is never charged twice, because a read of a page this
+// attempt already received is answered from its own earlier result: the caller
+// asks `pagesAlreadyRead` first and only charges what is new. That is what keeps
+// a repeated or racing read from being blocked, while an attempt that keeps
+// pulling new pages still runs out.
 export const chargePageChars = (
-  runId: string,
+  signal: AbortSignal | undefined,
   chars: number,
 ): { granted: number; remaining: number } => {
-  const budget = budgetFor(runId)
-  const remaining = Math.max(0, MAX_PAGE_CHARS_PER_RUN - budget.pageChars)
+  const state = attemptFor(signal)
+  const remaining = Math.max(0, MAX_PAGE_CHARS_PER_ATTEMPT - state.pageChars)
   const granted = Math.min(chars, remaining)
-  budget.pageChars += granted
+  state.pageChars += granted
   return { granted, remaining: remaining - granted }
 }
 
@@ -133,14 +176,13 @@ const pending = new Map<string, Promise<PacketText>>()
 // happened to parse. `touchedAt` is what lets an idle run be forgotten — the
 // only reason to drop one.
 //
-// Searches spent and pages already returned live here too, keyed by document,
-// so they expire with the run rather than in a separate map that outlives it.
+// Searches spent live here too, keyed by document, so they expire with the run
+// rather than in a separate map that outlives it. Page delivery is per attempt
+// and lives in `attempts`, because it has to match a conversation, not a run.
 type RunBudget = {
   sources: Set<string>
   touchedAt: number
-  pageChars: number
   searches: Map<string, number>
-  pages: Map<string, Set<number>>
 }
 const budgets = new Map<string, RunBudget>()
 
@@ -154,9 +196,7 @@ const budgetFor = (runId: string): RunBudget => {
   const fresh: RunBudget = {
     sources: new Set<string>(),
     touchedAt: now,
-    pageChars: 0,
     searches: new Map(),
-    pages: new Map(),
   }
   budgets.set(runId, fresh)
   return fresh
@@ -342,6 +382,10 @@ const evictIfFull = (now: number): void => {
   // has spent its parses has spent them whether or not its text is still held.
   sweepExpired(now)
 }
+
+// Tests only: how many run budgets are still held, so a suite can prove idle
+// runs are released rather than accumulating for the process's life.
+export const budgetsSizeForTest = (): number => budgets.size
 
 // Tests only: run the idle-budget sweep at a chosen time, so a suite can prove
 // a run's read and search metadata is released without waiting out the TTL.

@@ -443,7 +443,7 @@ export const readAgenda = defineTool({
     // and still carries the evidence, so re-sending the body would grow the
     // conversation for nothing. A page that came back cut is NOT in this set,
     // so asking for it again is charged and says it was cut.
-    const already = pagesAlreadyRead(ctx.runId, cacheKey)
+    const already = pagesAlreadyRead(ctx.signal, cacheKey)
     const selected: { page: number; text: string }[] = []
     const alreadyRead: number[] = []
     // Pages returned cut short, so the result can name them rather than let a
@@ -458,7 +458,7 @@ export const readAgenda = defineTool({
       // Charge only what is returned, and record the page as incomplete: a
       // partial page must never be marked complete, or re-reading it would be
       // free and silently short.
-      const granted = chargePageChars(ctx.runId, Math.min(text.length, room))
+      const granted = chargePageChars(ctx.signal, Math.min(text.length, room))
       if (granted.granted > 0) {
         selected.push({
           page: pageNumber,
@@ -484,7 +484,7 @@ export const readAgenda = defineTool({
         truncated = true
         break
       }
-      const granted = chargePageChars(ctx.runId, text.length)
+      const granted = chargePageChars(ctx.signal, text.length)
       if (granted.granted < text.length) {
         // The run has read a briefing's worth already. Hand back what the
         // budget still allows, and say plainly that the budget stopped it.
@@ -502,7 +502,7 @@ export const readAgenda = defineTool({
       charged.push(pageNumber)
       chars += text.length
     }
-    markPagesRead(ctx.runId, cacheKey, charged)
+    markPagesRead(ctx.signal, cacheKey, charged)
 
     // A page answered by reference was answered: it is not something the caller
     // still needs, so it must not appear in `pagesNotReturned`.
@@ -537,7 +537,7 @@ export const readAgenda = defineTool({
       }),
       ...(budgetSpent && {
         page_budget_exhausted: true,
-        remaining_page_chars: remainingPageChars(ctx.runId),
+        remaining_page_chars: remainingPageChars(ctx.signal),
         hint:
           "This run has read a briefing's worth of packet text and no more " +
           'page text will be returned. Write the briefing from the pages you ' +

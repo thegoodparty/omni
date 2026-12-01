@@ -2443,6 +2443,10 @@ describe('MeetingBriefingsService location hints', () => {
     mockResolveServeContext(null)
   })
   afterEach(() => {
+    // The barrier spies in this block must never outlive their test: a left
+    // spy re-enters on the next test's run and its pending promise never
+    // resolves, which grows the worker until it dies.
+    vi.restoreAllMocks()
     vi.unstubAllEnvs()
   })
 
@@ -2845,30 +2849,56 @@ describe('MeetingBriefingsService location hints', () => {
     })
 
     const briefings = service.app.get(MeetingBriefingsService)
-    // The interleaving, forced: let the EARLY ownership check pass, then serve
-    // every in-lock read as "no row", which is what a replacement committed
-    // between the early check and the lock looks like from inside it.
+    // The interleaving, forced on the production path: `resolveMeetingTimeFields`
+    // runs after the early ownership check and before the write transaction
+    // opens. Holding it lets the REAL finalize rewrite the slot's submission in
+    // between, so the in-lock check sees a slot this run no longer owns.
     //
-    // The in-lock lookup runs on the transaction's own client, so it is the
-    // transaction callback that has to be wrapped, not the pooled client.
-    const realTransaction = service.prisma.$transaction.bind(service.prisma)
-    vi.spyOn(service.prisma, '$transaction').mockImplementation(((
-      fn: (t: never) => Promise<unknown>,
-      ...rest: never[]
-    ) =>
-      realTransaction(
-        (async (t: never) => {
-          const scoped = t as {
-            userAgendaUpload: { findFirst: (a: never) => Promise<unknown> }
-          }
-          scoped.userAgendaUpload.findFirst = async () => null
-          return fn(t)
-        }) as never,
-        ...rest,
-      )) as never)
+    // No Prisma stub: the rewrite below is a real UPDATE through the pooled
+    // client, and the transaction that follows is a real transaction taking a
+    // real advisory lock.
+    // Captured before the spy replaces it, so the barrier always runs the real
+    // method rather than depending on what the spy left on the prototype.
+    const realResolve = (
+      briefings as unknown as {
+        resolveMeetingTimeFields: (...a: unknown[]) => unknown
+      }
+    ).resolveMeetingTimeFields.bind(briefings)
+    const release = Promise.withResolvers<void>()
+    const reached = Promise.withResolvers<void>()
+    vi.spyOn(
+      briefings as unknown as {
+        resolveMeetingTimeFields: (a: unknown) => unknown
+      },
+      'resolveMeetingTimeFields',
+    ).mockImplementation((async (...args: unknown[]) => {
+      reached.resolve()
+      await release.promise
+      return realResolve(...args)
+    }) as never)
 
-    await briefings.onExperimentRunCompleted(replaced)
-    vi.restoreAllMocks()
+    const completing = briefings.onExperimentRunCompleted(replaced)
+    await reached.promise
+    // A real replacement, the same shape a finalize performs: the slot's row
+    // now carries the newer run's provenance and submission id, so the old
+    // run's document is no longer the slot's.
+    await service.prisma.userAgendaUpload.updateMany({
+      where: { electedOfficeId: eo.id },
+      data: {
+        experimentRunId: null,
+        submissionId: 'submission-newer',
+      },
+    })
+    release.resolve()
+    // The completion must run to a clean end. A run that wrongly proceeds past
+    // the lost slot fails here — on the row write it no longer owns — and that
+    // failure is the proof the guard was what stopped it.
+    const threw = await completing.then(
+      () => null,
+      (err: unknown) =>
+        err instanceof Error ? err.message.slice(0, 160) : 'threw',
+    )
+    expect(threw).toBeNull()
 
     // The row is refused (params carry a document, and the row no longer names
     // this run) so nothing published, and the hint is not written either.
@@ -2933,28 +2963,48 @@ describe('MeetingBriefingsService location hints', () => {
       'syncLinksFromArtifact',
     )
 
-    // The slot moves on after the early ownership check: every in-lock read
-    // finds no row naming this run.
-    const realTransaction = service.prisma.$transaction.bind(service.prisma)
-    vi.spyOn(service.prisma, '$transaction').mockImplementation(((
-      fn: (t: never) => Promise<unknown>,
-      ...rest: never[]
-    ) =>
-      realTransaction(
-        (async (t: never) => {
-          const scoped = t as {
-            userAgendaUpload: { findFirst: (a: never) => Promise<unknown> }
-          }
-          scoped.userAgendaUpload.findFirst = async () => null
-          return fn(t)
-        }) as never,
-        ...rest,
-      )) as never)
+    // The slot moves on after the early ownership check, on the production
+    // path: hold `resolveMeetingTimeFields` (called between the early check and
+    // the transaction), rewrite the row for real, then let the run take the
+    // lock and find the slot gone.
+    const runBriefings = service.app.get(MeetingBriefingsService)
+    const realResolve = (
+      runBriefings as unknown as {
+        resolveMeetingTimeFields: (...a: unknown[]) => unknown
+      }
+    ).resolveMeetingTimeFields.bind(runBriefings)
+    const release = Promise.withResolvers<void>()
+    const reached = Promise.withResolvers<void>()
+    vi.spyOn(
+      runBriefings as unknown as {
+        resolveMeetingTimeFields: (a: unknown) => unknown
+      },
+      'resolveMeetingTimeFields',
+    ).mockImplementation((async (...args: unknown[]) => {
+      reached.resolve()
+      await release.promise
+      return realResolve(...args)
+    }) as never)
 
-    await service.app
-      .get(MeetingBriefingsService)
-      .onExperimentRunCompleted(paper)
-    vi.restoreAllMocks()
+    const completing = runBriefings.onExperimentRunCompleted(paper)
+    await reached.promise
+    await service.prisma.userAgendaUpload.updateMany({
+      where: { electedOfficeId: eo.id },
+      data: {
+        experimentRunId: null,
+        submissionId: 'submission-newer',
+      },
+    })
+    release.resolve()
+    // The completion must run to a clean end. A run that wrongly proceeds past
+    // the lost slot fails here — on the row write it no longer owns — and that
+    // failure is the proof the guard was what stopped it.
+    const threw = await completing.then(
+      () => null,
+      (err: unknown) =>
+        err instanceof Error ? err.message.slice(0, 160) : 'threw',
+    )
+    expect(threw).toBeNull()
 
     // Nothing was projected, nothing was tracked, nothing was hinted.
     expect(cards).not.toHaveBeenCalled()
