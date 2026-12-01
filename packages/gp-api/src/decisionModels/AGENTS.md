@@ -10,6 +10,10 @@ probabilities, confidence? }`, plus `usage`, `model`, `provider` and
 Kept out of `src/llm/` on purpose: the judge guard's code map sends a change
 there to every agent suite, and nothing here is an agent.
 
+This folder has no row in the judge guard's code map
+(`packages/judge/src/guard/codeMap.ts`), so the guard's picker treats a change
+here as unmapped and may add any runnable suite.
+
 ## Providers
 
 `DECISION_MODEL_PROVIDER` picks one per call (read at call time). Blank means
