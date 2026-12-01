@@ -1380,7 +1380,7 @@ describe('OutreachDetailsDrawer — door knocking', () => {
     )
 
     expect(
-      await screen.findByText('Mark this campaign done?'),
+      await screen.findByText('Mark this outreach done?'),
     ).toBeInTheDocument()
     expect(
       screen.getByText(

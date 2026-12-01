@@ -407,7 +407,7 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
       throw new BadRequestException(
         `This list reaches over ${MAX_AUDIENCE_RECIPIENTS.toLocaleString(
           'en-US',
-        )} people, which is more than one text campaign can send to. ` +
+        )} people, which is more than one text can send to. ` +
           'Narrow your filters and try again.',
       )
     }

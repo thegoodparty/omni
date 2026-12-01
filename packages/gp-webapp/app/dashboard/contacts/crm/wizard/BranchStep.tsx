@@ -41,7 +41,7 @@ export default function BranchStep({
       <RadioCardItem
         id="list-wizard-branch-activity"
         value="activity"
-        title="Build a list from previous campaign activity"
+        title="Build a list from past outreach"
         description={labels.wizardActivityBranchDescription}
         className={branchCardClassName}
         titleClassName="font-semibold"

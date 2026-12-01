@@ -14,7 +14,7 @@ import { useContextualPlanPitch } from 'app/dashboard/shared/plan/usePlanPitch'
 import { usePlan } from 'app/dashboard/shared/membership/deriveMembershipState'
 import { useProUpgradeWizard } from './ProUpgradeWizard'
 
-// The "join Pro to send this campaign" pause screen (design: the pause screen
+// The "Join Pro to send this {channel}" pause screen (design: the pause screen
 // in sgBody): reached only via ProUpgradeFlow's initialStep, ahead of the
 // guidance step, when a candidate is gated out of an outreach channel
 // mid-draft.
