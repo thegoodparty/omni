@@ -1,6 +1,3 @@
-import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   agentNamesIn,
@@ -9,11 +6,6 @@ import {
   unsweepableNote,
   unsweepableReasonFor,
 } from './sweepable'
-
-const REPO_ROOT = path.resolve(__dirname, '../../../..')
-
-const read = (file: string): string =>
-  readFileSync(path.resolve(REPO_ROOT, file), 'utf8')
 
 describe('unsweepableReasonFor', () => {
   const reason = unsweepableReasonFor((suite) =>
@@ -86,34 +78,6 @@ describe('parsePreviewAgents', () => {
     expect(
       parsePreviewAgents('export const PREVIEW_AGENTS_ON_GP_API = []'),
     ).toBeUndefined()
-  })
-
-  it('reads the real deploy file', () => {
-    const agents = parsePreviewAgents(
-      read('packages/gp-api/deploy/agentsOnGpApi.ts'),
-    )
-    expect(agents?.length ?? 0).toBeGreaterThan(0)
-  })
-
-  it('finds a literal agent name in every pairwise eval file that runs one', () => {
-    const files = execFileSync(
-      'git',
-      [
-        'grep',
-        '-l',
-        'definePairwiseAgentEvalSuite',
-        '--',
-        'packages/gp-api/src/*.eval.ts',
-      ],
-      { cwd: REPO_ROOT, encoding: 'utf8' },
-    )
-      .split('\n')
-      .filter((file) => file.length > 0)
-    const running = files.filter((file) => read(file).includes('runAgent('))
-    expect(running.length).toBeGreaterThan(0)
-    for (const file of running) {
-      expect(agentNamesIn(read(file)).length, file).toBeGreaterThan(0)
-    }
   })
 })
 

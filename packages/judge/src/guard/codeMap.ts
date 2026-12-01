@@ -180,8 +180,8 @@ export const CODE_MAP: readonly CodeMapRow[] = [
     reach: 'keyed',
     note: 'One entry per gp-api agent: a change reaches the agents it edits.',
   },
-  // Each tool row names the agents whose own files import the tool. Its test
-  // reads the imports, so a new importer fails it instead of going unseen.
+  // Each tool row names the agents whose own files import the tool. Kept by
+  // hand, like the cross-agent rows above: a new importer needs adding here.
   {
     path: 'packages/gp-api/src/agents/tools/queryDatabricks.ts',
     suites: ['top_community_issues', 'race_opponent_actions'],

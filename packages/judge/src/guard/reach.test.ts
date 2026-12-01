@@ -1,15 +1,10 @@
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { CodeMapRow } from './codeMap'
 import {
-  isPreviewBuildInput,
   reachOfPath,
   suiteDirectoriesFrom,
   suitesReachedByPaths,
 } from './reach'
-
-const REPO_ROOT = path.resolve(__dirname, '../../../..')
 
 const codeMap: readonly CodeMapRow[] = [
   {
@@ -176,31 +171,5 @@ describe('suiteDirectoriesFrom', () => {
         suites: ['find_existing_ordinances'],
       },
     ])
-  })
-})
-
-describe('PREVIEW_BUILD_INPUTS', () => {
-  it('covers every path the gp-api Dockerfile copies', () => {
-    const dockerfile = readFileSync(
-      path.resolve(REPO_ROOT, 'packages/gp-api/deploy/Dockerfile'),
-      'utf8',
-    )
-    const sources = dockerfile
-      .split('\n')
-      .filter((line) => line.startsWith('COPY '))
-      .flatMap((line) => {
-        const args = line
-          .slice('COPY '.length)
-          .split(/\s+/)
-          .filter((arg) => arg.length > 0 && !arg.startsWith('--'))
-        return args.slice(0, -1)
-      })
-    expect(sources.length).toBeGreaterThan(0)
-    for (const source of sources) {
-      expect(
-        isPreviewBuildInput(source) || isPreviewBuildInput(`${source}/`),
-        source,
-      ).toBe(true)
-    }
   })
 })

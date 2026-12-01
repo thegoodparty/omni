@@ -186,10 +186,12 @@ stays green whatever the verdict.
 A PR runs its own copy of the guard and can change it, as with every CI workflow.
 
 A `codeMap.ts` row is a bound, not a hint: a changed file it covers can reach
-those suites and no others. Its test fails when a preview-runnable pairwise suite
-has no row of its own, or when an agent tool row's suites stop matching the
-agents that import the tool. `.github/workflows/judge.yml` runs the judge's
-unit tests and the guard's script fixtures on any PR that touches them.
+those suites and no others. Its test fails when a pairwise suite has no row of
+its own. The rows for agent tools and cross-agent imports, and the list of
+preview build inputs in `reach.ts`, are kept by hand: a new importer, or a new
+`COPY` in gp-api's Dockerfile, needs its entry there. `.github/workflows/judge.yml`
+runs the judge's unit tests and the guard's script fixtures on any PR that
+touches them.
 
 ## Get results as an agent
 

@@ -3,7 +3,8 @@ import type { CodeMapRow, SuiteDirectory } from './codeMap'
 
 // What packages/gp-api/deploy/Dockerfile copies into the image a PR preview
 // serves. A path outside these cannot change the candidate arm, so it can add
-// no suite. reach.test.ts holds this list to the Dockerfile.
+// no suite. Kept by hand: a new COPY there needs an entry here, or the
+// picker can never reach a suite through it.
 export const PREVIEW_BUILD_INPUTS = [
   'packages/gp-api/',
   'packages/contracts/',

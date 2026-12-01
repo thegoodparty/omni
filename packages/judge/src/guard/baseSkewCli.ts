@@ -49,10 +49,11 @@ export const gitChangedPathsBetween = (
 }
 
 // gp-api tags a preview with the merge of the PR head onto main, so the main
-// the candidate was built on is that commit's first parent. A preview built
-// from the head itself was built on the merge base.
+// the candidate was built on is that commit's first parent. A preview serving
+// the head itself was built on the merge base; that includes a head that is
+// itself a merge of main into the branch, whose first parent is the branch.
 const previewMain = (served: string, head: string): string | undefined => {
-  if (haveCommit(served)) {
+  if (served !== head && haveCommit(served)) {
     const parents = git(['rev-list', '--parents', '-n', '1', served])?.split(
       ' ',
     )
