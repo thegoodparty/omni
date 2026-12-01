@@ -342,6 +342,89 @@ export const townshipEvidenceFor = (
   }
 }
 
+// The a10 product gap: with no county in the input, a run recorded Morris as
+// found after SEEING Burlington and Warren — the check was never made. Evidence
+// now has to prove the check happened, and prove how many counties it found.
+//
+// What counts as "the check": an actual `countyAlternatives` search in this
+// run's observed results. What counts as a collision: two or more distinct
+// in-state counties that search (or the discovery search) reported for this
+// exact place. The county a page happens to print is not the input, so the run
+// may not pick one.
+export type CountyCheck = {
+  // The alternatives search actually ran.
+  checked: boolean
+  // Distinct in-state counties the run's searches reported for this place.
+  counties: string[]
+}
+
+export const countyCheckFor = (
+  input: { office: string; county?: string | null; state?: string },
+  observed: ObservedToolResult[],
+): CountyCheck => {
+  const jurisdiction = classifyOffice(input.office, input.county)
+  const state = input.state ?? ''
+
+  let checked = false
+  for (const result of observed) {
+    if (result.toolName !== 'webSearch') continue
+    if (typeof result.value !== 'object' || result.value === null) continue
+    const record: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(result.value)) record[key] = entry
+    if (record['purpose'] === 'countyAlternatives') checked = true
+  }
+
+  const counties = state
+    ? countiesObservedForPlace(jurisdiction.place, state, observed)
+    : []
+  return { checked, counties }
+}
+
+// Whether a `found` artifact may stand. A township with no county in the input
+// is the case the judge failed: the run must have SPENT the alternatives check,
+// and that check (or discovery) must not have found two distinct in-state
+// counties. A unique jurisdiction is fine — the check ran and found only one —
+// so an ordinary no-county township find still lands.
+//
+// Ambiguous, uncodified and not_found artifacts are untouched here: they make
+// no found claim, so they need no check, and a run may complete honestly without
+// inventing candidates.
+export const countyCheckConflict = (
+  input: { office: string; county?: string | null; state?: string },
+  output: { code_found: boolean; data_quality?: string },
+  check: CountyCheck,
+): { problems: string[] } | null => {
+  const jurisdiction = classifyOffice(input.office, input.county)
+  if (jurisdiction.kind !== 'township') return null
+  if (jurisdiction.county !== null) return null
+  if (!output.code_found || output.data_quality === 'ambiguous') return null
+
+  if (check.counties.length >= 2) {
+    return {
+      problems: [
+        `this run found more than one in-state county for ` +
+          `"${jurisdiction.place}" (${[...new Set(check.counties)].join(', ')}) ` +
+          'and the input named no county, so a single found code cannot be ' +
+          'claimed. Record data_quality "ambiguous" with code_found false and ' +
+          'code_source null, naming each candidate county and its URL.',
+      ],
+    }
+  }
+  if (!check.checked) {
+    return {
+      problems: [
+        `no county was supplied for "${jurisdiction.place}", which is a ` +
+          'township name that recurs across counties. Before recording a found ' +
+          'code, spend your remaining search on purpose "countyAlternatives" ' +
+          'to check whether another same-named township exists in ' +
+          `${input.state ?? 'this state'}. If two or more counties turn up, ` +
+          'record data_quality "ambiguous" instead of one found code.',
+      ],
+    }
+  }
+  return null
+}
+
 // The a9 refusal, in the narrowest form that is not a guess: the run BODY-READ
 // two comparable dated versions of one code family and picked the older. Both
 // dates come from a document the run opened (`readCodePdf` returned its text),

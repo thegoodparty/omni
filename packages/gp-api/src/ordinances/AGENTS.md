@@ -162,8 +162,19 @@ shim, and no write grant for a bucket only the TOC read wanted
     that directory's own chapter/title pages, so a walled codifier yields its
     top-level TOC instead of the four or five deep section snippets a broad
     query happened to show (5 of 14 titles, 1 of 5 chapters before it).
-  - `officialPage` — `site:<host> ordinances`, the city's own site when no
-    codifier answered, which is the a2 gap.
+  - `officialPage` — the exact city and state for the official website, when no
+    codifier answered (the a2 gap). Never host-restricted: the run cannot know
+    the city's hostname until it has found it.
+  - `countyAlternatives` — this state's other same-named townships, deliberately
+    NOT pinned to the host the run likes. Spending it is REQUIRED before a
+    `found` claim for a township whose input named no county: `submitOutput`
+    refuses that claim until the purpose appears in the run's observed results,
+    and refuses outright when two or more distinct in-state counties were
+    actually found (`countyCheckFor` / `countyCheckConflict`). The a10
+    evidence is the reason — the run saw Burlington and Warren, recorded Morris,
+    and nothing required the check. A unique township still lands: the check ran
+    and found one. Ambiguous, uncodified and not_found results need no check and
+    may complete honestly without inventing candidates.
 
   `host` is a bare hostname (`isBareHostname`: no scheme, path, port or
   credentials), and a candidate-local purpose is refused with `discovery_first`

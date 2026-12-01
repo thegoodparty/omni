@@ -992,6 +992,35 @@ describe('OrdinanceCodePersistService input-bound guard', () => {
     ...overrides,
   })
 
+  // The alternatives check, saved the way the loop saves it: a webSearch call and
+  // its result, so the persist backstop sees the same evidence submit did.
+  const saveCountyCheck = async (
+    runId: string,
+    results: { title: string; url: string }[],
+  ) =>
+    service.prisma.agentMessage.create({
+      data: {
+        agentRunId: runId,
+        index: 0,
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolName: 'webSearch',
+            output: {
+              type: 'json',
+              value: {
+                ok: true,
+                purpose: 'countyAlternatives',
+                query: 'q',
+                results,
+              },
+            },
+          },
+        ],
+      },
+    })
+
   const seedAgentRunWithOffice = async (
     office: string,
     extra: { state?: string; county?: string } = {},
@@ -1022,6 +1051,10 @@ describe('OrdinanceCodePersistService input-bound guard', () => {
     const run = await seedAgentRunWithOffice('Bethel Township Trustees', {
       state: 'OH',
     })
+    // The check was spent and found only this township.
+    await saveCountyCheck(run.id, [
+      { title: 'Bethel Township, Miami County, OH', url: 'https://a.gov/b' },
+    ])
 
     await persist().onAgentArtifact(
       { runId: run.id, organizationSlug: ORG },
@@ -1051,32 +1084,14 @@ describe('OrdinanceCodePersistService input-bound guard', () => {
     const run = await seedAgentRunWithOffice('Washington Township Committee', {
       state: 'NJ',
     })
-    // One congressionally observed candidate, and a submitted artifact that
-    // mentions a second county only to rule it out.
-    await service.prisma.agentMessage.create({
-      data: {
-        agentRunId: run.id,
-        index: 0,
-        role: 'tool',
-        parts: [
-          {
-            type: 'tool-result',
-            toolName: 'lookupMunicodeCode',
-            output: {
-              type: 'json',
-              value: {
-                ok: true,
-                match: 'exact',
-                state: 'NJ',
-                candidates: [
-                  { client_name: 'Washington Township, Morris County' },
-                ],
-              },
-            },
-          },
-        ],
+    // The alternatives check ran and found only Morris, so a prose mention of a
+    // county the run excluded neither blocks nor counts as evidence.
+    await saveCountyCheck(run.id, [
+      {
+        title: 'Washington Township, Morris County, NJ',
+        url: 'https://a.gov/m',
       },
-    })
+    ])
 
     await persist().onAgentArtifact(
       { runId: run.id, organizationSlug: ORG },

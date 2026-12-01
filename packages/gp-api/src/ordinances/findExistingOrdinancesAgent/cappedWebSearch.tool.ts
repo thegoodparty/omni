@@ -349,13 +349,21 @@ export class OrdinanceSearchService {
 
 const searchInput = z.object({
   purpose: z
-    .enum(['codeDiscovery', 'chapterListing', 'officialPage'])
+    .enum([
+      'codeDiscovery',
+      'chapterListing',
+      'officialPage',
+      'countyAlternatives',
+    ])
     .describe(
       'Which search to spend. codeDiscovery: one broad look for the code ' +
         'host. chapterListing: the focused follow-up at a host you already ' +
         'saw, to read its top-level chapter titles. officialPage: the city\u2019s ' +
-        'own site, when no codifier answered. Each purpose is usable once, and ' +
-        'the run gets two searches in total; the query text is built for you.',
+        'own site, when no codifier answered. countyAlternatives: other ' +
+        'same-named townships in this state, when no county was supplied and ' +
+        'you are about to record a found code for a township. Each purpose is ' +
+        'usable once, and the run gets two searches in total; the query text ' +
+        'is built for you.',
     ),
   host: z
     .string()

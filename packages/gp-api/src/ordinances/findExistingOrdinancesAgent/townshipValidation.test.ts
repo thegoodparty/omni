@@ -22,9 +22,12 @@ import { AGENTS } from '@/agents/agents.registry'
 import { AgentsService } from '@/agents/agents.service'
 import { defineAgent } from '@/agents/defineAgent'
 import {
+  countyCheckConflict,
+  countyCheckFor,
   townshipConflict,
   townshipEvidenceFor,
 } from '@/ordinances/findExistingOrdinancesAgent/classifyJurisdiction.tool'
+import { ORDINANCE_EVIDENCE_TOOLS } from '@/ordinances/findExistingOrdinancesAgent/ordinanceEvidence'
 
 // The ordinance township rule end to end, on the real submit path: a scripted
 // model submits the wrong artifact, the loop REFUSES it as a tool error, the
@@ -46,7 +49,7 @@ const InputSchema = z.object({
 
 const OutputSchema = z.object({
   code_found: z.boolean(),
-  data_quality: z.enum(['ok', 'ambiguous']),
+  data_quality: z.enum(['ok', 'partial', 'ambiguous']),
   jurisdiction: Evidence,
 })
 
@@ -79,8 +82,9 @@ const townshipAgent = defineAgent({
     },
   },
   validateOutput: (output, input, observed) =>
-    townshipConflict(input, output, townshipEvidenceFor(input, observed)),
-  validateOutputTools: ['lookupMunicodeCode', 'webSearch'],
+    townshipConflict(input, output, townshipEvidenceFor(input, observed)) ??
+    countyCheckConflict(input, output, countyCheckFor(input, observed)),
+  validateOutputTools: ORDINANCE_EVIDENCE_TOOLS,
   onArtifact: async () => undefined,
 })
 
@@ -124,13 +128,18 @@ const submit = (output: unknown): LanguageModelV3GenerateResult => ({
 // Submits `outputs` in order, one per step, then repeats the last. Step 0
 // calls the lookup tool first, so the run has real observed results before it
 // ever submits.
-const scriptedSubmissions = (outputs: unknown[]) => {
+const scriptedSubmissions = (
+  outputs: unknown[],
+  firstTools: string[] = ['lookupMunicodeCode'],
+) => {
   const respond = (
     options: LanguageModelV3CallOptions,
   ): LanguageModelV3GenerateResult => {
     const step = options.prompt.filter((m) => m.role === 'assistant').length
-    if (step === 0) return toolCall('lookupMunicodeCode', {})
-    return submit(outputs[Math.min(step - 1, outputs.length - 1)])
+    if (step < firstTools.length) return toolCall(firstTools[step]!, {})
+    return submit(
+      outputs[Math.min(step - firstTools.length, outputs.length - 1)],
+    )
   }
   const model = new MockLanguageModelV3({
     doStream: async (options) => {
@@ -234,11 +243,9 @@ describe('the township rule at submit', () => {
     expect(row.artifact).toMatchObject({ data_quality: 'ambiguous' })
   })
 
-  // The review's second objection: most townships are unique and the product
-  // dispatches without a county, so an ordinary found code must go through.
-  // The review's second objection: a county choice is ordinary, and must not be
-  // blocked when the tools showed no second candidate — including a county the
-  // URL and code_source name, which is an ordinary, correct choice.
+  // A county choice is ordinary. A unique township's found code must still land
+  // once the alternatives check has been spent and found only this township —
+  // including a county the URL and code_source name.
   it('accepts a found code when no tool reported a second county', async () => {
     const org = await seedOrg('ord-township-unique')
     // One client only, so the observed evidence names a single county.
@@ -260,23 +267,44 @@ describe('the township rule at submit', () => {
             url: 'https://library.municode.com/oh/bethel_township_miami_county',
           }),
         },
+        // The alternatives check, spent and returning only this township.
+        webSearch: {
+          description: 'Find other same-named townships.',
+          input: z.object({}),
+          execute: async () => ({
+            ok: true,
+            purpose: 'countyAlternatives',
+            query: 'q',
+            results: [
+              {
+                title: 'Bethel Township, Miami County, OH',
+                url: 'https://www.betheltwp.org/',
+                description: '',
+              },
+            ],
+          }),
+        },
       },
       validateOutput: (output, input, observed) =>
-        townshipConflict(input, output, townshipEvidenceFor(input, observed)),
-      validateOutputTools: ['lookupMunicodeCode', 'webSearch'],
+        townshipConflict(input, output, townshipEvidenceFor(input, observed)) ??
+        countyCheckConflict(input, output, countyCheckFor(input, observed)),
+      validateOutputTools: ORDINANCE_EVIDENCE_TOOLS,
       onArtifact: async () => undefined,
     })
     AGENTS.townshipUniqueTestAgent = singleCounty
-    scriptedSubmissions([
-      {
-        code_found: true,
-        data_quality: 'ok',
-        jurisdiction: {
-          verified_evidence:
-            'Bethel Township, Miami County code page names the township',
+    scriptedSubmissions(
+      [
+        {
+          code_found: true,
+          data_quality: 'ok',
+          jurisdiction: {
+            verified_evidence:
+              'Bethel Township, Miami County code page names the township',
+          },
         },
-      },
-    ])
+      ],
+      ['lookupMunicodeCode', 'webSearch'],
+    )
 
     const { runId } = await service.app
       .get(AgentsService)
@@ -294,5 +322,90 @@ describe('the township rule at submit', () => {
     delete AGENTS.townshipUniqueTestAgent
     expect(row.status).toBe(AgentRunStatus.completed)
     expect(row.artifact).toMatchObject({ code_found: true })
+  })
+
+  // The a10 gap end to end: the model spends the alternatives check, sees a
+  // second county, and submits a found code anyway. Submit refuses it into the
+  // transcript, and the corrected ambiguous artifact completes the run.
+  it('refuses a found code after the alternatives check found a second county', async () => {
+    const org = await seedOrg('ord-township-a10')
+    const agent = defineAgent({
+      input: InputSchema,
+      output: OutputSchema.extend({
+        code_source: z.object({ url: z.string() }).nullish(),
+      }),
+      model: 'claude-sonnet-4-6',
+      prompt: 'Resolve the township.',
+      tools: {
+        webSearch: {
+          description: 'Find other same-named townships.',
+          input: z.object({}),
+          execute: async () => ({
+            ok: true,
+            purpose: 'countyAlternatives',
+            query: 'q',
+            results: [
+              {
+                title: 'Washington Township, Morris County, NJ',
+                url: 'https://www.morristwp-nj.gov/',
+                description: '',
+              },
+              {
+                title: 'Washington Township, Burlington County, NJ',
+                url: 'https://www.washingtontwp-burlington.com/',
+                description: '',
+              },
+            ],
+          }),
+        },
+      },
+      validateOutput: (output, input, observed) =>
+        townshipConflict(input, output, townshipEvidenceFor(input, observed)) ??
+        countyCheckConflict(input, output, countyCheckFor(input, observed)),
+      validateOutputTools: ORDINANCE_EVIDENCE_TOOLS,
+      onArtifact: async () => undefined,
+    })
+    AGENTS.townshipA10TestAgent = agent
+    scriptedSubmissions(
+      [
+        {
+          code_found: true,
+          data_quality: 'partial',
+          code_source: { url: 'https://www.morristwp-nj.gov/code' },
+          jurisdiction: {
+            verified_evidence: 'Morris County page names Washington Township',
+          },
+        },
+        {
+          code_found: false,
+          data_quality: 'ambiguous',
+          jurisdiction: {
+            verified_evidence:
+              'Morris County (morristwp-nj.gov) and Burlington County (washingtontwp-burlington.com) both carry the name; no county in input',
+          },
+        },
+      ],
+      ['webSearch'],
+    )
+    const { runId } = await service.app
+      .get(AgentsService)
+      .run('townshipA10TestAgent', {
+        organizationSlug: org,
+        office: 'Washington Township Committee',
+        state: 'NJ',
+        county: null,
+      })
+    await service.jobs.settle()
+    delete AGENTS.townshipA10TestAgent
+
+    const row = await service.prisma.agentRun.findUniqueOrThrow({
+      where: { id: runId },
+    })
+    expect(row.status).toBe(AgentRunStatus.completed)
+    // The refusal the model saw, in its own transcript.
+    expect(JSON.stringify(await messages(runId))).toContain(
+      'more than one in-state county',
+    )
+    expect(row.artifact).toMatchObject({ data_quality: 'ambiguous' })
   })
 })

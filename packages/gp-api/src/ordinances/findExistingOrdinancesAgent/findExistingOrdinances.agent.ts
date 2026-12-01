@@ -7,6 +7,8 @@ import { OrdinanceCodePersistService } from '../services/ordinanceCodePersist.se
 import { OrdinanceSearchService, cappedWebSearch } from './cappedWebSearch.tool'
 import {
   classifyJurisdiction,
+  countyCheckConflict,
+  countyCheckFor,
   pickedOlderVersion,
   townshipConflict,
   townshipEvidenceFor,
@@ -60,6 +62,10 @@ export const findExistingOrdinancesAgent = defineAgent({
   // county and most townships are unique.
   validateOutput: (output, input, observed) =>
     townshipConflict(input, output, townshipEvidenceFor(input, observed)) ??
+    // With no county in the input, a found township needs the alternatives
+    // check spent and no second in-state county found. This is the a10 gap: the
+    // run saw Burlington and Warren and recorded Morris without checking.
+    countyCheckConflict(input, output, countyCheckFor(input, observed)) ??
     pickedOlderVersion(output, observed),
   // The results the checks read: the two that can carry a county, and the PDF
   // reads that can carry a body-verified edition date. `boundObserved` gives

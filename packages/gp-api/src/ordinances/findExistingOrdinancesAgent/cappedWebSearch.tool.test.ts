@@ -175,8 +175,13 @@ describe('cappedWebSearch purposes', () => {
     )
     // Breadth is one request a purpose, not a second search for the same purpose.
     expect(fetchSpy).toHaveBeenCalledTimes(2)
-    expect(ORDINANCE_SEARCH_PURPOSES.length).toBe(
-      MAX_ORDINANCE_SEARCHES_PER_RUN + 1,
+    // More purposes than searches on purpose: the run chooses which two, and
+    // every purpose is still usable only once.
+    expect(ORDINANCE_SEARCH_PURPOSES.length).toBeGreaterThan(
+      MAX_ORDINANCE_SEARCHES_PER_RUN,
+    )
+    expect(new Set(ORDINANCE_SEARCH_PURPOSES).size).toBe(
+      ORDINANCE_SEARCH_PURPOSES.length,
     )
   })
 

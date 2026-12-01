@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { classifyOffice } from './ordinanceJurisdiction'
 import {
   countiesObservedForPlace,
+  countyCheckConflict,
+  countyCheckFor,
   pickedOlderVersion,
   townshipEvidenceFor,
 } from './classifyJurisdiction.tool'
@@ -658,6 +660,126 @@ describe('pickedOlderVersion', () => {
       pickedOlderVersion(
         { code_found: true, code_source: { url: 'https://t.gov/old.pdf' } },
         observed,
+      ),
+    ).toBeNull()
+  })
+})
+
+// The a10 product gap, on observed evidence: with no county in the input, a
+// found township claim needs the alternatives check SPENT, and a second
+// in-state county found refuses the claim outright.
+describe('countyCheckConflict', () => {
+  const brave = (purpose: string, results: unknown[]) => ({
+    toolName: 'webSearch',
+    value: { ok: true, purpose, query: 'q', results },
+  })
+  const hit = (title: string, url: string) => ({
+    title,
+    url,
+    description: '',
+  })
+  const office = { office: 'Washington Township Committee', state: 'NJ' }
+
+  it('refuses a found code when the check was never spent', () => {
+    const observed = [
+      brave('codeDiscovery', [
+        hit('Washington Township, Morris County, NJ', 'https://a.gov/x'),
+      ]),
+    ]
+
+    const conflict = countyCheckConflict(
+      office,
+      { code_found: true, data_quality: 'partial' },
+      countyCheckFor(office, observed),
+    )
+
+    expect(conflict?.problems.join(' ')).toMatch(/no county was supplied/)
+  })
+
+  // The exact failed case: two counties in the evidence, one recorded as found.
+  it('refuses a found code when two in-state counties were found', () => {
+    const observed = [
+      brave('codeDiscovery', [
+        hit('Washington Township, Morris County, NJ', 'https://a.gov/m'),
+      ]),
+      brave('countyAlternatives', [
+        hit('Washington Township, Morris County, NJ', 'https://a.gov/m'),
+        hit('Washington Township, Burlington County, NJ', 'https://a.gov/b'),
+      ]),
+    ]
+
+    const conflict = countyCheckConflict(
+      office,
+      { code_found: true, data_quality: 'partial' },
+      countyCheckFor(office, observed),
+    )
+
+    expect(conflict?.problems.join(' ')).toMatch(
+      /more than one in-state county/,
+    )
+  })
+
+  // A unique township still lands: the check ran and found only this one.
+  it('allows a found code when the check found a single county', () => {
+    const observed = [
+      brave('codeDiscovery', [
+        hit('Bethel Township, Miami County, OH', 'https://a.gov/b'),
+      ]),
+      brave('countyAlternatives', [
+        hit('Bethel Township, Miami County, OH', 'https://a.gov/b'),
+      ]),
+    ]
+
+    expect(
+      countyCheckConflict(
+        { office: 'Bethel Township Trustees', state: 'OH' },
+        { code_found: true, data_quality: 'ok' },
+        countyCheckFor(
+          { office: 'Bethel Township Trustees', state: 'OH' },
+          observed,
+        ),
+      ),
+    ).toBeNull()
+  })
+
+  // An honest lesser result needs no check at all.
+  it('lets ambiguous, uncodified and not_found complete without a check', () => {
+    for (const quality of ['ambiguous', 'uncodified', 'not_found']) {
+      expect(
+        countyCheckConflict(
+          office,
+          { code_found: false, data_quality: quality },
+          {
+            checked: false,
+            counties: [],
+          },
+        ),
+      ).toBeNull()
+    }
+  })
+
+  // A county in the input is the disambiguator: no check required.
+  it('does not require the check when the input named the county', () => {
+    expect(
+      countyCheckConflict(
+        {
+          office: 'Washington Township Committee',
+          state: 'NJ',
+          county: 'Morris',
+        },
+        { code_found: true, data_quality: 'ok' },
+        { checked: false, counties: [] },
+      ),
+    ).toBeNull()
+  })
+
+  // Only a township needs it: a municipal office is unaffected.
+  it('does not require the check for a municipal office', () => {
+    expect(
+      countyCheckConflict(
+        { office: 'Moab City Council', state: 'UT' },
+        { code_found: true, data_quality: 'ok' },
+        { checked: false, counties: [] },
       ),
     ).toBeNull()
   })

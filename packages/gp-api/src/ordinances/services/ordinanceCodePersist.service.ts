@@ -14,6 +14,8 @@ import { FIND_EXISTING_ORDINANCES } from '../ordinances.constants'
 import { ORDINANCE_EVIDENCE_TOOLS } from '../findExistingOrdinancesAgent/ordinanceEvidence'
 import {
   contradictionWithInput,
+  countyCheckConflict,
+  countyCheckFor,
   townshipConflict,
   townshipEvidenceFor,
 } from '../findExistingOrdinancesAgent/classifyJurisdiction.tool'
@@ -256,11 +258,17 @@ export class OrdinanceCodePersistService extends createPrismaBase(
         ),
         ORDINANCE_EVIDENCE_TOOLS,
       )
-      const conflict = townshipConflict(
-        storedInput.data,
-        output,
-        townshipEvidenceFor(storedInput.data, observed),
-      )
+      const conflict =
+        townshipConflict(
+          storedInput.data,
+          output,
+          townshipEvidenceFor(storedInput.data, observed),
+        ) ??
+        countyCheckConflict(
+          storedInput.data,
+          output,
+          countyCheckFor(storedInput.data, observed),
+        )
       if (conflict) throw new Error(conflict.problems.join(' '))
       // The prose-only check remains ONLY for what tool evidence cannot see: a
       // state-level seat, which is an input property rather than an observation.

@@ -28,11 +28,13 @@ export type OrdinanceSearchPurpose =
   | 'codeDiscovery'
   | 'chapterListing'
   | 'officialPage'
+  | 'countyAlternatives'
 
 export const ORDINANCE_SEARCH_PURPOSES: readonly OrdinanceSearchPurpose[] = [
   'codeDiscovery',
   'chapterListing',
   'officialPage',
+  'countyAlternatives',
 ]
 
 // A bare hostname, which is all the candidate-local purposes accept. Not a URL:
@@ -111,6 +113,15 @@ export const buildOrdinanceQuery = (
       // plural alternatives are what surface "general bylaws" for New England
       // towns and county codes for county offices without a second search.
       return `${where} code of ordinances OR municipal code OR city code OR general bylaws`
+    case 'countyAlternatives':
+      // Deliberately NOT pinned to the host the run likes: the question is how
+      // many townships carry this name in this state, so the query has to reach
+      // the others. Plural township terms plus the state is what surfaces a
+      // county in the snippet of a same-named township the run has not seen.
+      // The judge's a10 shows why this search must exist: the run found Morris,
+      // ignored Burlington and Warren it had already seen, and recorded Morris
+      // as found.
+      return `"${place}" ${state} township OR municipality OR "town of"`
     case 'chapterListing':
       // Aimed at a code host's own table of contents: codifier title pages are
       // titled by chapter/title, so asking for the listing is what returns
