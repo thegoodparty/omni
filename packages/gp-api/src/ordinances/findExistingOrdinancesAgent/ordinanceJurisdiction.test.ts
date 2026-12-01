@@ -4,6 +4,7 @@ import {
   countiesObservedForPlace,
   townshipEvidenceFor,
 } from './classifyJurisdiction.tool'
+import { boundObserved } from '@/agents/aiSdkLoop'
 
 // The derivation the prompt describes, computed. The judge found a state seat
 // return a found code and a township settle on a guessed county; both are
@@ -355,5 +356,59 @@ describe('townshipEvidenceFor', () => {
         twoCounties,
       ).conflicted,
     ).toBe(false)
+  })
+})
+
+// The evidence a resumed run sees must be the same evidence a live run sees.
+// `boundObserved` filters to the validator's tools first, so a run's own page
+// reads cannot push an early collision out of the seed — the bug where the same
+// run was refused while live and accepted after a deploy.
+describe('countiesObservedForPlace under bounding', () => {
+  it('keeps an early collision behind 30 irrelevant page reads', () => {
+    const irrelevant = Array.from({ length: 30 }, (_, i) => ({
+      toolName: 'readCodePdf',
+      // Each one is large enough to have blown the byte cap on its own.
+      value: { content: 'x'.repeat(20_000), page: i },
+    }))
+    const collision = {
+      toolName: 'lookupMunicodeCode',
+      value: {
+        ok: true,
+        match: 'ambiguous',
+        state: 'NJ',
+        candidates: [
+          { client_name: 'Washington Township, Morris County' },
+          { client_name: 'Washington Township, Warren County' },
+        ],
+      },
+    }
+
+    // Oldest first, as the loop accumulates them: the collision came first.
+    const observed = [collision, ...irrelevant]
+    const bounded = boundObserved(observed, ['lookupMunicodeCode', 'webSearch'])
+
+    expect(bounded.map((result) => result.toolName)).toEqual([
+      'lookupMunicodeCode',
+    ])
+    expect(
+      countiesObservedForPlace('Washington Township', 'NJ', bounded).sort(),
+    ).toEqual(['morris', 'warren'])
+  })
+
+  it('does not let one oversized irrelevant result erase older valid evidence', () => {
+    const observed = [
+      { toolName: 'webSearch', value: { results: [] } },
+      { toolName: 'fetchPage', value: { content: 'y'.repeat(400_000) } },
+    ]
+
+    const bounded = boundObserved(observed, ['lookupMunicodeCode', 'webSearch'])
+
+    expect(bounded.map((result) => result.toolName)).toEqual(['webSearch'])
+  })
+
+  it('reads no evidence at all when the validator declares no tools', () => {
+    expect(
+      boundObserved([{ toolName: 'lookupMunicodeCode', value: {} }], undefined),
+    ).toEqual([])
   })
 })

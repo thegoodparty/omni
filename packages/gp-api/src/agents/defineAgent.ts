@@ -42,9 +42,14 @@ export type AgentDefinition<
   validateOutput?(
     output: z.infer<O>,
     input: z.infer<I>,
-    // What the run's tools actually returned, newest first and bounded.
+    // What the run's tools actually returned, narrowed to
+    // `validateOutputTools`, newest first and bounded.
     observed: ObservedToolResult[],
   ): { problems: string[] } | null
+  // The tools `validateOutput` reads. Evidence is filtered to these BEFORE any
+  // count or byte bound, so unrelated page reads in the same run cannot crowd
+  // them out; declare exactly what the check parses.
+  validateOutputTools?: readonly string[]
   // Saves the validated output where the product reads it. It can run twice
   // for one run, so make it an upsert.
   onArtifact: (
@@ -72,9 +77,10 @@ export const defineAgent = <
 >(
   definition: AgentDefinition<I, O>,
 ): AgentDefinition => {
-  const { onFailure, validateOutput, ...rest } = definition
+  const { onFailure, validateOutput, validateOutputTools, ...rest } = definition
   return {
     ...rest,
+    ...(validateOutput && { validateOutputTools }),
     ...(validateOutput && {
       // Typed here, untyped for the registry: the loop hands both as `unknown`,
       // and this is the one place they become the agent's own shapes.

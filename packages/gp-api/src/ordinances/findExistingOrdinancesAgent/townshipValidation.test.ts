@@ -80,6 +80,7 @@ const townshipAgent = defineAgent({
   },
   validateOutput: (output, input, observed) =>
     townshipConflict(input, output, townshipEvidenceFor(input, observed)),
+  validateOutputTools: ['lookupMunicodeCode', 'webSearch'],
   onArtifact: async () => undefined,
 })
 
@@ -262,6 +263,7 @@ describe('the township rule at submit', () => {
       },
       validateOutput: (output, input, observed) =>
         townshipConflict(input, output, townshipEvidenceFor(input, observed)),
+      validateOutputTools: ['lookupMunicodeCode', 'webSearch'],
       onArtifact: async () => undefined,
     })
     AGENTS.townshipUniqueTestAgent = singleCounty

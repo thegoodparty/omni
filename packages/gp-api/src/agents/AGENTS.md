@@ -24,7 +24,7 @@ conversation: no stages. Chat agents stay on `src/chats` for now.
 | `tools/agentBrowser.service.ts` | One AgentCore Browser session per render, stopped every time; one at a time and five a run                       |
 | `tools/agentWeb.service.ts`     | Plain HTTP behind the private-address guard, on every redirect hop                                               |
 | `tools/queryDatabricks.ts`      | `databricksTool({ tables, maxRows, dimensions, scope })`: one scoped, aggregate-only read off the manifest scope |
-| `agentRunRoutes.controller.ts`  | `POST /v1/agents/:name/runs`, `GET /v1/agents/runs/:runId` — the judge's door, dev and previews only            |
+| `agentRunRoutes.controller.ts`  | `POST /v1/agents/:name/runs`, `GET /v1/agents/runs/:runId` — the judge's door, dev and previews only             |
 
 Agents live with their product: `trending_issues` is
 `src/communityIssues/trendingIssuesAgent/`, `top_community_issues` is
@@ -194,7 +194,7 @@ pass, because then one caller that forgets starts runs no query can serve.
   count of people rather than a way around the floor: the constituent-data
   tools' own `sumCountsPeople` decides it, and only a `CASE` whose every branch
   yields `1`, `0` or `NULL` passes. `SUM(hs_x)`, `SUM(CASE WHEN … THEN hs_x
-  END)` and `COUNT_IF` are refused. A `SUM` that passes is held to the floor as
+END)` and `COUNT_IF` are refused. A `SUM` that passes is held to the floor as
   a count of people, because `findPeopleCountColumns` names its column and
   `scrubResults` masks it below `minCellSize` exactly as it masks a `COUNT`. An
   agent lists the coarse dimensions it reasons about — `Active` and the like —

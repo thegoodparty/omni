@@ -58,6 +58,9 @@ export const findExistingOrdinancesAgent = defineAgent({
   // county and most townships are unique.
   validateOutput: (output, input, observed) =>
     townshipConflict(input, output, townshipEvidenceFor(input, observed)),
+  // The only two results that can carry a county. Declared so the evidence
+  // bound applies to them instead of to the run's page reads.
+  validateOutputTools: ['lookupMunicodeCode', 'webSearch'],
   // The same ingest the PMF Engine's result consumer runs: the artifact's
   // province checks, the per-org advisory lock, the older-run guard and
   // never-regress all live in one place so both engines reach them.

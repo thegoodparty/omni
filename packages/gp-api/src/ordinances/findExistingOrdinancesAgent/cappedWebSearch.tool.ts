@@ -182,7 +182,16 @@ export class OrdinanceSearchService {
     ctx: ToolContext,
   ): Promise<OrdinanceSearchResult> {
     const spend = this.spendFor(ctx.runId)
+    // Every await this method needs happens BEFORE the checks below, so the
+    // check-and-charge at the end is one synchronous block. A parallel call in
+    // the same step resumes on the same event-loop turn either side of it and
+    // cannot read the headroom this one is about to spend.
     if (spend.saved === null) await this.seed(ctx.runId, spend)
+    const runInput = await this.prisma.agentRun.findUnique({
+      where: { id: ctx.runId },
+      select: { input: true },
+    })
+    const classified = jurisdictionOfRunInput(runInput?.input)
 
     const saved = spend.saved ?? []
     if (saved.length + spend.charged.length >= MAX_ORDINANCE_SEARCHES_PER_RUN) {
@@ -247,17 +256,13 @@ export class OrdinanceSearchService {
       }
     }
 
-    const runInput = await this.prisma.agentRun.findUnique({
-      where: { id: ctx.runId },
-      select: { input: true },
-    })
-    const classified = jurisdictionOfRunInput(runInput?.input)
     if (!classified) {
       return { ok: false, reason: 'no_jurisdiction' }
     }
 
-    // Charged before the request, with no await between the read and the
-    // charge, so a parallel call cannot read the same headroom.
+    // The only synchronous stretch: the checks above and this charge run with no
+    // await between them, so two parallel calls cannot both see the same
+    // headroom. Anything awaited must stay above it (see the top of the method).
     spend.charged.push(purpose)
 
     const query = buildOrdinanceQuery(
@@ -266,6 +271,11 @@ export class OrdinanceSearchService {
       classified.state,
       purpose === 'codeDiscovery' ? undefined : host,
     )
+    if (!query) {
+      // Unreachable for a classified input, which always has a non-empty place,
+      // but the safe answer is to refuse rather than search for nothing.
+      return { ok: false, reason: 'no_jurisdiction' }
+    }
     const result = await braveSearch(
       query,
       resultsForPurpose(purpose),

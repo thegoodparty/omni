@@ -174,6 +174,14 @@ shim, and no write grant for a bucket only the TOC read wanted
   `ToolRefusalError('input_conflict')`, so the model sees it as a fixable error
   and corrects in the same run rather than the run failing. Only this agent
   declares it today.
+  - **Evidence is bounded per the validator's own tools.** The definition
+    declares `validateOutputTools` (`lookupMunicodeCode`, `webSearch` here), and
+    `boundObserved` filters to those BEFORE the 24-result / 256 KB cap. Filtering
+    after the bound let a run's page reads push an early collision out of a
+    resumed seed, so the same run was refused while live and accepted after a
+    deploy; an oversized result is now skipped rather than ending the walk, so it
+    cannot erase older valid evidence either. Live and resumed runs see the same
+    list.
   - The rule reads **observed tool results**, not the model's prose.
     `aiSdkLoop` accumulates what each tool actually returned (per attempt, seeded
     from a resume's saved rows — the same reason the warehouse counter lives
@@ -189,6 +197,20 @@ shim, and no write grant for a bucket only the TOC read wanted
       "…Township Hall") and this run's state by code or full name, and must not
       name a different state. The query string and the URL are never read.
     A URL alone, another place, and a county in another state are not evidence.
+  - **The search cap and the charge are one synchronous block.** Every await in
+    `OrdinanceSearchService.search` (the seed and the run-input read) happens
+    before the cap, purpose and ordering checks, so two parallel calls in one
+    step cannot both see the same headroom. That matters because the AI SDK runs
+    a step's tool calls together and the prompt asks for parallel calls.
+  - **`place` reaches Brave only as an allowlisted literal.** It comes from the
+    free-text `office`, and an office with no governing-body phrase comes through
+    whole. `querySafePlace` keeps letters (any script), digits, spaces and
+    `. , ' & / -`, drops everything else (quotes, colons, parens, backslashes,
+    `|`, `*`, `+`, `~`, `!`), strips bare `OR`/`AND`/`NOT`, caps at
+    `MAX_PLACE_CHARS` (64) and returns null when nothing survives — the caller
+    then refuses rather than searching for nothing. The query quotes the result
+    as a phrase, so a surviving word cannot act as an operator. No `site:`,
+    quote or `OR` from an office can steer a search.
   - It fires only when that evidence shows two or more distinct counties, the
     input named none, and the output claims `code_found: true` with a
     `data_quality` other than `ambiguous`. It never fires on the word

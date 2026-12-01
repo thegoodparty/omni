@@ -83,15 +83,19 @@ const WarehouseResultSchema = z.object({
 // against evidence needs what the tools returned, not the model's prose.
 export type ObservedToolResult = { toolName: string; value: unknown }
 
-// Results are bounded on purpose: a run can call a tool many times and a hook
-// only needs enough to see whether the same thing was reported twice. Largest
-// payload last is not meaningful here, so these are the most recent.
+// The bound applies AFTER the results are narrowed to the tools the validator
+// reads, and only those. Bounding everything first let a run's own page reads
+// (10k characters each, up to 120 steps) push an early two-candidate codifier
+// answer out of a resumed seed, so the same run was refused while it stayed
+// live and accepted after a deploy. No such tool can be called many times here
+// anyway: the search cap is two.
 const MAX_OBSERVED_RESULTS = 24
 const MAX_OBSERVED_BYTES = 256 * 1024
 
 // Every tool result in the run's messages, including the rows a killed attempt
-// left behind (a resume reloads them). Bounded by count and by serialized size,
-// newest first, so a hook never holds the whole transcript.
+// left behind (a resume reloads them). Unbounded: `boundObserved` is applied
+// once the validator's own tools are known, so the count and byte caps only ever
+// drop results the validator would have read.
 export const observedToolResults = (
   messages: ModelMessage[],
 ): ObservedToolResult[] => {
@@ -108,12 +112,27 @@ export const observedToolResults = (
       }
     }
   }
+  return found
+}
+
+// The evidence a validator sees: only its declared tools, newest first, capped
+// by count and by serialized size. A result over the byte cap is skipped rather
+// than ending the walk, so one oversized entry cannot erase the older valid
+// ones behind it. Both the live accumulator and a resumed seed pass through
+// this, so a run sees the same evidence either way.
+export const boundObserved = (
+  results: ObservedToolResult[],
+  tools: readonly string[] | undefined,
+): ObservedToolResult[] => {
+  if (!tools || tools.length === 0) return []
+  const relevant = results.filter((result) => tools.includes(result.toolName))
   const bounded: ObservedToolResult[] = []
   let bytes = 0
-  for (const result of found.reverse()) {
+  for (const result of [...relevant].reverse()) {
     if (bounded.length >= MAX_OBSERVED_RESULTS) break
-    bytes += JSON.stringify(result).length
-    if (bytes > MAX_OBSERVED_BYTES) break
+    const size = JSON.stringify(result).length
+    if (bytes + size > MAX_OBSERVED_BYTES) continue
+    bytes += size
     bounded.push(result)
   }
   return bounded
@@ -248,6 +267,9 @@ export type AgentLoopArgs = {
     input: { organizationSlug: string },
     observed: ObservedToolResult[],
   ) => { problems: string[] } | null
+  // The tools `validateOutput` reads. Evidence is narrowed to these before any
+  // bound applies, so a run's page reads cannot crowd them out.
+  validateOutputTools?: readonly string[]
   // The run's stored input, for a check that has to compare the two.
   runInput?: unknown
   toolContext: Omit<ToolContext, 'stepKey'>
@@ -335,8 +357,9 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
             // What the run's tools actually returned, so a hook can check a
             // claim against evidence instead of against the model's own prose.
             // Includes results from the step in flight, which `messages` does
-            // not hold yet.
-            observed,
+            // not hold yet, and is narrowed and bounded exactly as a resumed
+            // seed would be.
+            boundObserved(observed, args.validateOutputTools),
           )
         : null
     if (inputAware && inputAware.problems.length > 0) {

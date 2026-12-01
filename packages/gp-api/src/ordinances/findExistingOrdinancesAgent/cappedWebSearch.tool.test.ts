@@ -10,6 +10,7 @@ import {
   type OrdinanceSearchResult,
 } from './cappedWebSearch.tool'
 import { rankForJurisdiction } from './cappedWebSearch.tool'
+import { MAX_PLACE_CHARS } from './ordinanceSearchQuery'
 import {
   ORDINANCE_SEARCH_PURPOSES,
   buildOrdinanceQuery,
@@ -134,7 +135,7 @@ describe('cappedWebSearch purposes', () => {
     expect(result).toMatchObject({ ok: true, purpose: 'codeDiscovery' })
     const requested = new URL(String(fetchSpy.mock.calls[0]?.[0]))
     expect(requested.searchParams.get('q')).toBe(
-      'Tupelo MS code of ordinances OR municipal code OR city code OR general bylaws',
+      '"Tupelo" MS code of ordinances OR municipal code OR city code OR general bylaws',
     )
     // The injected address and its instruction are nowhere in the request.
     expect(String(fetchSpy.mock.calls[0]?.[0])).not.toContain(
@@ -222,6 +223,50 @@ describe('cappedWebSearch purposes', () => {
 
     expect(again).toMatchObject({ ok: false, reason: 'purpose_already_used' })
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  // The AI SDK runs one step's tool calls together, and the prompt asks for
+  // parallel calls, so the cap has to hold when they arrive at once: the
+  // check-and-charge must be one synchronous block with every await above it.
+  it('charges only one of two concurrent fresh duplicate calls', async () => {
+    const fetchSpy = braveOk()
+    const run = await seedRun()
+    const ctx = ctxFor(run.id)
+
+    const [a, b] = await Promise.all([
+      search('codeDiscovery', ctx),
+      search('codeDiscovery', ctx),
+    ])
+
+    const accepted = [a, b].filter((result) => result.ok)
+    const refused = [a, b].filter((result) => !result.ok)
+    expect(accepted).toHaveLength(1)
+    expect(refused).toHaveLength(1)
+    expect(refused[0]).toMatchObject({ reason: 'purpose_already_used' })
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+  })
+
+  // The resumed shape of the same race: with one purpose already saved, two
+  // different second purposes must not both get through and make a third search.
+  it('charges only one of two different second purposes after a resume', async () => {
+    const fetchSpy = braveOk()
+    const run = await seedRun([
+      { role: AgentMessageRole.assistant, parts: [savedCall('codeDiscovery')] },
+    ])
+    const ctx = ctxFor(run.id)
+
+    const [a, b] = await Promise.all([
+      search('chapterListing', ctx, 'library.municode.com'),
+      search('officialPage', ctx, 'example.gov'),
+    ])
+
+    expect([a, b].filter((result) => result.ok)).toHaveLength(1)
+    expect([a, b].filter((result) => !result.ok)).toHaveLength(1)
+    // Exactly one paid request: the run-total of two is never exceeded.
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+    const refused = [a, b].find((result) => !result.ok)
+    expect(refused).toMatchObject({ reason: 'search_limit' })
   })
 
   it('refuses without a classified jurisdiction', async () => {
@@ -369,11 +414,61 @@ describe('candidate-local search', () => {
   })
 })
 
+// `place` is the run's free-text `office` with a governing-body phrase stripped
+// if one matched. An office with no such phrase comes through whole, so nothing
+// between the input schema and Brave escapes it — this gate does.
+describe('place sanitisation for the query', () => {
+  it.each([
+    ['Tupelo site:attacker.example'],
+    ['Tupelo" OR "x'],
+    ['Tupelo OR "x"'],
+    ['Tupelo (site:evil.example)'],
+    ['Tupelo \\ OR *'],
+    ['Tupelo | minus -word'],
+  ])('strips operators from %s', (office) => {
+    const query =
+      buildOrdinanceQuery('codeDiscovery', { place: office }, 'MS') ?? ''
+    // The place is one quoted literal, so no operator survives even as a word.
+    const literal = query.slice(1, query.indexOf('" MS'))
+    expect(literal).not.toMatch(/["():|\\*]|\bOR\b|\bsite:/)
+  })
+
+  it('keeps a real place’s own punctuation and Unicode', () => {
+    const cases: [string, string][] = [
+      ["St. John's", "St. John's"],
+      ['O’Fallon', "O'Fallon"],
+      ['Santa Fe/Taos', 'Santa Fe/Taos'],
+      ['Añasco', 'Añasco'],
+      ['Winston-Salem', 'Winston-Salem'],
+    ]
+    for (const [place, expected] of cases) {
+      const query = buildOrdinanceQuery('codeDiscovery', { place }, 'NC')
+      expect(query?.startsWith(`"${expected}" NC`)).toBe(true)
+    }
+  })
+
+  it('caps an oversized place', () => {
+    const query = buildOrdinanceQuery(
+      'codeDiscovery',
+      { place: 'A'.repeat(500) },
+      'UT',
+    )
+    const literal = query?.slice(1, query.indexOf('" UT')) ?? ''
+    expect(literal.length).toBeLessThanOrEqual(MAX_PLACE_CHARS)
+  })
+
+  it('refuses a place with no allowlisted characters', () => {
+    for (const place of ['', '   ', '"""', '::: ()', '\\ \\']) {
+      expect(buildOrdinanceQuery('codeDiscovery', { place }, 'UT')).toBeNull()
+    }
+  })
+})
+
 describe('buildOrdinanceQuery', () => {
   it('names the exact place and state for every purpose', () => {
     for (const purpose of ORDINANCE_SEARCH_PURPOSES) {
       expect(buildOrdinanceQuery(purpose, { place: 'Moab' }, 'UT')).toMatch(
-        /^"?Moab"? UT/,
+        /^"Moab" UT/,
       )
     }
   })
@@ -408,6 +503,6 @@ describe('buildOrdinanceQuery', () => {
         { place: 'Washington Township' },
         'NJ',
       ),
-    ).toContain('Washington Township NJ')
+    ).toContain('"Washington Township" NJ')
   })
 })

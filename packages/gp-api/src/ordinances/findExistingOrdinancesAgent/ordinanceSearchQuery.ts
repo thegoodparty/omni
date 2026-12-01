@@ -43,8 +43,46 @@ const HOSTNAME = /^(?!-)[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})+$/i
 export const isBareHostname = (value: string): boolean =>
   HOSTNAME.test(value) && value.length <= 253
 
+// A place as it may appear inside a Brave query: letters (any script), digits,
+// spaces and a small allowlist of separators a real place name contains. Every
+// character that could act as query syntax — quotes, colons, parentheses,
+// backslashes, `|`, `+`, `~`, `*`, `!` — is dropped, so a free-text office
+// cannot smuggle `site:` or close a quoted phrase and add `OR`. A hyphen is
+// allowed because real places use one (Winston-Salem), and a lone hyphen is
+// harmless once the operators above are gone. The allowlisted set is the only
+// thing the length cap applies to, so a padded input cannot smuggle past it.
+const PLACE_ALLOWED = /[\p{L}\p{N} .,'’&/-]/gu
+
+// Brave's boolean keywords are ordinary words in no place name, so a malformed
+// office cannot leave one behind for the quoting to merely contain.
+const OPERATOR_WORDS = /\b(OR|AND|NOT)\b/gi
+export const MAX_PLACE_CHARS = 64
+
+// The literal, allowlisted form of a place for query construction. Returns null
+// when nothing usable survives, so a caller refuses rather than searching for
+// an empty or operator-only string.
+export const querySafePlace = (place: string): string | null => {
+  const stripped = place
+    // Straight apostrophes first: NFKC folds `’` to `'`, which the allowlist
+    // then keeps, so a curly quote is a name character and not dropped.
+    .replace(/[’‘]/g, "'")
+    .normalize('NFKC')
+    .match(PLACE_ALLOWED)
+    ?.join('')
+    .replace(OPERATOR_WORDS, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s.,'&/-]+|[\s.,'&/-]+$/g, '')
+    .slice(0, MAX_PLACE_CHARS)
+    .trim()
+  return stripped ? stripped : null
+}
+
 // The query for a purpose, from the classification alone, or — for the two
 // candidate-local purposes — aimed at a host the run has already seen.
+//
+// `place` comes from the run's free-text `office`, so it is passed through
+// `querySafePlace` first. A raw value can carry `site:` or a closing quote plus
+// `OR`, which would steer the search; this is the one gate that stops it.
 //
 // `site:` is what makes the second search genuinely different rather than a
 // longer phrasing of the first: it restricts the same request to one directory,
@@ -56,8 +94,17 @@ export const buildOrdinanceQuery = (
   jurisdiction: Pick<Jurisdiction, 'place'>,
   state: string,
   host?: string | null,
-): string => {
-  const where = `${jurisdiction.place} ${state}`
+): string | null => {
+  // The only place the free-text office reaches a query, and the only gate that
+  // keeps it literal. Nothing usable left means no query: the caller refuses
+  // rather than spending a search on an empty or operator-only string.
+  const place = querySafePlace(jurisdiction.place)
+  if (!place) return null
+  // Quoted as a literal phrase everywhere: the allowlist above already removes
+  // query syntax, and this closes the one case it cannot — a surviving operator
+  // WORD like "OR" inside a malformed office. Inside quotes Brave reads it as
+  // text, and the alternatives this file adds stay outside the quotes.
+  const where = `"${place}" ${state}`
   switch (purpose) {
     case 'codeDiscovery':
       // Broad by design: this is the one query that has to find the HOST. The
@@ -79,9 +126,7 @@ export const buildOrdinanceQuery = (
       // `cityofmelbournear.gov` sat in the results. Quoting the place keeps a
       // same-named bigger city from crowding it out; a host is accepted when the
       // run already saw one, never required.
-      return `"${jurisdiction.place}" ${state} official city website${
-        host ? ` site:${host}` : ''
-      }`
+      return `${where} official city website${host ? ` site:${host}` : ''}`
   }
 }
 
