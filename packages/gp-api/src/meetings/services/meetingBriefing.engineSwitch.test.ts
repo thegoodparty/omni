@@ -25,6 +25,7 @@ import { MeetingBriefingsService } from './meetingBriefings.service'
 const service = useTestService({ jobs: true })
 
 const BRIEFING = 'meeting_briefing'
+const SCHEDULE = 'meeting_schedule'
 
 const seedOrg = async (orgSlug: string) => {
   await service.prisma.organization.create({
@@ -426,10 +427,11 @@ describe('meeting_briefing dispatch switch', () => {
 
 describe('a test-user or test-mode organization is refused on the native engine', () => {
   // `AgentsService.run` does not refuse these orgs; the meetings guards do, in
-  // two places — `startUserAgendaRun` (cron, manual, URL paste) returns
-  // undefined, and `resolveUserAgendaDispatch` (upload, finalize) throws. A
-  // regression here starts paid agent runs for test orgs and no other test
-  // would notice.
+  // three places — `startUserAgendaRun` (cron, manual, URL paste) returns
+  // undefined, `resolveUserAgendaDispatch` (upload, finalize) throws, and
+  // `startScheduleRun` has its own copy of the check because the schedule has a
+  // separate dispatcher. A regression in any of them starts paid agent runs for
+  // test orgs, and no other test would notice.
   beforeEach(() => {
     vi.stubEnv('AGENTS_ON_GP_API', BRIEFING)
   })
@@ -491,6 +493,57 @@ describe('a test-user or test-mode organization is refused on the native engine'
     )
 
     expect(result.status).toBe(409)
+    expect(
+      await service.prisma.agentRun.count({
+        where: { organizationSlug: orgSlug },
+      }),
+    ).toBe(0)
+  })
+
+  it('does not dispatch a manual schedule for a test-mode org', async () => {
+    // `meeting_schedule` has its own dispatcher and its own copy of the guard,
+    // so the briefing tests above say nothing about it. Same real switch, real
+    // `AgentsService.run`, and the assertion is that no AgentRun is created.
+    vi.stubEnv('AGENTS_ON_GP_API', SCHEDULE)
+    const orgSlug = `guard-schedule-manual-${Date.now()}`
+    const eo = await testModeOrg(orgSlug)
+    serveContext()
+    const agentsRun = vi.spyOn(service.app.get(AgentsService), 'run')
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .dispatchManual(eo.id, 'schedule')
+
+    expect(agentsRun).not.toHaveBeenCalled()
+    expect(
+      await service.prisma.agentRun.count({
+        where: { organizationSlug: orgSlug },
+      }),
+    ).toBe(0)
+  })
+
+  it('does not dispatch an automatic schedule for a test-mode org', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', SCHEDULE)
+    // Without this the office-created hook returns before it reaches any
+    // dispatcher, and the test would pass for the wrong reason.
+    vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
+    const orgSlug = `guard-schedule-auto-${Date.now()}`
+    const eo = await testModeOrg(orgSlug)
+    await service.prisma.electedOffice.update({
+      where: { id: eo.id },
+      data: { onboardingCompletedAt: new Date() },
+    })
+    serveContext()
+    const agentsRun = vi.spyOn(service.app.get(AgentsService), 'run')
+
+    // The office-created hook is the path that fires the first schedule.
+    await service.app.get(MeetingBriefingsService).onElectedOfficeCreated(
+      await service.prisma.electedOffice.findUniqueOrThrow({
+        where: { id: eo.id },
+      }),
+    )
+
+    expect(agentsRun).not.toHaveBeenCalled()
     expect(
       await service.prisma.agentRun.count({
         where: { organizationSlug: orgSlug },

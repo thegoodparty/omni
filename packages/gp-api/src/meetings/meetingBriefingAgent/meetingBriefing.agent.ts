@@ -67,6 +67,18 @@ export const unsupportedMeanRefusal = (
         voter_count: number
       } | null
     }
+    research: {
+      full_treatment: {
+        haystaq_detail?: {
+          haystaq_status: string
+          haystaq_column?: string | null
+          city_mean_score?: number | null
+          district_mean_score?: number | null
+          city_voter_count?: number | null
+          district_voter_count?: number | null
+        } | null
+      } | null
+    }
   }>,
   observed: readonly ObservedToolResult[],
 ): string | null => {
@@ -89,6 +101,49 @@ export const unsupportedMeanRefusal = (
         `which no sentimentMean result in this run returned. Call ` +
         `sentimentMean with that column and report the mean it gives you, ` +
         `or set the section to null.`
+      )
+    }
+
+    // The research detail carries the same figures, so it is held to the same
+    // evidence. `city_*` is deprecated and has no source: it stays null.
+    const detail = item.research.full_treatment?.haystaq_detail
+    if (!detail || detail.haystaq_status !== 'ok') continue
+    const districtMean = detail.district_mean_score ?? null
+    const districtCount = detail.district_voter_count ?? null
+    if (detail.city_mean_score != null || detail.city_voter_count != null) {
+      return (
+        `items[${item.id}].research.full_treatment.haystaq_detail sets a ` +
+        `deprecated city_* figure (${detail.city_mean_score ?? detail.city_voter_count}); ` +
+        `leave city_mean_score and city_voter_count null.`
+      )
+    }
+    // The scope is whatever the tool reported for this column: a run that only
+    // ever got a state mean must not record a district figure.
+    const districtScoped = results.some(
+      (result) =>
+        result.column === detail.haystaq_column && result.scope === 'district',
+    )
+    if (!districtScoped && (districtMean !== null || districtCount !== null)) {
+      return (
+        `items[${item.id}].research.full_treatment.haystaq_detail reports a ` +
+        `district figure, but no sentimentMean result for ` +
+        `${detail.haystaq_column} was district-scoped; use the state mean or ` +
+        `leave the detail null.`
+      )
+    }
+    if (districtMean === null && districtCount === null) continue
+    const detailMatch = results.some(
+      (result) =>
+        result.column === detail.haystaq_column &&
+        (districtMean === null || result.mean_score === districtMean) &&
+        (districtCount === null || result.voter_count === districtCount),
+    )
+    if (!detailMatch) {
+      return (
+        `items[${item.id}].research.full_treatment.haystaq_detail reports ` +
+        `district_mean_score ${districtMean} / district_voter_count ${districtCount} ` +
+        `for ${detail.haystaq_column}, which no sentimentMean result in this ` +
+        `run returned for that column.`
       )
     }
   }

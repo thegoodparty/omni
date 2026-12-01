@@ -14,6 +14,7 @@ import { CommunityIssueDispatchService } from '@/communityIssues/services/commun
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
 import { BriefingItemLinksService } from './briefingItemLinks.service'
+import { DashboardCardsService } from '@/dashboardCards/services/dashboardCards.service'
 // Imported after useTestService: analytics.service sits on a circular import
 // chain (analytics -> users -> campaigns -> analytics) and must not be the
 // first app-graph module evaluated, or Nest sees an undefined DI token.
@@ -2372,6 +2373,64 @@ describe('MeetingBriefingsService.dispatchManual', () => {
   })
 })
 
+// A publishable artifact that carries a claim and a location hint, so a run
+// that wrongly proceeds has something to fire on.
+const publishedArtifact = (date: string) => ({
+  briefing_status: 'agenda_provided_by_user',
+  meeting_date: date,
+  meeting_time: '19:00',
+  meeting_timezone: 'America/Chicago',
+  meeting_name: 'City Council',
+  location: 'Council Chambers',
+  items: [
+    {
+      id: 'item_001',
+      item_number: '1',
+      title: 'Budget amendment',
+      tier: 'featured',
+      vote_required: true,
+      tier_reason: ['vote_required'],
+      display: {
+        summary: 'A vote on the amendment.',
+        constituent_sentiment: null,
+        recent_news: null,
+        budget_impact: null,
+        talking_points: [{ text: 'Ask staff.', why: 'Not in the packet.' }],
+      },
+      research: {
+        raw_context: [
+          {
+            chunk_id: 'item_001_p001',
+            item_id: 'item_001',
+            item_title: 'Budget amendment',
+            tier: 'featured',
+            source_id: 'src-1',
+            pages: [1],
+            text: 'The amendment appropriates $100.',
+          },
+        ],
+        full_treatment: null,
+      },
+    },
+  ],
+  claims: [],
+  sources: [
+    {
+      id: 'src-1',
+      name: 'Agenda packet',
+      url: 'https://example.gov/replaced.pdf',
+      source_type: 'agenda_packet',
+      retrieved_at: '2026-06-10T00:00:00.000Z',
+      retrieved_text_or_snapshot: 'The amendment appropriates $100.',
+    },
+  ],
+  run_metadata: {
+    agenda_packet_url: 'https://example.gov/replaced.pdf',
+    agenda_availability: 'full_packet',
+    discovered_agenda_location: 'https://example.gov/replaced-hint',
+  },
+})
+
 const seedOrgAndCampaignForLoc = async (orgSlug: string) => {
   await seedOrgAndCampaign(orgSlug, { positionId: `br-pos-${orgSlug}` })
   return service.prisma.electedOffice.create({
@@ -2818,6 +2877,93 @@ describe('MeetingBriefingsService location hints', () => {
         where: { electedOfficeId: eo.id },
       }),
     ).toBe(0)
+    expect(
+      await service.prisma.meetingResourceLocation.count({
+        where: { electedOfficeId: eo.id },
+      }),
+    ).toBe(0)
+  })
+
+  it('a run that loses the slot in-lock syncs no cards, links, analytics or hint', async () => {
+    // The regression: `writeBriefingRowFromArtifact`'s outcome was compared
+    // with `!wrote`, which is always false for a string, so `lost_slot` came
+    // back as `refused` — and the pickup analytics plus the location hint kept
+    // running for a run whose briefing nobody will ever see.
+    //
+    // This artifact carries a claim and a hint, so every downstream effect has
+    // something to fire on if the outcome is reported wrongly.
+    const orgSlug = `loc-lost-slot-${Date.now()}`
+    const eo = await seedOrgAndCampaignForLoc(orgSlug)
+    const paper = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: orgSlug,
+        experimentType: 'meeting_briefing',
+        status: ExperimentRunStatus.COMPLETED,
+        artifactBucket: 'briefing-bucket',
+        artifactKey: 'lost-slot.json',
+        params: {
+          meetingDate: '2026-06-10',
+          agendaPacketUrl: 'https://example.gov/replaced.pdf',
+          submissionId: 'submission-replaced',
+        },
+      },
+    })
+    await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-06-10'),
+        source: 'URL',
+        sourceUrl: 'https://example.gov/replaced.pdf',
+        uploadedByUserId: service.user.id,
+        experimentRunId: paper.runId,
+        submissionId: 'submission-replaced',
+      },
+    })
+    mockS3({
+      'lost-slot.json': JSON.stringify(publishedArtifact('2026-06-10')),
+    })
+
+    const track = vi.spyOn(service.app.get(AnalyticsService), 'track')
+    const cards = vi.spyOn(
+      service.app.get(DashboardCardsService),
+      'syncFromBriefing',
+    )
+    const links = vi.spyOn(
+      service.app.get(BriefingItemLinksService),
+      'syncLinksFromArtifact',
+    )
+
+    // The slot moves on after the early ownership check: every in-lock read
+    // finds no row naming this run.
+    const realTransaction = service.prisma.$transaction.bind(service.prisma)
+    vi.spyOn(service.prisma, '$transaction').mockImplementation(((
+      fn: (t: never) => Promise<unknown>,
+      ...rest: never[]
+    ) =>
+      realTransaction(
+        (async (t: never) => {
+          const scoped = t as {
+            userAgendaUpload: { findFirst: (a: never) => Promise<unknown> }
+          }
+          scoped.userAgendaUpload.findFirst = async () => null
+          return fn(t)
+        }) as never,
+        ...rest,
+      )) as never)
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onExperimentRunCompleted(paper)
+    vi.restoreAllMocks()
+
+    // Nothing was projected, nothing was tracked, nothing was hinted.
+    expect(cards).not.toHaveBeenCalled()
+    expect(links).not.toHaveBeenCalled()
+    expect(track).not.toHaveBeenCalledWith(
+      service.user.id,
+      'Briefing Assistant - Agenda Created',
+      expect.anything(),
+    )
     expect(
       await service.prisma.meetingResourceLocation.count({
         where: { electedOfficeId: eo.id },

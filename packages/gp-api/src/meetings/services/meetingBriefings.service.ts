@@ -2259,12 +2259,18 @@ export class MeetingBriefingsService extends createPrismaBase(
       })
       return 'published'
     })
-    if (!wrote) {
+    // `wrote` is the outcome, not a boolean: a string is always truthy, so
+    // `!wrote` never fired and `lost_slot` was reported as `refused` — which
+    // kept the pickup analytics and the location hint running for a run that
+    // had lost its slot.
+    if (wrote !== 'published') {
       this.logger.info(
-        { runId: run.runId },
-        "briefing row not written: the slot's submission is no longer this run's",
+        { runId: run.runId, outcome: wrote },
+        wrote === 'lost_slot'
+          ? "briefing row not written: the slot's submission is no longer this run's"
+          : 'briefing row not written: the artifact was not publishable',
       )
-      return 'refused'
+      return wrote
     }
 
     await this.trackAgendaPickedUp({

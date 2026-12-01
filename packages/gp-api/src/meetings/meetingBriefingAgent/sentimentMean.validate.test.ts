@@ -24,14 +24,31 @@ const observed = (
   },
 })
 
+const observedDistrict = (
+  column: string,
+  meanScore: number,
+  voterCount: number,
+): ObservedToolResult => ({
+  toolName: 'sentimentMean',
+  value: {
+    ok: true,
+    column,
+    mean_score: meanScore,
+    voter_count: voterCount,
+    scope: 'district',
+  },
+})
+
 const artifactWithMean = (
   column: string,
   meanScore: number,
   voterCount: number,
+  detail: Record<string, unknown> | null = null,
 ): unknown => ({
   items: [
     {
       id: 'item_001',
+      research: { full_treatment: detail ? { haystaq_detail: detail } : null },
       display: {
         summary: 'A vote.',
         constituent_sentiment: {
@@ -97,11 +114,75 @@ describe('the briefing agent refuses a mean no query returned', () => {
       items: [
         {
           id: 'item_001',
+          research: { full_treatment: null },
           display: { summary: 'A vote.', constituent_sentiment: null },
         },
       ],
     }
     expect(validate(artifact, [])).toBeNull()
+  })
+
+  it('accepts a district detail that matches a district-scoped result', () => {
+    expect(
+      validate(
+        artifactWithMean('hs_gun_control_support', 54.3, 812, {
+          haystaq_status: 'ok',
+          haystaq_column: 'hs_gun_control_support',
+          district_mean_score: 54.3,
+          district_voter_count: 812,
+          city_mean_score: null,
+          city_voter_count: null,
+        }),
+        [observedDistrict('hs_gun_control_support', 54.3, 812)],
+      ),
+    ).toBeNull()
+  })
+
+  it('refuses a district figure no district-scoped query returned', () => {
+    // The scope rule: a state mean must not be recorded as a district figure.
+    const refusal = validate(
+      artifactWithMean('hs_gun_control_support', 54.3, 812, {
+        haystaq_status: 'ok',
+        haystaq_column: 'hs_gun_control_support',
+        district_mean_score: 54.3,
+        district_voter_count: 812,
+        city_mean_score: null,
+        city_voter_count: null,
+      }),
+      [observed('hs_gun_control_support', 54.3, 812)],
+    )
+    expect(refusal).toContain('district-scoped')
+  })
+
+  it('refuses a research mean the query did not return', () => {
+    const refusal = validate(
+      artifactWithMean('hs_gun_control_support', 54.3, 812, {
+        haystaq_status: 'ok',
+        haystaq_column: 'hs_gun_control_support',
+        district_mean_score: 46,
+        district_voter_count: 5000,
+        city_mean_score: null,
+        city_voter_count: null,
+      }),
+      [observedDistrict('hs_gun_control_support', 54.3, 812)],
+    )
+    expect(refusal).toContain('district_mean_score')
+  })
+
+  it('refuses a deprecated city figure', () => {
+    // `city_*` has no source under the inline-catalog model: it stays null.
+    const refusal = validate(
+      artifactWithMean('hs_gun_control_support', 54.3, 812, {
+        haystaq_status: 'ok',
+        haystaq_column: 'hs_gun_control_support',
+        city_mean_score: 51.2,
+        city_voter_count: 400,
+        district_mean_score: 54.3,
+        district_voter_count: 812,
+      }),
+      [observedDistrict('hs_gun_control_support', 54.3, 812)],
+    )
+    expect(refusal).toContain('deprecated city')
   })
 
   it('ignores a failed sentimentMean result', () => {
