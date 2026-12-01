@@ -1221,7 +1221,7 @@ describe('buildCampaignManagerSystemPrompt', () => {
     )
     expect(prompt).toContain('Office: Nashville City Mayor')
     expect(prompt).toContain('Office level: COUNTY')
-    expect(prompt).toContain('Call the race by its office name above')
+    expect(prompt).toContain('Call the campaign by its office name above')
   })
 
   it('warns against describing a level-only race as a county-level office', () => {
@@ -1236,7 +1236,7 @@ describe('buildCampaignManagerSystemPrompt', () => {
     const prompt = buildCampaignManagerSystemPrompt(
       ctx({ officeName: 'Mayor', officeLevel: null }),
     )
-    expect(prompt).not.toContain('Call the race by its office name above')
+    expect(prompt).not.toContain('Call the campaign by its office name above')
     expect(prompt).not.toContain('Only the office level is on record')
   })
 

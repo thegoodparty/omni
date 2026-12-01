@@ -111,7 +111,7 @@ export interface CampaignManagerContext {
   primaryResult: string | null
   didWin: boolean | null
   // The SMS compliance cutoff from smsComplianceWindow, null when no campaign
-  // resolved. Closed means texting cannot be set up in time for this race.
+  // resolved. Closed means texting cannot be set up in time for this campaign.
   smsCompliance: SmsComplianceWindow | null
   // yyyy-MM-dd, 19 days before the general election; null without a date.
   smsCutoffDate: string | null
@@ -881,7 +881,7 @@ const textingClosedBlock = (ctx: CampaignManagerContext): string | null => {
   const deadline = `deadline to get verified for texting${date} has passed`
   return [
     'TEXTING IS CLOSED FOR THIS RACE (overrides every texting rule below):',
-    `- The ${deadline}. It falls 19 days before the general election, and this campaign did not file and pay for Pro by then. Verification takes about two weeks, so texting cannot be set up in time for this race.`,
+    `- The ${deadline}. It falls 19 days before the general election, and this campaign did not file and pay for Pro by then. Verification takes about two weeks, so texting cannot be set up in time for this campaign.`,
     '- Never propose, recommend, draft or schedule a text, never put texts in a plan or a sequence, and never present a card with channel text. Reach voters with door knocking, robocalls, phone banking and social media instead. A robocall has no card here; it is built in Voter Outreach.',
     `- If the candidate asks about texting, say in one line that the ${deadline}, then offer one of those channels. Never call it a legal or carrier deadline, never say texting is banned, and never promise a refund or credit.`,
   ].join('\n')
@@ -908,7 +908,7 @@ const outreachSamplingBlock = (
         }),
         '- Present outreach with present_outreach_proposal once the message is final: the filter you counted with as audienceFilters, count as every voter it matched (with a cell phone, for a text), a short listName, the channel, and the message. Do not save a list for it with crud_saved_filters: the list is saved when the candidate starts the outreach from the card.',
         ctx.smsCompliance === SmsComplianceWindow.closed
-          ? '- Pick ONE channel by who these voters are and how they can be reached. A phone bank for a real conversation, an older group, or a question with more than one answer. Door knocking when the voters are a few blocks or one neighborhood, or when few of them have a phone on file. A social post when the message is for everyone who follows the campaign rather than a list. Never a text: texting is closed for this race.'
+          ? '- Pick ONE channel by who these voters are and how they can be reached. A phone bank for a real conversation, an older group, or a question with more than one answer. Door knocking when the voters are a few blocks or one neighborhood, or when few of them have a phone on file. A social post when the message is for everyone who follows the campaign rather than a list. Never a text: texting is closed for this campaign.'
           : '- Pick ONE channel by who these voters are and how they can be reached. A phone bank for a real conversation, an older group, or a question with more than one answer. A text for a short answer from a large group. Door knocking when the voters are a few blocks or one neighborhood, or when few of them have a phone on file. A social post when the message is for everyone who follows the campaign rather than a list.',
         PICKED_OPTION_RULE,
         WIN_OUTREACH_MESSAGE_RULES,
