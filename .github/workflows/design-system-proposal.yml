@@ -1,0 +1,53 @@
+name: Design system proposal
+
+# docs/product-design.md §7: every component, variant or token proposal is
+# decided by the team in #tmp-design-agent. This posts the PR there when it
+# is opened or marked ready for review, so nobody has to remember to.
+
+on:
+  pull_request:
+    types: [opened, ready_for_review]
+    paths:
+      - 'packages/styleguide/src/components/**'
+      - '!packages/styleguide/src/components/**/*.test.tsx'
+      - 'packages/styleguide/src/*.css'
+      - 'docs/product-design-gaps.md'
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    # A draft posts when it is marked ready, not when it is opened.
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    env:
+      SLACK_APP_BOT_TOKEN: ${{ secrets.SLACK_APP_BOT_TOKEN }}
+      # #tmp-design-agent. A channel ID is not a secret.
+      CHANNEL_ID: C0CDYB2C2MR
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+    steps:
+      - name: Post the PR to #tmp-design-agent
+        run: |
+          set -euo pipefail
+          if [ -z "$SLACK_APP_BOT_TOKEN" ]; then
+            echo "::error::SLACK_APP_BOT_TOKEN unset: post the PR link in #tmp-design-agent by hand."
+            exit 1
+          fi
+          # Slack reads &, < and > as markup, so a title containing them would break the link.
+          payload=$(jq -n --arg ch "$CHANNEL_ID" --arg url "$PR_URL" \
+            --arg title "$PR_TITLE" --arg author "$PR_AUTHOR" '
+            def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+            {channel: $ch, unfurl_links: false,
+             text: "Design system change for review: <\($url)|\($title | esc)> by \($author). The proposal is at the top of the PR description (docs/product-design.md §7)."}')
+          resp=$(curl -sS -X POST https://slack.com/api/chat.postMessage \
+            -H "Authorization: Bearer $SLACK_APP_BOT_TOKEN" \
+            -H 'Content-type: application/json; charset=utf-8' \
+            --data "$payload")
+          if [ "$(jq -r '.ok' <<<"$resp")" != "true" ]; then
+            echo "::error::Slack rejected the post ($(jq -r '.error' <<<"$resp")): post the PR link in #tmp-design-agent by hand. not_in_channel means the app needs /invite there."
+            exit 1
+          fi
+          echo "Posted to #tmp-design-agent."
