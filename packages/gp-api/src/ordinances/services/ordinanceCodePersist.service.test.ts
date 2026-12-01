@@ -1043,9 +1043,89 @@ describe('OrdinanceCodePersistService input-bound guard', () => {
   // only catches an artifact that contradicts ITSELF. The tool-result rule at
   // submit is the real guard; this keeps a self-contradictory row out of the
   // table if one ever slipped past.
-  it('refuses to persist a single code when two counties were observed', async () => {
+  // a10's not-judged failure: submit accepted on observed tool evidence, then
+  // this backstop read the model's PROSE, found a county it had explicitly
+  // ruled out, and failed the run. The prose is not the proof — the run's own
+  // saved tool results are, and they are the same ones submit saw.
+  it('accepts an artifact whose prose names an excluded county but whose tools showed one', async () => {
     const run = await seedAgentRunWithOffice('Washington Township Committee', {
       state: 'NJ',
+    })
+    // One congressionally observed candidate, and a submitted artifact that
+    // mentions a second county only to rule it out.
+    await service.prisma.agentMessage.create({
+      data: {
+        agentRunId: run.id,
+        index: 0,
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolName: 'lookupMunicodeCode',
+            output: {
+              type: 'json',
+              value: {
+                ok: true,
+                match: 'exact',
+                state: 'NJ',
+                candidates: [
+                  { client_name: 'Washington Township, Morris County' },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    })
+
+    await persist().onAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      agentOutput({
+        code_found: true,
+        data_quality: 'partial',
+        jurisdiction: {
+          state: 'NJ',
+          place: 'Washington Township',
+          verified_evidence:
+            'Morris County page names Washington Township; Warren County was ' +
+            'checked and excluded, and Gloucester County is a different township',
+        },
+      }) as never,
+    )
+
+    expect(await findRecord()).toMatchObject({ codeFound: true })
+  })
+
+  // The same rule the submit hook applies still refuses a genuinely observed
+  // collision, so the backstop has not been softened into uselessness.
+  it('refuses to persist a single code when the saved tools observed two counties', async () => {
+    const run = await seedAgentRunWithOffice('Washington Township Committee', {
+      state: 'NJ',
+    })
+    await service.prisma.agentMessage.create({
+      data: {
+        agentRunId: run.id,
+        index: 0,
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolName: 'lookupMunicodeCode',
+            output: {
+              type: 'json',
+              value: {
+                ok: true,
+                match: 'ambiguous',
+                state: 'NJ',
+                candidates: [
+                  { client_name: 'Washington Township, Morris County' },
+                  { client_name: 'Washington Township, Warren County' },
+                ],
+              },
+            },
+          },
+        ],
+      },
     })
 
     await expect(
@@ -1055,12 +1135,11 @@ describe('OrdinanceCodePersistService input-bound guard', () => {
           jurisdiction: {
             state: 'NJ',
             place: 'Washington Township',
-            verified_evidence:
-              'Candidates found: Morris County (WA0744) and Warren County (WA0680); recorded Morris',
+            verified_evidence: 'Morris County (WA0744)',
           },
         }) as never,
       ),
-    ).rejects.toThrow(/names more than one county/)
+    ).rejects.toThrow(/more than one in-state county/)
 
     expect(await findRecord()).toBeNull()
   })

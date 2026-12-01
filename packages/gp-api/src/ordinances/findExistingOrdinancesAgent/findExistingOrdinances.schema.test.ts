@@ -177,11 +177,108 @@ describe('the host-type-from-URL invariant', () => {
     ).toBe(true)
   })
 
-  it('allows city_gov and other on a non-codifier host', () => {
+  it('allows city_gov and other on a non-codifier host, when the edition is named', () => {
     expect(
-      withSource('city_gov', 'https://www.fairfaxva.gov/city-code').success,
+      parse({
+        code_found: true,
+        data_quality: 'ok',
+        confidence: 'high',
+        code_source: {
+          host_type: 'city_gov',
+          url: 'https://www.fairfaxva.gov/city-code',
+          edition_or_date: 'Effective June 15, 2026',
+        },
+      }).success,
     ).toBe(true)
     expect(withSource('other', 'https://example.org/code').success).toBe(true)
+  })
+})
+
+// a9: a posted PDF edition is versioned, so "current law" needs a date.
+describe('the city-hosted edition invariant', () => {
+  const cityCode = (editionOrDate: string | null, quality = 'ok') =>
+    parse({
+      code_found: true,
+      data_quality: quality,
+      confidence: 'high',
+      code_source: {
+        host_type: 'city_gov',
+        url: 'https://www.amherstma.gov/DocumentCenter/View/87221',
+        ...(editionOrDate !== null && { edition_or_date: editionOrDate }),
+      },
+    })
+
+  it('refuses ok for a city-hosted code with no edition date', () => {
+    expect(cityCode(null).success).toBe(false)
+    expect(cityCode('  ').success).toBe(false)
+  })
+
+  it('allows ok once the edition is named', () => {
+    expect(cityCode('Effective June 15, 2026').success).toBe(true)
+  })
+
+  // A town's own page can designate one copy as the current one. That is stated
+  // evidence the run read, so an undated artifact may still say "ok" — the rule
+  // is "show it is current", not "always be partial unless dated".
+  it('allows ok when the official site marks this copy as current', () => {
+    expect(
+      parse({
+        code_found: true,
+        data_quality: 'ok',
+        confidence: 'high',
+        jurisdiction: {
+          state: 'MA',
+          place: 'Amherst',
+          verified_evidence:
+            'Clerk page lists this under "Current General Bylaws"',
+        },
+        code_source: {
+          host_type: 'city_gov',
+          url: 'https://www.amherstma.gov/DocumentCenter/View/87221',
+        },
+      }).success,
+    ).toBe(true)
+  })
+
+  it('does not accept an unrelated use of the word current', () => {
+    expect(
+      parse({
+        code_found: true,
+        data_quality: 'ok',
+        confidence: 'high',
+        jurisdiction: {
+          state: 'MA',
+          place: 'Amherst',
+          verified_evidence: 'The page currently loads and looks official',
+        },
+        code_source: {
+          host_type: 'city_gov',
+          url: 'https://www.amherstma.gov/DocumentCenter/View/87221',
+        },
+      }).success,
+    ).toBe(false)
+  })
+
+  // A named edition with "partial" is the honest shape for a dated but not
+  // body-verified code, and stays allowed.
+  it('allows partial with or without a date', () => {
+    expect(cityCode('November 2024', 'partial').success).toBe(true)
+    expect(cityCode(null, 'partial').success).toBe(true)
+  })
+
+  // A codifier's own answer is not a posted PDF, so its edition stays optional.
+  it('does not require an edition for a codifier source', () => {
+    expect(
+      parse({
+        code_found: true,
+        data_quality: 'ok',
+        confidence: 'high',
+        code_source: {
+          host_type: 'municode',
+          url: 'https://library.municode.com/ut/moab',
+        },
+      }).success,
+    ).toBe(true)
   })
 })
 

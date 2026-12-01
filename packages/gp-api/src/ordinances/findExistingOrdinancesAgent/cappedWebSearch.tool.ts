@@ -4,6 +4,7 @@ import { AgentMessageRole } from '@/generated/prisma'
 import { PrismaService } from '@/prisma/prisma.service'
 import { braveSearch, type WebSearchHit } from '@/agents/tools/webSearch'
 import type { AgentTool, ToolContext } from '@/agents/tools/tool'
+import { orderDatedCodeVersions } from './codeDocumentEdition'
 import {
   ORDINANCE_SEARCH_PURPOSES,
   buildOrdinanceQuery,
@@ -291,10 +292,16 @@ export class OrdinanceSearchService {
       // another state's code crowds out the real one otherwise, and the model
       // then "confirms" the wrong site — which is what a2's guessed-domain
       // failure looked like from the artifact side.
-      results: rankForJurisdiction(
-        result.results,
-        classified.jurisdiction.place,
-        classified.state,
+      // Then, within one government host and one code family, the explicitly
+      // dated versions are newest-first, so the up-to-two documents the run
+      // compares are the current one and the one it may be superseding. Rows
+      // are reordered, never dropped, and no date is inferred.
+      results: orderDatedCodeVersions(
+        rankForJurisdiction(
+          result.results,
+          classified.jurisdiction.place,
+          classified.state,
+        ),
       ),
     }
   }

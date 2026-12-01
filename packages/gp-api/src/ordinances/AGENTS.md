@@ -219,11 +219,34 @@ shim, and no write grant for a bucket only the TOC read wanted
     ordinary runs (a product regression an earlier attempt had). A county named
     in `code_source.url` is an ordinary, correct choice and is not blocked when
     no tool reported a second county.
-  - `contradictionWithInput` is a weaker, prose-only **backstop** in
-    `onAgentArtifact` (a self-contradictory artifact that named two counties
-    while claiming one code). It is not the rule: a run can omit the second
-    county from its prose, which is exactly the failed case, so the tool-result
-    check at submit is what decides.
+  - **Persist runs the SAME proof, not a prose rule.** `onAgentArtifact` reads
+    the run's saved `AgentMessage` tool parts (via `observedToolResultsFromParts`)
+    through the same `boundObserved` + `townshipEvidenceFor` +
+    `townshipConflict`, so submit and persist cannot disagree. The old prose
+    check (`contradictionWithInput`) was removed for townships: it counted a
+    county an artifact had explicitly excluded and turned an accepted submission
+    into a failed run (a10's two not-judged rows). `contradictionWithInput` keeps
+    only the state-seat rule, which is an input property no observation can see.
+  - **A city-hosted PDF edition is versioned, and `codeDocumentEdition.ts` is on
+    the live path.** It reads the date a document STATES — its title, or the
+    front matter of the text `readCodePdf` returned — and never a URL's document
+    id, which is an opaque handle.
+    - **Ordering, in the search tool.** `orderDatedCodeVersions` runs on the rows
+      `codeDiscovery`/`officialPage` already return: within one government host
+      and one code family (bylaws vs code of ordinances), explicitly dated
+      versions are newest-first, so the up-to-two documents the run compares are
+      the current one and the one it may supersede. Rows are reordered, never
+      dropped, a snippet's date is never read (only the title), and a codifier
+      host is never re-ranked.
+    - **Refusal, at submit.** `pickedOlderVersion` refuses an artifact that
+      records an older edition than one it BODY-READ on the same host, using
+      `readCodePdf` results — never a search-snippet date, which is not evidence.
+    - **Quality, in the output schema.** `data_quality: "ok"` on a `city_gov`
+      source needs its `edition_or_date` OR the run's own account of the official
+      site marking this copy current (`marksCurrentCopy`). Neither is a blanket
+      "must be partial": a town that labels one copy "Current General Bylaws" is
+      stated evidence. Without either, the honest quality is `partial` with the
+      edition gap explained in `verified_evidence`/`code_capture.note`.
   - `townshipValidation.test.ts` drives the real submit loop with a mocked
     `lookupMunicodeCode` returning Morris **and** Warren: a submission whose
     prose names only Morris is still refused into the transcript, the corrected

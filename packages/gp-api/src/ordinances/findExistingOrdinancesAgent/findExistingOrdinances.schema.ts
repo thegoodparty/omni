@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { codifierFamilyOf } from './ordinanceJurisdiction'
+import { marksCurrentCopy } from './codeDocumentEdition'
 import {
   codeSourceRequired,
   OrdinanceArtifactSchema,
@@ -135,6 +136,39 @@ export const FindExistingOrdinancesOutputSchema = z
         message: issue,
       })
     }
+  })
+  // A consolidated code published as a PDF on the town's own site is versioned:
+  // a posted "November 2024" edition and a "June 2026" edition look alike and
+  // read alike. Claiming `ok` — current law — therefore needs either the edition
+  // it is current as of, or the town's own statement that this copy IS the
+  // current one ("Current General Bylaws"). Neither is optional: without one,
+  // there is nothing distinguishing this document from a superseded one, so the
+  // honest quality is "partial" and `verified_evidence`/`code_capture.note` says
+  // the edition is undated. This is the enforceable half of the a9 finding;
+  // WHICH of two dated candidates is newer is `codeDocumentEdition`'s job.
+  .superRefine((output, ctx) => {
+    if (output.data_quality !== 'ok') return
+    if (output.code_source?.host_type !== 'city_gov') return
+    const edition = output.code_source.edition_or_date
+    if (edition !== null && edition !== undefined && edition.trim() !== '') {
+      return
+    }
+    if (
+      marksCurrentCopy(
+        `${output.jurisdiction.verified_evidence} ${output.code_capture?.note ?? ''}`,
+      )
+    ) {
+      return
+    }
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['code_source', 'edition_or_date'],
+      message:
+        'a city-hosted code recorded as "ok" must name its effective or ' +
+        'edition date, or say the official site marks this copy as current; ' +
+        'otherwise record data_quality "partial" and explain the edition is ' +
+        'undated',
+    })
   })
 export type FindExistingOrdinancesOutput = z.infer<
   typeof FindExistingOrdinancesOutputSchema

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { SHORT_TO_LONG_STATE } from '@goodparty_org/nest-common'
+import { statedDate } from './codeDocumentEdition'
 import type { ObservedToolResult } from '@/agents/aiSdkLoop'
 import { defineTool } from '@/agents/tools/tool'
 import { classifyOffice, STATE_OFFICE_HARD_STOP } from './ordinanceJurisdiction'
@@ -281,19 +282,6 @@ const countiesFromMunicode = (
   }
 }
 
-// The counties the artifact itself names, as a self-contradiction backstop. Not
-// the basis of the rule: a run can omit the second county from its prose.
-export const districtsNamedIn = (text: string): string[] => {
-  const found = new Set<string>()
-  for (const match of text.matchAll(
-    /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+County\b/g,
-  )) {
-    const name = match[1]?.trim()
-    if (name) found.add(name.toLowerCase())
-  }
-  return [...found]
-}
-
 export const townshipConflict = (
   input: {
     office: string
@@ -354,6 +342,77 @@ export const townshipEvidenceFor = (
   }
 }
 
+// The a9 refusal, in the narrowest form that is not a guess: the run BODY-READ
+// two comparable dated versions of one code family and picked the older. Both
+// dates come from a document the run opened (`readCodePdf` returned its text),
+// so this never fires on the arbitrary dates a search snippet advertises — that
+// is `orderDatedCodeVersions`' job, which only orders rows and refuses nothing.
+export type CodeVersionNote = {
+  // Dated versions the run actually read, newest first.
+  readDated: { date: string; url: string }[]
+}
+
+// A `readCodePdf` result whose document states its own date. Only the URL and
+// the text the tool returned are read; nothing is inferred.
+const datedVersionsRead = (
+  observed: ObservedToolResult[],
+): CodeVersionNote['readDated'] => {
+  const dated: { date: string; url: string }[] = []
+  for (const result of observed) {
+    if (result.toolName !== 'readCodePdf') continue
+    if (typeof result.value !== 'object' || result.value === null) continue
+    const record: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(result.value)) record[key] = entry
+    const url = record['url']
+    const content = record['content']
+    if (typeof url !== 'string' || typeof content !== 'string') continue
+    // The cover page and effective line: 4k characters covers a title page and
+    // its adoption note without scanning the code body.
+    const date = statedDate(content.slice(0, 4_000))
+    if (date) dated.push({ date, url })
+  }
+  return dated.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+}
+
+export const pickedOlderVersion = (
+  output: {
+    code_found: boolean
+    code_source?: { url?: string; edition_or_date?: string | null } | null
+    data_quality?: string
+  },
+  observed: ObservedToolResult[],
+): { problems: string[] } | null => {
+  if (!output.code_found) return null
+  const read = datedVersionsRead(observed)
+  if (read.length < 2) return null
+  const chosen = output.code_source
+  if (!chosen?.edition_or_date) return null
+  const chosenDate = statedDate(chosen.edition_or_date)
+  if (!chosenDate) return null
+  const newest = read[0]
+  if (!newest || chosenDate >= newest.date) return null
+  // Only comparable documents: the one it picked and the newer one must be the
+  // same family of code document, which for body-read versions means both are
+  // code documents this run opened on the same host.
+  const sameHost = (() => {
+    try {
+      return new URL(chosen.url ?? '').hostname === new URL(newest.url).hostname
+    } catch {
+      return false
+    }
+  })()
+  if (!sameHost) return null
+  return {
+    problems: [
+      `this run read a newer dated edition (${newest.date}, ${newest.url}) than ` +
+        `the one it recorded (${chosenDate}), so the record would publish ` +
+        'superseded law. Point code_source at the newest edition you read, or ' +
+        'record data_quality "partial" and explain in code_capture.note why the ' +
+        'older edition is the one in force.',
+    ],
+  }
+}
+
 // The backstop the persist path uses, on the artifact's own prose. Weaker than
 // the submit hook by construction (a run can omit the second county); it exists
 // so a self-contradictory artifact that somehow slipped past submit never lands
@@ -374,13 +433,11 @@ export const contradictionWithInput = (
       'exists for it; a found result contradicts the input'
     )
   }
-  if (jurisdiction.kind !== 'township' || jurisdiction.county !== null) {
-    return null
-  }
-  if (!output.code_found || output.data_quality === 'ambiguous') return null
-  const named = districtsNamedIn(output.jurisdiction.verified_evidence)
-  return named.length >= 2
-    ? `the artifact names more than one county (${named.join(', ')}) for ` +
-        `"${jurisdiction.place}" while claiming one code`
-    : null
+  // Deliberately nothing about townships: that check now runs on the run's
+  // OBSERVED tool results, in `townshipConflict`, at submit and again at
+  // persist. Reading the artifact's own prose was a weaker, different rule —
+  // it counted a county the run had explicitly excluded and failed an artifact
+  // submit had already accepted, which is a worse outcome than the refusal
+  // submit would have given the model.
+  return null
 }

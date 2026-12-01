@@ -7,6 +7,7 @@ import { OrdinanceCodePersistService } from '../services/ordinanceCodePersist.se
 import { OrdinanceSearchService, cappedWebSearch } from './cappedWebSearch.tool'
 import {
   classifyJurisdiction,
+  pickedOlderVersion,
   townshipConflict,
   townshipEvidenceFor,
 } from './classifyJurisdiction.tool'
@@ -57,10 +58,11 @@ export const findExistingOrdinancesAgent = defineAgent({
   // never a classification guess, because the product dispatches without a
   // county and most townships are unique.
   validateOutput: (output, input, observed) =>
-    townshipConflict(input, output, townshipEvidenceFor(input, observed)),
-  // The only two results that can carry a county. Declared so the evidence
-  // bound applies to them instead of to the run's page reads.
-  validateOutputTools: ['lookupMunicodeCode', 'webSearch'],
+    townshipConflict(input, output, townshipEvidenceFor(input, observed)) ??
+    pickedOlderVersion(output, observed),
+  // The results the checks read: the two that can carry a county, and the PDF
+  // reads that can carry a body-verified edition date.
+  validateOutputTools: ['lookupMunicodeCode', 'webSearch', 'readCodePdf'],
   // The same ingest the PMF Engine's result consumer runs: the artifact's
   // province checks, the per-org advisory lock, the older-run guard and
   // never-regress all live in one place so both engines reach them.

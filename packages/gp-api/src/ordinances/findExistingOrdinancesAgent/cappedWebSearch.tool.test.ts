@@ -163,6 +163,61 @@ describe('cappedWebSearch purposes', () => {
     )
   })
 
+  // Through the REAL search tool, on Brave-shaped rows the town's own host
+  // returned in the older-first order a search engine happens to give. The
+  // run's up-to-two PDF reads then start with the current edition, which is the
+  // one a9 needed and did not get.
+  it('returns a town’s dated code versions newest first', async () => {
+    vi.stubEnv('BRAVE_API_KEY', 'test-key')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              web: {
+                results: [
+                  {
+                    title: 'General Bylaws, November 2024',
+                    url: 'https://www.amherstma.gov/DocumentCenter/View/75681',
+                    description: 'Town of Amherst general bylaws',
+                  },
+                  {
+                    title: 'General Bylaws of the Town of Amherst, June 2026',
+                    url: 'https://www.amherstma.gov/DocumentCenter/View/87221',
+                    description: 'Effective June 15, 2026',
+                  },
+                  {
+                    title: 'Zoning Bylaws 2026',
+                    url: 'https://www.amherstma.gov/zoning-2026.pdf',
+                    description: '',
+                  },
+                ],
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        ),
+      ),
+    )
+    const run = await seedRun()
+
+    // Ordering runs on every purpose's rows; codeDiscovery is the first one a
+    // run is allowed to spend.
+    const result = await search('codeDiscovery', ctxFor(run.id))
+
+    if (!result.ok) throw new Error('expected a search')
+    const order = result.results.map((hit) => hit.title)
+    // Same host and same family: newest first.
+    expect(
+      order.indexOf('General Bylaws of the Town of Amherst, June 2026'),
+    ).toBeLessThan(order.indexOf('General Bylaws, November 2024'))
+    // A different code family is not reordered against them, and nothing is
+    // dropped.
+    expect(order).toContain('Zoning Bylaws 2026')
+    expect(result.results).toHaveLength(3)
+  })
+
   it('refuses a purpose already spent', async () => {
     const fetchSpy = braveOk()
     const run = await seedRun()

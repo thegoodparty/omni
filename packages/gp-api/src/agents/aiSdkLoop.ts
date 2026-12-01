@@ -92,6 +92,29 @@ export type ObservedToolResult = { toolName: string; value: unknown }
 const MAX_OBSERVED_RESULTS = 24
 const MAX_OBSERVED_BYTES = 256 * 1024
 
+// Every tool result in a run's saved `AgentMessage.parts` rows. The persisted
+// shape IS the AI SDK's tool-result part, so this reads the rows directly
+// rather than re-parsing them as full model messages an `onArtifact` caller has
+// no other use for.
+export const observedToolResultsFromParts = (
+  rows: { parts: unknown }[],
+): ObservedToolResult[] => {
+  const found: ObservedToolResult[] = []
+  for (const row of rows) {
+    if (!Array.isArray(row.parts)) continue
+    for (const part of row.parts) {
+      const result = WarehouseResultSchema.safeParse(part)
+      if (result.success) {
+        found.push({
+          toolName: result.data.toolName,
+          value: result.data.output.value,
+        })
+      }
+    }
+  }
+  return found
+}
+
 // Every tool result in the run's messages, including the rows a killed attempt
 // left behind (a resume reloads them). Unbounded: `boundObserved` is applied
 // once the validator's own tools are known, so the count and byte caps only ever

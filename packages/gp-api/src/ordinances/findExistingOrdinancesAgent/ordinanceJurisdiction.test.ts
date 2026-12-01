@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { classifyOffice } from './ordinanceJurisdiction'
 import {
   countiesObservedForPlace,
+  pickedOlderVersion,
   townshipEvidenceFor,
 } from './classifyJurisdiction.tool'
 import { boundObserved } from '@/agents/aiSdkLoop'
@@ -410,5 +411,93 @@ describe('countiesObservedForPlace under bounding', () => {
     expect(
       boundObserved([{ toolName: 'lookupMunicodeCode', value: {} }], undefined),
     ).toEqual([])
+  })
+})
+
+// The a9 refusal, on the narrowest evidence that is not a guess: two comparable
+// dated editions were BODY-READ and the run recorded the older one.
+describe('pickedOlderVersion', () => {
+  const read = (url: string, content: string) => ({
+    toolName: 'readCodePdf',
+    value: { ok: true, url, content, offset: 0, totalChars: content.length },
+  })
+  const output = (edition: string, url = 'https://t.gov/old.pdf') => ({
+    code_found: true,
+    code_source: { url, edition_or_date: edition },
+  })
+
+  it('refuses the older of two editions the run read on one host', () => {
+    const observed = [
+      read('https://t.gov/old.pdf', 'GENERAL BYLAWS\nEffective June 15, 2024'),
+      read('https://t.gov/new.pdf', 'GENERAL BYLAWS\nEffective June 15, 2026'),
+    ]
+
+    const conflict = pickedOlderVersion(output('June 15, 2024'), observed)
+
+    expect(conflict?.problems.join(' ')).toMatch(
+      /newer dated edition \(2026-06-15/,
+    )
+  })
+
+  it('accepts the newer of the two', () => {
+    const observed = [
+      read('https://t.gov/old.pdf', 'GENERAL BYLAWS\nEffective June 15, 2024'),
+      read('https://t.gov/new.pdf', 'GENERAL BYLAWS\nEffective June 15, 2026'),
+    ]
+
+    expect(
+      pickedOlderVersion(
+        output('June 15, 2026', 'https://t.gov/new.pdf'),
+        observed,
+      ),
+    ).toBeNull()
+  })
+
+  // A search date is not evidence: only documents the run actually opened count.
+  it('does not fire on a date that is not body-verified', () => {
+    expect(
+      pickedOlderVersion(output('June 15, 2024'), [
+        read(
+          'https://t.gov/old.pdf',
+          'GENERAL BYLAWS\nEffective June 15, 2024',
+        ),
+        {
+          toolName: 'webSearch',
+          value: {
+            results: [
+              { title: 'Bylaws, June 2026', url: 'https://t.gov/new.pdf' },
+            ],
+          },
+        },
+      ]),
+    ).toBeNull()
+  })
+
+  it('does not compare editions from different hosts', () => {
+    const observed = [
+      read('https://a.gov/old.pdf', 'BYLAWS\nEffective June 2024'),
+      read('https://b.gov/new.pdf', 'BYLAWS\nEffective June 2026'),
+    ]
+
+    expect(
+      pickedOlderVersion(
+        output('June 2024', 'https://a.gov/old.pdf'),
+        observed,
+      ),
+    ).toBeNull()
+  })
+
+  it('does not fire when the artifact states no date at all', () => {
+    const observed = [
+      read('https://t.gov/old.pdf', 'BYLAWS\nEffective June 2024'),
+      read('https://t.gov/new.pdf', 'BYLAWS\nEffective June 2026'),
+    ]
+
+    expect(
+      pickedOlderVersion(
+        { code_found: true, code_source: { url: 'https://t.gov/old.pdf' } },
+        observed,
+      ),
+    ).toBeNull()
   })
 })

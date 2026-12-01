@@ -11,7 +11,12 @@ import {
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { FIND_EXISTING_ORDINANCES } from '../ordinances.constants'
-import { contradictionWithInput } from '../findExistingOrdinancesAgent/classifyJurisdiction.tool'
+import {
+  contradictionWithInput,
+  townshipConflict,
+  townshipEvidenceFor,
+} from '../findExistingOrdinancesAgent/classifyJurisdiction.tool'
+import { boundObserved, observedToolResultsFromParts } from '@/agents/aiSdkLoop'
 import {
   type FindExistingOrdinancesOutput,
   FindExistingOrdinancesInputSchema,
@@ -72,6 +77,11 @@ const mapCodeSource = (source: OrdinanceArtifact['code_source']) =>
         clientId: null,
         productId: null,
       }
+
+// The tools that can carry a county, matching the agent's `validateOutputTools`.
+// Declared here rather than imported from the definition so this service does
+// not depend on the agent module's exports at load time.
+const ORDINANCE_EVIDENCE_TOOLS = ['lookupMunicodeCode', 'webSearch']
 
 // Serializes the read-guard-write below per organization: two results for
 // the same org arriving concurrently (cron + signup dispatches completing
@@ -234,8 +244,35 @@ export class OrdinanceCodePersistService extends createPrismaBase(
       agentRun.input,
     )
     if (storedInput.success) {
-      const contradiction = contradictionWithInput(storedInput.data, output)
-      if (contradiction) throw new Error(contradiction)
+      // The SAME proof submit used: the run's own tool results, read back from
+      // its saved AgentMessage rows and bounded to the tools the check reads.
+      // A prose-only rule here is weaker and different — it rejected artifacts
+      // submit had accepted because the model's evidence text cited counties it
+      // had excluded — and a post-submit failure is a worse outcome than the
+      // refusal submit would have given the model.
+      const observed = boundObserved(
+        observedToolResultsFromParts(
+          await this.client.agentMessage.findMany({
+            where: { agentRunId: run.runId },
+            orderBy: { index: 'asc' },
+            select: { parts: true },
+          }),
+        ),
+        ORDINANCE_EVIDENCE_TOOLS,
+      )
+      const conflict = townshipConflict(
+        storedInput.data,
+        output,
+        townshipEvidenceFor(storedInput.data, observed),
+      )
+      if (conflict) throw new Error(conflict.problems.join(' '))
+      // The prose-only check remains ONLY for what tool evidence cannot see: a
+      // state-level seat, which is an input property rather than an observation.
+      const stateSeat = contradictionWithInput(storedInput.data, {
+        ...output,
+        jurisdiction: { verified_evidence: '' },
+      })
+      if (stateSeat) throw new Error(stateSeat)
     }
     // The org is the row's, not the input's: the artifact's org is written from
     // the same input, so checking the artifact against that input would be
