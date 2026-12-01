@@ -62,7 +62,7 @@ judgments: 12
 - govern: call_site_removed@2026-09-01
   reason: <why>
   proof: <the commit or PR that deleted the call site>
-- dismiss: orphaned_firing  [overridden]
+- investigate: orphaned_firing  [overridden]
   reason: <why>
   - ticket (34 events): <why these ones>
       <event name>
@@ -111,15 +111,15 @@ credentials. Never rule on a guessed report.
 - **Read `books/analytics-governance-gotchas.md` before ruling on anything.** It is the
   symptom table of traps that produced confident, wrong verdicts here.
 - **Every write to `monitored_events.yaml` goes through `monitored_events_edit.py`**
-  (`add-event`, `dismiss`, `keep`, `remove-event`). It checks membership, refuses the two
-  undismissable causes, and edits as text. A hand edit is only for what it does not cover
+  (`add-event`, `dismiss`, `keep`, `remove-event`). It checks membership and edits as
+  text. A hand edit is only for what it does not cover
   (a behavior surface, a caveat, an `intents:` row), and then as text, never through a
   YAML dumper.
 - **Never edit product code.** An accepted gap becomes a ticket or goes to
   `instrument-analytics-event`.
 - **A Govern write is not a repo change.** It appears in no diff, so the PR body names
   every one (see `write-back.md`).
-- **A per-event `reviewed`, `dismiss` or `ticket` inside a cause has no store.** Record it
+- **A per-event `reviewed` or `ticket` inside a cause has no store.** Record it
   in the PR body and tell the reviewer the digest will raise it again.
-- **Never decide a question that is the reviewer's** (a Queue C case 3, a drift A, whether
-  a ticketed cause is also dismissed). Ask and stop.
+- **Never decide a question that is the reviewer's** (a Queue C case 3, a drift A). Ask
+  and stop.

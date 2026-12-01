@@ -9,7 +9,6 @@ metric declares (an OKR leg): that watch belongs to the semantic layer.
 
     uv run monitored_events_edit.py add-event --event "<event>" --family <family>
     uv run monitored_events_edit.py dismiss --event "<event>" --reason "<why>" --date <run_date> [--metric <m>]
-    uv run monitored_events_edit.py dismiss --cause "<cause key>" --reason "<why>" --date <run_date>
     uv run monitored_events_edit.py keep --event "<event>" --reason "<why>" --date <run_date>
     uv run monitored_events_edit.py remove-event --event "<event>"
 
@@ -114,28 +113,18 @@ def add_event(path: Path, event: str, family: str) -> str:
     return f"added {event!r} to events:"
 
 
-def dismiss(path: Path, *, reason: str, date: str, event: str = "", cause: str = "",
-            metric: str = "") -> str:
-    if bool(event) == bool(cause):
-        raise Refused("pass exactly one of --event or --cause")
-    if cause and cause.partition("@")[0] in aeh.UNDISMISSABLE_CAUSES:
-        raise Refused(f"`{cause}` cannot be dismissed; the monitor ignores such a row")
-    if cause and metric:
-        raise Refused("a cause dismissal carries no metric")
+def dismiss(path: Path, *, event: str, reason: str, date: str, metric: str = "") -> str:
     text = path.read_text()
     doc = _load(text)
     for r in _rows(doc, "dismissed"):
-        if cause and r.get("cause") == cause:
-            return f"skipped: cause {cause!r} is already dismissed"
-        if event and r.get("event") == event and (r.get("metric") or "") == metric:
+        if r.get("event") == event and (r.get("metric") or "") == metric:
             scope = f" for {metric}" if metric else ""
             return f"skipped: {event!r} is already dismissed{scope}"
     fields = [f"metric: {_quote(metric)}"] if metric else []
-    fields.append(f"cause: {_quote(cause)}" if cause else f"event: {_quote(event)}")
-    fields += [f"reason: {_quote(reason)}", f"date: {_quote(date)}"]
+    fields += [f"event: {_quote(event)}", f"reason: {_quote(reason)}", f"date: {_quote(date)}"]
     row = "  - {" + ", ".join(fields) + "}"
     _write_checked(path, doc, _insert_row(text, "dismissed", row), "dismissed", 1)
-    return f"dismissed {cause or event!r}"
+    return f"dismissed {event!r}"
 
 
 def keep(path: Path, *, event: str, reason: str, date: str) -> str:
@@ -184,8 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--event", required=True)
     p.add_argument("--family", required=True)
     p = sub.add_parser("dismiss")
-    p.add_argument("--event", default="")
-    p.add_argument("--cause", default="")
+    p.add_argument("--event", required=True)
     p.add_argument("--metric", default="")
     p.add_argument("--reason", required=True)
     p.add_argument("--date", required=True)
@@ -200,8 +188,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "add-event":
             message = add_event(args.file, args.event, args.family)
         elif args.command == "dismiss":
-            message = dismiss(args.file, event=args.event, cause=args.cause,
-                              metric=args.metric, reason=args.reason, date=args.date)
+            message = dismiss(args.file, event=args.event, metric=args.metric,
+                              reason=args.reason, date=args.date)
         elif args.command == "keep":
             message = keep(args.file, event=args.event, reason=args.reason, date=args.date)
         else:

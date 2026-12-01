@@ -13,9 +13,7 @@ An OKR-anchored event (an event the semantic layer's `anchored_on` declares,
 carried as the item's `okr` field) showing a breaking
 signal: anomaly drop, newly or persistently dormant, orphaned_firing, call
 site removed while the name constant remains, or
-instrumented-never-observed. A counter blind spot is NOT among them: it is
-our call-site counter failing to see a reference, and the monitor holds it
-out of the item list entirely (it renders in its own digest section). A
+instrumented-never-observed. A
 latched OKR anchor still arrives here and is still red. A broken anchor means the OKR metric built on
 it is silently wrong — the case study is `Dashboard - Candidate Dashboard
 Viewed` going quiet while the Active Candidates OKR read zero for a month.
