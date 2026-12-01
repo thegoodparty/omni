@@ -193,9 +193,16 @@ is a bound, not a hint, so widen it only for a real dependency.
 `JUDGE_VERDICTS_FILE` when set, which the guard maps to a verdict, checks for
 base drift, and notes possible regressions from. It also writes
 the full per-case results to
-`JUDGE_RESULTS_FILE` (set by `judge-eval.yml` and uploaded as the
-`judge-eval-results` artifact) and the verdict table to `JUDGE_TABLE_FILE` (which
+`JUDGE_RESULTS_FILE` and the verdict table to `JUDGE_TABLE_FILE` (which
 becomes the PR comment).
+
+Both workflows set all three. `JUDGE_RESULTS_FILE` is the only record of a
+suite's per-attempt evidence and both grading orders' reasoning: the verdict
+table truncates evidence to 300 characters, and CI's `github-actions` reporter
+prints no attempt readings at all. `judge-eval.yml` uploads it as the
+`judge-eval-results` artifact and `judge-guard.yml` as `guard-results`, so a
+shadow run keeps the same evidence a requested run does. Read either with
+`gh run download <run id> -n <artifact>`.
 
 ## Tests
 

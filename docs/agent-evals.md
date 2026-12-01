@@ -171,7 +171,9 @@ stays green whatever the verdict.
 5. **The run.** The job waits for the preview, then runs the suites inline with
    the same environment as `judge-eval.yml`. The runner records the commit each
    arm serves at the start, before every arm run and at the end. A candidate that
-   changes mid-run starts no more agent runs, and the suite is VOID.
+   changes mid-run starts no more agent runs, and the suite is VOID. The same
+   reporter writes the full per-attempt results file that `judge-eval.yml`
+   uploads, and the job uploads it as the `guard-results` artifact.
 6. **The verdict.** If dev moved mid-run, git decides: a move whose diff reaches
    the suite (its directory or a row naming it), or one git cannot read, makes
    the suite VOID; any other move is noted and the verdict stands. The worst
@@ -180,7 +182,8 @@ stays green whatever the verdict.
    skipped and why, each arm's commits, and each suite's count of possible
    regressions. A PR that reaches no suite, or that
    is the case scout's own (only `*.eval.ts` files, authored by its bot), writes
-   "No suite reached" to the summary and stops.
+   "No suite reached" to the summary and stops. The comment links the
+   `guard-results` artifact when the reporter wrote one.
 7. **Close or merge.** A closed PR joins the run's concurrency group and cancels
    it; the comment then reads "Stopped".
 
@@ -203,6 +206,19 @@ gh run view <run> --log | grep -A100 "Pairwise eval verdicts"
 ```
 
 This works for `/judge-eval` runs and for `Universal judge guard (shadow)` runs that reached a suite. If the grep prints nothing, no verdict table was produced: the guard reached no suite, the preview wait failed, or the judge crashed. For a guard run, read its PR comment with `gh pr view <pr> --comments` (marker `<!-- universal-judge-guard -->`). Never tell a reader to open the Summary tab; an agent cannot.
+
+The verdict table is a summary: it shortens each confirmed change's evidence to 300 characters and leaves out the per-attempt grading reasoning entirely. The full evidence is the reporter's results file, uploaded as an artifact by both workflows whenever the judge ran:
+
+| Workflow          | Artifact            | Retention |
+| ----------------- | ------------------- | --------: |
+| `judge-eval.yml`  | `judge-eval-results` |   30 days |
+| `judge-guard.yml` | `guard-results`      |   14 days |
+
+```bash
+gh run download <run> -n guard-results
+```
+
+The file is the same JSON in both cases: per suite, the verdict, and per case, every attempt with both grading orders' reasoning, `handledWhen` answers and per-criterion evidence, plus the not-judged attempts. It is written even when the verdict is WORSE, CAN'T JUDGE, VOID or a crash: any run that judged anything has one, and a run that produced no results file has an empty artifact list. Guard runs also link the artifact from the PR comment when it exists.
 
 ## Read the results
 
