@@ -585,8 +585,10 @@ change in the styleguide reaches every screen at once.
   `packages/styleguide/src/tailwind-theme.css`. CI counts hex classes.
 - **Neutral by default.** Content is `text-foreground`, secondary text is
   `text-muted-foreground` (on `bg-card` too), edges are `border-border`
-  (borders, not shadows: `design-memory/learned.md` #21). A quiet panel or
-  highlight is `bg-muted`. There is no yellow highlight.
+  (borders, not shadows: `design-memory/learned.md` #21). `muted` is the
+  one quiet gray: the page behind the cards, and a quiet panel or highlight.
+  The layout sets the page's `bg-muted` once; a Win page never sets its own.
+  There is no yellow highlight.
 - **Blue means "you can act here."** `primary` is for the one primary action
   (section 5), links, focus, and a checked control (checkbox, switch,
   radio). Never decoration.
