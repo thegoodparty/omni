@@ -47,10 +47,13 @@ token, which `SessionGuard` only turns into `serviceReader`, never
 `m2mToken`, so `M2MOnly` would 403 it.
 Every `src/elections/` controller also runs
 `ServiceReadConcurrencyInterceptor`, which lets at most 30 machine-caller
-reads (`serviceReader` or `m2mToken`) run at once per gp-api task. The rest
-queue, and a read still waiting after 30s gets a 503. That leaves 20 of the 50
-election-db connections free for user-facing reads during a gp-marketing
-crawl. Human callers are not capped.
+reads (`serviceReader` or `m2mToken`) run at once per gp-api task. That leaves
+20 of the 50 election-db connections free for user-facing reads during a
+gp-marketing crawl. Human callers are not capped. Excess reads wait in a
+waiting room bounded at 60 and are refused after at most 1s with a 503
+"Election data is busy" and `Retry-After: 10`. A refusal must stay cheap and
+quick: the 30s wait this replaced parked the excess for 30s, starved the event
+loop, and cost 21 task replacements on 2026-12-01 (ENG-11826).
 
 In front of that cap sits `ElectionReadCacheInterceptor`, which answers an
 identical machine-caller read from memory for 30s and collapses the reads that
