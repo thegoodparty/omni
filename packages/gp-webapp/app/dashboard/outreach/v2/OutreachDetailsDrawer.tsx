@@ -370,22 +370,30 @@ export const OutreachDetailsDrawer = ({
     }: {
       rowId: number
       channel: ResumeChannel
+      outreachType: string
+      name: string | null
+      listId: number | null
+      recipientCount: number | null
     }) =>
       isServe && channel === 'email'
         ? clientRequest('DELETE /v1/outreach/serve/email/:id', {
             id: String(rowId),
           })
         : clientRequest('DELETE /v1/outreach/:id', { id: String(rowId) }),
-    onSuccess: async (_data, { rowId, channel }) => {
+    onSuccess: async (
+      _data,
+      { rowId, channel, outreachType, name, listId, recipientCount },
+    ) => {
       // The shared outreach payload, so drafts count with the sends they
       // become; `channel` stays for the charts built on it.
       trackEvent(EVENTS.Outreach.Draft.Deleted, {
         ...outreachEventProps({
-          channel: outreachChannel(row?.outreachType ?? ''),
+          channel: outreachChannel(outreachType),
           isServe,
           outreachCampaignId: rowId,
-          ...(row?.name ? { campaignName: row.name } : {}),
-          ...(row?.voterFileFilterId ? { listId: row.voterFileFilterId } : {}),
+          ...(name ? { campaignName: name } : {}),
+          ...(listId ? { listId } : {}),
+          ...(recipientCount ? { recipientCount } : {}),
         }),
         channel,
       })
@@ -715,7 +723,8 @@ export const OutreachDetailsDrawer = ({
       },
     })
 
-  const displayDate = row?.date ?? row?.createdAt
+  // A saved draft reads its planned day and list size, as its history row does.
+  const displayDate = row?.plannedSendAt ?? row?.date ?? row?.createdAt
   const voterFileFilter = (row as DetailRow | null)?.voterFileFilter
   const audienceLabels = formatAudienceLabels(voterFileFilter || {})
   // The canvas always shows an audience pill; our rows only have one when the
@@ -725,9 +734,11 @@ export const OutreachDetailsDrawer = ({
   // A robocall's people figure is the landline count its purchase priced,
   // on the satellite; texting's is the spine's text counts.
   const sent =
-    row?.outreachType === OUTREACH_TYPES.robocall
-      ? detailQuery.data?.robocall?.billableCount
-      : (row?.textCount ?? row?.billableTextCount)
+    row?.status === 'draft' && row.plannedRecipientCount
+      ? row.plannedRecipientCount
+      : row?.outreachType === OUTREACH_TYPES.robocall
+        ? detailQuery.data?.robocall?.billableCount
+        : (row?.textCount ?? row?.billableTextCount)
 
   // Prototype byline verbs ("Scheduled for {date}" / "Sent {date}"); our
   // extra legacy statuses (Draft, In review, …) have no prototype verb and
@@ -1784,6 +1795,10 @@ export const OutreachDetailsDrawer = ({
                 deleteDraftMutation.mutate({
                   rowId: row.id,
                   channel: draftChannel,
+                  outreachType: row.outreachType ?? '',
+                  name: row.name ?? null,
+                  listId: row.voterFileFilterId ?? null,
+                  recipientCount: row.plannedRecipientCount ?? null,
                 })
               }
             >
