@@ -142,7 +142,7 @@ describe('PlansPage', () => {
       screen.getByRole('heading', { name: 'Unlock voter data and outreach' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText('Pay once for your plan, good for your whole race.'),
+      screen.getByText('Pay once for your plan, good for your whole campaign.'),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Upgrade to Team anytime/)).toBeNull()
   })
@@ -182,7 +182,7 @@ describe('PlansPage', () => {
     render(<PlansPage highlightTeam={false} backTo={null} />)
     const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1)
     expect(rows.map((r) => r.querySelector('td')?.textContent)).toEqual([
-      'Campaign plan and managerGet a step-by-step plan for your race',
+      'Campaign plan and managerGet a step-by-step plan to win',
       'Your story and public profileTell voters who you are',
       'Voter data and listsFind voters and build target lists',
       'Voter outreach toolsTexts, robocalls, and more',
