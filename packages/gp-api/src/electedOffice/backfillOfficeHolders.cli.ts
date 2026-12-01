@@ -73,7 +73,7 @@ const SYNC_ENV_VARS = [
  * The sync skips silently when it is off or unconfigured, so a run in the
  * wrong environment would otherwise report success having created nothing.
  */
-export const requireOfficeHolderSyncConfig = (
+const requireOfficeHolderSyncConfig = (
   env: NodeJS.ProcessEnv = process.env,
 ): OfficeHolderConfig => {
   const config = getOfficeHolderConfig(env)
@@ -90,7 +90,7 @@ export const requireOfficeHolderSyncConfig = (
   )
 }
 
-export interface BackfillArgs {
+interface BackfillArgs {
   apply: boolean
   ids: string[] | null
   limit: number | null
@@ -104,9 +104,7 @@ export interface BackfillArgs {
  * so this reads it from the environment rather than the command line, where it
  * would land in the task's API record.
  */
-export const resolveDatabaseUrl = (
-  env: NodeJS.ProcessEnv = process.env,
-): string => {
+const resolveDatabaseUrl = (env: NodeJS.ProcessEnv = process.env): string => {
   if (env.DATABASE_URL) return env.DATABASE_URL
   const { DB_USER, DB_PASSWORD, DB_HOST, DB_NAME } = env
   if (!DB_USER || !DB_PASSWORD || !DB_HOST || !DB_NAME) {
@@ -132,7 +130,7 @@ Options:
   --ids <list>   Comma-separated elected office ids. Default: every elected
                  office with a user.`
 
-export const parseArgs = (argv: string[]): BackfillArgs => {
+const parseArgs = (argv: string[]): BackfillArgs => {
   const args: BackfillArgs = { apply: false, ids: null, limit: null }
 
   for (let index = 0; index < argv.length; index++) {
@@ -187,13 +185,13 @@ const chunk = <T>(items: T[], size: number): T[][] => {
 
 // ── HubSpot reads ───────────────────────────────────────────────────────────
 
-export type OfficeHolderBatchReadResult = {
+type OfficeHolderBatchReadResult = {
   results: { properties: Record<string, string | null> }[]
   errors?: { category: string; message: string }[]
 }
 
 /** One HubSpot batch read of Office Holder records, by the office id property. */
-export type OfficeHolderBatchReader = (
+type OfficeHolderBatchReader = (
   objectTypeId: string,
   body: BatchReadInputSimplePublicObjectId,
 ) => Promise<OfficeHolderBatchReadResult>
@@ -203,10 +201,10 @@ export type OfficeHolderBatchReader = (
  * which is the expected answer for every office this script exists to create.
  * Everything else in `errors` is a real failure.
  */
-export const OBJECT_NOT_FOUND = 'OBJECT_NOT_FOUND'
+const OBJECT_NOT_FOUND = 'OBJECT_NOT_FOUND'
 
 /** The app's own client, through the same shape the service upserts with. */
-export const createHubspotBatchReader =
+const createHubspotBatchReader =
   (hubspot: HubspotService): OfficeHolderBatchReader =>
   async (objectTypeId, body) => {
     const response = await hubspot.client.crm.objects.batchApi.read(
@@ -241,7 +239,7 @@ export const createHubspotBatchReader =
  * the write that follows. A 404 naming a different problem is refused for the
  * same reason.
  */
-export const findExistingOfficeHolderIds = async (
+const findExistingOfficeHolderIds = async (
   read: OfficeHolderBatchReader,
   objectTypeId: string,
   officeIds: string[],
@@ -299,7 +297,7 @@ const isNotFound = (error: unknown): boolean =>
 
 // ── Candidates ──────────────────────────────────────────────────────────────
 
-export type CandidateOffice = {
+type CandidateOffice = {
   id: string
   userEmail: string | null
   testModeCreatedAt: Date | null
@@ -307,11 +305,9 @@ export type CandidateOffice = {
   onboardingCompletedAt: Date | null
 }
 
-export type CandidateSource = (
-  ids: string[] | null,
-) => Promise<CandidateOffice[]>
+type CandidateSource = (ids: string[] | null) => Promise<CandidateOffice[]>
 
-export const createCandidateSource =
+const createCandidateSource =
   (prisma: PrismaService): CandidateSource =>
   async (ids) => {
     const offices = await prisma.electedOffice.findMany({
@@ -343,7 +339,7 @@ export const createCandidateSource =
  * office is handed to the sync, so a rule changing there cannot make an office
  * here silently unwritten.
  */
-export const syncSkipReason = (office: CandidateOffice): string | null => {
+const syncSkipReason = (office: CandidateOffice): string | null => {
   if (office.userEmail === null) return 'no user'
   if (isPreparedOffice(office)) return 'prepared office'
   if (isTestUser({ email: office.userEmail })) return 'test user'
@@ -353,7 +349,7 @@ export const syncSkipReason = (office: CandidateOffice): string | null => {
 
 // ── The run ────────────────────────────────────────────────────────────────
 
-export interface OfficeHolderSync {
+interface OfficeHolderSync {
   syncElectedOffice(
     officeId: string,
     options: { sendSeatFields: boolean },
@@ -366,23 +362,23 @@ export interface OfficeHolderSync {
  * are sent at all, and a missing record would otherwise be created with none of
  * them. Only ever handed offices that have no record.
  */
-export const createSeatFieldSync =
+const createSeatFieldSync =
   (service: OfficeHolderSync) =>
   (officeId: string): Promise<void> =>
     service.syncElectedOffice(officeId, { sendSeatFields: true })
 
-export interface BackfillDeps {
+interface BackfillDeps {
   existingOfficeHolderIds(officeIds: string[]): Promise<Set<string>>
   candidates: CandidateSource
   sync(officeId: string): Promise<void>
 }
 
-export interface SyncFailure {
+interface SyncFailure {
   officeId: string
   error: string
 }
 
-export interface BackfillReport {
+interface BackfillReport {
   requestedIds: string[] | null
   matchedRequestedIds: string[]
   unmatchedRequestedIds: string[]
@@ -409,7 +405,7 @@ export interface BackfillReport {
  * batch is a batch of real creates, and a skip never removes an office from the
  * run: everything missing is still handed to the sync.
  */
-export const runBackfill = async (
+const runBackfill = async (
   deps: BackfillDeps,
   options: BackfillArgs,
 ): Promise<BackfillReport> => {
@@ -522,10 +518,7 @@ const formatReasons = (offices: { reason: string }[]): string => {
     .join(', ')})`
 }
 
-export const formatReport = (
-  report: BackfillReport,
-  apply: boolean,
-): string[] => {
+const formatReport = (report: BackfillReport, apply: boolean): string[] => {
   const lines = [
     '',
     '══════════════════════════════════════════════',
