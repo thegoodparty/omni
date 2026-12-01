@@ -1959,9 +1959,11 @@ describe('MeetingBriefingsService — activity-gated dispatch', () => {
       where: { id: service.user.id },
       data: { metaData: { lastVisited: staleLastVisited } },
     })
+    // A real enqueue, not `undefined`: `dispatchBriefing` returns undefined when
+    // nothing was dispatched, and the caller reports that honestly now.
     const dispatchSpy = vi
       .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
-      .mockResolvedValue(undefined)
+      .mockResolvedValue({ runId: 'dispatched-run' } as never)
 
     const result = await service.app
       .get(MeetingBriefingsService)
@@ -2370,6 +2372,13 @@ describe('MeetingBriefingsService.dispatchManual', () => {
   })
 })
 
+const seedOrgAndCampaignForLoc = async (orgSlug: string) => {
+  await seedOrgAndCampaign(orgSlug, { positionId: `br-pos-${orgSlug}` })
+  return service.prisma.electedOffice.create({
+    data: { organizationSlug: orgSlug, userId: service.user.id },
+  })
+}
+
 describe('MeetingBriefingsService location hints', () => {
   beforeEach(() => {
     mockResolveServeContext(null)
@@ -2604,6 +2613,216 @@ describe('MeetingBriefingsService location hints', () => {
       'https://city.granicus.com/ViewPublisher.php?view_id=5',
     )
     expect(locationRow?.experimentRunId).toBe(briefingRun.runId)
+  })
+
+  it('serializes two concurrent cross-date runs so the older cannot land last', async () => {
+    // Real concurrency, not two sequential timestamps: both runs are in flight
+    // together, each holding its OWN slot lock (they are different dates), so
+    // the per-slot lock cannot order them. Only the office-scoped hint lock can.
+    //
+    // The barrier makes the older run reach its hint write last, which is the
+    // interleaving a read-then-write loses: both read the pre-existing row, then
+    // the older one upserts over the newer one's value.
+    const orgSlug = `loc-race-${Date.now()}`
+    const eo = await seedOrgAndCampaignForLoc(orgSlug)
+    const base = {
+      organizationSlug: orgSlug,
+      experimentType: 'meeting_briefing',
+      status: ExperimentRunStatus.COMPLETED,
+      artifactBucket: 'briefing-bucket',
+    }
+    const now = Date.now()
+    const newer = await service.prisma.experimentRun.create({
+      data: {
+        ...base,
+        artifactKey: 'race-newer.json',
+        params: {},
+        createdAt: new Date(now),
+      },
+    })
+    const older = await service.prisma.experimentRun.create({
+      data: {
+        ...base,
+        artifactKey: 'race-older.json',
+        params: {},
+        createdAt: new Date(now - 60 * 60 * 1000),
+      },
+    })
+    const artifactFor = (date: string, hint: string) =>
+      JSON.stringify({
+        briefing_status: 'briefing_ready',
+        meeting_date: date,
+        meeting_time: '19:00',
+        meeting_timezone: 'America/Chicago',
+        meeting_name: 'City Council',
+        location: 'Council Chambers',
+        run_metadata: {
+          agenda_packet_url: null,
+          discovered_agenda_location: hint,
+        },
+      })
+    mockS3({
+      'race-newer.json': artifactFor(
+        '2026-06-17',
+        'https://new.example.gov/hint',
+      ),
+      'race-older.json': artifactFor(
+        '2026-06-10',
+        'https://old.example.gov/hint',
+      ),
+    })
+
+    const briefings = service.app.get(MeetingBriefingsService)
+    // Both completions start together.
+    await Promise.all([
+      briefings.onExperimentRunCompleted(newer),
+      briefings.onExperimentRunCompleted(older),
+    ])
+
+    const hint = await service.prisma.meetingResourceLocation.findUnique({
+      where: {
+        electedOfficeId_type: {
+          electedOfficeId: eo.id,
+          type: MeetingResourceLocationType.AGENDA,
+        },
+      },
+    })
+    // Whichever committed first, the newer run's hint is the one that stands.
+    expect(hint?.description).toBe('https://new.example.gov/hint')
+    expect(hint?.experimentRunId).toBe(newer.runId)
+  })
+
+  it('writes no hint when a replaced upload loses the slot', async () => {
+    // The precise window the review named: the early ownership check passes,
+    // and the submission is replaced before the in-lock check runs. Then the
+    // row write refuses and the hint must refuse with it — otherwise the
+    // replaced document's location steers the next run.
+    const orgSlug = `loc-replaced-${Date.now()}`
+    const eo = await seedOrgAndCampaignForLoc(orgSlug)
+    const replaced = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: orgSlug,
+        experimentType: 'meeting_briefing',
+        status: ExperimentRunStatus.COMPLETED,
+        artifactBucket: 'briefing-bucket',
+        artifactKey: 'loc-replaced.json',
+        params: {
+          meetingDate: '2026-06-10',
+          agendaPacketUrl: 'https://example.gov/replaced.pdf',
+          submissionId: 'submission-replaced',
+        },
+      },
+    })
+    // The row that names this run, so the EARLY check passes.
+    await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-06-10'),
+        source: 'URL',
+        sourceUrl: 'https://example.gov/replaced.pdf',
+        uploadedByUserId: service.user.id,
+        experimentRunId: replaced.runId,
+        submissionId: 'submission-replaced',
+      },
+    })
+    mockS3({
+      'loc-replaced.json': JSON.stringify({
+        briefing_status: 'agenda_provided_by_user',
+        meeting_date: '2026-06-10',
+        meeting_time: '19:00',
+        meeting_timezone: 'America/Chicago',
+        meeting_name: 'City Council',
+        location: 'Council Chambers',
+        claims: [],
+        items: [
+          {
+            id: 'item_001',
+            item_number: '1',
+            title: 'Budget amendment',
+            tier: 'featured',
+            vote_required: true,
+            tier_reason: ['vote_required'],
+            display: {
+              summary: 'A vote on the amendment.',
+              constituent_sentiment: null,
+              recent_news: null,
+              budget_impact: null,
+              talking_points: [
+                { text: 'Ask staff.', why: 'Not in the packet.' },
+              ],
+            },
+            research: {
+              raw_context: [
+                {
+                  chunk_id: 'item_001_p001',
+                  item_id: 'item_001',
+                  item_title: 'Budget amendment',
+                  tier: 'featured',
+                  source_id: 'src-1',
+                  pages: [1],
+                  text: 'The amendment appropriates $100.',
+                },
+              ],
+              full_treatment: null,
+            },
+          },
+        ],
+        sources: [
+          {
+            id: 'src-1',
+            name: 'Agenda packet',
+            url: 'https://example.gov/replaced.pdf',
+            source_type: 'agenda_packet',
+            retrieved_at: '2026-06-10T00:00:00.000Z',
+            retrieved_text_or_snapshot: 'The amendment appropriates $100.',
+          },
+        ],
+        run_metadata: {
+          agenda_packet_url: 'https://example.gov/replaced.pdf',
+          agenda_availability: 'full_packet',
+          discovered_agenda_location: 'https://example.gov/replaced-hint',
+        },
+      }),
+    })
+
+    const briefings = service.app.get(MeetingBriefingsService)
+    // The interleaving, forced: let the EARLY ownership check pass, then serve
+    // every in-lock read as "no row", which is what a replacement committed
+    // between the early check and the lock looks like from inside it.
+    //
+    // The in-lock lookup runs on the transaction's own client, so it is the
+    // transaction callback that has to be wrapped, not the pooled client.
+    const realTransaction = service.prisma.$transaction.bind(service.prisma)
+    vi.spyOn(service.prisma, '$transaction').mockImplementation(((
+      fn: (t: never) => Promise<unknown>,
+      ...rest: never[]
+    ) =>
+      realTransaction(
+        (async (t: never) => {
+          const scoped = t as {
+            userAgendaUpload: { findFirst: (a: never) => Promise<unknown> }
+          }
+          scoped.userAgendaUpload.findFirst = async () => null
+          return fn(t)
+        }) as never,
+        ...rest,
+      )) as never)
+
+    await briefings.onExperimentRunCompleted(replaced)
+    vi.restoreAllMocks()
+
+    // The row is refused (params carry a document, and the row no longer names
+    // this run) so nothing published, and the hint is not written either.
+    expect(
+      await service.prisma.meetingBriefing.count({
+        where: { electedOfficeId: eo.id },
+      }),
+    ).toBe(0)
+    expect(
+      await service.prisma.meetingResourceLocation.count({
+        where: { electedOfficeId: eo.id },
+      }),
+    ).toBe(0)
   })
 
   it('overwrites an existing location row on the next run', async () => {

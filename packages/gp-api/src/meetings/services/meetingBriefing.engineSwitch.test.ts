@@ -424,6 +424,104 @@ describe('meeting_briefing dispatch switch', () => {
   })
 })
 
+describe('a test-user or test-mode organization is refused on the native engine', () => {
+  // `AgentsService.run` does not refuse these orgs; the meetings guards do, in
+  // two places — `startUserAgendaRun` (cron, manual, URL paste) returns
+  // undefined, and `resolveUserAgendaDispatch` (upload, finalize) throws. A
+  // regression here starts paid agent runs for test orgs and no other test
+  // would notice.
+  beforeEach(() => {
+    vi.stubEnv('AGENTS_ON_GP_API', BRIEFING)
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  const testModeOrg = async (orgSlug: string) => {
+    const eo = await seedOrg(orgSlug)
+    await service.prisma.organization.update({
+      where: { slug: orgSlug },
+      data: { testModeCreatedAt: new Date() },
+    })
+    return eo
+  }
+
+  it('does not dispatch a manual briefing for a test-mode org', async () => {
+    const orgSlug = `guard-manual-${Date.now()}`
+    const eo = await testModeOrg(orgSlug)
+    serveContext()
+    await seedSchedule(orgSlug)
+    const agentsRun = vi.spyOn(service.app.get(AgentsService), 'run')
+
+    const result = await service.app
+      .get(MeetingBriefingsService)
+      .dispatchManual(eo.id, 'briefing')
+
+    expect(result).toEqual({ dispatched: false })
+    expect(agentsRun).not.toHaveBeenCalled()
+  })
+
+  it('does not dispatch an automatic briefing for a test-mode org', async () => {
+    // The cron's own path, through the shared eligibility function.
+    const orgSlug = `guard-auto-${Date.now()}`
+    const eo = await testModeOrg(orgSlug)
+    serveContext()
+    await seedSchedule(orgSlug)
+    const agentsRun = vi.spyOn(service.app.get(AgentsService), 'run')
+
+    const outcome = await service.app
+      .get(MeetingBriefingsService)
+      .dispatchBriefingIfDue(eo)
+
+    expect(outcome.dispatched).toBe(false)
+    expect(agentsRun).not.toHaveBeenCalled()
+  })
+
+  it('refuses a test-mode org agenda upload with 409 and starts no run', async () => {
+    const orgSlug = `guard-upload-${Date.now()}`
+    await testModeOrg(orgSlug)
+    serveContext()
+    mockS3()
+
+    const result = await service.client.post(
+      '/v1/meetings/2026-07-15/briefing/agenda',
+      { source: 'URL', sourceUrl: 'https://example.gov/packet.pdf' },
+      { headers: { 'x-organization-slug': orgSlug } },
+    )
+
+    expect(result.status).toBe(409)
+    expect(
+      await service.prisma.agentRun.count({
+        where: { organizationSlug: orgSlug },
+      }),
+    ).toBe(0)
+  })
+
+  it('refuses a test-user owner the same way', async () => {
+    // The other half of the guard: a real org whose owner is a test user.
+    const orgSlug = `guard-testuser-${Date.now()}`
+    await seedOrg(orgSlug)
+    await service.prisma.user.update({
+      where: { id: service.user.id },
+      data: { email: `guard-${Date.now()}@test.goodparty.org` },
+    })
+    serveContext()
+    await seedSchedule(orgSlug)
+    const agentsRun = vi.spyOn(service.app.get(AgentsService), 'run')
+
+    const eo = await service.prisma.electedOffice.findFirstOrThrow({
+      where: { organizationSlug: orgSlug },
+    })
+    const result = await service.app
+      .get(MeetingBriefingsService)
+      .dispatchManual(eo.id, 'briefing')
+
+    expect(result).toEqual({ dispatched: false })
+    expect(agentsRun).not.toHaveBeenCalled()
+  })
+})
+
 describe('the two-way reads a revert needs', () => {
   it('sees an in-flight briefing run on either engine', async () => {
     const orgSlug = `in-flight-${Date.now()}`

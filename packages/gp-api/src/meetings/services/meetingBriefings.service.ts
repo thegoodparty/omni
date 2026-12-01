@@ -268,6 +268,16 @@ export const lockBriefingSlot = async (
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${briefingSlotLockKey(electedOfficeId, meetingDateIso)}))`
 }
 
+const briefingHintLockKey = (electedOfficeId: string): string =>
+  `briefing-agenda-hint:${electedOfficeId}`
+
+const lockBriefingHint = async (
+  tx: Prisma.TransactionClient,
+  electedOfficeId: string,
+): Promise<void> => {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${briefingHintLockKey(electedOfficeId)}))`
+}
+
 const isAutomationEnabled = () =>
   process.env.MEETINGS_AUTOMATION_ENABLED === 'true'
 
@@ -278,6 +288,11 @@ const isAutomationEnabled = () =>
 // publish — a native row leaves it null and carries the artifact in its JSONB
 // column — and every reader takes the column first, which is why the two
 // engines' rows share one shape.
+// What a completed run's artifact did to its slot. `lost_slot` is the one the
+// location hint must not ignore: nothing the run carries describes the briefing
+// a reader will see.
+type BriefingWriteOutcome = 'published' | 'refused' | 'lost_slot'
+
 type BriefingRun = {
   runId: string
   organizationSlug: string
@@ -1317,7 +1332,7 @@ export class MeetingBriefingsService extends createPrismaBase(
     // placeholder artifact must not rewrite the links of a briefing that is
     // still on screen. A sync failure must not block the row write either,
     // mirroring the location hint-upsert ordering below.
-    if (written) {
+    if (written === 'published') {
       await this.syncDashboardCardsForBriefing(electedOffice.id, artifact)
       await this.syncBriefingItemLinks(
         electedOffice.id,
@@ -1325,11 +1340,17 @@ export class MeetingBriefingsService extends createPrismaBase(
         artifact,
       )
     }
-    await this.persistAgendaLocationFromArtifact(
-      electedOffice.id,
+    // The hint follows the slot. A run that lost it publishes nothing, so its
+    // hint describes a briefing nobody will see; an artifact that was merely
+    // unpublishable still leaves a useful location for the next attempt.
+    if (written === 'lost_slot') return
+    await this.persistAgendaLocationFromArtifact({
+      run,
+      electedOfficeId: electedOffice.id,
       artifact,
       runPointer,
-    )
+      slotDateIso: targetDateFor(run, String(artifact.meeting_date ?? '')),
+    })
   }
 
   // Whether this run still owns the submission it was dispatched for.
@@ -1788,8 +1809,14 @@ export class MeetingBriefingsService extends createPrismaBase(
       return notDispatched
     }
 
-    await this.dispatchBriefing(ctx, target)
-    return { dispatched: true, inFlight: true, meetingDate: target.meetingDate }
+    // `dispatchBriefing` returns undefined when nothing was enqueued — the queue
+    // is unconfigured, or the org is one the test-user guard refuses. Reporting
+    // success there tells the caller a run exists and leaves the UI polling a
+    // slot nothing will fill.
+    const dispatched = await this.dispatchBriefing(ctx, target)
+    return dispatched
+      ? { dispatched: true, inFlight: true, meetingDate: target.meetingDate }
+      : notDispatched
   }
 
   private async resolveDispatchContext(
@@ -1880,18 +1907,110 @@ export class MeetingBriefingsService extends createPrismaBase(
     }
   }
 
-  private async persistAgendaLocationFromArtifact(
-    electedOfficeId: string,
-    artifact: PrismaJson.MeetingBriefingArtifact,
-    runPointer: { experimentRunId: string } | { agentRunId: string },
-  ): Promise<void> {
+  // Decided under locks, in one order — slot, then the office's hint — because
+  // two dates' runs hold different slot locks and a finalize can replace the
+  // submission after the row write returned. Nothing external runs inside it.
+  private async persistAgendaLocationFromArtifact(args: {
+    run: BriefingRun
+    electedOfficeId: string
+    artifact: PrismaJson.MeetingBriefingArtifact
+    runPointer: { experimentRunId: string } | { agentRunId: string }
+    slotDateIso: string
+  }): Promise<void> {
+    const { run, electedOfficeId, artifact, runPointer, slotDateIso } = args
     const description = extractDiscoveredAgendaLocation(artifact)
     if (!description) return
-    await this.upsertResourceLocation({
-      electedOfficeId,
-      type: MeetingResourceLocationType.AGENDA,
-      description,
-      runPointer,
+    const slotDate = parseIsoDateAsUTC(slotDateIso)
+
+    await this.client.$transaction(async (tx) => {
+      await lockBriefingSlot(tx, electedOfficeId, slotDateIso)
+
+      // A finalize can have replaced the submission since the row write. An
+      // auto run carried no document, so it owns nothing to check.
+      if (dispatchedWithUserDocument(run)) {
+        const owns = await tx.userAgendaUpload.findFirst({
+          where: {
+            electedOfficeId,
+            meetingDate: slotDate,
+            ...('agentRunId' in runPointer
+              ? { agentRunId: runPointer.agentRunId }
+              : { experimentRunId: runPointer.experimentRunId }),
+          },
+          select: { id: true },
+        })
+        if (owns === null) return
+      }
+
+      // And the briefing on this slot must be this run's or newer.
+      const incumbent = await tx.meetingBriefing.findUnique({
+        where: {
+          electedOfficeId_meetingDate: {
+            electedOfficeId,
+            meetingDate: slotDate,
+          },
+        },
+        select: {
+          createdAt: true,
+          agentRun: { select: { createdAt: true } },
+          experimentRun: { select: { createdAt: true } },
+        },
+      })
+      if (incumbent !== null) {
+        const incumbentStartedAt =
+          incumbent.agentRun?.createdAt ??
+          incumbent.experimentRun?.createdAt ??
+          incumbent.createdAt
+        if (isBefore(run.createdAt, incumbentStartedAt)) return
+      }
+
+      // Second, so every writer of this row agrees on slot-then-hint.
+      await lockBriefingHint(tx, electedOfficeId)
+
+      const existing = await tx.meetingResourceLocation.findUnique({
+        where: {
+          electedOfficeId_type: {
+            electedOfficeId,
+            type: MeetingResourceLocationType.AGENDA,
+          },
+        },
+        select: {
+          agentRun: { select: { createdAt: true } },
+          experimentRun: { select: { createdAt: true } },
+        },
+      })
+      const existingStartedAt =
+        existing?.agentRun?.createdAt ?? existing?.experimentRun?.createdAt
+      if (
+        existingStartedAt !== undefined &&
+        isBefore(run.createdAt, existingStartedAt)
+      ) {
+        this.logger.info(
+          { electedOfficeId, slotDateIso },
+          'agenda hint not written: a newer run already wrote one',
+        )
+        return
+      }
+
+      const experimentRunId =
+        'experimentRunId' in runPointer ? runPointer.experimentRunId : null
+      const agentRunId =
+        'agentRunId' in runPointer ? runPointer.agentRunId : null
+      await tx.meetingResourceLocation.upsert({
+        where: {
+          electedOfficeId_type: {
+            electedOfficeId,
+            type: MeetingResourceLocationType.AGENDA,
+          },
+        },
+        create: {
+          electedOfficeId,
+          type: MeetingResourceLocationType.AGENDA,
+          description,
+          experimentRunId,
+          agentRunId,
+        },
+        update: { description, experimentRunId, agentRunId },
+      })
     })
   }
 
@@ -1943,21 +2062,21 @@ export class MeetingBriefingsService extends createPrismaBase(
     electedOffice: { id: string; userId: number },
     artifact: PrismaJson.MeetingBriefingArtifact,
     runPointer: { experimentRunId: string } | { agentRunId: string },
-  ): Promise<boolean> {
+  ): Promise<BriefingWriteOutcome> {
     const briefingStatus = artifact.briefing_status
     if (briefingStatus === undefined) {
       this.logger.error(
         { runId: run.runId },
         'meeting_briefing artifact missing briefing_status field',
       )
-      return false
+      return 'refused'
     }
     if (briefingStatus === 'error') {
       this.logger.error(
         { runId: run.runId, briefingStatus },
         'meeting_briefing artifact reports an unrecoverable error; skipping row write',
       )
-      return false
+      return 'refused'
     }
     if (
       briefingStatus !== 'briefing_ready' &&
@@ -1985,7 +2104,7 @@ export class MeetingBriefingsService extends createPrismaBase(
         artifact,
         recorded ? reason : undefined,
       )
-      return false
+      return 'refused'
     }
 
     const dateString =
@@ -1995,7 +2114,7 @@ export class MeetingBriefingsService extends createPrismaBase(
         { runId: run.runId, dateString },
         'meeting_briefing artifact has invalid meeting_date',
       )
-      return false
+      return 'refused'
     }
 
     const refusal = await this.assessPublishability(
@@ -2022,7 +2141,7 @@ export class MeetingBriefingsService extends createPrismaBase(
         artifact,
         refusal.slice(0, REFUSAL_REASON_MAX),
       )
-      return false
+      return 'refused'
     }
 
     const resolved = this.resolveMeetingTimeFields(
@@ -2030,7 +2149,7 @@ export class MeetingBriefingsService extends createPrismaBase(
       briefingStatus === 'agenda_provided_by_user',
       run.runId,
     )
-    if (!resolved) return false
+    if (!resolved) return 'refused'
     const { meetingTime, meetingTimezone } = resolved
 
     const electedOfficeId = electedOffice.id
@@ -2066,7 +2185,8 @@ export class MeetingBriefingsService extends createPrismaBase(
       })
       // Still unowned by this run, and this run carried a document: the slot
       // has moved on. A run with no document is the auto path and writes.
-      if (stillOwns === null && dispatchedWithUserDocument(run)) return false
+      if (stillOwns === null && dispatchedWithUserDocument(run))
+        return 'lost_slot'
 
       const incumbent = await tx.meetingBriefing.findUnique({
         where: {
@@ -2096,7 +2216,7 @@ export class MeetingBriefingsService extends createPrismaBase(
             },
             'meeting_briefing run is older than the row it would replace; leaving the newer briefing',
           )
-          return false
+          return 'refused'
         }
       }
 
@@ -2137,14 +2257,14 @@ export class MeetingBriefingsService extends createPrismaBase(
           artifact,
         },
       })
-      return true
+      return 'published'
     })
     if (!wrote) {
       this.logger.info(
         { runId: run.runId },
         "briefing row not written: the slot's submission is no longer this run's",
       )
-      return false
+      return 'refused'
     }
 
     await this.trackAgendaPickedUp({
@@ -2154,7 +2274,7 @@ export class MeetingBriefingsService extends createPrismaBase(
       meetingTime,
       meetingTimezone,
     })
-    return true
+    return 'published'
   }
 
   // Whether this run is the one an official's own agenda dispatched. The
