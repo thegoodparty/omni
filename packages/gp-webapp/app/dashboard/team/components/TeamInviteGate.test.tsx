@@ -139,7 +139,7 @@ describe('TeamPage invite gate', () => {
       ).toBeInTheDocument()
       expect(
         screen.getByText(
-          'Pay $399 once for your plan, good for your whole race',
+          'Pay $399 once for your plan, good for your whole campaign',
         ),
       ).toBeInTheDocument()
       expect(
@@ -177,7 +177,9 @@ describe('TeamPage invite gate', () => {
       expect(await screen.findByText(TITLE)).toBeInTheDocument()
       expect(screen.getByRole('img', { name: 'TEAM' })).toBeInTheDocument()
       expect(
-        screen.getByText('Pay $100 once to upgrade, good for your whole race'),
+        screen.getByText(
+          'Pay $100 once to upgrade, good for your whole campaign',
+        ),
       ).toBeInTheDocument()
       expect(
         screen.getByText('A campaign manager login to help you share the load'),

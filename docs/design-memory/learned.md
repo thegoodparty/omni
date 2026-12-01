@@ -16,6 +16,10 @@ added 2026-10-28 from the head of product's distilled design review notes.
 Rules 42 to 46 came from the same day's review of the import contacts prototype.
 Rule 47 came from the outreach channel tile labels review on 2026-10-30.
 Rule 48 came from the Nov 23 plan page boards (design-system break #2).
+Rules 49 to 52 came from the head of product's review of the plan task reschedule
+prototype on 2026-12-01, which put a new item in a shipped menu and drew a menu
+the phone frame cut off, so the flow could not be clicked through. The same
+review added the tappable-date exception to rule 30.
 Rule 46 was widened on 2026-11-06 from the civic panel heads-up post review, which
 found 4 invented elements (a made-up flow label, a one-step editor in place of the
 social flow, a chat card showing the whole post, a hidden turn drawn as a message).
@@ -51,7 +55,9 @@ social flow, a chat card showing the whole post, a hidden turn drawn as a messag
 30. A date on a card is plain, muted text with a calendar icon, after the
     description, not a badge. It turns warning (never red, which means an
     error) and says so in words only when it is close or past: "Due today",
-    "3 days overdue". At most one badge per card. (earned)
+    "3 days overdue". At most one badge per card. A date the user can tap to
+    change is a link and stays link blue at every urgency; the words carry how
+    close or late it is. (earned)
 47. A channel tile (`ChannelCard`) carries at most one tag, in its top-left
     corner: an icon and a few words. Muted for a condition or a deadline (Pro,
     or "Verify by Nov. 14" with rule 30's calendar icon), info blue for an
@@ -144,6 +150,18 @@ social flow, a chat card showing the whole post, a hidden turn drawn as a messag
 45. Once a direction is picked, drop the other options. Reply to and resolve every
     open thread, say what is today's and what is new, and ping Slack. (earned)
 46. Nothing on a screen is invented: `product-design.md` §7. (earned)
+49. Draw an existing page whole, as it ships, around the change: read the page's
+    composition in code (which components it mounts, in what order) before drawing
+    any part of it. Leaving out a shipped element, or adding one the page doesn't
+    mount, redesigns it. (earned)
+50. Click the change's whole path in the built page before handing it back: every
+    step works, and every menu, drawer and dialog stays inside the frame. A menu
+    the frame cuts off is a bug, not a rendering quirk. (earned)
+51. To change a value the screen already shows, like a task's date, make that value
+    the control and make it look editable. Don't add a menu item that does the
+    same thing. (earned)
+52. Shipped menus and their wording stay as they are unless the task names them.
+    A new action does not take the place of a shipped one by default. (earned)
 
 ---
 

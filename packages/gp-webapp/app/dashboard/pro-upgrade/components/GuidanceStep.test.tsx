@@ -172,12 +172,12 @@ describe('GuidanceStep', () => {
       mockPricingFlag.mockReturnValue({ ready: true, enabled: true })
     })
 
-    it('words the Payment row for one payment for the whole race', () => {
+    it('words the Payment row for one payment for the whole campaign', () => {
       render(<GuidanceStep />)
 
       expect(
         screen.getByText(
-          'Add your payment details to activate Pro for $299, one payment for your whole race.',
+          'Add your payment details to activate Pro for $299, one payment for your whole campaign.',
         ),
       ).toBeInTheDocument()
     })
@@ -217,7 +217,7 @@ describe('GuidanceStep', () => {
 
       expect(
         screen.getByText(
-          'Add your payment details to activate Team for $399, one payment for your whole race.',
+          'Add your payment details to activate Team for $399, one payment for your whole campaign.',
         ),
       ).toBeInTheDocument()
     })

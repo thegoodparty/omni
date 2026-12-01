@@ -87,7 +87,7 @@ export const PLAN_FEATURES: PlanFeature[] = [
   {
     title: 'Campaign plan and manager',
     icon: ListChecksIcon,
-    caption: 'Get a step-by-step plan for your race',
+    caption: 'Get a step-by-step plan to win',
     from: 'free',
   },
   {
@@ -139,7 +139,7 @@ export const planIncludes = (plan: PlanKey, feature: PlanFeature): boolean =>
 export const PLANS_COPY = {
   back: 'Back',
   heading: 'Unlock voter data and outreach',
-  subtitle: 'Pay once for your plan, good for your whole race.',
+  subtitle: 'Pay once for your plan, good for your whole campaign.',
   recommend: (plan: PlanKey) =>
     plan === 'team'
       ? 'We recommend Team for you and your teammates.'

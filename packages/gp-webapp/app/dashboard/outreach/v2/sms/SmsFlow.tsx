@@ -1991,6 +1991,9 @@ export const SmsFlow = ({
         name: name.trim(),
         voterFileFilterId: audience.selectedListId,
         script: composedMessage,
+        ...(audience.reachableCount !== null
+          ? { plannedRecipientCount: audience.reachableCount }
+          : {}),
         ...(tracker ? { trackerTaskId: tracker.trackerTaskId } : {}),
         // A chat card's draft has its own slot under the card's key, so it
         // never meets the draft the hub saved (a 409 that resumed it, and

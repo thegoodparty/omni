@@ -526,7 +526,10 @@ describe('draft expiry', () => {
     )
     await service.prisma.outreach.update({
       where: { id: created.data.id },
-      data: { createdAt: subDays(new Date(), DRAFT_RETENTION_DAYS + 1) },
+      data: {
+        createdAt: subDays(new Date(), DRAFT_RETENTION_DAYS + 1),
+        updatedAt: subDays(new Date(), DRAFT_RETENTION_DAYS + 1),
+      },
     })
     const deleteObject = vi
       .spyOn(service.app.get(S3Service), 'deleteObject')
