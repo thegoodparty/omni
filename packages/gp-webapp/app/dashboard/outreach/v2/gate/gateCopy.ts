@@ -59,7 +59,7 @@ export const PRO_COPY: Record<
 
 // Voter data (the CRM) is walled like a channel but sends nothing, so it has
 // a pitch panel and no noun, resume step or verification card.
-export type PitchChannel = GateChannel | 'voter-data'
+export type PitchChannel = GateChannel | 'voter-data' | 'general'
 
 export const VOTER_DATA_PRO_COPY: {
   headline: string
@@ -75,6 +75,35 @@ export const VOTER_DATA_PRO_COPY: {
 
 export const voterDataGateTitle = (planName: string): string =>
   `Join ${planName} to unlock voter data`
+
+// The session-count auto-popup (ProUpgradePrompt) stands in front of no
+// feature, so it sells Pro as a whole: voter data and every channel.
+export const GENERAL_PRO_COPY: {
+  headline: string
+  bullets: [string, string, string]
+} = {
+  headline: 'Unlock voter data and outreach tools',
+  bullets: [
+    '$10 per month, cancel anytime',
+    'Voter names, addresses and phone numbers',
+    'Texts, robocalls, phone banking and door knocking',
+  ],
+}
+
+export const GENERAL_PRO_COPY_SMS_CLOSED: {
+  headline: string
+  bullets: [string, string, string]
+} = {
+  headline: GENERAL_PRO_COPY.headline,
+  bullets: [
+    GENERAL_PRO_COPY.bullets[0],
+    GENERAL_PRO_COPY.bullets[1],
+    'Robocalls, phone banking and door knocking',
+  ],
+}
+
+export const generalGateTitle = (planName: string): string =>
+  `Join ${planName} to reach your voters`
 
 // The sms pitch once texting has closed for the race: Pro can no longer
 // unlock texting, so it sells the channels that still reach voters.
