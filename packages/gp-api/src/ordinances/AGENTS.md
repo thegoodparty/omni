@@ -142,6 +142,28 @@ shim, and no write grant for a bucket only the TOC read wanted
   verification of up to three candidates is the model issuing their `fetchPage`
   / `readCodePdf` calls in one step; renders stay serial (AgentCore allows one
   session a run).
+- **The two searches are spent on PURPOSES, and the query text is code.**
+  `ordinanceSearchQuery.ts` builds each query from `classifyOffice`, so the
+  model picks what to search for and never how it is worded — and the office
+  prose (which can carry an injected instruction) never reaches Brave. The
+  purposes, one each:
+  - `codeDiscovery` — the broad first look for the host, 8 results.
+  - `chapterListing` — `site:<host> code of ordinances chapters titles` at a
+    host the run already found, 20 results. This is the a1/a5 fix: the rows are
+    that directory's own chapter/title pages, so a walled codifier yields its
+    top-level TOC instead of the four or five deep section snippets a broad
+    query happened to show (5 of 14 titles, 1 of 5 chapters before it).
+  - `officialPage` — `site:<host> ordinances`, the city's own site when no
+    codifier answered, which is the a2 gap.
+
+  `host` is a bare hostname the run supplies (`isBareHostname`: no scheme, path,
+  port or credentials), and a candidate-local purpose is refused with
+  `discovery_first` until `codeDiscovery` has been charged, so both searches
+  cannot be burned on focused queries with nothing to aim at. Breadth is free
+  within one request — Brave bills the call, not the row — so `webSearch` now
+  exposes `braveSearch(query, limit, signal)` with a 20-result
+  `MAX_BRAVE_RESULTS` ceiling for this agent while every other agent keeps the
+  8-result `webSearch` unchanged.
 - **`readCodePdf` is this agent's own tool, not a shared one.** It raises the
   web layer's 10 MB page cap to 50 MB (the PMF Engine's own capture bound), still
   behind the same SSRF guard on every redirect hop, and fetches and parses each
