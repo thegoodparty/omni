@@ -8,12 +8,12 @@ import { ContactsMadeResolutionService } from '@/contactInteraction/services/con
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 
 // Recorded channels that count a person reached. Social views, digital ad
-// impressions and yard signs measure attention, not a contact, so one post
-// could otherwise fill the meter.
+// impressions (both `digital`, the older "Digital Ads" key, and `digitalAds`)
+// and yard signs measure attention, not a contact, so one post could otherwise
+// fill the meter.
 const RECORDED_CONTACT_KEYS = [
   'doorKnocking',
   'calls',
-  'digital',
   'directMail',
   'text',
   'events',

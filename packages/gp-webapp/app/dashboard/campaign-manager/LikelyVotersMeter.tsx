@@ -137,7 +137,12 @@ const HowWeCount = ({
   if (isMobile) {
     return (
       <Drawer open={open} onOpenChange={onOpenChange}>
-        <DrawerContent>
+        <DrawerContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            returnFocusTo.current?.focus()
+          }}
+        >
           <DrawerHeader>
             <DrawerTitle>{TITLE}</DrawerTitle>
             <DrawerDescription>{description}</DrawerDescription>
@@ -151,8 +156,8 @@ const HowWeCount = ({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        // The dialog opens from state, not a DialogTrigger, so Radix has no
-        // trigger to hand focus back to on close.
+        // Opened from state, not a trigger, so Radix has no trigger to hand
+        // focus back to on close (the drawer above does the same).
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocusTo.current?.focus()

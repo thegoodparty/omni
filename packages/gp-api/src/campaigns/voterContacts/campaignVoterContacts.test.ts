@@ -90,6 +90,7 @@ describe('GET /v1/campaigns/mine/voter-contacts', () => {
         doorKnocking: 10,
         text: 5,
         socialMedia: 5000,
+        digital: 700,
         digitalAds: 900,
         yardSigns: 40,
       },
