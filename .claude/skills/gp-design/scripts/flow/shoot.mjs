@@ -257,7 +257,17 @@ const shootFull = async (page, file) => {
 const hashes = new Map()
 // An open menu, listbox, popover or dialog must sit inside the frame: one the frame
 // cuts off can't be used, and growing the frame for a full shot would hide it.
+// Playwright scrolls any ancestor to reach what it clicks, the frame included,
+// though the frame clips rather than scrolls and a person can't move it.
+const unscrollFrames = (page) =>
+  page.evaluate(() =>
+    document.querySelectorAll('[data-gp-frame]').forEach((f) => {
+      f.scrollTop = 0
+      f.scrollLeft = 0
+    }),
+  )
 const overlaysOut = async (page, frameSel = '[data-gp-frame]') => {
+  await unscrollFrames(page)
   // A drawer still sliding in sits below the frame until it lands.
   await page
     .waitForFunction(
@@ -607,6 +617,7 @@ if (!only) {
                   .click({ timeout: 3000 })
                 await page.waitForTimeout(250)
               }
+              await unscrollFrames(page)
               await frame.screenshot({
                 path: path.join(
                   out,
