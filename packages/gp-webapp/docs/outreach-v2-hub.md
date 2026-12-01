@@ -90,10 +90,17 @@ draft. Try again." above the buttons. It runs only while the candidate can
 send (no gate requirement, so never in build mode), never on Serve, a chat
 card's keyed text or a payment-failed robocall resend. A text's send is its
 own row naming the draft (`sourceDraftOutreachId`), so the draft stays in
-history until the send is paid for, and gp-api deletes it at finalize; a draft
-reopened from history is converted in place as before. A
-robocall's pay step converts the draft (`draftOutreachId`), since the server
-refuses a second row for the same recording. A paid campaign can hold several
+history until the send is paid for, and gp-api deletes it at finalize. A text
+draft reopened from history loads its saved image as a file and opens the
+editor on its saved message, so Back reaches the message and the audience,
+every step saves back to it, and its send is a row of its own the same way; it
+converts in place only when that image cannot load. A robocall's pay step
+converts the draft (`draftOutreachId`), since the server refuses a second row
+for the same recording. Back or Exit from an unpaid pay step calls
+`POST /v1/outreach/robocall/:outreachId/return-to-draft`, which hands the row
+back as a draft (Exit then says Draft saved), and gp-api's hourly sweep does
+the same for a tab that closed. A reopened robocall cannot re-record: Back
+reaches the audience and schedule only. A paid campaign can hold several
 drafts per channel, so its tiles and deep links start a new send (`openChannel`
 looks a draft up only for a free campaign) and each draft reopens from its own
 row (membership decides once it loads; until then the campaign's `isPro`,

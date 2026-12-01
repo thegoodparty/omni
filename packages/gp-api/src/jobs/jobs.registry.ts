@@ -62,6 +62,7 @@ import { OutreachRobocallCallhubCleanupService } from '@/outreach/services/outre
 import { OutreachRobocallCaptureService } from '@/outreach/services/outreachRobocallCapture.service'
 import { OutreachRobocallCompletionService } from '@/outreach/services/outreachRobocallCompletion.service'
 import { OutreachRobocallDeferredHoldService } from '@/outreach/services/outreachRobocallDeferredHold.service'
+import { OutreachRobocallReturnToDraftService } from '@/outreach/services/outreachRobocallReturnToDraft.service'
 import { OutreachRobocallFreshChargeService } from '@/outreach/services/outreachRobocallFreshCharge.service'
 import { OutreachRobocallHoldFailureService } from '@/outreach/services/outreachRobocallHoldFailure.service'
 import { OutreachRobocallHoldReconcileService } from '@/outreach/services/outreachRobocallHoldReconcile.service'
@@ -708,6 +709,12 @@ export const JOBS = {
     // has expired before robocallHoldPendingRecover can find the row stale.
     timeoutMinutes: 10,
   }),
+  robocallReturnToDraft: defineJob({
+    schema: z.object({ outreachId: z.number().int().positive() }),
+    worker: (job, { get }) =>
+      get(OutreachRobocallReturnToDraftService).returnAbandonedToDraft(job),
+    alertAfterWaitingMinutes: 60,
+  }),
   robocallDeferredCancel: defineJob({
     schema: z.object({ outreachId: z.number().int().positive() }),
     worker: (job, { get }) =>
@@ -1295,6 +1302,14 @@ export const SCHEDULES = {
     worker: (job, { get }) =>
       get(OutreachRobocallHoldReconcileService).sweepOrphanedHolds(job),
     alertAfterWaitingMinutes: 30,
+  }),
+  // Hourly: an unpaid checkout older than ABANDONED_CHECKOUT_HOURS goes back
+  // to the candidate's drafts. Moves no money, so no vendor-cron gate.
+  robocallAbandonedCheckoutSweep: defineSchedule({
+    cron: '34 * * * *',
+    worker: (job, { get }) =>
+      get(OutreachRobocallReturnToDraftService).sweepAbandonedCheckouts(job),
+    alertAfterWaitingMinutes: 60,
   }),
   // 13:13 UTC: 8:13 AM Eastern in winter, 9:13 AM in summer. Daily is
   // plenty: a draft that enters the 3-day window is still days from its send.

@@ -12,7 +12,13 @@ export const CreateOutreachDraftRequestSchema = z
     outreachType: z.enum(OUTREACH_DRAFT_TYPES),
     name: z.string().trim().min(1).max(120),
     voterFileFilterId: z.coerce.number().int().positive(),
-    script: z.string().trim().min(1).optional(),
+    // Multipart encoding turns each line break into CRLF; the saved script
+    // keeps the message's own LF, as the send's script does.
+    script: z
+      .string()
+      .transform((value) => value.replace(/\r\n/g, '\n'))
+      .pipe(z.string().trim().min(1))
+      .optional(),
     audioKey: z.string().min(1).optional(),
     callbackNumber: z.string().min(1).optional(),
     // The campaign-plan task the flow was opened from. Kept on the draft so

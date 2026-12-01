@@ -103,6 +103,7 @@ const BUILD_STEP_ORDER: StepId[] = ['purpose', 'audience', 'compose']
 // cannot supply), purpose would rewrite the approved script, and leaving pay
 // would re-post a row the pay step already converted.
 const RESUME_BACK: Partial<Record<StepId, StepId>> = {
+  pay: 'review',
   review: 'schedule',
   schedule: 'audience',
 }
@@ -493,9 +494,29 @@ export const RobocallFlow = ({
   // The pay step turns the draft into the send as it opens, so from then on
   // there is no draft to save, even after Back to review.
   const [draftConverted, setDraftConverted] = useState(false)
+  const convertedIdRef = useRef<number | null>(null)
   useEffect(() => {
-    if (open) setDraftConverted(false)
+    if (!open) return
+    setDraftConverted(false)
+    convertedIdRef.current = null
   }, [open])
+  // Leaving the pay step unpaid hands the call back as a saved draft, so it
+  // stays in history. gp-api refuses once a card or hold is on it.
+  const returnToDraft = async (): Promise<boolean> => {
+    const id = convertedIdRef.current
+    if (id === null) return false
+    const returned = await clientRequest(
+      'POST /v1/outreach/robocall/:outreachId/return-to-draft',
+      { outreachId: String(id) },
+    )
+      .then(({ data }) => data.returned)
+      .catch(() => false)
+    if (returned) {
+      convertedIdRef.current = null
+      setDraftConverted(false)
+    }
+    return returned
+  }
   const autosave = useDraftAutosave({
     // A payment-failed call reopened to resend is a send, not a draft.
     enabled:
@@ -535,6 +556,7 @@ export const RobocallFlow = ({
   // because the audience and the tracker origin live in flow state.
   const handleDraftCreated = (outreachId: number) => {
     setDraftConverted(true)
+    convertedIdRef.current = outreachId
     // NOT on a resume: the pay step converts a saved `draft` row in place,
     // and that row already reported itself created when the gate saved it.
     if (resumed) return
@@ -888,6 +910,10 @@ export const RobocallFlow = ({
     // saved clip must not silently keep Continue enabled after the user backs
     // out and re-advances (they re-record deliberately on return).
     if (stepId === 'compose') invalidateRecording()
+    if (stepId === 'pay' && draftConverted && payOutcome === null) {
+      void returnToDraft().then(() => setStepId(previous))
+      return
+    }
     setStepId(previous)
   }
 
@@ -1088,16 +1114,24 @@ export const RobocallFlow = ({
   // Exit keeps a saved draft: it saves what is on screen, then closes. A save
   // that fails keeps the flow open, saying so above the buttons.
   const closeFlow =
-    (autosave.draftId !== null || autosave.saving) &&
-    payOutcome === null &&
-    !draftConverted
+    payOutcome === null && draftConverted
       ? async () => {
-          if (!(await autosave.save())) return
-          toast(DRAFT_AUTOSAVE_COPY.saved)
-          await handleDraftSaved().catch(() => undefined)
+          if (await returnToDraft()) {
+            toast(DRAFT_AUTOSAVE_COPY.saved)
+            await handleDraftSaved().catch(() => undefined)
+          }
           onClose()
         }
-      : onClose
+      : (autosave.draftId !== null || autosave.saving) &&
+          payOutcome === null &&
+          !draftConverted
+        ? async () => {
+            if (!(await autosave.save())) return
+            toast(DRAFT_AUTOSAVE_COPY.saved)
+            await handleDraftSaved().catch(() => undefined)
+            onClose()
+          }
+        : onClose
 
   // Payment has landed (authorized/deferred/noop): the pay step shows its own
   // success screen, so nothing gated belongs on top of it.
@@ -1513,11 +1547,16 @@ export const RobocallFlow = ({
           // The pay step turns the saved draft into the send, a reopened one
           // or the one this flow saved as the candidate went.
           draftOutreachId={
-            resumed
+            // A payment-failed resend always converts again (gp-api accepts
+            // it). A draft that could not go back after Back from pay is
+            // found by its recording instead.
+            resumed && savedDraft?.status !== 'draft'
               ? savedDraft?.id
               : draftConverted
                 ? undefined
-                : (autosave.draftId ?? undefined)
+                : resumed
+                  ? savedDraft?.id
+                  : (autosave.draftId ?? undefined)
           }
           callbackNumber={callbackNumber}
           scheduledAt={scheduledAt}

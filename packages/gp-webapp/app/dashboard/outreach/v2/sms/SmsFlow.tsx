@@ -1004,15 +1004,16 @@ export const SmsFlow = ({
   // Exit, so leaving loses nothing. A chat card's text has its own keyed
   // draft, and build mode saves through the gate instead.
   const lastSavedImageRef = useRef<File | null>(null)
+  // A reopened draft whose image never loaded is converted in place when
+  // review opens: from then on the row is the send, and a PUT to it 409s.
+  const [convertedInPlace, setConvertedInPlace] = useState(false)
   const autosavesDraft =
     !surface.isServe &&
     !managed &&
     !buildMode &&
     proposalLink === undefined &&
     !scheduled &&
-    // A reopened draft is converted in place when review opens: from then on
-    // the row is the send, and a PUT to it 409s.
-    !(resumed && draftOutreachId !== null)
+    !convertedInPlace
   const autosave = useDraftAutosave({
     enabled: autosavesDraft,
     open,
@@ -1039,8 +1040,35 @@ export const SmsFlow = ({
       ),
   })
   useEffect(() => {
-    if (open) lastSavedImageRef.current = null
+    if (!open) return
+    lastSavedImageRef.current = null
+    setConvertedInPlace(false)
   }, [open])
+  // A reopened draft's image lives on the server. Loading it as a file lets
+  // the candidate step back and edit the message, and lets the send be its
+  // own row like any other; it is the saved image, so saves skip it.
+  const resumeImageUrl = resumed ? (savedDraft?.imageUrl ?? null) : null
+  const [resumeImage, setResumeImage] = useState<File | null>(null)
+  // Review waits for the load: deciding before it lands would convert the
+  // draft in place, which hides it if the candidate leaves checkout.
+  const [resumeImageLoading, setResumeImageLoading] = useState(false)
+  useEffect(() => {
+    if (!open || !resumeImageUrl) return
+    let cancelled = false
+    setResumeImageLoading(true)
+    void profilePhotoFile(resumeImageUrl).then((file) => {
+      if (cancelled) return
+      setResumeImageLoading(false)
+      if (!file) return
+      lastSavedImageRef.current = file
+      setResumeImage(file)
+      setImage((current) => current ?? file)
+    })
+    return () => {
+      cancelled = true
+      setResumeImageLoading(false)
+    }
+  }, [open, resumeImageUrl])
   // The draft is first written once the message is written: leaving compose
   // (or its preview) saves it.
   // Null between opens, so a reopened draft's landing step is never read as
@@ -1067,8 +1095,13 @@ export const SmsFlow = ({
   const showPreviewStep =
     surface === WIN_SMS_SURFACE && previewFlagOn && !managed
   const cropSource = uploadedImage ?? image
+  // A reopened draft's image was cropped when it was saved; cropping it again
+  // would cut it down on every edit.
   const showCropper =
-    showPreviewStep && cropSource !== null && cropSource.type !== 'image/gif'
+    showPreviewStep &&
+    cropSource !== null &&
+    cropSource !== resumeImage &&
+    cropSource.type !== 'image/gif'
   const baseStepOrder = withPreviewStep(
     !buildMode
       ? STEP_ORDER
@@ -1238,16 +1271,18 @@ export const SmsFlow = ({
     resetEventDetails()
     confirmedEventRef.current = null
     setTone('warm')
+    // A reopened draft's message is what the editor opens on, so stepping
+    // back to it edits the saved words.
     const seeded = initialScript
       ? surface.composeMessage(initialScript, null)
-      : ''
+      : (resumeDraft?.script ?? '').replace(/\r\n/g, '\n')
     const seededShown = loadMessage(seeded)
     setSeededMessage(initialScript ? seededShown : null)
     setAiDraft(null)
     setAiDraftTemplate(null)
     usedImproveRef.current = false
     seedUncheckedRef.current = initialScript || null
-    setOwnWords(Boolean(initialScript))
+    setOwnWords(Boolean(initialScript || resumeDraft?.script))
     setUndoText(null)
     setToneDrafts({})
     toneTemplatesRef.current = {}
@@ -1436,11 +1471,7 @@ export const SmsFlow = ({
   // Only the system footer is upgraded: a draft saved before verification has
   // no paid-for-by line, and scheduling's server-side compliance check will
   // demand it against the committee that exists by resume time.
-  const composedMessage = managed
-    ? composeManagedInvite(message)
-    : resumed && savedDraft?.script
-      ? upgradeFooter(savedDraft.script)
-      : message
+  const composedMessage = managed ? composeManagedInvite(message) : message
   const composedLength = composedMessage.length
   // Analytics only, so a draft over the limit is dropped rather than sent:
   // the create refuses one, and that would fail the send itself.
@@ -2173,7 +2204,7 @@ export const SmsFlow = ({
     if (buildMode) return
     if (draftOutreachId || isDraftCreatingRef.current) return
     // The draft's last save lands before the send is written from it.
-    if (autosave.saving) return
+    if (autosave.saving || resumeImageLoading) return
     // A dateless resumed row must never reach the create: `scheduledAt`
     // covers it, and is load-bearing rather than defensive.
     if (!campaign?.id || !scheduledAt) return
@@ -2201,7 +2232,17 @@ export const SmsFlow = ({
     // image stands. A paid candidate's draft saved as they went is not: the
     // send is its own row naming the draft, which gp-api deletes once the
     // send is paid for, so leaving at checkout loses nothing.
-    const convertsDraftId = resumed && savedDraft ? savedDraft.id : null
+    // Only a saved image that could not load falls back to converting in
+    // place; a removed or replaced one sends as a row of its own.
+    const convertsDraftId =
+      resumed &&
+      savedDraft &&
+      !(
+        autosavesDraft &&
+        (image !== null || resumeImage !== null || !resumeImageUrl)
+      )
+        ? savedDraft.id
+        : null
     const sourceDraftId = convertsDraftId === null ? autosave.draftId : null
     ;(async () => {
       try {
@@ -2265,6 +2306,7 @@ export const SmsFlow = ({
         if (generation !== draftGenerationRef.current) return
         if (outreach?.id) {
           setDraftOutreachId(outreach.id)
+          if (convertsDraftId !== null) setConvertedInPlace(true)
           // The draft row IS the campaign: it exists, it is scheduled, and it
           // has an audience — everything except the payment that completes it.
           // Fired per draft, so going Back to change the audience and coming
@@ -2311,6 +2353,7 @@ export const SmsFlow = ({
     savedDraft,
     draftOutreachId,
     autosave.saving,
+    resumeImageLoading,
     autosave.draftId,
     autosavesDraft,
     campaign,
@@ -2427,7 +2470,7 @@ export const SmsFlow = ({
     // Resume converts the saved row rather than creating a throwaway one, so
     // discarding its id would strand the row: the re-entry POST would meet a
     // draft that is already pending_payment and 409.
-    if (stepId === 'review' && !resumed) {
+    if (stepId === 'review' && !convertedInPlace) {
       // Back off the pay step discards the draft (stale drafts stay hidden
       // server-side); re-entry creates a fresh one.
       draftGenerationRef.current += 1
@@ -2838,11 +2881,14 @@ export const SmsFlow = ({
             // the saved row cannot supply).
             !scheduled &&
               !gateOpen &&
-              !resumed &&
+              // A paid candidate's reopened draft can be edited: its image
+              // is loaded and every step saves back to it.
+              (!resumed || autosavesDraft) &&
               stepIndex > 0 &&
               // Closing the pitch keeps the saved row; stepping back to edit
               // would leave it behind what the review shows.
-              !(savedDraft !== null && proposalLink === undefined)
+              (autosavesDraft ||
+                !(savedDraft !== null && proposalLink === undefined))
             ? handleBack
             : undefined
       }

@@ -1,4 +1,5 @@
 'use client'
+import { useQueryClient } from '@tanstack/react-query'
 
 import {
   Suspense,
@@ -44,7 +45,11 @@ import { SocialFlow } from './social/SocialFlow'
 import { RobocallFlow } from './robocall/RobocallFlow'
 import { PhoneBankingFlow } from './phone-banking/PhoneBankingFlow'
 import { SmsFlow } from './sms/SmsFlow'
-import { fetchOutreachDetail, useSeedOutreachDetail } from './useOutreachDetail'
+import {
+  fetchOutreachDetail,
+  outreachDetailQueryPrefix,
+  useSeedOutreachDetail,
+} from './useOutreachDetail'
 import { isEmailRow, type HistoryRow } from './historyStatus.util'
 import { emailDraftHref } from './email/emailFlow.util'
 import type { AudiencePreselect } from './audiencePreselect'
@@ -134,6 +139,7 @@ const OutreachHubContent = ({
   // and cleared on close, so a later tile click starts clean.
   const [composeSeeds, setComposeSeeds] = useState<ComposeRequest | null>(null)
   const seedOutreachDetail = useSeedOutreachDetail()
+  const queryClient = useQueryClient()
 
   // Nothing on screen says a detail read is running, so a second press
   // while one is in flight would open the flow twice (or on the wrong
@@ -331,6 +337,9 @@ const OutreachHubContent = ({
   const refetchOutreaches = async () => {
     const { data } = await clientRequest('GET /v1/outreach', {})
     setOutreaches(data ?? [])
+    // A flow that saved over a draft changed its detail too; the drawer
+    // would otherwise keep the copy it read before.
+    void queryClient.invalidateQueries({ queryKey: outreachDetailQueryPrefix })
   }
 
   // The list is SEEDED from a server component into `useState`, so it is a
