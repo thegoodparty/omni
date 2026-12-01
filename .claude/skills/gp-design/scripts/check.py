@@ -186,17 +186,23 @@ class TextParser(HTMLParser):
         self.skip_copied = skip_copied
         self.stack = []
         self.parts = []
+        # aria-label, placeholder, title and alt read like visible text, so they follow
+        # the same skips: a copied control's label is copied too.
+        self.attrs = []
 
     def handle_starttag(self, tag, attrs):
-        if tag in VOID:
-            return
         a = dict(attrs)
         hidden = tag in ('script', 'style') or (
             self.skip_win and (a.get('data-product') == 'win' or 'build-shape' in (a.get('class') or '').split())
         ) or (self.skip_quoted and (tag == 'code' or quoted(a))) or (
             self.skip_copied and ('data-source' in a or 'data-earned' in a)
         )
-        self.stack.append(hidden or (bool(self.stack) and self.stack[-1]))
+        hidden = hidden or (bool(self.stack) and self.stack[-1])
+        if not hidden:
+            self.attrs += [a[k] for k in ('aria-label', 'placeholder', 'title', 'alt', 'data-gp-label') if a.get(k)]
+        if tag in VOID:
+            return
+        self.stack.append(hidden)
 
     def handle_endtag(self, tag):
         if tag not in VOID and self.stack:
@@ -537,7 +543,9 @@ def main():
     # Copy the design writes is checked; copy a screen copies as shipped (under
     # data-source or data-earned) stays as it ships (learned.md rule 52), and a
     # banned word in it goes under "Rulebook vs code" in #questions instead.
-    new_text = ' '.join(visible_parts(html, skip_quoted=True, skip_copied=True)) + ' ' + ' '.join(attrs)
+    new_parser = TextParser(False, True, True)
+    new_parser.feed(strip_markup(html))
+    new_text = ' '.join(new_parser.parts) + ' ' + ' '.join(new_parser.attrs)
     asked_text = ' '.join(visible_text(element_html(html, 'questions') or '').split()).lower()
     for pat, label in BANNED:
         if one_design and label in RECOMMEND_LABELS:

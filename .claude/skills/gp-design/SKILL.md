@@ -38,6 +38,21 @@ doc, so a change there reaches the next design with no edit to this skill.
 The build runs node scripts on the repo's own packages, so check before
 anything else, from the repo root, and fix what is missing without asking:
 
+- **First, before anything else:** publishing works. `VERCEL_TOKEN` is set,
+  or `npx -y vercel@latest whoami --scope good-party` prints a user. A cloud
+  session has neither unless the person added `VERCEL_TOKEN` to the cloud
+  environment's variables. If neither works, ask the person right away, and
+  wait for the answer:
+  1. Connect Vercel: add `VERCEL_TOKEN` to this environment, as
+     `docs/development.md` "Cloud sessions" says, and start again.
+  2. Continue without Vercel: the clickable page is published only as a
+     Claude artifact, private at first; they share its link from claude.ai,
+     and reviewers comment there, not on Vercel.
+
+  With no one to ask, take 2. When the session has no Claude Artifact tool,
+  say so in the question; 2 then means nothing is published, and the
+  hand-back gives the local paths.
+
 - `node -v` is the major version in the root `package.json` `engines`. If not,
   switch with `nvm use` (the repo has an `.nvmrc`); if nvm is missing, stop and
   tell the user to install that node version.
@@ -51,15 +66,6 @@ anything else, from the repo root, and fix what is missing without asking:
   Any script you write to render the page launches it the way
   `scripts/flow/shoot.mjs` does, `chromium.launch({ channel: 'chromium' })`:
   a plain `launch()` looks for a headless shell that this install skips.
-- Publishing works: `VERCEL_TOKEN` is set, or
-  `npx -y vercel@latest whoami --scope good-party` prints a user. A cloud
-  session has neither unless the person added `VERCEL_TOKEN` to the cloud
-  environment's variables. If neither works, tell the person now, before the
-  work starts, not at the end: the run goes on, and they can add the token
-  to publish next time, as `docs/development.md` "Cloud sessions" says. A
-  local path is no use from a cloud session, so there the hand-back
-  publishes `index.html` with the session's Claude Artifact tool if it has
-  one, and otherwise says the page is unpublished.
 - Subagents can start: the senior review needs two fresh reviewers. If the
   session can't start them, tell the person now and use the fallback in
   `reference/senior-review.md`.
