@@ -11,17 +11,23 @@ import { unsupportedMeanRefusal } from './meetingBriefing.agent'
 // saw, in the loop, where a refusal is a fixable message rather than a dead run.
 const observed = (
   column: string,
-  mean_score: number,
-  voter_count: number,
+  meanScore: number,
+  voterCount: number,
 ): ObservedToolResult => ({
   toolName: 'sentimentMean',
-  value: { ok: true, column, mean_score, voter_count, scope: 'state' },
+  value: {
+    ok: true,
+    column,
+    mean_score: meanScore,
+    voter_count: voterCount,
+    scope: 'state',
+  },
 })
 
 const artifactWithMean = (
   column: string,
-  mean_score: number,
-  voter_count: number,
+  meanScore: number,
+  voterCount: number,
 ): unknown => ({
   items: [
     {
@@ -31,8 +37,8 @@ const artifactWithMean = (
         constituent_sentiment: {
           summary: 'A modeled lean.',
           haystaq_column: column,
-          mean_score,
-          voter_count,
+          mean_score: meanScore,
+          voter_count: voterCount,
           score_direction: 'supports it',
           haystaq_status: 'ok',
           source_ids: [],
