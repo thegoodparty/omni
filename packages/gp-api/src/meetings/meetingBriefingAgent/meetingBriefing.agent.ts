@@ -50,7 +50,8 @@ const isMeanResult = (
     record['ok'] === true &&
     typeof record['column'] === 'string' &&
     typeof record['mean_score'] === 'number' &&
-    typeof record['voter_count'] === 'number'
+    typeof record['voter_count'] === 'number' &&
+    (record['scope'] === 'state' || record['scope'] === 'district')
   )
 }
 
@@ -92,14 +93,15 @@ export const unsupportedMeanRefusal = (
     .flatMap((result) => (isMeanResult(result.value) ? [result.value] : []))
   for (const item of items) {
     const sentiment = item.display.constituent_sentiment
-    if (!sentiment) continue
-    const match = results.some(
-      (result) =>
-        result.column === sentiment.haystaq_column &&
-        result.mean_score === sentiment.mean_score &&
-        result.voter_count === sentiment.voter_count,
-    )
-    if (!match) {
+    if (
+      sentiment &&
+      !results.some(
+        (result) =>
+          result.column === sentiment.haystaq_column &&
+          result.mean_score === sentiment.mean_score &&
+          result.voter_count === sentiment.voter_count,
+      )
+    ) {
       return (
         `items[${item.id}].display.constituent_sentiment reports ` +
         `mean_score ${sentiment.mean_score} for ${sentiment.haystaq_column}, ` +
@@ -112,7 +114,7 @@ export const unsupportedMeanRefusal = (
     // The research detail carries the same figures, so it is held to the same
     // evidence. `city_*` is deprecated and has no source: it stays null.
     const detail = item.research.full_treatment?.haystaq_detail
-    if (!detail || detail.haystaq_status !== 'ok') continue
+    if (!detail) continue
     const districtMean = detail.district_mean_score ?? null
     const districtCount = detail.district_voter_count ?? null
     if (detail.city_mean_score != null || detail.city_voter_count != null) {
@@ -139,6 +141,7 @@ export const unsupportedMeanRefusal = (
     if (districtMean === null && districtCount === null) continue
     const detailMatch = results.some(
       (result) =>
+        result.scope === 'district' &&
         result.column === detail.haystaq_column &&
         (districtMean === null || result.mean_score === districtMean) &&
         (districtCount === null || result.voter_count === districtCount),

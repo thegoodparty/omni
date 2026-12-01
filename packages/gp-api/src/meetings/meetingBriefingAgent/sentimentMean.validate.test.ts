@@ -44,6 +44,7 @@ const artifactWithMean = (
   meanScore: number,
   voterCount: number,
   detail: Record<string, unknown> | null = null,
+  withDisplay = true,
 ): unknown => ({
   items: [
     {
@@ -51,15 +52,17 @@ const artifactWithMean = (
       research: { full_treatment: detail ? { haystaq_detail: detail } : null },
       display: {
         summary: 'A vote.',
-        constituent_sentiment: {
-          summary: 'A modeled lean.',
-          haystaq_column: column,
-          mean_score: meanScore,
-          voter_count: voterCount,
-          score_direction: 'supports it',
-          haystaq_status: 'ok',
-          source_ids: [],
-        },
+        constituent_sentiment: withDisplay
+          ? {
+              summary: 'A modeled lean.',
+              haystaq_column: column,
+              mean_score: meanScore,
+              voter_count: voterCount,
+              score_direction: 'supports it',
+              haystaq_status: 'ok',
+              source_ids: [],
+            }
+          : null,
       },
     },
   ],
@@ -168,6 +171,31 @@ describe('the briefing agent refuses a mean no query returned', () => {
     )
     expect(refusal).toContain('district_mean_score')
   })
+
+  it.each([
+    { withDisplay: false, status: 'ok' },
+    { withDisplay: true, status: 'no_match' },
+  ])(
+    'checks research with $status and display=$withDisplay',
+    ({ withDisplay, status }) => {
+      const refusal = validate(
+        artifactWithMean(
+          'hs_gun_control_support',
+          54.3,
+          812,
+          {
+            haystaq_status: status,
+            haystaq_column: 'hs_gun_control_support',
+            district_mean_score: 46,
+            district_voter_count: 812,
+          },
+          withDisplay,
+        ),
+        [observedDistrict('hs_gun_control_support', 54.3, 812)],
+      )
+      expect(refusal).toContain('district_mean_score')
+    },
+  )
 
   it('refuses a deprecated city figure', () => {
     // `city_*` has no source under the inline-catalog model: it stays null.
