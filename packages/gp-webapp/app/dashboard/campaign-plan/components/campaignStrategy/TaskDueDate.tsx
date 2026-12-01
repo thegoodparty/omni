@@ -26,7 +26,7 @@ import {
 } from 'app/dashboard/campaign-verification/verificationCopy'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
 import type { CampaignStrategyTask } from './campaignStrategy.types'
-import { taskDueLabel } from './CampaignStrategyTaskRow'
+import { taskDueLabel } from './taskDueLabel'
 import { useRescheduleTrackerTask } from './useTrackerTasks'
 
 type RescheduleSource = 'campaign_plan' | 'campaign_manager'
