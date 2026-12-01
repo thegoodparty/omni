@@ -25,6 +25,7 @@ import { GooglePlacesService } from '@/vendors/google/services/google-places.ser
 import { AreaCodeFromZipService } from '@/ai/util/areaCodeFromZip.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { Campaign, OutreachStatus, OutreachType } from '../../generated/prisma'
+import { OutreachDraftService } from '../services/outreachDraft.service'
 import { OutreachService } from '../services/outreach.service'
 import { OutreachPurchaseHandlerService } from '../services/outreachPurchase.service'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -693,6 +694,48 @@ describe('Outreach submission flow — single API call contract', () => {
         expect(
           await service.prisma.outreach.findUnique({ where: { id: saved.id } }),
         ).toBeNull()
+      })
+
+      it('books the send even when the draft cannot be deleted', async () => {
+        const saved = await saveDraft()
+        const send = await sendFrom(saved.id)
+        vi.spyOn(
+          service.app.get(OutreachDraftService),
+          'deleteDraftRow',
+        ).mockRejectedValueOnce(new Error('db down'))
+
+        mockDraftImageInS3()
+        await expect(
+          service.app
+            .get(OutreachService)
+            .finalizeOutreachPurchase(send.id, campaign.id),
+        ).resolves.toBe('finalized')
+
+        const booked = await service.prisma.outreach.findUniqueOrThrow({
+          where: { id: send.id },
+        })
+        expect(booked.projectId).toBe('peerly-job-abc-123')
+        expect(
+          await service.prisma.outreach.findUnique({ where: { id: saved.id } }),
+        ).not.toBeNull()
+      })
+
+      it('leaves the source alone once it is no longer a draft', async () => {
+        const saved = await saveDraft()
+        const send = await sendFrom(saved.id)
+        await service.prisma.outreach.update({
+          where: { id: saved.id },
+          data: { status: OutreachStatus.pending_payment },
+        })
+
+        mockDraftImageInS3()
+        await service.app
+          .get(OutreachService)
+          .finalizeOutreachPurchase(send.id, campaign.id)
+
+        expect(
+          await service.prisma.outreach.findUnique({ where: { id: saved.id } }),
+        ).not.toBeNull()
       })
 
       it("never links a draft that isn't this campaign's", async () => {
