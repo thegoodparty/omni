@@ -6,7 +6,7 @@ export const ComplianceSetupInputSchema = z.strictObject({
   organizationSlug: z.string().min(1),
   campaignId: z.number().int().positive(),
   tcrComplianceId: z.cuid(),
-  candidateLastName: z.string().min(1),
+  candidateLastName: z.string().trim().min(1),
   electionDate: z.iso.date(),
   domainBudgetCapUsd: z.number().int().min(1).max(30).default(10),
   resumeAttempts: z

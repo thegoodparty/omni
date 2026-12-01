@@ -6,6 +6,7 @@ import {
   ExperimentRunStatus,
   OfficeLevel,
   Prisma,
+  TcrComplianceStatus,
 } from '../../../generated/prisma'
 import { CampaignTcrComplianceService } from '../services/campaignTcrCompliance.service'
 
@@ -210,6 +211,27 @@ describe('compliance_setup dispatch claim', () => {
 })
 
 describe('compliance_setup dispatch on gp-api’s engine', () => {
+  it.each([null, '', '  '])(
+    'marks a campaign owner with last name %j as needing a correction',
+    async (lastName) => {
+      const { campaign, record, kickoff } = await prepareKickoff()
+      await service.prisma.user.update({
+        where: { id: campaign.userId },
+        data: { firstName: 'Ada', lastName },
+      })
+
+      await complianceService().handleAgenticKickoff(kickoff)
+
+      expect(await recordOf(record.id)).toMatchObject({
+        status: TcrComplianceStatus.error,
+        agenticRunId: null,
+        agenticDispatchAttemptedAt: null,
+      })
+      expect(await service.prisma.agentRun.count()).toBe(0)
+      expect(await agentRunJobs()).toHaveLength(0)
+    },
+  )
+
   it('starts exactly one run when two workers handle one kickoff at once', async () => {
     const { campaign, record, kickoff } = await prepareKickoff()
     const compliance = complianceService()

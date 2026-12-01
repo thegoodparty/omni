@@ -1254,10 +1254,10 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     expect(mockExperimentRuns.dispatchRun).toHaveBeenCalledTimes(1)
   })
 
-  it('passes empty strings when candidate first/last name are null', async () => {
+  it('allows a missing first name and trims the last name', async () => {
     mockCampaigns.findUnique.mockResolvedValueOnce({
       ...campaign,
-      user: { ...campaignUser, firstName: null, lastName: null },
+      user: { ...campaignUser, firstName: null, lastName: '  Doe  ' },
     })
 
     await service.handleAgenticKickoff(kickoff)
@@ -1266,7 +1266,7 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
       mockExperimentRuns.dispatchRun.mock.calls,
     )[0]
     expect(dispatchArg.params.candidate_first_name).toBe('')
-    expect(dispatchArg.params.candidate_last_name).toBe('')
+    expect(dispatchArg.params.candidate_last_name).toBe('Doe')
   })
 
   it('does not include actor_token_url in the dispatch params', async () => {

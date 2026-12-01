@@ -195,6 +195,11 @@ describe('POST /v1/admin/agent-runs/:runId/retry', () => {
   it.each([
     { lastName: '', electionDate: '2027-11-02', field: 'candidate last name' },
     {
+      lastName: '  ',
+      electionDate: '2027-11-02',
+      field: 'candidate last name',
+    },
+    {
       lastName: null,
       electionDate: '2027-11-02',
       field: 'candidate last name',

@@ -2278,6 +2278,20 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       return
     }
 
+    const candidateLastName = campaign.user.lastName?.trim()
+    if (!candidateLastName) {
+      this.logger.error(
+        { campaignId, tcrComplianceId },
+        '[TCR Compliance] Cannot dispatch compliance_setup: ' +
+          'the campaign owner has no last name',
+      )
+      await this.model.updateMany({
+        where: { id: tcrComplianceId, agenticRunId: null },
+        data: { status: TcrComplianceStatus.error },
+      })
+      return
+    }
+
     // Peerly TCR submission resolves the postal address from the record's
     // manual filing-address columns or from campaign.placeId
     // (peerlyIdentity.service resolveFilingAddress). With neither, the run
@@ -2528,7 +2542,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       tcrComplianceId,
       clerkUserId,
       candidateFirstName: campaign.user.firstName ?? '',
-      candidateLastName: campaign.user.lastName ?? '',
+      candidateLastName,
       electionDate,
       isRecovery,
       claimTimestamp,

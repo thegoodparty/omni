@@ -119,7 +119,8 @@ last attempt, dead-letters and pages. In order it:
 
 1. **Validates `campaign.details.electionDate`** is a real `YYYY-MM-DD` (the agent
    expands it into domain-name placeholders; a bad value would poison generation).
-   Missing/invalid → mark record `error`, no dispatch.
+   Missing/invalid dates or a blank campaign-owner last name mark the record
+   `error` before dispatch.
 2. **Requires an address source.** Peerly resolves the postal address from the
    record's manual filing-address columns (`filingAddressLine1/City/State/Zip`,
    set when the candidate entered the address manually — PO Boxes and
