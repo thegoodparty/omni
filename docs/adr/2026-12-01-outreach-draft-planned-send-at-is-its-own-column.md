@@ -3,7 +3,7 @@ title: A saved draft's planned send time is its own column, never the send date
 status: active
 decided_by: [agent]
 date: 2026-12-01
-code: []
+code: ['#4153']
 scope:
   - packages/gp-api/src/outreach/services/outreachDraft.service.ts
   - packages/gp-api/prisma/schema/outreach.prisma
