@@ -89,7 +89,16 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
   const activeOrg = useOrganization()
   const setSelectedSlug = useSetOrganizationSlug()
 
+  // React Query keeps a mutation's isError until that same mutation runs
+  // again, so clear the others or an old failure masks the new one.
+  const resetMutations = () => {
+    createMutation.reset()
+    applyMutation.reset()
+    deleteMutation.reset()
+  }
+
   const handleCreate = () => {
+    resetMutations()
     if (type === 'campaign') {
       createMutation.mutate({
         type: 'campaign',
@@ -404,7 +413,10 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
                       onSwitch={() => {
                         setSelectedSlug(org.slug)
                       }}
-                      onApply={(req) => applyMutation.mutate(req)}
+                      onApply={(req) => {
+                        resetMutations()
+                        applyMutation.mutate(req)
+                      }}
                       onDeleteRequest={() => setDeleteTarget(org.slug)}
                       isApplying={applyMutation.isPending}
                     />
@@ -437,6 +449,7 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
             <AlertDialogAction
               onClick={() => {
                 if (deleteTarget) {
+                  resetMutations()
                   deleteMutation.mutate(deleteTarget)
                   setDeleteTarget(null)
                 }

@@ -26,8 +26,6 @@ const OFFICE = { zip: '28202', name: /^Charlotte City Council/ }
 
 const staffEmail = () => `qa-${randomUUID()}+clerk_test@goodparty.org`
 
-const IMPERSONATION_NOTICE = 'Test mode is unavailable while impersonating'
-
 const getTestMode = async (client: AxiosInstance, organizationSlug?: string) =>
   (
     await client.get<TestModeState>('/v1/test-mode', {
@@ -191,7 +189,7 @@ test.describe('staff test mode', () => {
     await client.delete(`/v1/test-mode/organizations/${slug}`)
   })
 
-  test('is withheld while impersonating a staff account', async ({ page }) => {
+  test('is hidden while impersonating a staff account', async ({ page }) => {
     // The actor needs a gp-api row of its own: SessionGuard resolves the
     // token's `act.sub` to a user before it marks the request as an
     // impersonation, so an unprovisioned actor would land as a plain session.
@@ -218,8 +216,7 @@ test.describe('staff test mode', () => {
       timeout: 60_000,
     })
 
-    await expect(page.getByText(IMPERSONATION_NOTICE)).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Test mode' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Test mode' })).toHaveCount(0)
     expect(testModeRequests).toEqual([])
   })
 

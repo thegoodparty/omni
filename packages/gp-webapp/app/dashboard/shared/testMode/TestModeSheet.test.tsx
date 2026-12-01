@@ -18,6 +18,7 @@ const mutation = (isError = false) => ({
   isError,
   isPending: false,
   mutate: vi.fn(),
+  reset: vi.fn(),
 })
 
 const withTestMode = ({
