@@ -725,7 +725,9 @@ describe('OutreachHubPage — duplicating and archiving from a row', () => {
   const openRowMenu = async (name: string) => {
     const row = within(desktopTable()).getByText(name).closest('tr')
     await userEvent.click(
-      within(row as HTMLElement).getByRole('button', { name: 'More actions' }),
+      within(row as HTMLElement).getByRole('button', {
+        name: /^More actions for /,
+      }),
     )
   }
 

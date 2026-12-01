@@ -127,7 +127,7 @@ const RowActionsMenu = ({
               <IconButton
                 variant="ghost"
                 size="small"
-                aria-label="More actions"
+                aria-label={`More actions for ${row.name || row.title || 'this outreach'}`}
               >
                 <MoreHorizontalIcon className="size-4" />
               </IconButton>
