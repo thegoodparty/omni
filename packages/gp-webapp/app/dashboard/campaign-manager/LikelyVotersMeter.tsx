@@ -19,6 +19,7 @@ import {
 } from '@styleguide/components/ui/drawer'
 import { IconButton } from '@styleguide/components/ui/icon-button'
 import { Progress } from '@styleguide/components/ui/progress'
+import { Skeleton } from '@styleguide/components/ui/skeleton'
 import {
   Tooltip,
   TooltipContent,
@@ -51,6 +52,7 @@ interface HowWeCountProps {
   projectedTurnout: number
   winNumber: number
   numberOfSeats: number | null | undefined
+  registeredVoters: number
   returnFocusTo: React.RefObject<HTMLButtonElement | null>
 }
 
@@ -60,6 +62,7 @@ const HowWeCount = ({
   projectedTurnout,
   winNumber,
   numberOfSeats,
+  registeredVoters,
   returnFocusTo,
 }: HowWeCountProps): React.JSX.Element => {
   const isMobile = useIsMobile()
@@ -70,13 +73,6 @@ const HowWeCount = ({
   })
   const shareClause = winNumberShareClause(seatContext)
   const description = winNumberModalIntro(seatContext)
-  const { isUnresolvable } = useDistrictResolution()
-  const { data } = useQuery({
-    ...districtStatsQueryOptions,
-    enabled: open && !isUnresolvable,
-  })
-  const registeredVoters = data?.totalConstituents ?? 0
-
   const body = (
     <div className="flex flex-col gap-4">
       <h3 className="text-base font-semibold">{HELP_LABEL}</h3>
@@ -165,15 +161,16 @@ const HowWeCount = ({
 }
 
 // Win Home's meter: likely voters toward the win number, 1 for every 5 voter
-// contacts. Renders nothing until both reads land, so it never pushes the
-// next-step card down after the page settles.
+// contacts. The campaign arrives with the server render, so the card takes its
+// full height at once and only the count waits, behind a skeleton; that keeps
+// the next-step card from being pushed down when the count lands.
 export default function LikelyVotersMeter(): React.JSX.Element | null {
   const [campaign] = useCampaign()
   const [helpOpen, setHelpOpen] = useState(false)
   const helpButtonRef = useRef<HTMLButtonElement>(null)
   const metrics = campaign?.raceTargetMetrics
   const winNumber = metrics?.winNumber ?? 0
-  const { data: contacts } = useQuery({
+  const { data: contacts, isError } = useQuery({
     queryKey: VOTER_CONTACTS_QUERY_KEY,
     queryFn: () =>
       clientRequest('GET /v1/campaigns/mine/voter-contacts', {}).then(
@@ -181,13 +178,23 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
       ),
     enabled: winNumber > 0,
   })
+  // Fetched with the card rather than when the help opens, so the help's
+  // registered voters step is there from the start instead of arriving late
+  // and renumbering the list.
+  const { isUnresolvable } = useDistrictResolution()
+  const { data: districtStats } = useQuery({
+    ...districtStatsQueryOptions,
+    enabled: winNumber > 0 && !isUnresolvable,
+  })
 
-  if (!metrics || winNumber <= 0 || !contacts) return null
+  if (!metrics || winNumber <= 0 || isError) return null
 
-  const likelyVoters = Math.min(
-    Math.floor(contacts.total / CONTACTS_PER_LIKELY_VOTER),
-    winNumber,
-  )
+  const likelyVoters = contacts
+    ? Math.min(
+        Math.floor(contacts.total / CONTACTS_PER_LIKELY_VOTER),
+        winNumber,
+      )
+    : 0
 
   return (
     <Card className="mb-4 gap-3 px-6 py-6">
@@ -210,9 +217,16 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
         </Tooltip>
       </div>
       <p>
-        <span className="text-xl font-semibold">
-          {numberFormatter(likelyVoters)}
-        </span>
+        {contacts ? (
+          <span className="text-xl font-semibold">
+            {numberFormatter(likelyVoters)}
+          </span>
+        ) : (
+          <Skeleton
+            className="inline-block h-7 w-10 align-bottom"
+            aria-label="Loading likely voters"
+          />
+        )}
         <span className="text-sm text-muted-foreground">
           {' '}
           / {numberFormatter(winNumber)} votes needed to win
@@ -228,6 +242,7 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
         projectedTurnout={metrics.projectedTurnout}
         winNumber={winNumber}
         numberOfSeats={metrics.numberOfSeats}
+        registeredVoters={districtStats?.totalConstituents ?? 0}
         returnFocusTo={helpButtonRef}
       />
     </Card>

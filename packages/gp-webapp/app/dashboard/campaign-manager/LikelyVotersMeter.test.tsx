@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
@@ -12,8 +12,10 @@ vi.mock('@shared/hooks/useCampaign', () => ({
   useCampaign: () => [{ id: 1, raceTargetMetrics: mockMetrics }],
 }))
 
+let mockUnresolvable = true
+
 vi.mock('app/dashboard/shared/useDistrictResolution', () => ({
-  useDistrictResolution: () => ({ isUnresolvable: true }),
+  useDistrictResolution: () => ({ isUnresolvable: mockUnresolvable }),
 }))
 
 const DANA_METRICS = {
@@ -30,6 +32,10 @@ const mockContacts = (total: number) =>
   })
 
 describe('LikelyVotersMeter', () => {
+  afterEach(() => {
+    mockUnresolvable = true
+  })
+
   it('shows 1 likely voter for every 5 contacts, out of the win number', async () => {
     mockMetrics = DANA_METRICS
     mockContacts(2153)
@@ -98,5 +104,62 @@ describe('LikelyVotersMeter', () => {
     await user.keyboard('{Escape}')
 
     await waitFor(() => expect(help).toHaveFocus())
+  })
+
+  it('takes its place before the count arrives, so the page below never moves', async () => {
+    mockMetrics = DANA_METRICS
+    api.mock(
+      'GET /v1/campaigns/mine/voter-contacts',
+      () =>
+        new Promise(() => {
+          /* never resolves */
+        }),
+    )
+
+    render(<LikelyVotersMeter />)
+
+    expect(
+      await screen.findByLabelText('Loading likely voters'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('/ 1,873 votes needed to win', { exact: false }),
+    ).toBeInTheDocument()
+  })
+
+  it('has the registered voters step ready as soon as the help opens', async () => {
+    mockMetrics = DANA_METRICS
+    mockUnresolvable = false
+    mockContacts(2153)
+    let statsCalls = 0
+    api.mock('GET /v1/contacts/stats', () => {
+      statsCalls += 1
+      return {
+        status: 200,
+        data: {
+          districtId: 'd1',
+          computedAt: '2026-11-30T00:00:00Z',
+          totalConstituents: 12480,
+          totalConstituentsWithCellPhone: 9000,
+          districtPopulation: null,
+          buckets: {
+            age: [],
+            homeowner: [],
+            education: [],
+            presenceOfChildren: [],
+            estimatedIncomeRange: [],
+          },
+        },
+      }
+    })
+    const user = userEvent.setup()
+
+    render(<LikelyVotersMeter />)
+    await screen.findByText('430')
+    await waitFor(() => expect(statsCalls).toBe(1))
+    await user.click(
+      screen.getByRole('button', { name: 'How we calculate this number' }),
+    )
+
+    expect(screen.getByText('12,480')).toBeInTheDocument()
   })
 })
