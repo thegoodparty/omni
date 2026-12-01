@@ -220,6 +220,36 @@ describe('DecisionModelService.decide with gemini (the default)', () => {
         },
       }),
     ],
+    [
+      'a score above the top level',
+      JSON.stringify({
+        ...GEMINI_SUCCESS,
+        answers: {
+          ...GEMINI_SUCCESS.answers,
+          warmth: { ...GEMINI_SUCCESS.answers.warmth, score: 7 },
+        },
+      }),
+    ],
+    [
+      'a negative score',
+      JSON.stringify({
+        ...GEMINI_SUCCESS,
+        answers: {
+          ...GEMINI_SUCCESS.answers,
+          warmth: { ...GEMINI_SUCCESS.answers.warmth, score: -1 },
+        },
+      }),
+    ],
+    [
+      'a score between levels',
+      JSON.stringify({
+        ...GEMINI_SUCCESS,
+        answers: {
+          ...GEMINI_SUCCESS.answers,
+          warmth: { ...GEMINI_SUCCESS.answers.warmth, score: 1.5 },
+        },
+      }),
+    ],
     ['no usage', JSON.stringify({ ...GEMINI_SUCCESS, usage: undefined })],
   ])('throws invalid_response for %s', async (_case, body) => {
     fetchSpy.mockResolvedValue(new Response(body, { status: HttpStatus.OK }))

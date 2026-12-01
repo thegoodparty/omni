@@ -79,7 +79,13 @@ const fromWireAnswer = (
       }),
     }
   }
-  if (question.type === 'score' && answer.type === 'score') {
+  if (
+    question.type === 'score' &&
+    answer.type === 'score' &&
+    Number.isInteger(answer.score) &&
+    answer.score >= 0 &&
+    answer.score < question.levels.length
+  ) {
     return {
       type: 'score',
       value: answer.score,

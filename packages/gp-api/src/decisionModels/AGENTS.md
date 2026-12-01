@@ -29,7 +29,10 @@ provider's default model.
 Both speak the same question map (`noul` / `choice` / `score`, wire shapes in
 `schemas/decisionWire.schema.ts`); TypeSafe calls the input `state`. Gemini is
 plain HTTP because `@google/genai` 2.10.0 has no decisions API. Every response
-is Zod-validated, and every question asked must come back as its own type.
+is Zod-validated, and every question asked must come back as its own type. A
+choice must be one of the question's own options and a score a whole level
+index, or the call fails as `invalid_response`; neither shape has been seen
+from the live Gemini API yet.
 
 `TYPESAFE_API_KEY` is in no secret store. Wiring it to a deploy means adding
 it to `deploy/gp-api-secret-keys.ts` and the admin handoff in root

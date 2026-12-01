@@ -63,7 +63,7 @@ export interface ChoiceAnswer {
 
 export interface ScoreAnswer {
   type: 'score'
-  /** The provider's score on the question's levels, 0 being the lowest. */
+  /** The index of the chosen level, 0 being the lowest. */
   value: number
   probabilities: Record<string, number>
   confidence?: number
