@@ -1771,6 +1771,13 @@ export const SmsFlow = ({
   }
 
   const handleSelectPurpose = (selected: SmsFlowPurpose) => {
+    // Picking the purpose already chosen keeps the message: a duplicate or a
+    // resumed draft opens on `custom` with its words, and Back then that
+    // same card must not wipe them. Robocall's handler does the same.
+    if (selected === purpose && message.trim()) {
+      setStepId(isEventInvite(selected) ? 'details' : 'audience')
+      return
+    }
     setPurpose(selected)
     setTone('warm')
     setUndoText(null)

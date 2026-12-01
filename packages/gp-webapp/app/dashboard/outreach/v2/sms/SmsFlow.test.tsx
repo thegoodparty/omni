@@ -2247,6 +2247,22 @@ describe('SmsFlow', () => {
         return screen.findByRole('textbox', { name: 'Message body' })
       }
 
+      // A duplicate or a handed-over message opens on `custom` with its
+      // words: Back to the purpose and picking that same card again keeps
+      // them.
+      it('keeps a seeded message when its purpose is picked again', async () => {
+        openSeeded({ initialScript: 'Vote Tuesday.', preselectedListId: 41 })
+        await screen.findByRole('button', { name: /Continue \(1,200\)/ })
+        await user.click(screen.getByRole('button', { name: 'Back' }))
+        await user.click(await screen.findByText('Write my own message'))
+        await user.click(
+          await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
+        )
+        const box = await screen.findByRole('textbox', { name: 'Message body' })
+
+        await waitFor(() => expect(bodyOf(box)).toBe(`${INTRO} Vote Tuesday.`))
+      })
+
       it('opens a seed with no name on the intro', async () => {
         const box = await reachCompose('Hello {first_name}, vote Tuesday.')
 
