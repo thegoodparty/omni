@@ -3035,6 +3035,28 @@ next free C-ID and status `proposed`.
   Olly to confirm in #tmp-design-agent · ClickUp: —
 - **Owner:** design
 
+### C-44 Button ghost in muted text
+
+- **Solves:** G-12 (quiet muted actions restyled through className).
+- **Job:** a quiet tool beside the content, like Add photo, the merge-tag
+  buttons or Improve with AI, in muted text so it does not compete with what
+  the user is writing. `Button` variant `ghostMuted` is `ghost` with
+  `text-muted-foreground`, and the same hover tint and focus ring as `ghost`.
+- **Replaces today:** `ghost` with `className="text-muted-foreground"` in
+  `dashboard/outreach/v2/email/EmailWriteStep.tsx:351`, `:370`, `:542`,
+  `:566` and `:644`, `dashboard/outreach/v2/email/EmailLookStep.tsx:150`,
+  `dashboard/outreach/v2/sms/SmsComposeStep.tsx:673`,
+  `dashboard/outreach/v2/robocall/RobocallComposeStep.tsx:263`,
+  `dashboard/outreach/v2/phone-banking/ScriptStep.tsx:241`,
+  `dashboard/outreach/v2/poll/PollQuestionStep.tsx:289`,
+  `dashboard/outreach/v2/social/ComposeStep.tsx:189` and
+  `dashboard/door-knocking/native/createFlow/TalkingPointsStep.tsx:177`. Each
+  moves when its screen is next touched; the email editor uses it first.
+- **Exists in DS?** Partly (`ghost` exists only in `tertiary-dark`).
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-01; Bryan and
+  Olly to confirm in #tmp-design-agent · ClickUp: —
+- **Owner:** design
+
 ## Existing DS components to adopt
 
 These exist in the styleguide but aren't used where they should be. Adopt

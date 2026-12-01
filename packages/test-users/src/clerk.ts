@@ -20,21 +20,32 @@ export const clerkClient = (): ReturnType<typeof createClerkClient> => {
 // into a static Authorization header dies partway through any long flow. Mint
 // the API token from a backend session instead, with a lifetime that outlasts
 // the work.
-const API_TOKEN_TTL_SECONDS = 60 * 60
+export const API_TOKEN_TTL_SECONDS = 60 * 60
 
-export const mintApiToken = async (clerkUserId: string): Promise<string> => {
+// One backend session for the user, which every token of theirs is minted from.
+// A caller that outlives a token (the judge polls a background agent for over
+// an hour) renews it from THIS session: renewing is then one Clerk call, not a
+// second sign-in for an account gp-api has already provisioned.
+export const startSession = async (clerkUserId: string): Promise<string> => {
   const session = await clerkThrottle(() =>
     clerkClient().sessions.createSession({ userId: clerkUserId }),
   )
+  return session.id
+}
+
+export const mintSessionToken = async (sessionId: string): Promise<string> => {
   const { jwt } = await clerkThrottle(() =>
     clerkClient().sessions.getToken(
-      session.id,
+      sessionId,
       undefined,
       API_TOKEN_TTL_SECONDS,
     ),
   )
   return jwt
 }
+
+export const mintApiToken = async (clerkUserId: string): Promise<string> =>
+  mintSessionToken(await startSession(clerkUserId))
 
 // A single-use Clerk sign-in token (the `__clerk_ticket`), the same call
 // gp-api's magic link makes.

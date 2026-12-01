@@ -28,6 +28,8 @@ const buttonVariants = cva(
           'bg-transparent border-transparent text-primary hover:bg-primary/5 focus-visible:ring-[3px]',
         ghostDestructive:
           'bg-transparent border-transparent text-destructive hover:bg-destructive/5 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40',
+        ghostMuted:
+          'bg-transparent border-transparent text-muted-foreground hover:bg-tertiary-dark/5 focus-visible:ring-[3px]',
         link: 'bg-transparent text-link border-transparent underline underline-offset-4 hover:text-link/80',
         neutral:
           'bg-tertiary-light text-tertiary-dark border-transparent hover:bg-tertiary-light/80',
@@ -69,7 +71,8 @@ interface ButtonProps
  * to signal missing input; show the field errors when pressed. For a quiet
  * action in the primary or destructive color (Regenerate, Remove), use
  * `ghostPrimary` or `ghostDestructive`, never `ghost` or `link` with a color
- * className.
+ * className. For a quiet tool beside the content, in muted text (Add photo,
+ * Improve with AI), use `ghostMuted`.
  *
  * @summary Use for any action with a text label, like saving or sending. For an
  * icon-only action, use IconButton; for an on/off choice, use ToggleGroup.

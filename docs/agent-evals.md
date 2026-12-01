@@ -133,7 +133,7 @@ npm run eval -w packages/gp-api -- trending_issues --reporter=default --reporter
 
 `JUDGE_MODEL` is a provider/model ID. For example, `anthropic/claude-sonnet-5-5` uses `ANTHROPIC_API_KEY`. An unmapped prefix falls back to the AI SDK gateway and uses `AI_GATEWAY_API_KEY`. The [judge resolver](../packages/judge/src/model.ts) does not expose a base-URL setting for Bifrost.
 
-On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example `/judge-eval trending_issues`. The [workflow](../.github/workflows/judge-eval.yml) compares dev and the PR preview. The verdict table is in the job summary, in the job log, and in the upserted PR comment; the per-case reasoning is in the `judge-eval-results` artifact (`gh run download <id> -n judge-eval-results`). A WORSE or CAN'T JUDGE verdict fails the check. So does a case with no judged pairs, an unknown suite, or another test or workflow error.
+On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example `/judge-eval trending_issues`. The [workflow](../.github/workflows/judge-eval.yml) compares dev and the PR preview. The verdict table is in the job summary, in the job log, and in the upserted PR comment; the per-case reasoning is in the `judge-eval-results` artifact (`gh run download <id> -n judge-eval-results`). A WORSE, VOID or CAN'T JUDGE verdict fails the check. So does a case with no judged pairs, an unknown suite, or another test or workflow error. A possible regression does not.
 
 ## The PR guard
 
@@ -147,22 +147,55 @@ stays green whatever the verdict.
    or any path under that file's directory (`.github/scripts/judge-path-floor.sh`).
    A renamed eval file reaches the suite under its new name; a deleted one
    reaches nothing.
-2. **The picker.** One model call (`anthropic/claude-sonnet-5-5`, through
-   `generateObject`) reads the diff and `packages/judge/src/guard/codeMap.ts` and
-   may add suites for shared code. It never removes one. If it fails, the floor
-   runs alone. Suites with no eval file at the PR head, or that are not pairwise,
-   are dropped.
-3. **The run.** The job waits for the preview, then runs the suites inline with
-   the same environment as `judge-eval.yml`.
-4. **The verdict.** The worst verdict (BETTER, NO DIFFERENCE FOUND, WORSE, CAN'T
-   JUDGE or judge crashed) goes in the job summary and one upserted PR comment.
-   A PR that reaches no suite, or that is the case scout's own (only `*.eval.ts`
-   files, authored by its bot), writes "No suite reached" to the summary and stops.
+2. **The picker, inside a bound.** Code gives each changed file a menu of the
+   suites it may add (`packages/judge/src/guard/reach.ts`). A file outside what
+   the preview is built from (anything but `packages/gp-api/`,
+   `packages/contracts/`, `packages/nest-common/`, `patches/` and the root
+   package files) has an empty menu, and so do tests, docs and eval files. A
+   file a `codeMap.ts` row covers gets that row's suites; a file under a suite
+   directory gets none, because the floor already ran it; any other build input
+   gets every suite. When no file has a menu, the model is not called. Otherwise
+   one call (`anthropic/claude-sonnet-5-5`, through `generateObject`) reads each
+   menu-bearing file's diff, keyed rows first, within a per-file and a total
+   byte budget. It must cite a file it was shown for every suite it adds, and is
+   told to leave a suite out when unsure. Code drops any addition that is not on
+   its file's menu, cites a file not shown, or, for a keyed row like the agent
+   registry, names a suite not on a changed line. At most 5 additions run; the
+   rest are named. It never removes a suite. If it fails, the floor runs alone.
+3. **Suites the guard cannot run.** A suite with no eval file at the PR head,
+   that is not pairwise, or whose `runAgent` name is missing from
+   `PREVIEW_AGENTS_ON_GP_API` (`packages/gp-api/deploy/agentsOnGpApi.ts`) is
+   dropped and named. A preview sends any other agent to the PMF Engine, which
+   it cannot reach, so every run would fail.
+4. **The base check.** The candidate is main as of the preview's build plus the
+   PR; the base is whatever main dev serves. A planned suite whose own directory
+   differs between those two mains is skipped, with a note to update the
+   branch. One a code map row reaches still runs, with a caution.
+5. **The run.** The job waits for the preview, then runs the suites inline with
+   the same environment as `judge-eval.yml`. The runner records the commit each
+   arm serves at the start, before every arm run and at the end. A candidate that
+   changes mid-run starts no more agent runs, and the suite is VOID.
+6. **The verdict.** If dev moved mid-run, git decides: a move whose diff reaches
+   the suite (its directory or a row naming it), or one git cannot read, makes
+   the suite VOID; any other move is noted and the verdict stands. The worst
+   verdict (BETTER, NO DIFFERENCE FOUND, CAN'T JUDGE, VOID, WORSE or judge
+   crashed) goes in the job summary and one upserted PR comment, with the suites
+   skipped and why, each arm's commits, and each suite's count of possible
+   regressions. A PR that reaches no suite, or that
+   is the case scout's own (only `*.eval.ts` files, authored by its bot), writes
+   "No suite reached" to the summary and stops.
+7. **Close or merge.** A closed PR joins the run's concurrency group and cancels
+   it; the comment then reads "Stopped".
 
 A PR runs its own copy of the guard and can change it, as with every CI workflow.
 
-A new directory of shared code that suites depend on needs a row in `codeMap.ts`;
-its test fails when a pairwise suite has no row of its own.
+A `codeMap.ts` row is a bound, not a hint: a changed file it covers can reach
+those suites and no others. Its test fails when a pairwise suite has no row of
+its own. The rows for agent tools and cross-agent imports, and the list of
+preview build inputs in `reach.ts`, are kept by hand: a new importer, or a new
+`COPY` in gp-api's Dockerfile, needs its entry there. `.github/workflows/judge.yml`
+runs the judge's unit tests and the guard's script fixtures on any PR that
+touches them.
 
 ## Get results as an agent
 
@@ -178,13 +211,21 @@ This works for `/judge-eval` runs and for `Universal judge guard (shadow)` runs 
 
 Start with Vitest annotations. They show the evidence for an individual attempt, such as intermediate results, excerpts, and grading. For expected results, compare the expected judgment with the actual one. For pairwise suites, look at the verdict table first and then inspect the attempts behind it.
 
-| Verdict             | Meaning                                                            |
-| ------------------- | ------------------------------------------------------------------ |
-| WORSE               | At least one case has a confirmed, material regression.            |
-| BETTER              | At least one case has a confirmed improvement and none regressed.  |
-| NO DIFFERENCE FOUND | Neither was confirmed. This does not prove equivalence.             |
+| Verdict             | Meaning                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------- |
+| WORSE               | At least one case confirmed a material regression on the same criterion in two passes.   |
+| BETTER              | At least one case has a confirmed improvement and nothing is WORSE.                      |
+| NO DIFFERENCE FOUND | Neither was confirmed. This does not prove equivalence.                                  |
+
+**What WORSE needs.** A case whose first pass confirms a regression (both grading orders, at least two of its three attempts) is run again: the re-check. The suite is WORSE only when the re-check confirms a regression on the same criterion, at least 5 of the 6 attempts read it worse and none reads it better, and that case and criterion are not on the noise list (`packages/judge/src/noiseList.ts`, readings that already repeated on runs where nothing changed). At most 4 cases a suite are re-checked; a re-check never runs against a candidate or a base that changed since the case's first pass. Improvements on other cases never offset a regression.
+
+**A possible regression** is a first-pass regression the re-check did not confirm: not repeated, repeated weakly (under 5 of 6, or an attempt read it better), on the noise list, or not re-checked (over the cap, or the re-check could not run). The **Possible regressions** table lists each with its attempt counts. It is not WORSE, and it is not a pass either: read its attempts before deciding. A re-check that could not run, for any reason but the cap, makes the suite CAN'T JUDGE.
+
+The two passes are not independent. They share the web, the grader and the moment, so a grader leaning or a steady difference between dev and a preview can repeat; the noise list is how a repeat like that is kept out of WORSE once it has been seen. A real regression that shows in about half of attempts usually reads as a possible regression, not WORSE. The false rate behind this rule (roughly 2% to 8% of no-change suites of 9 to 13 cases and up to about 12% at 20, against 16 of 23 measured under the single-pass rule) is an estimate replayed from 23 suite comparisons, not a measurement.
 
 A change must be observable in the outputs, not a preference about presentation. Read the cited case and evidence before deciding what to fix. A tie means both grading orders found no material difference. A disagreement between orders is reported separately.
+
+**VOID** means an arm changed under the suite while it ran: the candidate served a new commit, or dev deployed a change that reaches the suite. Nothing was compared; run it again on a still preview. The job summary's **Arm versions** table lists the commits each arm served.
 
 **CAN'T JUDGE** is an execution status, not a quality verdict. Inspect failed attempts and arm reachability. Check preview health, credentials, agent run failures, and grader errors. Fix the cause and run again. Do not count missing judgments as ties or as evidence that the candidate passed.
 

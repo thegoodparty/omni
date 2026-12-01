@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   CONFIRMING_ATTEMPTS,
+  REPEAT_ATTEMPTS,
   cannotJudge,
   readCaseVerdict,
+  readRecheckedCase,
   readVerdict,
   type PairReading,
+  type RecheckSkip,
 } from './stats'
 
 const change = (
@@ -23,6 +26,35 @@ const reading = (
 ): PairReading => ({ attempt, changes, disagreements })
 
 const none = reading(1)
+
+// One pass of three attempts, numbered from `start`; each entry is what that
+// attempt read.
+const pass = (start: number, attempts: PairReading['changes'][]) =>
+  attempts.map((changes, index) => reading(start + index, changes))
+
+const worse = (criterion = 'grounding') => [change(criterion, 'worse')]
+const better = (criterion = 'grounding') => [change(criterion, 'better')]
+
+const rechecked = ({
+  caseId = 'a1',
+  first,
+  second,
+  noisy = [],
+  skipped,
+}: {
+  caseId?: string
+  first: PairReading['changes'][]
+  second?: PairReading['changes'][]
+  noisy?: string[]
+  skipped?: RecheckSkip
+}) =>
+  readRecheckedCase({
+    caseId,
+    first: pass(1, first),
+    second: second === undefined ? undefined : pass(4, second),
+    noisy,
+    skipped,
+  })
 
 describe('cannotJudge', () => {
   it('is true when nothing was judged', () => {
@@ -184,17 +216,183 @@ describe('readCaseVerdict', () => {
   })
 })
 
+describe('REPEAT_ATTEMPTS', () => {
+  it('is five of the six attempts across two passes', () => {
+    expect(REPEAT_ATTEMPTS).toBe(5)
+  })
+})
+
+describe('readRecheckedCase', () => {
+  it('leaves a case pass 1 did not flag alone', () => {
+    const tally = rechecked({ first: [better(), better(), []] })
+    expect(tally.verdict).toBe('BETTER')
+    expect(tally.recheck).toBeUndefined()
+    expect(tally.possible).toEqual([])
+  })
+
+  it('confirms a regression read worse in all six attempts', () => {
+    const tally = rechecked({
+      first: [worse(), worse(), worse()],
+      second: [worse(), worse(), worse()],
+    })
+    expect(tally.verdict).toBe('WORSE')
+    expect(tally.recheck?.outcome).toBe('confirmed')
+    expect(tally.confirmed[0]?.attempts.map(({ attempt }) => attempt)).toEqual([
+      1, 2, 3, 4, 5, 6,
+    ])
+    expect(tally.possible).toEqual([])
+  })
+
+  it('confirms a regression read worse in five of six', () => {
+    const tally = rechecked({
+      first: [worse(), worse(), worse()],
+      second: [worse(), worse(), []],
+    })
+    expect(tally.verdict).toBe('WORSE')
+    expect(tally.recheck?.outcome).toBe('confirmed')
+    expect(tally.confirmed[0]?.attempts).toHaveLength(5)
+  })
+
+  it('calls a plain repeat at four of six weak', () => {
+    const tally = rechecked({
+      first: [worse(), worse(), []],
+      second: [worse(), worse(), []],
+    })
+    expect(tally.verdict).toBe('NO DIFFERENCE FOUND')
+    expect(tally.recheck?.outcome).toBe('weak')
+    expect(tally.confirmed).toEqual([])
+    expect(tally.possible).toEqual([
+      expect.objectContaining({
+        criterion: 'grounding',
+        outcome: 'weak',
+        betterAttempts: 0,
+        outOf: 6,
+      }),
+    ])
+    expect(tally.possible[0]?.attempts).toHaveLength(4)
+  })
+
+  it('calls five of six weak when another attempt read it better', () => {
+    const tally = rechecked({
+      first: [worse(), worse(), worse()],
+      second: [worse(), worse(), better()],
+    })
+    expect(tally.recheck?.outcome).toBe('weak')
+    expect(tally.possible[0]).toMatchObject({
+      outcome: 'weak',
+      betterAttempts: 1,
+    })
+    expect(tally.possible[0]?.attempts).toHaveLength(5)
+  })
+
+  it('does not count a regression on a different criterion as a repeat', () => {
+    const tally = rechecked({
+      first: [worse(), worse(), worse()],
+      second: [worse('tone'), worse('tone'), worse('tone')],
+    })
+    expect(tally.verdict).toBe('NO DIFFERENCE FOUND')
+    expect(tally.recheck?.outcome).toBe('not_repeated')
+    expect(tally.possible.map(({ criterion }) => criterion)).toEqual([
+      'grounding',
+    ])
+  })
+
+  it('reads a re-check of ties as not repeated', () => {
+    const tally = rechecked({
+      first: [worse(), worse(), worse()],
+      second: [[], [], []],
+    })
+    expect(tally.recheck?.outcome).toBe('not_repeated')
+    expect(tally.recheck?.second?.judged).toBe(3)
+    expect(tally.possible[0]?.outcome).toBe('not_repeated')
+  })
+
+  it('reads a re-check with one judged pair as not rechecked', () => {
+    const tally = rechecked({
+      first: [worse(), worse(), worse()],
+      second: [worse()],
+    })
+    expect(tally.recheck).toMatchObject({
+      outcome: 'not_rechecked',
+      reason: 'too_few_pairs',
+    })
+    expect(tally.possible[0]).toMatchObject({
+      outcome: 'not_rechecked',
+      reason: 'too_few_pairs',
+    })
+  })
+
+  it('keeps a six of six regression on a listed criterion out of WORSE', () => {
+    const tally = rechecked({
+      first: [worse(), worse(), worse()],
+      second: [worse(), worse(), worse()],
+      noisy: ['grounding'],
+    })
+    expect(tally.verdict).toBe('NO DIFFERENCE FOUND')
+    expect(tally.recheck?.outcome).toBe('known_noisy')
+    expect(tally.possible[0]?.outcome).toBe('known_noisy')
+  })
+
+  it('lists only the criterion on the noise list as noisy', () => {
+    const tally = rechecked({
+      first: [
+        [...worse(), ...worse('tone')],
+        [...worse(), ...worse('tone')],
+        [...worse(), ...worse('tone')],
+      ],
+      second: [
+        [...worse(), ...worse('tone')],
+        [...worse(), ...worse('tone')],
+        [...worse(), ...worse('tone')],
+      ],
+      noisy: ['tone'],
+    })
+    expect(tally.verdict).toBe('WORSE')
+    expect(tally.confirmed.map(({ criterion }) => criterion)).toEqual([
+      'grounding',
+    ])
+    expect(tally.possible.map(({ criterion }) => criterion)).toEqual(['tone'])
+  })
+
+  it('ignores pass 2 when the re-check was skipped after it ran', () => {
+    const tally = rechecked({
+      first: [worse(), worse(), worse()],
+      second: [worse(), worse(), worse()],
+      skipped: 'base_changed',
+    })
+    expect(tally.verdict).toBe('NO DIFFERENCE FOUND')
+    expect(tally.recheck).toEqual({
+      outcome: 'not_rechecked',
+      reason: 'base_changed',
+    })
+    expect(tally.possible[0]).toMatchObject({ outOf: 3 })
+    expect(tally.possible[0]?.attempts).toHaveLength(3)
+  })
+
+  it('keeps a confirmed improvement when the regression beside it does not repeat', () => {
+    const tally = rechecked({
+      first: [
+        [...worse(), ...better('specificity')],
+        [...worse(), ...better('specificity')],
+        [],
+      ],
+      second: [[], [], []],
+    })
+    expect(tally.verdict).toBe('BETTER')
+    expect(tally.confirmed.map(({ criterion }) => criterion)).toEqual([
+      'specificity',
+    ])
+  })
+})
+
 describe('readVerdict', () => {
-  it('is WORSE on one confirmed regression, whatever else was found', () => {
+  it('is WORSE on one regression the re-check confirmed, whatever else was found', () => {
+    // Improvements on other cases never offset it: no suite-level balance test.
     const verdict = readVerdict({
       cases: [
-        readCaseVerdict({
-          caseId: 'a1',
-          readings: [
-            reading(1, [change('grounding', 'worse')]),
-            reading(2, [change('grounding', 'worse')]),
-            none,
-          ],
+        rechecked({
+          first: [worse(), worse(), worse()],
+          second: [worse(), worse(), []],
         }),
         readCaseVerdict({
           caseId: 'a2',
@@ -212,6 +410,64 @@ describe('readVerdict', () => {
       'worse',
       'better',
     ])
+  })
+
+  it('is NO DIFFERENCE FOUND with one possible regression when the only flagged case is weak', () => {
+    const verdict = readVerdict({
+      cases: [
+        rechecked({
+          first: [worse(), worse(), []],
+          second: [worse(), worse(), []],
+        }),
+        readCaseVerdict({ caseId: 'a2', readings: pass(1, [[], [], []]) }),
+      ],
+      notJudged: 0,
+    })
+    expect(verdict.label).toBe('NO DIFFERENCE FOUND')
+    expect(verdict.possible).toHaveLength(1)
+    expect(verdict.possible[0]).toMatchObject({
+      caseId: 'a1',
+      criterion: 'grounding',
+      outcome: 'weak',
+    })
+  })
+
+  it.each([
+    'too_few_pairs',
+    'base_changed',
+    'base_unreadable',
+    'candidate_changed',
+  ] as const)(
+    "is CAN'T JUDGE when a flagged case was not rechecked: %s",
+    (reason) => {
+      const verdict = readVerdict({
+        cases: [
+          rechecked({
+            first: [worse(), worse(), worse()],
+            ...(reason === 'too_few_pairs'
+              ? { second: [[]] }
+              : { skipped: reason }),
+          }),
+        ],
+        notJudged: 0,
+      })
+      expect(verdict.label).toBe("CAN'T JUDGE")
+      expect(verdict.possible).toHaveLength(1)
+    },
+  )
+
+  it("does not call a case over the re-check cap CAN'T JUDGE", () => {
+    const verdict = readVerdict({
+      cases: [
+        rechecked({ first: [worse(), worse(), worse()], skipped: 'over_cap' }),
+      ],
+      notJudged: 0,
+    })
+    expect(verdict.label).toBe('NO DIFFERENCE FOUND')
+    expect(verdict.possible[0]).toMatchObject({
+      outcome: 'not_rechecked',
+      reason: 'over_cap',
+    })
   })
 
   it('is BETTER on a confirmed improvement and no regression', () => {
@@ -239,16 +495,12 @@ describe('readVerdict', () => {
     expect(verdict.label).toBe('NO DIFFERENCE FOUND')
   })
 
-  it('is NO DIFFERENCE FOUND for one lopsided case, with no significance test', () => {
+  it('is WORSE for one lopsided case, with no significance test', () => {
     const verdict = readVerdict({
       cases: [
-        readCaseVerdict({
-          caseId: 'a1',
-          readings: [
-            reading(1, [change('grounding', 'worse')]),
-            reading(2, [change('grounding', 'worse')]),
-            reading(3, [change('grounding', 'worse')]),
-          ],
+        rechecked({
+          first: [worse(), worse(), worse()],
+          second: [worse(), worse(), worse()],
         }),
       ],
       notJudged: 0,
@@ -300,7 +552,10 @@ describe('readVerdict', () => {
   it("is CAN'T JUDGE when one case has no judgments despite coverage elsewhere", () => {
     const verdict = readVerdict({
       cases: [
-        readCaseVerdict({ caseId: 'a1', readings: [none, reading(2), reading(3)] }),
+        readCaseVerdict({
+          caseId: 'a1',
+          readings: [none, reading(2), reading(3)],
+        }),
         readCaseVerdict({ caseId: 'a2', readings: [], notJudged: 3 }),
       ],
       notJudged: 3,
@@ -313,13 +568,9 @@ describe('readVerdict', () => {
     // hide it.
     const verdict = readVerdict({
       cases: [
-        readCaseVerdict({
-          caseId: 'a1',
-          readings: [
-            reading(1, [change('grounding', 'worse')]),
-            reading(2, [change('grounding', 'worse')]),
-            reading(3),
-          ],
+        rechecked({
+          first: [worse(), worse(), []],
+          second: [worse(), worse(), worse()],
         }),
         readCaseVerdict({ caseId: 'a2', readings: [], notJudged: 3 }),
       ],
@@ -331,12 +582,13 @@ describe('readVerdict', () => {
   it('names the case and criterion in the confirmed evidence', () => {
     const verdict = readVerdict({
       cases: [
-        readCaseVerdict({
+        rechecked({
           caseId: 'a2-thin',
-          readings: [
-            reading(1, [change('disclosure', 'worse')]),
-            reading(2, [change('disclosure', 'worse')]),
-            none,
+          first: [worse('disclosure'), worse('disclosure'), []],
+          second: [
+            worse('disclosure'),
+            worse('disclosure'),
+            worse('disclosure'),
           ],
         }),
       ],

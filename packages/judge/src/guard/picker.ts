@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { RowReach } from './codeMap'
 
 // Section 2.5 of the Implementation Notes: "about 200 characters," so this is
 // a named constant rather than a literal repeated at the schema and at the
@@ -7,14 +8,16 @@ export const MAX_REASON_CHARS = 200
 
 export const PICKER_MODEL = 'anthropic/claude-sonnet-5-5'
 
-// N KB for the diff the picker reads (TDD "When the picker fails"; test plan
-// "Diff truncation"). Chosen conservatively: the picker only needs enough of
-// the diff to see which shared surfaces moved, not every line, and a bigger
-// cap means a bigger, costlier prompt on every guard run.
+// The whole prompt diff's budget (TDD "When the picker fails"). The picker
+// only needs enough of each file to see what moved, and a bigger cap means a
+// bigger, costlier prompt on every guard run.
 export const MAX_DIFF_BYTES = 64 * 1024
 
-export const DIFF_TRUNCATED_MARKER =
-  '\n\n--- diff truncated: over the guard picker size cap ---\n'
+export const PER_FILE_DIFF_BYTES = 8 * 1024
+
+// The widest honest narrow row is the five chat suites, so a wide row (the
+// model client, the agent runtime) runs a sample of five and names the rest.
+export const MAX_PICKER_ADDITIONS = 5
 
 // Raw shape the model must answer in. `reason` just needs to be present —
 // sanitizeAddition (below) does the length cap and link stripping, so a
@@ -22,6 +25,7 @@ export const DIFF_TRUNCATED_MARKER =
 // whole response's shape.
 const RawAdditionSchema = z.object({
   suite: z.string().regex(/^[A-Za-z0-9_]+$/),
+  path: z.string().min(1),
   reason: z.string().min(1),
 })
 
@@ -33,15 +37,35 @@ export type PickerOutput = z.infer<typeof PickerOutputSchema>
 
 export interface Addition {
   readonly suite: string
+  readonly path: string
   readonly reason: string
+}
+
+export type DropReason =
+  | 'unregistered'
+  | 'on_floor'
+  | 'path_not_shown'
+  | 'not_on_menu'
+  | 'not_on_changed_line'
+
+export const DROP_REASON_TEXT: Readonly<Record<DropReason, string>> = {
+  unregistered: 'not a registered suite',
+  on_floor: 'already on the floor',
+  path_not_shown: 'cites a file the picker was not shown',
+  not_on_menu: 'the cited file cannot reach it',
+  not_on_changed_line: "the cited file's changed lines do not name it",
+}
+
+export interface DroppedAddition {
+  readonly suite: string
+  readonly why: DropReason
 }
 
 export interface ValidatedPicks {
   readonly add: readonly Addition[]
-  // Ids the model tried to add that are not in the registry — named on the
-  // check per the failure table ("An added id isn't in the registry ...
-  // Names the dropped id").
-  readonly droppedIds: readonly string[]
+  readonly dropped: readonly DroppedAddition[]
+  // Valid additions past MAX_PICKER_ADDITIONS, in the model's order.
+  readonly overCap: readonly Addition[]
 }
 
 // Links are stripped from a reason before it is posted on the check, because
@@ -64,27 +88,63 @@ export const sanitizeReason = (reason: string): string => {
     : plain
 }
 
-// The final agent set is always the floor plus validated additions — the
-// floor is never shrunk by anything the picker says (TDD: "It can't remove
-// any, because the PR author writes the diff"; AC: "the picker never removes
-// a floor-matched agent").
+export interface PickerBound {
+  readonly registryIds: ReadonlySet<string>
+  readonly floor: readonly string[]
+  // Each shown file's menu, floor already removed.
+  readonly menus: ReadonlyMap<string, readonly string[]>
+  readonly shown: readonly string[]
+  readonly keyed: ReadonlySet<string>
+  readonly changedLines: ReadonlyMap<string, readonly string[]>
+}
+
+const dropReason = (
+  candidate: PickerOutput['add'][number],
+  bound: PickerBound,
+): DropReason | undefined => {
+  if (!bound.registryIds.has(candidate.suite)) return 'unregistered'
+  if (bound.floor.includes(candidate.suite)) return 'on_floor'
+  if (!bound.shown.includes(candidate.path)) return 'path_not_shown'
+  if (!(bound.menus.get(candidate.path) ?? []).includes(candidate.suite))
+    return 'not_on_menu'
+  if (
+    bound.keyed.has(candidate.path) &&
+    !(bound.changedLines.get(candidate.path) ?? []).some((line) =>
+      line.includes(candidate.suite),
+    )
+  )
+    return 'not_on_changed_line'
+  return undefined
+}
+
+// The model reads a diff the PR author wrote, so it can only choose inside the
+// bound code computed: anything outside is dropped and named, never run. The
+// floor is never shrunk by anything the picker says.
 export const validatePickerOutput = (
   output: PickerOutput,
-  registryIds: ReadonlySet<string>,
+  bound: PickerBound,
 ): ValidatedPicks => {
   const add: Addition[] = []
-  const droppedIds: string[] = []
+  const overCap: Addition[] = []
+  const dropped: DroppedAddition[] = []
+  const seen = new Set<string>()
   for (const candidate of output.add) {
-    if (!registryIds.has(candidate.suite)) {
-      droppedIds.push(candidate.suite)
+    if (seen.has(candidate.suite)) continue
+    seen.add(candidate.suite)
+    const why = dropReason(candidate, bound)
+    if (why !== undefined) {
+      dropped.push({ suite: candidate.suite, why })
       continue
     }
-    add.push({
+    const addition = {
       suite: candidate.suite,
+      path: candidate.path,
       reason: sanitizeReason(candidate.reason),
-    })
+    }
+    if (add.length < MAX_PICKER_ADDITIONS) add.push(addition)
+    else overCap.push(addition)
   }
-  return { add, droppedIds }
+  return { add, dropped, overCap }
 }
 
 export const finalAgentSet = (
@@ -101,88 +161,66 @@ export const finalAgentSet = (
   return merged
 }
 
-export interface TruncatedDiff {
-  readonly diff: string
-  readonly truncated: boolean
-}
-
-// Truncated with a marker, never rejected (test plan: "a diff over the size
-// cap is truncated with a marker, and the picker is instructed to rely on
-// paths"). Byte length, not character length, because the cap is about
-// prompt/payload size.
-export const truncateDiff = (
-  diff: string,
-  maxBytes: number = MAX_DIFF_BYTES,
-): TruncatedDiff => {
-  if (Buffer.byteLength(diff, 'utf8') <= maxBytes) {
-    return { diff, truncated: false }
-  }
-  const markerBytes = Buffer.byteLength(DIFF_TRUNCATED_MARKER, 'utf8')
-  const budget = Math.max(maxBytes - markerBytes, 0)
-  const kept = Buffer.from(diff, 'utf8').subarray(0, budget).toString('utf8')
-  return { diff: `${kept}${DIFF_TRUNCATED_MARKER}`, truncated: true }
+export interface PromptFile {
+  readonly path: string
+  readonly rowPath?: string
+  readonly rowReach?: RowReach
+  readonly note: string
+  readonly menu: readonly string[]
 }
 
 export interface PickerPromptInput {
-  readonly changedPaths: readonly string[]
-  readonly diff: string
-  readonly diffTruncated: boolean
   readonly floor: readonly string[]
-  readonly codeMap: readonly { path: string; suites: readonly string[] }[]
-  readonly suiteDirectories: readonly {
-    path: string
-    suites: readonly string[]
-  }[]
-  readonly registryIds: readonly string[]
+  readonly files: readonly PromptFile[]
+  readonly cut: readonly string[]
+  readonly notShown: readonly string[]
+  readonly diff: string
 }
 
-// The system instruction is the TDD's own wording verbatim (Implementation
-// Notes 5, "Picker"): "Add an agent only if this change can alter what that
-// agent does. When unsure, add it." Everything else is the structured
-// context the model needs to apply that rule.
 export const PICKER_SYSTEM_PROMPT =
   'You review a pull request diff for a GitHub Actions guard that judges ' +
-  'AI agents. You are given the diff, a map from code paths to the agents ' +
-  'they can affect, and the set of agents already selected by exact-path ' +
-  'matching (the floor). Decide which OTHER agents from the registry this ' +
-  "diff's changes could also affect, because it touches code they share. " +
-  'Add an agent only if this change can alter what that agent does. When ' +
-  'unsure, add it. You cannot remove an agent from the floor, and you have ' +
-  'no tools — judge only from the diff and the map you are given. Each ' +
-  'reason is under 200 characters with no links. If no agent should be ' +
-  'added, answer with an empty list.'
+  'AI agents by running paid evals on them. Each changed file you are ' +
+  'shown comes with the only agents it is allowed to reach. Choose agents ' +
+  "only from a file's own list, and cite that file's path for each one. " +
+  'Add an agent only when you can name what, in the shown change, that ' +
+  'agent executes. Comments, types, renames, tests and logging change ' +
+  'nothing. A keyed file holds one entry per agent: it reaches only the ' +
+  'agents whose own entry changed. An every file runs for all its agents: ' +
+  'it reaches them only when the change alters runtime behavior, and you ' +
+  'list the most affected first. When unsure, leave it out: the agents ' +
+  'already selected run anyway, and a person can ask for any agent by ' +
+  'hand. A file marked not shown adds nothing. You cannot remove an agent ' +
+  'already selected, and you have no tools. Each reason is under 200 ' +
+  'characters with no links. If no agent should be added, answer with an ' +
+  'empty list.'
 
 export const buildPickerUserPrompt = (input: PickerPromptInput): string => {
   const lines = [
-    `Registry agent ids: ${input.registryIds.join(', ')}`,
-    `Path-matched floor (already selected, cannot be removed): ${
+    `Already selected (cannot be removed): ${
       input.floor.length > 0 ? input.floor.join(', ') : '(none)'
     }`,
     '',
-    'Changed paths:',
-    ...input.changedPaths.map((p) => `- ${p}`),
-    '',
-    'Suite directories (path -> the suites it reaches; the floor ' +
-      'already matched changed files here):',
-    ...input.suiteDirectories.map(
-      (dir) => `- ${dir.path} -> ${dir.suites.join(', ')}`,
-    ),
-    "A changed file under a suite directory reaches only that directory's " +
-      'suites, unless a code map row below covers that file. Do not add an agent ' +
-      'because the file, a comment, or the diff mentions it by name.',
-    '',
-    'Code map (path -> agents a change there can reach):',
-    ...input.codeMap.map((row) => `- ${row.path} -> ${row.suites.join(', ')}`),
-    '',
+    'Changed files you may cite, each with the only agents it can reach:',
   ]
-  if (input.diffTruncated) {
+  for (const file of input.files) {
     lines.push(
-      'NOTE: the diff below was truncated to fit the size cap. Reason ' +
-        'about the changed paths and the code map above rather than ' +
-        'relying on diff content you cannot see.',
+      `- ${file.path}`,
+      `  kind: ${file.rowReach ?? 'unmapped'}${
+        file.rowPath !== undefined ? ` (row ${file.rowPath})` : ''
+      }`,
+      `  note: ${file.note}`,
+      `  may reach: ${file.menu.join(', ')}`,
+    )
+    if (input.cut.includes(file.path))
+      lines.push('  (its diff below is cut; reason only from what is shown)')
+  }
+  if (input.notShown.length > 0) {
+    lines.push(
       '',
+      'Not shown, so they add nothing:',
+      ...input.notShown.map((p) => `- ${p}`),
     )
   }
-  lines.push('Diff:', input.diff)
+  lines.push('', 'Diff:', input.diff)
   return lines.join('\n')
 }
