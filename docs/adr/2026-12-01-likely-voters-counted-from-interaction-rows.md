@@ -3,7 +3,7 @@ title: The likely voters meter counts contacts at read time from existing rows
 status: active
 decided_by: [agent]
 date: 2026-12-01
-code: ['#PR']
+code: ['#4174']
 scope:
   - packages/gp-api/src/campaigns/voterContacts/**
   - packages/gp-webapp/app/dashboard/campaign-manager/LikelyVotersMeter.tsx
