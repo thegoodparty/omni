@@ -32,7 +32,13 @@
 // skips the page shots and the paths, for a rerun after a fix to a few screens.
 import { createRequire } from 'node:module'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -147,7 +153,41 @@ const pool = async (jobs, size = Number(process.env.GP_SHOOT_JOBS) || 6) => {
   )
 }
 
-const browser = await chromium.launch({ channel: 'chromium' })
+// A cloud session can have a Chromium build other than the one this Playwright
+// version expects; any installed Chromium renders the page the same way.
+const installedChromium = () => {
+  const home = process.env.HOME ?? ''
+  const caches = [
+    process.env.PLAYWRIGHT_BROWSERS_PATH,
+    path.join(home, '.cache', 'ms-playwright'),
+    path.join(home, 'Library', 'Caches', 'ms-playwright'),
+  ].filter((d) => d && existsSync(d))
+  const bins = [
+    'chrome-linux/chrome',
+    'chrome-linux64/chrome',
+    'chrome-mac/Chromium.app/Contents/MacOS/Chromium',
+    'chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium',
+    'chrome-mac/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+    'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+  ]
+  const found = caches.flatMap((cache) =>
+    readdirSync(cache)
+      .filter((d) => /^chromium-\d+$/.test(d))
+      .flatMap((d) => bins.map((b) => path.join(cache, d, b))),
+  )
+  return [...found, '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(
+    (b) => existsSync(b),
+  )
+}
+let browser
+try {
+  browser = await chromium.launch({ channel: 'chromium' })
+} catch (e) {
+  const fallback = installedChromium()[0]
+  if (!fallback) throw e
+  console.error(`shoot.mjs: using the installed Chromium at ${fallback}`)
+  browser = await chromium.launch({ executablePath: fallback })
+}
 const open = async (width, height, query) => {
   const ctx = await browser.newContext({ viewport: { width, height } })
   const page = await ctx.newPage()
@@ -484,21 +524,25 @@ const controlJobs = keys
     const sel =
       'button, input, textarea, select, [role="button"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="link"], [role="combobox"]'
     // Mark the controls this design adds, so each can be found again by number.
-    const count = await page.$$eval(
-      `[data-gp-frame] :is(${sel})`,
-      (els) =>
-        els
-          .filter(
-            (e) =>
-              e.getClientRects().length > 0 &&
-              !e.closest('[data-inert]') &&
-              // Copied markup is the product's own; a control the design marks
-              // as its own change inside it (a restyle, a gap, new words) is not.
-              (!e.closest('[data-source]') ||
-                e.closest('[data-mutation], [data-gap], [data-changed]')),
-          )
-          .map((e, i) => e.setAttribute('data-gp-ctl', String(i))).length,
-    )
+    const count = await page.$$eval(`[data-gp-frame] :is(${sel})`, (els) => {
+      // Under an open dialog or drawer only its own controls can be reached;
+      // a crop of one behind it would show the overlay, not the control.
+      const modal = document.querySelector(
+        '[data-gp-frame] [role="dialog"], [data-gp-frame] [role="alertdialog"]',
+      )
+      return els
+        .filter(
+          (e) =>
+            e.getClientRects().length > 0 &&
+            (!modal || modal.contains(e)) &&
+            !e.closest('[data-inert]') &&
+            // Copied markup is the product's own; a control the design marks
+            // as its own change inside it (a restyle, a gap, new words) is not.
+            (!e.closest('[data-source]') ||
+              e.closest('[data-mutation], [data-gap], [data-changed]')),
+        )
+        .map((e, i) => e.setAttribute('data-gp-ctl', String(i))).length
+    })
     for (let i = 0; i < Math.min(count, 12); i++) {
       const el = page.locator(`[data-gp-ctl="${i}"]`)
       const name = `${oid}-${key}-ctl${i + 1}`
@@ -564,8 +608,10 @@ const pathsOf = async () => {
 // The screens the walked paths actually land on, as "<option> <key>".
 const reached = new Set()
 const pathJobs = []
+let walkedPaths = {}
 if (!only) {
   const all = await pathsOf()
+  walkedPaths = all
   for (const [oid, paths] of Object.entries(all))
     for (const [label, steps] of Object.entries(paths))
       for (const [view, width, height] of [
@@ -668,6 +714,134 @@ await pool([
   ...controlJobs,
   ...pathJobs,
 ])
+// overview.html, the hand-back's second link: each path as a row of desktop steps
+// over the same steps on a phone, so a step and the one after it sit side by side,
+// then every state. Its images are JPEG copies, small enough to publish as files.
+if (!only) {
+  mkdirSync(path.join(out, 'overview'), { recursive: true })
+  const conv = await browser.newContext({ deviceScaleFactor: 1 })
+  const cpage = await conv.newPage()
+  const jpeg = async (png) => {
+    const src = path.join(out, png)
+    if (!existsSync(src)) return null
+    const name = `overview/${png.replace(/\//g, '-').replace(/\.png$/, '.jpg')}`
+    // A PNG's width and height sit at bytes 16-23. Chromium's image viewer
+    // shrinks an image to the window, so the window takes the image's size.
+    const head = readFileSync(src).subarray(16, 24)
+    await cpage.setViewportSize({
+      width: head.readUInt32BE(0),
+      height: head.readUInt32BE(4),
+    })
+    await cpage.goto(pathToFileURL(src).href)
+    const img = await cpage.$('img')
+    if (!img) return null
+    await img.screenshot({
+      path: path.join(out, name),
+      type: 'jpeg',
+      quality: 72,
+    })
+    return name
+  }
+  const full = (name) =>
+    existsSync(path.join(out, `${name}-full.png`))
+      ? `${name}-full.png`
+      : `${name}.png`
+  const esc = (t) =>
+    String(t).replace(
+      /[&<>"]/g,
+      (c) => `&${{ '&': 'amp', '<': 'lt', '>': 'gt', '"': 'quot' }[c]};`,
+    )
+  const stepName = (s) =>
+    typeof s === 'string'
+      ? `Opens ${s}`
+      : s.wait
+        ? `${s.wait} opens by itself`
+        : s.key
+          ? `Presses ${s.key}`
+          : `Taps "${s.click}"`
+  const figure = async (png, caption, cls) => {
+    const src = await jpeg(png)
+    return src
+      ? `<figure class="${cls}"><a href="${src}"><img src="${src}" alt="${esc(caption)}" loading="lazy"></a><figcaption>${esc(caption)}</figcaption></figure>`
+      : ''
+  }
+  const sections = []
+  // On a three-option page, paths and states of different options can share
+  // names, so each heading says which option it belongs to.
+  const several = Object.keys(walkedPaths).length > 1
+  const prefix = (oid) =>
+    several ? `Option ${oid.slice(-1).toUpperCase()} · ` : ''
+  for (const [oid, paths] of Object.entries(walkedPaths)) {
+    for (const [label, steps] of Object.entries(paths)) {
+      const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+      const rows = []
+      for (const view of ['desktop', 'phone']) {
+        const figs = [
+          await figure(full(`${oid}-screen-entry-${view}`), '1. Start', view),
+        ]
+        for (const [i, s] of steps.entries())
+          figs.push(
+            await figure(
+              `paths/${oid}-${slug}-${view}-${String(i + 1).padStart(2, '0')}.png`,
+              `${i + 2}. ${stepName(s)}`,
+              view,
+            ),
+          )
+        rows.push(
+          `<h3>${view === 'desktop' ? 'Desktop' : 'Phone'}</h3><div class="row">${figs.join('')}</div>`,
+        )
+      }
+      sections.push(
+        `<section><h2>${esc(prefix(oid) + label)}</h2>${rows.join('')}</section>`,
+      )
+    }
+    const states = [
+      ...html.matchAll(
+        new RegExp(
+          `data-gp-snapshot="${oid} state ([^"]+)" data-gp-label="([^"]*)"`,
+          'g',
+        ),
+      ),
+    ]
+    if (states.length) {
+      const figs = []
+      for (const [, key, lbl] of states)
+        figs.push(
+          await figure(
+            full(`${oid}-state-${key}-phone`),
+            // build.py escapes the label with html.escape, quotes included.
+            lbl
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/&quot;/g, '"')
+              .replace(/&#x27;|&#39;/g, "'")
+              .replace(/&amp;/g, '&'),
+            'phone',
+          ),
+        )
+      sections.push(
+        `<section><h2>${esc(prefix(oid))}Other states</h2><div class="row wrap">${figs.join('')}</div></section>`,
+      )
+    }
+  }
+  await conv.close()
+  const title = (/<title>([^<]*)<\/title>/.exec(html)?.[1] ?? 'Design').trim()
+  writeFileSync(
+    path.join(out, 'overview.html'),
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} overview</title><style>
+:root{--bg:#fff;--fg:#111;--muted:#666;--line:#ddd}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111;--fg:#eee;--muted:#999;--line:#333}}
+:root[data-theme="dark"]{--bg:#111;--fg:#eee;--muted:#999;--line:#333}
+body{margin:0;padding:24px 16px;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
+h1{font-size:20px;margin:0 0 24px}h2{font-size:16px;margin:32px 0 8px}h3{font-size:13px;color:var(--muted);margin:16px 0 8px;font-weight:500}
+.row{display:flex;gap:16px;overflow-x:auto;padding-bottom:8px}.row.wrap{flex-wrap:wrap}
+figure{margin:0;flex:none}figure img{display:block;border:1px solid var(--line);border-radius:8px}
+figure{width:400px}figure.desktop img{width:400px}figure.phone img{width:200px;margin:0 auto}
+.wrap figure.phone{width:200px}
+figcaption{margin-top:6px;font-size:12px;color:var(--muted);text-align:center}
+</style></head><body><h1>${esc(title)}: every screen</h1>${sections.join('')}</body></html>\n`,
+  )
+}
 await browser.close()
 // Every screen is on some path, so walking the paths clicks the whole design. A
 // path that stops early (reported above) leaves the screens after it unreached.
