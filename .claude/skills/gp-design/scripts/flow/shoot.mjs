@@ -725,6 +725,13 @@ if (!only) {
     const src = path.join(out, png)
     if (!existsSync(src)) return null
     const name = `overview/${png.replace(/\//g, '-').replace(/\.png$/, '.jpg')}`
+    // A PNG's width and height sit at bytes 16-23. Chromium's image viewer
+    // shrinks an image to the window, so the window takes the image's size.
+    const head = readFileSync(src).subarray(16, 24)
+    await cpage.setViewportSize({
+      width: head.readUInt32BE(0),
+      height: head.readUInt32BE(4),
+    })
     await cpage.goto(pathToFileURL(src).href)
     const img = await cpage.$('img')
     if (!img) return null
@@ -759,6 +766,11 @@ if (!only) {
       : ''
   }
   const sections = []
+  // On a three-option page, paths and states of different options can share
+  // names, so each heading says which option it belongs to.
+  const several = Object.keys(walkedPaths).length > 1
+  const prefix = (oid) =>
+    several ? `Option ${oid.slice(-1).toUpperCase()} · ` : ''
   for (const [oid, paths] of Object.entries(walkedPaths)) {
     for (const [label, steps] of Object.entries(paths)) {
       const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-')
@@ -779,7 +791,9 @@ if (!only) {
           `<h3>${view === 'desktop' ? 'Desktop' : 'Phone'}</h3><div class="row">${figs.join('')}</div>`,
         )
       }
-      sections.push(`<section><h2>${esc(label)}</h2>${rows.join('')}</section>`)
+      sections.push(
+        `<section><h2>${esc(prefix(oid) + label)}</h2>${rows.join('')}</section>`,
+      )
     }
     const states = [
       ...html.matchAll(
@@ -806,7 +820,7 @@ if (!only) {
           ),
         )
       sections.push(
-        `<section><h2>Other states</h2><div class="row wrap">${figs.join('')}</div></section>`,
+        `<section><h2>${esc(prefix(oid))}Other states</h2><div class="row wrap">${figs.join('')}</div></section>`,
       )
     }
   }
