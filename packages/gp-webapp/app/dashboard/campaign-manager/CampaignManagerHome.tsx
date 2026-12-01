@@ -9,6 +9,8 @@ import { useCampaign } from '@shared/hooks/useCampaign'
 import { FIRST_LANDING_PARAM } from './homeHeadlines'
 import { format } from 'date-fns'
 import { useSnackbar } from 'helpers/useSnackbar'
+import LikelyVotersMeter from './LikelyVotersMeter'
+import { useLikelyVotersMeterFlag } from '@shared/experiments/likelyVotersMeterFlag'
 
 /**
  * The Campaign Manager dashboard home for the campaign-story cohort: the
@@ -30,6 +32,7 @@ export default function CampaignManagerHome(): React.JSX.Element {
     onSeePlan: () => router.push('/dashboard/campaign-plan'),
   })
   const { successSnackbar } = useSnackbar()
+  const { enabled: showMeter } = useLikelyVotersMeterFlag()
   const searchParams = useSearchParams()
   // Read once, so the greeting survives the param being stripped below.
   const [firstLanding] = useState(
@@ -52,6 +55,11 @@ export default function CampaignManagerHome(): React.JSX.Element {
     // grey doesn't show through above it.
     <div className="flex min-h-screen flex-col lg:-mb-24 lg:min-h-[calc(100dvh-3.5rem)] lg:pb-24">
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4 px-4 pt-6 lg:my-auto lg:py-6">
+        {showMeter && (
+          <div className="pb-4">
+            <LikelyVotersMeter />
+          </div>
+        )}
         <NextTaskCard
           surface="manager"
           firstLanding={firstLanding}

@@ -48,6 +48,9 @@ import { WeeklyTasksDigestService } from './tasks/services/weeklyTasksDigest.ser
 import { WeeklyTasksDigestHandlerService } from './tasks/services/weeklyTasksDigestHandler.service'
 import { CampaignUpdateHistoryController } from './updateHistory/campaignUpdateHistory.controller'
 import { CampaignUpdateHistoryService } from './updateHistory/campaignUpdateHistory.service'
+import { CampaignVoterContactsController } from './voterContacts/campaignVoterContacts.controller'
+import { CampaignVoterContactsService } from './voterContacts/services/campaignVoterContacts.service'
+import { ContactInteractionModule } from '@/contactInteraction/contactInteraction.module'
 import { PublicCampaignsController } from './controllers/public-campaigns.controller'
 import { EligibilityController } from './controllers/eligibility.controller'
 import { PublicCampaignsService } from './services/public-campaigns.service'
@@ -60,6 +63,7 @@ import { PublicCampaignsService } from './services/public-campaigns.service'
     ClerkModule,
     CrmModule,
     ElectionsModule,
+    ContactInteractionModule,
     OrganizationsModule,
     forwardRef(() => ContactsModule),
     ScheduledMessagingModule,
@@ -82,6 +86,7 @@ import { PublicCampaignsService } from './services/public-campaigns.service'
     CampaignsController,
     CampaignPositionsController,
     CampaignUpdateHistoryController,
+    CampaignVoterContactsController,
     CampaignTasksController,
     CampaignTrackerController,
     CampaignTcrComplianceController,
@@ -94,6 +99,7 @@ import { PublicCampaignsService } from './services/public-campaigns.service'
     CampaignPlanVersionsService,
     CampaignPositionsService,
     CampaignUpdateHistoryService,
+    CampaignVoterContactsService,
     CrmCampaignsService,
     CampaignTasksService,
     CampaignTrackerTasksService,

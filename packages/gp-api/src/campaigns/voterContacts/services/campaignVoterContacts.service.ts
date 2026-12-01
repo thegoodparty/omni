@@ -1,0 +1,50 @@
+import { Injectable } from '@nestjs/common'
+import type {
+  CampaignVoterContacts,
+  VoterGoals,
+} from '@goodparty_org/contracts'
+import { Campaign } from '@/generated/prisma'
+import { ContactsMadeResolutionService } from '@/contactInteraction/services/contactsMadeResolution.service'
+import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+
+// Recorded channels that count a person reached. Social views, digital ad
+// impressions and yard signs measure attention, not a contact, so one post
+// could otherwise fill the meter.
+const RECORDED_CONTACT_KEYS = [
+  'doorKnocking',
+  'calls',
+  'digital',
+  'directMail',
+  'text',
+  'events',
+  'robocall',
+  'phoneBanking',
+] as const satisfies readonly (keyof VoterGoals)[]
+
+@Injectable()
+export class CampaignVoterContactsService extends createPrismaBase(
+  MODELS.OutreachEmailRecipient,
+) {
+  constructor(private readonly contactsMade: ContactsMadeResolutionService) {
+    super()
+  }
+
+  async forCampaign(campaign: Campaign): Promise<CampaignVoterContacts> {
+    const [interactions, emailsDelivered] = await Promise.all([
+      this.contactsMade.countContactsMade(campaign.organizationSlug),
+      this.model.count({
+        where: {
+          status: 'delivered',
+          outreachEmail: { outreach: { campaignId: campaign.id } },
+        },
+      }),
+    ])
+    const goals = campaign.data?.reportedVoterGoals ?? {}
+    const recorded = RECORDED_CONTACT_KEYS.reduce(
+      (sum, key) => sum + Math.max(0, goals[key] ?? 0),
+      0,
+    )
+    const sent = interactions + emailsDelivered
+    return { sent, recorded, total: sent + recorded }
+  }
+}
