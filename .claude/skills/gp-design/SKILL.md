@@ -45,9 +45,9 @@ anything else, from the repo root, and fix what is missing without asking:
   wait for the answer:
   1. Connect Vercel: add `VERCEL_TOKEN` to this environment, as
      `docs/development.md` "Cloud sessions" says, and start again.
-  2. Continue without Vercel: the clickable page is published only as a
-     Claude artifact, private at first; they share its link from claude.ai,
-     and reviewers comment there, not on Vercel.
+  2. Continue without Vercel: the clickable page and the overview are
+     published only as Claude artifacts, private at first; they share the
+     links from claude.ai, and reviewers comment there, not on Vercel.
 
   With no one to ask, take 2. When the session has no Claude Artifact tool,
   say so in the question; 2 then means nothing is published, and the
@@ -165,7 +165,8 @@ above, not your memory of them:
 ## 4. Hand it back
 
 After the senior design review and step 9, publish the page per step 10 of `reference/options-workflow.md` and give the
-links: the page, `?view=desktop` and `?view=build`. The page shows the flow in a
+links: the page, `?view=desktop`, `?view=build` and the overview (every
+screen on one page, step 10). The page shows the flow in a
 phone frame, with a Desktop preview button that opens the same flow at the
 window's width in a new tab, and Show how it's built, which opens the build
 shape in a new tab. If the person asked not to
