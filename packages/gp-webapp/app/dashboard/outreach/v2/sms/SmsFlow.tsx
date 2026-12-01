@@ -2232,8 +2232,15 @@ export const SmsFlow = ({
     // image stands. A paid candidate's draft saved as they went is not: the
     // send is its own row naming the draft, which gp-api deletes once the
     // send is paid for, so leaving at checkout loses nothing.
+    // Only a saved image that could not load falls back to converting in
+    // place; a removed or replaced one sends as a row of its own.
     const convertsDraftId =
-      resumed && savedDraft && !(autosavesDraft && image !== null)
+      resumed &&
+      savedDraft &&
+      !(
+        autosavesDraft &&
+        (image !== null || resumeImage !== null || !resumeImageUrl)
+      )
         ? savedDraft.id
         : null
     const sourceDraftId = convertsDraftId === null ? autosave.draftId : null
