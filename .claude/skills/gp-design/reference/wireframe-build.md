@@ -159,7 +159,14 @@ that in a flow:
 1. **List first.** Write down every existing screen the flow touches and its source
    file. Start from the route (`packages/gp-webapp/app/dashboard/<area>` and its
    `AGENTS.md`), then the page component, its sheets and drawers, and the copy
-   file (`contactsLabels.ts`, `navLabels.ts` and similar).
+   file (`contactsLabels.ts`, `navLabels.ts` and similar). Put
+   `data-page="<path>"` on the outermost element of each screen that is an
+   existing page, naming the file that lays it out (the route's `page.tsx` is
+   fine); the entry screen always has one. `check.py` follows the components
+   that file renders, down through wrappers, and fails on each one the design
+   draws nothing of: copy it under its own `data-source`, or name it in a
+   Built from row that says "Not drawn" and why (a branch behind a flag, a
+   dialog that starts closed). `learned.md` rule 49.
 2. **Copy the structure and words.** Same shell (sidebar items and order from
    `DashboardMenu.tsx`), same title bar, same cards, same row layout, same sheet
    pattern, same labels word for word. Copy each element's classes from its
@@ -177,6 +184,14 @@ that in a flow:
    copied page) carries its own `data-source`, and everything below it is
    read against that file. A `data-mutation="product <path>:<line>"` counts as
    the cite for its subtree.
+   A shipped control keeps its words (`learned.md` rule 52): below a cite, the
+   label of a menu item, tab, button or link must be in the cited file, the
+   files it imports, or a file that renders it (a label passed as a prop).
+   When the label lives deeper, give the control its own `data-source`. When
+   the task asks to change it, mark `data-changed="<the task clause>"`, quoted
+   as `notes/coverage.md` or Decisions needed has it, and list the old and new
+   words in `#<x>-drops`; `check.py` fails on a `data-changed` that quotes
+   neither.
    Classes copied as they are keep the visual order: the `OutreachFlowShell.tsx`
    footer is `flex-row-reverse` with the main action first in the DOM, so Back
    shows on the left. Secondary text the source ships (a muted caption, a price line) is earned by
@@ -322,7 +337,8 @@ A flow that mirrors an existing screen must measure the same as the real one.
 - A `paths` export: every way through the option from entry, as screen keys
   (and `{ click }` for a choice made on a screen, `{ wait }` for a screen
   that opens by itself). `shoot.mjs` walks each one and screenshots every
-  step, so no one clicks the paths by hand.
+  step, so no one clicks the paths by hand, and fails on a screen no path
+  reaches.
 - A way back on every step. A person to reach only where the product already
   has one on that screen, copied from its source (an in-page panel, never a
   `mailto:` link). Never add one: "Invent nothing" in `docs/product-design.md`

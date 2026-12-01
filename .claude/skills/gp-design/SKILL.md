@@ -48,6 +48,18 @@ anything else, from the repo root, and fix what is missing without asking:
   Any script you write to render the page launches it the way
   `scripts/flow/shoot.mjs` does, `chromium.launch({ channel: 'chromium' })`:
   a plain `launch()` looks for a headless shell that this install skips.
+- Publishing works: `VERCEL_TOKEN` is set, or
+  `npx -y vercel@latest whoami --scope good-party` prints a user. A cloud
+  session has neither unless the person added `VERCEL_TOKEN` to the cloud
+  environment's variables. If neither works, tell the person now, before the
+  work starts, not at the end: the run goes on, and they can add the token
+  (a Vercel access token on the good-party team) to publish next time. A
+  local path is no use from a cloud session, so there the hand-back
+  publishes `index.html` with the session's Claude Artifact tool if it has
+  one, and otherwise says the page is unpublished.
+- Subagents can start: the senior review needs two fresh reviewers. If the
+  session can't start them, tell the person now and use the fallback in
+  `reference/senior-review.md`.
 - Optional: the `amp` CLI or the Amplitude MCP for the baseline
   (`.claude/skills/query-analytics-data/SKILL.md`). Without either, the
   baseline is "Unknown" and the run goes on.
