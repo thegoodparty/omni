@@ -153,7 +153,7 @@ const INTERNAL_TESTING_PLACEHOLDER = 'internal-testing'
 export const smsComplianceCutoffException = () =>
   new ConflictException({
     message:
-      'Texting setup is closed for this race. It closes ' +
+      'Texting setup is closed for this campaign. It closes ' +
       `${SMS_CUTOFF_LEAD_DAYS} days before the general election, so ` +
       'verification could not finish in time.',
     errorCode: SMS_COMPLIANCE_CUTOFF_ERROR_CODE,

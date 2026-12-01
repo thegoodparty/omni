@@ -4,17 +4,14 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQueryClient } from '@tanstack/react-query'
 import {
-  Badge,
   Button,
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-  ProBadge,
 } from '@styleguide'
 import {
-  LockIcon,
   MessageSquareIcon,
   ScaleIcon,
   SearchIcon,
@@ -24,6 +21,7 @@ import { CAMPAIGN_QUERY_KEY } from '@shared/hooks/CampaignProvider'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { useContextualPlanPitch } from 'app/dashboard/shared/plan/usePlanPitch'
 import { SeeAllPlansLink } from 'app/dashboard/shared/plan/SeeAllPlansLink'
+import { ProLockedLockup } from 'app/dashboard/shared/plan/ProLockedLockup'
 import { proUpgradeHref } from 'app/dashboard/pro-upgrade/proUpgradeAttribution'
 
 const UPGRADE_CTA = 'Upgrade to Pro'
@@ -95,16 +93,7 @@ const OpponentProLockedView = (): React.JSX.Element => {
     <div className="mx-auto flex w-full max-w-[560px] flex-col px-6 py-10">
       <Card>
         <CardHeader className="gap-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="soft" className="gap-1">
-              <ProBadge size="small" />
-              {planPitch.enabled ? `${planPitch.name} feature` : 'Pro feature'}
-            </Badge>
-            <Badge variant="outline" className="gap-1">
-              <LockIcon />
-              Locked
-            </Badge>
-          </div>
+          <ProLockedLockup />
           <div className="flex flex-col gap-2">
             <CardTitle className="text-2xl font-semibold text-foreground">
               Unlock opponent research with{' '}
