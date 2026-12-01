@@ -391,7 +391,7 @@ export class AdminAgentRunsService extends createPrismaBase(
       throw new ConflictException('Test campaigns do not start compliance runs')
     }
     const params = isJsonObject(run.params) ? run.params : {}
-    const input = ComplianceSetupInputSchema.parse({
+    const input = ComplianceSetupInputSchema.safeParse({
       organizationSlug: run.organizationSlug,
       campaignId: campaign.id,
       tcrComplianceId: claim.id,
@@ -400,9 +400,28 @@ export class AdminAgentRunsService extends createPrismaBase(
       domainBudgetCapUsd:
         params['domainBudgetCapUsd'] ?? params['domain_budget_cap_usd'],
     })
+    if (!input.success) {
+      const fields = input.error.issues.map(({ path }) => {
+        switch (path[0]) {
+          case 'candidateLastName':
+            return 'candidate last name'
+          case 'electionDate':
+            return 'election date (YYYY-MM-DD)'
+          case 'domainBudgetCapUsd':
+            return 'domain budget ($1–$30)'
+          default:
+            return 'saved compliance setup data'
+        }
+      })
+      throw new BadRequestException(
+        `Fix the ${fields.join(' and ')} before retrying compliance setup.`,
+      )
+    }
     const agents = this.moduleRef.get(AgentsService, { strict: false })
     return this.client.$transaction(async (tx) => {
-      const { runId } = await agents.run(COMPLIANCE_SETUP_AGENT, input, { tx })
+      const { runId } = await agents.run(COMPLIANCE_SETUP_AGENT, input.data, {
+        tx,
+      })
       const stamped = await tx.tcrCompliance.updateMany({
         where: { id: claim.id, agenticDispatchAttemptedAt: claim.timestamp },
         data: { agenticRunId: runId },

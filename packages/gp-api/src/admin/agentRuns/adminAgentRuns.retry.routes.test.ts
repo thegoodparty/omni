@@ -192,6 +192,54 @@ describe('POST /v1/admin/agent-runs/:runId/retry', () => {
     expect(after.agenticDispatchAttemptedAt).toBeNull()
   })
 
+  it.each([
+    { lastName: '', electionDate: '2027-11-02', field: 'candidate last name' },
+    {
+      lastName: null,
+      electionDate: '2027-11-02',
+      field: 'candidate last name',
+    },
+    {
+      lastName: 'Lovelace',
+      electionDate: '11/02/2027',
+      field: 'election date',
+    },
+    { lastName: 'Lovelace', electionDate: undefined, field: 'election date' },
+  ])('rejects an invalid $field before queuing the retry', async (fixture) => {
+    const { campaign, record, run } = await prepare()
+    await service.prisma.user.update({
+      where: { id: campaign.userId },
+      data: { lastName: fixture.lastName },
+    })
+    await service.prisma.campaign.update({
+      where: { id: campaign.id },
+      data: {
+        details: fixture.electionDate
+          ? { electionDate: fixture.electionDate }
+          : {},
+      },
+    })
+
+    const res = await service.client.post(
+      retryPath(run.runId),
+      {},
+      {
+        headers: MACHINE_HEADERS,
+      },
+    )
+
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(res.data).toMatchObject({
+      message: expect.stringContaining(fixture.field),
+    })
+    expect(await service.prisma.agentRun.count()).toBe(0)
+    expect(await agentRunJobs()).toHaveLength(0)
+    expect(await recordOf(record.id)).toMatchObject({
+      agenticRunId: null,
+      agenticDispatchAttemptedAt: null,
+    })
+  })
+
   it('rolls back the run and job if staff loses the dispatch claim', async () => {
     const { slug, record, run } = await prepare()
     const compliance = complianceService()
