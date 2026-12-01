@@ -1362,14 +1362,52 @@ describe('resuming a draft', () => {
 
     it("does not touch another campaign's robocall", async () => {
       const id = await reachCheckout()
-      await service.prisma.outreach.update({
-        where: { id },
-        data: { campaignId: null },
+      const otherSlug = `campaign-${CAMPAIGN_ID}-other`
+      await service.prisma.organization.create({
+        data: { slug: otherSlug, ownerId: service.user.id },
+      })
+      await service.prisma.campaign.create({
+        data: {
+          organizationSlug: otherSlug,
+          userId: service.user.id,
+          slug: otherSlug,
+          isPro: true,
+          details: {},
+          data: {},
+        },
       })
 
-      const res = await returnToDraft(id)
+      const res = await service.client.post(
+        `/v1/outreach/robocall/${id}/return-to-draft`,
+        {},
+        { headers: { 'x-organization-slug': otherSlug } },
+      )
 
       expect(res.data).toEqual({ returned: false })
+      const row = await service.prisma.outreach.findUniqueOrThrow({
+        where: { id },
+      })
+      expect(row.status).toBe(OutreachStatus.pending_payment)
+    })
+
+    it('refuses a card on a robocall that went back to drafts', async () => {
+      const id = await reachCheckout()
+      await returnToDraft(id)
+
+      const res = await service.client.post(
+        `/v1/outreach/robocall/${id}/authorize`,
+        { paymentMethodId: 'pm_late' },
+        orgHeaders(),
+      )
+
+      expect(res.status).toBeGreaterThanOrEqual(HttpStatus.BAD_REQUEST)
+      const satellite = await service.prisma.outreachRobocall.findUniqueOrThrow(
+        {
+          where: { outreachId: id },
+        },
+      )
+      expect(satellite.settleState).toBe(RobocallSettleState.draft)
+      expect(satellite.authorizationIntentId).toBeNull()
     })
   })
 

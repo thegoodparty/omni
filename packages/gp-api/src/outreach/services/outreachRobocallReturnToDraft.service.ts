@@ -14,12 +14,14 @@ import {
 // that a candidate still on the pay step is not pulled out from under it.
 export const ABANDONED_CHECKOUT_HOURS = 2
 
-// A robocall at checkout that no money has touched: no card saved, no hold, no
-// charge, no promo spent. Anything else is a live payment and stays put.
+// A checkout the pay step made from a saved draft that no money has touched:
+// no card saved, no hold, no charge, no promo spent. A checkout that never was
+// a draft, or one money has touched, stays put.
 const untouchedCheckout = (
   campaignId?: number,
 ): Prisma.OutreachRobocallWhereInput => ({
   settleState: RobocallSettleState.pending_payment,
+  convertedFromDraftAt: { not: null },
   paymentMethodId: null,
   authorizationIntentId: null,
   chargeIntentId: null,
@@ -87,7 +89,10 @@ export class OutreachRobocallReturnToDraftService extends createPrismaBase(
     return this.client.$transaction(async (tx) => {
       const claimed = await tx.outreachRobocall.updateMany({
         where: { ...where, outreachId },
-        data: { settleState: RobocallSettleState.draft },
+        data: {
+          settleState: RobocallSettleState.draft,
+          convertedFromDraftAt: null,
+        },
       })
       if (claimed.count === 0) return false
       const row = await tx.outreach.findUniqueOrThrow({

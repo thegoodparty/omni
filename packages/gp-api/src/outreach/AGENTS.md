@@ -135,8 +135,10 @@ A robocall that reached checkout from a draft and was left unpaid goes back
 to being one (`OutreachRobocallReturnToDraftService`): `POST
 /outreach/robocall/:outreachId/return-to-draft` when the candidate leaves the
 pay step, and the hourly `robocallAbandonedCheckoutSweep` for one idle past
-`ABANDONED_CHECKOUT_HOURS` (2). Both take a Pro campaign's row only while no
-money has touched it (satellite `pending_payment` with no payment method,
+`ABANDONED_CHECKOUT_HOURS` (2). Both take only a Pro campaign's checkout the
+pay step made from a draft (`OutreachRobocall.convertedFromDraftAt`, set by
+`convertDraft` and cleared by the revert), and only while no money has
+touched it (satellite `pending_payment` with no payment method,
 authorization, charge or redeemed promo), as a CAS on the satellite, so a card
 or hold landing first leaves it a checkout; the spine goes back to `draft`
 with `date` moved to `plannedSendAt` and any credit reserve released

@@ -21,9 +21,12 @@ left unpaid: when the candidate leaves the pay step
 (`POST /v1/outreach/robocall/:outreachId/return-to-draft`) and, for a tab that
 closed, from the hourly `robocallAbandonedCheckoutSweep` once it has been idle
 for two hours. The revert is a compare-and-swap on the robocall satellite that
-matches only while no money has touched the row: settle state
-`pending_payment` with no saved card, authorization hold, charge or redeemed
-promo. `date` moves back to `plannedSendAt`.
+matches only a checkout the pay step made from a draft
+(`OutreachRobocall.convertedFromDraftAt`, set by the conversion and cleared by
+the revert) that no money has touched: settle state `pending_payment` with no
+saved card, authorization hold, charge or redeemed promo. `date` moves back to
+`plannedSendAt`. Checkouts that never were drafts, including every unpaid
+checkout from before this change, are left alone.
 
 ## Context
 
