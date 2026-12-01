@@ -1214,19 +1214,8 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     expect(provisionOrder).toBeLessThan(dispatchOrder)
   })
 
-  it('claims the dispatch slot atomically before calling dispatchRun', async () => {
+  it('claims the dispatch slot before calling dispatchRun', async () => {
     await service.handleAgenticKickoff(kickoff)
-
-    const claimCall = firstOrThrow(mockModel.updateMany.mock.calls)[0]
-    expect(claimCall.where).toMatchObject({
-      id: kickoff.tcrComplianceId,
-      agenticRunId: null,
-      OR: [
-        { agenticDispatchAttemptedAt: null },
-        { agenticDispatchAttemptedAt: { lt: expect.any(Date) } },
-      ],
-    })
-    expect(claimCall.data.agenticDispatchAttemptedAt).toBeInstanceOf(Date)
 
     const dispatchCallOrder = firstOrThrow(
       mockExperimentRuns.dispatchRun.mock.invocationCallOrder,
@@ -1251,22 +1240,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
         trigger: 'initial',
       },
     })
-  })
-
-  it('stamps agenticRunId on the record scoped to the claim timestamp', async () => {
-    await service.handleAgenticKickoff(kickoff)
-
-    // Last updateMany is the success stamp; scoped to our claim timestamp so
-    // a TTL re-claimant's stamp isn't clobbered.
-    const stampCall = nthOrThrow(
-      mockModel.updateMany.mock.calls,
-      mockModel.updateMany.mock.calls.length - 1,
-    )[0]
-    expect(stampCall.where).toMatchObject({
-      id: kickoff.tcrComplianceId,
-      agenticDispatchAttemptedAt: expect.any(Date),
-    })
-    expect(stampCall.data).toEqual({ agenticRunId: dispatchedRun.runId })
   })
 
   it('logs an orphan when the claim expired before the success stamp lands', async () => {
@@ -1367,18 +1340,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
         mockExperimentRuns.dispatchRun.mock.calls,
       )[0]
       expect(dispatchArg.params.trigger).toBe('recovery_resume')
-
-      const retakeCall = nthOrThrow(mockModel.updateMany.mock.calls, 1)[0]
-      expect(retakeCall.where).toMatchObject({
-        id: kickoff.tcrComplianceId,
-        agenticRunId: 'run-prior',
-        // A staff retry's fresh `requireNoRun: false` claim must survive.
-        OR: [
-          { agenticDispatchAttemptedAt: null },
-          { agenticDispatchAttemptedAt: { lt: expect.any(Date) } },
-        ],
-      })
-      expect(retakeCall.data).toMatchObject({ agenticRunId: null })
     },
   )
 
@@ -1744,77 +1705,9 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
       'tcrComplianceId',
     ])
 
-    expect(mockModel.updateMany).toHaveBeenCalledWith({
-      where: {
-        id: kickoff.tcrComplianceId,
-        agenticDispatchAttemptedAt: expect.any(Date),
-      },
-      data: { agenticRunId: 'agent-run-xyz' },
-    })
     // The dispatch gate must still run first, or the run could buy a domain
     // the candidate cannot publish.
     expect(mockWebsites.ensureCompliancePublishableWebsite).toHaveBeenCalled()
-  })
-
-  it('creates the agent run and its pointer in one transaction', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
-
-    await service.handleAgenticKickoff(kickoff)
-
-    expect(mockPrisma.$transaction).toHaveBeenCalledOnce()
-    const txCallback = firstOrThrow(mockPrisma.$transaction.mock.calls)[0]
-    expect(typeof txCallback).toBe('function')
-    // AgentRun inserts before the pointer write, so a rollback can never leave
-    // a run behind a record that does not name it.
-    const runOrder = firstOrThrow(mockAgents.run.mock.invocationCallOrder)
-    const pointerOrder = nthOrThrow(
-      mockModel.updateMany.mock.invocationCallOrder,
-      mockModel.updateMany.mock.invocationCallOrder.length - 1,
-    )
-    expect(runOrder).toBeLessThan(pointerOrder)
-  })
-
-  it('writes nothing when a re-claimant took the slot before the transaction', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
-    mockModel.updateMany
-      .mockResolvedValueOnce({ count: 1 }) // this caller's claim
-      .mockResolvedValueOnce({ count: 0 }) // the re-check inside the tx
-
-    await service.handleAgenticKickoff(kickoff)
-
-    // The run and its pointer commit together, so a slot this caller no longer
-    // holds writes neither; the re-claimant's dispatch owns the record.
-    expect(mockAgents.run).not.toHaveBeenCalled()
-    expect(
-      mockModel.updateMany.mock.calls.filter(
-        ([arg]) => arg.data.agenticRunId !== undefined,
-      ),
-    ).toEqual([])
-  })
-
-  it('leaves no run, pointer or claim when the agent run fails to enqueue', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
-    const err = new Error('pg-boss insert failed')
-    mockAgents.run.mockRejectedValueOnce(err)
-
-    await expect(service.handleAgenticKickoff(kickoff)).rejects.toBe(err)
-
-    // Inside one transaction, the throw rolls back the AgentRun and the job
-    // with it; the release is the only write that survives, so the slot is free
-    // for the job's retry.
-    expect(
-      mockModel.updateMany.mock.calls.filter(
-        ([arg]) => arg.data.agenticRunId !== undefined,
-      ),
-    ).toEqual([])
-    expect(mockModel.updateMany).toHaveBeenCalledWith({
-      where: {
-        id: kickoff.tcrComplianceId,
-        agenticRunId: null,
-        agenticDispatchAttemptedAt: expect.any(Date),
-      },
-      data: { agenticDispatchAttemptedAt: null },
-    })
   })
 
   it('skips the SDK arm for a test-user org, as the PMF dispatchRun does', async () => {
@@ -1882,38 +1775,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
       await expect(
         service.findComplianceSetupRunById('missing'),
       ).resolves.toBeNull()
-    })
-
-    it('takes the dispatch claim only past the TTL, and only when asked to', async () => {
-      const { claimed } = await service.claimComplianceSetupDispatch(
-        kickoff.tcrComplianceId,
-        { requireNoRun: false },
-      )
-
-      expect(claimed).toBe(true)
-      expect(mockModel.updateMany).toHaveBeenCalledWith({
-        where: {
-          id: kickoff.tcrComplianceId,
-          OR: [
-            { agenticDispatchAttemptedAt: null },
-            { agenticDispatchAttemptedAt: { lt: expect.any(Date) } },
-          ],
-        },
-        data: { agenticDispatchAttemptedAt: expect.any(Date) },
-      })
-    })
-
-    it('keeps the default claim scoped to a record with no run', async () => {
-      await service.claimComplianceSetupDispatch(kickoff.tcrComplianceId)
-
-      expect(mockModel.updateMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            id: kickoff.tcrComplianceId,
-            agenticRunId: null,
-          }),
-        }),
-      )
     })
   })
 })

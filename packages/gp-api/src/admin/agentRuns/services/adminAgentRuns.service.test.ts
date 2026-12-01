@@ -672,81 +672,6 @@ describe('AdminAgentRunsService', () => {
       )
     })
 
-    it('claims and re-gates through the shared dispatch seam before dispatching', async () => {
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({ status: ExperimentRunStatus.FAILED }),
-      )
-      mockClient.tcrCompliance.findUnique.mockResolvedValue({ id: RECORD_ID })
-      experimentRuns.dispatchRun.mockResolvedValue(makeRun({ runId: 'run-2' }))
-
-      const result = await service.retry('run-1')
-
-      expect(dispatchSeam.claimComplianceSetupDispatch).toHaveBeenCalledWith(
-        RECORD_ID,
-        { requireNoRun: false },
-      )
-      expect(dispatchSeam.findLiveComplianceSetupRun).toHaveBeenCalledWith({
-        organizationSlug: 'org-1',
-        campaignId: 42,
-        exceptRunId: 'run-1',
-      })
-      expect(dispatchSeam.releaseComplianceSetupDispatch).toHaveBeenCalledTimes(
-        1,
-      )
-      expect(result.runId).toBe('run-2')
-    })
-
-    it('refuses with 409 and never dispatches while either engine has a live run', async () => {
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({ status: ExperimentRunStatus.FAILED }),
-      )
-      mockClient.tcrCompliance.findUnique.mockResolvedValue({ id: RECORD_ID })
-      dispatchSeam.findLiveComplianceSetupRun.mockResolvedValue('run-live')
-
-      await expect(service.retry('run-1')).rejects.toBeInstanceOf(
-        ConflictException,
-      )
-      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
-      expect(dispatchSeam.releaseComplianceSetupDispatch).toHaveBeenCalledWith(
-        RECORD_ID,
-        new Date('2026-05-02T00:00:00Z'),
-        { requireNoRun: false },
-      )
-    })
-
-    it('refuses with 409 and never dispatches while another dispatch holds the claim', async () => {
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({ status: ExperimentRunStatus.FAILED }),
-      )
-      mockClient.tcrCompliance.findUnique.mockResolvedValue({ id: RECORD_ID })
-      dispatchSeam.claimComplianceSetupDispatch.mockResolvedValue({
-        claimed: false,
-        claimTimestamp: null,
-      })
-
-      await expect(service.retry('run-1')).rejects.toBeInstanceOf(
-        ConflictException,
-      )
-      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
-    })
-
-    it('releases the claim when dispatch is not configured', async () => {
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({ status: ExperimentRunStatus.FAILED }),
-      )
-      mockClient.tcrCompliance.findUnique.mockResolvedValue({ id: RECORD_ID })
-      experimentRuns.dispatchRun.mockResolvedValue(undefined)
-
-      await expect(service.retry('run-1')).rejects.toBeInstanceOf(
-        BadGatewayException,
-      )
-      expect(dispatchSeam.releaseComplianceSetupDispatch).toHaveBeenCalledWith(
-        RECORD_ID,
-        new Date('2026-05-02T00:00:00Z'),
-        { requireNoRun: false },
-      )
-    })
-
     it(
       "re-dispatches on gp-api's engine when the agent switch routes there, " +
         'carrying the campaign identity and a fresh retry budget',
@@ -777,27 +702,8 @@ describe('AdminAgentRunsService', () => {
         )
         expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
         expect(result.runId).toBe('run-successor')
-        expect(
-          dispatchSeam.releaseComplianceSetupDispatch,
-        ).toHaveBeenCalledTimes(1)
       },
     )
-
-    it('releases the claim when the gp-api dispatch throws', async () => {
-      vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({ status: ExperimentRunStatus.FAILED }),
-      )
-      mockClient.tcrCompliance.findUnique.mockResolvedValue({ id: RECORD_ID })
-      agents.run.mockRejectedValue(new Error('model provider down'))
-
-      await expect(service.retry('run-1')).rejects.toThrow(
-        'model provider down',
-      )
-      expect(dispatchSeam.releaseComplianceSetupDispatch).toHaveBeenCalledTimes(
-        1,
-      )
-    })
 
     it('refuses with 409 when a later run already finished this campaign', async () => {
       mockClient.experimentRun.findUnique.mockResolvedValue(
@@ -813,6 +719,19 @@ describe('AdminAgentRunsService', () => {
       )
 
       await expect(service.retry('run-1')).rejects.toThrow('run-newer')
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
+    })
+
+    it('refuses with 409 and never dispatches while either engine has a live run', async () => {
+      mockClient.experimentRun.findUnique.mockResolvedValue(
+        makeRun({ status: ExperimentRunStatus.FAILED }),
+      )
+      mockClient.tcrCompliance.findUnique.mockResolvedValue({ id: RECORD_ID })
+      dispatchSeam.findLiveComplianceSetupRun.mockResolvedValue('run-live')
+
+      await expect(service.retry('run-1')).rejects.toBeInstanceOf(
+        ConflictException,
+      )
       expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
     })
   })

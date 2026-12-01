@@ -228,6 +228,15 @@ Never mock `$transaction`, `$queryRaw`/`$executeRaw`, or a Prisma model to test 
 
 Examples: `redeemFreeTexts` in `src/campaigns/campaigns.update.integration.test.ts`, the domain purchase lock at the end of `src/websites/services/domains.service.test.ts`, and the claims in `src/onboarding/services/localNews.service.test.ts`.
 
+A claim whose winning path queues a job needs a suite with no workers
+(`useTestService()`, not `{ jobs: true }`), because a running worker claims that
+job and the rollback has nothing left to assert. That is the one reason to open a
+file beside an area's worker suite instead of extending it:
+`src/campaigns/tcrCompliance/tests/agenticComplianceDispatch.test.ts` next to
+`tcrCompliance.jobs.test.ts`, and
+`src/admin/agentRuns/adminAgentRuns.retry.routes.test.ts` for the staff retry
+that shares the same claim.
+
 ## Running tests
 
 ```bash

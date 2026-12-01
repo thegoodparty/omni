@@ -12,7 +12,12 @@ import type { Campaign, User } from '@/generated/prisma'
 import { SearchDomainsBodySchema } from '@/websites/schemas/SearchDomains.schema'
 import { PurchaseDomainBodySchema } from '@/websites/schemas/PurchaseDomain.schema'
 import { ComplianceStateService } from '../services/complianceState.service'
-import { CampaignTcrComplianceService } from '../services/campaignTcrCompliance.service'
+import { PeerlyCvRejectionException } from '@/vendors/peerly/utils/peerlyCvRejection.util'
+import {
+  CampaignTcrComplianceService,
+  ComplianceSubmissionInProgressException,
+  IncompleteComplianceProfileException,
+} from '../services/campaignTcrCompliance.service'
 import { CvPreSubmissionValidationException } from '../utils/cvPreSubmissionValidation.util'
 import {
   type ComplianceSetupInput,
@@ -401,19 +406,17 @@ export const submitToPeerly = defineTool({
         return block('filing_review_hold', error.reasons.join('; '))
       }
       if (!(error instanceof HttpException)) throw error
-      const status = error.getStatus()
       const detail = detailOf(error)
-      if (isTransient(status)) return wait('transient', detail)
-      if (status === 409) {
-        return /already in progress/i.test(detail)
-          ? conflict(detail)
-          : block('peerly_rejection', detail)
+      if (error instanceof ComplianceSubmissionInProgressException) {
+        return conflict(detail)
       }
-      if (status === 400) {
-        return /not genuine/i.test(detail)
-          ? block('profile_incomplete', detail)
-          : block('peerly_rejection', detail)
+      if (error instanceof IncompleteComplianceProfileException) {
+        return block('profile_incomplete', detail)
       }
+      if (error instanceof PeerlyCvRejectionException) {
+        return block('peerly_rejection', detail)
+      }
+      if (isTransient(error.getStatus())) return wait('transient', detail)
       return block('unexpected_state', detail)
     }
   },

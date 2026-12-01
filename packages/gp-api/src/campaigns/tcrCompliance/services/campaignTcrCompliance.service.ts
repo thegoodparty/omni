@@ -217,6 +217,10 @@ export const smsComplianceCutoffException = () =>
     errorCode: SMS_COMPLIANCE_CUTOFF_ERROR_CODE,
   })
 
+export class ComplianceSubmissionInProgressException extends ConflictException {}
+
+export class IncompleteComplianceProfileException extends BadRequestException {}
+
 type PeerlySubmissionResult = {
   peerlyIdentityId: string
   peerlyIdentityProfileLink: string | null
@@ -1575,7 +1579,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       campaign.id,
     )
     if (isGenericComplianceContent(content)) {
-      throw new BadRequestException(
+      throw new IncompleteComplianceProfileException(
         'Website content is not genuine enough to submit for 10DLC ' +
           'compliance: the candidate must add a real bio (>= ' +
           `${MIN_BIO_LENGTH} characters) and at least one real issue before ` +
@@ -1680,7 +1684,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           current.cvValidationFailureReasons,
         )
       }
-      throw new ConflictException(
+      throw new ComplianceSubmissionInProgressException(
         `A Peerly submission is already in progress for ` +
           `campaignId=${campaign.id}; retry in a few seconds.`,
       )

@@ -1,0 +1,224 @@
+import { HttpStatus } from '@nestjs/common'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useTestService } from '@/test-service'
+import {
+  AUTH_PROVIDER_TOKEN,
+  AuthProvider,
+} from '@/authentication/interfaces/auth-provider.interface'
+import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
+import { ExperimentRunStatus, OfficeLevel, Prisma } from '@/generated/prisma'
+
+// The staff retry takes the SAME dispatch claim the kickoff worker does, and
+// that claim is the only thing that stops two paid compliance runs starting
+// side by side. A mocked `claimComplianceSetupDispatch` decides its own winner,
+// so the guard is only real against Postgres (docs/writing-tests.md §
+// Atomicity, locks, and races). No `{ jobs: true }`: a queued `agentRun` job
+// has to stay queued for a test to count it, and this file must never reach a
+// model.
+const service = useTestService()
+
+const MACHINE_HEADERS = { Authorization: 'Bearer mt_test' }
+
+const spies: Array<{ mockRestore: () => void }> = []
+
+// Restored one at a time rather than with vi.restoreAllMocks(): the harness's
+// own spies (the auth provider's, the election reads) must survive the file.
+const track = <S extends { mockRestore: () => void }>(spy: S): S => {
+  spies.push(spy)
+  return spy
+}
+
+const asMachine = () =>
+  track(
+    vi.spyOn<AuthProvider, 'verifyM2MToken'>(
+      service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+      'verifyM2MToken',
+    ),
+  ).mockResolvedValue({ id: 'mt_test', subject: 'mch_gp_admin' })
+
+let seq = 0
+
+// A FAILED compliance_setup run, its Pro campaign and its filing record: what
+// the operator is looking at when they click Retry.
+const seedFailedRun = async () => {
+  seq += 1
+  const slug = `admin-retry-${Date.now()}-${seq}`
+  const user = await service.prisma.user.create({
+    data: {
+      email: `candidate-${slug}@example.com`,
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      clerkId: `user_${slug}`,
+    },
+  })
+  await service.prisma.organization.create({
+    data: { slug, ownerId: user.id },
+  })
+  const campaign = await service.prisma.campaign.create({
+    data: {
+      slug,
+      organizationSlug: slug,
+      userId: user.id,
+      isPro: true,
+      placeId: 'place-123',
+      details: { electionDate: '2027-11-02' },
+    },
+  })
+  const record = await service.prisma.tcrCompliance.create({
+    data: {
+      campaignId: campaign.id,
+      ein: '12-3456789',
+      postalAddress: '123 Main St',
+      committeeName: 'Friends of Jane Doe',
+      websiteDomain: 'example.org',
+      filingUrl: 'https://sos.example.gov/filing',
+      phone: '555-000-1234',
+      email: `filing-${slug}@example.com`,
+      officeLevel: OfficeLevel.local,
+      kickoffSentAt: new Date(),
+    },
+  })
+  const run = await service.prisma.experimentRun.create({
+    data: {
+      organizationSlug: slug,
+      experimentType: 'compliance_setup',
+      status: ExperimentRunStatus.FAILED,
+      params: {
+        campaign_id: campaign.id,
+        candidate_first_name: 'Ada',
+        candidate_last_name: 'Lovelace',
+        clerk_user_id: user.clerkId,
+        election_date: '2027-11-02',
+        trigger: 'initial',
+      } satisfies Prisma.InputJsonObject,
+      error: 'publish_website failed',
+    },
+  })
+  return { slug, campaign, record, run }
+}
+
+const retryPath = (runId: string) => `/v1/admin/agent-runs/${runId}/retry`
+
+const complianceService = () => service.app.get(CampaignTcrComplianceService)
+
+const recordOf = (id: string) =>
+  service.prisma.tcrCompliance.findUniqueOrThrow({ where: { id } })
+
+const agentRunJobs = () =>
+  service.prisma.$queryRaw<Array<{ data: Prisma.JsonValue }>>`
+    SELECT data FROM pgboss.job WHERE name = 'agentRun'`
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  spies.splice(0).forEach((spy) => spy.mockRestore())
+})
+
+describe('POST /v1/admin/agent-runs/:runId/retry', () => {
+  const prepare = async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
+    asMachine()
+    return seedFailedRun()
+  }
+
+  // The retry claims, re-gates (`findLiveComplianceSetupRun` runs only after a
+  // successful claim) and dispatches. Parking the first claimant there holds
+  // the slot for real, so the second retry meets a claim that is still held
+  // instead of racing one that may already have been released.
+  const parkFirstAfterItsClaim = () => {
+    const compliance = complianceService()
+    const realFindLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+    let parked: () => void = () => undefined
+    const claimed = new Promise<void>((resolve) => {
+      parked = resolve
+    })
+    let releaseParked: () => void = () => undefined
+    const held = new Promise<void>((resolve) => {
+      releaseParked = resolve
+    })
+    let holderTaken = false
+    track(
+      vi.spyOn(compliance, 'findLiveComplianceSetupRun'),
+    ).mockImplementation(async (args) => {
+      if (!holderTaken) {
+        holderTaken = true
+        parked()
+        await held
+      }
+      return realFindLive(args)
+    })
+    return { claimed, releaseParked }
+  }
+
+  it('starts exactly one run when two staff retries land at once', async () => {
+    const { slug, record, run } = await prepare()
+    const parked = parkFirstAfterItsClaim()
+
+    const first = service.client.post(
+      retryPath(run.runId),
+      {},
+      {
+        headers: MACHINE_HEADERS,
+      },
+    )
+    await parked.claimed
+    const second = await service.client.post(
+      retryPath(run.runId),
+      {},
+      {
+        headers: MACHINE_HEADERS,
+      },
+    )
+
+    // The second retry found the slot taken, so it dispatched nothing.
+    expect(second.status).toBe(HttpStatus.CONFLICT)
+    expect(await service.prisma.agentRun.count()).toBe(0)
+
+    parked.releaseParked()
+    expect((await first).status).toBe(HttpStatus.CREATED)
+
+    const runs = await service.prisma.agentRun.findMany({
+      where: { organizationSlug: slug },
+    })
+    expect(runs).toHaveLength(1)
+    const jobs = await agentRunJobs()
+    expect(jobs).toHaveLength(1)
+    expect(jobs[0]?.data).toEqual({ runId: runs[0]?.id })
+
+    // The retry releases its claim once the dispatch commits, so the slot is
+    // free for the next attempt while the pointer records the run it started.
+    const after = await recordOf(record.id)
+    expect(after.agenticRunId).toBe(runs[0]?.id)
+    expect(after.agenticDispatchAttemptedAt).toBeNull()
+  })
+
+  it('refuses while the kickoff worker holds the claim', async () => {
+    const { slug, record, run } = await prepare()
+    const kickoffClaim = await complianceService().claimComplianceSetupDispatch(
+      record.id,
+      { requireNoRun: false },
+    )
+    expect(kickoffClaim.claimed).toBe(true)
+
+    const res = await service.client.post(
+      retryPath(run.runId),
+      {},
+      {
+        headers: MACHINE_HEADERS,
+      },
+    )
+
+    expect(res.status).toBe(HttpStatus.CONFLICT)
+    expect(
+      await service.prisma.agentRun.findMany({
+        where: { organizationSlug: slug },
+      }),
+    ).toEqual([])
+    expect(await agentRunJobs()).toHaveLength(0)
+    // The refusal leaves the other caller's claim exactly as it found it.
+    const after = await recordOf(record.id)
+    expect(after.agenticRunId).toBeNull()
+    expect(after.agenticDispatchAttemptedAt).toEqual(
+      kickoffClaim.claimTimestamp,
+    )
+  })
+})

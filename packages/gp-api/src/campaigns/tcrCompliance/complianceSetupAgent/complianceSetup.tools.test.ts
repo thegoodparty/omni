@@ -13,7 +13,13 @@ import { DomainsService } from '@/websites/services/domains.service'
 import { WebsitesService } from '@/websites/services/websites.service'
 import { DomainSource, DomainStatus, WebsiteStatus } from '@/generated/prisma'
 import { ComplianceStateService } from '../services/complianceState.service'
-import { CampaignTcrComplianceService } from '../services/campaignTcrCompliance.service'
+import { PeerlyCvRejectionException } from '@/vendors/peerly/utils/peerlyCvRejection.util'
+import {
+  CampaignTcrComplianceService,
+  ComplianceSubmissionInProgressException,
+  IncompleteComplianceProfileException,
+  smsComplianceCutoffException,
+} from '../services/campaignTcrCompliance.service'
 import { CvPreSubmissionValidationException } from '../utils/cvPreSubmissionValidation.util'
 import {
   complianceSetupTools,
@@ -556,8 +562,8 @@ describe('complianceSetupTools', () => {
         submit: vi
           .fn()
           .mockRejectedValue(
-            new ConflictException(
-              'A Peerly submission is already in progress for campaignId=7',
+            new ComplianceSubmissionInProgressException(
+              'Registration is already running',
             ),
           ),
       })
@@ -572,13 +578,42 @@ describe('complianceSetupTools', () => {
         submit: vi
           .fn()
           .mockRejectedValue(
-            new BadRequestException('CampaignVerify rejected'),
+            new PeerlyCvRejectionException('CampaignVerify rejected'),
           ),
       })
 
       await expect(submitToPeerly.execute({}, ctx)).resolves.toMatchObject({
         status: 'blocked',
         reason: 'peerly_rejection',
+      })
+    })
+
+    it.each([
+      smsComplianceCutoffException(),
+      new ConflictException(
+        'P2P submission is not available for test organizations',
+      ),
+      new BadRequestException('FEC Committee ID is required'),
+    ])(
+      'does not report a local precheck as a Peerly rejection',
+      async (error) => {
+        const ctx = toolContext({ submit: vi.fn().mockRejectedValue(error) })
+        await expect(submitToPeerly.execute({}, ctx)).resolves.toMatchObject({
+          status: 'blocked',
+          reason: 'unexpected_state',
+        })
+      },
+    )
+
+    it('reports incomplete website content without reading error wording', async () => {
+      const ctx = toolContext({
+        submit: vi
+          .fn()
+          .mockRejectedValue(new IncompleteComplianceProfileException()),
+      })
+      await expect(submitToPeerly.execute({}, ctx)).resolves.toMatchObject({
+        status: 'blocked',
+        reason: 'profile_incomplete',
       })
     })
 
