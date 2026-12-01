@@ -3088,8 +3088,8 @@ next free C-ID and status `proposed`.
     place moves when its screen is next touched.
 - **Exists in DS?** No: Collapsible and Accordion animate only their own open
   and close.
-- **Priority:** medium · **Status:** `proposed`, in #tmp-design-agent ·
-  ClickUp: —
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-01; Bryan and
+  Olly to confirm in #tmp-design-agent · ClickUp: —
 - **Owner:** design
 
 ## Existing DS components to adopt
