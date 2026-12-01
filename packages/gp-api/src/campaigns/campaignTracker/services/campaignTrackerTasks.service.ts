@@ -151,7 +151,6 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     private readonly s3: S3Service,
     private readonly slack: SlackService,
     private readonly storyState: CampaignStoryStateService,
-    private readonly analytics: AnalyticsService,
   ) {
     super()
   }
@@ -1431,7 +1430,10 @@ export class CampaignTrackerTasksService extends createPrismaBase(
       },
     })
 
-    void this.analytics
+    // Resolved lazily: injecting it here closes an import cycle, and the
+    // constructor's metadata reads AnalyticsService before it is defined.
+    void this.moduleRef
+      .get(AnalyticsService, { strict: false })
       .track(campaign.userId, EVENTS.CampaignPlan.TaskRescheduled, {
         campaignPlanTaskId: task.id,
         taskTitle: task.title,
