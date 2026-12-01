@@ -93,6 +93,55 @@ describe('a thin result', () => {
   })
 })
 
+// The judge caught a Cloudflare-walled municipal.codes recorded as
+// `data_quality: "ok"`: current law claimed from a body nobody read. `ok` at
+// medium confidence is that exact pairing, so it is refused.
+describe('the ok-requires-a-read-body invariant', () => {
+  const found = {
+    code_found: true,
+    code_source: {
+      host_type: 'encodeplus' as const,
+      url: 'https://moab.municipal.codes',
+    },
+  }
+
+  it('refuses ok at medium confidence', () => {
+    const result = parse({ ...found, data_quality: 'ok', confidence: 'medium' })
+
+    expect(result.success).toBe(false)
+    expect(JSON.stringify(result.error?.issues)).toContain(
+      'needs a body you read',
+    )
+  })
+
+  it('allows ok at high confidence, a body that was read', () => {
+    expect(
+      parse({ ...found, data_quality: 'ok', confidence: 'high' }).success,
+    ).toBe(true)
+  })
+
+  it('allows partial at medium confidence, a walled or snippet-verified result', () => {
+    expect(
+      parse({ ...found, data_quality: 'partial', confidence: 'medium' })
+        .success,
+    ).toBe(true)
+  })
+
+  it('allows partial at high confidence, a read body that is visibly stale', () => {
+    expect(
+      parse({
+        ...found,
+        data_quality: 'partial',
+        confidence: 'high',
+        code_source: {
+          host_type: 'codepublishing' as const,
+          url: 'https://codepublishing.com/WA/Snohomish',
+        },
+      }).success,
+    ).toBe(true)
+  })
+})
+
 describe('the state-office hard stop', () => {
   it('is reachable from the input alone', () => {
     expect(classifyOffice('House of Delegates - District 12', null).kind).toBe(

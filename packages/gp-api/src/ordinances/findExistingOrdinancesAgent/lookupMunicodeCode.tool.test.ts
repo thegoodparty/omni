@@ -256,6 +256,36 @@ describe('lookupMunicodeCode', () => {
     })
   })
 
+  // The public endpoint answers a production task with a Cloudflare 403 (that is
+  // the live behaviour on 2026-11-30). A wall is a normal fall-through to the
+  // search tier, not an error, and this tool never tries to defeat it.
+  it.each([401, 403, 429])(
+    'reports a %i as api_unreachable, not a throw',
+    async (status) => {
+      const web = new AgentWebService()
+      const request = vi.spyOn(web, 'request').mockResolvedValue({
+        status,
+        contentType: 'text/html',
+        body: Buffer.from('<html>Just a moment...</html>'),
+      })
+      const ctx: ToolContext = {
+        runId: 'run-1',
+        stepKey: '0:lookupMunicodeCode:0',
+        organizationSlug: 'org',
+        signal: new AbortController().signal,
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+        get: (() => web) as unknown as ToolContext['get'],
+      }
+
+      expect(await lookup(ctx, { state: 'UT', place: 'Moab' })).toMatchObject({
+        ok: false,
+        reason: 'api_unreachable',
+      })
+      // One request, no retry loop and no spoofed header before giving up.
+      expect(request).toHaveBeenCalledTimes(1)
+    },
+  )
+
   it('keeps the pointer when only the TOC is unreadable', async () => {
     const { ctx } = webServing({
       '/States': states,

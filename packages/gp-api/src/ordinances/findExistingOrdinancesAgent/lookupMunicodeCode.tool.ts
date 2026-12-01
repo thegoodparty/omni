@@ -84,11 +84,22 @@ const municodeSlug = (clientName: string): string =>
 const libraryUrl = (state: string, clientName: string): string =>
   `https://library.municode.com/${state.toLowerCase()}/${municodeSlug(clientName)}/codes/code_of_ordinances`
 
+// A refusal the API itself sends is a WALL, not a failure of this tool: the
+// public endpoint is behind a bot check, so a 401/403/429 is the normal case on
+// a production task. It is reported as `api_unreachable` and the run falls
+// through to the search tier — no bypass, no header spoofing, no stealth. The
+// same codifier is still reachable by name through a search result, and the
+// library page itself through `renderPage` when the host allows it.
+class MunicodeWallError extends Error {}
+
 const getJson = async (ctx: ToolContext, path: string): Promise<unknown> => {
   const page = await ctx
     .get(AgentWebService)
     .get(ctx, `${MUNICODE_API}${path}`, MAX_BODY_BYTES)
-  if (!page.ok) throw new Error(page.reason)
+  if (!page.ok) throw new MunicodeWallError(page.reason)
+  if (page.status === 401 || page.status === 403 || page.status === 429) {
+    throw new MunicodeWallError(`HTTP ${page.status}`)
+  }
   if (page.status < 200 || page.status >= 300) {
     throw new Error(`HTTP ${page.status}`)
   }
@@ -124,8 +135,10 @@ export const lookupMunicodeCode = defineTool({
     'example several counties\u2019 "Washington Township"): the candidates ' +
     'are returned and NO product is chosen. Then either report ' +
     'data_quality "ambiguous", or pick one only on page evidence of the ' +
-    'county, never on the list order. If the API is unreachable, fall ' +
-    'through to the search tier like a miss: it is not evidence of absence.',
+    'county, never on the list order. `ok: false` / `api_unreachable` means ' +
+    'the public endpoint is behind a bot wall (401/403/429), which is the ' +
+    'normal production case: fall through to the search tier exactly as for ' +
+    'a miss. It is not evidence of absence, and there is no bypass to attempt.',
   input: lookupInput,
   execute: async ({ state, place }, ctx) => {
     let states: unknown

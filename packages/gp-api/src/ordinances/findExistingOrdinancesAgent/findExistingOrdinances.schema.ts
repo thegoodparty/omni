@@ -91,6 +91,22 @@ export const FindExistingOrdinancesOutputSchema = z
       })
     }
   })
+  // `ok` claims you read the current consolidated code, and a body you never
+  // opened cannot support it. The confidence rubric makes "medium" mean
+  // snippet-verified behind a wall and "high" mean body-verified, so `ok` at
+  // "medium" is the exact pairing the judge caught: a Cloudflare-walled
+  // municipal.codes recorded as current law. A walled or snippet-only result is
+  // `partial`. Refused at submit so a false "ok" is never published.
+  .superRefine((output, ctx) => {
+    if (output.data_quality !== 'ok' || output.confidence !== 'medium') return
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['data_quality'],
+      message:
+        'data_quality "ok" needs a body you read, which is confidence "high": ' +
+        'a walled or snippet-only verification is "partial"',
+    })
+  })
 export type FindExistingOrdinancesOutput = z.infer<
   typeof FindExistingOrdinancesOutputSchema
 >
