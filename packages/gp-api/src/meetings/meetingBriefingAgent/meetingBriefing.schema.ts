@@ -466,16 +466,100 @@ const PERCENT = /\b\d+(?:\.\d+)?\s?%/g
 // dates and addresses, so this only matches digits small enough to be a tally.
 const VOTE_TALLY = /\b\d{1,2}\s?(?:-|–|to)\s?\d{1,2}\b/g
 
+// A requirement stated as a magnitude: "2 MW", "500 feet", "30 days", "1,000
+// square feet". This is the shape the eval caught as invented — a Planning
+// Board threshold of 2 MW and a 2030 compliance deadline that appear nowhere in
+// the run's snapshots. The unit list is deliberately closed: it covers units a
+// municipal packet states as a requirement, and a word like "council" or a
+// section number is not in it.
+const UNIT =
+  /\b\d[\d,]*(?:\.\d+)?\s?(?:MW|kW|megawatts?|kilowatts?|miles?|mi|feet|ft|foot|yards?|meters?|metres?|sq\.?\s?ft|square feet|square miles|acres?|days?|weeks?|months?|years?|hours?|minutes?|units?|dwelling units?|stories|storeys|gallons?|tons?|pounds?|percent)\b/gi
+
+// An explicit calendar date a reader could act on: "January 1, 2030",
+// "Jan. 1, 2030", "1 January 2030", "2030-01-01", and the month/year form
+// "by 2030". A bare year is not included — every packet quotes years for
+// fiscal periods — but a month-name date and a month-year deadline are,
+// because those are what a compliance requirement is stated as.
+const CALENDAR_DATE =
+  /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}\b|\b\d{1,2}\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{4}\b/gi
+
 const figuresIn = (text: string): string[] => [
   ...(text.match(CURRENCY) ?? []),
   ...(text.match(PERCENT) ?? []),
   ...(text.match(VOTE_TALLY) ?? []),
+  ...(text.match(UNIT) ?? []),
+  ...(text.match(CALENDAR_DATE) ?? []),
 ]
+
+// A date is supported when the source states the same day in any of the forms
+// above — "January 1, 2030" and "Jan. 1, 2030" and "2030-01-01" are one fact,
+// not three. A month-year form matches a source that gives the full date, since
+// the month and year are the claim.
+const MONTHS = [
+  'january',
+  'february',
+  'march',
+  'april',
+  'may',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december',
+]
+
+const dateParts = (
+  figure: string,
+): { year: string; month: number | null; day: number | null } | null => {
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(figure)
+  if (iso?.[1] !== undefined) {
+    return { year: iso[1], month: Number(iso[2]), day: Number(iso[3]) }
+  }
+  const monthName = MONTHS.findIndex((name) =>
+    figure.toLowerCase().includes(name.slice(0, 3)),
+  )
+  const year = /\b(\d{4})\b/.exec(figure)?.[1]
+  if (monthName < 0 || year === undefined) return null
+  const day = /(\d{1,2})(?:st|nd|rd|th)?(?!\s*,?\s*\d{4})/.exec(
+    figure.replace(/\b\d{4}\b/, ''),
+  )?.[1]
+  return {
+    year,
+    month: monthName + 1,
+    day: day === undefined ? null : Number(day),
+  }
+}
+
+const dateAppearsIn = (figure: string, haystack: string): boolean => {
+  const wanted = dateParts(figure)
+  if (wanted === null) return false
+  // Every date-shaped token in the source, in whatever form it uses.
+  const candidates = haystack.match(CALENDAR_DATE) ?? []
+  return candidates.some((candidate) => {
+    const parts = dateParts(candidate)
+    if (parts === null) return false
+    if (parts.year !== wanted.year) return false
+    if (
+      wanted.month !== null &&
+      parts.month !== null &&
+      parts.month !== wanted.month
+    ) {
+      return false
+    }
+    if (wanted.day !== null && parts.day !== null && parts.day !== wanted.day) {
+      return false
+    }
+    return true
+  })
+}
 
 // A number "appears" only if the source prints it. Currency and percent are
 // compared with spaces removed and casefolded, so "$1,063,027.81" matches
 // "$1,063,027.81" but a derived "$1.06M" does not.
 const figureAppearsIn = (figure: string, haystack: string): boolean => {
+  if (dateParts(figure) !== null) return dateAppearsIn(figure, haystack)
   const needle = figure.replace(/\s+/g, '').toLowerCase()
   if (haystack.replace(/\s+/g, '').includes(needle)) return true
   // A vote tally in the packet may be written "7 to 0" or "7-0"; either way the
@@ -719,13 +803,32 @@ const MeetingBriefingReadySchema = MeetingBriefingOutputBase.extend({
 
   // Every money amount, percentage and vote tally a reader sees must appear in
   // what the run actually retrieved. See CURRENCY above for why this exists.
-  const scanFigures = (path: string[], text: string) => {
+  const scanFigures = (
+    path: string[],
+    text: string,
+    // The sources this text may draw on. A claim is held to the sources IT
+    // cites, never to the whole briefing: the eval caught claim_010 citing
+    // extracts that lacked the 2030 date it asserted, and a whole-document
+    // haystack would have let it through on some other source's evidence.
+    haystack: string = citedText,
+    where = "this briefing's cited sources",
+  ) => {
     for (const figure of figuresIn(text)) {
-      if (figureAppearsIn(figure, citedText)) continue
+      if (figureAppearsIn(figure, haystack)) continue
+      // The briefing's own meeting date is the slot, not a sourced fact: a
+      // summary that says "On September 3, 2026, item 5.F ..." is naming the
+      // meeting it is for, and refusing that would make ordinary agenda prose
+      // unsubmittable. Only the artifact's own date is exempt, never another.
+      if (
+        dateParts(figure) !== null &&
+        dateAppearsIn(figure, normalize(artifact.meeting_date))
+      ) {
+        continue
+      }
       ctx.addIssue({
         code: 'custom',
         path,
-        message: `${path.join('.')} states ${figure}, which appears in none of this briefing's cited sources; quote the figure as the source prints it, or drop it`,
+        message: `${path.join('.')} states ${figure}, which appears in none of ${where}; quote it as the source prints it, or drop it`,
       })
     }
   }
@@ -884,9 +987,18 @@ const MeetingBriefingReadySchema = MeetingBriefingOutputBase.extend({
   for (const [index, claim] of artifact.claims.entries()) {
     const path = ['claims', index]
     // A claim's own prose carries the same figures its extracts do, and it is
-    // what the reader copies into the room: check it against the sources it
-    // cites, not only against the extracts it quotes.
-    scanFigures(['claims', String(index), 'claim_text'], claim.claim_text)
+    // what the reader copies into the room. Held to the sources it cites.
+    const claimText = normalize(
+      claim.source_ids
+        .map((id) => sourcesById.get(id)?.retrieved_text_or_snapshot ?? '')
+        .join(' \n '),
+    )
+    scanFigures(
+      ['claims', String(index), 'claim_text'],
+      claim.claim_text,
+      claimText,
+      'the sources this claim cites',
+    )
     if (!itemIds.has(claim.item_id)) {
       ctx.addIssue({
         code: 'custom',

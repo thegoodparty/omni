@@ -415,6 +415,103 @@ const packetBacked = (
   return { ...artifact, ...overrides }
 }
 
+describe('thresholds and deadline dates a reader sees must appear in the source', () => {
+  // The a8 regression, verbatim in shape: a run asserted a "2 MW Planning Board
+  // threshold", a "January 1, 2030 compliance deadline", DPW argument and a
+  // Living Wage background that appear nowhere in its snapshots, and claim_010
+  // cited extracts that lacked the 2030 date.
+  const withPacket = (packetText: string): LooseArtifact => {
+    const artifact = base()
+    artifact['sources'] = [
+      {
+        id: 'src-packet',
+        name: 'City Council packet',
+        url: 'https://example.gov/packet.pdf',
+        source_type: 'agenda_packet',
+        retrieved_at: '2026-07-15T00:00:00.000Z',
+        retrieved_text_or_snapshot: packetText,
+      },
+    ]
+    artifact['items'][0].research.raw_context[0].source_id = 'src-packet'
+    artifact['claims'][0].source_ids = ['src-packet']
+    artifact['claims'][0].source_extracts = [packetText.slice(0, 80)]
+    artifact['claims'][0].claim_text = 'The item was taken up.'
+    return artifact
+  }
+
+  it('accepts a threshold and deadline the packet states', () => {
+    const artifact = withPacket(
+      'The Planning Board recommended a 2 MW threshold, with compliance required by January 1, 2030.',
+    )
+    artifact['items'][0].display.summary =
+      'A 2 MW threshold applies, with compliance by January 1, 2030.'
+    expect(MeetingBriefingOutputSchema.safeParse(artifact).success).toBe(true)
+  })
+
+  it('accepts an equivalent date format', () => {
+    // "Jan. 1, 2030" and "January 1, 2030" are one fact, not two.
+    const artifact = withPacket('Compliance is required by Jan. 1, 2030.')
+    artifact['items'][0].display.summary =
+      'Compliance is required by January 1, 2030.'
+    expect(MeetingBriefingOutputSchema.safeParse(artifact).success).toBe(true)
+  })
+
+  it('refuses a threshold the packet never states', () => {
+    const artifact = withPacket(
+      'The Planning Board discussed the zoning amendment at length.',
+    )
+    artifact['items'][0].display.summary =
+      'The Planning Board recommended a 2 MW threshold.'
+    const result = MeetingBriefingOutputSchema.safeParse(artifact)
+    expect(result.success).toBe(false)
+    expect(JSON.stringify(result.error)).toContain('2 MW')
+  })
+
+  it('refuses a compliance deadline the packet never states', () => {
+    const artifact = withPacket(
+      'The Planning Board discussed the zoning amendment at length.',
+    )
+    artifact['claims'][0].claim_text = 'Owners must comply by January 1, 2030.'
+    const result = MeetingBriefingOutputSchema.safeParse(artifact)
+    expect(result.success).toBe(false)
+    expect(JSON.stringify(result.error)).toContain('January 1, 2030')
+  })
+
+  it('holds a claim to the sources IT cites, not to another item s evidence', () => {
+    // claim_010's failure: the date was somewhere in the briefing, but not in
+    // what this claim cited. A whole-document haystack would wrongly pass it.
+    const artifact = base()
+    artifact['sources'] = [
+      {
+        id: 'src-other',
+        name: 'Unrelated item packet',
+        url: 'https://example.gov/other.pdf',
+        source_type: 'agenda_packet',
+        retrieved_at: '2026-07-15T00:00:00.000Z',
+        retrieved_text_or_snapshot: 'The deadline is January 1, 2030.',
+      },
+      {
+        id: 'src-cited',
+        name: 'The cited packet',
+        url: 'https://example.gov/cited.pdf',
+        source_type: 'agenda_packet',
+        retrieved_at: '2026-07-15T00:00:00.000Z',
+        retrieved_text_or_snapshot: 'The amendment was discussed.',
+      },
+    ]
+    artifact['items'][0].research.raw_context[0].source_id = 'src-cited'
+    artifact['claims'][0].source_ids = ['src-cited']
+    artifact['claims'][0].source_extracts = ['The amendment was discussed.']
+    artifact['claims'][0].claim_text = 'The deadline is January 1, 2030.'
+
+    const result = MeetingBriefingOutputSchema.safeParse(artifact)
+    expect(result.success).toBe(false)
+    expect(JSON.stringify(result.error)).toContain(
+      'the sources this claim cites',
+    )
+  })
+})
+
 describe('a briefing cannot cite its own meeting outcome', () => {
   const withNews = (publicationDate: string): LooseArtifact => {
     const artifact = packetBacked()
@@ -519,14 +616,25 @@ describe('figures a reader sees must appear in what the run retrieved', () => {
     expect(MeetingBriefingOutputSchema.safeParse(artifact).success).toBe(true)
   })
 
-  it('leaves dates and agenda item numbers alone', () => {
-    // Exempt on purpose: a meeting date and an item number are not claims about
-    // the packet's money or its vote, and refusing them would make every
-    // briefing unsubmittable.
+  it('leaves the briefing own meeting date and item numbers alone', () => {
+    // A summary that names the meeting it is for is naming the slot, not
+    // sourcing a fact, and an item number is an id. Both must pass without a
+    // source line, or ordinary agenda prose becomes unsubmittable.
     const artifact = packetBacked()
     artifact['items'][0].title = '5.F Wastewater Treatment Plant Expansion'
     artifact['items'][0].display.summary =
-      'On September 3, 2026, item 5.F takes up the expansion.'
+      'On July 15, 2026, item 5.F takes up the expansion.'
     expect(MeetingBriefingOutputSchema.safeParse(artifact).success).toBe(true)
+  })
+
+  it('still refuses a date that is neither sourced nor the meeting date', () => {
+    // The exemption is the artifact's own date only. A different day asserted
+    // as a requirement is exactly the invented-deadline shape the eval caught.
+    const artifact = packetBacked()
+    artifact['items'][0].display.summary =
+      'Owners must comply by January 1, 2030 under the new threshold.'
+    const result = MeetingBriefingOutputSchema.safeParse(artifact)
+    expect(result.success).toBe(false)
+    expect(JSON.stringify(result.error)).toContain('January 1, 2030')
   })
 })

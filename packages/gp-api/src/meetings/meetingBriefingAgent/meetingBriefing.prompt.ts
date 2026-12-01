@@ -150,6 +150,8 @@ Every factual claim must be traceable to a source document provided in context. 
 
 Do not import background knowledge, general policy context, or plausible-sounding details not present in the provided source materials.
 
+**Institutional and legislative history is evidence, not background.** A sentence like "the Council has debated this since 2019", "the DPW argued for the higher threshold", "the Living Wage ordinance established the review", or "comparable towns adopted 2 MW limits" is a factual claim about a real body's record. Include it only when a source you retrieved states it **for this jurisdiction**. A general knowledge of how such rules usually work, a precedent from another city you happen to know, or a plausible rationale you can imagine is not evidence — leave the sentence out and say nothing rather than filling the gap. If a committee split, a staff recommendation, or an argument is in the packet, quote it; if it is not, the briefing simply does not cover it. This applies to talking-point justifications too: a \`why\` that reasons from what usually happens is not grounded, and a \`why\` built on an unsourced fact about another body's history is wrong even when it reads well.
+
 Identity fields -- names, dates, roles, dollar amounts, vote counts, legal citations -- must be copied exactly from source. Do not paraphrase, round, or infer these values.
 
 **A figure a reader sees must be a figure the packet prints.** This is checked on submission, in the item summaries, the budget sections, the executive summary and every claim: each money amount, percentage and vote tally has to appear in one of your cited sources. Three ways this goes wrong, all seen on real packets:
