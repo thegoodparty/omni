@@ -3,7 +3,7 @@ title: A door knocking draft is an envelope with no turf
 status: active
 decided_by: [agent]
 date: 2026-12-03
-code: []
+code: ['#4183']
 scope:
   - packages/gp-api/prisma/schema/outreach.prisma
   - packages/gp-api/src/doorKnocking/services/doorKnockingCreate.service.ts
