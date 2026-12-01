@@ -257,14 +257,11 @@ shim, and no write grant for a bucket only the TOC read wanted
     ordinary runs (a product regression an earlier attempt had). A county named
     in `code_source.url` is an ordinary, correct choice and is not blocked when
     no tool reported a second county.
-  - **Persist runs the SAME proof, not a prose rule.** `onAgentArtifact` reads
-    the run's saved `AgentMessage` tool parts (via `observedToolResultsFromParts`)
-    through the same `boundObserved` + `townshipEvidenceFor` +
-    `townshipConflict`, so submit and persist cannot disagree. The old prose
-    check (`contradictionWithInput`) was removed for townships: it counted a
-    county an artifact had explicitly excluded and turned an accepted submission
-    into a failed run (a10's two not-judged rows). `contradictionWithInput` keeps
-    only the state-seat rule, which is an input property no observation can see.
+  - **Persist rechecks the township safeguards.** `onAgentArtifact` reloads
+    the run's saved `AgentMessage` tool results and applies the same township
+    evidence and county-search checks as `submitOutput`. It also checks for
+    intake commentary and the state-seat exclusion. The edition and lookup
+    disclosure checks run at submission; persistence does not repeat them.
   - **A city-hosted PDF edition is versioned, and `codeDocumentEdition.ts` is on
     the live path.** It reads the date a document STATES — its title, or the
     front matter of the text `readCodePdf` returned — and never a URL's document
