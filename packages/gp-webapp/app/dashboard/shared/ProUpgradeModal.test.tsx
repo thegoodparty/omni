@@ -121,7 +121,7 @@ describe('ProUpgradeModal', () => {
         ).toBeInTheDocument()
         expect(
           screen.getByText(
-            'Pay $299 once for your plan, good for your whole campaign',
+            'Pay $299 once for your plan, good for your whole race',
           ),
         ).toBeInTheDocument()
         expect(
