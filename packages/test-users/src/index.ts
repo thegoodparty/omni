@@ -8,6 +8,7 @@ export { createApiClient, withGatewayRetry } from './api'
 export {
   clerkClient,
   API_TOKEN_TTL_SECONDS,
+  mintActorTicket,
   mintApiToken,
   mintSessionToken,
   mintSignInTicket,
