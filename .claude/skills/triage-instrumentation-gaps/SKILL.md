@@ -62,7 +62,7 @@ judgments: 12
 - govern: call_site_removed@2026-09-01
   reason: <why>
   proof: <the commit or PR that deleted the call site>
-- dismiss: orphaned_firing  [overridden]
+- investigate: orphaned_firing  [overridden]
   reason: <why>
   - ticket (34 events): <why these ones>
       <event name>
@@ -119,7 +119,7 @@ credentials. Never rule on a guessed report.
   `instrument-analytics-event`.
 - **A Govern write is not a repo change.** It appears in no diff, so the PR body names
   every one (see `write-back.md`).
-- **A per-event `reviewed`, `dismiss` or `ticket` inside a cause has no store.** Record it
+- **A per-event `reviewed` or `ticket` inside a cause has no store.** Record it
   in the PR body and tell the reviewer the digest will raise it again.
-- **Never decide a question that is the reviewer's** (a Queue C case 3, a drift A, whether
-  a ticketed cause is also dismissed). Ask and stop.
+- **Never decide a question that is the reviewer's** (a Queue C case 3, a drift A). Ask
+  and stop.

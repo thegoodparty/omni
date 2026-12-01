@@ -7,7 +7,9 @@ stranded twenty-two name constants is one ruling.
 The unit is the **cause key**, exactly as the digest prints it, qualifier included
 (`call_site_removed@2026-09-01`), or bare (`orphaned_firing`, `never_observed`,
 `intent_divergence`, `dormant_elevated`, `anomaly_drop`, `okr_anchor_dormant`). A cause
-cannot be dismissed: it clears when it stops applying.
+cannot be dismissed: it clears when it stops applying. A handoff row for a cause with any
+verb outside this table (a stale `dismiss` from an older console, for example) is not
+applied: say so, write nothing, and never turn it into an `event:` row.
 
 | Verb | What you do |
 | --- | --- |
