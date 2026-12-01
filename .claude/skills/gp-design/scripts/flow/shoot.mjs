@@ -795,7 +795,13 @@ if (!only) {
         figs.push(
           await figure(
             full(`${oid}-state-${key}-phone`),
-            lbl.replace(/&amp;/g, '&'),
+            // build.py escapes the label with html.escape, quotes included.
+            lbl
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/&quot;/g, '"')
+              .replace(/&#x27;|&#39;/g, "'")
+              .replace(/&amp;/g, '&'),
             'phone',
           ),
         )
