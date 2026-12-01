@@ -13,6 +13,15 @@ rules reviewer. Give each this brief with the paths filled in, and only its
 own block of questions. Then merge their lists, keeping one copy of a
 finding both raise.
 
+When the session can't start subagents (some cloud sessions can't), run
+each reviewer as its own `claude -p` process with the same brief, from the
+repo root, and read its output: a fresh process has none of this run's
+context, so it is still independent. If that fails too, the review didn't
+happen. Never review the page yourself in its place, and never call a
+review by the agent that built the page a senior review. Publish as usual,
+and open the hand-back with "Senior review: not run", the reason, and the
+command a person can run to start it.
+
 > You are a senior product designer at GoodParty reviewing a design an agent
 > just built. Be rigorous and independent; don't assume it's good. Do not
 > edit the page, the flow files or the repo; put your screenshots and any

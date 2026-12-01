@@ -21,7 +21,11 @@
 // screen at 375 gets a crop at rest, on hover and on keyboard focus, in controls/;
 // a focus crop identical to the rest crop prints "no visible focus".
 // Each path the flow exports (paths) is walked from entry at 375 and 1280, one
-// screenshot per step in paths/; a step that can't be taken prints a line.
+// screenshot per step in paths/; a step that can't be taken prints a line, and so
+// does a screen no path reaches.
+// Every menu, select and popover trigger (aria-haspopup) on every screen is opened
+// in the review page's phone frame and at 1280, and each step of a path is checked too: an open menu, listbox,
+// popover or dialog that runs past the frame prints a line.
 // --only a/review,b/editor shoots and checks just those screens and states, and
 // skips the page shots and the paths, for a rerun after a fix to a few screens.
 import { createRequire } from 'node:module'
@@ -251,6 +255,52 @@ const shootFull = async (page, file) => {
 }
 // Options may share a screen (the entry, a landing step), so compare within one option.
 const hashes = new Map()
+// An open menu, listbox, popover or dialog must sit inside the frame: one the frame
+// cuts off can't be used, and growing the frame for a full shot would hide it.
+const overlaysOut = async (page, frameSel = '[data-gp-frame]') => {
+  // A drawer still sliding in sits below the frame until it lands.
+  await page
+    .waitForFunction(
+      () =>
+        document
+          .getAnimations()
+          .every(
+            (a) =>
+              a.playState !== 'running' ||
+              a.effect?.getTiming().iterations === Infinity,
+          ),
+      undefined,
+      { timeout: 3000 },
+    )
+    .catch(() => {})
+  return page.evaluate((frameSel) => {
+    const frame = document.querySelector(frameSel)
+    if (!frame) return []
+    const f = frame.getBoundingClientRect()
+    const sel =
+      '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper] > *'
+    // Overlays portal into the frame (runtime/portal.tsx), where it clips them.
+    return [...frame.querySelectorAll(sel)]
+      .filter((el) => el.getClientRects().length > 0)
+      .map((el) => {
+        const r = el.getBoundingClientRect()
+        const past = Math.round(
+          Math.max(
+            f.left - r.left,
+            f.top - r.top,
+            r.right - f.right,
+            r.bottom - f.bottom,
+          ),
+        )
+        const name =
+          el.getAttribute('aria-label') ||
+          el.getAttribute('role') ||
+          el.tagName.toLowerCase()
+        return { name, past }
+      })
+      .filter((o) => o.past > 1)
+  }, frameSel)
+}
 const remember = (buf, name, oid) => {
   const h = oid + createHash('sha256').update(buf).digest('hex')
   if (hashes.has(h))
@@ -334,6 +384,76 @@ const clickJobs = keys
       await ctx.close()
     }
   })
+// Open every menu, select and popover trigger on every screen, in the review page's
+// phone frame and at 1280, and check what it opens stays inside the frame. Exported paths may skip a menu; this doesn't.
+let popups = 0
+const popupJobs = keys
+  .filter((k) => k.kind === 'screen')
+  .flatMap(({ oid, key }) =>
+    [
+      // The review page: a 375 x 812 phone frame in a tall window, where a menu
+      // has room to open below the frame, as it does for the person clicking.
+      ['review page phone frame', 1280, 1400, ''],
+      [
+        'desktop 1280',
+        1280,
+        800,
+        `?view=desktop&option=${oid.slice(-1)}&step=${encodeURIComponent(key)}`,
+      ],
+    ].map(([where, width, height, query]) => async () => {
+      const frameSel = query ? '[data-gp-frame]' : `#${oid} [data-gp-frame]`
+      const trigger = `${frameSel} [aria-haspopup]:not([data-go])`
+      const reach = async () => {
+        const opened = await open(width, height, query)
+        if (!query)
+          // A data-go outside a frame drives the flow of its option (mount.tsx).
+          await opened.page.evaluate(
+            ([o, k]) => {
+              const go = document.createElement('span')
+              go.setAttribute('data-go', k)
+              document.getElementById(o)?.append(go)
+              go.click()
+              go.hidden = true
+              document
+                .querySelector(`#${o} [data-gp-frame]`)
+                ?.scrollIntoView({ block: 'start' })
+            },
+            [oid, key],
+          )
+        await opened.page.waitForTimeout(250)
+        return opened
+      }
+      const probe = await reach()
+      const count = (await probe.page.$$(trigger)).length
+      await probe.ctx.close()
+      for (let i = 0; i < count; i++) {
+        const { ctx, page } = await reach()
+        const el = (await page.$$(trigger))[i]
+        if (!el || !(await el.isVisible())) {
+          await ctx.close()
+          continue
+        }
+        const label =
+          (await el.getAttribute('aria-label')) ||
+          (await el.innerText()).trim().slice(0, 40) ||
+          `trigger ${i + 1}`
+        popups++
+        try {
+          await el.click({ timeout: 3000 })
+          await page.waitForTimeout(300)
+          for (const o of await overlaysOut(page, frameSel))
+            found.push(
+              `${oid} screen ${key} (${where}): the ${o.name} "${label}" opens runs ${o.past}px past the frame, so it can't be used`,
+            )
+        } catch (e) {
+          found.push(
+            `${oid} screen ${key} (${where}): can't open "${label}" (${String(e.message).split('\n')[0]})`,
+          )
+        }
+        await ctx.close()
+      }
+    }),
+  )
 // The controls this design adds, at rest, on hover and on keyboard focus.
 mkdirSync(path.join(out, 'controls'), { recursive: true })
 const controlJobs = keys
@@ -420,6 +540,17 @@ const pathsOf = async () => {
 const pathJobs = []
 if (!only) {
   const all = await pathsOf()
+  // Every screen is on some path, so walking the paths clicks the whole design.
+  for (const { oid, kind, key } of keys) {
+    if (kind !== 'screen' || key === 'entry') continue
+    const walked = Object.values(all[oid] ?? {}).some((steps) =>
+      steps.some((s) => s === key || s?.wait === key),
+    )
+    if (!walked)
+      found.push(
+        `${oid} screen ${key} is on no exported path: add the way to reach it to paths`,
+      )
+  }
   for (const [oid, paths] of Object.entries(all))
     for (const [label, steps] of Object.entries(paths))
       for (const [view, width, height] of [
@@ -483,6 +614,16 @@ if (!only) {
                   `${oid}-${slug}-${view}-${String(i + 1).padStart(2, '0')}.png`,
                 ),
               })
+              const cut = await overlaysOut(page)
+              if (cut.length) {
+                found.push(
+                  ...cut.map(
+                    (o) =>
+                      `${oid} path "${label}" at ${width}: after step ${i + 1} ${what} the ${o.name} runs ${o.past}px past the frame`,
+                  ),
+                )
+                break
+              }
             } catch (e) {
               found.push(
                 `${oid} path "${label}" at ${width}: can't take step ${i + 1} ${what} (${String(e.message).split('\n')[0]})`,
@@ -497,6 +638,7 @@ await pool([
   ...pageJobs,
   ...shotJobs,
   ...clickJobs,
+  ...popupJobs,
   ...controlJobs,
   ...pathJobs,
 ])
@@ -509,7 +651,7 @@ for (const [id, v] of a11y) {
   for (const el of [...v.elements].slice(0, 5)) found.push(`  at ${el}`)
 }
 console.log(found.length ? found.join('\n') : 'clean')
-console.log(`${clicks} data-go clicks checked`)
+console.log(`${clicks} data-go clicks and ${popups} menus checked`)
 console.log(
   `${keys.length} screens and states, ${pathJobs.length / 2} paths walked, screenshots in ${out}`,
 )

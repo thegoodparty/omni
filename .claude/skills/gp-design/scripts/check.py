@@ -58,6 +58,12 @@ somewhere: a screen or state key of the page in backticks, or questions
 or state for fails. Fixtures (docs/design-memory/fixtures.md): every email
 address on the page and in the snapshots uses a .example domain, and no
 written date ("December 8, 2026") is in the past.
+
+Existing pages (learned.md rules 49 and 52): the entry screen carries
+data-page="<path>", and every gp-webapp component that file renders, followed
+down through wrappers, is drawn under a cite or named in a Built from row
+"Not drawn". Every data-changed (a shipped control's words the task changes)
+quotes a clause in notes/coverage.md or #questions.
 """
 import hashlib
 import html as htmllib
@@ -284,6 +290,97 @@ def product_file(root, path, line):
         if f.is_file():
             return line <= len(f.read_text(errors='ignore').splitlines())
     return False
+
+
+def resolve_import(root, from_file, spec):
+    """A gp-webapp import as a repo file, or None for a package (react, the styleguide)."""
+    webapp = root / 'packages/gp-webapp'
+    if spec.startswith('.'):
+        base = (from_file.parent / spec).resolve()
+    elif spec.startswith('@shared/'):
+        base = webapp / 'app/shared' / spec[len('@shared/'):]
+    elif spec.startswith('@'):
+        return None
+    else:
+        base = webapp / spec
+    for ext in ('', '.tsx', '.ts', '/index.tsx', '/index.ts'):
+        f = Path(str(base) + ext)
+        if f.is_file() and f.suffix in ('.ts', '.tsx'):
+            return f
+    return None
+
+
+def page_problems(oid, section, html):
+    """Rule 49 in learned.md: an existing page is drawn whole. data-page="<path>" names the
+    file that lays out the page; each gp-webapp component it renders is drawn (a data-source,
+    a product data-mutation or another data-page cites its file) or named in a Built from row
+    that says "Not drawn" and why."""
+    root = repo_root()
+    x = oid[-1]
+    problems = []
+    if not re.search(rf'data-gp-snapshot="{oid} screen entry"[^>]*>(?:(?!</template>).)*\bdata-page="', html, flags=re.S):
+        problems.append(f'{oid}: the entry screen has no data-page="<path>": the person starts on an existing page, '
+                        f'so name the file that lays it out (reference/wireframe-build.md, "Existing screens")')
+    cited = set()
+    for ref in re.findall(r'\bdata-(?:source|page)="([^"]+)"', section) + re.findall(
+            r'\bdata-mutation="product\s+([^"\s]+)', section):
+        path = ref.split(':')[0]
+        for base in (root, root / 'packages/gp-webapp', root / 'packages/gp-webapp/app'):
+            if (base / path).is_file():
+                cited.add((base / path).resolve())
+                break
+    rows = re.findall(r'<tr\b[^>]*>(.*?)</tr>', element_html(section, f'{x}-sources') or '', flags=re.S)
+    not_drawn = ' '.join(' '.join(visible_text(r).split()) for r in rows if 'not drawn' in visible_text(r).lower())
+    def children(f):
+        """The gp-webapp components file f renders, as (name, file)."""
+        src = f.read_text(encoding='utf-8', errors='ignore')
+        imports = {}
+        for names, spec in re.findall(r'import\s+(?:type\s+)?([^;]*?)\s+from\s+[\'"]([^\'"]+)[\'"]', src):
+            for n in re.findall(r'\b([A-Z]\w*)\b', names):
+                imports[n] = spec
+        out = []
+        # A JSX tag, not a type argument (useState<Plan>): nothing word-like right before <.
+        for name in dict.fromkeys(re.findall(r'(?<![\w.$\]>)])<([A-Z]\w*)[\s/>]', src)):
+            child = resolve_import(root, f, imports[name]) if name in imports else None
+            if child and child.suffix == '.tsx' and child.resolve() != f.resolve():
+                out.append((name, child.resolve()))
+        return out
+
+    def undrawn(name, f, seen):
+        """(missing, touched) for component f: touched when the design draws anything under
+        it, missing the parts it leaves out (f itself when it draws nothing under it). A
+        wrapper is drawn when what it renders is."""
+        if f in cited or re.search(rf'\b{re.escape(name)}\b', not_drawn):
+            return [], True
+        if f in seen or len(seen) > 8:
+            return [], False
+        kids = children(f)
+        if not kids:
+            # A component that draws no markup (a hook-only mount) needs no drawing.
+            src = f.read_text(encoding='utf-8', errors='ignore')
+            draws = re.search(r'(?<![\w.$\]>)])<[a-z]+[\s/>]|(?<![\w.$\]>)])<[A-Z]\w*[\s/>]', src)
+            return ([(name, f)] if draws else []), False
+        results = [undrawn(k, kf, seen | {f}) for k, kf in kids]
+        missing = [p for res, _ in results for p in res]
+        if not any(t for _, t in results):
+            return ([(name, f)] if missing else []), False
+        return missing, True
+
+    for path in sorted(set(re.findall(r'\bdata-page="([^"]+)"', section))):
+        page = root / path.split(':')[0]
+        if not page.is_file():
+            problems.append(f'{oid}: data-page="{path}" is not a file in the repo')
+            continue
+        missing = []
+        for name, f in children(page.resolve()):
+            for n, nf in undrawn(name, f, {page.resolve()})[0]:
+                missing.append(f'{n} ({nf.relative_to(root).as_posix()})')
+        missing = list(dict.fromkeys(missing))
+        if missing:
+            problems.append(f'{oid}: {path} renders {", ".join(missing)}, which the design doesn\'t draw: copy each '
+                            f'under its data-source, or name it in a #{x}-sources row "Not drawn" with why '
+                            f'(learned.md rule 49)')
+    return problems
 
 
 def lint(flow):
@@ -545,6 +642,19 @@ def main():
                 elif what.lower() not in asked:
                     problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: the proposal "{what}" is not under Decisions '
                                     f'(#questions); a new component goes to #tmp-design-agent first (docs/product-design.md section 7)')
+            # A shipped control whose words change (data-changed) quotes the task clause that
+            # asks for it, as coverage.md or Decisions needed has it (learned.md rule 52).
+            coverage = index.resolve().parent.parent / 'notes' / 'coverage.md'
+            task_words = ' '.join((coverage.read_text(encoding='utf-8') if coverage.exists() else '').split()).lower()
+            for m in markers:
+                if m['kind'] != 'changed':
+                    continue
+                quote = ' '.join(m['text'].split()).strip('"“”').lower()
+                if quote not in task_words and quote not in asked:
+                    problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: data-changed="{m["text"]}" quotes no clause in '
+                                    f'notes/coverage.md or #questions: leave the shipped control as it is, or ask '
+                                    f'under Decisions needed (learned.md rule 52)')
+        problems += page_problems(oid, section, html)
         # A change to a component other screens use reaches all of them: the What changes
         # row names its file, and the change is asked under Decisions needed.
         drops = visible_text(element_html(section, f'{x}-drops') or '')

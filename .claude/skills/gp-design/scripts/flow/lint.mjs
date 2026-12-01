@@ -24,13 +24,16 @@
 // - a muted paragraph (<p> with text-muted-foreground) and an Alert are earned:
 //   data-earned="<why>" on it, or copied from the product under data-source;
 // - no ScrollArea inside a DrawerBody or DrawerContent, which already scroll;
+// - below a cite, a menu item, tab, button or link keeps its shipped label: its words
+//   are in the cited file, a file it imports or a file that renders it, or the
+//   control carries data-changed="<the task clause>";
 // - every literal data-go names a screen, and there is an entry screen.
 // On a three-option page, flow/shared.tsx holds the screens and parts every option
 // draws the same; an option imports them from './shared'. shared.tsx gets every rule
 // above except the screens, states, entry and data-go checks, which belong to the
 // options that use it.
 import { createRequire } from 'node:module'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -163,6 +166,63 @@ const citeHolds = (ref, el) => {
   if (el.text.some((t) => hay.includes(t))) return true
   return !el.classes.length && !el.text.length && hay.includes(`<${el.name}`)
 }
+
+// A cited file and the files it imports from gp-webapp, lowercased: where a copied
+// control's words can come from (labels often live in a copy file like navLabels.ts).
+const webapp = path.join(repo, 'packages/gp-webapp')
+const resolveImport = (from, spec) => {
+  const bases = spec.startsWith('.')
+    ? [path.resolve(path.dirname(from), spec)]
+    : spec.startsWith('@shared/')
+      ? [path.join(webapp, 'app/shared', spec.slice(8))]
+      : [path.join(webapp, spec)]
+  for (const b of bases)
+    for (const ext of ['', '.ts', '.tsx', '/index.ts', '/index.tsx'])
+      if (existsSync(b + ext) && /\.tsx?$/.test(b + ext)) return b + ext
+  return null
+}
+let webappFiles = null
+const webappSources = () => {
+  if (!webappFiles) {
+    webappFiles = []
+    const walkDir = (d) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        if (e.name === 'node_modules' || e.name.startsWith('.')) continue
+        const f = path.join(d, e.name)
+        if (e.isDirectory()) walkDir(f)
+        else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name))
+          webappFiles.push([f, readFileSync(f, 'utf8')])
+      }
+    }
+    for (const d of ['app', 'components', 'helpers'])
+      if (existsSync(path.join(webapp, d))) walkDir(path.join(webapp, d))
+  }
+  return webappFiles
+}
+const familyCache = new Map()
+// The cited file, what it imports, and the files that render it: a label is
+// often a prop its caller passes.
+const sourceFamily = (ref) => {
+  const m = REF_RE.exec(ref.trim())
+  const p = m && path.join(repo, m[1])
+  if (!p || !existsSync(p)) return null
+  if (!familyCache.has(p)) {
+    const own = readFileSync(p, 'utf8')
+    const parts = [own]
+    for (const [, spec] of own.matchAll(/from\s+['"]([^'"]+)['"]/g)) {
+      const f = resolveImport(p, spec)
+      if (f) parts.push(readFileSync(f, 'utf8'))
+    }
+    const stem = path.basename(p).replace(/\.tsx?$/, '')
+    const importsIt = new RegExp(`from\\s+['"][^'"]*/${escapeRe(stem)}['"]`)
+    for (const [f, text] of webappSources())
+      if (f !== p && importsIt.test(text)) parts.push(text)
+    familyCache.set(p, parts.join('\n').toLowerCase())
+  }
+  return familyCache.get(p)
+}
+// A control a person reads the label of: a menu item, a tab, a button, a link.
+const LABELED = /(?:Button|Item|Trigger|Link|Tab)$/
 
 for (const st of sf.statements) {
   if (ts.isImportDeclaration(st)) {
@@ -441,6 +501,42 @@ const walk = (node, ctx) => {
       (facts.classes.length
         ? facts.classes.every((c) => hasToken(fileText, c.toLowerCase()))
         : facts.text.every((t) => fileText.includes(t.toLowerCase())))
+    // A shipped control keeps its words (learned.md rule 52): under a cite, a menu
+    // item, tab, button or link label must be in the cited file or the copy it
+    // imports. A change the task asks for carries data-changed="<the task's words>".
+    const changed = str(a['data-changed'])
+    if (changed !== null && changed !== undefined) {
+      if (!changed.trim())
+        fail(
+          open,
+          'data-changed="" needs the task clause that asks for this change',
+        )
+      markers.push({
+        kind: 'changed',
+        text: changed.trim(),
+        line: lineOf(open),
+      })
+    } else if (
+      next.source &&
+      !next.content &&
+      styleguideNames.has(name) &&
+      LABELED.test(name) &&
+      facts.text.length
+    ) {
+      const family = sourceFamily(next.source)
+      const missing = family
+        ? facts.text.flatMap((t) =>
+            (t.match(/[a-z]{3,}/gi) ?? []).filter(
+              (w) => !family.includes(w.toLowerCase()),
+            ),
+          )
+        : []
+      if (missing.length)
+        fail(
+          open,
+          `<${name}> "${facts.text.join(' ')}" is not in ${next.source.split(':')[0]} or the copy it imports (${missing.join(', ')}): give it its own data-source on the line that draws it, since a shipped control keeps its words (learned.md rule 52). If the task asks for this change, mark data-changed="<the task clause>"`,
+        )
+    }
     for (const ref of contentSources ?? []) {
       if (ref === '<unresolved>')
         fail(
