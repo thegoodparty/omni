@@ -276,7 +276,7 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    click through it at 1280, 1024 and 1023.
    `node scripts/flow/shoot.mjs <work>/page/index.html <work>/screens`
    screenshots the page and every screen and state alone (phone, and each
-   screen at 1280, 1024 and 1023), at full height when the screen scrolls,
+   screen at 320, 1280, 1024 and 1023), at full height when the screen scrolls,
    clicks every `data-go` on every screen at 375, runs axe-core inside the
    frame on every phone and desktop shot, and reports page errors, blank
    icons, sideways scroll, dead `data-go`, screens of one option that come
@@ -294,7 +294,8 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    review page's phone frame and at 1280, reporting any open menu, popover,
    drawer or dialog the frame cuts off (`learned.md` rule 50). Run it once per batch of fixes, not after each fix: fix
    everything a run reports, then run it again; after a fix to a few
-   screens, `--only a/editor,a/review` reshoots just those. Fix every
+   screens, `--only a/editor,a/review` reshoots just those (it walks no paths,
+   so run it whole once more before review). Fix every
    accessibility line on markup the design adds; one on a screen copied as
    shipped goes under "Rulebook vs code" in `#questions`. Export a path for
    every way through each option, and look at the path screenshots to see

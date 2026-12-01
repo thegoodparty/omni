@@ -41,8 +41,11 @@ anything else, from the repo root, and fix what is missing without asking:
 - `node -v` is the major version in the root `package.json` `engines`. If not,
   switch with `nvm use` (the repo has an `.nvmrc`); if nvm is missing, stop and
   tell the user to install that node version.
-- `node -e "require.resolve('esbuild');require.resolve('@tailwindcss/postcss');require.resolve('playwright');require.resolve('axe-core')"`
-  succeeds. If not, run `npm ci` (in a worktree, `scripts/worktree-setup.sh`
+- `ls node_modules/esbuild node_modules/@tailwindcss/postcss node_modules/playwright node_modules/axe-core`
+  finds all four in this checkout's own `node_modules`. `require.resolve` is
+  not enough: in a worktree nested under the main checkout it finds the
+  parent's copies, and the build only reads this checkout's. If one is
+  missing, run `npm ci` (in a worktree, `scripts/worktree-setup.sh`
   instead). Tell the user it takes a few minutes.
 - `npx playwright install chromium` has been run once, so screenshots work.
   Any script you write to render the page launches it the way
@@ -60,6 +63,9 @@ anything else, from the repo root, and fix what is missing without asking:
 - Subagents can start: the senior review needs two fresh reviewers. If the
   session can't start them, tell the person now and use the fallback in
   `reference/senior-review.md`.
+- When this run is itself a subagent and can't message the person mid-run,
+  "tell the person now" means the first lines of the hand-back: what step 0
+  found missing, before anything else.
 - Optional: the `amp` CLI or the Amplitude MCP for the baseline
   (`.claude/skills/query-analytics-data/SKILL.md`). Without either, the
   baseline is "Unknown" and the run goes on.
