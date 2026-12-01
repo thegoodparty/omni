@@ -148,17 +148,31 @@ shim, and no write grant for a bucket only the TOC read wanted
   document ONCE a run: paging is a slice of text already in memory, so a 156-page
   bylaws read in 10k-character pages is one download (cap: 8 documents a run,
   4M characters of kept text).
-  - **The process bound is admission, not a deadline.** `agentRun` takes 100
-    runs per task, so the service admits **one** buffered fetch-and-parse at a
-    time across every run, with a **two-deep** queue; past that the tool answers
-    `busy` rather than growing a queue of pending 50 MB buffers. A dequeue hands
-    its slot over (no second increment) and a cancelled waiter gives its slot
-    back without fetching. The fetched `Uint8Array` is handed to `pdf-parse`
-    as-is, because a copy would hold two 50 MB buffers at the one moment the cap
-    exists for.
-  - It has no parse deadline on purpose — `pdf-parse` walks with no
-    cancellation, so a `Promise.race` deadline would only reject the tool while
-    the parser kept the buffer.
+  - **The parse runs on a worker thread, not the event loop.** pdfjs hard-sets
+    `PDFWorker.#isWorkerDisabled = true` on Node
+    (`node_modules/pdfjs-dist/legacy/build/pdf.mjs`), so `parsePdfText` walks
+    the whole document on whatever thread calls it — the Fastify server's, in an
+    `agentRun` worker. `src/ocr/extractors/pdfTextWorker.ts` runs it on
+    `node:worker_threads` instead, with the entry at
+    `src/ocr/workers/pdfText.worker.js` (plain CommonJS, emitted 1:1 by SWC).
+    The interface is deliberately small — `parsePdfTextInWorker(bytes,
+    {deadlineMs, maxPages, signal})` — because it is the one piece the briefing
+    agent could share if it ever parsed an agenda in gp-api; today it does not
+    (uploads ride `_input_files` to the PMF Engine), so the OCR extractor's
+    synchronous `parsePdfText` and its other callers are untouched.
+  - **The deadline terminates the worker.** pdfjs has no cancellation, so the
+    only stop is `worker.terminate()`; a parse past `PDF_PARSE_DEADLINE_MS`
+    (60s) comes back `parse_timeout`, not a partial answer, and a caller's abort
+    signal does the same. `MAX_PAGES_PER_PARSE` (400) caps the page walk — the
+    CPU — and `pagesTruncated` on the result says the document is longer than
+    that, so a TOC built from it is honestly partial.
+  - **The process bound is admission.** `agentRun` takes 100 runs per task, so
+    the service admits **one** parse at a time across every run, with a
+    **two-deep** queue; past that the tool answers `busy` rather than growing a
+    queue of pending 50 MB buffers. A dequeue hands its slot over (no second
+    increment) and a cancelled waiter gives its slot back without fetching. The
+    fetched bytes are transferred to the worker, not copied, so a 50 MB document
+    costs one buffer rather than two.
   - Its parsed documents and search count are released when the run ends
     (`onArtifact` / `onFailure`).
 

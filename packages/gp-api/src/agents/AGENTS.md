@@ -108,8 +108,9 @@ hostname resolves to, by `ssrfSafeLookup` when the connection opens.
 JavaScript comes back as a failure value. An agent that has to read a PDF
 (document reading is not shared: `find_existing_ordinances` builds its own in
 `src/ordinances/findExistingOrdinancesAgent/readCodePdf.tool.ts`, with the
-byte cap raised to the file sizes a code PDF reaches) reads it through
-`AgentWebService` too, so the same private-address guard applies on every
+byte cap raised to the file sizes a code PDF reaches and the parse on a
+`worker_threads` thread because pdfjs disables its own worker on Node) reads it
+through `AgentWebService` too, so the same private-address guard applies on every
 redirect hop and a scanned PDF with no text layer is a failure value, never
 OCR'd. It also returns the page's own `published` date, read from
 `article:published_time` and its kin, then `<time datetime>`, then JSON-LD — an

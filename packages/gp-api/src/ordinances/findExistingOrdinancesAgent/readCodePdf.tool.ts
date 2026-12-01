@@ -5,7 +5,7 @@ import {
   baseContentType,
 } from '@/agents/tools/agentWeb.service'
 import { defineTool, type ToolContext } from '@/agents/tools/tool'
-import { parsePdfText } from '@/ocr/extractors/pdf.extractor'
+import { parsePdfTextInWorker } from '@/ocr/extractors/pdfTextWorker'
 
 // A code PDF is a document, not a page: the ordinance instruction captures city
 // codes up to 50 MB, and gp-api's plain-HTTP page cap (10 MB) refuses a document
@@ -28,11 +28,23 @@ export const MAX_DOCUMENTS_PER_RUN = 8
 // letting one pathological file sit in a task's heap for the length of a run.
 export const MAX_TEXT_CHARS = 4_000_000
 
+// How many pages one parse walks. The walk is the CPU, and a code PDF is
+// hundreds of pages of front matter, indexes and tables before the chapters; a
+// document past this is truncated with `pagesTruncated` set rather than left to
+// run unbounded. 400 pages is well past the largest real code seen (a 156-page
+// bylaws) while still bounding one job.
+export const MAX_PAGES_PER_PARSE = 400
+
+// The hard ceiling for one parse, on its own thread. The worker is TERMINATED
+// at this point, so a pathological file costs this much CPU and no more; pdfjs
+// has no cancellation, so killing the thread is the only stop there is.
+export const PDF_PARSE_DEADLINE_MS = 60_000
+
 // How many documents the PROCESS buffers and parses at once, across every run.
 // `agentRun` takes 100 runs per task, so without this a burst of signups for
 // towns that publish large code PDFs could put a dozen 50 MB buffers and their
-// parses on one task. The parse itself runs in pdf-parse's worker thread, but
-// the fetched bytes are this thread's memory until it is handed over.
+// parses on one task. The parse runs on a worker thread, so this bounds the
+// threads and their buffers, not the event loop.
 export const MAX_CONCURRENT_PARSES = 1
 // A caller that finds no slot does not queue without limit: the queue is this
 // small, and past it the tool answers `busy` so the model reads what it already
@@ -59,6 +71,9 @@ type RunDocument = {
   url: string
   text: string
   pages: number | null
+  // True when `MAX_PAGES_PER_PARSE` capped the walk, so the TOC a caller derives
+  // from this text is honestly partial rather than the whole code.
+  pagesTruncated: boolean
   finalUrl: string
   status: number
   // Where the last read of this document stopped, so a re-read of the same URL
@@ -77,6 +92,8 @@ export type ReadCodePdfResult =
       totalChars: number
       pages: number | null
       truncated: boolean
+      // The document has more pages than the parse walked.
+      pagesTruncated: boolean
     }
   | {
       ok: false
@@ -95,6 +112,7 @@ export type ReadCodePdfResult =
         | 'document_limit'
         | 'busy'
         | 'aborted'
+        | 'parse_timeout'
       status?: number
       contentType?: string
     }
@@ -117,11 +135,14 @@ const hasTextLayer = (text: string): boolean =>
 // document is unverifiable, and OCR is a different tool's job.
 //
 // Deliberately not a shared agent tool. It carries per-run state this one agent
-// needs and no other does. It also has no parse deadline on purpose: pdf-parse
-// is a walk with no cancellation, so a `Promise.race` deadline would reject the
-// tool while the parser kept the buffer — worse than letting one bounded
-// document finish. What bounds the process instead is admission: one buffered
-// fetch-and-parse at a time, a two-deep queue, and `busy` past that.
+// needs and no other does.
+//
+// The parse itself runs on a `worker_threads` worker (`parsePdfTextInWorker`):
+// pdfjs disables its own worker on Node, so an in-thread parse would block the
+// API's event loop for the length of the walk. Two bounds hold here — admission
+// (one parse at a time in the process, a two-deep queue, `busy` past that) and
+// the worker's own deadline and page cap, which terminate it rather than
+// abandon it.
 @Injectable()
 export class OrdinancePdfService {
   // Per-run. A task that dies and resumes starts empty, which costs one refetch
@@ -213,6 +234,7 @@ export class OrdinancePdfService {
       totalChars: document.text.length,
       pages: document.pages,
       truncated: document.nextOffset < document.text.length,
+      pagesTruncated: document.pagesTruncated,
     }
   }
 
@@ -241,20 +263,28 @@ export class OrdinancePdfService {
         }
       }
 
-      let parsed: { text: string; pages: number | null }
-      try {
-        // `page.body` is already a Uint8Array, and pdf-parse takes ownership of
-        // it, so it is handed over as is: copying it would hold two 50 MB
-        // buffers at the one moment this cap exists for.
-        parsed = await parsePdfText(page.body)
-      } catch {
-        return { ok: false, reason: 'parse_failed' }
+      // The body is transferred to the worker rather than copied, so the 50 MB
+      // buffer exists once. It is unreadable here afterwards by design.
+      const parsed = await parsePdfTextInWorker(page.body, {
+        deadlineMs: PDF_PARSE_DEADLINE_MS,
+        maxPages: MAX_PAGES_PER_PARSE,
+        signal: ctx.signal,
+      })
+      if (!parsed.ok && parsed.reason === 'timedOut') {
+        return { ok: false, reason: 'parse_timeout' }
       }
-      if (!hasTextLayer(parsed.text)) return { ok: false, reason: 'no_text' }
+      if (!parsed.ok) return { ok: false, reason: 'parse_failed' }
+
+      const text = parsed.value.text.trim()
+      if (!hasTextLayer(text)) return { ok: false, reason: 'no_text' }
       return {
         url,
-        text: parsed.text.slice(0, MAX_TEXT_CHARS),
-        pages: parsed.pages,
+        text: text.slice(0, MAX_TEXT_CHARS),
+        pages: parsed.value.pages,
+        pagesTruncated:
+          parsed.value.pages !== null &&
+          parsed.value.pagesParsed !== null &&
+          parsed.value.pagesParsed < parsed.value.pages,
         finalUrl: page.finalUrl,
         status: page.status,
         nextOffset: 0,
@@ -266,7 +296,7 @@ export class OrdinancePdfService {
 }
 
 export const readCodePdf = defineTool({
-  description: `Read a PDF's text layer, up to ${PDF_CHARS} characters a call. Use it for a code of ordinances or bylaws published as a PDF, which fetchPage cannot read. Re-read the same url with no offset to continue where that read stopped, or pass offset. Each document is fetched and parsed once a run. A scanned PDF with no text layer returns no_text; busy means another document is being parsed and the run should try again or carry on.`,
+  description: `Read a PDF's text layer, up to ${PDF_CHARS} characters a call. Use it for a code of ordinances or bylaws published as a PDF, which fetchPage cannot read. Re-read the same url with no offset to continue where that read stopped, or pass offset. Each document is fetched and parsed once a run, on a worker thread. A scanned PDF with no text layer returns no_text. busy means another document is being parsed and the run should try again or carry on. parse_timeout means the parse hit its hard ceiling and was stopped. pagesTruncated means the document has more pages than were read, so a table of contents built from it is partial.`,
   input: readCodePdfInput,
   execute: (input, ctx) => ctx.get(OrdinancePdfService).read(input, ctx),
 })

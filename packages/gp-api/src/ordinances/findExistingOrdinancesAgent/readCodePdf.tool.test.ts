@@ -4,6 +4,7 @@ import { AgentWebService, type WebHop } from '@/agents/tools/agentWeb.service'
 import type { ToolContext } from '@/agents/tools/tool'
 import {
   MAX_CONCURRENT_PARSES,
+  MAX_PAGES_PER_PARSE,
   MAX_DOCUMENTS_PER_RUN,
   MAX_PDF_BYTES,
   MAX_TEXT_CHARS,
@@ -21,6 +22,22 @@ const pdfBytes = async (text: string): Promise<Buffer> => {
   doc.on('data', (chunk: Buffer) => chunks.push(chunk))
   const done = new Promise<void>((resolve) => doc.on('end', () => resolve()))
   doc.text(text)
+  doc.end()
+  await done
+  return Buffer.concat(chunks)
+}
+
+// One page per entry, because pdfkit paginates on addPage and not on newlines:
+// a page count is what the page cap is about.
+const pdfPages = async (texts: string[]): Promise<Buffer> => {
+  const doc = new PDFDocument({ size: 'LETTER' })
+  const chunks: Buffer[] = []
+  doc.on('data', (chunk: Buffer) => chunks.push(chunk))
+  const done = new Promise<void>((resolve) => doc.on('end', () => resolve()))
+  texts.forEach((text, index) => {
+    if (index > 0) doc.addPage()
+    doc.text(text)
+  })
   doc.end()
   await done
   return Buffer.concat(chunks)
@@ -74,7 +91,13 @@ describe('readCodePdf', () => {
 
     const result = await read(ctx, { url: 'https://town.gov/bylaws.pdf' })
 
-    expect(result).toMatchObject({ ok: true, pages: 1, offset: 0 })
+    expect(result).toMatchObject({
+      ok: true,
+      pages: 1,
+      offset: 0,
+      // One page, fully walked: the TOC is not partial.
+      pagesTruncated: false,
+    })
     expect(result).toHaveProperty(
       'content',
       expect.stringContaining('General Provisions'),
@@ -94,6 +117,25 @@ describe('readCodePdf', () => {
 
   // The whole document is read once. Paging is a slice of the text already in
   // hand, so a 156-page bylaws read in 10k slices is one download, not dozens.
+  // The walk is capped by pages, so a document longer than the cap reports the
+  // real page count AND that the read covered only part of it — a caller cannot
+  // present a capped TOC as the whole code.
+  it('marks a document longer than the page cap as pages-truncated', async () => {
+    const body = await pdfPages(
+      Array.from(
+        { length: MAX_PAGES_PER_PARSE + 5 },
+        (_, i) => `Section ${i + 1} of the code`,
+      ),
+    )
+    const { ctx } = webServing({ body })
+
+    const result = await read(ctx, { url: 'https://town.gov/long.pdf' })
+
+    if (!result.ok) throw new Error('expected a read')
+    expect(result.pagesTruncated).toBe(true)
+    expect(result.pages).toBeGreaterThan(MAX_PAGES_PER_PARSE)
+  })
+
   it('fetches and parses a document once, then pages out of memory', async () => {
     const body = await pdfBytes('Chapter 1 General Provisions')
     const { request, ctx } = webServing({ body })
@@ -254,17 +296,35 @@ describe('readCodePdf process admission', () => {
 
   const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
 
-  // Resolves the fetches that are waiting, one at a time, until every read has
-  // settled. Each slot release admits the next waiter, so this walks the queue.
+  // The parse is a real worker thread now, so a read takes tens of milliseconds
+  // — worker startup plus the pdfjs walk — not one tick. Poll on a real timer
+  // with a wall-clock ceiling, draining held fetches as they appear, so a
+  // genuine hang fails the test instead of stalling the suite.
+  const waitFor = async (
+    predicate: () => boolean,
+    fetch?: ReturnType<typeof controlledFetch>,
+  ) => {
+    const deadline = Date.now() + 20_000
+    while (Date.now() < deadline) {
+      if (predicate()) return
+      if (fetch && fetch.pendingCount() > 0) fetch.resolveNext()
+      await new Promise<void>((resolve) => setTimeout(resolve, 5))
+    }
+  }
+
+  // Walks the queue: each slot release admits the next waiter, whose fetch then
+  // needs resolving, until every read has settled.
   const drain = async (
     fetch: ReturnType<typeof controlledFetch>,
     reads: Promise<unknown>[],
   ) => {
-    for (let i = 0; i < 10; i++) {
-      await tick()
-      if (fetch.pendingCount() === 0) break
-      fetch.resolveNext()
-    }
+    let remaining = reads.length
+    for (const read of reads)
+      void read.then(
+        () => remaining--,
+        () => remaining--,
+      )
+    await waitFor(() => remaining === 0, fetch)
     await Promise.allSettled(reads)
   }
 
@@ -318,9 +378,9 @@ describe('readCodePdf process admission', () => {
     expect(fetch.pendingCount()).toBe(MAX_CONCURRENT_PARSES)
 
     fetch.resolveNext()
-    await tick()
-
     // The first finished, so the second was admitted and made its own request.
+    await waitFor(() => fetch.request.mock.calls.length === 2)
+
     expect(fetch.request).toHaveBeenCalledTimes(2)
 
     await drain(fetch, [first, second])
