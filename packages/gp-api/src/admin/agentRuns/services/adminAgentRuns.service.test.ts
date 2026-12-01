@@ -4,7 +4,6 @@ import {
   NotFoundException,
 } from '@nestjs/common'
 import { ModuleRef } from '@nestjs/core'
-import { AgentsService } from '@/agents/agents.service'
 import {
   AgentRun,
   AgentRunStatus,
@@ -91,15 +90,9 @@ describe('AdminAgentRunsService', () => {
       findFirst: ReturnType<typeof vi.fn>
       findMany: ReturnType<typeof vi.fn>
       count: ReturnType<typeof vi.fn>
-      findUniqueOrThrow: ReturnType<typeof vi.fn>
     }
     agentMessage: { findMany: ReturnType<typeof vi.fn> }
-    campaign: { findFirst: ReturnType<typeof vi.fn> }
-    tcrCompliance: {
-      findUnique: ReturnType<typeof vi.fn>
-      updateMany: ReturnType<typeof vi.fn>
-    }
-    $transaction: ReturnType<typeof vi.fn>
+    tcrCompliance: { findUnique: ReturnType<typeof vi.fn> }
   }
   const s3 = { getFile: vi.fn() }
   const experimentRuns = { dispatchRun: vi.fn() }
@@ -109,12 +102,7 @@ describe('AdminAgentRunsService', () => {
     claimComplianceSetupDispatch: vi.fn(),
     releaseComplianceSetupDispatch: vi.fn(),
   }
-  const agents = { run: vi.fn() }
-  const moduleRef = {
-    get: vi.fn((token: unknown) =>
-      token === AgentsService ? agents : dispatchSeam,
-    ),
-  }
+  const moduleRef = { get: vi.fn(() => dispatchSeam) }
   const logger = createMockLogger()
 
   beforeEach(() => {
@@ -138,35 +126,14 @@ describe('AdminAgentRunsService', () => {
         findFirst: vi.fn().mockResolvedValue(null),
         findMany: vi.fn().mockResolvedValue([]),
         count: vi.fn().mockResolvedValue(0),
-        findUniqueOrThrow: vi.fn().mockResolvedValue(null),
       },
       agentMessage: { findMany: vi.fn().mockResolvedValue([]) },
-      campaign: {
-        findFirst: vi.fn().mockResolvedValue({
-          id: 42,
-          isPro: true,
-          user: {
-            email: 'candidate@example.com',
-            clerkId: 'user_abc',
-            lastName: 'Lovelace',
-          },
-          details: { electionDate: '2026-11-03' },
-        }),
-      },
-      tcrCompliance: {
-        findUnique: vi.fn().mockResolvedValue(null),
-        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-      },
-      $transaction: vi.fn(
-        async (work: (tx: typeof mockClient) => Promise<ExperimentRun>) =>
-          work(mockClient),
-      ),
+      tcrCompliance: { findUnique: vi.fn().mockResolvedValue(null) },
     }
     dispatchSeam.claimComplianceSetupDispatch.mockResolvedValue({
       claimed: true,
       claimTimestamp: new Date('2026-05-02T00:00:00Z'),
     })
-    agents.run.mockResolvedValue({ runId: 'run-successor' })
     dispatchSeam.releaseComplianceSetupDispatch.mockResolvedValue(undefined)
     dispatchSeam.findLiveComplianceSetupRun.mockResolvedValue(null)
 
@@ -671,39 +638,6 @@ describe('AdminAgentRunsService', () => {
         BadGatewayException,
       )
     })
-
-    it(
-      "re-dispatches on gp-api's engine when the agent switch routes there, " +
-        'carrying the campaign identity and a fresh retry budget',
-      async () => {
-        vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
-        mockClient.experimentRun.findUnique.mockResolvedValue(
-          makeRun({ status: ExperimentRunStatus.FAILED }),
-        )
-        mockClient.tcrCompliance.findUnique.mockResolvedValue({ id: RECORD_ID })
-        mockClient.agentRun.findUniqueOrThrow.mockResolvedValue(
-          makeAgentRun({ id: 'run-successor', status: AgentRunStatus.queued }),
-        )
-
-        const result = await service.retry('run-1')
-
-        expect(agents.run).toHaveBeenCalledWith(
-          'compliance_setup',
-          {
-            organizationSlug: 'org-1',
-            campaignId: 42,
-            tcrComplianceId: RECORD_ID,
-            candidateLastName: 'Lovelace',
-            electionDate: '2026-11-03',
-            domainBudgetCapUsd: 10,
-            resumeAttempts: 0,
-          },
-          { tx: mockClient },
-        )
-        expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
-        expect(result.runId).toBe('run-successor')
-      },
-    )
 
     it('refuses with 409 when a later run already finished this campaign', async () => {
       mockClient.experimentRun.findUnique.mockResolvedValue(

@@ -181,6 +181,20 @@ describe('POST /v1/admin/agent-runs/:runId/retry', () => {
       where: { organizationSlug: slug },
     })
     expect(runs).toHaveLength(1)
+    expect(runs[0]).toMatchObject({
+      agentName: 'compliance_setup',
+      status: 'queued',
+      input: {
+        organizationSlug: slug,
+        campaignId: record.campaignId,
+        tcrComplianceId: record.id,
+        candidateLastName: 'Lovelace',
+        electionDate: '2027-11-02',
+        domainBudgetCapUsd: 10,
+        resumeAttempts: 0,
+      },
+    })
+    expect(await service.prisma.experimentRun.count()).toBe(1)
     const jobs = await agentRunJobs()
     expect(jobs).toHaveLength(1)
     expect(jobs[0]?.data).toEqual({ runId: runs[0]?.id })
