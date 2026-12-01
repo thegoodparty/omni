@@ -131,6 +131,21 @@ has touched (`updatedAt`) for `DRAFT_RETENTION_DAYS` (90), skipping one whose
 `plannedSendAt` is still to come; each re-reads its row and deletes it via
 that same teardown, so one row's failure retries on its own.
 
+Social (`socialMedia`) and phone banking (`nativePhoneBanking`) drafts save
+the flow itself rather than a send: the request's `draftState` (contracts
+`OutreachDraftStateSchema`, keyed on `channel`) lands in the nullable
+`Outreach.draftState` JSON column and comes back on `OutreachDetail`, parsed
+again on read (`docs/adr/2026-12-01-draft-state-is-a-json-snapshot.md`). No
+voter list is required, and neither takes a `proposalKey`. Win saves them on
+`POST/PUT /outreach/drafts` under the same per-type cap; Serve saves them on
+`POST/PUT/DELETE /outreach/serve/drafts` (`OutreachServeDraftController`,
+`@UseElectedOffice`), scoped to the org with `campaignId: null` and never
+capped. Finishing one sends `sourceDraftOutreachId` on the social save
+(`POST /outreach/social`, `/outreach/serve/social`) or the phone banking
+create (`POST /phone-banking/lists`, `/phone-banking/serve/lists`), which
+deletes that draft (same type, same scope, still `draft`) inside the create's
+transaction.
+
 A robocall that reached checkout from a draft and was left unpaid goes back
 to being one (`OutreachRobocallReturnToDraftService`): `POST
 /outreach/robocall/:outreachId/return-to-draft` when the candidate leaves the
