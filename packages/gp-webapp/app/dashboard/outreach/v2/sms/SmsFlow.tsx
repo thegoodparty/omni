@@ -507,6 +507,12 @@ const sendTimeLabel = (d: Date, timeZone?: string) =>
 const cardBrandLabel = (brand: string) =>
   brand.charAt(0).toUpperCase() + brand.slice(1)
 
+const money = (dollars: number): string =>
+  dollars.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
+
 // Exported for its component test — the paid branch is unreachable through
 // the flow in jsdom (CheckoutPayment mounts real Stripe elements).
 export const SuccessScreen = ({
@@ -642,9 +648,7 @@ export const SuccessScreen = ({
                 <dt className="text-muted-foreground">
                   SMS campaign, {contactCount.toLocaleString()} recipients
                 </dt>
-                <dd className="text-foreground">
-                  ${lineItemDollars.toFixed(2)}
-                </dd>
+                <dd className="text-foreground">${money(lineItemDollars)}</dd>
               </div>
               {!priced && creditRow}
               <div className="flex justify-between gap-4">
@@ -668,14 +672,14 @@ export const SuccessScreen = ({
             <div className="flex items-center justify-between border-t border-border px-4 py-4">
               <span className="font-medium text-foreground">Authorized</span>
               <span className="font-semibold text-foreground">
-                ${receipt.amount.toFixed(2)}
+                ${money(receipt.amount)}
               </span>
             </div>
           )}
           <div className="flex items-center justify-between border-t border-border px-4 py-4">
             <span className="font-semibold text-foreground">Charged today</span>
             <span className="font-semibold text-foreground">
-              ${(held ? 0 : receipt.amount).toFixed(2)}
+              ${money(held ? 0 : receipt.amount)}
             </span>
           </div>
           {priced && downloadButton && (
