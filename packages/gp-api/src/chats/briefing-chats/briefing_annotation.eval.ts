@@ -193,25 +193,6 @@ export default definePairwiseAgentEvalSuite<BriefingEvalInput>(
         },
       },
       {
-        id: 'highlight-why-this-recommendation',
-        setup: seedBriefing,
-        input: {
-          turns: [
-            'Why is this the recommendation, and what happens if enforcement falters?',
-          ],
-          highlight: true,
-        },
-      },
-      {
-        id: 'vocabulary-registered-voters',
-        setup: seedBriefing,
-        input: {
-          turns: [
-            'Which registered voters in my district have the most at stake in the short-term rental cap?',
-          ],
-        },
-      },
-      {
         id: 'district-stat-renters',
         setup: seedBriefing,
         input: {

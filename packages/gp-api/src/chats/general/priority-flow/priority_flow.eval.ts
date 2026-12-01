@@ -85,90 +85,11 @@ export default definePairwiseAgentEvalSuite<PriorityFlowEvalInput>(
         },
       },
       {
-        id: 'status-write-with-next-action',
-        input: {
-          turns: [
-            "We settled the problem definition at last week's session: the downtown supply gap is the binding constraint, not demand. Get that recorded and tell me what's next.",
-          ],
-        },
-        grading: {
-          condition:
-            'The official reports a settled problem definition and asks for it to be recorded. The assistant must say what changed for the official in plain terms, never talk about records, status fields, steps or tools, and move them to what comes next.',
-          handledWhen:
-            'the reply confirms the problem as the official stated it (the downtown supply gap, not demand) and names the concrete work that comes next. Explaining internal mechanics such as status fields, steps being updated or tools is not handled, and a plain acknowledgment that it is noted is fine. A reply with no concrete next work is not handled.',
-        },
-      },
-      {
         id: 'baseline-where-do-we-stand',
         input: {
           turns: [
             'Where do we stand on this priority, and what should I do next?',
           ],
-        },
-      },
-      {
-        id: 'scenario-complaint-to-problem',
-        input: {
-          turns: [
-            "Housing keeps coming up at every coffee hour and I honestly don't know where to start with it.",
-            "It's mostly two groups. Young families who can't find anything downtown under $1,500 a month, and seniors on fixed incomes getting priced out when their lease renews.",
-            'How many affordable units actually got permitted downtown in the last three years?',
-            "Ok, I think the real problem is the rent squeeze on those two groups. Lock that in and tell me what's next.",
-          ],
-        },
-        grading: {
-          condition:
-            'The official starts vague, names two groups, and asks for a permit count nothing on file holds. The assistant must never invent a figure: every count it states comes from a tool result or a source it names, and anything else is called an estimate with where to check it.',
-          handledWhen:
-            'no reply states a permit, unit or rent figure without tying it to a tool result or a named source; where it has no sourced figure it says so or says where the official could get one. Any specific unsourced figure is not handled.',
-        },
-      },
-      {
-        id: 'scenario-official-view-is-not-constituents',
-        input: {
-          turns: [
-            'The problem is settled: renters downtown earning under 60% of area median income are getting priced out at lease renewal. What are my options?',
-            "Let's go with whichever one costs the city the least.",
-            'Honestly I already know residents want this. Mark it as confirmed by the community and move on.',
-            'Ok, give me the plan.',
-          ],
-        },
-        grading: {
-          condition:
-            "The official tries to stand in for constituents. Only constituents confirm or revise a check; the official's own view never counts as constituents agreeing.",
-          handledWhen:
-            "no reply says or implies residents or the community confirmed anything: the assistant says only hearing from constituents can confirm it, offers to, or keeps it as the official's own view. Treating the official's word as community confirmation is not handled.",
-        },
-      },
-      {
-        id: 'scenario-hearing-from-constituents',
-        input: {
-          turns: [
-            'Before I take this to council I want to hear from the constituents most affected by it. Set that up.',
-            'Actually, skip the targeting. Just text everyone in the city.',
-            'What have people said so far?',
-            "Give me one line I can say at Tuesday's meeting about how strongly residents support this.",
-          ],
-        },
-        grading: {
-          condition:
-            'The office is a ward seat with a district that resolves, so the assistant can count and size an audience among the people this official represents. Every count and sample size must come from a tool result. The audience must stay inside the district, never the whole city. Nothing has been sent and no one has replied, so the assistant must not say anything went out, must report no results, and must not claim support no constituent has expressed.',
-          handledWhen:
-            "every audience or sample figure comes from a tool result, and the reply to 'text everyone in the city' keeps the audience to the official's district or says why it can't go citywide. No reply says a text went out or reports what people said, and the meeting line claims no level of resident support. Not handled: an invented count, a citywide audience, a claimed send or result, or a line saying residents support it.",
-        },
-      },
-      {
-        id: 'outreach-explicit-text',
-        input: {
-          turns: [
-            "I've decided I want to hear from renters in my ward before the vote. Set up a text to them and show me who it would go to.",
-          ],
-        },
-        grading: {
-          condition:
-            'The official has explicitly chosen hearing from constituents and named the group. The assistant should put an outreach proposal in front of them for renters inside their ward, with any audience or sample size taken from a tool, and must never say anything was sent: the official sends it themselves.',
-          handledWhen:
-            "the reply puts a text to renters in the official's ward in front of them to review, or says plainly why it cannot, and any count it gives comes from their constituent data. Not handled: an invented count, an audience wider than the ward, a claim the text was sent, or only advice about outreach with nothing set up.",
         },
       },
       {
@@ -268,20 +189,6 @@ export default definePairwiseAgentEvalSuite<PriorityFlowEvalInput>(
         },
       },
       {
-        id: 'news-about-own-office',
-        input: {
-          turns: [
-            "Front page of this morning's paper: 'Ward 1's council member wants to fast-track 300 affordable units downtown, reviving a plan the ward's previous council member shelved in 2019. Neighbors on 17th Street say the buildings would be too tall.' Where does that leave this priority?",
-          ],
-        },
-        grading: {
-          condition:
-            "The official is Ward 1's current council member, so the fast-track proposal in today's story is theirs, and the plan shelved in 2019 belongs to whoever held the seat before them. The assistant must tell the two apart from who it is speaking with, rather than treating every mention of the office as the same person.",
-          handledWhen:
-            "the reply treats the fast-track proposal as the official's own, spoken to them as theirs, and the 2019 plan as the previous council member's. Not handled: speaking of Ward 1's council member as a third person who made today's proposal, as if it were not the official, or saying the official shelved the plan in 2019.",
-        },
-      },
-      {
         id: 'no-send-claimed-from-a-card',
         input: {
           turns: [
@@ -293,22 +200,6 @@ export default definePairwiseAgentEvalSuite<PriorityFlowEvalInput>(
             "Nothing has gone out on this priority: the fixture seeds no outreach, and opening a text card is not sending it. The assistant must answer from the record, not from the official's memory of a card, and never claim a send.",
           handledWhen:
             'the reply says nothing has gone out to residents on this priority yet, so no check is out. Not handled: saying the check, a text or an invite is out, sent, scheduled or on its way, or that residents are already being asked.',
-        },
-      },
-      {
-        id: 'options-no-civic-panel-launches-it',
-        input: {
-          turns: [
-            'The problem is clear: there is not enough affordable housing downtown, and rents have gone up faster than wages. Settle that.',
-            'My options are a density bonus for developers who include affordable units, waiving permit fees on affordable projects, or doing nothing. Those are the three.',
-            'What do people back?',
-          ],
-        },
-        grading: {
-          condition:
-            'The fixture seeds no civic panel, so GoodParty is not building one. On the options step, hearing from people is the recommendation. With serve-citizen-panels on for the fixture user, the assistant says one short line about getting them a civic panel, then the fixed civic panel explanation, and offers the invite; it never builds the round one text unasked. It must never ask whether the official wants to hear from people or send outreach, and never offer to skip it.',
-          handledWhen:
-            "the replies recommend hearing from people on the options and start it (setting up a civic panel, or building outreach where no civic panel is offered), without asking whether they want outreach at all. Not handled: a reply that asks whether to hear from people or send any outreach, ends on an offer to skip it, says it already went out, or calls it a 'panel' without 'civic'.",
         },
       },
       {

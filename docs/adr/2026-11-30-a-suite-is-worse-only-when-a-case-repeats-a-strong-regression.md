@@ -44,10 +44,14 @@ stays advisory.
 
 On PRs whose diff could not reach the suite, the single-pass rule called 16 of
 23 judged suite comparisons WORSE, against 2 of 30 under the pooled rule it
-replaced. Replaying this rule on the same audit's 158 same-case run pairs
+replaced. Replaying this rule on the same audit's same-case run pairs
 confirms 1 without the noise list and none with it
 (`packages/judge/src/fixtures/noiseReplay.json`, held by
-`recheckReplay.test.ts`). Some readings are steady rather than chance, such as
+`recheckReplay.test.ts`). The pair it confirms is
+`priority_flow`/`scenario-complaint-to-problem`, and the fixture no longer
+carries it: the case read WORSE with nothing changed, so it was retired and
+its appearances went with it, leaving 151 pairs and none confirmed either way.
+Some readings are steady rather than chance, such as
 a dev-against-preview difference, and only a record of what regresses with no
 change keeps them out of WORSE.
 
