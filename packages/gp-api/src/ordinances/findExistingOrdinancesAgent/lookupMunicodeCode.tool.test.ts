@@ -237,8 +237,10 @@ describe('lookupMunicodeCode', () => {
   })
 
   // A walled or unreachable API is a value the model works around, not a throw
-  // that ends the run before the search tier is tried.
-  it('returns a miss, not a throw, when the API is unreachable', async () => {
+  // that ends the run before the search tier is tried. A request that never got
+  // an answer is NOT a wall, and carries no status — so nothing downstream can
+  // claim a 403 on its strength.
+  it('reports an unanswered request as api_unreachable with no status', async () => {
     const web = new AgentWebService()
     vi.spyOn(web, 'request').mockRejectedValue(new Error('ECONNRESET'))
     const ctx: ToolContext = {
@@ -258,9 +260,11 @@ describe('lookupMunicodeCode', () => {
 
   // The public endpoint answers a production task with a Cloudflare 403 (that is
   // the live behaviour on 2026-11-30). A wall is a normal fall-through to the
-  // search tier, not an error, and this tool never tries to defeat it.
+  // search tier, not an error, and this tool never tries to defeat it. It keeps
+  // the STATUS the API sent, which is what makes a truthful disclosure possible
+  // — and what stops a run claiming a 403 the tool never saw.
   it.each([401, 403, 429])(
-    'reports a %i as api_unreachable, not a throw',
+    'reports a %i as a wall with its status, not a throw',
     async (status) => {
       const web = new AgentWebService()
       const request = vi.spyOn(web, 'request').mockResolvedValue({
@@ -279,7 +283,8 @@ describe('lookupMunicodeCode', () => {
 
       expect(await lookup(ctx, { state: 'UT', place: 'Moab' })).toMatchObject({
         ok: false,
-        reason: 'api_unreachable',
+        reason: 'api_walled',
+        status,
       })
       // One request, no retry loop and no spoofed header before giving up.
       expect(request).toHaveBeenCalledTimes(1)

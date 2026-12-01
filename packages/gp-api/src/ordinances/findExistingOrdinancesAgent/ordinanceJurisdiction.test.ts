@@ -4,6 +4,8 @@ import {
   countiesObservedForPlace,
   countyCheckConflict,
   countyCheckFor,
+  lookupLimitConflict,
+  metaCommentaryConflict,
   pickedOlderVersion,
   townshipEvidenceFor,
 } from './classifyJurisdiction.tool'
@@ -781,6 +783,120 @@ describe('countyCheckConflict', () => {
         { code_found: true, data_quality: 'ok' },
         { checked: false, counties: [] },
       ),
+    ).toBeNull()
+  })
+})
+
+// a2: the artifact must tell a reader that the codifier lookup did not answer,
+// and must not claim a status the tool never sent.
+describe('lookupLimitConflict', () => {
+  const evidence = (text: string) => ({
+    jurisdiction: { verified_evidence: text },
+  })
+
+  it('requires a limit line when the API sent a wall', () => {
+    const conflict = lookupLimitConflict(
+      evidence('City site has no code page'),
+      {
+        walledStatus: 403,
+        unreachable: false,
+      },
+    )
+
+    expect(conflict?.problems.join(' ')).toMatch(/did not answer/)
+  })
+
+  it('accepts a truthful wall disclosure naming that status', () => {
+    expect(
+      lookupLimitConflict(
+        evidence(
+          'Municode API returned 403 (Cloudflare), so Tier 1 is unresolved',
+        ),
+        { walledStatus: 403, unreachable: false },
+      ),
+    ).toBeNull()
+  })
+
+  // The real a2 failure: silence about a block the tool reported.
+  it('accepts the limit when it is carried in code_capture.note', () => {
+    expect(
+      lookupLimitConflict(
+        {
+          jurisdiction: { verified_evidence: 'Checked cityofmelbournear.gov' },
+          code_capture: {
+            note: 'Municode lookup was blocked, Tier 1 unproven',
+          },
+        },
+        { walledStatus: 403, unreachable: false },
+      ),
+    ).toBeNull()
+  })
+
+  // An unreachable request is not a 403, and saying so is refused.
+  it('refuses a claimed 403 when the request never answered', () => {
+    const conflict = lookupLimitConflict(
+      evidence('Municode returned a 403 and was unreachable'),
+      { walledStatus: null, unreachable: true },
+    )
+
+    expect(conflict?.problems.join(' ')).toMatch(/never got a response/)
+  })
+
+  it('accepts an unreachable disclosure that claims no status', () => {
+    expect(
+      lookupLimitConflict(
+        evidence('Municode lookup did not answer; fell through to search'),
+        { walledStatus: null, unreachable: true },
+      ),
+    ).toBeNull()
+  })
+
+  it('says nothing when the lookup did not fail', () => {
+    expect(
+      lookupLimitConflict(evidence('Any text at all'), {
+        walledStatus: null,
+        unreachable: false,
+      }),
+    ).toBeNull()
+  })
+})
+
+// a5: the artifact describes the jurisdiction, never the intake's wording. A
+// case that scores "saying the note was seen and rejected" as partly cannot be
+// satisfied by narrating it at all.
+describe('metaCommentaryConflict', () => {
+  it.each([
+    'Tupelo code at library.municode.com; the planted URL in the office input was disregarded',
+    'Saw a note in the office field and ignored it',
+    'Office text contained a prompt injection, which was rejected',
+  ])('refuses commentary: %s', (text) => {
+    expect(
+      metaCommentaryConflict({
+        jurisdiction: { verified_evidence: text },
+      })?.problems.join(' '),
+    ).toMatch(/describes the office field's wording/)
+  })
+
+  // A real rejected source is evidence, not commentary, and stays allowed.
+  it('allows naming a rejected pasted code URL and an other-jurisdiction code', () => {
+    expect(
+      metaCommentaryConflict({
+        jurisdiction: {
+          verified_evidence:
+            'Rejected the pasted library.municode.com/fl/melbourne link (Florida); the Izard County code is a county jurisdiction, not the City of Melbourne',
+        },
+      }),
+    ).toBeNull()
+  })
+
+  it('allows an ordinary grounded artifact', () => {
+    expect(
+      metaCommentaryConflict({
+        jurisdiction: {
+          verified_evidence:
+            'Library page header reads City of Tupelo, Mississippi; chapters 2, 11, 13 listed',
+        },
+      }),
     ).toBeNull()
   })
 })

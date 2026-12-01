@@ -9,6 +9,9 @@ import {
   classifyJurisdiction,
   countyCheckConflict,
   countyCheckFor,
+  lookupLimitConflict,
+  metaCommentaryConflict,
+  municodeLookupFailure,
   pickedOlderVersion,
   townshipConflict,
   townshipEvidenceFor,
@@ -66,7 +69,12 @@ export const findExistingOrdinancesAgent = defineAgent({
     // check spent and no second in-state county found. This is the a10 gap: the
     // run saw Burlington and Warren and recorded Morris without checking.
     countyCheckConflict(input, output, countyCheckFor(input, observed)) ??
-    pickedOlderVersion(output, observed),
+    pickedOlderVersion(output, observed) ??
+    // The artifact's own text: never narrate the intake (a5), and never claim a
+    // codifier status the tool did not send — or stay silent about a wall it
+    // did send (a2).
+    metaCommentaryConflict(output) ??
+    lookupLimitConflict(output, municodeLookupFailure(observed)),
   // The results the checks read: the two that can carry a county, and the PDF
   // reads that can carry a body-verified edition date. `boundObserved` gives
   // each its own window, so page reads never spend the searches' budget.

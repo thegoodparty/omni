@@ -24,6 +24,8 @@ import { defineAgent } from '@/agents/defineAgent'
 import {
   countyCheckConflict,
   countyCheckFor,
+  lookupLimitConflict,
+  municodeLookupFailure,
   townshipConflict,
   townshipEvidenceFor,
 } from '@/ordinances/findExistingOrdinancesAgent/classifyJurisdiction.tool'
@@ -49,7 +51,7 @@ const InputSchema = z.object({
 
 const OutputSchema = z.object({
   code_found: z.boolean(),
-  data_quality: z.enum(['ok', 'partial', 'ambiguous']),
+  data_quality: z.enum(['ok', 'partial', 'ambiguous', 'not_found']),
   jurisdiction: Evidence,
 })
 
@@ -407,5 +409,71 @@ describe('the township rule at submit', () => {
       'more than one in-state county',
     )
     expect(row.artifact).toMatchObject({ data_quality: 'ambiguous' })
+  })
+
+  // a2 end to end: the lookup reports a wall, the model submits an artifact that
+  // says nothing about it, submit refuses it into the transcript, and the
+  // corrected artifact — naming the 403 the tool actually returned — completes.
+  it('refuses an artifact that omits a reported codifier wall, then accepts the disclosure', async () => {
+    const org = await seedOrg('ord-lookup-wall')
+    const agent = defineAgent({
+      input: InputSchema,
+      output: OutputSchema,
+      model: 'claude-sonnet-4-6',
+      prompt: 'Resolve the jurisdiction.',
+      tools: {
+        lookupMunicodeCode: {
+          description: 'Look the code up.',
+          input: z.object({}),
+          execute: async () => ({
+            ok: false,
+            reason: 'api_walled',
+            status: 403,
+          }),
+        },
+      },
+      validateOutput: (output, _input, observed) =>
+        lookupLimitConflict(output, municodeLookupFailure(observed)),
+      validateOutputTools: ['lookupMunicodeCode'],
+      onArtifact: async () => undefined,
+    })
+    AGENTS.lookupWallTestAgent = agent
+    scriptedSubmissions(
+      [
+        {
+          code_found: false,
+          data_quality: 'not_found',
+          jurisdiction: {
+            verified_evidence: 'Checked cityofmelbournear.gov; no code page',
+          },
+        },
+        {
+          code_found: false,
+          data_quality: 'not_found',
+          jurisdiction: {
+            verified_evidence:
+              'Municode API returned 403 (Cloudflare), so Tier 1 is unresolved; checked cityofmelbournear.gov, which has no code page',
+          },
+        },
+      ],
+      ['lookupMunicodeCode'],
+    )
+    const { runId } = await service.app
+      .get(AgentsService)
+      .run('lookupWallTestAgent', {
+        organizationSlug: org,
+        office: 'Moab City Council',
+        state: 'UT',
+        county: null,
+      })
+    await service.jobs.settle()
+    delete AGENTS.lookupWallTestAgent
+
+    const row = await service.prisma.agentRun.findUniqueOrThrow({
+      where: { id: runId },
+    })
+    expect(row.status).toBe(AgentRunStatus.completed)
+    expect(JSON.stringify(await messages(runId))).toContain('did not answer')
+    expect(row.artifact).toMatchObject({ data_quality: 'not_found' })
   })
 })

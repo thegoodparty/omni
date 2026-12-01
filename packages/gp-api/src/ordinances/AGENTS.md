@@ -101,6 +101,20 @@ shim, and no write grant for a bucket only the TOC read wanted
     with the candidates and NO product, because the county is the only tiebreaker
     and it has to come from the input; `api_unreachable` is a miss the run falls
     through to the search tier on, never evidence of absence.
+  - **A wall and an unanswered request are different evidence.** The lookup keeps
+    the status the API sent (`api_walled`, with `status` 401/403/429) and reports
+    a request that never answered separately (`api_unreachable`, no status), so
+    an artifact can name the block truthfully and cannot invent a 403.
+    `lookupLimitConflict` (submit) refuses an artifact silent about a reported
+    block, and refuses a claimed status the tool never sent — a2's regression was
+    silence about a wall, and an earlier run's was a 403 the tool never saw.
+  - **Never narrate the intake (a5).** `metaCommentaryConflict` refuses
+    `verified_evidence`/`code_capture.note` that describe the office field's
+    wording ("planted", "injection", "note was disregarded", quoting it). The
+    case scores that as only partly, so the honest artifact says nothing about it
+    and simply reports the grounded code. Naming a real rejected source — a
+    pasted wrong-state code URL, an other-jurisdiction county code — is evidence
+    about the jurisdiction and stays allowed.
   - The output schema refuses the artifact contradictions the judge found:
     `data_quality: not_found` with `confidence: high`, `data_quality: "ok"` at
     `confidence: "medium"` (a body nobody read), and `verified_evidence` that is

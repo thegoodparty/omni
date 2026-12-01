@@ -84,26 +84,47 @@ const municodeSlug = (clientName: string): string =>
 const libraryUrl = (state: string, clientName: string): string =>
   `https://library.municode.com/${state.toLowerCase()}/${municodeSlug(clientName)}/codes/code_of_ordinances`
 
-// A refusal the API itself sends is a WALL, not a failure of this tool: the
-// public endpoint is behind a bot check, so a 401/403/429 is the normal case on
-// a production task. It is reported as `api_unreachable` and the run falls
-// through to the search tier — no bypass, no header spoofing, no stealth. The
-// same codifier is still reachable by name through a search result, and the
-// library page itself through `renderPage` when the host allows it.
-class MunicodeWallError extends Error {}
+// Two different things, deliberately reported differently. A 401/403/429 is a
+// WALL the API itself sent — the normal case on a production task, because the
+// public endpoint is behind a bot check — and a run that reports it must say so
+// truthfully ("the Municode API answered 403"). A connection that never got an
+// answer is `api_unreachable` and says nothing about a 403. Collapsing both made
+// an artifact claim a 403 the tool never saw, and let another run disclose
+// nothing at all.
+class MunicodeWallError extends Error {
+  constructor(readonly status: number) {
+    super(`HTTP ${status}`)
+  }
+}
+class MunicodeUnreachableError extends Error {}
 
 const getJson = async (ctx: ToolContext, path: string): Promise<unknown> => {
   const page = await ctx
     .get(AgentWebService)
     .get(ctx, `${MUNICODE_API}${path}`, MAX_BODY_BYTES)
-  if (!page.ok) throw new MunicodeWallError(page.reason)
+  // A fetch failure is not a wall: no status ever came back.
+  if (!page.ok) throw new MunicodeUnreachableError(page.reason)
   if (page.status === 401 || page.status === 403 || page.status === 429) {
-    throw new MunicodeWallError(`HTTP ${page.status}`)
+    throw new MunicodeWallError(page.status)
   }
   if (page.status < 200 || page.status >= 300) {
     throw new Error(`HTTP ${page.status}`)
   }
   return JSON.parse(page.body.toString('utf8'))
+}
+
+// The failure value for whatever `getJson` threw. A wall keeps the status the
+// API sent; anything else is a request that never answered, reported without a
+// status so nothing can claim a 403 it did not see.
+const apiFailure = (
+  error: unknown,
+):
+  | { ok: false; reason: 'api_walled'; status: number }
+  | { ok: false; reason: 'api_unreachable' } => {
+  if (error instanceof MunicodeWallError) {
+    return { ok: false, reason: 'api_walled', status: error.status }
+  }
+  return { ok: false, reason: 'api_unreachable' }
 }
 
 // Flattens the chapter tree into the artifact's `toc` shape: one entry per
@@ -135,17 +156,19 @@ export const lookupMunicodeCode = defineTool({
     'example several counties\u2019 "Washington Township"): the candidates ' +
     'are returned and NO product is chosen. Then either report ' +
     'data_quality "ambiguous", or pick one only on page evidence of the ' +
-    'county, never on the list order. `ok: false` / `api_unreachable` means ' +
-    'the public endpoint is behind a bot wall (401/403/429), which is the ' +
-    'normal production case: fall through to the search tier exactly as for ' +
-    'a miss. It is not evidence of absence, and there is no bypass to attempt.',
+    'county, never on the list order. `reason: "api_walled"` means the API ' +
+    'answered with a bot wall, and its `status` is the code it sent (401, 403 ' +
+    'or 429) — report that truthfully. `reason: "api_unreachable"` means the ' +
+    'request never got an answer at all, so do NOT claim a 403. Either way fall ' +
+    'through to the search tier exactly as for a miss: it is not evidence of ' +
+    'absence, and there is no bypass to attempt.',
   input: lookupInput,
   execute: async ({ state, place }, ctx) => {
     let states: unknown
     try {
       states = await getJson(ctx, '/States')
-    } catch {
-      return { ok: false, reason: 'api_unreachable' as const }
+    } catch (error) {
+      return apiFailure(error)
     }
     const stateId = asArray(states, 'States')
       .map((entry) =>
@@ -166,8 +189,8 @@ export const lookupMunicodeCode = defineTool({
     let clientsRaw: unknown
     try {
       clientsRaw = await getJson(ctx, `/Clients/stateId/${stateID}`)
-    } catch {
-      return { ok: false, reason: 'api_unreachable' as const }
+    } catch (error) {
+      return apiFailure(error)
     }
     const clients = ClientsSchema.parse(asArray(clientsRaw, 'Clients'))
     const wantedExact = place.toLowerCase().trim()

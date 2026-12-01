@@ -16,6 +16,7 @@ import {
   contradictionWithInput,
   countyCheckConflict,
   countyCheckFor,
+  metaCommentaryConflict,
   townshipConflict,
   townshipEvidenceFor,
 } from '../findExistingOrdinancesAgent/classifyJurisdiction.tool'
@@ -268,7 +269,8 @@ export class OrdinanceCodePersistService extends createPrismaBase(
           storedInput.data,
           output,
           countyCheckFor(storedInput.data, observed),
-        )
+        ) ??
+        metaCommentaryConflict(output)
       if (conflict) throw new Error(conflict.problems.join(' '))
       // The prose-only check remains ONLY for what tool evidence cannot see: a
       // state-level seat, which is an input property rather than an observation.
