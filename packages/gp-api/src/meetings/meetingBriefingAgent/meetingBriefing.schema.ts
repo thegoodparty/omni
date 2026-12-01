@@ -447,6 +447,51 @@ const missingDiscoveryChannels = (
   return REQUIRED_CHANNELS.filter((channel) => !seen.has(channel))
 }
 
+// Numbers that carry a decision or a cost, in the fields the official reads.
+//
+// A claim's `source_extracts` are already verified against its cited source, but
+// the user-facing prose around them was not, and the eval caught three ways that
+// goes wrong with real packets: "unanimously" restated as "6-0" (Hendersonville's
+// packet has no vote count at all — it says "A unanimous vote of the Council
+// followed. Motion carried."), a dollar figure derived from arithmetic nobody
+// performed in the packet, and one figure of a conflicted pair silently chosen.
+//
+// So every money amount, percentage and vote count a reader sees must appear in
+// a source the artifact cites. That is a substring test over the same normalized
+// snapshots the claim check uses — deliberately narrow. It does not judge whether
+// a number is TRUE, only whether the run could have read it.
+const CURRENCY = /\$\s?\d[\d,]*(?:\.\d{1,2})?/g
+const PERCENT = /\b\d+(?:\.\d+)?\s?%/g
+// "6-0", "7-0", "5 to 2" — a vote tally. A bare hyphenated pair is common in
+// dates and addresses, so this only matches digits small enough to be a tally.
+const VOTE_TALLY = /\b\d{1,2}\s?(?:-|–|to)\s?\d{1,2}\b/g
+
+const figuresIn = (text: string): string[] => [
+  ...(text.match(CURRENCY) ?? []),
+  ...(text.match(PERCENT) ?? []),
+  ...(text.match(VOTE_TALLY) ?? []),
+]
+
+// A number "appears" only if the source prints it. Currency and percent are
+// compared with spaces removed and casefolded, so "$1,063,027.81" matches
+// "$1,063,027.81" but a derived "$1.06M" does not.
+const figureAppearsIn = (figure: string, haystack: string): boolean => {
+  const needle = figure.replace(/\s+/g, '').toLowerCase()
+  if (haystack.replace(/\s+/g, '').includes(needle)) return true
+  // A vote tally in the packet may be written "7 to 0" or "7-0"; either way the
+  // numbers are its evidence, so a reordering or an en-dash is not a new claim.
+  const tally = /^(\d{1,2})\s?(?:-|–|to)\s?(\d{1,2})$/.exec(figure)
+  if (tally?.[1] !== undefined && tally[2] !== undefined) {
+    const flat = haystack.replace(/\s+/g, '')
+    return (
+      flat.includes(`${tally[1]}-${tally[2]}`) ||
+      flat.includes(`${tally[1]}to${tally[2]}`) ||
+      flat.includes(`${tally[2]}-${tally[1]}`)
+    )
+  }
+  return false
+}
+
 const MeetingBriefingReadySchema = MeetingBriefingOutputBase.extend({
   briefing_status: z.enum(READY_STATUSES),
   meeting_time: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/),
@@ -647,6 +692,26 @@ const MeetingBriefingReadySchema = MeetingBriefingOutputBase.extend({
     }
   }
 
+  // Everything the artifact cites, as one haystack: a number is supported if any
+  // cited source prints it, which is the same leniency the claim check gives an
+  // extract whose exact source id is awkward.
+  const citedText = normalize(
+    artifact.sources.map((src) => src.retrieved_text_or_snapshot).join(' \n '),
+  )
+
+  // Every money amount, percentage and vote tally a reader sees must appear in
+  // what the run actually retrieved. See CURRENCY above for why this exists.
+  const scanFigures = (path: string[], text: string) => {
+    for (const figure of figuresIn(text)) {
+      if (figureAppearsIn(figure, citedText)) continue
+      ctx.addIssue({
+        code: 'custom',
+        path,
+        message: `${path.join('.')} states ${figure}, which appears in none of this briefing's cited sources; quote the figure as the source prints it, or drop it`,
+      })
+    }
+  }
+
   // The framing rules, on the same fields the PMF Engine's gate scanned. This
   // is the check that keeps hs_*, the table name and the vendor names out of
   // what the official reads, and it is the one the meetings module's own
@@ -680,12 +745,20 @@ const MeetingBriefingReadySchema = MeetingBriefingOutputBase.extend({
       entry.overview,
       false,
     )
+    scanFigures(
+      ['executive_summary', 'items', String(index), 'overview'],
+      entry.overview,
+    )
   }
   for (const [index, item] of artifact.items.entries()) {
     scanText(
       ['items', String(index), 'display', 'summary'],
       item.display.summary,
       false,
+    )
+    scanFigures(
+      ['items', String(index), 'display', 'summary'],
+      item.display.summary,
     )
     const sentiment = item.display.constituent_sentiment
     if (sentiment) {
@@ -754,6 +827,24 @@ const MeetingBriefingReadySchema = MeetingBriefingOutputBase.extend({
         budget.summary,
         false,
       )
+      scanFigures(
+        ['items', String(index), 'display', 'budget_impact', 'summary'],
+        budget.summary,
+      )
+      for (const [figureIndex, figure] of budget.figures.entries()) {
+        scanFigures(
+          [
+            'items',
+            String(index),
+            'display',
+            'budget_impact',
+            'figures',
+            String(figureIndex),
+            'value',
+          ],
+          figure.value,
+        )
+      }
     }
   }
   for (const [index, source] of artifact.sources.entries()) {
@@ -774,6 +865,10 @@ const MeetingBriefingReadySchema = MeetingBriefingOutputBase.extend({
   )
   for (const [index, claim] of artifact.claims.entries()) {
     const path = ['claims', index]
+    // A claim's own prose carries the same figures its extracts do, and it is
+    // what the reader copies into the room: check it against the sources it
+    // cites, not only against the extracts it quotes.
+    scanFigures(['claims', String(index), 'claim_text'], claim.claim_text)
     if (!itemIds.has(claim.item_id)) {
       ctx.addIssue({
         code: 'custom',

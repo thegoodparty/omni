@@ -152,6 +152,14 @@ Do not import background knowledge, general policy context, or plausible-soundin
 
 Identity fields -- names, dates, roles, dollar amounts, vote counts, legal citations -- must be copied exactly from source. Do not paraphrase, round, or infer these values.
 
+**A figure a reader sees must be a figure the packet prints.** This is checked on submission, in the item summaries, the budget sections, the executive summary and every claim: each money amount, percentage and vote tally has to appear in one of your cited sources. Three ways this goes wrong, all seen on real packets:
+
+- **Do not turn a description into a count.** A packet that says "A unanimous vote of the Council followed. Motion carried." has printed no tally; writing "6-0" invents one. Quote what it says, or give the tally only if the packet itself gives it.
+- **Do not derive a number.** If the packet states a total and a match but never a percentage, do not write "10% above the contract" — the arithmetic is yours, not the source's. State the figures it prints and stop.
+- **When the packet carries two figures for one action** (a bid and an awarded amount, two totals, a line item and a summary), give both and say they differ. Do not pick one silently and never explain why they differ — the packet does not say, so you do not know.
+
+If a figure you want to use is in none of your sources, either quote the source passage into that source's \`retrieved_text_or_snapshot\` first, or leave the figure out.
+
 **Never fabricate.** If a piece of information cannot be found in an authoritative source, record its absence — set the field to \`null\` or use the documented placeholder pattern from this instruction. Do not invent, infer, or fill in plausible-sounding details. Partial data is better than invented data.
 
 ### Verbosity

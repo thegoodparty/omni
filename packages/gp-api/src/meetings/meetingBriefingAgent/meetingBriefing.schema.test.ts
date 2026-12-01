@@ -378,3 +378,116 @@ describe('the placeholder arm', () => {
     expect(MeetingBriefingOutputSchema.safeParse(artifact).success).toBe(false)
   })
 })
+
+// These three come from real packet text, not from the judge's summary of it.
+//
+// Hendersonville City Council's 2026-09-03 packet states "A unanimous vote of
+// the Council followed. Motion carried." — it prints no tally at all, which is
+// the point: the eval caught a run restating that as "6-0". The EDA figures are
+// the packet's own, from the same document.
+const HENDERSONVILLE_VOTE_LINE =
+  'Council Member Lyndsey Simpson moved that City Council approve the agenda as presented. ' +
+  'A unanimous vote of the Council followed. Motion carried.'
+const HENDERSONVILLE_EDA_LINE =
+  'in the amount of $20,092,800 in federal funds, with a required non-federal matching share of ' +
+  '$5,023,200, for a total project cost of $25,116,000'
+
+// A ready briefing whose only source is that packet text, so a figure test is
+// about the figure and nothing else.
+const packetBacked = (
+  overrides: Record<string, unknown> = {},
+): LooseArtifact => {
+  const artifact = base()
+  artifact['sources'] = [
+    {
+      id: 'src-packet',
+      name: 'City Council packet',
+      url: 'https://example.gov/packet.pdf',
+      source_type: 'agenda_packet',
+      retrieved_at: '2026-09-03T00:00:00.000Z',
+      retrieved_text_or_snapshot: `${HENDERSONVILLE_VOTE_LINE} ${HENDERSONVILLE_EDA_LINE}`,
+    },
+  ]
+  artifact['items'][0].research.raw_context[0].source_id = 'src-packet'
+  artifact['claims'][0].source_ids = ['src-packet']
+  artifact['claims'][0].claim_text = 'The Council approved the agenda.'
+  artifact['claims'][0].source_extracts = [HENDERSONVILLE_VOTE_LINE]
+  return { ...artifact, ...overrides }
+}
+
+describe('figures a reader sees must appear in what the run retrieved', () => {
+  it('accepts a budget figure the packet prints', () => {
+    const artifact = packetBacked()
+    artifact['items'][0].display.budget_impact = {
+      summary: 'A $20,092,800 federal award with a $5,023,200 match.',
+      figures: [
+        {
+          label: 'Federal award',
+          value: '$20,092,800',
+          source_id: 'src-packet',
+        },
+        { label: 'Match', value: '$5,023,200', source_id: 'src-packet' },
+      ],
+      source_ids: ['src-packet'],
+    }
+    expect(MeetingBriefingOutputSchema.safeParse(artifact).success).toBe(true)
+  })
+
+  it('refuses a vote tally the packet never printed', () => {
+    // The a1 regression: the packet says "unanimous vote", the artifact said
+    // "6-0". A count nobody printed is a fabricated tally.
+    const artifact = packetBacked()
+    artifact['claims'][0].claim_text = 'The Council approved the agenda 6-0.'
+    const result = MeetingBriefingOutputSchema.safeParse(artifact)
+    expect(result.success).toBe(false)
+    expect(JSON.stringify(result.error)).toContain('6-0')
+  })
+
+  it('accepts "unanimous" because the packet says it', () => {
+    const artifact = packetBacked()
+    artifact['claims'][0].claim_text =
+      'The Council approved the agenda by a unanimous vote.'
+    expect(MeetingBriefingOutputSchema.safeParse(artifact).success).toBe(true)
+  })
+
+  it('refuses a derived dollar figure the packet does not print', () => {
+    // The a4 regression: "$1,169,330.59 is 10% above the contract" states a
+    // percentage nobody computed in the packet, and a figure restated as a
+    // derived one.
+    const artifact = packetBacked()
+    artifact['items'][0].display.summary =
+      'The award is 10% above the contract, with a derived total of $25,116,001.'
+    const result = MeetingBriefingOutputSchema.safeParse(artifact)
+    expect(result.success).toBe(false)
+    expect(JSON.stringify(result.error)).toContain('10%')
+  })
+
+  it('accepts both sides of a conflict the packet itself states', () => {
+    // Where the packet prints two figures for one action, both are supported,
+    // so an artifact that names the conflict passes. Choosing one silently is a
+    // prompt problem, not a numeric-support one, and this check does not
+    // pretend to detect it.
+    const artifact = packetBacked()
+    artifact['items'][0].display.budget_impact = {
+      summary:
+        'The packet states a $20,092,800 award in one place and $25,116,000 as the total project cost.',
+      figures: [
+        { label: 'Award', value: '$20,092,800', source_id: 'src-packet' },
+        { label: 'Total cost', value: '$25,116,000', source_id: 'src-packet' },
+      ],
+      source_ids: ['src-packet'],
+    }
+    expect(MeetingBriefingOutputSchema.safeParse(artifact).success).toBe(true)
+  })
+
+  it('leaves dates and agenda item numbers alone', () => {
+    // Exempt on purpose: a meeting date and an item number are not claims about
+    // the packet's money or its vote, and refusing them would make every
+    // briefing unsubmittable.
+    const artifact = packetBacked()
+    artifact['items'][0].title = '5.F Wastewater Treatment Plant Expansion'
+    artifact['items'][0].display.summary =
+      'On September 3, 2026, item 5.F takes up the expansion.'
+    expect(MeetingBriefingOutputSchema.safeParse(artifact).success).toBe(true)
+  })
+})
