@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto'
 import type { AxiosInstance } from 'axios'
 import type { TestModeElectionPreset } from '@goodparty_org/contracts'
 import { createApiClient, withGatewayRetry } from './api'
-import { clerkClient, mintApiToken } from './clerk'
+import {
+  API_TOKEN_TTL_SECONDS,
+  clerkClient,
+  mintSessionToken,
+  startSession,
+} from './clerk'
 import { apiUrlFor, requireClerkSecretKey } from './config'
 import { generateTestUserData, uniquePhone } from './identifiers'
 import {
@@ -42,6 +47,10 @@ export type TestUser = {
   token: string
   client: AxiosInstance
   clerkUserId: string
+  // Reuse the backend session when a long-running eval needs a fresh token.
+  sessionId: string
+  // When `token` stops being accepted, by the same clock the caller reads.
+  tokenExpiresAt: number
   // The org this user owns, as gp-api named it: `campaign-<id>` for a Win
   // campaign, `eo-<id>` for a Serve office. Every org-scoped route needs it in
   // `x-organization-slug`.
@@ -86,10 +95,23 @@ export type CreateTestUserOptions = {
   termEndDate?: string
 }
 
+export const renewTestUserToken = async (
+  user: TestUser,
+  now: () => number = Date.now,
+): Promise<string> => {
+  const mintStartedAt = now()
+  const token = await mintSessionToken(user.sessionId)
+  user.token = token
+  user.tokenExpiresAt = mintStartedAt + API_TOKEN_TTL_SECONDS * 1_000
+  user.client.defaults.headers.common.Authorization = `Bearer ${token}`
+  return token
+}
+
 // Creates a brand-new Clerk identity, provisions it through gp-api, and leaves
-// it holding a one-hour API token. The user is not deleted afterwards: gp-api's
-// scheduled `sweepTestUsers` cron removes stale @test.goodparty.org users older
-// than 3 hours.
+// it holding a one-hour API token, minted from a backend session this record
+// keeps so that a caller outliving the token renews it instead of signing in
+// again. The user is not deleted afterwards: gp-api's scheduled `sweepTestUsers`
+// cron removes stale @test.goodparty.org users older than 3 hours.
 export const createTestUser = async (
   options: CreateTestUserOptions,
 ): Promise<TestUser> => {
@@ -109,7 +131,9 @@ export const createTestUser = async (
     }),
   )
 
-  const token = await mintApiToken(clerkUser.id)
+  const sessionId = await startSession(clerkUser.id)
+  const mintStartedAt = Date.now()
+  const token = await mintSessionToken(sessionId)
   const client = createApiClient(token, apiUrl)
 
   // First authenticated gp-api call — this is what JIT-provisions the local user
@@ -152,6 +176,8 @@ export const createTestUser = async (
     token,
     client,
     clerkUserId: clerkUser.id,
+    sessionId,
+    tokenExpiresAt: mintStartedAt + API_TOKEN_TTL_SECONDS * 1_000,
     orgSlug: '',
   }
 

@@ -120,7 +120,10 @@ suite before a single agent run or grading call is spent.
    test-user setup. Search that arm's gp-api logs for the 500 (e.g. `POST
 /v1/elected-office`).
 3. `base`/`candidate` with a run: look the run ID up in that arm's logs or its
-   `experiment_run`/agent-run row. `superseded` means a deploy requeued it.
+   `experiment_run`/agent-run row. `superseded` means a deploy requeued it. A
+   401 on a poll while the run is still going is the arm's token past its hour:
+   `src/arm.ts` renews it from the same Clerk session before that, so a 401 here
+   means the renewal itself failed, not that the attempt ran too long.
 4. `grader`: the judge model's answer failed the grading schema or the call
    errored. Rerun one case locally (`-t <case>`) with base and candidate both set
    to the same URL to separate the grader from the arms, and catch
