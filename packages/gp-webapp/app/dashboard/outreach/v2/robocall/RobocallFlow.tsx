@@ -728,6 +728,9 @@ export const RobocallFlow = ({
       voterFileFilterId: audience.selectedListId,
       audioKey: audioUpload.key,
       callbackNumber,
+      ...(audience.reachableCount !== null
+        ? { plannedRecipientCount: audience.reachableCount }
+        : {}),
       ...(script.trim() ? { script } : {}),
       ...(tracker ? { trackerTaskId: tracker.trackerTaskId } : {}),
     })

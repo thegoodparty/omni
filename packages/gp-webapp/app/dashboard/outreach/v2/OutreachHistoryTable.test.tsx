@@ -131,6 +131,35 @@ describe('OutreachHistoryTable — unified history', () => {
     expect(table.getByText('people')).toBeInTheDocument()
   })
 
+  it('shows the people a draft list reached when it was saved', () => {
+    const rows: HistoryRow[] = [
+      {
+        id: 7,
+        createdAt: '2026-12-01T00:00:00Z',
+        outreachType: 'p2p',
+        name: 'Weekend texts',
+        status: 'draft',
+        textCount: null,
+        billableTextCount: null,
+        plannedRecipientCount: 31705,
+      },
+      {
+        id: 8,
+        createdAt: '2026-12-01T00:00:00Z',
+        outreachType: 'robocall',
+        name: 'Robocall draft',
+        status: 'draft',
+        plannedRecipientCount: 1200,
+      },
+    ]
+
+    render(<OutreachHistoryTable rows={rows} onRowClick={vi.fn()} />)
+
+    const table = within(desktopTable())
+    expect(table.getByText('31,705')).toBeInTheDocument()
+    expect(table.getByText('1,200')).toBeInTheDocument()
+  })
+
   it('filters by channel and status and can clear', async () => {
     const rows: HistoryRow[] = [
       {
@@ -684,7 +713,9 @@ describe('OutreachHistoryTable — unified history', () => {
 
     render(<OutreachHistoryTable rows={rows} onRowClick={vi.fn()} />)
 
-    expect(await within(desktopTable()).findByText('n/a')).toBeInTheDocument()
+    // People and Results both read n/a: a draft saved before its list count
+    // was kept has nothing to show in either.
+    expect(await within(desktopTable()).findAllByText('n/a')).toHaveLength(2)
   })
 
   describe('on the Serve surface', () => {

@@ -1479,6 +1479,8 @@ export {
   OUTREACH_DRAFT_TYPES,
   CreateOutreachDraftRequestSchema,
   type CreateOutreachDraftRequest,
+  UpdateOutreachDraftRequestSchema,
+  type UpdateOutreachDraftRequest,
   OutreachDraftConflictSchema,
   type OutreachDraftConflict,
 } from './outreach/OutreachDraft.schema'
