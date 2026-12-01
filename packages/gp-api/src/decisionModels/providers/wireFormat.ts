@@ -68,7 +68,10 @@ const fromWireAnswer = (
   if (
     question.type === 'choice' &&
     answer.type === 'choice' &&
-    Object.hasOwn(question.options, answer.choice)
+    Object.hasOwn(question.options, answer.choice) &&
+    Object.keys(answer.probabilities).every((key) =>
+      Object.hasOwn(question.options, key),
+    )
   ) {
     return {
       type: 'choice',
@@ -86,6 +89,9 @@ const fromWireAnswer = (
     answer.score >= 0 &&
     answer.score < question.levels.length
   ) {
+    // Probability keys are not checked: whether the provider keys them by
+    // level number or level name is unknown until a live call returns a
+    // response. The check comes with the first decision-mode run.
     return {
       type: 'score',
       value: answer.score,

@@ -250,6 +250,32 @@ describe('DecisionModelService.decide with gemini (the default)', () => {
         },
       }),
     ],
+    [
+      'a choice probability keyed by something other than an option',
+      JSON.stringify({
+        ...GEMINI_SUCCESS,
+        answers: {
+          ...GEMINI_SUCCESS.answers,
+          topic: {
+            ...GEMINI_SUCCESS.answers.topic,
+            probabilities: { library: 0.92, parks: 0.08 },
+          },
+        },
+      }),
+    ],
+    [
+      'a choice probability keyed by an inherited key',
+      JSON.stringify({
+        ...GEMINI_SUCCESS,
+        answers: {
+          ...GEMINI_SUCCESS.answers,
+          topic: {
+            ...GEMINI_SUCCESS.answers.topic,
+            probabilities: { library: 0.92, toString: 0.08 },
+          },
+        },
+      }),
+    ],
     ['no usage', JSON.stringify({ ...GEMINI_SUCCESS, usage: undefined })],
   ])('throws invalid_response for %s', async (_case, body) => {
     fetchSpy.mockResolvedValue(new Response(body, { status: HttpStatus.OK }))
