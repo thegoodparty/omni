@@ -344,6 +344,9 @@ const TCR_FIXTURE = {
 describe('SmsFlow', () => {
   beforeEach(() => {
     campaignState.campaign = campaignState.base()
+    // No image loads unless a test hands one over: a headshot test's file
+    // would otherwise reach every later reopened draft.
+    vi.mocked(profilePhotoFile).mockResolvedValue(null)
     winSmsHoldRef.enabled = false
     winSmsPreviewRef.enabled = false
     planFlagRef.enabled = false
@@ -3496,6 +3499,68 @@ describe('SmsFlow', () => {
       expect(vi.mocked(updateOutreachDraft)).not.toHaveBeenCalled()
     })
 
+    it('lets a reopened draft go back to its message and sends it as its own row', async () => {
+      gateRef.set(CLEARED_GATE)
+      vi.mocked(createOutreach).mockClear()
+      vi.mocked(updateOutreachDraft).mockClear()
+      const saved = draftDetail({
+        script:
+          'Hello {first_name}, this is Jane, candidate for City Council. ' +
+          'Vote Tuesday.\n\nPaid for by Friends of Jane. Reply STOP to opt out.',
+      })
+      vi.mocked(updateOutreachDraft).mockResolvedValue(saved)
+      const savedImage = new File(['x'.repeat(100)], 'draft.png', {
+        type: 'image/png',
+      })
+      vi.mocked(profilePhotoFile).mockResolvedValue(savedImage)
+      render(
+        <SmsFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          tcrCompliance={TCR_FIXTURE}
+          resumeDraft={saved}
+        />,
+      )
+      await screen.findByText('When do you want to send it?')
+      await waitFor(() =>
+        expect(vi.mocked(profilePhotoFile)).toHaveBeenCalledWith(
+          'https://assets.example.org/draft.png',
+        ),
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      await screen.findByRole('textbox', { name: 'Message body' })
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled(),
+      )
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      expect(
+        await screen.findByText('When do you want to send it?'),
+      ).toBeInTheDocument()
+      // Leaving the message saves it back to the draft, keeping its image.
+      await waitFor(() =>
+        expect(vi.mocked(updateOutreachDraft)).toHaveBeenCalledWith(
+          88,
+          expect.objectContaining({ script: expect.any(String) }),
+          null,
+        ),
+      )
+
+      await user.click(await screen.findByText('Pick a date'))
+      await user.click(await screen.findByRole('button', { name: dayName(4) }))
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      await waitFor(() => expect(vi.mocked(createOutreach)).toHaveBeenCalled())
+      const [payload, image] = vi.mocked(createOutreach).mock.calls.at(-1) ?? []
+      expect(payload).toEqual(
+        expect.objectContaining({ sourceDraftOutreachId: 88 }),
+      )
+      expect(payload).not.toHaveProperty('draftOutreachId')
+      expect(image).toBe(savedImage)
+    })
+
     it('opens a cleared draft at the schedule step and converts it', async () => {
       gateRef.set(CLEARED_GATE)
       render(
@@ -3513,11 +3578,8 @@ describe('SmsFlow', () => {
         await screen.findByText('When do you want to send it?'),
       ).toBeInTheDocument()
       expect(screen.queryByText(GATE_LINE)).not.toBeInTheDocument()
-      // Purpose, audience and compose are settled; compose could never
-      // advance again, so there is nowhere to go back to.
-      expect(
-        screen.queryByRole('button', { name: 'Back' }),
-      ).not.toBeInTheDocument()
+      // A candidate who can send may step back and edit their draft.
+      expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument()
       await user.click(screen.getByText('Pick a date'))
       await user.click(await screen.findByRole('button', { name: dayName(4) }))
       await user.click(screen.getByRole('button', { name: 'Continue' }))
