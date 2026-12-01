@@ -3,7 +3,7 @@ title: A suite is WORSE only when a case repeats a strong regression
 status: active
 decided_by: [dealvz]
 date: 2026-11-30
-code: ['#PR']
+code: ['#4146']
 scope:
   - packages/judge/src/stats.ts
   - packages/judge/src/pairwise.ts
