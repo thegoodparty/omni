@@ -200,19 +200,13 @@ export const AccountInformationCard = ({
               Campaign plan, your campaign agent, your story and public profile.
             </p>
           </div>
-          <div className="flex flex-col gap-2">
-            <p className="m-0 text-sm text-foreground">
-              Pro and Team add voter data, texts and robocalls, door knocking
-              and phone banking. From {formatPlanCents(PLAN_PRICING.proCents)},
-              one payment for your whole campaign.
-            </p>
-            <div>
-              <Badge variant="soft">
-                {formatPlanCents(PLAN_PRICING.includedCreditCents)} outreach
-                credit
-              </Badge>
-            </div>
-          </div>
+          <p className="m-0 text-sm text-foreground">
+            Pro and Team add voter data, texts and robocalls, door knocking and
+            phone banking. From {formatPlanCents(PLAN_PRICING.proCents)}, one
+            payment for your whole campaign, with{' '}
+            {formatPlanCents(PLAN_PRICING.includedCreditCents)} in outreach
+            credit.
+          </p>
           <div className="flex justify-end">
             <Button asChild>
               <Link
