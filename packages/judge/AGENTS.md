@@ -38,8 +38,12 @@ identity today; annotations say `not reported` when it is missing.
 | `src/runAgent.ts`                 | Agent run and polling routes                                    |
 | `src/chatTurns.ts`                | Chat turns: opens the conversation, posts each turn, reads SSE  |
 | `src/grade.ts` and `src/stats.ts` | Blinded grading and case-level verdicts                        |
-| `src/reporter.ts`                 | Markdown verdict table, and the results JSON |
+| `src/armVersion.ts`               | Reads each arm's `/v1/version` commit and watches the candidate |
+| `src/reporter.ts`                 | Markdown verdict table, arm versions, and the results JSON      |
 | `src/guard/`                      | The PR guard's picker, code map and verdict mapping             |
+| `src/guard/reach.ts`              | What a changed path can reach: the preview's build inputs, the code map's bound |
+| `src/guard/diffFiles.ts`          | The picker's diff, per file, within a byte budget               |
+| `src/guard/baseDrift.ts`          | Whether a base change reaches a suite: the skew skip and the VOID rule |
 
 ## The grader
 
@@ -61,6 +65,12 @@ identify the same criterion and direction, and the change must recur in at
 least two attempts on the same case. A confirmed, material regression on any
 case makes the suite **WORSE**. If no case regresses, a confirmed improvement
 makes it **BETTER**. Otherwise it is **NO DIFFERENCE FOUND**.
+
+The runner reads each arm's commit at suite start, before every arm run and at
+suite end. A candidate that serves a new commit, or stops answering, mid-run
+starts no more agent runs, and the suite is **VOID** whatever its pairs say.
+Base commits are only recorded; the guard decides with git whether a base
+change reached the suite.
 
 ## A failed run is never graded
 
@@ -94,6 +104,16 @@ suite before a single agent run or grading call is spent.
    `NoObjectGeneratedError` for `.text` and `.cause` to see the raw answer.
 5. Full per-run records are the `pairwise-run` annotations, printed by the
    default reporter on a local run; CI does not keep them.
+
+## Debugging a VOID
+
+1. Read the job summary's **Arm versions** table: the commits each arm served,
+   in order.
+2. Two candidate commits: a push or a merge reached the preview mid-run. Run
+   again once the preview is still.
+3. Two base commits, from the guard: dev deployed a change that reaches the
+   suite, or git could not read the diff between them. The guard comment's
+   per-suite line says which. Run again, or update the branch.
 
 ## Reading a verdict from CI
 
@@ -135,16 +155,20 @@ grading.
 ## The PR guard
 
 `.github/workflows/judge-guard.yml` runs `src/guard/` and the suites inline; see [Writing agent evals](../../docs/agent-evals.md#the-pr-guard).
-`reporter.ts` writes `{ suite, label }` rows to `JUDGE_VERDICTS_FILE` when set, which
-the guard maps to a verdict. It also writes the full per-case results to
+The picker chooses only inside a bound code computes: a path outside the
+preview's build inputs, or a test, doc or eval file, can add no suite, and a
+path a `src/guard/codeMap.ts` row covers can add only that row's suites. A row
+is a bound, not a hint, so widen it only for a real dependency.
+`reporter.ts` writes `{ suite, label, arms }` rows to `JUDGE_VERDICTS_FILE` when
+set, which the guard maps to a verdict and checks for base drift. It also writes
+the full per-case results to
 `JUDGE_RESULTS_FILE` (set by `judge-eval.yml` and uploaded as the
 `judge-eval-results` artifact) and the verdict table to `JUDGE_TABLE_FILE` (which
 becomes the PR comment).
-A new shared directory needs a row in `src/guard/codeMap.ts`.
 
 ## Tests
 
-`src/*.test.ts`, Vitest. A fake model (`generateObjectFn`, or a
+`src/**/*.test.ts`, Vitest, run in CI by `.github/workflows/judge.yml`. A fake model (`generateObjectFn`, or a
 `MockLanguageModelV3` for the real `generateObject`) and fake transports stand in
 for the provider and the two arms; nothing here touches a network.
 

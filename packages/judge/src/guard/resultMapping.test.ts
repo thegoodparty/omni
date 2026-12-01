@@ -8,6 +8,7 @@ describe('mapGuardOutcome', () => {
       'BETTER',
       'NO DIFFERENCE FOUND',
       'WORSE',
+      'VOID',
       "CAN'T JUDGE",
       'judge crashed',
     ] as const) {
@@ -26,6 +27,8 @@ describe('worstOutcome', () => {
       'judge crashed',
     )
     expect(worstOutcome(['BETTER', "CAN'T JUDGE", 'WORSE'])).toBe('WORSE')
+    expect(worstOutcome(['VOID', "CAN'T JUDGE", 'BETTER'])).toBe('VOID')
+    expect(worstOutcome(['VOID', 'WORSE'])).toBe('WORSE')
     expect(worstOutcome(['NO DIFFERENCE FOUND', "CAN'T JUDGE"])).toBe(
       "CAN'T JUDGE",
     )

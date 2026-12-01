@@ -142,6 +142,11 @@ const modules = [
                 error: 'the run failed: run superseded',
               },
             ]),
+            pairwiseArms: {
+              base: ['1111111aaaa', '2222222bbbb'],
+              candidate: ['3333333cccc'],
+            },
+            pairwiseVoid: false,
           }),
           children: { allTests: () => cases },
         },
@@ -185,6 +190,53 @@ describe('PairwiseReporter', () => {
     }
   })
 
+  it('lists the commits each arm served', () => {
+    vi.stubEnv('GITHUB_STEP_SUMMARY', undefined)
+    const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
+    const table = String(write.mock.calls[0]?.[0])
+    expect(table).toContain('### Arm versions')
+    expect(table).toContain(
+      '| suite &#124; name | 1111111 → 2222222 | 3333333 |',
+    )
+    expect(table).not.toContain('VOID')
+  })
+
+  it('shows VOID in the verdict column and the verdicts file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pairwise-reporter-'))
+    const [suite] = [...modules[0]!.children.allSuites()] as unknown as {
+      fullName: string
+      meta: () => object
+      children: object
+    }[]
+    const voided = [
+      {
+        children: {
+          allSuites: () => [
+            {
+              fullName: suite!.fullName,
+              meta: () => ({ ...suite!.meta(), pairwiseVoid: true }),
+              children: suite!.children,
+            },
+          ],
+        },
+      },
+    ] as unknown as TestModule[]
+    try {
+      const path = join(dir, 'verdicts.json')
+      vi.stubEnv('JUDGE_VERDICTS_FILE', path)
+      vi.stubEnv('GITHUB_STEP_SUMMARY', undefined)
+      const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+      new PairwiseReporter().onTestRunEnd(voided, [], 'failed')
+      const table = String(write.mock.calls[0]?.[0])
+      expect(table).toContain('| suite &#124; name | VOID |')
+      expect(table).toContain('VOID: the candidate arm changed')
+      expect(JSON.parse(readFileSync(path, 'utf8'))[0].label).toBe('VOID')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('carries no p-value anywhere in the table', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pairwise-reporter-'))
     try {
@@ -206,9 +258,16 @@ describe('PairwiseReporter', () => {
       vi.stubEnv('JUDGE_VERDICTS_FILE', path)
       vi.stubEnv('GITHUB_STEP_SUMMARY', join(dir, 'summary.md'))
       new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
-      // The guard switches on `label` alone; nothing else may reach it.
+      // The guard reads the label and the arm commits; no evidence reaches it.
       expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual([
-        { suite: 'suite | name', label: 'WORSE' },
+        {
+          suite: 'suite | name',
+          label: 'WORSE',
+          arms: {
+            base: ['1111111aaaa', '2222222bbbb'],
+            candidate: ['3333333cccc'],
+          },
+        },
       ])
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -219,16 +278,24 @@ describe('PairwiseReporter', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pairwise-reporter-'))
     const secret = 'x'.repeat(32)
     const verdict = structuredClone(confirmed)
-    verdict.confirmed[0]!.attempts[0]!.evidence = [`a source was missing\n${secret}`]
-    const withEvidence = [{
-      children: {
-        allSuites: () => [{
-          fullName: 'grounding suite',
-          meta: () => ({ pairwiseVerdict: suiteVerdictAnnotation(verdict) }),
-          children: { allTests: () => [] },
-        }],
+    verdict.confirmed[0]!.attempts[0]!.evidence = [
+      `a source was missing\n${secret}`,
+    ]
+    const withEvidence = [
+      {
+        children: {
+          allSuites: () => [
+            {
+              fullName: 'grounding suite',
+              meta: () => ({
+                pairwiseVerdict: suiteVerdictAnnotation(verdict),
+              }),
+              children: { allTests: () => [] },
+            },
+          ],
+        },
       },
-    }] as unknown as TestModule[]
+    ] as unknown as TestModule[]
     try {
       const path = join(dir, 'verdicts.json')
       const summaryPath = join(dir, 'summary.md')
@@ -237,7 +304,11 @@ describe('PairwiseReporter', () => {
       vi.spyOn(process.stdout, 'write').mockReturnValue(true)
       new PairwiseReporter().onTestRunEnd(withEvidence, [], 'failed')
       expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual([
-        { suite: 'grounding suite', label: 'WORSE' },
+        {
+          suite: 'grounding suite',
+          label: 'WORSE',
+          arms: { base: [], candidate: [] },
+        },
       ])
       const summary = readFileSync(summaryPath, 'utf8')
       expect(summary).toContain('a source was missing &#91;redacted&#93;')
@@ -257,6 +328,8 @@ describe('PairwiseReporter', () => {
       new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
       const [suite] = JSON.parse(readFileSync(path, 'utf8'))
       expect(suite.verdict.label).toBe('WORSE')
+      expect(suite.label).toBe('WORSE')
+      expect(suite.arms.candidate).toEqual(['3333333cccc'])
       expect(suite.verdict.confirmed).toEqual([
         {
           caseId: 'a1-baseline',

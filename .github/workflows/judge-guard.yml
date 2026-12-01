@@ -1,9 +1,10 @@
 name: Universal judge guard (shadow)
 
 # Judges a PR's agent changes on its own. It picks the suites the diff can reach
-# (an exact-path floor, plus a model picker for shared code that only adds), then
-# runs them inline against dev and this PR's preview, and puts the verdict in the
-# job summary and one upserted PR comment. The job is the check, "Universal judge
+# (an exact-path floor, plus a model picker bounded by code that only adds), skips
+# suites the preview cannot run or that dev's newer main would skew, then runs the
+# rest inline against dev and this PR's preview, and puts the verdict in the job
+# summary and one upserted PR comment. The job is the check, "Universal judge
 # (shadow)", and it stays green whatever the verdict.
 #
 # KILL SWITCH: the job runs only while the repository variable
@@ -20,16 +21,19 @@ name: Universal judge guard (shadow)
 # skipped.
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review, synchronize]
+    types: [opened, reopened, ready_for_review, synchronize, closed]
 
 # A workflow run joins its concurrency group before any job `if:` is evaluated,
 # so a draft, fork or disabled-switch push that the job skips would otherwise
 # cancel a run that already holds the group. Those fall back to a per-run group.
+# A close joins the PR's group on purpose, draft or not: it cancels the run that
+# is spending on a PR nobody will merge, and runs no job of its own.
 concurrency:
   group: >-
     ${{ (vars.JUDGE_GUARD_ENABLED == 'true'
-    && github.event.pull_request.draft == false
-    && github.event.pull_request.head.repo.fork == false)
+    && github.event.pull_request.head.repo.fork == false
+    && (github.event.action == 'closed'
+    || github.event.pull_request.draft == false))
     && format('judge-guard-pr-{0}', github.event.pull_request.number)
     || format('judge-guard-noop-{0}', github.run_id) }}
   cancel-in-progress: true
@@ -45,6 +49,7 @@ jobs:
     timeout-minutes: 150
     if: >-
       vars.JUDGE_GUARD_ENABLED == 'true' &&
+      github.event.action != 'closed' &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.fork == false
     steps:
@@ -89,12 +94,12 @@ jobs:
             echo "::notice::floor matched no suite; asking the picker about shared code"
           fi
 
-      # The picker always runs, floor or not: the case it exists for is a change
-      # to shared code, where the floor found nothing. The exception is the case
-      # scout's own PR, where its "when unsure, add it" rule would buy a run of
-      # two identical arms. `continue-on-error`: a workspace install failure must
-      # cost this run the picker's output, not the run, which falls back to the
-      # floor.
+      # The picker step always runs, floor or not: the case it exists for is a
+      # change to shared code, where the floor found nothing. It calls the model
+      # only when a changed file can reach a suite beyond the floor. The
+      # exception is the case scout's own PR, where both arms run the same agent
+      # code. `continue-on-error`: a workspace install failure must cost this
+      # run the picker's output, not the run, which falls back to the floor.
       - uses: ./.github/actions/setup-node-workspace
         if: steps.floor.outputs.cases_only != 'true'
         continue-on-error: true
@@ -178,6 +183,7 @@ jobs:
             merge="$(gh pr view "$PR_NUMBER" --json potentialMergeCommit --jq '.potentialMergeCommit.oid // empty' 2>/dev/null || true)"
             if [ -n "$got" ] && { [ "$got" = "$HEAD_SHA" ] || { [ -n "$merge" ] && [ "$got" = "$merge" ]; }; }; then
               echo "preview serving $got after ${SECONDS}s"
+              echo "served=$got" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             sleep 10
@@ -185,15 +191,40 @@ jobs:
           echo "::error::The candidate's preview is serving ${got:-nothing}, which is neither $HEAD_SHA nor its merge commit ${merge:-unknown}, after 600s."
           exit 1
 
+      # The candidate is main as of the preview's build plus this PR; the base
+      # is whatever main dev serves now. A suite whose own code differs between
+      # the two would be judged on someone else's merged change, so it is
+      # skipped. If the check itself fails, every planned suite runs and the
+      # comment says the skew is unknown.
+      - name: Check the base
+        id: base
+        if: steps.plan.outputs.suites != '' && steps.preview.outcome == 'success'
+        env:
+          GUARD_SUITES: ${{ steps.plan.outputs.suites }}
+          GUARD_SERVED_COMMIT: ${{ steps.preview.outputs.served }}
+          GUARD_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GUARD_EVAL_FILES_FILE: /tmp/guard-eval-files.txt
+          BASE_URL: https://gp-api-dev.goodparty.org
+        working-directory: packages/judge
+        run: |
+          set -euo pipefail
+          GUARD_DEV_COMMIT="$(curl -fsS --max-time 10 "$BASE_URL/v1/version" 2>/dev/null | jq -r '.commit // empty' 2>/dev/null || true)"
+          export GUARD_DEV_COMMIT
+          if ! npx tsx src/guard/baseSkewCli.ts; then
+            echo "suites=$GUARD_SUITES" >> "$GITHUB_OUTPUT"
+            echo "skew_note=The base check failed, so dev and this preview may differ in ways that are not this PR's." >> "$GITHUB_OUTPUT"
+          fi
+          echo "checked=true" >> "$GITHUB_OUTPUT"
+
       # `continue-on-error` is what keeps the check green in shadow.
       - name: Judge
         id: judge
-        if: steps.plan.outputs.suites != '' && steps.preview.outcome == 'success'
+        if: steps.base.outputs.suites != '' && steps.preview.outcome == 'success'
         continue-on-error: true
         env:
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          SUITES: ${{ steps.plan.outputs.suites }}
+          SUITES: ${{ steps.base.outputs.suites }}
           JUDGE_BASE_URL: https://gp-api-dev.goodparty.org
           JUDGE_CANDIDATE_URL: https://pr-${{ github.event.pull_request.number }}.preview.goodparty.org
           JUDGE_MODEL: anthropic/claude-sonnet-5-5
@@ -210,16 +241,28 @@ jobs:
           npm run eval -w packages/gp-api -- "${filters[@]}" \
             --reporter=github-actions --reporter=../judge/src/reporter.ts
 
+      # The suites judged are the base check's when it ran (possibly none, when
+      # skew skipped them all), and the plan's when the preview never came up.
       - name: Determine the verdict
         id: verdict
         if: ${{ !cancelled() && steps.plan.outputs.suites != '' }}
         continue-on-error: true
         env:
-          GUARD_SUITES: ${{ steps.plan.outputs.suites }}
+          BASE_CHECKED: ${{ steps.base.outputs.checked }}
+          BASE_SUITES: ${{ steps.base.outputs.suites }}
+          PLAN_SUITES: ${{ steps.plan.outputs.suites }}
           GUARD_VERDICTS_FILE: /tmp/guard-verdicts.json
+          GUARD_EVAL_FILES_FILE: /tmp/guard-eval-files.txt
           GUARD_PREVIEW_READY: ${{ steps.preview.outcome == 'success' }}
         working-directory: packages/judge
-        run: npx tsx src/guard/guardVerdictCli.ts
+        run: |
+          set -euo pipefail
+          if [ "$BASE_CHECKED" = "true" ]; then
+            export GUARD_SUITES="$BASE_SUITES"
+          else
+            export GUARD_SUITES="$PLAN_SUITES"
+          fi
+          npx tsx src/guard/guardVerdictCli.ts
 
       # One comment per PR, upserted by marker+author, so repeated pushes update
       # one comment rather than piling one on per push. Only posted when a suite
@@ -229,6 +272,9 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
           SUITES: ${{ steps.plan.outputs.suites }}
+          RAN: ${{ steps.base.outputs.checked == 'true' && steps.base.outputs.suites || 'none' }}
+          SKIPPED_NOTE: ${{ steps.picker.outputs.skipped_note }}
+          SKEW_NOTE: ${{ steps.base.outputs.skew_note }}
           OUTCOME: ${{ steps.verdict.outputs.outcome }}
           NOTE: ${{ steps.verdict.outputs.note }}
           PICKER_SUMMARY: ${{ steps.picker.outputs.summary }}
@@ -238,12 +284,20 @@ jobs:
             const issue_number = context.payload.pull_request.number
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
             const outcome = process.env.OUTCOME || 'judge crashed'
+            const skipped = [process.env.SKIPPED_NOTE, process.env.SKEW_NOTE]
+              .map((line) => (line || '').trim())
+              .filter((line) => line.length > 0)
             const body = [
               marker,
               '## Universal judge guard (shadow)',
               '',
               `**Suites reached:** \`${process.env.SUITES}\``,
               '',
+              `**Suites run:** \`${process.env.RAN || 'none'}\``,
+              '',
+              ...(skipped.length > 0
+                ? ['**Skipped:**', '', ...skipped.map((line) => `- ${line}`), '']
+                : []),
               `**Verdict:** ${outcome}`,
               '',
               process.env.NOTE || 'The judge reported no verdict.',
@@ -285,4 +339,39 @@ jobs:
               await post(github.rest.issues.updateComment, { comment_id: mine.id, body })
             } else {
               await post(github.rest.issues.createComment, { issue_number, body })
+            }
+
+      # A close or merge joins this PR's concurrency group and cancels the run.
+      # A cancel from a newer push leaves the comment for that push's run.
+      - name: Mark the comment stopped
+        if: cancelled()
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const marker = '<!-- universal-judge-guard -->'
+            const issue_number = context.payload.pull_request.number
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo,
+              pull_number: issue_number,
+            })
+            if (pr.state !== 'closed') return
+            const existing = await github.paginate(
+              github.rest.issues.listComments,
+              { ...context.repo, issue_number, per_page: 100 },
+            )
+            const mine = existing.find(
+              (c) => c.user?.login === 'github-actions[bot]' && c.body?.includes(marker),
+            )
+            if (!mine) return
+            const body = [
+              marker,
+              '## Universal judge guard (shadow)',
+              '',
+              'Stopped: the PR was merged or closed mid-run. No verdict.',
+            ].join('\n')
+            try {
+              await github.rest.issues.updateComment({ ...context.repo, comment_id: mine.id, body })
+            } catch (err) {
+              if (err.status !== 403) throw err
+              core.warning(`could not update the comment on #${issue_number} (HTTP 403).`)
             }
