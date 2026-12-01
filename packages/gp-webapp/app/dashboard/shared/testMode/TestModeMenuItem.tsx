@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { FlaskConicalIcon } from '@styleguide/components/ui/icons'
+import { cn } from '@styleguide/lib/utils'
 import { useUser } from '@shared/hooks/useUser'
 import { useIsImpersonating } from '@shared/hooks/useIsImpersonating'
 import { TestModeSheet } from './TestModeSheet'
@@ -22,13 +23,29 @@ export const TestModeMenuItem = (): React.JSX.Element | null => {
     <>
       <button
         type="button"
+        disabled={isImpersonating}
+        aria-describedby={isImpersonating ? 'test-mode-unavailable' : undefined}
         onClick={() => setSheetOpen(true)}
-        className="mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+        className={cn(
+          'mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground',
+          isImpersonating
+            ? 'cursor-not-allowed opacity-60'
+            : 'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+        )}
       >
         <FlaskConicalIcon className="size-4 shrink-0" aria-hidden />
         <span>Test mode</span>
       </button>
-      <TestModeSheet open={sheetOpen} onOpenChange={setSheetOpen} />
+      {isImpersonating ? (
+        <p
+          id="test-mode-unavailable"
+          className="mb-1 px-2 text-xs text-muted-foreground"
+        >
+          {TEST_MODE_IMPERSONATION_NOTICE}
+        </p>
+      ) : (
+        <TestModeSheet open={sheetOpen} onOpenChange={setSheetOpen} />
+      )}
     </>
   )
 }
