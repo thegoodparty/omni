@@ -3,7 +3,7 @@ title: A judge attempt renews its test user's token rather than reusing one fore
 status: active
 decided_by: [agent]
 date: 2026-12-01
-code: []
+code: ['#4149']
 scope:
   - packages/judge/src/arm.ts
   - packages/test-users/src/createTestUser.ts
