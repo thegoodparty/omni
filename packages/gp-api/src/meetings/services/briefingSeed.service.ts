@@ -109,9 +109,9 @@ export class BriefingSeedService extends createPrismaBase(
     const artifact = buildArtifact(body)
     const serialized = JSON.stringify(artifact)
 
-    // The upload has to happen before either pointer row is committed. Both
-    // pointer columns are NOT NULL and every reader goes straight to S3, so a
-    // committed row whose object is absent is a dead end for that (office,
+    // The upload has to happen before either pointer row is committed. A
+    // seeded row names an object and a reader with no JSONB cache goes to S3,
+    // so a committed row whose object is absent is a dead end for that (office,
     // date) that nothing in the product can repair — the endpoint fails on
     // every request until someone re-seeds or edits the database by hand. With
     // the writes ordered the other way around, one failed PUT was enough to
@@ -173,6 +173,10 @@ export class BriefingSeedService extends createPrismaBase(
           meetingTime: body.meetingTime,
           meetingTimezone: body.meetingTimezone,
           experimentRunId: run.runId,
+          // The seed mints an ExperimentRun for its row, so the other
+          // provenance column stays clear: exactly one names the run that
+          // produced the row.
+          agentRunId: null,
           artifactBucket: SEED_BUCKET,
           artifactKey,
           artifact: artifactJson,
@@ -181,6 +185,7 @@ export class BriefingSeedService extends createPrismaBase(
           meetingTime: body.meetingTime,
           meetingTimezone: body.meetingTimezone,
           experimentRunId: run.runId,
+          agentRunId: null,
           artifactBucket: SEED_BUCKET,
           artifactKey,
           artifact: artifactJson,

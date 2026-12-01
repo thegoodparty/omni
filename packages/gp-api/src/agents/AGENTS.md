@@ -281,6 +281,16 @@ d.Residence_Addresses_State = 'IL'`), so a SELECT that reads the table may
    `communityIssueDispatch.service.ts` for two that have been). A gate left on
    the old table is a duplicate-dispatch bug: it sees no runs and lets the type
    run again.
+   - **The row shape lands first, in its own release.** The nullable provenance
+     columns (an `agentRunId` beside `experimentRunId`) and the reader that
+     copes with either — `artifact` JSONB first, the S3 object as fallback — go
+     in a compatibility PR merged ahead of the migration, carrying no switch and
+     no new writer, exactly the way `OrdinanceCodeRecord` and `MeetingBriefing`
+     did. `migrate deploy` runs on each new task while the previous release's
+     tasks are still draining, so a schema change and the code that depends on
+     it in one deploy have a window only the old release can serve
+     ([`docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md`](../../../docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md)).
+     Landing the additive half alone leaves the migration PR purely code.
    - Those readers pick one table from `runsOnGpApi`, which makes the flip
      atomic. A migration's rollback is reverting its list lines, and that
      restores the old engine only if its readers can read that engine's runs.

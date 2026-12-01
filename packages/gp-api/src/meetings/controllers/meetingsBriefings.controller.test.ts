@@ -783,8 +783,9 @@ const seedBriefing = async (
   orgSlug: string,
   options: {
     meetingDate: string
-    artifactBucket: string
-    artifactKey: string
+    artifactBucket: string | null
+    artifactKey: string | null
+    artifact?: PrismaJson.MeetingBriefingArtifact
   },
 ) => {
   const briefingRun = await service.prisma.experimentRun.create({
@@ -803,6 +804,7 @@ const seedBriefing = async (
       experimentRunId: briefingRun.runId,
       artifactBucket: options.artifactBucket,
       artifactKey: options.artifactKey,
+      ...(options.artifact ? { artifact: options.artifact } : {}),
     },
   })
 }
@@ -901,6 +903,47 @@ describe('GET /v1/meetings/:date/briefing', () => {
       status: 'briefing_ready',
       briefing_id: seeded.id,
     })
+  })
+
+  it('returns the JSONB artifact of a native row with both S3 pointers null', async () => {
+    const orgSlug = 'eo-native-row'
+    const eo = await seedElectedOffice(orgSlug)
+    const seeded = await seedBriefing(eo.id, orgSlug, {
+      meetingDate: '2026-06-08',
+      artifactBucket: null,
+      artifactKey: null,
+      artifact: validBriefingArtifact,
+    })
+    const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
+
+    const result = await service.client.get(
+      '/v1/meetings/2026-06-08/briefing',
+      { headers: { 'x-organization-slug': orgSlug } },
+    )
+
+    expect(result.status).toBe(200)
+    expect(result.data).toEqual({
+      ...validBriefingArtifact,
+      briefing_id: seeded.id,
+    })
+    expect(getFile).not.toHaveBeenCalled()
+  })
+
+  it('returns 404 for a row with neither a JSONB artifact nor pointers', async () => {
+    const orgSlug = 'eo-no-artifact'
+    const eo = await seedElectedOffice(orgSlug)
+    await seedBriefing(eo.id, orgSlug, {
+      meetingDate: '2026-06-08',
+      artifactBucket: null,
+      artifactKey: null,
+    })
+
+    const result = await service.client.get(
+      '/v1/meetings/2026-06-08/briefing',
+      { headers: { 'x-organization-slug': orgSlug } },
+    )
+
+    expect(result.status).toBe(404)
   })
 
   it('returns the parsed briefing artifact on success', async () => {
