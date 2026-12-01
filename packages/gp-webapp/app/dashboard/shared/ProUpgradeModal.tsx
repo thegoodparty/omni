@@ -5,14 +5,19 @@ import H1 from '@shared/typography/H1'
 import Body2 from '@shared/typography/Body2'
 import { Button } from '@styleguide'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { FREE_TEXTS_OFFER } from '../outreach/constants'
 import { EVENTS, trackEvent, buildTrackingAttrs } from 'helpers/analyticsHelper'
 import { useEffect } from 'react'
 import { useCampaign } from '@shared/hooks/useCampaign'
 import { useUser } from '@shared/hooks/useUser'
 import { useContextualPlanPitch } from 'app/dashboard/shared/plan/usePlanPitch'
-import { SeeAllPlansLink } from 'app/dashboard/shared/plan/SeeAllPlansLink'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
+import { ProGateDialog } from 'app/dashboard/outreach/v2/gate/ProGateDialog'
+import {
+  EXPLAINER_COPY,
+  generalGateTitle,
+} from 'app/dashboard/outreach/v2/gate/gateCopy'
 import {
   proUpgradeHref,
   type ProUpgradeSource,
@@ -52,7 +57,8 @@ export function ProUpgradeModal({
   defaultTrackingEnabled = false,
   trackingAttrs = {},
   source = 'direct',
-}: ProUpgradeModalProps): React.JSX.Element {
+}: ProUpgradeModalProps): React.JSX.Element | null {
+  const router = useRouter()
   const [user] = useUser()
   const [campaign] = useCampaign()
   const sessionCount = user?.metaData?.sessionCount || 0
@@ -63,7 +69,6 @@ export function ProUpgradeModal({
   const { smsCompliance } = useSmsCompliance()
   const smsClosed = smsCompliance === 'closed'
   const planPitch = useContextualPlanPitch()
-  const planName = planPitch.enabled ? planPitch.name : 'Pro'
 
   let title: string,
     description: string,
@@ -73,7 +78,7 @@ export function ProUpgradeModal({
 
   switch (variant) {
     case VARIANTS.First:
-      title = `Upgrade to GoodParty.org ${planName}`
+      title = 'Upgrade to GoodParty.org Pro'
       description =
         'Instant access to voter data and tools to connect with your community:'
       items = [
@@ -95,14 +100,12 @@ export function ProUpgradeModal({
           <span className="font-bold">canvassing tools</span>
         </>,
       ]
-      highlight = planPitch.enabled
-        ? `Start today for ${planPitch.price}.`
-        : 'Start today for just $10/month.'
+      highlight = 'Start today for just $10/month.'
       cta = 'Upgrade now'
       break
     case VARIANTS.Second_NonViable:
-      title = `Get ${planName} voter data and tools`
-      description = `Join GoodParty.org ${planName} today to get:`
+      title = 'Get Pro voter data and tools'
+      description = 'Join GoodParty.org Pro today to get:'
       items = [
         <>
           <span className="font-bold">Unlimited voter files</span> tailored to
@@ -125,23 +128,16 @@ export function ProUpgradeModal({
         ),
       ]
       highlight = null
-      cta = planPitch.enabled
-        ? `Upgrade for ${planPitch.price}`
-        : 'Upgrade for $10/month'
+      cta = 'Upgrade for $10/month'
       break
     case VARIANTS.Second_Viable:
-      title = `Boost your campaign with ${planName}`
-      description = `Join GoodParty.org ${planName} today to get:`
+      title = 'Boost your campaign with Pro'
+      description = 'Join GoodParty.org Pro today to get:'
       items = [
         smsClosed ? (
           <>
             <span className="font-bold">Voice and door-knocking</span> tools for
             outreach
-          </>
-        ) : planPitch.enabled ? (
-          <>
-            <span className="font-bold">{planPitch.credit}</span> in outreach
-            credit
           </>
         ) : (
           <>
@@ -151,19 +147,15 @@ export function ProUpgradeModal({
         ),
         <>One-on-one access to political analysts</>,
       ]
-      highlight = planPitch.enabled
-        ? `Start today for ${planPitch.price}.`
-        : smsClosed
-          ? 'Start today for just $10/month.'
-          : 'Upgrade today to claim your free benefits.'
-      cta = planPitch.enabled
-        ? `Upgrade for ${planPitch.price}`
-        : 'Upgrade for $10/month'
+      highlight = smsClosed
+        ? 'Start today for just $10/month.'
+        : 'Upgrade today to claim your free benefits.'
+      cta = 'Upgrade for $10/month'
       break
     case VARIANTS.Third:
     default:
-      title = `Win with GoodParty.org ${planName}!`
-      description = `Winning candidates used ${planName} tools to:`
+      title = 'Win with GoodParty.org Pro!'
+      description = 'Winning candidates used Pro tools to:'
       items = [
         <>
           <span className="font-bold">Target</span>&nbsp;the right voters
@@ -176,9 +168,7 @@ export function ProUpgradeModal({
           early voting
         </>,
       ]
-      highlight = planPitch.enabled
-        ? `Join them today for ${planPitch.price}.`
-        : 'Join them today for just $10/month.'
+      highlight = 'Join them today for just $10/month.'
       cta = 'Upgrade now'
       break
   }
@@ -235,6 +225,41 @@ export function ProUpgradeModal({
     }
   }
 
+  // Until the pricing flag settles, rendering would flash the legacy $10
+  // checklist before the gate replaces it.
+  if (!planPitch.ready) return null
+
+  // Flag on, the popup is the same Pro pitch as the in-flow gates, one pitch
+  // for every session tier. `variant` still names the tier on the events.
+  if (planPitch.enabled) {
+    const joinLabel = EXPLAINER_COPY.planCtaJoin(
+      planPitch.name,
+      planPitch.price,
+    )
+    const handleJoin = (): void => {
+      handleUpgradeLinkClick()
+      router.push(
+        proUpgradeHref(
+          { source, channel: 'generic', cta: joinLabel },
+          { plan: planPitch.plan },
+        ),
+      )
+    }
+    return (
+      <ProGateDialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) handleClose()
+        }}
+        channel="general"
+        title={generalGateTitle(planPitch.name)}
+        ctaLabel={joinLabel}
+        onJoin={handleJoin}
+        onSeeAllPlans={handleSeeAllPlansClick}
+      />
+    )
+  }
+
   return (
     <Modal
       open={open}
@@ -273,14 +298,6 @@ export function ProUpgradeModal({
             {cta}
           </Link>
         </Button>
-        {planPitch.enabled && (
-          <div className="mt-4">
-            <SeeAllPlansLink
-              href={planPitch.allPlansHref}
-              onClick={handleSeeAllPlansClick}
-            />
-          </div>
-        )}
       </div>
     </Modal>
   )

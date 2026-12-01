@@ -27,6 +27,8 @@ import {
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
 import { useContextualPlanPitch } from 'app/dashboard/shared/plan/usePlanPitch'
 import {
+  GENERAL_PRO_COPY,
+  GENERAL_PRO_COPY_SMS_CLOSED,
   PITCH_PANEL_COPY,
   PLAN_BONUS_PILL,
   PRO_COPY,
@@ -45,6 +47,7 @@ const CHANNEL_ICON: Record<
   door: DoorOpenIcon,
   'phone-bank': HeadsetIcon,
   'voter-data': UsersIcon,
+  general: UsersIcon,
 }
 
 // Each channel's tint: the design's `CHANNEL_TINT`, a brand-palette 200 step
@@ -86,6 +89,14 @@ const CHANNEL_TINT: Record<
     circle: 'bg-brand-midnight-200',
     check: 'bg-brand-midnight-200/55',
   },
+  // No channel has a tint of its own for Pro as a whole, so the general pitch
+  // borrows voter data's, the first thing it sells.
+  general: {
+    border: 'border-brand-midnight-200',
+    header: 'bg-brand-midnight-200/45',
+    circle: 'bg-brand-midnight-200',
+    check: 'bg-brand-midnight-200/55',
+  },
 }
 
 interface ProPitchPanelProps {
@@ -114,7 +125,11 @@ export const ProPitchPanel = ({
     ? PRO_COPY_SMS_CLOSED
     : channel === 'voter-data'
       ? VOTER_DATA_PRO_COPY
-      : PRO_COPY[channel]
+      : channel === 'general'
+        ? smsClosed
+          ? GENERAL_PRO_COPY_SMS_CLOSED
+          : GENERAL_PRO_COPY
+        : PRO_COPY[channel]
   const pitch = planPitch.enabled
     ? withPlanPriceBullet(baseCopy, planPitch)
     : baseCopy

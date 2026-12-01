@@ -342,7 +342,8 @@ announced. Every closed reason is `SMS_CUTOFF_COPY.closedReason` ("The
   with the closed reason, for every channel. `shared/P2PUpgradeModal`
   (every line sells texting) never opens once closed, and
   `shared/ProUpgradeModal` swaps its texting lines for voicemail and
-  door-knocking ones.
+  door-knocking ones (flag on, its `general` pitch reads
+  `GENERAL_PRO_COPY_SMS_CLOSED`).
 - **Analytics.** The notice fires `Outreach - SMS Cutoff Notice Viewed` /
   `Completed` itself, with `surface`; a host fires nothing. Its robocall,
   phone banking and social links reopen this hub with `?compose=`, so a host
