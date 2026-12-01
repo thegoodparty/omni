@@ -21,6 +21,11 @@ export {
   meetingBriefingDatabricksTables,
 } from './meetingBriefingScope'
 import { MEETING_BRIEFING_PROMPT } from './meetingBriefing.prompt'
+import {
+  readEvidenceFrom,
+  unsupportedMonthDayRefusal,
+  unsupportedQuoteRefusal,
+} from './packetEvidence'
 import { readAgenda } from './readAgenda.tool'
 import { sentimentMean } from './sentimentMean.tool'
 import {
@@ -178,8 +183,18 @@ export const meetingBriefingAgent = defineAgent({
       scope: meetingBriefingDatabricksScope,
     }),
   },
-  validateOutput: (output, observed) =>
-    unsupportedMeanRefusal(output.items, observed),
+  validateOutput: (output, observed) => {
+    const unsupportedMean = unsupportedMeanRefusal(output.items, observed)
+    if (unsupportedMean !== null) return unsupportedMean
+    // Everything below compares the artifact with what the run actually read.
+    // A source never read cannot be checked, so it is left alone; only a chunk
+    // claiming to quote a page that WAS read is held to it.
+    const evidence = readEvidenceFrom(observed)
+    return (
+      unsupportedQuoteRefusal(output.items, evidence) ??
+      unsupportedMonthDayRefusal(output.items, evidence, output.meeting_date)
+    )
+  },
   onArtifact: (output, run, { get }) =>
     get(MeetingBriefingsService).onBriefingArtifact(
       { runId: run.runId, organizationSlug: run.input.organizationSlug },
