@@ -257,7 +257,7 @@ describe('POST /draft (AI draft)', () => {
       buttonLabel: 'Save your spot',
       content: {
         layout: 'photo_letter',
-        theme: 'cyan',
+        theme: 'teal',
         subject: 'Join us Thursday',
         blocks: [
           { type: 'heading', text: 'Town hall', level: 1 },

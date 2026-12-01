@@ -11,6 +11,7 @@ import {
 import { EMAIL_POSTAL_ADDRESS } from './emailTemplate.const'
 import type { EmailTemplateContext } from './emailTemplate.types'
 import { renderEmailTemplate } from './renderEmailTemplate'
+import { fillEmailVariables } from './emailVariables.util'
 
 const WIN: EmailTemplateContext = {
   senderName: 'Renee Wells',
@@ -243,7 +244,7 @@ describe('renderEmailTemplate', () => {
 
   describe('photo_letter', () => {
     const example = EMAIL_CONTENT_EXAMPLES.photo_letter.win
-    const colors = EMAIL_THEMES.cyan.colors
+    const colors = EMAIL_THEMES.teal.colors
 
     it('renders the fixed letter', async () => {
       expect(await renderEmailTemplate(example, WIN)).toMatchSnapshot()
@@ -272,6 +273,40 @@ describe('renderEmailTemplate', () => {
       expect(order).not.toContain(-1)
       expect(order).toEqual([...order].sort((a, b) => a - b))
       expect(html).toMatch(new RegExp(`<body[^>]*bgcolor="${colors.bg}"`))
+    })
+
+    it('drops an empty name with the space before it', async () => {
+      const content = {
+        ...example,
+        subject: 'For you {{first_name}}',
+        blocks: example.blocks.map((block) =>
+          block.type === 'paragraph'
+            ? { ...block, text: `Hello {{first_name}} {{last_name}}, thanks` }
+            : block,
+        ),
+      }
+      const { html, text, subject } = await renderEmailTemplate(content, WIN)
+      expect(html).toContain(
+        'Hello{{#if first_name}} {{first_name}}{{/if}}{{#if last_name}} {{last_name}}{{/if}}, thanks',
+      )
+      const empty = { first_name: '', last_name: '', unsubscribe_url: '#' }
+      expect(fillEmailVariables(text, empty, (v) => v)).toContain(
+        'Hello, thanks',
+      )
+      expect(fillEmailVariables(subject, empty, (v) => v)).toBe('For you')
+      const named = { first_name: 'Maria', last_name: '', unsubscribe_url: '#' }
+      expect(fillEmailVariables(text, named, (v) => v)).toContain(
+        'Hello Maria, thanks',
+      )
+    })
+
+    it('keeps names as they are in the original presets', async () => {
+      const content = {
+        ...EMAIL_CONTENT_EXAMPLES.personal_letter.win,
+        subject: 'For you {{first_name}}',
+      }
+      const { subject } = await renderEmailTemplate(content, WIN)
+      expect(subject).toBe('For you {{first_name}}')
     })
 
     it('fills the text column with both photos at 8px corners', async () => {
