@@ -131,6 +131,28 @@ describe('HeightTransition', () => {
     expect(glide.playState).toBe('idle')
   })
 
+  it('waits for fonts before it animates anything', async () => {
+    let fontsLoaded: () => void = () => {}
+    const ready = new Promise<void>((r) => (fontsLoaded = r))
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { ready },
+    })
+    render(
+      <HeightTransition>
+        <p>Body</p>
+      </HeightTransition>,
+    )
+    await resize(100)
+    await resize(120)
+    expect(animate).not.toHaveBeenCalled()
+    fontsLoaded()
+    await settle()
+    await resize(180)
+    expect(heights()).toEqual([['120px', '180px']])
+    Reflect.deleteProperty(document, 'fonts')
+  })
+
   it("doesn't animate the first size it measures", async () => {
     render(
       <HeightTransition>
