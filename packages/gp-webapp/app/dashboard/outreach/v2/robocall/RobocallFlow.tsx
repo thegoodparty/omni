@@ -822,7 +822,7 @@ export const RobocallFlow = ({
       draftFields(audience.selectedListId, audioKey, callbackNumber),
     )
     if (saved) savedAudioKeyRef.current = audioKey
-    return saved
+    return saved !== null
   }
 
   // A new purpose, or backing out of compose, drops the recording: it was

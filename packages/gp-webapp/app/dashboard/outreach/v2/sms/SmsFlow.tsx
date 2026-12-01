@@ -2105,7 +2105,7 @@ export const SmsFlow = ({
       changedImage,
     )
     if (saved && changedImage) lastSavedImageRef.current = changedImage
-    return saved
+    return saved !== null
   }
 
   // Resume's schedule advance: the audience and the message were settled

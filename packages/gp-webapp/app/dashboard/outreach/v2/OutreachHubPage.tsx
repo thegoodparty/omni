@@ -87,12 +87,14 @@ export interface OutreachHubPageProps {
 }
 
 const OutreachHubContent = ({
+  campaign,
   tcrCompliance,
   preselectedListId,
   preselectedRecommendedVariant,
   initialOutreachId,
 }: Pick<
   OutreachHubPageProps,
+  | 'campaign'
   | 'tcrCompliance'
   | 'preselectedListId'
   | 'preselectedRecommendedVariant'
@@ -140,8 +142,12 @@ const OutreachHubContent = ({
 
   // A free campaign keeps one draft per channel, so a tile reopens it. A paid
   // one can hold several, so a tile always starts a new send and each draft
-  // reopens from its own row. Unknown membership reads as free, the old way.
-  const keepsOneDraft = membership === null || membership.tier === 'free'
+  // reopens from its own row. Membership loads after the campaign, and a
+  // deep link can open a flow before it lands, so until then the campaign's
+  // own Pro flag (the one gp-api caps drafts by) answers.
+  const keepsOneDraft = membership
+    ? membership.tier === 'free'
+    : !campaign.isPro
   const channelDraft = useCallback(
     (channel: DraftChannel) =>
       keepsOneDraft
@@ -522,6 +528,7 @@ export const OutreachHubPage = ({
       >
         <OutreachHubContent
           {...{
+            campaign,
             tcrCompliance,
             preselectedListId,
             preselectedRecommendedVariant,

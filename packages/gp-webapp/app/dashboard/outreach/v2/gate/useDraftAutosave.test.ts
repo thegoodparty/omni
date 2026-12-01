@@ -16,8 +16,7 @@ const deferred = <T>() => {
 
 const setup = (
   create: () => Promise<CreateOutreachDraftResult | null>,
-  update: (id: number) => Promise<OutreachDetail | null> = (id) =>
-    Promise.resolve(detail(id)),
+  update: (id: number) => Promise<boolean | null> = () => Promise.resolve(true),
 ) => {
   const updateMock = vi.fn(update)
   const createMock = vi.fn(create)
@@ -36,6 +35,36 @@ const setup = (
 }
 
 describe('useDraftAutosave', () => {
+  it('counts an update with nothing to save yet as saved', async () => {
+    const { result } = setup(
+      () => Promise.resolve({ draft: detail(55), conflictId: null }),
+      () => Promise.resolve(null),
+    )
+    await act(async () => {
+      await result.current.save()
+    })
+
+    await act(async () => {
+      expect(await result.current.save()).toBe(true)
+    })
+    expect(result.current.failed).toBe(false)
+  })
+
+  it('fails when the update does', async () => {
+    const { result } = setup(
+      () => Promise.resolve({ draft: detail(55), conflictId: null }),
+      () => Promise.resolve(false),
+    )
+    await act(async () => {
+      await result.current.save()
+    })
+
+    await act(async () => {
+      expect(await result.current.save()).toBe(false)
+    })
+    expect(result.current.failed).toBe(true)
+  })
+
   it('carries on saving the draft a 409 names', async () => {
     const { result, createMock, updateMock } = setup(() =>
       Promise.resolve({ draft: null, conflictId: 55 }),

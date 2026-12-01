@@ -20,8 +20,10 @@ interface UseDraftAutosaveParams {
   // The channel's first write. `null` means there is nothing to save yet
   // (no audience, image or recording), which is not a failure.
   create: () => Promise<CreateOutreachDraftResult | null>
-  // Every later write: a full replace of the draft with this id.
-  update: (id: number) => Promise<OutreachDetail | null>
+  // Every later write: a full replace of the draft with this id. Resolves
+  // whether it saved, or `null` when there is nothing to save yet (a reopened
+  // draft whose list has not loaded), which is not a failure either.
+  update: (id: number) => Promise<boolean | null>
   onCreated?: (draft: OutreachDetail) => void
 }
 
@@ -73,8 +75,8 @@ export const useDraftAutosave = ({
     async (generation: number): Promise<boolean> => {
       const id = draftIdRef.current
       if (id !== null) {
-        const saved = await update(id).catch(() => null)
-        return saved !== null
+        const saved = await update(id).catch(() => false)
+        return saved !== false
       }
       const result = await create()
       if (generation !== generationRef.current) return true
