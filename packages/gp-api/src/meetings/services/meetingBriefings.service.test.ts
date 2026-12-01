@@ -2896,6 +2896,41 @@ describe('publication gate: ready briefings must show an available agenda', () =
       )
     })
 
+    it('says a discovered agenda is not published yet, not that the official supplied a bad packet', async () => {
+      // No upload row: this run discovered the agenda, so its placeholder is
+      // the cron's normal "check back" state. The reason must not read as the
+      // official's fault, or the page asks them to fix a document they never
+      // gave us.
+      const { eo, briefingRun } = await setupRun({
+        briefing_status: 'awaiting_agenda',
+        run_metadata: {
+          agenda_packet_url: null,
+          discovered_agenda_location: 'https://city.gov/agendas',
+          packet_stated_meeting_date: null,
+          packet_date_verification: 'unavailable',
+          run_decisions: [
+            {
+              timestamp: '2026-06-09T00:00:00.000Z',
+              decision: 'channel_0_confirmed_no_agenda_yet',
+              reason: 'the index listed the meeting with no packet link',
+            },
+          ],
+        },
+      })
+      await complete(briefingRun)
+      expect(await rowFor(eo.id)).toBeNull()
+      const upload = await service.prisma.userAgendaUpload.findUnique({
+        where: {
+          electedOfficeId_meetingDate: {
+            electedOfficeId: eo.id,
+            meetingDate: new Date(MEETING_DATE),
+          },
+        },
+      })
+      // There is no row to write a reason onto, and none is invented.
+      expect(upload).toBeNull()
+    })
+
     it('records the placeholder status when a pasted packet ends awaiting_agenda with no date read', async () => {
       const { eo, briefingRun } = await setupRun({
         briefing_status: 'awaiting_agenda',
@@ -2920,13 +2955,16 @@ describe('publication gate: ready briefings must show an available agenda', () =
           },
         },
       })
-      expect(upload?.refusalReason).toBe('no_briefing:awaiting_agenda')
+      // This run was dispatched by the official's own packet, so the reason
+      // says the DOCUMENT was unusable rather than that the agenda is not
+      // published yet — the page has to ask them for a different file.
+      expect(upload?.refusalReason).toBe('upload_incomplete:awaiting_agenda')
       expect(trackSpy).toHaveBeenCalledWith(
         service.user.id,
         'Briefing Assistant - Agenda Not Created',
         expect.objectContaining({
           briefingStatus: 'awaiting_agenda',
-          refusalReason: 'no_briefing:awaiting_agenda',
+          refusalReason: 'upload_incomplete:awaiting_agenda',
         }),
       )
     })
@@ -2952,7 +2990,7 @@ describe('publication gate: ready briefings must show an available agenda', () =
           },
         },
       })
-      expect(upload?.refusalReason).toBe('no_briefing:no_meeting_found')
+      expect(upload?.refusalReason).toBe('upload_incomplete:no_meeting_found')
     })
 
     it('names the mismatch without a date when the run flagged one but read none', async () => {
@@ -3151,6 +3189,156 @@ describe('publication gate: ready briefings must show an available agenda', () =
         }),
       )
       await uploadRowFor(eo.id, briefingRun.runId)
+      await complete(briefingRun)
+      expect(await rowFor(eo.id)).not.toBeNull()
+    })
+
+    // The race the binding exists to close, written out rather than hoped at:
+    // a newer submission rewrites the slot, the older run's status is then
+    // flipped back to RUNNING by the engine's own bookkeeping, and the older
+    // run finishes last. Before submission ids, every one of those steps
+    // succeeded and the replaced document's briefing became the row.
+    it('publishes nothing when a newer submission replaced the slot and the older run is resurrected', async () => {
+      const { eo, briefingRun } = await setupRun(userProvided({}))
+      const newer = await service.prisma.experimentRun.create({
+        data: {
+          organizationSlug: briefingRun.organizationSlug,
+          experimentType: 'meeting_briefing',
+          status: ExperimentRunStatus.RUNNING,
+          params: { meetingDate: MEETING_DATE },
+        },
+      })
+      // The newer submission owns the slot now, under its own id.
+      await service.prisma.userAgendaUpload.create({
+        data: {
+          electedOfficeId: eo.id,
+          meetingDate: new Date(MEETING_DATE),
+          source: 'URL',
+          sourceUrl: 'https://example.gov/newer.pdf',
+          uploadedByUserId: service.user.id,
+          experimentRunId: newer.runId,
+          submissionId: 'submission-newer',
+        },
+      })
+      // The engine resurrects the older run: exactly what `execute` used to do
+      // unconditionally after its read.
+      await service.prisma.experimentRun.update({
+        where: { runId: briefingRun.runId },
+        data: { status: ExperimentRunStatus.RUNNING },
+      })
+
+      await complete(briefingRun)
+
+      // No briefing row, and no refusal written onto the slot either: the row
+      // belongs to the other submission, so this run may not speak for it.
+      expect(await rowFor(eo.id)).toBeNull()
+      const upload = await service.prisma.userAgendaUpload.findFirstOrThrow({
+        where: { electedOfficeId: eo.id, meetingDate: new Date(MEETING_DATE) },
+      })
+      expect(upload.submissionId).toBe('submission-newer')
+      expect(upload.experimentRunId).toBe(newer.runId)
+      expect(upload.refusalReason).toBeNull()
+    })
+
+    it('publishes nothing for a run whose slot row was rewritten, even as a placeholder', async () => {
+      const { eo, briefingRun } = await setupRun({
+        ...userProvided({
+          discovered_agenda_location: 'https://example.gov/agendas',
+        }),
+        briefing_status: 'awaiting_agenda',
+        claims: [],
+        items: [
+          {
+            id: 'item_001',
+            item_number: null,
+            title: 'Agenda not yet published',
+            tier: 'standard',
+            vote_required: false,
+            tier_reason: ['placeholder'],
+            display: {
+              summary: 'The agenda has not been published yet.',
+              constituent_sentiment: null,
+              recent_news: null,
+              budget_impact: null,
+              talking_points: null,
+            },
+            research: {
+              raw_context: [
+                {
+                  chunk_id: 'item_001_p001',
+                  item_id: 'item_001',
+                  item_title: 'Agenda not yet published',
+                  tier: 'standard',
+                  source_id: 'src_001',
+                  pages: [1],
+                  text: 'The calendar lists the meeting with no packet link.',
+                },
+              ],
+              full_treatment: null,
+            },
+          },
+        ],
+      })
+      await service.prisma.userAgendaUpload.create({
+        data: {
+          electedOfficeId: eo.id,
+          meetingDate: new Date(MEETING_DATE),
+          source: 'URL',
+          sourceUrl: 'https://example.gov/newer.pdf',
+          uploadedByUserId: service.user.id,
+          experimentRunId: null,
+          submissionId: 'submission-newer',
+        },
+      })
+      // A user-supplied dispatch writes the document into the run's own params
+      // (`agendaPacketUrl` here, `_input_files` for an upload), and that is how
+      // a replaced run is told apart from the cron's. The fixture has to carry
+      // it too, or it is modelling a run that never had a document.
+      const replaced = await service.prisma.experimentRun.update({
+        where: { runId: briefingRun.runId },
+        data: {
+          params: {
+            elected_office_id: eo.id,
+            meetingDate: MEETING_DATE,
+            agendaPacketUrl: 'https://example.gov/pasted.pdf',
+          },
+        },
+      })
+      await complete(replaced)
+      const upload = await service.prisma.userAgendaUpload.findFirstOrThrow({
+        where: { electedOfficeId: eo.id, meetingDate: new Date(MEETING_DATE) },
+      })
+      // A replaced run's placeholder must not mark the official's current
+      // document as incomplete — that is what left the page asking for a file
+      // they had already replaced.
+      expect(upload.refusalReason).toBeNull()
+      expect(await rowFor(eo.id)).toBeNull()
+      // The location hint is the write only the binding gate protects: no row
+      // is written for a placeholder, and the upstream "is this run's row"
+      // lookups do not cover a hint, so a hint landing here is proof the gate
+      // ran. A replaced run must not steer the next one either.
+      expect(
+        await service.prisma.meetingResourceLocation.count({
+          where: { electedOfficeId: eo.id },
+        }),
+      ).toBe(0)
+    })
+
+    it('still publishes an auto run whose own date has an unrelated upload row', async () => {
+      // Auto runs are bound to nothing: a discovered agenda on this date must
+      // not be blocked by an upload row the official left for another meeting.
+      const { eo, briefingRun } = await setupRun(readyWith({}))
+      await service.prisma.userAgendaUpload.create({
+        data: {
+          electedOfficeId: eo.id,
+          meetingDate: new Date('2026-07-20'),
+          source: 'URL',
+          sourceUrl: 'https://example.gov/other-date.pdf',
+          uploadedByUserId: service.user.id,
+          experimentRunId: null,
+          submissionId: 'submission-other-date',
+        },
+      })
       await complete(briefingRun)
       expect(await rowFor(eo.id)).not.toBeNull()
     })

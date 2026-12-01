@@ -60,6 +60,9 @@ export type UserAgendaFinalizeRequest = z.infer<
   typeof UserAgendaFinalizeRequestSchema
 >
 
+// The run this upload dispatched. The key keeps its historical name so no
+// caller has to change: it has always carried a run id, and whether that run
+// lives on the PMF Engine's table or gp-api's is not the caller's concern.
 export const UserAgendaFinalizeResponseSchema = z.object({
   experimentRunId: z.string(),
   status: z.literal('processing'),

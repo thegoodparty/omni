@@ -125,10 +125,17 @@ export const markdownFromHtml = (html: string): string =>
 // one bad URL does not end a run.
 @Injectable()
 export class AgentWebService {
-  async get(ctx: ToolContext, url: string): Promise<WebResponse | WebFailure> {
+  // `maxBytes` is the caller's own cap, for a document that is legitimately
+  // larger than a page (a compiled council packet). It is never a way around
+  // the guard: the same private-address check runs on every hop first.
+  async get(
+    ctx: ToolContext,
+    url: string,
+    maxBytes: number = MAX_BYTES,
+  ): Promise<WebResponse | WebFailure> {
     const refused = urlRefusal(url)
     if (refused) return refused
-    const response = await this.follow('GET', url, ctx.signal)
+    const response = await this.follow('GET', url, ctx.signal, maxBytes)
     if (!response.ok) return response
     return { ...response, via: 'http' }
   }
@@ -150,6 +157,7 @@ export class AgentWebService {
     method: 'GET' | 'HEAD',
     url: string,
     signal: AbortSignal,
+    maxBytes: number = MAX_BYTES,
   ): Promise<Omit<WebResponse, 'via'> | WebFailure> {
     let current = url
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
@@ -157,7 +165,7 @@ export class AgentWebService {
       if (refused) return refused
       let hop: WebHop
       try {
-        hop = await this.request(method, current, signal)
+        hop = await this.request(method, current, signal, undefined, maxBytes)
       } catch (err) {
         return failureFor(err)
       }
@@ -181,11 +189,15 @@ export class AgentWebService {
   }
 
   // The only network call. Tests replace it.
+  // `deadlineMs` keeps its position in the signature. `maxBytes` is appended
+  // rather than inserted, because a positional argument that silently changes
+  // meaning is a bug waiting on its next caller.
   async request(
     method: 'GET' | 'HEAD',
     url: string,
     signal: AbortSignal,
     deadlineMs = TIMEOUT_MS,
+    maxBytes: number = MAX_BYTES,
   ): Promise<WebHop> {
     const deadline = AbortSignal.timeout(deadlineMs)
     const res = await axios
@@ -200,8 +212,8 @@ export class AgentWebService {
         proxy: false,
         validateStatus: () => true,
         responseType: 'arraybuffer',
-        maxContentLength: MAX_BYTES,
-        maxBodyLength: MAX_BYTES,
+        maxContentLength: maxBytes,
+        maxBodyLength: maxBytes,
         headers: {
           'User-Agent': USER_AGENT,
           Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',

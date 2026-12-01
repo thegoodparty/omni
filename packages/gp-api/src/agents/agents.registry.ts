@@ -3,6 +3,7 @@ import { oppositionResearchAgent } from '@/campaignStrategy/oppositionResearch/o
 import { campaignTrackerTasksAgent } from '@/campaigns/campaignTracker/campaignTrackerTasksAgent/campaignTrackerTasks.agent'
 import { topCommunityIssuesAgent } from '@/communityIssues/topCommunityIssuesAgent/topCommunityIssues.agent'
 import { trendingIssuesAgent } from '@/communityIssues/trendingIssuesAgent/trendingIssues.agent'
+import { meetingBriefingAgent } from '@/meetings/meetingBriefingAgent/meetingBriefing.agent'
 import { meetingScheduleAgent } from '@/meetings/meetingScheduleAgent/meetingSchedule.agent'
 import { raceOpponentActionsAgent } from '@/raceOpponent/raceOpponentActionsAgent/race_opponent_actions.agent'
 import { raceOpponentCollectionAgent } from '@/raceOpponent/raceOpponentCollectionAgent/race_opponent_collection.agent'
@@ -15,6 +16,7 @@ import type { AgentDefinition } from './defineAgent'
 // input).
 export const AGENTS: Record<string, AgentDefinition> = {
   campaign_tracker_tasks: campaignTrackerTasksAgent,
+  meeting_briefing: meetingBriefingAgent,
   meeting_schedule: meetingScheduleAgent,
   opportunities_and_challenges: opportunitiesAndChallengesAgent,
   opposition_research: oppositionResearchAgent,

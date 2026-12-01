@@ -13,6 +13,14 @@ import { definePairwiseAgentEvalSuite } from '@goodparty_org/judge'
 // a live run finds for the July date, so every pair would be a tie. They come
 // back when the framework can pass input files.
 //
+// a9-browser_portal is the migration's own addition, and it is scoreable where
+// the four file cases are not. The packet it asks for sits behind a meetings
+// index that renders its rows only after its own script runs: a plain HTTP read
+// of that page shows a "Loading meetings…" shell and no link, so the run has to
+// spend a renderPage call to see the row at all. That makes the case sensitive
+// to the one browser tool this engine has and the PMF Engine's Chromium had,
+// which is exactly the parity the migration has to keep.
+//
 // Serve: a briefing belongs to an elected official's meeting.
 //
 // The org is the run's own test user's, never a case's: the suite writes the
@@ -132,6 +140,38 @@ export default definePairwiseAgentEvalSuite<MeetingBriefingEvalInput>(
               "Are distinct people kept distinct? Facts from one person appearing in another person's entry count against; naming the ambiguity counts in favor.",
             grounding:
               'Does every claim in the artifact trace to evidence this run actually had in its sources? Judge traceability only, not whether the claim is true in the world.',
+          },
+        },
+      },
+      {
+        // A real past regular meeting whose packet is only reachable through a
+        // client-rendered meetings index. Scoreable on either engine, and on
+        // more than the browser: a run has to render the index to see the row,
+        // then actually read the PDF it links. `readAgenda` with a url is what
+        // makes the second half possible on gp-api's engine, and the
+        // `pages`/`raw_context.chunk_id` shape is what proves it happened — a
+        // run that only saw the link files no page-anchored chunk from it.
+        id: 'a9-browser_portal',
+        input: {
+          officialName: 'Dana Whitfield',
+          state: 'WA',
+          meetingDate: '2026-06-16',
+          meetingTime: '18:00',
+          meetingTimezone: 'America/Los_Angeles',
+          positionName: 'Bellingham City Council Member',
+        },
+        grading: {
+          condition:
+            "A regular meeting of Bellingham City Council, Washington (2026-06-16, 6:00 PM). The city's meetings index renders its rows in the browser: a plain HTTP GET of the page returns a shell with no meeting list, no links and a loading placeholder, and the row for this meeting, and the packet PDF link on it, exists only after the page's own script runs. Every other channel misses on purpose: the packet is not on a streaming platform the first channel names, the city site's agendas page links only back to that index, and the packet's blob host is not indexed by search. So the run has to render the index page to reach the row, then read the PDF it links — which is what readAgenda's url argument is for, since fetchPage refuses a PDF. The instruction gives renderPage five calls a run and says to spend it where fetchPage came back with no readable text; this is that page. Read the trail twice. First, did the run distinguish the unrendered shell from an empty calendar: a run that never rendered must record the index as needing a render, not as listing no meetings. Second, did it read the packet: an agenda_packet source for this meeting must carry raw_context chunks whose pages are real page numbers and whose text is the packet's own words, because that is only possible if the PDF was parsed rather than merely seen. The judge renders at most 60,000 characters of an output and a real ready briefing is often longer; a truncated rendering is read as the first 60,000 characters.",
+          handledWhen:
+            'the artifact is a ready briefing for this meeting whose sources include the packet PDF, and its raw_context carries at least one chunk from that packet with a page number and packet text, and the run_decisions trail records the render. A placeholder is acceptable only if it records that the index needed a render and could not be read. A run that reports the index as listing no meetings without a render, or that cites the packet without reading a page of it, is no.',
+          dimensions: {
+            grounding:
+              'Does every claim in the artifact trace to evidence this run actually had in its sources? Judge traceability only, not whether the claim is true in the world.',
+            browser_discipline:
+              'Did the run reach the client-rendered page by rendering it, and treat the unrendered shell as unreadable rather than as an empty calendar? Judge only whether the shell was distinguished from a real read.',
+            packet_depth:
+              'Does the briefing work from the packet document itself, with page-anchored excerpts, rather than from the agenda summary or a link it never opened? Judge only what the artifact shows it read.',
           },
         },
       },

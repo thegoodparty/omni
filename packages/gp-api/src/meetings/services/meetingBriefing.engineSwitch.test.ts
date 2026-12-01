@@ -1,0 +1,854 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  AgentRunStatus,
+  ExperimentRunStatus,
+  MeetingResourceLocationType,
+  UserAgendaSource,
+} from '../../generated/prisma'
+import { useTestService } from '@/test-service'
+import { JobsService } from '@/jobs/jobs.service'
+import { AgentsService } from '@/agents/agents.service'
+import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
+import { S3Service } from '@/vendors/aws/services/s3.service'
+// Imported after useTestService: analytics.service sits on a circular import
+// chain and must not be the first app-graph module evaluated.
+import { MeetingBriefingsService } from './meetingBriefings.service'
+
+// meeting_briefing's migration off the PMF Engine
+// (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md). The
+// proof the judge suite cannot give is here: a revert of the switch has to be a
+// working rollback, so every reader that asks "which run does this office
+// already have" has to see BOTH engines' tables, and the briefing an AgentRun
+// writes has to be the same row a PMF Engine run writes.
+const service = useTestService({ jobs: true })
+
+const BRIEFING = 'meeting_briefing'
+
+const seedOrg = async (orgSlug: string) => {
+  await service.prisma.organization.create({
+    data: { slug: orgSlug, ownerId: service.user.id },
+  })
+  await service.prisma.campaign.create({
+    data: {
+      userId: service.user.id,
+      slug: `campaign-${orgSlug}`,
+      organizationSlug: orgSlug,
+      details: {},
+    },
+  })
+  return service.prisma.electedOffice.create({
+    data: { organizationSlug: orgSlug, userId: service.user.id },
+  })
+}
+
+const mockS3 = (files: Record<string, string> = {}) => {
+  const s3 = service.app.get(S3Service)
+  vi.spyOn(s3, 'getFile').mockImplementation(async (_bucket, key) => files[key])
+  const upload = vi
+    .spyOn(s3, 'uploadFile')
+    .mockResolvedValue('https://s3.example/object')
+  return { s3, upload }
+}
+
+const serveContext = () =>
+  vi
+    .spyOn(service.app.get(OrganizationsService), 'resolveServeContext')
+    .mockResolvedValue({
+      state: 'MN',
+      positionName: 'City Council',
+    })
+
+const READY_ARTIFACT = (meetingDate: string) => ({
+  experiment_id: 'meeting_briefing',
+  briefing_type: 'city_council_meeting',
+  briefing_status: 'briefing_ready',
+  generated_at: '2026-07-15T00:00:00.000Z',
+  official_name: 'Rowan Ledbetter',
+  meeting_name: 'City Council',
+  location: 'City Hall',
+  meeting_date: meetingDate,
+  meeting_time: '19:00',
+  meeting_timezone: 'America/Chicago',
+  estimated_read_minutes: 1,
+  executive_summary: { lead_in: 'One item.', items: [] },
+  run_metadata: {
+    agenda_packet_url: null,
+    discovered_agenda_location: 'https://city.gov/agendas',
+    agenda_availability: 'full_packet',
+    packet_stated_meeting_date: meetingDate,
+    packet_date_verification: 'matched',
+    source_bundle_retrieved_at: '2026-07-15T00:00:00.000Z',
+    run_decisions: [],
+  },
+  items: [
+    {
+      id: 'item_001',
+      item_number: '1',
+      title: 'Budget amendment',
+      tier: 'featured',
+      vote_required: true,
+      tier_reason: ['vote_required'],
+      display: {
+        summary: 'Vote on the amendment.',
+        constituent_sentiment: null,
+        recent_news: null,
+        budget_impact: null,
+        talking_points: [
+          { text: 'Ask staff.', why: 'It is not in the packet.' },
+        ],
+      },
+      research: {
+        raw_context: [
+          {
+            chunk_id: 'item_001_p001',
+            item_id: 'item_001',
+            item_title: 'Budget amendment',
+            tier: 'featured',
+            source_id: 'src-1',
+            pages: [1],
+            text: 'The amendment appropriates $100.',
+          },
+        ],
+        full_treatment: null,
+      },
+    },
+  ],
+  claims: [
+    {
+      claim_id: 'claim_001',
+      item_id: 'item_001',
+      section: 'overview',
+      claim_text: 'The amendment appropriates $100.',
+      claim_type: 'budget_number',
+      claim_weight: 'high',
+      source_extracts: ['The amendment appropriates $100.'],
+      source_ids: ['src-1'],
+      required_source_type: 'agenda_packet',
+      route_if_unsupported: 'block_release',
+    },
+  ],
+  sources: [
+    {
+      id: 'src-1',
+      name: 'Agenda packet',
+      url: 'https://city.gov/packet.pdf',
+      source_type: 'agenda_packet',
+      retrieved_at: '2026-07-15T00:00:00.000Z',
+      retrieved_text_or_snapshot: 'The amendment appropriates $100.',
+    },
+  ],
+  required_data_points: [],
+  disclosure:
+    'This briefing was generated with AI assistance and may contain errors. ' +
+    'Inferred or synthesized content represents model-generated interpretation, ' +
+    'not verified fact. Constituent sentiment data, where present, reflects ' +
+    'modeled estimates for constituents in that jurisdiction.',
+})
+
+const PLACEHOLDER_ARTIFACT = (meetingDate: string) => ({
+  ...READY_ARTIFACT(meetingDate),
+  briefing_status: 'awaiting_agenda',
+  meeting_time: '',
+  meeting_timezone: '',
+  items: [
+    {
+      id: 'item_001',
+      item_number: null,
+      title: 'Agenda not yet published',
+      tier: 'standard',
+      vote_required: false,
+      tier_reason: ['placeholder'],
+      display: {
+        summary: 'The agenda has not been published yet.',
+        constituent_sentiment: null,
+        recent_news: null,
+        budget_impact: null,
+        talking_points: null,
+      },
+      research: {
+        raw_context: [
+          {
+            chunk_id: 'item_001_p001',
+            item_id: 'item_001',
+            item_title: 'Agenda not yet published',
+            tier: 'standard',
+            source_id: 'src-1',
+            pages: [1],
+            text: 'The calendar lists the meeting with no packet link.',
+          },
+        ],
+        full_treatment: null,
+      },
+    },
+  ],
+  claims: [],
+  run_metadata: {
+    ...READY_ARTIFACT(meetingDate).run_metadata,
+    agenda_availability: 'not_published',
+    packet_stated_meeting_date: null,
+    packet_date_verification: 'unavailable',
+    run_decisions: [
+      {
+        timestamp: '2026-07-15T00:00:00.000Z',
+        decision: 'channel_0_confirmed_no_agenda_yet',
+        reason: 'the index listed the meeting with no packet link',
+      },
+    ],
+  },
+})
+
+const seedAgentRun = async (
+  orgSlug: string,
+  meetingDate: string,
+  status: AgentRunStatus = AgentRunStatus.completed,
+) =>
+  service.prisma.agentRun.create({
+    data: {
+      agentName: BRIEFING,
+      organizationSlug: orgSlug,
+      status,
+      manifest: {},
+      shapeHash: 'hash',
+      input: {
+        organizationSlug: orgSlug,
+        officialName: 'Rowan Ledbetter',
+        state: 'MN',
+        meetingDate,
+        positionName: 'City Council',
+      },
+    },
+  })
+
+const seedExperimentRun = async (
+  orgSlug: string,
+  meetingDate: string,
+  status: ExperimentRunStatus = ExperimentRunStatus.COMPLETED,
+) =>
+  service.prisma.experimentRun.create({
+    data: {
+      organizationSlug: orgSlug,
+      experimentType: BRIEFING,
+      status,
+      params: { meetingDate },
+    },
+  })
+
+beforeEach(async () => {
+  await service.prisma.user.update({
+    where: { id: service.user.id },
+    data: { metaData: { lastVisited: Date.now() } },
+  })
+  vi.stubEnv('MEETING_PIPELINE_BUCKET', 'meeting-pipeline-test')
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+// A completed schedule for the org, so the imminence gate lets a briefing
+// dispatch reach the engine choice.
+const seedSchedule = async (orgSlug: string) => {
+  await service.prisma.experimentRun.create({
+    data: {
+      organizationSlug: orgSlug,
+      experimentType: 'meeting_schedule',
+      status: ExperimentRunStatus.COMPLETED,
+      artifactBucket: 'schedule-bucket',
+      artifactKey: `schedule-${orgSlug}.json`,
+    },
+  })
+  mockS3({
+    [`schedule-${orgSlug}.json`]: JSON.stringify({
+      status: 'found',
+      rrule: 'FREQ=DAILY',
+      time: '23:59',
+      timezone: 'America/Chicago',
+      duration_minutes: 120,
+      meeting_name: 'City Council',
+      location: 'City Hall',
+      sources: [],
+      generated_at: '2026-07-01T00:00:00.000Z',
+      human: 'Daily',
+    }),
+  })
+}
+
+describe('meeting_briefing dispatch switch', () => {
+  it('dispatches on gp-api when the switch names it', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', BRIEFING)
+    const orgSlug = `switch-on-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    serveContext()
+    await seedSchedule(orgSlug)
+    const agentsRun = vi
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
+    const pmfDispatch = vi.spyOn(
+      service.app.get(ExperimentRunsService),
+      'dispatchRun',
+    )
+
+    const dispatched = await service.app
+      .get(MeetingBriefingsService)
+      .dispatchManual(eo.id, 'briefing')
+
+    expect(dispatched).toEqual({ dispatched: true })
+    expect(agentsRun).toHaveBeenCalledWith(
+      BRIEFING,
+      expect.objectContaining({
+        organizationSlug: orgSlug,
+        officialName: expect.any(String),
+        state: 'MN',
+        meetingDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      }),
+    )
+    expect(pmfDispatch).not.toHaveBeenCalled()
+  })
+
+  it('dispatches to the PMF Engine when the switch leaves it out', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', '')
+    const orgSlug = `switch-off-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    serveContext()
+    await seedSchedule(orgSlug)
+    const agentsRun = vi.spyOn(service.app.get(AgentsService), 'run')
+    const pmfDispatch = vi
+      .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+      .mockResolvedValue({ runId: 'pmf-run-1' } as never)
+
+    const dispatched = await service.app
+      .get(MeetingBriefingsService)
+      .dispatchManual(eo.id, 'briefing')
+
+    expect(dispatched).toEqual({ dispatched: true })
+    expect(pmfDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ type: BRIEFING, organizationSlug: orgSlug }),
+    )
+    expect(agentsRun).not.toHaveBeenCalled()
+  })
+
+  it('pastes the URL onto a run created atomically with its upload binding', async () => {
+    // The real path, not a mock of the entry point: gp-api's engine creates the
+    // run and enqueues it through the finalize transaction
+    // (`runInTransaction`), so the upload row and the run that reads it cannot
+    // be committed apart. Mocking `run` here would assert a method the code no
+    // longer calls and prove nothing about the binding.
+    vi.stubEnv('AGENTS_ON_GP_API', BRIEFING)
+    const orgSlug = `switch-url-${Date.now()}`
+    await seedOrg(orgSlug)
+    serveContext()
+    mockS3()
+    // The job insert happens inside the transaction too; settled here so the
+    // assertion is about what the dispatch wrote, not what a worker did.
+    vi.spyOn(JobsService.prototype, 'send').mockResolvedValue('job-1')
+
+    const result = await service.client.post(
+      '/v1/meetings/2026-07-15/briefing/agenda',
+      { source: 'URL', sourceUrl: 'https://city.gov/packet.pdf' },
+      { headers: { 'x-organization-slug': orgSlug } },
+    )
+
+    expect(result.status).toBe(201)
+    const created = await service.prisma.agentRun.findFirstOrThrow({
+      where: { organizationSlug: orgSlug, agentName: BRIEFING },
+    })
+    // The run the API returned is the run it created, and its input is the
+    // pasted URL exactly as the official gave it.
+    expect(result.data).toMatchObject({ experimentRunId: created.id })
+    expect(created.input).toMatchObject({
+      agendaPacketUrl: 'https://city.gov/packet.pdf',
+      meetingDate: '2026-07-15',
+      organizationSlug: orgSlug,
+    })
+    // Compacted the same way the PMF branch compacts it: no upload envelope,
+    // because a URL is the document here.
+    expect(created.input).not.toHaveProperty('_input_files')
+
+    const upload = await service.prisma.userAgendaUpload.findFirstOrThrow({
+      where: { electedOffice: { organizationSlug: orgSlug } },
+    })
+    expect(upload.agentRunId).toBe(created.id)
+    expect(upload.experimentRunId).toBeNull()
+    expect(upload.sourceUrl).toBe('https://city.gov/packet.pdf')
+    // The binding is a submission, not the slot row: minted here and stable.
+    expect(upload.submissionId).not.toBeNull()
+  })
+
+  it('binds the run to the submission inside the finalize transaction', async () => {
+    // The atomicity claim, stated as an observable: the row the transaction
+    // wrote and the run it started name each other, and no state exists in
+    // which one was committed without the other. A disjunction of the two
+    // facts is what a raced implementation would also pass, so this asserts
+    // the exact pairing plus the claim only the winner can make.
+    vi.stubEnv('AGENTS_ON_GP_API', BRIEFING)
+    const orgSlug = `switch-atomic-${Date.now()}`
+    await seedOrg(orgSlug)
+    serveContext()
+    mockS3()
+    vi.spyOn(JobsService.prototype, 'send').mockResolvedValue('job-1')
+
+    const first = await service.client.post(
+      '/v1/meetings/2026-07-15/briefing/agenda',
+      { source: 'URL', sourceUrl: 'https://city.gov/first.pdf' },
+      { headers: { 'x-organization-slug': orgSlug } },
+    )
+    const firstUpload = await service.prisma.userAgendaUpload.findFirstOrThrow({
+      where: { electedOffice: { organizationSlug: orgSlug } },
+    })
+    const firstRunId = first.data.experimentRunId
+
+    // A second submission for the same slot replaces the whole row, including
+    // its submission id, and binds the new run.
+    const second = await service.client.post(
+      '/v1/meetings/2026-07-15/briefing/agenda',
+      { source: 'URL', sourceUrl: 'https://city.gov/second.pdf' },
+      { headers: { 'x-organization-slug': orgSlug } },
+    )
+    const secondUpload = await service.prisma.userAgendaUpload.findFirstOrThrow(
+      {
+        where: { electedOffice: { organizationSlug: orgSlug } },
+      },
+    )
+
+    expect(second.data.experimentRunId).not.toBe(firstRunId)
+    expect(secondUpload.agentRunId).toBe(second.data.experimentRunId)
+    expect(secondUpload.submissionId).not.toBe(firstUpload.submissionId)
+    // One row per slot, so there is no orphan pointer to the superseded run.
+    expect(
+      await service.prisma.userAgendaUpload.count({
+        where: { electedOffice: { organizationSlug: orgSlug } },
+      }),
+    ).toBe(1)
+  })
+})
+
+describe('the two-way reads a revert needs', () => {
+  it('sees an in-flight briefing run on either engine', async () => {
+    const orgSlug = `in-flight-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const meetingDate = '2026-07-15'
+    // A briefing already dispatched, still running, on the PMF Engine's table.
+    await seedExperimentRun(orgSlug, meetingDate, ExperimentRunStatus.RUNNING)
+    const outcome = await service.app
+      .get(MeetingBriefingsService)
+      .dispatchBriefingIfDue(eo)
+    expect(outcome).toEqual({
+      dispatched: false,
+      inFlight: true,
+      meetingDate,
+    })
+  })
+
+  it('sees an in-flight briefing run that gp-api started', async () => {
+    const orgSlug = `in-flight-agent-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const meetingDate = '2026-07-15'
+    await seedAgentRun(orgSlug, meetingDate, AgentRunStatus.running)
+    const outcome = await service.app
+      .get(MeetingBriefingsService)
+      .dispatchBriefingIfDue(eo)
+    expect(outcome).toEqual({
+      dispatched: false,
+      inFlight: true,
+      meetingDate,
+    })
+  })
+
+  it('refuses a briefing row for a run the org does not own', async () => {
+    const orgSlug = `not-owner-${Date.now()}`
+    await seedOrg(orgSlug)
+    const run = await seedAgentRun(orgSlug, '2026-07-15')
+    // A run id from another org is not this org's to complete.
+    await seedOrg(`${orgSlug}-other`)
+    const otherRun = await seedAgentRun(`${orgSlug}-other`, '2026-07-15')
+    mockS3()
+    await service.app
+      .get(MeetingBriefingsService)
+      .onBriefingArtifact(
+        { runId: otherRun.id, organizationSlug: orgSlug },
+        READY_ARTIFACT('2026-07-15') as never,
+      )
+    const rows = await service.prisma.meetingBriefing.count({
+      where: { agentRunId: otherRun.id },
+    })
+    expect(rows).toBe(0)
+    expect(run.id).not.toBe(otherRun.id)
+  })
+})
+
+describe('onBriefingArtifact', () => {
+  it('writes the artifact on the row and no S3 object', async () => {
+    const orgSlug = `artifact-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const meetingDate = '2026-07-15'
+    const run = await seedAgentRun(orgSlug, meetingDate)
+    const { upload } = mockS3()
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onBriefingArtifact(
+        { runId: run.id, organizationSlug: orgSlug },
+        READY_ARTIFACT(meetingDate) as never,
+      )
+
+    const row = await service.prisma.meetingBriefing.findUniqueOrThrow({
+      where: {
+        electedOfficeId_meetingDate: {
+          electedOfficeId: eo.id,
+          meetingDate: new Date(`${meetingDate}T00:00:00.000Z`),
+        },
+      },
+    })
+    expect(row.agentRunId).toBe(run.id)
+    expect(row.experimentRunId).toBeNull()
+    // The row is the artifact. A native run adds no second store, so there is
+    // no object to drift from it and no orphan for a retry to leave behind.
+    expect(row.artifact).toMatchObject({ briefing_status: 'briefing_ready' })
+    expect(row.artifactBucket).toBeNull()
+    expect(row.artifactKey).toBeNull()
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('is idempotent: a redelivery leaves one row', async () => {
+    const orgSlug = `artifact-twice-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const meetingDate = '2026-07-15'
+    const run = await seedAgentRun(orgSlug, meetingDate)
+    mockS3()
+    const briefings = service.app.get(MeetingBriefingsService)
+
+    await briefings.onBriefingArtifact(
+      { runId: run.id, organizationSlug: orgSlug },
+      READY_ARTIFACT(meetingDate) as never,
+    )
+    await briefings.onBriefingArtifact(
+      { runId: run.id, organizationSlug: orgSlug },
+      READY_ARTIFACT(meetingDate) as never,
+    )
+
+    const rows = await service.prisma.meetingBriefing.findMany({
+      where: { electedOfficeId: eo.id },
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.agentRunId).toBe(run.id)
+  })
+
+  it('publishes nothing for a superseded run', async () => {
+    // A run that lost its upload claim is marked superseded by the finalizer.
+    // Its artifact was built from a document the official has replaced, so it
+    // must not become the row — and its placeholder must not either, because
+    // that would tell the next cron the agenda is unpublished.
+    const orgSlug = `artifact-superseded-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const run = await seedAgentRun(
+      orgSlug,
+      '2026-07-15',
+      AgentRunStatus.superseded,
+    )
+    mockS3()
+
+    const briefings = service.app.get(MeetingBriefingsService)
+    await briefings.onBriefingArtifact(
+      { runId: run.id, organizationSlug: orgSlug },
+      READY_ARTIFACT('2026-07-15') as never,
+    )
+    await briefings.onBriefingArtifact(
+      { runId: run.id, organizationSlug: orgSlug },
+      PLACEHOLDER_ARTIFACT('2026-07-15') as never,
+    )
+
+    expect(
+      await service.prisma.meetingBriefing.count({
+        where: { electedOfficeId: eo.id },
+      }),
+    ).toBe(0)
+  })
+
+  it('does not let an older run overwrite a newer briefing', async () => {
+    // Two engines can finish one slot in either order. The row records when its
+    // producing run started, so a late arrival from an older run loses.
+    const orgSlug = `artifact-ordering-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    mockS3()
+    const newer = await seedAgentRun(orgSlug, '2026-07-15')
+    const older = await service.prisma.agentRun.create({
+      data: {
+        agentName: BRIEFING,
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'hash',
+        input: {
+          organizationSlug: orgSlug,
+          officialName: 'Rowan Ledbetter',
+          state: 'MN',
+          meetingDate: '2026-07-15',
+          positionName: 'City Council',
+        },
+        createdAt: new Date(Date.now() - 60 * 60 * 1000),
+      },
+    })
+
+    const briefings = service.app.get(MeetingBriefingsService)
+    await briefings.onBriefingArtifact(
+      { runId: newer.id, organizationSlug: orgSlug },
+      READY_ARTIFACT('2026-07-15') as never,
+    )
+    const newerRow = await service.prisma.meetingBriefing.findUniqueOrThrow({
+      where: {
+        electedOfficeId_meetingDate: {
+          electedOfficeId: eo.id,
+          meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        },
+      },
+    })
+
+    const late = READY_ARTIFACT('2026-07-15')
+    late.executive_summary.lead_in = 'Stale briefing from the older run.'
+    await briefings.onBriefingArtifact(
+      { runId: older.id, organizationSlug: orgSlug },
+      late as never,
+    )
+
+    const after = await service.prisma.meetingBriefing.findUniqueOrThrow({
+      where: { id: newerRow.id },
+    })
+    expect(after.agentRunId).toBe(newer.id)
+    expect(
+      (after.artifact as { executive_summary?: { lead_in?: string } })
+        .executive_summary?.lead_in,
+    ).not.toBe('Stale briefing from the older run.')
+  })
+
+  it('a placeholder still records the location hint and skips the row', async () => {
+    const orgSlug = `artifact-placeholder-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const run = await seedAgentRun(orgSlug, '2026-07-15')
+    mockS3()
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onBriefingArtifact(
+        { runId: run.id, organizationSlug: orgSlug },
+        PLACEHOLDER_ARTIFACT('2026-07-15') as never,
+      )
+
+    expect(
+      await service.prisma.meetingBriefing.count({
+        where: { electedOfficeId: eo.id },
+      }),
+    ).toBe(0)
+    const hint = await service.prisma.meetingResourceLocation.findUnique({
+      where: {
+        electedOfficeId_type: {
+          electedOfficeId: eo.id,
+          type: MeetingResourceLocationType.AGENDA,
+        },
+      },
+    })
+    expect(hint?.agentRunId).toBe(run.id)
+    expect(hint?.experimentRunId).toBeNull()
+  })
+
+  it('refuses a ready artifact whose agenda is another meeting"s, leaving the slot open', async () => {
+    const orgSlug = `artifact-wrong-date-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const run = await seedAgentRun(orgSlug, '2026-07-15')
+    mockS3()
+    const artifact = READY_ARTIFACT('2026-07-15')
+    artifact.briefing_status = 'agenda_provided_by_user'
+    artifact.run_metadata.packet_stated_meeting_date = '2026-06-01'
+    artifact.run_metadata.packet_date_verification = 'mismatched'
+    // The upload row this run dispatched, bound to the run on gp-api's column.
+    await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        source: UserAgendaSource.UPLOAD,
+        uploadBucket: 'gp-agent-run-inputs-test',
+        uploadKey: `agendas/${eo.id}/2026-07-15/upload.pdf`,
+        uploadedByUserId: service.user.id,
+        agentRunId: run.id,
+      },
+    })
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onBriefingArtifact(
+        { runId: run.id, organizationSlug: orgSlug },
+        artifact as never,
+      )
+
+    expect(
+      await service.prisma.meetingBriefing.count({
+        where: { electedOfficeId: eo.id },
+      }),
+    ).toBe(0)
+    const upload = await service.prisma.userAgendaUpload.findUniqueOrThrow({
+      where: {
+        electedOfficeId_meetingDate: {
+          electedOfficeId: eo.id,
+          meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        },
+      },
+    })
+    expect(upload.refusalReason).toBe(
+      'packet_date_mismatch:2026-06-01:2026-07-15',
+    )
+  })
+
+  it('accepts a user packet for the same date', async () => {
+    const orgSlug = `artifact-right-date-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const run = await seedAgentRun(orgSlug, '2026-07-15')
+    mockS3()
+    const artifact = READY_ARTIFACT('2026-07-15')
+    artifact.briefing_status = 'agenda_provided_by_user'
+    await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        source: UserAgendaSource.UPLOAD,
+        uploadBucket: 'gp-agent-run-inputs-test',
+        uploadKey: `agendas/${eo.id}/2026-07-15/upload.pdf`,
+        uploadedByUserId: service.user.id,
+        agentRunId: run.id,
+      },
+    })
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onBriefingArtifact(
+        { runId: run.id, organizationSlug: orgSlug },
+        artifact as never,
+      )
+
+    const row = await service.prisma.meetingBriefing.findUniqueOrThrow({
+      where: {
+        electedOfficeId_meetingDate: {
+          electedOfficeId: eo.id,
+          meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        },
+      },
+    })
+    expect(row.agentRunId).toBe(run.id)
+    const upload = await service.prisma.userAgendaUpload.findUniqueOrThrow({
+      where: {
+        electedOfficeId_meetingDate: {
+          electedOfficeId: eo.id,
+          meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        },
+      },
+    })
+    expect(upload.refusalReason).toBeNull()
+  })
+
+  it('does not accept a user packet when the upload row names a different run', async () => {
+    const orgSlug = `artifact-other-upload-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const run = await seedAgentRun(orgSlug, '2026-07-15')
+    const staleRun = await seedAgentRun(orgSlug, '2026-07-15')
+    mockS3()
+    const artifact = READY_ARTIFACT('2026-07-15')
+    artifact.briefing_status = 'agenda_provided_by_user'
+    await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        source: UserAgendaSource.UPLOAD,
+        uploadBucket: 'gp-agent-run-inputs-test',
+        uploadKey: `agendas/${eo.id}/2026-07-15/upload.pdf`,
+        uploadedByUserId: service.user.id,
+        agentRunId: staleRun.id,
+      },
+    })
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onBriefingArtifact(
+        { runId: run.id, organizationSlug: orgSlug },
+        artifact as never,
+      )
+
+    expect(
+      await service.prisma.meetingBriefing.count({
+        where: { electedOfficeId: eo.id },
+      }),
+    ).toBe(0)
+    // The refusal belongs to the run that owns the upload row, so this run
+    // cannot write its reason there. The row is left as the stale run's.
+    const upload = await service.prisma.userAgendaUpload.findUniqueOrThrow({
+      where: {
+        electedOfficeId_meetingDate: {
+          electedOfficeId: eo.id,
+          meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        },
+      },
+    })
+    expect(upload.agentRunId).toBe(staleRun.id)
+    expect(upload.refusalReason).toBeNull()
+  })
+})
+
+describe('the schedule chain reads both engines', () => {
+  it('a gp-api schedule run chains a briefing and stamps its own hint', async () => {
+    vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')
+    vi.stubEnv('AGENTS_ON_GP_API', BRIEFING)
+    const orgSlug = `schedule-chain-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    await service.prisma.electedOffice.update({
+      where: { id: eo.id },
+      data: { onboardingCompletedAt: new Date() },
+    })
+    serveContext()
+    const agentsRun = vi
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'chained-briefing' })
+
+    const scheduleRun = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'meeting_schedule',
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'hash',
+        input: { organizationSlug: orgSlug },
+      },
+    })
+
+    await service.app.get(MeetingBriefingsService).onScheduleArtifact(
+      { runId: scheduleRun.id, organizationSlug: orgSlug },
+      {
+        generated_at: '2026-07-01T00:00:00.000Z',
+        status: 'found',
+        meeting_name: 'City Council',
+        location: 'City Hall',
+        rrule: 'FREQ=DAILY',
+        human: 'Daily',
+        time: '23:59',
+        timezone: 'America/Chicago',
+        duration_minutes: 120,
+        sources: [{ url: 'https://city.gov', note: 'city site' }],
+        discovered_schedule_location: 'https://city.gov/agendas',
+      },
+    )
+
+    expect(agentsRun).toHaveBeenCalledWith(
+      BRIEFING,
+      expect.objectContaining({ organizationSlug: orgSlug }),
+    )
+    const hint = await service.prisma.meetingResourceLocation.findUniqueOrThrow(
+      {
+        where: {
+          electedOfficeId_type: {
+            electedOfficeId: eo.id,
+            type: MeetingResourceLocationType.SCHEDULE,
+          },
+        },
+      },
+    )
+    expect(hint.agentRunId).toBe(scheduleRun.id)
+    expect(hint.experimentRunId).toBeNull()
+  })
+})

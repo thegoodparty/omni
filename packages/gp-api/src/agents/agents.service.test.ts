@@ -268,6 +268,42 @@ describe('AgentsService', () => {
     ])
   })
 
+  it('does not resurrect a run that was superseded while the job waited', async () => {
+    // The read in `execute` is not a lock. A product that supersedes a run
+    // between that read and the status write — a losing agenda dispatch does
+    // exactly this — must not have its verdict undone by the attempt's own
+    // bookkeeping, or the run goes on to publish what the product already
+    // refused.
+    scriptedModel()
+    const input = await seedOrg('agents-superseded-race')
+    const agents = service.app.get(AgentsService)
+    const { runId } = await agents.run('testAgent', input)
+
+    await service.prisma.agentRun.update({
+      where: { id: runId },
+      data: { status: AgentRunStatus.superseded },
+    })
+
+    // Drive the worker directly, so this is the same read-then-write the race
+    // lands in rather than a race that needs timing luck.
+    await agents.execute(
+      {
+        id: 'job-1',
+        data: { runId },
+        signal: new AbortController().signal,
+      } as never,
+      { get: (token: never) => service.app.get(token) } as never,
+    )
+
+    const run = await service.prisma.agentRun.findUniqueOrThrow({
+      where: { id: runId },
+    })
+    expect(run.status).toBe(AgentRunStatus.superseded)
+    expect(run.startedAt).toBeNull()
+    expect(run.artifact).toBeNull()
+    expect(lookUps).toEqual([])
+  })
+
   it('resumes from the saved messages after an attempt dies', async () => {
     const calls = scriptedModel({ failStepOnce: 2 })
 

@@ -184,13 +184,18 @@ dormant and dispatches nothing.
 - **Meeting briefings** (`src/meetings/services/meetingBriefings.service.ts`) — two
   agent types, `meeting_schedule` then `meeting_briefing`. Signup dispatches the
   schedule; schedule completion chains a briefing if the **imminence gate** passes (a
-  projected meeting within `IMMINENCE_WINDOW_DAYS = 3`). `meeting_schedule` can
-  instead run on gp-api's own agents (`AGENTS_ON_GP_API`, which
-  `deploy/agentsOnGpApi.ts` sets per environment; `src/agents/AGENTS.md`). The `meetingBriefingsDaily`
-  pg-boss schedule (`0 7 * * *` UTC) sends one `meetingBriefingDispatch` job per
-  candidate office, and each job dispatches if the office is still eligible. The "brief now" UI path
-  bypasses the gate and widens the window to 60 days. User-supplied agendas ride as
-  `agendaPacketUrl` in params or under `params._input_files`.
+  projected meeting within `IMMINENCE_WINDOW_DAYS = 3`). Both agents run on
+  gp-api's own engine in every environment, and a briefing whose run is an
+  `AgentRun` stamps `MeetingBriefing.agentRunId` rather than inventing an
+  `ExperimentRun` for it (`docs/adr/2026-11-30-a-migrated-briefing-names-its-agent-run.md`).
+  The switch that names them is `AGENTS_ON_GP_API` (`deploy/agentsOnGpApi.ts`,
+  `src/agents/AGENTS.md`). The `meetingBriefingsDaily` pg-boss schedule
+  (`0 7 * * *` UTC) sends one `meetingBriefingDispatch` job per candidate office,
+  and each job dispatches if the office is still eligible. The "brief now" UI path
+  bypasses the gate and widens the window to 60 days. A user-supplied agenda is a
+  pasted `agendaPacketUrl` in the run's input, or an uploaded file bound to the
+  run by its `UserAgendaUpload` row, which the `readAgenda` tool reads — the model
+  is never handed a bucket, a key or a signed link.
 - **Community issues** (`src/communityIssues/services/communityIssueDispatch.service.ts`)
   — two experiments, `top_community_issues` + `trending_issues`. Daily pg-boss
   schedules bucket orgs across the week/month so load is spread, and send one

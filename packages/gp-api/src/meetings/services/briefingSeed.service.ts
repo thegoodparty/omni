@@ -173,6 +173,10 @@ export class BriefingSeedService extends createPrismaBase(
           meetingTime: body.meetingTime,
           meetingTimezone: body.meetingTimezone,
           experimentRunId: run.runId,
+          // The seed mints an ExperimentRun for its row, so the other
+          // provenance column stays clear: exactly one names the run that
+          // produced the row.
+          agentRunId: null,
           artifactBucket: SEED_BUCKET,
           artifactKey,
           artifact: artifactJson,
@@ -181,6 +185,7 @@ export class BriefingSeedService extends createPrismaBase(
           meetingTime: body.meetingTime,
           meetingTimezone: body.meetingTimezone,
           experimentRunId: run.runId,
+          agentRunId: null,
           artifactBucket: SEED_BUCKET,
           artifactKey,
           artifact: artifactJson,

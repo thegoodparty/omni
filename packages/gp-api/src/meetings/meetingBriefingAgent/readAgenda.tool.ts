@@ -1,0 +1,314 @@
+import { PDFParse } from 'pdf-parse'
+import { z } from 'zod'
+import { PrismaService } from '@/prisma/prisma.service'
+import { S3Service } from '@/vendors/aws/services/s3.service'
+import {
+  AgentWebService,
+  baseContentType,
+} from '@/agents/tools/agentWeb.service'
+import { defineTool, type ToolContext } from '@/agents/tools/tool'
+
+// One call's worth of packet text. A packet is 30-100+ pages, so the tool is
+// page-addressed: the model names the pages it wants next rather than reading
+// the whole document into one result.
+const PAGES_PER_CALL = 8
+const CHARS_PER_CALL = 30_000
+// A fetched packet is held to a packet-sized bound rather than the web tool's
+// general 10 MB: a compiled council packet is routinely past that.
+const MAX_PDF_BYTES = 75 * 1024 * 1024
+
+// Hosts and query shapes that mean "a storage object, not a public document".
+//
+// A public agency putting its packet on an object store is normal and allowed —
+// a CDN host or a public bucket endpoint publishes the same bytes as any other
+// web server. What is refused is the family of URLs that carry authority
+// instead of publishing a document: a signed URL hands whoever holds it a
+// capability, and a presigned object for one office's upload would let a run
+// read another office's file. Those are capability URLs, and the run already
+// has exactly one way to read an uploaded packet: its own `UserAgendaUpload`
+// row.
+const CREDENTIAL_QUERY_PARAMS = [
+  'x-amz-signature',
+  'x-amz-credential',
+  'x-amz-security-token',
+  'x-goog-signature',
+  'x-goog-credential',
+  'sig',
+  'signature',
+  'se',
+  'sp',
+  'sv',
+  'token',
+  'access_token',
+  'apikey',
+  'api_key',
+  'key',
+]
+
+const credentialRefusal = (url: string): string | null => {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return 'invalid_url'
+  }
+  // A URL carrying userinfo (`https://user:pass@host/`) is a credential.
+  if (parsed.username !== '' || parsed.password !== '')
+    return 'credentialed_url'
+  const names = new Set(
+    [...parsed.searchParams.keys()].map((name) => name.toLowerCase()),
+  )
+  if (CREDENTIAL_QUERY_PARAMS.some((param) => names.has(param))) {
+    return 'signed_url'
+  }
+  // A signed-cloud path form: `?...X-Amz-Signature=`, the same thing under a
+  // different param name than the ones listed above covers most cases, and the
+  // generic check above is the net for the rest.
+  return null
+}
+
+const readAgendaInput = z.object({
+  url: z
+    .string()
+    .describe(
+      'Absolute http(s) URL of a PDF to read when the run has no attached packet, or when an item points at a separate attachment. Omit to read the packet this run was given.',
+    )
+    .optional(),
+  pages: z
+    .array(z.int().min(1))
+    .min(1)
+    .max(PAGES_PER_CALL)
+    .optional()
+    .describe(
+      `Page numbers to read, at most ${PAGES_PER_CALL} a call. Omit for the first ${PAGES_PER_CALL} pages.`,
+    ),
+})
+
+type AgendaSource =
+  | { kind: 'upload'; bucket: string; key: string }
+  | { kind: 'url'; url: string }
+
+// The packet a run may read without asking. Two paths, and neither lets the
+// model name a location: an uploaded file is bound to the run by its
+// UserAgendaUpload row (the object the official uploaded, keyed server-side
+// from the office and date), and a pasted URL is the one stored in the run's
+// own input. The tool reads a bucket and key the model never sees, and returns
+// no signed link.
+const attachedAgendaFor = async (
+  prisma: PrismaService,
+  runId: string,
+  organizationSlug: string,
+): Promise<AgendaSource | null> => {
+  const upload = await prisma.userAgendaUpload.findFirst({
+    where: {
+      agentRunId: runId,
+      electedOffice: { organizationSlug },
+      uploadBucket: { not: null },
+      uploadKey: { not: null },
+    },
+    select: { uploadBucket: true, uploadKey: true },
+  })
+  if (upload?.uploadBucket && upload.uploadKey) {
+    return {
+      kind: 'upload',
+      bucket: upload.uploadBucket,
+      key: upload.uploadKey,
+    }
+  }
+
+  const run = await prisma.agentRun.findUnique({
+    where: { id: runId },
+    select: { input: true, organizationSlug: true },
+  })
+  if (!run || run.organizationSlug !== organizationSlug) return null
+  const parsed = z
+    .object({ agendaPacketUrl: z.string().regex(/^https?:\/\//) })
+    .safeParse(run.input)
+  if (!parsed.success) return null
+  return { kind: 'url', url: parsed.data.agendaPacketUrl }
+}
+
+const pagesOf = async (
+  bytes: Uint8Array,
+): Promise<{ total: number; pageText: Map<number, string> } | null> => {
+  const parser = new PDFParse({ data: bytes })
+  try {
+    const result = await parser.getText()
+    const pageText = new Map<number, string>()
+    for (const page of result.pages) pageText.set(page.num, page.text)
+    return { total: result.total, pageText }
+  } catch {
+    return null
+  } finally {
+    await parser.destroy()
+  }
+}
+
+// Everything a model-chosen URL has to clear before a byte of it is read. The
+// private-address guard is the web tool's, applied on every redirect hop by the
+// same code `fetchPage` uses, so a URL that passes here is exactly as safe as a
+// page `fetchPage` would read. On top of that this refuses the capability-URL
+// family: a signed or credentialed URL publishes a grant rather than a
+// document, and an uploaded packet is only ever read through its own row.
+type FetchedPdf =
+  | { ok: true; bytes: Uint8Array }
+  | { ok: false; reason: string; status?: number; contentType?: string }
+
+const fetchPdf = async (ctx: ToolContext, url: string): Promise<FetchedPdf> => {
+  const credential = credentialRefusal(url)
+  if (credential !== null) return { ok: false, reason: credential }
+
+  // The packet cap, not the page cap. `fetchPage` refuses a document this
+  // size, and a compiled council packet routinely passes 10 MB, so the cap has
+  // to reach the request or the guard never sees one.
+  const page = await ctx.get(AgentWebService).get(ctx, url, MAX_PDF_BYTES)
+  if (!page.ok) return page
+  if (page.status < 200 || page.status >= 300) {
+    return { ok: false, reason: 'http_error', status: page.status }
+  }
+  // A redirect is followed by the web tool, so the address that answered may
+  // not be the one asked for. Refuse a credentialed final URL too: a public
+  // link that bounces to a signed one is a capability the run must not take.
+  const finalCredential = credentialRefusal(page.finalUrl)
+  if (finalCredential !== null) return { ok: false, reason: finalCredential }
+
+  const contentType = baseContentType(page.contentType)
+  if (
+    contentType !== 'application/pdf' &&
+    contentType !== 'application/octet-stream'
+  ) {
+    return { ok: false, reason: 'not_a_pdf', contentType }
+  }
+  // Belt and braces: a server that streams past the request's ceiling is cut
+  // here too, so the bound holds whether or not the transport enforced it.
+  if (page.body.byteLength > MAX_PDF_BYTES) {
+    return { ok: false, reason: 'too_large' }
+  }
+  return { ok: true, bytes: new Uint8Array(page.body) }
+}
+
+// An upload row for this run's slot that no run has claimed yet. Scoped to the
+// run's own organization, so another office's pending upload is not this run's
+// news.
+const uploadPendingFor = async (ctx: ToolContext): Promise<boolean> => {
+  const pending = await ctx.get(PrismaService).userAgendaUpload.findFirst({
+    where: {
+      electedOffice: { organizationSlug: ctx.organizationSlug },
+      experimentRunId: null,
+      agentRunId: null,
+      OR: [{ uploadKey: { not: null } }, { sourceUrl: { not: null } }],
+    },
+    select: { id: true },
+  })
+  return pending !== null
+}
+
+// The bytes a call reads, and which source they came from. A named URL is a
+// public document the model found; no URL is the packet this run was given,
+// resolved from the run itself and never from anything the model sends.
+type PacketBytes =
+  | { ok: true; bytes: Uint8Array; source: 'upload' | 'url' | 'discovered' }
+  | Exclude<FetchedPdf, { ok: true }>
+  | {
+      ok: false
+      reason: 'no_agenda_attached' | 'agenda_object_missing' | 'upload_pending'
+    }
+
+const loadPacketBytes = async (
+  ctx: ToolContext,
+  url: string | undefined,
+): Promise<PacketBytes> => {
+  if (url !== undefined) {
+    const fetched = await fetchPdf(ctx, url)
+    return fetched.ok
+      ? { ok: true, bytes: fetched.bytes, source: 'discovered' }
+      : fetched
+  }
+
+  // A user-supplied agenda the run cannot read yet is almost always the brief
+  // window between the agent job starting and the dispatcher's claim landing on
+  // the upload row. Saying so lets the model retry instead of falling back to
+  // discovery, which would spend the run's budget re-finding a document the
+  // official already gave it.
+  if (await uploadPendingFor(ctx)) {
+    return { ok: false, reason: 'upload_pending' }
+  }
+
+  const attached = await attachedAgendaFor(
+    ctx.get(PrismaService),
+    ctx.runId,
+    ctx.organizationSlug,
+  )
+  if (!attached) return { ok: false, reason: 'no_agenda_attached' }
+  if (attached.kind === 'upload') {
+    const object = await ctx
+      .get(S3Service)
+      .getFileBytes(attached.bucket, attached.key)
+    if (!object) return { ok: false, reason: 'agenda_object_missing' }
+    return { ok: true, bytes: new Uint8Array(object), source: 'upload' }
+  }
+  const fetched = await fetchPdf(ctx, attached.url)
+  return fetched.ok
+    ? { ok: true, bytes: fetched.bytes, source: 'url' }
+    : fetched
+}
+
+export const readAgenda = defineTool({
+  description: `Read a PDF's text layer by page: up to ${PAGES_PER_CALL} pages and about ${CHARS_PER_CALL} characters a call, plus the document's page count so you can read on with another call naming the pages you need. With no url it reads the agenda packet this run was given — the file the official uploaded, or the packet URL their run carries. With a url it reads a public PDF you found (an item's attachment, or a packet linked from a portal page): the URL goes through the same private-address guard as fetchPage, and a signed, credentialed or presigned URL is refused. fetchPage cannot read PDFs; use this for them. A scan with no text layer returns no_text.`,
+  input: readAgendaInput,
+  execute: async ({ url, pages }, ctx) => {
+    const loaded = await loadPacketBytes(ctx, url)
+    if (!loaded.ok) return loaded
+    const { bytes, source } = loaded
+
+    const parsed = await pagesOf(bytes)
+    if (!parsed) return { ok: false, reason: 'unreadable_pdf' }
+    if (
+      parsed.total === 0 ||
+      [...parsed.pageText.values()].every((t) => t.trim() === '')
+    ) {
+      return { ok: false, reason: 'no_text' }
+    }
+
+    const requested =
+      pages && pages.length > 0
+        ? [...new Set(pages)].sort((a, b) => a - b)
+        : Array.from(
+            { length: Math.min(parsed.total, PAGES_PER_CALL) },
+            (_, i) => i + 1,
+          )
+
+    const selected: { page: number; text: string }[] = []
+    let chars = 0
+    let truncated = false
+    for (const pageNumber of requested) {
+      if (pageNumber > parsed.total) continue
+      const text = parsed.pageText.get(pageNumber) ?? ''
+      if (chars + text.length > CHARS_PER_CALL) {
+        const room = CHARS_PER_CALL - chars
+        if (room > 0) {
+          selected.push({ page: pageNumber, text: text.slice(0, room) })
+          chars += room
+        }
+        truncated = true
+        break
+      }
+      selected.push({ page: pageNumber, text })
+      chars += text.length
+    }
+
+    const returned = new Set(selected.map((page) => page.page))
+    const notReturned = requested.filter(
+      (page) => page <= parsed.total && !returned.has(page),
+    )
+    return {
+      ok: true,
+      source,
+      totalPages: parsed.total,
+      pages: selected,
+      pagesNotReturned: notReturned,
+      truncated,
+      nextPages: truncated || notReturned.length > 0 ? notReturned : [],
+    }
+  },
+})

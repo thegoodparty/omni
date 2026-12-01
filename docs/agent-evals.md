@@ -106,7 +106,10 @@ joined by `+` is fine), or the scout's reader test fails: see
 - Four `meeting_briefing` cases (`a2-thin`, `a5-injection`, `a7-stale` and
   their control) need an agenda packet staged as a file, and suites cannot
   pass input files yet. Without the packet every pair ties, so they wait for
-  input-file support.
+  input-file support. On gp-api's engine the packet would be a
+  `UserAgendaUpload` row bound to the run, which reads it through
+  `readAgenda`; the suite has no way to write that row, so the gap is the
+  same on both engines.
 
 ## Run evals
 

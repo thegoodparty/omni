@@ -6,6 +6,15 @@ enum UserAgendaSource {
 model UserAgendaUpload {
   id String @id @default(uuid(7))
 
+  /// The submission this row stands for, minted once per finalize and never
+  /// reused. The row itself is upserted on (office, date), but a run is bound
+  /// to a submission — not to the slot — so superseding a document supersedes
+  /// the run that read it. A losing finalize can then be told apart from the
+  /// run that owns the slot even after the row has been rewritten underneath
+  /// it. Scoped to the row it was minted on: a null on an older row means the
+  /// row predates this, and such a row never owns a native run.
+  submissionId String? @map("submission_id")
+
   electedOfficeId String        @map("elected_office_id")
   electedOffice   ElectedOffice @relation(fields: [electedOfficeId], references: [id], onDelete: Cascade)
 
@@ -21,15 +30,25 @@ model UserAgendaUpload {
   uploadedByUserId Int  @map("uploaded_by_user_id")
   uploadedByUser   User @relation(fields: [uploadedByUserId], references: [id], onDelete: Restrict)
 
+  /// The run this upload dispatched, on whichever engine ran it. The row
+  /// binds the upload's object to its run so a briefing run can read the file
+  /// without the model ever naming a bucket or key.
   experimentRunId String?        @map("experiment_run_id")
   experimentRun   ExperimentRun? @relation(fields: [experimentRunId], references: [runId], onDelete: SetNull)
 
+  agentRunId String?   @map("agent_run_id")
+  agentRun   AgentRun? @relation(fields: [agentRunId], references: [id], onDelete: SetNull)
+
   /// Why this run's artifact did not become a briefing row, as a short
   /// machine string: agenda_unavailable:<value>, packet_date_mismatch:
-  /// <stated>:<target>, no_user_agenda_upload_for_run, or no_briefing:<status>
-  /// when the agent returned a placeholder. Null while the run is in flight or
-  /// when the row was written. Shown to the official on the Briefings page so
-  /// a refused link is not a silent failure.
+  /// <stated>:<target>, no_user_agenda_upload_for_run, or
+  /// upload_incomplete:<status> / no_briefing:<status> when the agent returned
+  /// a placeholder. The first of those two says the document the official
+  /// supplied was unusable and the page should ask for another; the second
+  /// says the run looked and this meeting's agenda is simply not published
+  /// yet. Null while the run is in flight or when the row was written. Shown
+  /// to the official on the Briefings page so a refused link is not a silent
+  /// failure.
   refusalReason String? @map("refusal_reason") @db.VarChar(200)
 
   createdAt DateTime @default(now()) @map("created_at")
@@ -37,5 +56,7 @@ model UserAgendaUpload {
 
   @@unique([electedOfficeId, meetingDate])
   @@index([uploadedByUserId])
+  @@index([agentRunId])
+  @@index([submissionId])
   @@map("user_agenda_upload")
 }

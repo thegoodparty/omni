@@ -25,7 +25,7 @@ model AgentRun {
   /// Hash of manifest. A retry under a different one supersedes the run.
   shapeHash String @map("shape_hash")
 
-  input Json @db.JsonB
+  input    Json  @db.JsonB
   /// The output the last accepted submitOutput call produced.
   artifact Json? @db.JsonB
 
@@ -38,6 +38,10 @@ model AgentRun {
   updatedAt  DateTime  @updatedAt @map("updated_at")
 
   messages AgentMessage[]
+
+  meetingBriefings         MeetingBriefing[]
+  meetingResourceLocations MeetingResourceLocation[]
+  userAgendaUploads        UserAgendaUpload[]
 
   @@index([organizationSlug, agentName, status])
   @@map("agent_run")

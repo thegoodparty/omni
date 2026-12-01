@@ -9,6 +9,7 @@ import {
 } from '@/generated/prisma'
 import type { JobRun, WorkerContext } from '@/jobs/jobs.registry'
 import { JobShutdownError, JobsService } from '@/jobs/jobs.service'
+import { PrismaService } from '@/prisma/prisma.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { runInputRow, toModelMessages } from './agentMessages'
 import { type AgentModel, AgentModels } from './agentModels'
@@ -64,16 +65,36 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
 
   // The only way to start an agent.
   async run(name: string, input: unknown): Promise<{ runId: string }> {
+    return this.runInTransaction(name, input, this.client)
+  }
+
+  // The same start, on a client the caller already holds — a transaction.
+  // A caller whose dispatch has to commit with its own row (a user-supplied
+  // agenda is bound to the run that reads it) needs the run to be created and
+  // enqueued inside that transaction, or the binding and the run it names can
+  // be committed apart and a losing dispatcher leaves a run nobody bound.
+  // `jobs.send` inserts through the same transaction, so the job is invisible
+  // until the binding is.
+  async runInTransaction(
+    name: string,
+    input: unknown,
+    client: Prisma.TransactionClient | PrismaService,
+  ): Promise<{ runId: string }> {
     const definition = definitionOf(name)
     const parsed = definition.input.parse(input)
-    const runId = await this.client.$transaction((tx) =>
+    const create = (tx: Prisma.TransactionClient) =>
       this.createRun(tx, {
         name,
         organizationSlug: parsed.organizationSlug,
         input: parsed,
         manifest: agentManifest(definition),
-      }),
-    )
+      })
+    // A caller that already opened a transaction has to hand its client, so
+    // this never nests a second one.
+    const runId =
+      '$transaction' in client
+        ? await client.$transaction(create)
+        : await create(client)
     return { runId }
   }
 
@@ -103,13 +124,28 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
         return
       }
 
-      await this.model.update({
-        where: { id: run.id },
+      // Conditional, because the read above is not a lock: a product that
+      // supersedes this run between the read and here (a losing dispatch, a
+      // shape change) must not have its verdict undone by this attempt's own
+      // bookkeeping. An attempt that matches no row has lost the run and stops
+      // instead of calling a model whose output nothing would publish.
+      const { count: started } = await this.model.updateMany({
+        where: {
+          id: run.id,
+          status: { in: [AgentRunStatus.queued, AgentRunStatus.running] },
+        },
         data: {
           status: AgentRunStatus.running,
           startedAt: run.startedAt ?? new Date(),
         },
       })
+      if (started === 0) {
+        this.logger.info(
+          { runId: run.id },
+          'agent run was not started: it is no longer queued or running',
+        )
+        return
+      }
       const agentModel = this.models.resolve(definition.model)
       // An artifact on the run means an earlier attempt finished the loop and
       // died before onArtifact: the output is settled, so this attempt writes
