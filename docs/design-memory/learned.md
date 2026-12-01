@@ -20,6 +20,8 @@ Rules 49 to 52 came from the head of product's review of the plan task reschedul
 prototype on 2026-12-01, which put a new item in a shipped menu and drew a menu
 the phone frame cut off, so the flow could not be clicked through. The same
 review added the tappable-date exception to rule 30.
+Rule 53 came from the Know Your Opponent free preview design on 2026-12-01,
+whose old pitch promised sections the report no longer showed.
 Rule 46 was widened on 2026-11-06 from the civic panel heads-up post review, which
 found 4 invented elements (a made-up flow label, a one-step editor in place of the
 social flow, a chat card showing the whole post, a hidden turn drawn as a message).
@@ -78,6 +80,10 @@ social flow, a chat card showing the whole post, a hidden turn drawn as a messag
     and volunteers"). It is an exception to rule 5 and to the Serve ban on
     "Campaign Manager" as a role label: the plan page is Win-only.
     See `docs/product-vocabulary.md`. (earned)
+53. An upsell claims only what the product ships today. Read the screen it sells
+    before writing the pitch, and when that screen drops a section, the pitch
+    drops it in the same change. A pitch that promised voting records and
+    finance the report never showed is how this rule was earned. (earned)
 
 ## Content
 
