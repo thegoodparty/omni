@@ -45,11 +45,25 @@ describe('ProUpgradeModal', () => {
     )
   })
 
-  it('renders nothing until the pricing flag settles', () => {
+  it('renders nothing, and reports no view, until the pricing flag settles', () => {
     mockPricingFlag.ready = false
-    render(<ProUpgradeModal open variant="First" onClose={vi.fn()} />)
+    const { rerender } = render(
+      <ProUpgradeModal open variant="First" onClose={vi.fn()} />,
+    )
 
     expect(screen.queryByRole('dialog')).toBeNull()
+    expect(trackEvent).not.toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Modal.Shown,
+      expect.anything(),
+    )
+
+    mockPricingFlag.ready = true
+    rerender(<ProUpgradeModal open variant="First" onClose={vi.fn()} />)
+
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Modal.Shown,
+      expect.objectContaining({ variant: 'First' }),
+    )
   })
 
   describe('with texting closed for the race', () => {

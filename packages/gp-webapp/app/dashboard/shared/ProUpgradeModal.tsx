@@ -173,8 +173,10 @@ export function ProUpgradeModal({
       break
   }
 
+  // Waits for the pricing flag too: until it settles the popup renders
+  // nothing, and Shown must count what the candidate saw.
   useEffect(() => {
-    if (open) {
+    if (open && planPitch.ready) {
       trackEvent(EVENTS.ProUpgrade.Modal.Shown, {
         sessionCount,
         viablityScore,
@@ -182,7 +184,7 @@ export function ProUpgradeModal({
         path: window.location.pathname,
       })
     }
-  }, [open])
+  }, [open, planPitch.ready])
 
   const handleClose = (): void => {
     if (defaultTrackingEnabled) {
