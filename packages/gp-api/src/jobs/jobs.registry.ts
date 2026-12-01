@@ -1303,8 +1303,6 @@ export const SCHEDULES = {
       get(OutreachRobocallHoldReconcileService).sweepOrphanedHolds(job),
     alertAfterWaitingMinutes: 30,
   }),
-  // 13:13 UTC: 8:13 AM Eastern in winter, 9:13 AM in summer. Daily is
-  // plenty: a draft that enters the 3-day window is still days from its send.
   // Hourly: an unpaid checkout older than ABANDONED_CHECKOUT_HOURS goes back
   // to the candidate's drafts. Moves no money, so no vendor-cron gate.
   robocallAbandonedCheckoutSweep: defineSchedule({
@@ -1313,6 +1311,8 @@ export const SCHEDULES = {
       get(OutreachRobocallReturnToDraftService).sweepAbandonedCheckouts(job),
     alertAfterWaitingMinutes: 60,
   }),
+  // 13:13 UTC: 8:13 AM Eastern in winter, 9:13 AM in summer. Daily is
+  // plenty: a draft that enters the 3-day window is still days from its send.
   robocallDeferredHoldSweep: defineSchedule({
     cron: '13 13 * * *',
     worker: (job, { get }) =>
