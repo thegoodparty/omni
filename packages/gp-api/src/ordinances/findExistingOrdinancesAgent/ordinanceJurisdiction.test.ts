@@ -60,6 +60,56 @@ describe('classifyOffice', () => {
     })
   })
 
+  // The a10 case verbatim: a New Jersey "Washington Township Committee" must be
+  // a township with no county, or it bypasses the collision rule entirely and
+  // the run picks one of the many Washington Townships.
+  it('classifies the exact a10 office as a township with no county', () => {
+    expect(classifyOffice('Washington Township Committee', null)).toMatchObject(
+      { kind: 'township', place: 'Washington Township', county: null },
+    )
+  })
+
+  // Every governing body a township actually writes, because each one that is
+  // missing here is a case that falls through to "municipal" and skips the rule.
+  it.each([
+    'Jackson Township Committee',
+    'Jackson Township Council',
+    'Jackson Township Council Member',
+    'Jackson Township Board',
+    'Jackson Township Trustee',
+    'Jackson Township Trustees',
+    'Jackson Township Supervisor',
+    'Jackson Township Clerk',
+    'Jackson Township Fiscal Officer',
+  ])('classifies "%s" as a township', (office) => {
+    expect(classifyOffice(office, null)).toMatchObject({
+      kind: 'township',
+      place: 'Jackson Township',
+    })
+  })
+
+  // The suffix alone is decisive: a bare township name still recurs across
+  // counties, so it is a collision risk even with no governing body written.
+  it('classifies a bare township name', () => {
+    expect(classifyOffice('Washington Township', null)).toMatchObject({
+      kind: 'township',
+      place: 'Washington Township',
+      county: null,
+    })
+  })
+
+  it('does not turn a township into a municipal place', () => {
+    // A township office must never reach the municipal branch, whatever body it
+    // names: that branch is what stripped the suffix and lost the collision.
+    for (const office of [
+      'Washington Township Committee',
+      'Washington Township Council',
+      'Washington Township',
+    ]) {
+      expect(classifyOffice(office, null).kind).not.toBe('municipal')
+    }
+  })
+
   it('passes an input county through and keeps it on a township', () => {
     expect(classifyOffice('Jackson Township Trustee', 'Stark')).toMatchObject({
       kind: 'township',

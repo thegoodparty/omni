@@ -60,23 +60,28 @@ describe('the no-data confidence invariant', () => {
   })
 })
 
-// The judge found runs conclude "no city website" and hand over nothing. A thin
-// result still owes the reader what was checked, so a null pointer with empty
-// evidence is refused.
-describe('the thin-result pointer invariant', () => {
-  it('refuses a thin result with no pointer and no evidence', () => {
-    const result = parse({
-      jurisdiction: { state: 'VA', place: 'Fairfax', verified_evidence: '  ' },
-    })
-
-    expect(result.success).toBe(false)
+// A thin result is legitimate: the honest lesser artifact still carries the
+// official city page as its pointer, and a null pointer with a named check is
+// allowed too. `verified_evidence` is the one field that may not be empty, which
+// the field's own `.min(1)` enforces — there is no separate thin-result refine.
+describe('a thin result', () => {
+  it('is refused only when verified_evidence is blank', () => {
+    expect(
+      parse({
+        jurisdiction: {
+          state: 'VA',
+          place: 'Fairfax',
+          verified_evidence: '  ',
+        },
+      }).success,
+    ).toBe(false)
   })
 
-  it('allows a thin result that names what was checked', () => {
+  it('is allowed with a null pointer and a named check', () => {
     expect(parse({}).success).toBe(true)
   })
 
-  it('allows a thin result that keeps the official page as its pointer', () => {
+  it('is allowed with the official page kept as its pointer', () => {
     expect(
       parse({
         code_source: {

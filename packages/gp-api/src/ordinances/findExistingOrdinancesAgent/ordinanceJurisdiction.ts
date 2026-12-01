@@ -25,8 +25,17 @@ const COUNTY_PREFIX = /^(.*?)\s+County:\s*(.*)$/i
 const COUNTY_BODY =
   /\s+(county commission(ers)?|county council|county legislature|county board of supervisors|county board)\b/i
 
+// The governing body a township office names. `committee` and `council` are as
+// load-bearing as `trustee`: a New Jersey "Washington Township Committee" is a
+// township, and missing the body let it fall through as a municipal office and
+// skip the collision rule that exists for exactly that name.
 const TOWNSHIP_BODY =
-  /^(.*?\s+Township)\s+(trustees?|supervisors?|clerks?|fiscal officer|board)\b/i
+  /^(.*?\s+Township)\s+(trustees?|supervisors?|clerks?|fiscal officer|board|committee|committees|council|councilmembers?)\b/i
+
+// An office that is nothing but a township name. The suffix alone is decisive:
+// townships recur across counties, which is the whole reason the collision rule
+// exists, so it must not need a governing body to be recognised.
+const TOWNSHIP_BARE = /^(.*?\s+Township)$/i
 
 const GOVERNING_BODY = new RegExp(
   '\\s+(' +
@@ -105,7 +114,8 @@ export const classifyOffice = (
     }
   }
 
-  const township = TOWNSHIP_BODY.exec(remainder)
+  const township =
+    TOWNSHIP_BODY.exec(remainder) ?? TOWNSHIP_BARE.exec(remainder)
   if (township) {
     return {
       kind: 'township',

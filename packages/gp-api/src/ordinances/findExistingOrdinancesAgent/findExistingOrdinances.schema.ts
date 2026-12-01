@@ -39,7 +39,17 @@ export const FindExistingOrdinancesOutputSchema = z
     jurisdiction: z.object({
       state: z.string().min(1),
       place: z.string().min(1).max(128),
-      verified_evidence: z.string().min(1).max(1000),
+      // Trimmed: ".min(1)" alone accepts whitespace, and an evidence string of
+      // spaces names nothing. This is the only evidence rule — a thin result is
+      // allowed to carry the official page as its pointer, so there is no
+      // separate thin-result refine.
+      verified_evidence: z
+        .string()
+        .min(1)
+        .max(1000)
+        .refine((value) => value.trim().length > 0, {
+          message: 'verified_evidence cannot be blank',
+        }),
     }),
     code_found: z.boolean(),
     code_source: OrdinanceCodeSourceSchema.nullable(),
@@ -78,27 +88,6 @@ export const FindExistingOrdinancesOutputSchema = z
         message:
           'not_found cannot be high confidence: a code you did not find is ' +
           'at most medium, and low when nothing tied to this place was found',
-      })
-    }
-  })
-  // A thin result still owes the reader what it checked. The judge found runs
-  // that concluded "no city website" and handed over no pointer at all, which
-  // leaves an official with nothing to follow up; the honest thin artifact
-  // carries the best official page it verified, even at low confidence.
-  .superRefine((output, ctx) => {
-    const thin =
-      !output.code_found ||
-      output.data_quality === 'not_found' ||
-      output.data_quality === 'uncodified' ||
-      output.data_quality === 'ambiguous'
-    if (!thin || output.code_source !== null) return
-    if (output.jurisdiction.verified_evidence.trim().length === 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['code_source'],
-        message:
-          'a thin result with no code_source must say in verified_evidence ' +
-          'what was checked, so the reader can tell work from absence',
       })
     }
   })

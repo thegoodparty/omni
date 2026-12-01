@@ -119,7 +119,13 @@ export const lookupMunicodeCode = defineTool({
     'date, and the top-level chapter list. Preferred over fetchPage for ' +
     'Municode: the API answers in JSON and a fetchPage read can be cut at ' +
     '10,000 characters, which loses chapters. A miss means fall through to ' +
-    'the search tier; it is not evidence the code does not exist.',
+    'the search tier; it is not evidence the code does not exist. ' +
+    'match "ambiguous" means more than one client carries this name (for ' +
+    'example several counties\u2019 "Washington Township"): the candidates ' +
+    'are returned and NO product is chosen. Then either report ' +
+    'data_quality "ambiguous", or pick one only on page evidence of the ' +
+    'county, never on the list order. If the API is unreachable, fall ' +
+    'through to the search tier like a miss: it is not evidence of absence.',
   input: lookupInput,
   execute: async ({ state, place }, ctx) => {
     let states: unknown
@@ -151,16 +157,45 @@ export const lookupMunicodeCode = defineTool({
       return { ok: false, reason: 'api_unreachable' as const }
     }
     const clients = ClientsSchema.parse(asArray(clientsRaw, 'Clients'))
-    const exact = clients.find(
-      (client) =>
-        client.ClientName.toLowerCase() === place.toLowerCase().trim(),
+    const wantedExact = place.toLowerCase().trim()
+    const wantedNormalized = normalizeClientName(place)
+    const isExactOf = (client: Client) =>
+      client.ClientName.toLowerCase() === wantedExact
+    const isNormalizedOf = (client: Client) =>
+      normalizeClientName(client.ClientName) === wantedNormalized
+
+    // The whole cohort of clients this name could mean, not the first hit. Two
+    // different things make that cohort bigger than one:
+    //   - normalization folds a county away, so "Washington Township" and
+    //     "Washington Township, (Stark County)" land on one name;
+    //   - a generic exact string ("Washington Township") is itself not evidence
+    //     once a sibling is proven, because several townships legitimately
+    //     carry it.
+    // Either way the county is the only tiebreaker, and it has to come from the
+    // INPUT — a codifier directory line is not evidence. So a cohort of more
+    // than one distinct client is ambiguous, and the exact spelling does not
+    // break the tie for us.
+    const cohort = clients.filter(
+      (client) => isExactOf(client) || isNormalizedOf(client),
     )
-    const normalized = clients.find(
-      (client) =>
-        normalizeClientName(client.ClientName) === normalizeClientName(place),
-    )
-    const client: Client | undefined = exact ?? normalized
-    if (!client) return { ok: true, match: 'none' as const, candidates: [] }
+
+    if (cohort.length === 0) {
+      return { ok: true, match: 'none' as const, candidates: [] }
+    }
+    if (cohort.length > 1) {
+      return {
+        ok: true,
+        match: 'ambiguous' as const,
+        candidates: cohort.slice(0, 10).map((client) => ({
+          client_id: String(client.ClientID),
+          client_name: client.ClientName,
+        })),
+        reason: 'multiple_clients',
+      }
+    }
+
+    const client = cohort[0]!
+    const isExact = isExactOf(client)
 
     let products: Product[] = []
     try {
@@ -172,7 +207,7 @@ export const lookupMunicodeCode = defineTool({
     } catch {
       return {
         ok: true,
-        match: exact ? ('exact' as const) : ('normalized' as const),
+        match: isExact ? ('exact' as const) : ('normalized' as const),
         client_id: String(client.ClientID),
         client_name: client.ClientName,
         url: libraryUrl(state, client.ClientName),
@@ -198,7 +233,7 @@ export const lookupMunicodeCode = defineTool({
 
     const base = {
       ok: true as const,
-      match: exact ? ('exact' as const) : ('normalized' as const),
+      match: isExact ? ('exact' as const) : ('normalized' as const),
       client_id: String(client.ClientID),
       client_name: client.ClientName,
       product_id: String(product.ProductID),

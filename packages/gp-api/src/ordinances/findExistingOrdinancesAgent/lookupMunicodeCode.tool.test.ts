@@ -41,10 +41,12 @@ type LookupResult = {
   ok: boolean
   match?: string
   client_id?: string
+  client_name?: string
   product_id?: string
   url?: string
   edition_or_date?: string | null
   toc?: { title: string; number?: string }[]
+  candidates?: { client_id: string; client_name: string }[]
   reason?: string
 }
 
@@ -122,14 +124,80 @@ describe('lookupMunicodeCode', () => {
     })
   })
 
-  // A township name is common to many counties, so the tool reports the exact
-  // client it matched and never picks one when several normalized names collide.
-  it('prefers an exact client name over a township sibling', async () => {
+  // A plain name is not itself evidence once a sibling is proven: two Moabs in
+  // the state's directory are two jurisdictions, and only the county separates
+  // them. Picking the first array index would be an arbitrary county.
+  it('reports ambiguous instead of picking between two clients of one name', async () => {
+    const { request, ctx } = webServing({
+      '/States': states,
+      '/Clients/stateId/1': [
+        { ClientID: 200, ClientName: 'Moab, (Grand County)' },
+        { ClientID: 201, ClientName: 'Moab, (San Juan County)' },
+      ],
+    })
+
+    const result = await lookup(ctx, { state: 'UT', place: 'Moab' })
+
+    expect(result).toMatchObject({ ok: true, match: 'ambiguous' })
+    expect(result.candidates?.map((c) => c.client_id).sort()).toEqual([
+      '200',
+      '201',
+    ])
+    // No product was chosen and no client page was fetched: an ambiguity is not
+    // a hit, and it must not cost a Products call for a guessed client.
+    expect(result.product_id).toBeUndefined()
+    expect(
+      request.mock.calls.some(([, url]) => url.includes('/Products')),
+    ).toBe(false)
+  })
+
+  // The exact spelling is not a tiebreaker either, once a sibling proves the
+  // name is shared: "Washington Township" and "Washington Township, (Stark
+  // County)" both normalize to the same place, so there are two clients.
+  it('reports ambiguous when a generic exact name has a proven sibling', async () => {
+    const { ctx } = webServing({
+      '/States': [{ StateID: 3, StateAbbreviation: 'NJ' }],
+      '/Clients/stateId/3': [
+        { ClientID: 300, ClientName: 'Washington Township' },
+        { ClientID: 301, ClientName: 'Washington Township, (Stark County)' },
+        { ClientID: 302, ClientName: 'Washington Township, (Mercer County)' },
+      ],
+    })
+
+    const result = await lookup(ctx, {
+      state: 'NJ',
+      place: 'Washington Township',
+    })
+
+    expect(result).toMatchObject({ ok: true, match: 'ambiguous' })
+    expect(result.candidates).toHaveLength(3)
+    expect(result.product_id).toBeUndefined()
+  })
+
+  it('matches a single client whose name normalizes to the place', async () => {
     const { ctx } = webServing({
       '/States': states,
       '/Clients/stateId/1': [
-        { ClientID: 200, ClientName: 'Moab Township' },
+        { ClientID: 100, ClientName: 'Moab, (Grand County)' },
+        { ClientID: 101, ClientName: 'Monticello' },
+      ],
+      '/Products/clientId/100': [{ ProductID: 9, ProductName: 'City Code' }],
+      '/Jobs/latest/9': { Id: 1, OnlineDate: '2026-01-01' },
+      '/codesToc?jobId=1&productId=9': { Children: [] },
+    })
+
+    expect(await lookup(ctx, { state: 'UT', place: 'Moab' })).toMatchObject({
+      match: 'normalized',
+      client_id: '100',
+    })
+  })
+
+  it('an exact match with no sibling is an exact match', async () => {
+    const { ctx } = webServing({
+      '/States': states,
+      '/Clients/stateId/1': [
         { ClientID: 201, ClientName: 'Moab' },
+        { ClientID: 202, ClientName: 'Monticello' },
       ],
       '/Products/clientId/201': [{ ProductID: 3, ProductName: 'City Code' }],
       '/Jobs/latest/3': { Id: 1, OnlineDate: '2026-01-01' },

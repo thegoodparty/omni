@@ -83,7 +83,10 @@ shim, and no write grant for a bucket only the TOC read wanted
   now holds three pieces for that, none of which changes the run loop:
   - `ordinanceJurisdiction.ts` — `classifyOffice(office, county)` derives the
     kind (state | county | township | municipal), the place to match, and the
-    county **only when the input named one**. The agent gets it as the
+    county **only when the input named one**. A township is recognised by its
+    suffix alone and by any of its governing bodies (trustee, supervisor, clerk,
+    fiscal officer, board, committee, council) — a "Washington Township
+    Committee" that fell through as municipal would skip the collision rule. The agent gets it as the
     `classifyJurisdiction` tool; the tests hold the state kind and the township
     no-guess rule. `contradictionWithInput` makes a found code for a state seat
     impossible, and `onAgentArtifact` enforces it against the run's stored input
@@ -92,7 +95,12 @@ shim, and no write grant for a bucket only the TOC read wanted
     clients, code product, edition, top-level chapters) in one typed call over
     `AgentWebService`, the same host and guards the prompt already named. It
     replaces model slicing of a 10,000-character `fetchPage` body, which is what
-    truncated TOCs and lost edition dates; no new host is reached.
+    truncated TOCs and lost edition dates; no new host is reached. A name that
+    more than one client carries (several counties' "Washington Township", or a
+    generic exact spelling with a proven sibling) answers `match: "ambiguous"`
+    with the candidates and NO product, because the county is the only tiebreaker
+    and it has to come from the input; `api_unreachable` is a miss the run falls
+    through to the search tier on, never evidence of absence.
   - The output schema refuses `data_quality: not_found` with `confidence: high`,
     and refuses a thin result whose `code_source` is null with empty evidence —
     the two artifact contradictions the judge found.
