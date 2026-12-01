@@ -117,6 +117,14 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
   const testOrgs = query.data?.organizations ?? []
   const activeTestOrg = query.data?.active ?? null
 
+  const mutationError = createMutation.isError
+    ? 'Could not create the test organization.'
+    : applyMutation.isError
+      ? 'Could not apply that preset.'
+      : deleteMutation.isError
+        ? 'Could not delete the test organization.'
+        : null
+
   return (
     <>
       <Sheet open={open} onOpenChange={onOpenChange}>
@@ -369,8 +377,19 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
               </Button>
             </section>
 
+            {mutationError && (
+              <p role="alert" className="text-sm text-destructive">
+                {mutationError}
+              </p>
+            )}
+
             {/* Org list */}
-            {testOrgs.length > 0 && (
+            {query.isError ? (
+              <p role="alert" className="text-sm text-destructive">
+                Could not load your test organizations. Reload the page to try
+                again.
+              </p>
+            ) : testOrgs.length > 0 ? (
               <section className="space-y-4">
                 <h2 className="text-sm font-semibold">
                   Your test organizations
@@ -392,7 +411,7 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
                   ))}
                 </div>
               </section>
-            )}
+            ) : null}
           </SheetBody>
         </SheetContent>
       </Sheet>

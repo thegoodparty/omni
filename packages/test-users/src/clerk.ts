@@ -53,3 +53,26 @@ export const mintSignInTicket = async (
   }
   return signInToken.token
 }
+
+// An actor token: the same `__clerk_ticket`, but the session it creates carries
+// an `act` claim naming `actorClerkUserId` while its subject is
+// `subjectClerkUserId`. This is the shape gp-admin's impersonation mints, and
+// the only way a browser session reads as an impersonation to gp-api
+// (`req.user.impersonating`) and to gp-webapp (`useIsImpersonating`).
+export const mintActorTicket = async (
+  actorClerkUserId: string,
+  subjectClerkUserId: string,
+  expiresInSeconds = 60 * 5,
+): Promise<string> => {
+  const actorToken = await clerkThrottle(() =>
+    clerkClient().actorTokens.create({
+      userId: subjectClerkUserId,
+      actor: { sub: actorClerkUserId },
+      expiresInSeconds,
+    }),
+  )
+  if (!actorToken.token) {
+    throw new Error('Clerk did not return an actor token')
+  }
+  return actorToken.token
+}

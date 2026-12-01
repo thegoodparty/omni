@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import { expect, test, type Page } from 'src/fixtures/test'
 import type { AxiosInstance } from 'axios'
+import { createTestUser, mintActorTicket } from '@goodparty_org/test-users'
 import { authenticateTestUser } from 'tests/utils/api-registration'
 
 // Staff Test mode (ENG-11230). The sidebar item renders only for
@@ -24,6 +25,8 @@ type TestModeState = {
 const OFFICE = { zip: '28202', name: /^Charlotte City Council/ }
 
 const staffEmail = () => `qa-${randomUUID()}+clerk_test@goodparty.org`
+
+const IMPERSONATION_NOTICE = 'Test mode is unavailable while impersonating'
 
 const getTestMode = async (client: AxiosInstance, organizationSlug?: string) =>
   (
@@ -186,6 +189,38 @@ test.describe('staff test mode', () => {
     expect(active?.families.election?.current).toBe('in_8_weeks')
 
     await client.delete(`/v1/test-mode/organizations/${slug}`)
+  })
+
+  test('is withheld while impersonating a staff account', async ({ page }) => {
+    // The actor needs a gp-api row of its own: SessionGuard resolves the
+    // token's `act.sub` to a user before it marks the request as an
+    // impersonation, so an unprovisioned actor would land as a plain session.
+    const actor = await createTestUser({
+      product: 'win',
+      email: staffEmail(),
+      skipCampaignCreation: true,
+    })
+    const subject = await createTestUser({
+      product: 'win',
+      email: staffEmail(),
+    })
+
+    const testModeRequests: string[] = []
+    page.on('request', (request) => {
+      if (request.url().includes('/v1/test-mode')) {
+        testModeRequests.push(request.url())
+      }
+    })
+
+    const ticket = await mintActorTicket(actor.clerkUserId, subject.clerkUserId)
+    await page.goto(`/impersonate?__clerk_ticket=${encodeURIComponent(ticket)}`)
+    await expect(page.getByTestId('user-menu-name')).toBeVisible({
+      timeout: 60_000,
+    })
+
+    await expect(page.getByText(IMPERSONATION_NOTICE)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Test mode' })).toBeDisabled()
+    expect(testModeRequests).toEqual([])
   })
 
   test('refuses to rewrite a real organization', async ({ page }) => {

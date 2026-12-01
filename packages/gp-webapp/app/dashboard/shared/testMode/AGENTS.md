@@ -16,10 +16,20 @@ before changing what a preset does.
 
 ## Gates
 
-- The item renders only when the email ends in `@goodparty.org`.
-  `@test.goodparty.org` accounts do not see it, though gp-api's
+- The item renders only when the email ends in `@goodparty.org` AND the
+  session is not an impersonation (`useIsImpersonating`, Clerk's actor
+  claim). While impersonating, the email on screen is the impersonated
+  account's, so the email test alone renders the item for any impersonated
+  `@goodparty.org` account while gp-api's `TestModeGuard` refuses every
+  request from an impersonation. The item then renders disabled with the
+  reason and the sheet is not mounted, so no `/v1/test-mode` read is sent
+  (ENG-11800).
+- `@test.goodparty.org` accounts do not see it, though gp-api's
   `TestModeGuard` would let them through (`isInternalUser` covers both
-  domains). The UI gate is the narrower one on purpose.
+  domains). Outside an impersonation the UI gate is the narrower one on
+  purpose.
+- A refused read or write renders in the sheet as an alert, never as an empty
+  list: `query.isError` and each mutation's `isError` have their own message.
 
 ## Gotchas
 
