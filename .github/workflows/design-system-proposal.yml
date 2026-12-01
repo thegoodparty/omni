@@ -28,6 +28,7 @@ jobs:
       PR_TITLE: ${{ github.event.pull_request.title }}
       PR_URL: ${{ github.event.pull_request.html_url }}
       PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      PR_BODY: ${{ github.event.pull_request.body }}
     steps:
       - name: Post the PR to #tmp-design-agent
         run: |
@@ -36,12 +37,29 @@ jobs:
             echo "::error::SLACK_APP_BOT_TOKEN unset: post the PR link in #tmp-design-agent by hand."
             exit 1
           fi
-          # Slack reads &, < and > as markup, so a title containing them would break the link.
+          # Slack reads &, < and > as markup, so the title and the excerpt escape them.
+          # The excerpt is the description's first section, where §7 puts the
+          # proposal: up to the next heading, rule or HTML comment (bots append one).
           payload=$(jq -n --arg ch "$CHANNEL_ID" --arg url "$PR_URL" \
-            --arg title "$PR_TITLE" --arg author "$PR_AUTHOR" '
+            --arg title "$PR_TITLE" --arg author "$PR_AUTHOR" --arg body "${PR_BODY:-}" '
             def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
-            {channel: $ch, unfurl_links: false,
-             text: "Design system change for review: <\($url)|\($title | esc)> by \($author). The proposal is at the top of the PR description (docs/product-design.md §7)."}')
+            ($body | gsub("\r"; "")
+              | split("\n") | (if (.[0] // "") | test("^#") then .[1:] else . end)
+              | (map(test("^(#{1,6} |---|<!--)")) | index(true)) as $end
+              | .[: ($end // length)] | join("\n")
+              | gsub("^\\s+|\\s+$"; "")) as $section
+            | ([$body | scan("\\bC-[0-9]+\\b")] | unique | join(", ")) as $ids
+            | ($section | esc
+               | gsub("\\*\\*(?<t>[^*]+)\\*\\*"; "*\(.t)*")
+               | gsub("(?m)^- "; "• ")
+               | gsub("\\[(?<t>[^\\]]+)\\]\\((?<u>https?://[^)]+)\\)"; "<\(.u)|\(.t)>")) as $text
+            | ($text | if length > 1800 then .[:1800] + "…" else . end) as $excerpt
+            | {channel: $ch, unfurl_links: false,
+               text: ("*Design system proposal:* <\($url)|\($title | esc)>"
+                 + (if $ids != "" then " (\($ids))" else "" end)
+                 + " by \($author)\n"
+                 + (if $excerpt != "" then "\n\($excerpt)\n" else "" end)
+                 + "\nPlease decide in this thread: use an existing component, add this one, or allow a one-time exception (docs/product-design.md §7).")}')
           resp=$(curl -sS -X POST https://slack.com/api/chat.postMessage \
             -H "Authorization: Bearer $SLACK_APP_BOT_TOKEN" \
             -H 'Content-type: application/json; charset=utf-8' \
