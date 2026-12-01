@@ -768,4 +768,57 @@ describe('finalize on gp-api engine', () => {
     })
     expect(retired.status).toBe(ExperimentRunStatus.SUPERSEDED)
   })
+
+  it('resolves the dispatch context before it takes the slot lock', async () => {
+    // The architect's finding: `resolveServeContext` queries the separate
+    // election database, and doing that inside the finalize transaction spent
+    // Prisma's 5s budget while the slot's advisory lock was held. A barrier
+    // holds the resolver open and asserts, from inside it, that the upload row
+    // has not been written yet — which is only true if the transaction has not
+    // started.
+    const orgSlug = `resolve-before-lock-${Date.now()}`
+    const eo = await seedOrgAndElectedOffice(orgSlug)
+    mockS3({ objectExists: true })
+    vi.spyOn(JobsService.prototype, 'send').mockResolvedValue('job-1')
+
+    let rowCountInsideResolver: number | null = null
+    let resolverEntered = false
+    let activeTxInsideResolver: number | null = null
+    vi.spyOn(
+      service.app.get(OrganizationsService),
+      'resolveServeContext',
+    ).mockImplementation(async () => {
+      resolverEntered = true
+      rowCountInsideResolver = await service.prisma.userAgendaUpload.count({
+        where: { electedOfficeId: eo.id },
+      })
+      // An open interactive transaction is visible as its own backend holding
+      // an idle-in-transaction connection; the advisory lock lives inside it.
+      const inTx = await service.prisma.$queryRaw<{ count: bigint }[]>`
+        SELECT count(*)::bigint AS count FROM pg_stat_activity
+        WHERE datname = current_database() AND state = 'idle in transaction'
+      `
+      activeTxInsideResolver = Number(inTx[0]?.count ?? 0)
+      return { state: 'MN', positionName: 'City Council' } as never
+    })
+
+    const result = await service.client.post(
+      '/v1/meetings/2026-07-15/briefing/agenda',
+      { source: 'URL', sourceUrl: 'https://example.gov/packet.pdf' },
+      orgHeader(orgSlug),
+    )
+
+    expect(result.status).toBe(201)
+    expect(resolverEntered).toBe(true)
+    // No row existed while the resolver ran, so no transaction (and therefore
+    // no advisory lock) was open around it.
+    expect(rowCountInsideResolver).toBe(0)
+    // And no transaction was open while it ran — which is where the lock lives.
+    expect(activeTxInsideResolver).toBe(0)
+    // And the write still landed, bound exactly as before.
+    const row = await service.prisma.userAgendaUpload.findFirstOrThrow({
+      where: { electedOfficeId: eo.id },
+    })
+    expect(row.agentRunId).toBe(result.data.experimentRunId)
+  })
 })

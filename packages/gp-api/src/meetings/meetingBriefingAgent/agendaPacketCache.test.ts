@@ -1,4 +1,21 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// The real parser spawns a worker thread and walks a PDF, which is seconds of
+// CPU for one document. This file tests the CACHE — eviction, the per-run
+// budget, admission, TTL — not extraction, and doing the real work per entry
+// meant ~200 threads serially to fill the cache: minutes under a loaded CI
+// shard, and a test that timed out left entries behind for the next one.
+//
+// So the parser seam is stubbed and every other line stays real. Real worker
+// extraction is covered by `src/ocr/extractors/pdfTextWorker.test.ts` and by
+// `readAgenda.test.ts`, which parse actual PDFs through the tool.
+const parsePdfTextInWorker = vi.hoisted(() => vi.fn())
+vi.mock('@/ocr/extractors/pdfTextWorker', () => ({
+  parsePdfTextInWorker,
+  // The module's other export, for any importer that reads it.
+  pdfTextWorkerPath: () => 'stubbed',
+}))
+
 import {
   agendaPacketCacheStats,
   ENTRY_TTL_MS,
@@ -32,7 +49,30 @@ trailer<</Root 1 0 R>>
 
 const ok = (bytes: Uint8Array) => ({ ok: true as const, bytes })
 
+// Stands in for the worker: one page, its text the caller's marker, so a test
+// can still assert WHAT was cached rather than only that something was.
+const stubParse = (pages = 1) => {
+  parsePdfTextInWorker.mockImplementation(async (bytes: Uint8Array) => ({
+    ok: true as const,
+    value: {
+      text: Buffer.from(bytes).toString('latin1'),
+      pages,
+      pagesParsed: pages,
+      pageEntries: Array.from({ length: pages }, (_, index) => ({
+        num: index + 1,
+        text: `page ${index + 1}`,
+      })),
+    },
+  }))
+}
+
 const SIGNAL = new AbortController().signal
+
+beforeEach(() => {
+  resetAgendaPacketCache()
+  parsePdfTextInWorker.mockReset()
+  stubParse()
+})
 
 afterEach(() => {
   resetAgendaPacketCache()
@@ -55,7 +95,8 @@ describe('agendaPacketCache', () => {
     // The thunk is what a cache hit must not call: one download per document.
     expect(bytes).toHaveBeenCalledTimes(1)
     if (second.ok) {
-      expect(second.parsed.pageText.get(1)).toContain('Ordinance 26-D')
+      // The cached page text is the stub's, served without a second parse.
+      expect(second.parsed.pageText.get(1)).toBe('page 1')
     }
   })
 
@@ -153,9 +194,13 @@ describe('agendaPacketCache', () => {
   })
 
   it('reports a document it cannot parse without caching the failure', async () => {
-    const bytes = vi.fn(async () =>
-      ok(new Uint8Array(Buffer.from('not a pdf'))),
-    )
+    // The worker's own failure shape: it parsed nothing, so nothing is stored.
+    parsePdfTextInWorker.mockResolvedValue({
+      ok: false,
+      reason: 'parseFailed',
+      message: 'not a pdf',
+    })
+    const bytes = vi.fn(async () => ok(pdfWith('not a pdf')))
     expect(
       await parsedPacket('run-1', 'upload:bad.pdf', bytes, SIGNAL),
     ).toEqual({
@@ -163,5 +208,96 @@ describe('agendaPacketCache', () => {
       reason: 'unreadable_pdf',
     })
     expect(agendaPacketCacheStats().entries).toBe(0)
+  })
+
+  it('parses once when the same source is requested concurrently', async () => {
+    // One step can ask for pages 1-10, 11-20 and 21-30 at once. Without an
+    // in-flight entry each of those downloads and parses the whole packet.
+    let resolveFetch: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      resolveFetch = resolve
+    })
+    const bytes = vi.fn(async () => {
+      await gate
+      return ok(pdfWith('Packet'))
+    })
+
+    const calls = [0, 1, 2].map(() =>
+      parsedPacket('run-1', 'upload:a.pdf', bytes, SIGNAL),
+    )
+    resolveFetch?.()
+    const results = await Promise.all(calls)
+
+    expect(bytes).toHaveBeenCalledTimes(1)
+    expect(parsePdfTextInWorker).toHaveBeenCalledTimes(1)
+    // One parse, three answers: the later two are served from the same work.
+    expect(results.filter((r) => r.ok)).toHaveLength(3)
+    expect(agendaPacketCacheStats().entries).toBe(1)
+  })
+
+  it('caps five distinct sources requested at once', async () => {
+    // The cap used to be checked before any await, so five concurrent sources
+    // all saw room and all parsed.
+    const bytes = vi.fn(async () => ok(pdfWith('Packet')))
+    const results = await Promise.all(
+      Array.from({ length: MAX_PARSES_PER_RUN + 1 }, (_, index) =>
+        parsedPacket(
+          'run-1',
+          `url:https://city.gov/${index}.pdf`,
+          bytes,
+          SIGNAL,
+        ),
+      ),
+    )
+
+    expect(results.filter((r) => r.ok)).toHaveLength(MAX_PARSES_PER_RUN)
+    expect(results.filter((r) => !r.ok)).toHaveLength(1)
+    expect(bytes).toHaveBeenCalledTimes(MAX_PARSES_PER_RUN)
+  })
+
+  it('charges a failed source against the budget so it cannot retry forever', async () => {
+    parsePdfTextInWorker.mockResolvedValue({
+      ok: false,
+      reason: 'parseFailed',
+      message: 'truncated',
+    })
+    const bytes = vi.fn(async () => ok(pdfWith('Packet')))
+
+    // The same failing document, repeated: it is charged once and served from
+    // the cache's view of the budget rather than refetched each time.
+    for (let attempt = 0; attempt < MAX_PARSES_PER_RUN; attempt += 1) {
+      const result = await parsedPacket(
+        'run-1',
+        `url:https://city.gov/broken-${attempt}.pdf`,
+        bytes,
+        SIGNAL,
+      )
+      expect(result).toEqual({ ok: false, reason: 'unreadable_pdf' })
+    }
+    const over = await parsedPacket(
+      'run-1',
+      'url:https://city.gov/one-more.pdf',
+      bytes,
+      SIGNAL,
+    )
+    // Past the budget, and the fetch is not even attempted.
+    expect(over).toEqual({ ok: false, reason: 'run_parse_limit' })
+    expect(bytes).toHaveBeenCalledTimes(MAX_PARSES_PER_RUN)
+  })
+
+  it('abandons the download when the run is already cancelled', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const bytes = vi.fn(async () => ok(pdfWith('Packet')))
+
+    const result = await parsedPacket(
+      'run-1',
+      'upload:a.pdf',
+      bytes,
+      controller.signal,
+    )
+
+    expect(result).toEqual({ ok: false, reason: 'cancelled' })
+    expect(bytes).not.toHaveBeenCalled()
   })
 })

@@ -52,6 +52,9 @@ type Entry = {
 }
 
 const entries = new Map<string, Entry>()
+// Work already under way, per cache key, so a second caller joins it instead of
+// starting a second download and parse of the same document.
+const pending = new Map<string, Promise<PacketText>>()
 // Per-run parse counts, so the cap survives entry eviction.
 const parsesByRun = new Map<string, Set<string>>()
 let activeParses = 0
@@ -119,7 +122,7 @@ export type PacketSource =
 
 export type PacketText =
   | { ok: true; parsed: ParsedDocument; cached: boolean }
-  | { ok: false; reason: 'run_parse_limit' | 'unreadable_pdf' }
+  | { ok: false; reason: 'run_parse_limit' | 'unreadable_pdf' | 'cancelled' }
   | { ok: false; reason: string; status?: number; contentType?: string }
 
 // The parsed packet for this run and source, parsing it at most once.
@@ -144,34 +147,54 @@ export const parsedPacket = async (
     entries.delete(key)
   }
 
+  // Two callers for one document share one parse. The agent loop runs a step's
+  // tool calls concurrently and the prompt reads a packet a few pages at a
+  // time, so three page requests in one step would otherwise download and parse
+  // the same 75 MB three times — the exact cost this module exists to remove.
+  const inFlight = pending.get(key)
+  if (inFlight !== undefined) return inFlight
+
+  // The budget is charged here, synchronously, before the first `await`: a
+  // check that runs before admission lets five concurrent sources all see room
+  // and all parse. A failure stays charged on purpose — a run that keeps asking
+  // for a 75 MB document it cannot read must not be able to loop forever.
   const used = parsesByRun.get(runId) ?? new Set<string>()
   if (!used.has(source) && used.size >= MAX_PARSES_PER_RUN) {
     return { ok: false, reason: 'run_parse_limit' }
   }
-
-  // Fetching is admitted too, not just parsing. A download of up to 75 MB is
-  // the other half of this tool's cost, so letting it run unbounded would
-  // leave the same problem the parse gate was added for.
-  const release = await admit()
-  let loaded: PacketSource
-  let parsed: ParsedDocument | null = null
-  try {
-    loaded = await bytes()
-    if (loaded.ok) parsed = await parse(loaded.bytes, signal)
-  } finally {
-    release()
-  }
-  // The fetch's own refusal wins: it knows why (a signed link, a blocked host,
-  // a 404) and that is more useful to the model than "unreadable".
-  if (!loaded.ok) return loaded
-  if (parsed === null) return { ok: false, reason: 'unreadable_pdf' }
-
   used.add(source)
   parsesByRun.set(runId, used)
-  evictIfFull(now)
-  entries.set(key, { parsed, expiresAt: now + ENTRY_TTL_MS })
-  pruneParseCounts()
-  return { ok: true, parsed, cached: false }
+
+  const work = (async (): Promise<PacketText> => {
+    const release = await admit()
+    let loaded: PacketSource
+    let parsed: ParsedDocument | null = null
+    try {
+      // Abandon the slot when the caller is already gone, rather than
+      // downloading a document nobody will read.
+      if (signal.aborted) return { ok: false, reason: 'cancelled' }
+      loaded = await bytes()
+      if (loaded.ok) parsed = await parse(loaded.bytes, signal)
+    } finally {
+      release()
+    }
+    // The fetch's own refusal wins: it knows why (a signed link, a blocked
+    // host, a 404) and that is more useful to the model than "unreadable".
+    if (!loaded.ok) return loaded
+    if (parsed === null) return { ok: false, reason: 'unreadable_pdf' }
+
+    evictIfFull(now)
+    entries.set(key, { parsed, expiresAt: now + ENTRY_TTL_MS })
+    pruneParseCounts()
+    return { ok: true, parsed, cached: false }
+  })()
+
+  pending.set(key, work)
+  try {
+    return await work
+  } finally {
+    pending.delete(key)
+  }
 }
 
 // A run's parse count outlives its entries only by accident, so the map is
@@ -203,6 +226,7 @@ const evictIfFull = (now: number): void => {
 // the next one's assertions depend on file order.
 export const resetAgendaPacketCache = (): void => {
   entries.clear()
+  pending.clear()
   parsesByRun.clear()
   activeParses = 0
   waiting.length = 0

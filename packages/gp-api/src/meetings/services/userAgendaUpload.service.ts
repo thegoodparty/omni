@@ -342,6 +342,19 @@ export class UserAgendaUploadService extends createPrismaBase(
       return { experimentRunId: runId }
     }
 
+    // Resolved first, outside the transaction: the elected office, the serve
+    // context (a query against the separate election database), the test-user
+    // check and the location hint are all reads, and none of them may hold the
+    // slot lock. Only the writes below go inside it.
+    const resolved = await this.meetings.resolveUserAgendaDispatch({
+      electedOfficeId: electedOffice.id,
+      meetingDate,
+      submissionId,
+      ...(source === UserAgendaSource.URL && sourceUrl
+        ? { agendaPacketUrl: sourceUrl }
+        : {}),
+    })
+
     const dispatched = await this.client.$transaction(async (tx) => {
       // Serialize concurrent finalizes on the slot itself. Without this each
       // transaction upserts the same row, mints its own submission and claims
@@ -393,13 +406,8 @@ export class UserAgendaUploadService extends createPrismaBase(
         select: { id: true },
       })
 
-      const { runId } = await this.meetings.startBriefingRunForUserAgenda(
-        {
-          electedOfficeId: electedOffice.id,
-          meetingDate,
-          submissionId,
-          ...this.dispatchInput(source, sourceUrl, uploadBucket, uploadKey),
-        },
+      const { runId } = await this.meetings.startResolvedUserAgendaRun(
+        resolved.input,
         tx,
       )
 

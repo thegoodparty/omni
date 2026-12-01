@@ -767,21 +767,7 @@ export class MeetingBriefingsService extends createPrismaBase(
     options: { agendaPacketUrl?: string; submissionId?: string },
     tx: Prisma.TransactionClient | PrismaService | null,
   ): Promise<{ runId: string } | undefined> {
-    const organization = await this.client.organization.findUnique({
-      where: { slug: ctx.organizationSlug },
-      select: {
-        owner: { select: { email: true } },
-        testModeCreatedAt: true,
-      },
-    })
-    if (
-      isTestUser({ email: organization?.owner.email ?? '' }) ||
-      organization?.testModeCreatedAt
-    ) {
-      this.logger.info(
-        { organizationSlug: ctx.organizationSlug },
-        'Skipping agent run for test-user org',
-      )
+    if (!(await this.isDispatchAllowedForOrg(ctx.organizationSlug))) {
       return undefined
     }
     const hint = await this.loadLocationHint(
@@ -857,19 +843,23 @@ export class MeetingBriefingsService extends createPrismaBase(
   //
   // It refuses the same organizations the non-transactional path refuses, and
   // for the same reason: a test-user or test-mode org never gets a paid run.
-  async startBriefingRunForUserAgenda(
-    args: {
-      electedOfficeId: string
-      meetingDate: string
-      agendaPacketUrl?: string
-      // The submission the finalize minted. Internal: it marks the run as one
-      // that read an official-supplied document, which is what keeps a
-      // replaced run from publishing after its row is rewritten.
-      submissionId: string
-      inputFiles?: Array<{ bucket: string; key: string; dest: string }>
-    },
-    tx: Prisma.TransactionClient | PrismaService,
-  ): Promise<{ runId: string }> {
+  // Everything the dispatch needs, resolved BEFORE any transaction opens.
+  //
+  // `resolveDispatchContext` reads the elected office and then
+  // `organizations.resolveServeContext`, which queries the separate election
+  // database — network round trips of unbounded latency that also take their own
+  // pool connection. Doing that inside the finalize transaction burned Prisma's
+  // 5s interactive-transaction budget while the slot's advisory lock was held:
+  // a slow or reset election-DB call failed the official's upload after its
+  // bytes were already stored, and stalled every other writer of the slot.
+  async resolveUserAgendaDispatch(args: {
+    electedOfficeId: string
+    meetingDate: string
+    agendaPacketUrl?: string
+    submissionId: string
+  }): Promise<{
+    input: { organizationSlug: string } & Record<string, unknown>
+  }> {
     const electedOffice = await this.client.electedOffice.findUnique({
       where: { id: args.electedOfficeId },
     })
@@ -884,26 +874,58 @@ export class MeetingBriefingsService extends createPrismaBase(
         `could not resolve dispatch context for electedOffice ${args.electedOfficeId}`,
       )
     }
-    const started = await this.startUserAgendaRun(
-      ctx,
-      { meetingDate: args.meetingDate },
-      {
-        ...(args.agendaPacketUrl
-          ? { agendaPacketUrl: args.agendaPacketUrl }
-          : {}),
-        submissionId: args.submissionId,
-      },
-      tx,
-    )
-    // The only `undefined` this path can return is the test-user refusal,
-    // which is a product decision to spend nothing — surfaced to the caller as
-    // a conflict rather than a silent success with no run.
-    if (!started) {
+    // The test-user refusal is a product decision to spend nothing, surfaced to
+    // the caller as a conflict rather than a silent success with no run.
+    if (!(await this.isDispatchAllowedForOrg(ctx.organizationSlug))) {
       throw new ConflictException(
         'briefing dispatch is disabled for a test-user or test-mode organization',
       )
     }
-    return started
+    const hint = await this.loadLocationHint(
+      ctx.electedOfficeId,
+      MeetingResourceLocationType.AGENDA,
+    )
+    const meeting: TargetMeeting = { meetingDate: args.meetingDate }
+    return {
+      input: {
+        organizationSlug: ctx.organizationSlug,
+        ...this.briefingInput(ctx, meeting, hint, {
+          ...(args.agendaPacketUrl
+            ? { agendaPacketUrl: args.agendaPacketUrl }
+            : {}),
+          submissionId: args.submissionId,
+        }),
+      },
+    }
+  }
+
+  // The write half, on the caller's transaction: create and enqueue the run.
+  // Nothing here reads outside the transaction.
+  async startResolvedUserAgendaRun(
+    input: { organizationSlug: string } & Record<string, unknown>,
+    tx: Prisma.TransactionClient | PrismaService,
+  ): Promise<{ runId: string }> {
+    return this.agents.runInTransaction(BRIEFING_EXPERIMENT_TYPE, input, tx)
+  }
+
+  private async isDispatchAllowedForOrg(
+    organizationSlug: string,
+  ): Promise<boolean> {
+    const organization = await this.client.organization.findUnique({
+      where: { slug: organizationSlug },
+      select: { owner: { select: { email: true } }, testModeCreatedAt: true },
+    })
+    if (
+      isTestUser({ email: organization?.owner.email ?? '' }) ||
+      organization?.testModeCreatedAt
+    ) {
+      this.logger.info(
+        { organizationSlug },
+        'Skipping agent run for test-user org',
+      )
+      return false
+    }
+    return true
   }
 
   /**
