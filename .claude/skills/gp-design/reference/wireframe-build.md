@@ -171,7 +171,12 @@ that in a flow:
    One row can name several. `learned.md` rule 49.
 2. **Copy the structure and words.** Same shell (sidebar items and order from
    `DashboardMenu.tsx`), same title bar, same cards, same row layout, same sheet
-   pattern, same labels word for word. Copy each element's classes from its
+   pattern, same labels word for word. Draw a dashboard page's shell with the
+   real `SidebarProvider`, `Sidebar` and `SidebarInset` the way
+   `DashboardLayout.tsx` does, never a hand-drawn rail: they mount in the frame
+   (the desktop gets the rail, a phone gets the sheet its trigger opens), and
+   their `data-slot` is what `globals.css` keys its list and row resets on, so
+   a copied `<ul>` loses its default padding as it does in the product. Copy each element's classes from its
    source and put `data-source="<path>:<line>"` on the outermost element you
    copied, naming the line of that element. The lint reads the cited file:
    the lines around the cite (3 up, 8 down) must hold that element's component
@@ -207,8 +212,10 @@ that in a flow:
    - Unchanged screens, and shared shell and chrome the ticket doesn't change
      (the flow footer, the header), are copied as shipped, audit problems
      included, even on a changed step, and listed under "Rulebook vs code
-     (copied, no action)". The one exception is a banned word ("Words"):
-     rewrite it even on an unchanged screen.
+     (copied, no action)". That includes a banned word ("Words") or an
+     exclamation point in shipped copy: keep it as it ships (`learned.md`
+     rule 52) and name it there. `check.py` scans only the copy the design
+     writes, and fails until a banned word in copied text is named there.
    - When the rule conflicts with the designer's direction, or the rulebook
      ties fixing the gap to this change (`docs/product-design.md` §3, "move it
      to a page"), list it under "Decisions needed" with both sources.
@@ -338,7 +345,7 @@ A flow that mirrors an existing screen must measure the same as the real one.
   so each screen sends it to the right place.
 - A `paths` export: every way through the option from entry, as screen keys
   (and `{ click }` for a choice made on a screen, `{ wait }` for a screen
-  that opens by itself). `shoot.mjs` walks each one and screenshots every
+  that opens by itself, `{ key: 'Escape' }` to close a popover or dialog). `shoot.mjs` walks each one and screenshots every
   step, so no one clicks the paths by hand, and fails on a screen no path
   reaches.
 - A way back on every step. A person to reach only where the product already

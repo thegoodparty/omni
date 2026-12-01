@@ -24,7 +24,10 @@ one state. Each data-mutation and data-gap marker needs a row in the option's
 Copy is read from the page and from build.py's snapshot of every screen and
 state (<template data-gp-snapshot>). Banned words are read at run time from "##
 Words we do not use" in docs/product-copy.md, found by walking up from this
-script; the check fails if the doc or the list is missing. Banned words, the
+script; the check fails if the doc or the list is missing. Banned words and
+exclamation points are checked in the copy the design writes; in text copied
+as shipped (under data-source or data-earned) they stay, and each has to be
+named under "Rulebook vs code" in #questions. Banned words, the
 Serve vocabulary and bare "...ing..." loading lines are not checked inside
 #questions, #<x>-drops or <code>, so old shipped strings and real prop names
 can be quoted there. aria-label, placeholder, title and alt values are scanned
@@ -183,17 +186,23 @@ class TextParser(HTMLParser):
         self.skip_copied = skip_copied
         self.stack = []
         self.parts = []
+        # aria-label, placeholder, title and alt read like visible text, so they follow
+        # the same skips: a copied control's label is copied too.
+        self.attrs = []
 
     def handle_starttag(self, tag, attrs):
-        if tag in VOID:
-            return
         a = dict(attrs)
         hidden = tag in ('script', 'style') or (
             self.skip_win and (a.get('data-product') == 'win' or 'build-shape' in (a.get('class') or '').split())
         ) or (self.skip_quoted and (tag == 'code' or quoted(a))) or (
             self.skip_copied and ('data-source' in a or 'data-earned' in a)
         )
-        self.stack.append(hidden or (bool(self.stack) and self.stack[-1]))
+        hidden = hidden or (bool(self.stack) and self.stack[-1])
+        if not hidden:
+            self.attrs += [a[k] for k in ('aria-label', 'placeholder', 'title', 'alt', 'data-gp-label') if a.get(k)]
+        if tag in VOID:
+            return
+        self.stack.append(hidden)
 
     def handle_endtag(self, tag):
         if tag not in VOID and self.stack:
@@ -531,23 +540,38 @@ def main():
         if 'class="build-shape"' in html and 'main .build-shape { display: none; }' not in html:
             problems.append('build shapes show on the page: rerun build.py to hide them behind Show how it\'s built')
 
+    # Copy the design writes is checked; copy a screen copies as shipped (under
+    # data-source or data-earned) stays as it ships (learned.md rule 52), and a
+    # banned word in it goes under "Rulebook vs code" in #questions instead.
+    new_parser = TextParser(False, True, True)
+    new_parser.feed(strip_markup(html))
+    new_text = ' '.join(new_parser.parts) + ' ' + ' '.join(new_parser.attrs)
+    asked_text = ' '.join(visible_text(element_html(html, 'questions') or '').split()).lower()
     for pat, label in BANNED:
         if one_design and label in RECOMMEND_LABELS:
             continue
-        for m in re.finditer(pat, text, flags=re.I):
-            ctx = text[max(0, m.start() - 30):m.end() + 30].replace('\n', ' ')
+        for m in re.finditer(pat, new_text, flags=re.I):
+            ctx = new_text[max(0, m.start() - 30):m.end() + 30].replace('\n', ' ')
             problems.append(f'{label}: ...{ctx}...')
     for word in copy_doc_words():
         # Inflected forms count: "empowered" is "empower".
-        for m in re.finditer(r'\b' + re.escape(word) + r'(?:s|es|d|ed|ing|ment|ments)?\b', text, flags=re.I):
-            ctx = text[max(0, m.start() - 30):m.end() + 30].replace('\n', ' ')
+        word_re = r'\b' + re.escape(word) + r'(?:s|es|d|ed|ing|ment|ments)?\b'
+        for m in re.finditer(word_re, new_text, flags=re.I):
+            ctx = new_text[max(0, m.start() - 30):m.end() + 30].replace('\n', ' ')
             problems.append(f'"{word}" (docs/product-copy.md, Words we do not use): ...{ctx}...')
+        if (re.search(word_re, text, flags=re.I) and not re.search(word_re, new_text, flags=re.I)
+                and not re.search(word_re, asked_text, flags=re.I)):
+            problems.append(f'"{word}" is in shipped copy the design copies: leave it as it ships and name it '
+                            f'under "Rulebook vs code" in #questions (reference/wireframe-build.md, "Existing screens")')
     serve_text = visible_text(html, skip_win=True, skip_quoted=True)
     for pat in SERVE_BANNED:
         if re.search(pat, serve_text, flags=re.I):
             problems.append(f'found {pat} outside a data-product="win" block; wrong on a Serve screen')
-    if '!' in text:
+    if '!' in new_text:
         problems.append('exclamation point in copy')
+    elif '!' in text and 'exclamation' not in asked_text:
+        problems.append('an exclamation point in shipped copy the design copies: leave it as it ships and name it '
+                        'under "Rulebook vs code" in #questions')
     # A text node that is only "Drafting your email..." is the bare loading line product-design.md section 6 bans.
     # Text copied from the product (data-source) or earned is the product's own label, not a new line.
     for part in visible_parts(html, skip_quoted=True, skip_copied=True):

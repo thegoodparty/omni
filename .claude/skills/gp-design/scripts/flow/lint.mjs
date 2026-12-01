@@ -414,6 +414,20 @@ const refsOf = (attr) => {
   return null
 }
 
+// data-mutation as written, or the string a const or template in this file gives it
+// (`product ${DIR}/Card.tsx:12`), the way data-source reads one.
+const mutationOf = (attr) => {
+  if (!attr) return null
+  if (typeof attr.value === 'string') return attr.value
+  if (attr.value?.expr)
+    return (
+      valuesOf(attr.value.expr).find((t) =>
+        /^(?:product|no-component)\s/.test(t.trim()),
+      ) ?? '<unresolved>'
+    )
+  return null
+}
+
 // A helper component (const Header = () => <div .../>) is checked where it is used: an
 // email part used inside data-content counts as content, with its user's cites.
 const components = new Map()
@@ -432,7 +446,8 @@ const walk = (node, ctx) => {
     const source = sourceRefs.find((r) => r !== '<unresolved>') ?? null
     const contentSources = refsOf(a['data-content-source'])
     const mutationRef =
-      /^product\s+(\S+:\d+)/.exec(str(a['data-mutation']) ?? '')?.[1] ?? null
+      /^product\s+(\S+:\d+)/.exec(mutationOf(a['data-mutation']) ?? '')?.[1] ??
+      null
     // data-editor marks editor chrome sitting inside rendered content (a row of
     // controls over the email): its subtree is checked as product UI, not content.
     const editor = 'data-editor' in a
@@ -555,7 +570,7 @@ const walk = (node, ctx) => {
         )
     }
     if (components.has(name)) components.get(name).uses.push(next)
-    const mutation = str(a['data-mutation'])
+    const mutation = mutationOf(a['data-mutation'])
     const gap = str(a['data-gap'])
     if (mutation !== null) {
       const m = /^(product|no-component)\s+(.+)$/.exec(mutation)

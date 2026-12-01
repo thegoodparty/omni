@@ -4,6 +4,7 @@
 // Reads the screen and state keys from build.py's snapshots, then writes:
 //   page-<width>.png                       the review page at 375, 1280 and 320
 //   <option>-screen-<key>-phone.png        each screen alone at 375 x 812
+//   <option>-screen-<key>-320.png          each screen alone at 320 x 812
 //   <option>-screen-<key>-desktop.png      each screen alone at 1280 x 800
 //   <option>-screen-<key>-1023.png, -1024.png  each screen either side of lg:
 //   <option>-state-<key>-phone.png         each state alone at 375 x 812
@@ -322,11 +323,13 @@ const remember = (buf, name, oid) => {
 }
 const shotJobs = []
 for (const { oid, kind, key } of keys) {
-  // 1023 and 1024 sit either side of lg:, where a Drawer becomes a Dialog.
+  // 1023 and 1024 sit either side of lg:, where a Drawer becomes a Dialog;
+  // 320 is the narrowest phone docs/product-design.md section 10 checks.
   const views =
     kind === 'screen'
       ? [
           ['phone', 'phone', 375, 812],
+          ['phone', '320', 320, 812],
           ['desktop', 'desktop', 1280, 800],
           ['desktop', '1023', 1023, 800],
           ['desktop', '1024', 1024, 800],
@@ -580,7 +583,9 @@ if (!only) {
                 ? `data-go="${step}"`
                 : step.wait
                   ? `wait for ${step.wait}`
-                  : `"${step.click}"`
+                  : step.key
+                    ? `key ${step.key}`
+                    : `"${step.click}"`
             try {
               if (typeof step === 'string') {
                 await frame
@@ -610,6 +615,10 @@ if (!only) {
                   step.wait,
                   { timeout: 10000 },
                 )
+                await page.waitForTimeout(250)
+              } else if (step.key) {
+                // Escape closes a popover or dialog; there is nothing to click.
+                await page.keyboard.press(step.key)
                 await page.waitForTimeout(250)
               } else {
                 await frame
