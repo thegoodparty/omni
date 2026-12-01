@@ -6,6 +6,8 @@ date: 2026-11-19
 code: ['#3909']
 scope:
   - packages/gp-api/src/decisionModels/**
+  - packages/gp-api/src/outreach/util/replyIntent.util.ts
+  - packages/gp-api/src/outreach/util/replyIntent.eval.ts
 supersedes: []
 superseded_by:
 ---
