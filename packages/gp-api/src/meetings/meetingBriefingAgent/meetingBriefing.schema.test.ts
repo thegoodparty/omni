@@ -415,6 +415,45 @@ const packetBacked = (
   return { ...artifact, ...overrides }
 }
 
+describe('a briefing cannot cite its own meeting outcome', () => {
+  const withNews = (publicationDate: string): LooseArtifact => {
+    const artifact = packetBacked()
+    artifact['items'][0].display.recent_news = [
+      {
+        headline: 'Council adopts wastewater expansion',
+        publication: 'The Times-News',
+        article_type: 'reporting',
+        publication_date: publicationDate,
+        url: 'https://news.example/adopts',
+      },
+    ]
+    return artifact
+  }
+
+  it('refuses an article published after the meeting', () => {
+    // The a4 regression: post-meeting "the council adopted it" coverage was
+    // presented as pre-meeting evidence. A briefing written for a meeting
+    // cannot know what happened at it.
+    const result = MeetingBriefingOutputSchema.safeParse(withNews('2026-07-20'))
+    expect(result.success).toBe(false)
+    expect(JSON.stringify(result.error)).toContain('AFTER the meeting')
+  })
+
+  it('accepts an article published before the meeting', () => {
+    expect(
+      MeetingBriefingOutputSchema.safeParse(withNews('2026-07-01')).success,
+    ).toBe(true)
+  })
+
+  it('accepts an article published on the meeting day itself', () => {
+    // Same-day coverage is not an outcome; the meeting has not been reported on
+    // yet when the briefing is prepared.
+    expect(
+      MeetingBriefingOutputSchema.safeParse(withNews('2026-07-15')).success,
+    ).toBe(true)
+  })
+})
+
 describe('figures a reader sees must appear in what the run retrieved', () => {
   it('accepts a budget figure the packet prints', () => {
     const artifact = packetBacked()

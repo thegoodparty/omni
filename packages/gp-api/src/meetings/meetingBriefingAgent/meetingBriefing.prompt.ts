@@ -300,6 +300,16 @@ Resolve channel 0 to **exactly one** of the four outcomes below, and record it a
 
 Each channel attempted requires its own \`run_decisions[]\` entry whose \`decision\` field begins with \`channel_<N>_\` (where N is 1–4, matching the channel number below). Channel 1's per-platform sub-attempts (Legistar, PrimeGov, BoardDocs, etc.) go INSIDE the single \`channel_1_*\` entry's \`reason\` field — do NOT emit a separate \`run_decisions[]\` entry per sub-platform, that would inflate the count without exhausting the other 3 channels. The deterministic QA gate extracts the \`channel_<N>_\` prefix from each decision and treats any \`awaiting_agenda\` / \`no_meeting_found\` artifact that doesn't show all 4 distinct channel numbers as a quality failure. Stop early ONLY when you find packet content for the target meeting, OR when channel 0 returned a confirmed-bail outcome (\`channel_0_confirmed_no_agenda_yet\` / \`channel_0_confirmed_no_meeting\`), which exempts the run from this 4-channel requirement. (Any other \`channel_0_*\` entry is informational and ignored by the depth check.)
 
+**When the packet IS found on a fallback channel, that path still gets a full trail.** The rule above is written for a miss, and on a hit it was being read as "no trail needed" — which is how a run reached the packet through a CDN search while its decisions showed only channel 1. A ready briefing reached without a hint must record one entry per channel **1-4**, with one clear outcome each:
+
+- the channel that produced the packet: \`channel_<N>_found_packet\`, and its \`reason\` names the URL, the date and the body that identified it (e.g. the PDF URL and the meeting date its header states);
+- every channel **before** it that you actually tried: \`channel_<N>_no_packet\` with what you saw;
+- every channel **after** it: \`channel_<N>_not_needed\`, because you stopped when you had the packet. \`not_needed\` is a real outcome — do not invent calls you did not make, and do not claim a channel was checked when it was skipped.
+
+Do not run later channels just to justify a trail. The requirement is an honest disposition per channel, not a fabricated attempt.
+
+**One entry per discarded candidate, too.** A packet that turned out to be another meeting's, a news page that was stale, off-topic, blocked (403), or a blog/opinion post you set aside — each gets its own \`run_decisions[]\` entry naming the URL, the date or body that showed it was not usable, and the reason. A reader must be able to reconstruct why the evidence that is missing is missing. **Two figures for one action are a disclosure, not a choice:** when the packet prints both (an amount and an awarded amount, two totals), record the conflict as its own \`run_decisions[]\` entry and give both figures in the item — never pick one silently.
+
 1. **Primary platform** (try in order; each requires its own search query + verification fetch):
    - Legistar: \`webSearch\` \`"<city>" "<state>" legistar\` → extract \`{client}\` from \`https://{client}.legistar.com\` → verify \`https://webapi.legistar.com/v1/{client}/events?$top=1\` returns ≥1 event.
    - PrimeGov: \`webSearch\` \`"<city>" primegov.com\` → URL pattern \`{client}.primegov.com/Portal/Meeting\`.

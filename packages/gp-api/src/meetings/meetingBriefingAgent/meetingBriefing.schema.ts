@@ -576,6 +576,24 @@ const MeetingBriefingReadySchema = MeetingBriefingOutputBase.extend({
           parseISO(artifact.meeting_date),
           parseISO(entry.publication_date),
         )
+        // Both ends matter. `ageDays` is negative for an article published
+        // AFTER the meeting, and a briefing written for a meeting cannot know
+        // its outcome — the eval caught post-meeting "the council adopted it"
+        // coverage presented as pre-meeting evidence.
+        if (ageDays < 0) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [
+              ...path,
+              'display',
+              'recent_news',
+              newsIndex,
+              'publication_date',
+            ],
+            message: `this article is dated ${Math.abs(ageDays)} days AFTER the meeting; a briefing prepared for a meeting cannot cite its outcome`,
+          })
+          continue
+        }
         if (ageDays > 60) {
           ctx.addIssue({
             code: 'custom',
