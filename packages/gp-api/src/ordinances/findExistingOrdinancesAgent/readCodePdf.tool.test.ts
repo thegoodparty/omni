@@ -9,6 +9,7 @@ import {
   MAX_PDF_BYTES,
   MAX_TEXT_CHARS,
   MAX_WAITING_PARSES,
+  MAX_RETAINED_RUNS,
   OrdinancePdfService,
   readCodePdf,
   type ReadCodePdfResult,
@@ -455,5 +456,149 @@ describe('readCodePdf process admission', () => {
 
     if (!result.ok) throw new Error('expected a read')
     expect(result.totalChars).toBeLessThanOrEqual(MAX_TEXT_CHARS)
+  })
+})
+
+// The reviewer's second finding: `release` runs only from `onArtifact`/
+// `onFailure`, so a run retried on ANOTHER task, one that ended in
+// `RunStoppedError`, or one stopped by a shutdown never releases — and each run
+// can hold up to 8 documents of 4M characters. The cache is bounded by real
+// retained weight and by a modest run count, and a run with a read in flight is
+// never evicted.
+describe('OrdinancePdfService retention bounds', () => {
+  const smallPdf = async (text: string) => pdfBytes(text)
+
+  const readOnce = async (
+    service: OrdinancePdfService,
+    runId: string,
+    url: string,
+    body: Buffer,
+  ) => {
+    const web = new AgentWebService()
+    vi.spyOn(web, 'request').mockResolvedValue({
+      status: 200,
+      contentType: 'application/pdf',
+      body,
+    })
+    const ctx: ToolContext = {
+      runId,
+      stepKey: '0:readCodePdf:0',
+      organizationSlug: 'org',
+      signal: new AbortController().signal,
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+      get: ((type: unknown) =>
+        type === AgentWebService
+          ? web
+          : service) as unknown as ToolContext['get'],
+    }
+    return read(ctx, { url })
+  }
+
+  it('caps retained runs and keeps the most recently used', async () => {
+    const service = new OrdinancePdfService()
+    const body = await smallPdf('Chapter 1')
+
+    for (let i = 0; i < MAX_RETAINED_RUNS + 5; i++) {
+      await readOnce(service, `run-${i}`, 'https://t.gov/a.pdf', body)
+    }
+
+    // Reach into the cache through its public behaviour: a re-read of an
+    // evicted run refetches, a re-read of a retained one does not.
+    const retained = `run-${MAX_RETAINED_RUNS + 4}`
+    const evicted = 'run-0'
+    const web = new AgentWebService()
+    const request = vi.spyOn(web, 'request').mockResolvedValue({
+      status: 200,
+      contentType: 'application/pdf',
+      body,
+    })
+    const ctxFor = (runId: string): ToolContext => ({
+      runId,
+      stepKey: '0:readCodePdf:0',
+      organizationSlug: 'org',
+      signal: new AbortController().signal,
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+      get: ((type: unknown) =>
+        type === AgentWebService
+          ? web
+          : service) as unknown as ToolContext['get'],
+    })
+
+    await read(ctxFor(retained), { url: 'https://t.gov/a.pdf' })
+    expect(request).not.toHaveBeenCalled()
+
+    // The evicted run's document is gone, so it fetches again — an honest
+    // bounded cost, not a wrong answer.
+    await read(ctxFor(evicted), { url: 'https://t.gov/a.pdf' })
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  // The weight cap is real, not theoretical: it is on retained CHARACTERS, so
+  // the cap is memory rather than a run count. Proven on a service whose cap is
+  // reduced for the test, which is why the service takes it as an override.
+  it('caps retained weight, not just run count', async () => {
+    const service = new OrdinancePdfService()
+    service.maxRetainedChars = 100
+    // Two documents whose retained text alone exceeds the cap, so weight — not
+    // the run count — decides.
+    const body = await smallPdf(
+      Array.from({ length: 40 }, (_, i) => `Section ${i} of the code`).join(
+        '\n',
+      ),
+    )
+
+    await readOnce(service, 'run-a', 'https://t.gov/a.pdf', body)
+    await readOnce(service, 'run-b', 'https://t.gov/b.pdf', body)
+
+    const web = new AgentWebService()
+    const request = vi.spyOn(web, 'request').mockResolvedValue({
+      status: 200,
+      contentType: 'application/pdf',
+      body,
+    })
+    const ctx: ToolContext = {
+      runId: 'run-a',
+      stepKey: '0:readCodePdf:0',
+      organizationSlug: 'org',
+      signal: new AbortController().signal,
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+      get: ((type: unknown) =>
+        type === AgentWebService
+          ? web
+          : service) as unknown as ToolContext['get'],
+    }
+
+    // run-a was dropped for weight even though the run count cap had room.
+    await read(ctx, { url: 'https://t.gov/a.pdf' })
+    expect(request).toHaveBeenCalled()
+  })
+
+  it('frees a released run so it refetches rather than serving stale text', async () => {
+    const service = new OrdinancePdfService()
+    const body = await smallPdf('Chapter 1')
+
+    await readOnce(service, 'run-x', 'https://t.gov/a.pdf', body)
+    service.release('run-x')
+    const web = new AgentWebService()
+    const request = vi.spyOn(web, 'request').mockResolvedValue({
+      status: 200,
+      contentType: 'application/pdf',
+      body,
+    })
+    const ctx: ToolContext = {
+      runId: 'run-x',
+      stepKey: '0:readCodePdf:0',
+      organizationSlug: 'org',
+      signal: new AbortController().signal,
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+      get: ((type: unknown) =>
+        type === AgentWebService
+          ? web
+          : service) as unknown as ToolContext['get'],
+    }
+
+    await read(ctx, { url: 'https://t.gov/a.pdf' })
+
+    expect(request).toHaveBeenCalledTimes(1)
   })
 })

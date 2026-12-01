@@ -787,6 +787,81 @@ describe('countyCheckConflict', () => {
   })
 })
 
+// The USPS code is UPPERCASE by convention, and that is the only thing that
+// tells it apart from an ordinary word. Lowercasing the text first made a New
+// Jersey hit reading "located in Morris County" count as Indiana evidence,
+// which refused a correct Indiana township code.
+describe('state evidence case sensitivity', () => {
+  const brave = (title: string, description = '') => [
+    {
+      toolName: 'webSearch',
+      value: {
+        ok: true,
+        purpose: 'countyAlternatives',
+        query: 'q',
+        results: [{ title, url: 'https://a.gov/x', description }],
+      },
+    },
+  ]
+
+  it.each([
+    ['Sheridan in Hamilton County', 'in'],
+    ['Beavercreek or Dayton area', 'or'],
+    ['contact me about the code', 'me'],
+    ['say hi to the clerk', 'hi'],
+  ])('does not read lowercase "%s" as the state code', (title) => {
+    // A New Jersey hit the run did not see as Indiana evidence.
+    expect(
+      countiesObservedForPlace(
+        'Washington Township',
+        'IN',
+        brave(`Washington Township, Morris County, NJ — ${title}`),
+      ),
+    ).toEqual([])
+  })
+
+  it('still reads the uppercase code as the state', () => {
+    expect(
+      countiesObservedForPlace(
+        'Washington Township',
+        'IN',
+        brave('Washington Township, Hamilton County, IN'),
+      ),
+    ).toEqual(['hamilton'])
+  })
+
+  it('still reads the full name, in any case, at word boundaries', () => {
+    expect(
+      countiesObservedForPlace(
+        'Washington Township',
+        'IN',
+        brave('Washington Township, Hamilton County, indiana'),
+      ),
+    ).toEqual(['hamilton'])
+    // "Indianapolis" contains "indiana" but is not the state name.
+    expect(
+      countiesObservedForPlace(
+        'Washington Township',
+        'IN',
+        brave('Washington Township, Hamilton County — Indianapolis in Marion'),
+      ),
+    ).toEqual([])
+  })
+
+  // The reviewer's exact trap: a NJ hit whose snippet happens to contain "in".
+  it('ignores a wrong-state hit that only carries the word "in"', () => {
+    expect(
+      countiesObservedForPlace(
+        'Washington Township',
+        'IN',
+        brave(
+          'Washington Township, Morris County, NJ — code located in Morris County',
+        ),
+      ),
+    ).toEqual([])
+  })
+})
+
 // a2: the artifact must tell a reader that the codifier lookup did not answer,
 // and must not claim a status the tool never sent.
 describe('lookupLimitConflict', () => {

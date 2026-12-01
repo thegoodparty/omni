@@ -325,6 +325,21 @@ shim, and no write grant for a bucket only the TOC read wanted
     signal does the same. `MAX_PAGES_PER_PARSE` (400) caps the page walk — the
     CPU — and `pagesTruncated` on the result says the document is longer than
     that, so a TOC built from it is honestly partial.
+  - **Retention is bounded by weight, and never evicts live work.**
+    `release` runs only from `onArtifact`/`onFailure`, so an attempt retried on
+    another task, one that ended in `RunStoppedError`, or one stopped by a
+    shutdown never frees its documents — each holding up to 8 documents of 4M
+    characters. The cache therefore also caps retained CHARACTERS
+    (`MAX_RETAINED_CHARS`) and a modest run count (`MAX_RETAINED_RUNS`), evicting
+    least-recently-used runs, skipping the caller and any run with a read in
+    flight so no parse admission is released while its worker is live. An
+    evicted document costs a refetch, never a wrong answer.
+  - **A postal code is matched UPPERCASE, a state name case-insensitively.**
+    Lowercasing first made a lowercase "in"/"or"/"me"/"hi" match, so a New
+    Jersey hit reading "located in Morris County" counted as Indiana evidence
+    and refused a correct Indiana township code. A state's full name that is also
+    part of the place's own name ("Washington Township") is the place, not
+    another state.
   - **The process bound is admission.** `agentRun` takes 100 runs per task, so
     the service admits **one** parse at a time across every run, with a
     **two-deep** queue; past that the tool answers `busy` rather than growing a

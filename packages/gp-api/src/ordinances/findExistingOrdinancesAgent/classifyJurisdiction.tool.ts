@@ -157,28 +157,60 @@ const mentionsPlace = (
 // the repo's existing state table rather than a second list.
 const STATE_NAMES: Record<string, string> = SHORT_TO_LONG_STATE
 
+// A postal code is UPPERCASE by convention ("Indianapolis, IN"), which is the
+// only reason it can be told apart from an ordinary word. Lowercasing the text
+// first made a lowercase "in"/"or"/"me"/"hi" match, so a New Jersey hit reading
+// "located in Morris County" counted as Indiana evidence and refused a correct
+// Indiana township code. The full name stays case-insensitive, bounded by word
+// edges so "Indianapolis" is not "Indiana".
 const mentionsState = (text: string, state: string): boolean => {
-  const lowered = text.toLowerCase()
-  const long = STATE_NAMES[state.toUpperCase()]?.toLowerCase()
-  if (long && lowered.includes(long)) return true
-  // A two-letter code only counts as its own token: "PA" must not match inside
-  // "Paradise".
-  return new RegExp(`(^|[^a-z])${state.toLowerCase()}([^a-z]|$)`).test(lowered)
+  const long = STATE_NAMES[state.toUpperCase()]
+  if (long) {
+    const bounded = new RegExp(
+      `\\b${long.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
+      'i',
+    )
+    if (bounded.test(text)) return true
+  }
+  // The code only counts as its own UPPERCASE token: "PA" must not match inside
+  // "Paradise", and lowercase "in" must not match at all.
+  return new RegExp(`(^|[^A-Za-z])${state.toUpperCase()}([^A-Za-z]|$)`).test(
+    text,
+  )
 }
 
 // A string that names a DIFFERENT state is disqualifying, even if the run's own
 // state appears somewhere else in the same text.
-const mentionsOtherState = (text: string, state: string): boolean => {
-  const lowered = text.toLowerCase()
+// A hit that names another state disqualifies it, even when the run's own state
+// appears somewhere else in the same text. Two things count, on the same rules
+// `mentionsState` uses: the other state's UPPERCASE code as its own token, or
+// its full name bounded by word edges. A lowercase "or" in "Morris or Warren"
+// is an everyday word, not Oregon.
+const mentionsOtherState = (
+  text: string,
+  state: string,
+  place: string,
+): boolean => {
   const target = state.toUpperCase()
-  return Object.entries(STATE_NAMES).some(
-    ([code, long]) =>
-      code !== target &&
-      new RegExp(`(^|[^a-z])${code.toLowerCase()}([^a-z]|$)`).test(lowered) &&
-      new RegExp(
-        `\\b${long.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
-      ).test(lowered),
-  )
+  return Object.entries(STATE_NAMES).some(([code, long]) => {
+    if (code === target) return false
+    // A state's name that is also part of THIS place's own name is the place,
+    // not a different state: "Washington Township" is not the State of
+    // Washington, and "Indiana Township" is not Indiana. Both sides are
+    // normalized, so punctuation does not decide it.
+    if (place.length > 0 && ` ${place} `.includes(` ${long.toLowerCase()} `)) {
+      return false
+    }
+    const codePresent = new RegExp(`(^|[^A-Za-z])${code}([^A-Za-z]|$)`).test(
+      text,
+    )
+    if (codePresent) return true
+    const bounded = new RegExp(
+      `\\b${long.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
+      'i',
+    )
+    return bounded.test(text)
+  })
 }
 
 // A Brave hit, as `webSearch` returns it. Only the title and snippet are read:
@@ -218,7 +250,7 @@ const countiesFromBrave = (
     const text = `${parsed.title} ${parsed.description}`
     if (!mentionsPlace(text, target, state)) continue
     if (!mentionsState(text, state)) continue
-    if (mentionsOtherState(text, state)) continue
+    if (mentionsOtherState(text, state, target)) continue
     const county = asCounty(text)
     if (county) counties.add(county)
   }

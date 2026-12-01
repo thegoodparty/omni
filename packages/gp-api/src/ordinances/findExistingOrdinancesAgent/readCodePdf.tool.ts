@@ -143,21 +143,86 @@ const hasTextLayer = (text: string): boolean =>
 // (one parse at a time in the process, a two-deep queue, `busy` past that) and
 // the worker's own deadline and page cap, which terminate it rather than
 // abandon it.
+// What this process may retain for runs it has finished reading, or that died
+// without reaching `release`. The reviewer's point: `release` runs only from
+// `onArtifact`/`onFailure`, so a run whose earlier attempt parsed PDFs and was
+// retried on ANOTHER task, or one that ended in `RunStoppedError` or a shutdown,
+// never releases — and each run can hold 8 documents of 4M characters.
+//
+// So the cache is bounded by REAL retained weight and by a modest run count, not
+// by run count alone. Both caps are deliberately small: this is a cache, and an
+// evicted document costs a refetch rather than a wrong answer.
+export const MAX_RETAINED_RUNS = 20
+// Two full documents' worth of text. A code PDF's kept text is the heavy part;
+// the parsed bytes are released when the worker exits.
+export const MAX_RETAINED_CHARS = 8_000_000
+
+type RunDocuments = {
+  documents: Map<string, RunDocument>
+  // Sum of retained text, so the cap is on memory rather than on run count.
+  chars: number
+  // Monotonic use order, for evicting the least recently read run.
+  touched: number
+}
+
 @Injectable()
 export class OrdinancePdfService {
   // Per-run. A task that dies and resumes starts empty, which costs one refetch
   // rather than serving a wrong answer.
-  private readonly documentsByRun = new Map<string, Map<string, RunDocument>>()
+  private readonly documentsByRun = new Map<string, RunDocuments>()
+  // Runs with a read in flight. Never evicted: dropping a run's documents while
+  // its parse is live would leave the caller holding a document the cache no
+  // longer tracks, and the parse admission it holds must not be released early.
+  private readonly inFlight = new Set<string>()
+  private clock = 0
+
+  // The weight cap. A field, not a constructor argument: Nest resolves a
+  // provider's constructor parameters as injection tokens, so an optional
+  // override there breaks the module graph. Tests set it directly.
+  maxRetainedChars: number = MAX_RETAINED_CHARS
 
   private active = 0
   private readonly waiters: (() => void)[] = []
 
   private documentsFor(runId: string): Map<string, RunDocument> {
     const existing = this.documentsByRun.get(runId)
-    if (existing) return existing
-    const fresh = new Map<string, RunDocument>()
+    if (existing) {
+      existing.touched = ++this.clock
+      return existing.documents
+    }
+    const fresh: RunDocuments = {
+      documents: new Map(),
+      chars: 0,
+      touched: ++this.clock,
+    }
     this.documentsByRun.set(runId, fresh)
-    return fresh
+    this.trimToCaps(runId)
+    return fresh.documents
+  }
+
+  // Evicts least-recently-used runs until both caps hold, skipping the run that
+  // is asking and any run with a read in flight.
+  private trimToCaps(keepRunId: string): void {
+    const totalChars = (): number => {
+      let sum = 0
+      for (const entry of this.documentsByRun.values()) sum += entry.chars
+      return sum
+    }
+    const evictable = () =>
+      [...this.documentsByRun.entries()]
+        .filter(([runId]) => runId !== keepRunId && !this.inFlight.has(runId))
+        .sort((a, b) => a[1].touched - b[1].touched)
+
+    for (;;) {
+      const overRuns = this.documentsByRun.size > MAX_RETAINED_RUNS
+      const overChars = totalChars() > this.maxRetainedChars
+      if (!overRuns && !overChars) return
+      const [oldest] = evictable()
+      // Every remaining run is the caller's or in flight: stop rather than drop
+      // live work. The caller's own run is freed by `release`.
+      if (!oldest) return
+      this.documentsByRun.delete(oldest[0])
+    }
   }
 
   // Frees a finished run's documents, so the map cannot grow for the life of
@@ -213,9 +278,24 @@ export class OrdinancePdfService {
       return { ok: false, reason: 'document_limit' }
     }
 
-    const document = cached ?? (await this.fetchAndParse(input.url, ctx))
+    // A run with a read in flight is never evicted, and a parse it is admitted
+    // for is never released early from here.
+    this.inFlight.add(ctx.runId)
+    let document: RunDocument | ReadCodePdfResult
+    try {
+      document = cached ?? (await this.fetchAndParse(input.url, ctx))
+    } finally {
+      this.inFlight.delete(ctx.runId)
+    }
     if ('ok' in document) return document
-    if (!cached) documents.set(input.url, document)
+    if (!cached) {
+      documents.set(input.url, document)
+      const entry = this.documentsByRun.get(ctx.runId)
+      if (entry) {
+        entry.chars += document.text.length
+        this.trimToCaps(ctx.runId)
+      }
+    }
 
     const offset = input.offset ?? document.nextOffset
     if (offset >= document.text.length) {
