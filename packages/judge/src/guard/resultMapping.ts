@@ -3,6 +3,7 @@ export const GuardOutcomes = [
   'BETTER',
   'NO DIFFERENCE FOUND',
   'WORSE',
+  'VOID',
   "CAN'T JUDGE",
   'preview not ready',
   'judge crashed',
@@ -23,6 +24,10 @@ export const mapGuardOutcome = (outcome: GuardOutcome): GuardCheckResult => {
       return { note: 'NO DIFFERENCE FOUND.' }
     case 'WORSE':
       return { note: 'WORSE. Read the job summary before merging.' }
+    case 'VOID':
+      return {
+        note: 'VOID: an arm changed under this suite while it ran, so nothing was compared.',
+      }
     case "CAN'T JUDGE":
       return { note: "CAN'T JUDGE (not enough judged pairs)." }
     case 'preview not ready':
@@ -40,6 +45,7 @@ const SEVERITY: readonly GuardOutcome[] = [
   'judge crashed',
   'preview not ready',
   'WORSE',
+  'VOID',
   "CAN'T JUDGE",
   'NO DIFFERENCE FOUND',
   'BETTER',

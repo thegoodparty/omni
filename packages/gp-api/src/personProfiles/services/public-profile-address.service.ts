@@ -43,9 +43,12 @@ export class PublicProfileAddressService {
     private readonly lookup: PersonLookupService,
   ) {}
 
+  // `throwOnFailure` throws when election-api does not answer, so "unknown"
+  // is left meaning only that it answered without a slug for the person.
   async resolve(
     gate: PublicProfileGate | null,
     day: string,
+    { throwOnFailure = false }: { throwOnFailure?: boolean } = {},
   ): Promise<PublicProfileAddress> {
     if (!gate || !gate.publishedAt || gate.deletedAt) {
       return { status: 'not-live' }
@@ -55,7 +58,9 @@ export class PublicProfileAddressService {
     }
     const cached = this.byPerson.get(gate.personId)
     if (cached && cached.day === day) return cached.value
-    const identities = await this.lookup.resolveIdentities([gate.personId])
+    const identities = await this.lookup.resolveIdentities([gate.personId], {
+      throwOnFailure,
+    })
     const identity = identities.get(gate.personId)
     if (!identity) return { status: 'unknown' }
     const value: PublicProfileAddress = identity.profileUrl

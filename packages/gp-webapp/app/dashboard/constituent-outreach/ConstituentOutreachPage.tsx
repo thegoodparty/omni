@@ -43,6 +43,7 @@ import { useServeSmsFlag } from '@shared/experiments/serveSmsFlag'
 import { useServeSelfServePollsFlag } from '@shared/experiments/serveSelfServePollsFlag'
 import { useServeEmailOutreachFlag } from '@shared/experiments/serveEmailOutreachFlag'
 import { EmailFlow } from 'app/dashboard/outreach/v2/email/EmailFlow'
+import { editsInFlow } from 'app/dashboard/outreach/v2/email/emailFlow.util'
 import { SERVE_EMAIL_SURFACE } from 'app/dashboard/outreach/v2/email/emailSurface'
 import { PollFlow } from 'app/dashboard/outreach/v2/poll/PollFlow'
 import { clientRequest } from 'gpApi/typed-request'
@@ -142,8 +143,12 @@ const ConstituentOutreachContent = () => {
       const { data } = await clientRequest('GET /v1/outreach/serve/email/:id', {
         id: String(row.id),
       })
-      if (data.status === 'draft') {
+      if (data.status === 'draft' && editsInFlow(data)) {
         setEmailDraft(data)
+        return
+      }
+      if (data.status === 'draft') {
+        errorSnackbar("This draft can't be opened here yet.")
         return
       }
       void refetchOutreaches()

@@ -53,15 +53,11 @@ PROPOSAL_RANK = 50
 ALIGNMENT_RANK = 40
 
 # Each queue's verbs, in its own vocabulary, as {value: label}. These are the reviewer's
-# words, not the storage format, and Queue A is where that distinction bites:
-# `apply_seed_dispositions` validates against {new, open, accepted, dismissed} and
-# SKIPS anything else with only a stderr warning. So `accept` -> `accepted`,
-# `dismiss` -> `dismissed`, `defer` -> `open` has to happen on the way back in, and a
-# handoff applied without it loses every Queue A ruling quietly. The mapping lives in
-# the triage skill's Queue A table, which is the one place that writes this file.
+# words, not the storage format. Queue A's (accept/dismiss/defer) are read as the stored
+# accepted/dismissed/open by `apply_seed_dispositions` itself. Every verb here must be
+# named in its triage queue file; test_governance_console_snapshot enforces it.
 FLAG_VERBS = {
     "govern": "Fix in Govern",
-    "dismiss": "Dismiss cause",
     "ticket": "Ticket it",
     "investigate": "Look into it",
 }
@@ -128,23 +124,11 @@ VERB_EFFECTS = {
         "govern:correction": (
             "Correct this event's declaration in Amplitude Govern. Nothing is retired."
         ),
-        "dismiss": (
-            "Stop the digest ever raising this cause again. There is no expiry and "
-            "nothing revisits it."
-        ),
         "ticket": (
             "File it in the Data backlog. The digest keeps raising it until the cause "
-            "clears or is dismissed."
+            "clears."
         ),
         "investigate": "Leave it open, on the record that you are looking into it.",
-        # Variants for a ruling on events picked out of a cause. Silencing works per
-        # cause only: there is no per-event record yet, so a subset cannot be quieted
-        # without quieting the whole cause, and these sentences must not promise it.
-        "dismiss:event": (
-            "Note these as fine for this review only. Nothing is silenced: they are "
-            "raised again next run, and leave this cause on their own once it stops "
-            "applying to them."
-        ),
         "ticket:event": (
             "File these in the Data backlog. They are raised again next run."
         ),
@@ -256,11 +240,6 @@ FLAG_RECOMMENDATIONS = {
         "genuinely retired event, and a declaration that is simply wrong. Check when "
         "each one last fired before writing anything.",
     ),
-    "counter_blind_spot": (
-        "ticket",
-        "This is our own search failing to find code that is there, not a problem with "
-        "the product. It is fixed in our tooling, and it cannot be dismissed.",
-    ),
     "okr_anchor_dormant": (
         "investigate",
         "A number the company steers by is wrong right now. It clears when the event "
@@ -282,7 +261,16 @@ def recommend_flag(cause: str) -> tuple[str, str]:
     have no recommendation: they are 112 of today's 174 flags and every one of them
     turns on product knowledge the monitor does not have.
     """
-    base = cause.partition("@")[0]
+    base, _, qualifier = cause.partition("@")
+    # An undated removal also catches an event still firing because our search missed
+    # its code (DATA-2721), so it gets a look before anyone retires it.
+    if base == "call_site_removed" and qualifier == "unknown":
+        return (
+            "investigate",
+            "We could not tell when the code that sent these was deleted, and some may "
+            "still be firing. Check when each last fired and search the code before "
+            "retiring them.",
+        )
     return FLAG_RECOMMENDATIONS.get(base, ("", ""))
 
 
@@ -367,37 +355,16 @@ def _caveat(measured, means, wrong=None, check=None, names="", reference=GOTCHAS
 CAUSE_CAVEATS = {
     "call_site_removed": _caveat(
         "We search the code for every place that sends each event, and record when one "
-        "was deleted. Nothing in the code sends these any more, and they have stopped "
-        "appearing in Amplitude.",
+        "was deleted. Nothing in the code sends these any more.",
         "The event's name is still declared, but the code that sent it is gone. These "
         "are candidates to retire.",
-        "Both of the ways this used to mislead are now fixed. A 30-day window that "
-        "straddles the deletion date no longer reads as traffic after it, and an event "
-        "whose location in the code we cannot work out is recorded as unknown rather "
-        "than as zero. What is left is that this group can be too small: an event we "
-        "cannot find in the code never reaches it at all.",
+        "Some may still be firing: old app versions keep sending an event for a while "
+        "after its code goes. When we could not work out when the code was deleted, "
+        "the group says unknown rather than a date. This group can also be too small: "
+        "an event we cannot find in the code never reaches it at all.",
         "Trust the events listed here. Do not read an event's absence from this group "
         "as evidence that its code survives.",
-        "call_site_count, call_site_retired_date, "
-        "call_site_removal_straddles_window (DATA-2427)",
-    ),
-    "counter_blind_spot": _caveat(
-        "We search the code for every place that sends each event. We found none for "
-        "these, and yet Amplitude shows them firing normally, some of them thousands "
-        "of times a month.",
-        "An event cannot fire if nothing in the code sends it. So our search is wrong, "
-        "not the event. These events are alive, and this is a fault in our tooling "
-        "rather than a problem with the product.",
-        "A second, quite different situation lands here looking identical: an event "
-        "whose code really was deleted, but where we could not work out when. The "
-        "common case of that was fixed on 2026-09-29, but the fix only reaches an "
-        "event at the next weekly history walk, so one deleted shortly before then "
-        "can still sit here until it runs.",
-        "Look at the other events grouped with this one. If they were deleted in the "
-        "same change and carry a removal date while this one does not, its code was "
-        "probably deleted too and the date is still to come.",
-        f"call_site_count, count_call_sites, call_site_retired_date (DATA-2577). "
-        f"Full triage in {HEALTH_BOOK} section 'Rank 0'",
+        "call_site_count, call_site_retired_date (DATA-2721)",
     ),
     "orphaned_firing": _caveat(
         "Someone marked these events 'not in use' in Amplitude Govern, and Amplitude "
@@ -818,9 +785,9 @@ def build_flag_queue(report: Mapping, code: Mapping | None = None) -> list[dict]
     grouping the digest prints, so the page and the digest cannot disagree about what a
     cause contains or what it is called.
 
-    Unlike the digest this keeps the counter-blind-spot rows and the dormant tail in the
-    same list. The digest splits them out because it is a push stream with a headline
-    number to protect; the console is a pull surface where the whole state is the point.
+    Unlike the digest this keeps the dormant tail in the same list. The digest splits it
+    out because it is a push stream with a headline number to protect; the console is a
+    pull surface where the whole state is the point.
     """
     code = code or {}
     run_date = report.get("run_date")
@@ -829,17 +796,14 @@ def build_flag_queue(report: Mapping, code: Mapping | None = None) -> list[dict]
     for record in records:
         by_cause.setdefault(aeh.cause_key(record), []).append(record)
 
-    dismissed = report.get("dismissed_causes") or {}
     items = []
     for group in aeh.cluster_flagged(records):
         cause = group["cause"]
-        reason = dismissed.get(cause)
         verdict, why = recommend_flag(cause)
-        dismissable = cause.partition("@")[0] not in aeh.UNDISMISSABLE_CAUSES
         evidence = _sorted_evidence(
             [_flag_evidence(record, code, run_date) for record in by_cause.get(cause, [])]
         )
-        verbs = _verbs(FLAG_VERBS, dismissable)
+        verbs = dict(FLAG_VERBS)
         if cause.partition("@")[0] in UNWATCHABLE_CAUSES and any(
             r.get("on_watchlist") and not r.get("okr") and not r.get("okr_base")
             for r in by_cause.get(cause, [])
@@ -860,8 +824,8 @@ def build_flag_queue(report: Mapping, code: Mapping | None = None) -> list[dict]
             "okr_break": sorted(
                 r["event_type"] for r in by_cause.get(cause, []) if dt.is_okr_break(r)
             ),
-            "dismissable": dismissable,
-            "dismissed": {"reason": reason} if reason is not None else None,
+            "dismissable": False,
+            "dismissed": None,
             "elevated_note": _elevated_note(
                 by_cause.get(cause, []), group["elevated"]
             ),
