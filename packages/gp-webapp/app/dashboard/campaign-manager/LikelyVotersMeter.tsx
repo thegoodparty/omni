@@ -53,6 +53,7 @@ interface HowWeCountProps {
   winNumber: number
   numberOfSeats: number | null | undefined
   registeredVoters: number
+  registeredVotersLoading: boolean
   returnFocusTo: React.RefObject<HTMLButtonElement | null>
 }
 
@@ -63,6 +64,7 @@ const HowWeCount = ({
   winNumber,
   numberOfSeats,
   registeredVoters,
+  registeredVotersLoading,
   returnFocusTo,
 }: HowWeCountProps): React.JSX.Element => {
   const isMobile = useIsMobile()
@@ -77,12 +79,19 @@ const HowWeCount = ({
     <div className="flex flex-col gap-4">
       <h3 className="text-base font-semibold">{HELP_LABEL}</h3>
       <ol className="list-decimal list-outside pl-5 space-y-2 text-sm [&>li]:list-item">
-        {registeredVoters > 0 && (
+        {(registeredVotersLoading || registeredVoters > 0) && (
           <li>
             There are{' '}
-            <span className="font-semibold">
-              {numberFormatter(registeredVoters)}
-            </span>{' '}
+            {registeredVotersLoading ? (
+              <Skeleton
+                className="inline-block h-4 w-12 align-middle"
+                aria-label="Loading registered voters"
+              />
+            ) : (
+              <span className="font-semibold">
+                {numberFormatter(registeredVoters)}
+              </span>
+            )}{' '}
             registered voters in your district. That&rsquo;s everyone who could
             cast a ballot.
           </li>
@@ -178,11 +187,11 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
       ),
     enabled: winNumber > 0,
   })
-  // Fetched with the card rather than when the help opens, so the help's
-  // registered voters step is there from the start instead of arriving late
-  // and renumbering the list.
+  // Fetched with the card rather than when the help opens, and the help holds
+  // the registered voters step in place while it loads, so the list never
+  // gains a step and renumbers after it opens.
   const { isUnresolvable } = useDistrictResolution()
-  const { data: districtStats } = useQuery({
+  const { data: districtStats, isLoading: districtStatsLoading } = useQuery({
     ...districtStatsQueryOptions,
     enabled: winNumber > 0 && !isUnresolvable,
   })
@@ -216,7 +225,7 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
           <TooltipContent>{HELP_LABEL}</TooltipContent>
         </Tooltip>
       </div>
-      <p>
+      <div>
         {contacts ? (
           <span className="text-xl font-semibold">
             {numberFormatter(likelyVoters)}
@@ -231,7 +240,7 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
           {' '}
           / {numberFormatter(winNumber)} votes needed to win
         </span>
-      </p>
+      </div>
       <Progress
         value={(likelyVoters / winNumber) * 100}
         aria-label="Likely voters"
@@ -243,6 +252,7 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
         winNumber={winNumber}
         numberOfSeats={metrics.numberOfSeats}
         registeredVoters={districtStats?.totalConstituents ?? 0}
+        registeredVotersLoading={districtStatsLoading}
         returnFocusTo={helpButtonRef}
       />
     </Card>

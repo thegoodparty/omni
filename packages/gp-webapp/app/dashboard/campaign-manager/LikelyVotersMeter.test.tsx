@@ -116,11 +116,13 @@ describe('LikelyVotersMeter', () => {
         }),
     )
 
-    render(<LikelyVotersMeter />)
+    const { container } = render(<LikelyVotersMeter />)
 
     expect(
       await screen.findByLabelText('Loading likely voters'),
     ).toBeInTheDocument()
+    // A block placeholder inside a <p> fails hydration on the server render.
+    expect(container.querySelector('p div')).toBeNull()
     expect(
       screen.getByText('/ 1,873 votes needed to win', { exact: false }),
     ).toBeInTheDocument()
@@ -161,5 +163,31 @@ describe('LikelyVotersMeter', () => {
     )
 
     expect(screen.getByText('12,480')).toBeInTheDocument()
+  })
+
+  it('keeps the registered voters step in place while its number loads', async () => {
+    mockMetrics = DANA_METRICS
+    mockUnresolvable = false
+    mockContacts(2153)
+    api.mock(
+      'GET /v1/contacts/stats',
+      () =>
+        new Promise(() => {
+          /* never resolves */
+        }),
+    )
+    const user = userEvent.setup()
+
+    render(<LikelyVotersMeter />)
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'How we calculate this number',
+      }),
+    )
+
+    expect(
+      await screen.findByLabelText('Loading registered voters'),
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(4)
   })
 })
