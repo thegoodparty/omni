@@ -3057,6 +3057,25 @@ next free C-ID and status `proposed`.
   Olly to confirm in #tmp-design-agent · ClickUp: —
 - **Owner:** design
 
+### C-45 HeightTransition
+
+- **Solves:** a block that changes height with its content (text wraps, a
+  photo or button is added) makes everything below it jump.
+- **Job:** wrap the block so its height eases to the new one in 250ms
+  ease-out, the timing of Collapsible and Accordion, and what follows glides.
+  Only a height change at the same width animates; it does nothing for
+  someone who asked for reduced motion. Showing and hiding a section stays
+  with Collapsible and Accordion, and fading in or out uses the
+  `animate-in fade-in-0` / `animate-out fade-out-0` classes Dialog and Drawer
+  already use.
+- **Replaces today:** nothing; blocks jump. The email editor uses it first,
+  as Olly asked on 2026-11-30.
+- **Exists in DS?** No: Collapsible and Accordion animate only their own open
+  and close.
+- **Priority:** medium · **Status:** `proposed`, in #tmp-design-agent ·
+  ClickUp: —
+- **Owner:** design
+
 ## Existing DS components to adopt
 
 These exist in the styleguide but aren't used where they should be. Adopt
