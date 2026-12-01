@@ -190,4 +190,18 @@ describe('LikelyVotersMeter', () => {
     ).toBeInTheDocument()
     expect(screen.getAllByRole('listitem')).toHaveLength(4)
   })
+
+  it('reads the count fresh each time Home opens, so contacts made elsewhere show', async () => {
+    mockMetrics = DANA_METRICS
+    mockContacts(2153)
+
+    const first = render(<LikelyVotersMeter />)
+    expect(await screen.findByText('430')).toBeInTheDocument()
+    first.unmount()
+
+    mockContacts(2253)
+    render(<LikelyVotersMeter />)
+
+    expect(await screen.findByText('450')).toBeInTheDocument()
+  })
 })

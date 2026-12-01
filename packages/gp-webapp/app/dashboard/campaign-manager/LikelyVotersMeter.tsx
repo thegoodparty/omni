@@ -186,6 +186,9 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
         (r) => r.data,
       ),
     enabled: winNumber > 0,
+    // Sends, door knocks and recorded contacts all change this count from other
+    // pages, which do not clear this key, so read it fresh each time Home opens.
+    refetchOnMount: 'always',
   })
   // Fetched with the card rather than when the help opens, and the help holds
   // the registered voters step in place while it loads, so the list never

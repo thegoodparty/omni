@@ -40,8 +40,10 @@ Task Completed` on Mark done, `source: 'campaign_manager'`), so the arms
 - **Home's likely voters meter** (`campaign-manager/LikelyVotersMeter.tsx`,
   behind `win-likely-voters-meter`) sits above the next-step card: 1 likely
   voter for every 5 voter contacts from `GET /v1/campaigns/mine/voter-contacts`,
-  capped at the win number, hidden when the race has none. Completing a task
-  with a count refetches it (`useToggleTrackerTaskComplete`).
+  capped at the win number, hidden when the race has none. It reads the
+  count fresh each time Home mounts, since sends and recorded contacts
+  change it from other pages; completing a task with a count on Home
+  refetches it in place (`useToggleTrackerTaskComplete`).
 - **Phase headings stick at both ends.** Each phase's heading (name, a
   progress bar of done over not-set-aside tasks) sticks to the top while its tasks scroll,
   and the phases still ahead stack at the bottom, above the chat dock (its
