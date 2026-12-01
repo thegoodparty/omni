@@ -491,7 +491,6 @@ export const OutreachHistoryTable = ({
   isServe = false,
 }: OutreachHistoryTableProps) => {
   const { smsCutoffDate } = useSmsCompliance()
-  const { enabled: planPricing } = useWinPerCampaignPricingFlag(false)
   const emptyValue = useEmptyValue()
   const textingClosedReason = SMS_CUTOFF_COPY.closedReason(
     smsCutoffDate ? formatSmsCutoffDate(smsCutoffDate) : null,
@@ -600,7 +599,7 @@ export const OutreachHistoryTable = ({
 
   const activeRowCount = rows.filter((row) => !row.archivedAt).length
 
-  const copy = getOutreachHistoryCopy(isServe, planPricing)
+  const copy = getOutreachHistoryCopy(isServe)
   const emptyMessage =
     visible.length === 0 && activeFilterCount > 0
       ? copy.emptyFiltered

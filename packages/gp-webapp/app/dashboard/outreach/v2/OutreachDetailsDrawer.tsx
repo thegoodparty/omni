@@ -188,6 +188,29 @@ const answerRows = (
         },
       ]
 
+const CANCEL_COPY = {
+  text: {
+    action: 'Cancel text',
+    confirmTitle: 'Cancel this text?',
+    canceled: 'Text canceled.',
+    error: "Couldn't cancel this text. Please try again.",
+  },
+  robocall: {
+    action: 'Cancel robocall',
+    confirmTitle: 'Cancel this robocall?',
+    canceled: 'Robocall canceled.',
+    error: "Couldn't cancel this robocall. Please try again.",
+  },
+}
+
+const DRAFT_DELETE_NOUN: Record<ResumeChannel, string> = {
+  sms: 'text',
+  robocall: 'robocall',
+  email: 'email',
+  door: 'list',
+  'phone-bank': 'call list',
+}
+
 // The status the candidate is reading, mapped onto the canvas's three
 // lifecycle positions. Derived from the displayed label rather than from
 // `status` so the footer can never contradict the badge two inches above it —
@@ -393,6 +416,7 @@ export const OutreachDetailsDrawer = ({
   const isCancelableRobocall =
     row?.outreachType === OUTREACH_TYPES.robocall && row?.status === 'pending'
   const isCancelable = isCancelableSms || isCancelableRobocall
+  const cancelCopy = CANCEL_COPY[isCancelableRobocall ? 'robocall' : 'text']
   // Exposure fires only where the treatment shows: a Win text still waiting
   // to go out. Serve and every other row just read the flag.
   const isEditableWinSms =
@@ -510,12 +534,11 @@ export const OutreachDetailsDrawer = ({
       onOpenChange(false)
       successSnackbar(
         data.refunded
-          ? 'Campaign canceled. Your refund will arrive in 5-10 business days.'
-          : 'Campaign canceled.',
+          ? `${cancelCopy.canceled} Your refund will arrive in 5-10 business days.`
+          : cancelCopy.canceled,
       )
     },
-    onError: () =>
-      errorSnackbar("Couldn't cancel this campaign. Please try again."),
+    onError: () => errorSnackbar(cancelCopy.error),
   })
 
   // Both of these are the same envelope's `archivedAt` for a walk: the block
@@ -925,7 +948,7 @@ export const OutreachDetailsDrawer = ({
             onClick={() => setCancelConfirmOpen(true)}
           >
             <CircleSlashIcon className="size-4" />
-            Cancel campaign
+            {cancelCopy.action}
           </Button>
         </div>
       </div>
@@ -1509,8 +1532,7 @@ export const OutreachDetailsDrawer = ({
             )}
             {isSocial && detailQuery.isError && (
               <p className="text-sm text-muted-foreground">
-                We couldn&apos;t load this campaign&apos;s posts. Close and try
-                again.
+                We couldn&apos;t load these posts. Close and try again.
               </p>
             )}
             {isEmailRow(row) && row.status !== 'draft' && (
@@ -1542,8 +1564,7 @@ export const OutreachDetailsDrawer = ({
             )}
             {isPhoneBanking && detailQuery.isError && (
               <p className="text-sm text-muted-foreground">
-                We couldn&apos;t load this campaign&apos;s call progress. Close
-                and try again.
+                We couldn&apos;t load the call progress. Close and try again.
               </p>
             )}
 
@@ -1728,7 +1749,7 @@ export const OutreachDetailsDrawer = ({
       <AlertDialog open={cancelConfirmOpen} onOpenChange={setCancelConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Cancel this campaign?</AlertDialogTitle>
+            <AlertDialogTitle>{cancelCopy.confirmTitle}</AlertDialogTitle>
             <AlertDialogDescription>
               {isCancelableRobocall
                 ? "Are you sure? This can't be undone. Your calls won't be placed, and you won't be charged."
@@ -1736,13 +1757,13 @@ export const OutreachDetailsDrawer = ({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep campaign</AlertDialogCancel>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               disabled={cancelMutation.isPending}
               onClick={() => row && cancelMutation.mutate(row.id)}
             >
-              Cancel campaign
+              {cancelCopy.action}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1756,7 +1777,7 @@ export const OutreachDetailsDrawer = ({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this draft?</AlertDialogTitle>
             <AlertDialogDescription>
-              This deletes the saved campaign. This can not be undone.
+              {`This deletes the saved ${DRAFT_DELETE_NOUN[draftChannel]}. This can't be undone.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

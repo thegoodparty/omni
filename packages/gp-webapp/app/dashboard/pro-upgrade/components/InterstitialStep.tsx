@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import { Button, ProBadge } from '@styleguide'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
+  EXPLAINER_COPY,
   INTERSTITIAL_COPY,
   type GateChannel,
 } from 'app/dashboard/outreach/v2/gate/gateCopy'
@@ -69,7 +70,7 @@ const InterstitialStep = (): React.JSX.Element => {
     <div className="flex min-h-full flex-1 flex-col items-center justify-center gap-6 py-6 text-center">
       <ProBadge size="large" className="h-[30px] w-[66px]" />
       <h3 className="text-xl font-semibold tracking-tight sm:text-2xl">
-        {INTERSTITIAL_COPY.title}
+        {EXPLAINER_COPY.titleFree(gateChannel)}
       </h3>
       <ProPitchPanel channel={gateChannel} />
       <div className="flex w-full flex-col items-center gap-3">

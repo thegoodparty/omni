@@ -189,7 +189,7 @@ describe('OutreachHistoryTable — unified history', () => {
 
     await userEvent.click(screen.getByLabelText('Social media'))
     expect(
-      within(desktopTable()).getAllByText('No campaigns match your filters.'),
+      within(desktopTable()).getAllByText('Nothing matches your filters.'),
     ).toHaveLength(1)
 
     await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
@@ -972,12 +972,10 @@ describe('OutreachHistoryTable — unified history', () => {
     await userEvent.click(toggle)
 
     expect(
-      screen.getByRole('heading', { name: 'Archived campaigns' }),
+      screen.getByRole('heading', { name: 'Archived outreach' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(
-        'Completed and cancelled campaigns from earlier cycles.',
-      ),
+      screen.getByText('Completed and cancelled outreach you have archived.'),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Back to active' }),
@@ -1007,9 +1005,9 @@ describe('OutreachHistoryTable — unified history', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Archive' }))
 
     expect(
-      within(desktopTable()).getByText('No campaigns match your filters.'),
+      within(desktopTable()).getByText('Nothing matches your filters.'),
     ).toBeInTheDocument()
-    expect(screen.queryByText('No archived campaigns.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No archived outreach.')).not.toBeInTheDocument()
   })
 
   it('an all-archived history points at the Archive toggle, not the filters', () => {
@@ -1028,11 +1026,11 @@ describe('OutreachHistoryTable — unified history', () => {
 
     expect(
       within(desktopTable()).getByText(
-        'All your campaigns are archived. Click “Archive” to view them.',
+        'All your outreach is archived. Click “Archive” to view it.',
       ),
     ).toBeInTheDocument()
     expect(
-      screen.queryByText('No campaigns match your filters.'),
+      screen.queryByText('Nothing matches your filters.'),
     ).not.toBeInTheDocument()
   })
 })
@@ -1202,25 +1200,24 @@ describe('OutreachHistoryTable — per-campaign pricing copy', () => {
     status: 'completed',
   }
 
-  it('titles the history Active outreach with the flag on', () => {
+  it('titles the history Your outreach with the flag on', () => {
     pricing.on = true
     render(
       <OutreachHistoryTable rows={[legacyPhoneRow]} onRowClick={vi.fn()} />,
     )
 
     expect(
-      screen.getByRole('heading', { name: 'Active outreach' }),
+      screen.getByRole('heading', { name: 'Your outreach' }),
     ).toBeInTheDocument()
-    expect(screen.queryByText('Active campaigns')).not.toBeInTheDocument()
   })
 
-  it('keeps Active campaigns with the flag off', () => {
+  it('keeps Your outreach with the flag off', () => {
     render(
       <OutreachHistoryTable rows={[legacyPhoneRow]} onRowClick={vi.fn()} />,
     )
 
     expect(
-      screen.getByRole('heading', { name: 'Active campaigns' }),
+      screen.getByRole('heading', { name: 'Your outreach' }),
     ).toBeInTheDocument()
   })
 
