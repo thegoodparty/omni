@@ -9,6 +9,7 @@ import { ContactUploadProcessJobService } from '@/contactUploads/services/contac
 import { ContactUploadStuckService } from '@/contactUploads/services/contactUploadStuck.service'
 import { WeeklyTasksDigestService } from '@/campaigns/tasks/services/weeklyTasksDigest.service'
 import { WeeklyTasksDigestHandlerService } from '@/campaigns/tasks/services/weeklyTasksDigestHandler.service'
+import { CampaignPlanSendRemindersService } from '@/campaigns/campaignTracker/services/campaignPlanSendReminders.service'
 import { PaymentHoldsSweepService } from '@/paymentHolds/services/paymentHoldsSweep.service'
 import { AnnotationAttachmentService } from '@/annotations/services/annotationAttachment.service'
 import { ChatAttachmentsService } from '@/chats/services/chatAttachments.service'
@@ -170,6 +171,17 @@ export const JOBS = {
     // Rows insert with skipDuplicates and only pending rows are matched, so
     // a retry resumes where the last attempt stopped.
     attempts: 6,
+    concurrency: 4,
+  }),
+  campaignPlanSendRemindersCampaign: defineJob({
+    schema: z.object({
+      campaignId: z.number().int().positive(),
+      date: z.iso.date(),
+    }),
+    worker: (job, { get }) =>
+      get(CampaignPlanSendRemindersService).sendCampaignReminder(job),
+    alertAfterWaitingMinutes: 60,
+    attempts: 3,
     concurrency: 4,
   }),
   weeklyTasksDigestCampaign: defineJob({
@@ -857,6 +869,14 @@ export const SCHEDULES = {
     worker: async (_job, { get }) => {
       await get(ContactUploadStuckService).failStuck()
     },
+    alertAfterWaitingMinutes: 30,
+  }),
+  // 14:09 UTC: mid-morning Eastern. Sends one
+  // campaignPlanSendRemindersCampaign job per campaign with a text or robocall
+  // plan send 3 days out, today or yesterday that nothing was scheduled for.
+  campaignPlanSendReminders: defineSchedule({
+    cron: '9 14 * * *',
+    worker: (_job, { get }) => get(CampaignPlanSendRemindersService).fanOut(),
     alertAfterWaitingMinutes: 30,
   }),
   // Monday 04:00 UTC: Sunday evening Central all year (10 PM in winter,

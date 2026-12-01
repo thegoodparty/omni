@@ -243,6 +243,57 @@ export function useSetTrackerTaskAside() {
   })
 }
 
+// Moves a task to the day the candidate picked. The new date shows at once,
+// like a put-off, and the old one comes back if the save fails. A put-off it
+// replaces is cleared, as gp-api clears it.
+export function useRescheduleTrackerTask() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      id,
+      date,
+      source,
+    }: {
+      id: string
+      date: string
+      source: 'campaign_plan' | 'campaign_manager'
+    }) =>
+      clientRequest('PUT /v1/campaigns/tracker-tasks/reschedule/:id', {
+        id,
+        date,
+        source,
+      }),
+    onMutate: async ({ id, date }) => {
+      await queryClient.cancelQueries({ queryKey: TRACKER_TASKS_QUERY_KEY })
+      const previous = queryClient.getQueryData<CampaignTrackerTask[]>(
+        TRACKER_TASKS_QUERY_KEY,
+      )
+      queryClient.setQueryData<CampaignTrackerTask[]>(
+        TRACKER_TASKS_QUERY_KEY,
+        (rows) =>
+          rows?.map((row) =>
+            row.id === id
+              ? {
+                  ...row,
+                  date: `${date}T00:00:00.000Z`,
+                  rescheduledAt: new Date().toISOString(),
+                  ...(row.skipReason === 'later' ? { skipReason: null } : {}),
+                }
+              : row,
+          ),
+      )
+      return { previous }
+    },
+    onError: (_error, _variables, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(TRACKER_TASKS_QUERY_KEY, context.previous)
+      }
+    },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: TRACKER_TASKS_QUERY_KEY }),
+  })
+}
+
 // Highest generation index across dynamic rows (0 if none yet). Each generation
 // is appended as a higher `week`; default rows (static + outreach) use `week`
 // as a calendar offset, so they are excluded here.

@@ -8,6 +8,9 @@ import {
   differenceInCalendarDays,
   differenceInCalendarWeeks,
   format,
+  isAfter,
+  isBefore,
+  subDays,
 } from 'date-fns'
 import { formatInTimeZone } from 'date-fns-tz'
 import { z } from 'zod'
@@ -64,6 +67,7 @@ import {
   VOTER_GOALS_ADVISORY_LOCK_KEY,
 } from '../../campaigns.consts'
 import { CompleteTaskBodySchema } from '../../tasks/schemas/completeTaskBody.schema'
+import { RescheduleTaskBody } from '../schemas/rescheduleTaskBody.schema'
 import {
   BALLOT_ACCESS_TASK_TITLES,
   buildBallotAccessTrackerTaskRows,
@@ -479,6 +483,7 @@ export class CampaignTrackerTasksService extends createPrismaBase(
         completed: true,
         isDefaultTask: true,
         skipReason: true,
+        rescheduledAt: true,
       },
     })
     const start = trackerTimelineStart(rows)
@@ -498,6 +503,7 @@ export class CampaignTrackerTasksService extends createPrismaBase(
       if (
         row.completed ||
         row.skipReason === 'later' ||
+        row.rescheduledAt ||
         !entry ||
         !(
           TIMELINE_DATED_KINDS.has(entry.timing.kind) ||
@@ -1231,6 +1237,9 @@ export class CampaignTrackerTasksService extends createPrismaBase(
             },
           },
           ...(latest ? [{ isDefaultTask: false, week: latest.week }] : []),
+          // A task the candidate moved stays in view from an older generation,
+          // as on the plan and in the digest.
+          { isDefaultTask: false, rescheduledAt: { not: null } },
         ],
       },
       orderBy: { date: Prisma.SortOrder.asc },
@@ -1376,6 +1385,67 @@ export class CampaignTrackerTasksService extends createPrismaBase(
         ...(reason === 'later' ? { date: trackerTaskPutOffDate(now) } : {}),
       },
     })
+  }
+
+  // The candidate picks the task's date. Like a put-off, the date is theirs
+  // from then on (alignTrackerTaskDates leaves it alone); unlike one, the task
+  // is not skipped, so a put-off it replaces is cleared. The controller fires
+  // the event: importing AnalyticsService here closes an import cycle through
+  // CampaignsService.
+  async rescheduleTask(
+    campaign: Campaign,
+    id: string,
+    { date }: RescheduleTaskBody,
+  ) {
+    const task = await this.model.findFirst({
+      where: { campaignId: campaign.id, id },
+    })
+    if (!task) {
+      throw new NotFoundException(`Tracker task ${id} not found`)
+    }
+    if (task.completed) {
+      throw new BadRequestException(`Tracker task ${id} is already done`)
+    }
+    if (!canPutOffTask(task.title)) {
+      throw new BadRequestException(
+        `Tracker task ${id} is dated by fact and can't be rescheduled`,
+      )
+    }
+    const newDate = parseIsoDateAsUTC(date)
+    // A day of slack: the candidate's today can still be yesterday in UTC.
+    const today = subDays(getMidnightForDate(new Date()), 1)
+    if (isBefore(newDate, today)) {
+      throw new BadRequestException(`${date} has already passed`)
+    }
+    // A text or robocall needs 48 hours' notice to go out, as the send flow
+    // requires. The picker holds it to 48 hours in her time zone; here, with
+    // the same day of slack, that is no sooner than UTC tomorrow.
+    if (
+      (task.flowType === CampaignTaskType.text ||
+        task.flowType === CampaignTaskType.robocall) &&
+      isBefore(newDate, addDays(today, 2))
+    ) {
+      throw new BadRequestException(
+        `${date} is less than 48 hours away for a send`,
+      )
+    }
+    const electionDate = this.resolveElectionDate(campaign)
+    if (electionDate && isAfter(newDate, electionDate)) {
+      throw new BadRequestException(`${date} is after Election Day`)
+    }
+
+    const updated = await this.model.update({
+      where: { id: task.id },
+      data: {
+        date: newDate,
+        rescheduledAt: new Date(),
+        ...(task.skipReason === 'later'
+          ? { skipReason: null, skippedAt: null }
+          : {}),
+      },
+    })
+
+    return { task: updated, previousDate: task.date }
   }
 
   async unSkipTask({ id: campaignId }: Campaign, id: string) {

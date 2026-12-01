@@ -305,6 +305,8 @@ export type CampaignTrackerTask = {
   // gp-api always sends them.
   skipReason?: TrackerTaskSkipReason | null
   snoozedUntil?: string | null
+  // Set when the candidate picked the task's date (reschedule).
+  rescheduledAt?: string | null
 }
 
 /** Request/response shapes for the user-agenda-upload flow. */
@@ -1297,6 +1299,18 @@ export type APIEndpoints = {
 
   'DELETE /v1/campaigns/tracker-tasks/skip/:id': {
     Request: { id: string }
+    Response: CampaignTrackerTask
+  }
+
+  // Moves a task to a day the candidate picks (YYYY-MM-DD). gp-api refuses
+  // tasks dated by the election, done tasks, past days, sends under 48 hours
+  // out and days after Election Day.
+  'PUT /v1/campaigns/tracker-tasks/reschedule/:id': {
+    Request: {
+      id: string
+      date: string
+      source?: 'campaign_plan' | 'campaign_manager'
+    }
     Response: CampaignTrackerTask
   }
 
