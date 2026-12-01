@@ -3,7 +3,7 @@ title: A migration's additive schema lands in a compatibility release one deploy
 status: active
 decided_by: [swain]
 date: 2026-12-01
-code: []
+code: ['#4145']
 scope:
   - packages/gp-api/prisma/schema/migrations/**
   - packages/gp-api/src/agents/**
@@ -47,7 +47,9 @@ window between `migrate deploy` on the first new task and the last old task
 draining is one in which the previous release is the only code serving, and a
 reader written for the new shape (`artifactBucket: null`, an `experimentRunId`
 that is null with an `agentRunId` set) was not the code that release was running.
-A rollback has the same shape in reverse.
+A rollback has the same shape in reverse. Once a native writer is live, do not
+roll back to an image older than this compatibility release. To switch either
+agent back under the migration ADR, revert its engine-list entries.
 
 A `DROP NOT NULL` and a nullable additive column are already safe for the old
 release, so the schema can ship alone. What cannot ship alone is a writer that
