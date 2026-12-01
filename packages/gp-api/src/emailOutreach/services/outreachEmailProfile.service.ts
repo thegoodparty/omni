@@ -24,7 +24,9 @@ export class OutreachEmailProfileService extends createPrismaBase(
   // may link to (a local WEBAPP_ROOT_URL is plain http on localhost).
   // `requireResolved` is for prepare: the SES template is built once for
   // every recipient, so an election-api outage must fail the job (which
-  // retries) instead of sending the whole email without the link.
+  // retries) instead of sending the whole email without the link. A person
+  // election-api answers for with no slug is permanent, so that email goes
+  // out without the link, like a page that is not live.
   async withProfileUrl(
     organizationSlug: string,
     content: EmailContentDraft,
@@ -64,12 +66,8 @@ export class OutreachEmailProfileService extends createPrismaBase(
     const address = await this.addresses.resolve(
       organization?.owner.personProfile ?? null,
       format(new Date(), 'yyyy-MM-dd'),
+      { throwOnFailure: requireResolved },
     )
-    if (requireResolved && address.status === 'unknown') {
-      throw new Error(
-        `Public profile address for organization ${organizationSlug} could not be resolved`,
-      )
-    }
     return address.status === 'live' && isEmailProfileUrl(address.url)
       ? address.url
       : ''
