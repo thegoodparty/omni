@@ -34,13 +34,27 @@ const makeOffice = (
   ...overrides,
 })
 
-/** A reader that answers "these ids have a record" and nothing else. */
+/**
+ * A reader that answers as HubSpot does on an `idProperty` batch read: the
+ * records it found in `results`, and an `OBJECT_NOT_FOUND` for each id it did
+ * not. A missing record is the normal answer here, so every test goes through
+ * this shape.
+ */
 const readerFor =
   (existingIds: string[]) =>
-  async (): Promise<OfficeHolderBatchReadResult> => ({
+  async (
+    _objectTypeId: string,
+    body: { inputs: { id: string }[] },
+  ): Promise<OfficeHolderBatchReadResult> => ({
     results: existingIds.map((id) => ({
       properties: { gp_api_elected_office_id: id },
     })),
+    errors: body.inputs
+      .filter(({ id }) => !existingIds.includes(id))
+      .map(({ id }) => ({
+        category: 'OBJECT_NOT_FOUND',
+        message: `No record with id ${id}`,
+      })),
   })
 
 const depsFor = (candidates: CandidateOffice[], existingIds: string[]) => {
@@ -189,15 +203,65 @@ describe('findExistingOfficeHolderIds', () => {
     expect(existing.size).toBe(0)
   })
 
+  it('reads a not-found error as no record, not as a failure', async () => {
+    const read = async (): Promise<OfficeHolderBatchReadResult> => ({
+      results: [{ properties: { gp_api_elected_office_id: 'eo-1' } }],
+      errors: [
+        { category: 'OBJECT_NOT_FOUND', message: 'No record with id eo-2' },
+      ],
+    })
+
+    const existing = await findExistingOfficeHolderIds(read, OBJECT_TYPE_ID, [
+      'eo-1',
+      'eo-2',
+    ])
+
+    expect([...existing]).toEqual(['eo-1'])
+  })
+
+  it('reads a 404 for a batch of nothing but missing ids as no records', async () => {
+    const read = async (): Promise<OfficeHolderBatchReadResult> => {
+      throw Object.assign(new Error('HTTP-Code: 404'), {
+        code: 404,
+        body: { status: 'error', category: 'OBJECT_NOT_FOUND' },
+      })
+    }
+
+    const existing = await findExistingOfficeHolderIds(read, OBJECT_TYPE_ID, [
+      'eo-1',
+      'eo-2',
+    ])
+
+    expect(existing.size).toBe(0)
+  })
+
   it('refuses rather than reading an errored batch as "no records"', async () => {
     const read = async (): Promise<OfficeHolderBatchReadResult> => ({
       results: [],
-      errors: [{ message: 'INVALID_PROPERTY_VALUE' }],
+      errors: [
+        {
+          category: 'INVALID_PROPERTY_VALUE',
+          message: 'INVALID_PROPERTY_VALUE',
+        },
+      ],
     })
 
     await expect(
       findExistingOfficeHolderIds(read, OBJECT_TYPE_ID, ['eo-1']),
     ).rejects.toThrow(/INVALID_PROPERTY_VALUE/)
+  })
+
+  it('refuses a 404 that is not a missing record', async () => {
+    const read = async (): Promise<OfficeHolderBatchReadResult> => {
+      throw Object.assign(new Error('HTTP-Code: 404'), {
+        code: 404,
+        body: { status: 'error', category: 'INVALID_OBJECT_TYPE' },
+      })
+    }
+
+    await expect(
+      findExistingOfficeHolderIds(read, OBJECT_TYPE_ID, ['eo-1']),
+    ).rejects.toThrow(/404/)
   })
 })
 

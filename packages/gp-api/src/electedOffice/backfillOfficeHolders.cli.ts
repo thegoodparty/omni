@@ -189,7 +189,7 @@ const chunk = <T>(items: T[], size: number): T[][] => {
 
 export type OfficeHolderBatchReadResult = {
   results: { properties: Record<string, string | null> }[]
-  errors?: { message: string }[]
+  errors?: { category: string; message: string }[]
 }
 
 /** One HubSpot batch read of Office Holder records, by the office id property. */
@@ -197,6 +197,13 @@ export type OfficeHolderBatchReader = (
   objectTypeId: string,
   body: BatchReadInputSimplePublicObjectId,
 ) => Promise<OfficeHolderBatchReadResult>
+
+/**
+ * HubSpot reports an `idProperty` value with no matching record as this error,
+ * which is the expected answer for every office this script exists to create.
+ * Everything else in `errors` is a real failure.
+ */
+export const OBJECT_NOT_FOUND = 'OBJECT_NOT_FOUND'
 
 /** The app's own client, through the same shape the service upserts with. */
 export const createHubspotBatchReader =
@@ -206,12 +213,15 @@ export const createHubspotBatchReader =
       objectTypeId,
       body,
     )
-    // A rejected input comes back as a 207 with an `errors` body, which the
-    // SDK resolves rather than throws.
+    // A partly rejected batch comes back as a 207 with an `errors` body, which
+    // the SDK resolves rather than throws.
     return 'errors' in response && response.errors?.length
       ? {
           results: response.results,
-          errors: response.errors.map(({ message }) => ({ message })),
+          errors: response.errors.map(({ category, message }) => ({
+            category,
+            message,
+          })),
         }
       : { results: response.results }
   }
@@ -219,10 +229,17 @@ export const createHubspotBatchReader =
 /**
  * Which of these offices already have an Office Holder record.
  *
- * A batch that errors is refused rather than read as "none of these exist":
- * HubSpot's upsert matches on this same property, so an office this read could
- * not see would have the data platform's seat fields overwritten by the write
- * that follows.
+ * Two answers mean "this office has no record": the batch simply omits it (a
+ * 200), or the batch reports it as `OBJECT_NOT_FOUND` (a 207). HubSpot does the
+ * second when the ids are given as `idProperty` values, and a whole batch of
+ * them can come back as a 404, which `read` throws. All three are the ordinary
+ * case here, since a missing record is what this script is looking for.
+ *
+ * Any other error in the batch is refused rather than read as "none of these
+ * exist": HubSpot's upsert matches on this same property, so an office this
+ * read could not see would have the data platform's seat fields overwritten by
+ * the write that follows. A 404 naming a different problem is refused for the
+ * same reason.
  */
 export const findExistingOfficeHolderIds = async (
   read: OfficeHolderBatchReader,
@@ -233,16 +250,28 @@ export const findExistingOfficeHolderIds = async (
   if (officeIds.length === 0) return existing
 
   for (const batch of chunk(officeIds, BATCH_READ_SIZE)) {
-    const { results, errors } = await read(objectTypeId, {
-      inputs: batch.map((id) => ({ id })),
-      properties: [OFFICE_HOLDER_ID_PROPERTY],
-      propertiesWithHistory: [],
-      idProperty: OFFICE_HOLDER_ID_PROPERTY,
-    })
-    if (errors?.length) {
+    let page: OfficeHolderBatchReadResult
+    try {
+      page = await read(objectTypeId, {
+        inputs: batch.map((id) => ({ id })),
+        properties: [OFFICE_HOLDER_ID_PROPERTY],
+        propertiesWithHistory: [],
+        idProperty: OFFICE_HOLDER_ID_PROPERTY,
+      })
+    } catch (error) {
+      // A batch of nothing but missing ids answers 404, which the SDK throws.
+      // A different 404 is a problem with the request, not an absence.
+      if (isNotFound(error)) continue
+      throw error
+    }
+    const { results, errors } = page
+    const failed = errors?.filter(
+      ({ category }) => category !== OBJECT_NOT_FOUND,
+    )
+    if (failed?.length) {
       throw new Error(
-        `HubSpot's Office Holder batch read reported ${errors.length} ` +
-          `error(s): ${errors.map(({ message }) => message).join('; ')}. ` +
+        `HubSpot's Office Holder batch read reported ${failed.length} ` +
+          `error(s): ${failed.map(({ message }) => message).join('; ')}. ` +
           'Nothing was written, because an office this read could not see ' +
           "would be overwritten with the app's seat fields.",
       )
@@ -256,6 +285,17 @@ export const findExistingOfficeHolderIds = async (
 
   return existing
 }
+
+const isNotFound = (error: unknown): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  'code' in error &&
+  error.code === 404 &&
+  'body' in error &&
+  typeof error.body === 'object' &&
+  error.body !== null &&
+  'category' in error.body &&
+  error.body.category === OBJECT_NOT_FOUND
 
 // ── Candidates ──────────────────────────────────────────────────────────────
 
