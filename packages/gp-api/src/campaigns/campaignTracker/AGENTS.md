@@ -52,7 +52,9 @@ overview: `docs/features/campaign-tracker-v3.md`.
   `notForMe` alone. Same 400s as put-off for tasks dated by fact, plus a done
   task, a day already passed (a day of slack for time zones), a text or
   robocall moved to today (the send flow's 48 hours' notice, with the same
-  slack) and a day after Election Day. Fires `Campaign Plan - Task Rescheduled` with both dates.
+  slack) and a day after Election Day. Fires `Campaign Plan - Task Rescheduled` with both dates. A rescheduled
+  dynamic task stays on the plan and in the digest after a newer generation
+  lands (`rescheduled_at IS NOT NULL` beside `week = latest`).
 - **Send reminders come from here, not ClickUp.** `campaignPlanSendReminders`
   finds open, not-set-aside text/robocall default rows 3 days out, today or
   yesterday, and its per-campaign job first runs

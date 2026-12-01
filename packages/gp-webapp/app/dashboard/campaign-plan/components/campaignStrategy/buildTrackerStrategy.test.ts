@@ -116,6 +116,28 @@ describe('buildTrackerStrategy', () => {
     expect(launch).toEqual(['static'])
   })
 
+  it('keeps a task the candidate moved after a newer generation lands', () => {
+    const data = buildTrackerStrategy(
+      [
+        row({
+          id: 'moved',
+          phase: 'active',
+          week: 1,
+          date: '2026-02-03',
+          rescheduledAt: '2026-01-20T00:00:00.000Z',
+        }),
+        row({ id: 'old', phase: 'active', week: 1, date: '2026-02-03' }),
+        row({ id: 'new', phase: 'active', week: 2, date: '2026-02-04' }),
+      ],
+      { electionDate: startOfDay(new Date('2026-04-10')), today },
+    )
+    const active = data.phases
+      .find((p) => p.key === 'active')
+      ?.weeks?.flatMap((w) => w.tasks)
+      .map((t) => t.id)
+    expect(active).toEqual(['moved', 'new'])
+  })
+
   it('keeps Active "active" when a prior-generation navigable task is open', () => {
     // gen-6 (the global latest) is all done, but gen-5 in an earlier week is
     // still open and reachable in the navigator. The phase must not read 'done'.

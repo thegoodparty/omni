@@ -305,6 +305,8 @@ export type CampaignTrackerTask = {
   // gp-api always sends them.
   skipReason?: TrackerTaskSkipReason | null
   snoozedUntil?: string | null
+  // Set when the candidate picked the task's date (reschedule).
+  rescheduledAt?: string | null
 }
 
 /** Request/response shapes for the user-agenda-upload flow. */

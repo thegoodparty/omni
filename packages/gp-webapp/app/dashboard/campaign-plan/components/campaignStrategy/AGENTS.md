@@ -31,7 +31,7 @@ falls in. The cards are dated, prioritized tasks the candidate checks off. Featu
   The server changes (dates, skip, tasks closing themselves) apply to
   everyone either way. Both Homes fire the same task events
   (`Campaign Plan - Task Action Taken` on a CTA click, `Dashboard - Campaign
-  Task Completed` on Mark done, `source: 'campaign_manager'`), so the arms
+Task Completed` on Mark done, `source: 'campaign_manager'`), so the arms
   compare on one series split by the flag's exposure. The control's prompt
   cards fire `Campaign Manager - Prompt Card Action Taken`, which goes with
   `campaign-manager/legacy/` when the flag is removed.
@@ -46,7 +46,8 @@ falls in. The cards are dated, prioritized tasks the candidate checks off. Featu
   phase on arrival.
 - **Render only the latest generation.** The backend appends each weekly run as
   a new `week`; `buildTrackerStrategy` filters dynamic rows to `max(week)` (plus
-  the non-generational static rows). The Active phase (`buildActiveWeeks`)
+  the non-generational static rows, and any task the candidate rescheduled,
+  which stays on her plan after a newer generation lands: `keepsOwnPlace`). The Active phase (`buildActiveWeeks`)
   takes, per week, that week's dynamic-latest-gen tasks plus the deterministic
   `isDefaultTask` outreach dated in it. The gp-api weekly digest mirrors that
   active-week set (dynamic + text/robocall outreach, not the setup checklist), so

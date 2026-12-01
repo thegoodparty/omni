@@ -279,13 +279,18 @@ export class WeeklyTasksDigestHandlerService extends createPrismaBase(
         -- surfaces even if its dynamic generation is momentarily absent. The
         -- dynamic branch needs is_default_task = false alongside week = g.gen
         -- because a default row's calendar-offset week can coincidentally equal
-        -- the latest generation index.
+        -- the latest generation index. A dynamic task the candidate moved
+        -- (rescheduled_at) stays in view from an older generation, as it does
+        -- on the plan.
         SELECT t.*
         FROM campaign_tracker_tasks t
         LEFT JOIN latest_gen g ON g.campaign_id = t.campaign_id
         JOIN campaign c ON c.id = t.campaign_id
         WHERE (
-            (t.is_default_task = false AND t.week = g.gen)
+            (
+              t.is_default_task = false
+              AND (t.week = g.gen OR t.rescheduled_at IS NOT NULL)
+            )
             OR (
               t.is_default_task = true
               AND t.flow_type::text IN (

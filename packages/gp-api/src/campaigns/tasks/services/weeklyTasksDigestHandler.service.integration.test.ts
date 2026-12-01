@@ -84,6 +84,7 @@ async function makeTask(
     description?: string
     week?: number
     isDefaultTask?: boolean
+    rescheduledAt?: Date
   } = {},
 ) {
   return service.prisma.campaignTrackerTask.create({
@@ -96,6 +97,7 @@ async function makeTask(
       date: overrides.date ?? day(2),
       completed: overrides.completed ?? false,
       isDefaultTask: overrides.isDefaultTask ?? false,
+      rescheduledAt: overrides.rescheduledAt,
     },
   })
 }
@@ -242,6 +244,29 @@ describe('the weeklyTasksDigest schedule', () => {
       expect(properties.task_name_1).toContain('New')
       expect(properties.task_name_2).toContain('New')
       expect(properties.task_name_3).toContain('New')
+    })
+
+    it('keeps a prior-generation task the candidate moved', async () => {
+      const campaign = await makeCampaign()
+      await makeTask(campaign.id, {
+        title: 'Moved',
+        week: 1,
+        rescheduledAt: new Date(),
+      })
+      await makeTask(campaign.id, { title: 'Old', week: 1 })
+      for (let i = 0; i < 3; i++) {
+        await makeTask(campaign.id, { title: `New ${i}`, week: 2 })
+      }
+      const trackSpy = getTrackSpy()
+
+      await runDigest()
+
+      const [, , properties] = trackSpy.mock.calls[0] as [
+        number,
+        string,
+        Record<string, unknown>,
+      ]
+      expect(properties.plan_total_tasks).toBe(4)
     })
 
     it('prioritizes outreach task types (text, robocall, doorKnocking, phoneBanking) over others', async () => {
