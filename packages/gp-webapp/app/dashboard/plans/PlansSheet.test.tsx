@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { render } from 'helpers/test-utils/render'
@@ -41,7 +41,7 @@ describe('PlansSheetProvider', () => {
     await userEvent.click(screen.getByRole('link', { name: 'See all plans' }))
 
     expect(pushState).toHaveBeenCalledWith(
-      null,
+      { plansSheetPushed: true },
       '',
       '/dashboard/contacts?plans=team',
     )
@@ -72,6 +72,33 @@ describe('PlansSheetProvider', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Close' }))
 
     expect(replaceState).toHaveBeenCalledWith(null, '', '/dashboard/contacts')
+  })
+
+  it('steps back over the entry it pushed when closed, so Back leaves the page', async () => {
+    window.history.pushState(
+      { plansSheetPushed: true },
+      '',
+      '/dashboard/contacts?plans=pro',
+    )
+    showSheet('plans=pro')
+    const back = vi.spyOn(window.history, 'back').mockReturnValue(undefined)
+    const replaceState = vi.spyOn(window.history, 'replaceState')
+    back.mockClear()
+    replaceState.mockClear()
+    render(
+      <PlansSheetProvider>
+        <p>Voter data</p>
+      </PlansSheetProvider>,
+    )
+
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', {
+        name: 'Close',
+      }),
+    )
+
+    expect(back).toHaveBeenCalledOnce()
+    expect(replaceState).not.toHaveBeenCalled()
   })
 
   it('stays closed without the param', () => {

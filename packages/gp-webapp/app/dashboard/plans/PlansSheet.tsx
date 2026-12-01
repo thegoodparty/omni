@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useState, type ReactNode } from 'react'
+import { Suspense, useCallback, useRef, useState, type ReactNode } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { DrawerTitle } from '@styleguide'
 import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
@@ -24,6 +24,13 @@ const withPlansParam = (plan: PitchedPlan | null): string => {
   return `${url.pathname}${url.search}${url.hash}`
 }
 
+// Marks the history entry the sheet pushed. The App Router copies its own
+// state into whatever object pushState is given, so the marker rides along.
+const PUSHED_SHEET_KEY = 'plansSheetPushed'
+
+const isPushedSheetState = (state: object | null): boolean =>
+  state !== null && PUSHED_SHEET_KEY in state
+
 const PlansSheetHost = (): React.JSX.Element => {
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -33,12 +40,24 @@ const PlansSheetHost = (): React.JSX.Element => {
   // slides away after the param is gone.
   const [shownPlan, setShownPlan] = useState<PitchedPlan>(plan ?? 'pro')
   if (plan && plan !== shownPlan) setShownPlan(plan)
+  const steppingBack = useRef(false)
+  if (!plan) steppingBack.current = false
 
   return (
     <OutreachSheet
       open={enabled && plan !== null}
       onOpenChange={(next) => {
-        if (!next) window.history.replaceState(null, '', withPlansParam(null))
+        if (next) return
+        // Step back over the entry "See all plans" pushed, so the next Back
+        // leaves the page. A sheet reached by URL (checkout's Back, a link)
+        // pushed nothing, so it drops the param in place.
+        if (isPushedSheetState(window.history.state)) {
+          // Back lands a tick later, and a second close before then must not
+          // step back past the page.
+          if (steppingBack.current) return
+          steppingBack.current = true
+          window.history.back()
+        } else window.history.replaceState(null, '', withPlansParam(null))
       }}
       wide
       headerless
@@ -65,7 +84,11 @@ export const PlansSheetProvider = ({
   children: ReactNode
 }): React.JSX.Element => {
   const open = useCallback((plan: PitchedPlan) => {
-    window.history.pushState(null, '', withPlansParam(plan))
+    window.history.pushState(
+      { [PUSHED_SHEET_KEY]: true },
+      '',
+      withPlansParam(plan),
+    )
   }, [])
   return (
     <PlansSheetContext.Provider value={open}>
