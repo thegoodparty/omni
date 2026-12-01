@@ -94,6 +94,41 @@ describe('Campaign tracker tasks - reschedule', () => {
     )
   })
 
+  // QA on #4154: moving a do-this-first task earlier moved the plan's start,
+  // and with it about 20 other tasks.
+  it('moves no other task when one moves earlier', async () => {
+    const ein = await createTask({
+      title: 'Get your EIN',
+      date: new Date(`${day(6)}T00:00:00.000Z`),
+      details: { electionDate: day(120) },
+    })
+    const other = await service.prisma.campaignTrackerTask.create({
+      data: {
+        campaignId: ein.campaignId,
+        title: 'Design materials',
+        description: 'Logo, palette, yard signs.',
+        week: 0,
+        date: new Date(`${day(6)}T00:00:00.000Z`),
+        phase: 'launch',
+        isDefaultTask: true,
+      },
+    })
+    const readDates = async () => {
+      const { data } = await service.client.get<CampaignTrackerTask[]>(
+        BASE_PATH,
+        orgHeaders,
+      )
+      return new Map(data.map((row) => [row.id, String(row.date).slice(0, 10)]))
+    }
+    const before = await readDates()
+
+    await reschedule(ein.id, { date: day(1) })
+    const after = await readDates()
+
+    expect(after.get(ein.id)).toBe(day(1))
+    expect(after.get(other.id)).toBe(before.get(other.id))
+  })
+
   it('keeps the picked date when the tracker is read again', async () => {
     const task = await createTask({ title: 'Get your EIN' })
     await reschedule(task.id, { date: day(5) })

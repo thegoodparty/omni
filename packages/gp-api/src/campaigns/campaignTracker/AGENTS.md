@@ -48,7 +48,8 @@ overview: `docs/features/campaign-tracker-v3.md`.
 - **Rescheduling hands the date to the candidate.** `PUT /reschedule/:id`
   (`{ date: 'YYYY-MM-DD', source? }`) sets the task's `date` and stamps
   `rescheduledAt`; `alignTrackerTaskDates` leaves a rescheduled row alone, as
-  it does a put-off one. It replaces a `later` put-off (clears it) but leaves
+  it does a put-off one, and neither counts toward the timeline's start
+  (`trackerTimelineStart`), so moving one task never moves the others. It replaces a `later` put-off (clears it) but leaves
   `notForMe` alone. Same 400s as put-off for tasks dated by fact, plus a done
   task, a day already passed (a day of slack for time zones), a text or
   robocall moved to today (the send flow's 48 hours' notice, with the same
