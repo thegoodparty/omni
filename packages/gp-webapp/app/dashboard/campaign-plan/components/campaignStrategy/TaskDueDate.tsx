@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { addHours, format, isSameDay, startOfDay } from 'date-fns'
-import { canPutOffTask } from '@goodparty_org/contracts'
+import { canPutOffTask, timelineElectionDate } from '@goodparty_org/contracts'
+import { useCampaign } from '@shared/hooks/useCampaign'
 import {
   Button,
   Calendar,
@@ -127,14 +128,23 @@ const ReschedulePicker = ({
   onMoved,
 }: ReschedulePickerProps): React.JSX.Element => {
   const isMobile = useIsMobile()
-  const { smsCompliance, smsCutoffDate, generalElectionDate } =
-    useSmsCompliance()
+  const { smsCompliance, smsCutoffDate } = useSmsCompliance()
+  const [campaign] = useCampaign()
   const reschedule = useRescheduleTrackerTask()
   const [picked, setPicked] = useState(current)
   const [failed, setFailed] = useState(false)
 
   const earliest = earliestDay(task.channel)
-  const latest = generalElectionDate ? localDay(generalElectionDate) : null
+  // The same election date the plan dates from and gp-api checks against:
+  // the general, or the primary once the general is past or unset.
+  const electionDate = timelineElectionDate(
+    {
+      general: campaign?.details?.electionDate,
+      primary: campaign?.details?.primaryElectionDate,
+    },
+    new Date(),
+  )
+  const latest = electionDate ? localDay(electionDate) : null
   const changed = !isSameDay(picked, current)
   // A text moved past the texting cutoff becomes a robocall unless she gets
   // verified first, so say so while the window is closing.

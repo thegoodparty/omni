@@ -18,6 +18,17 @@ const { mockSmsCompliance } = vi.hoisted(() => ({
 vi.mock('app/dashboard/shared/smsCutoff/useSmsCompliance', () => ({
   useSmsCompliance: () => mockSmsCompliance.current,
 }))
+const { mockCampaign } = vi.hoisted(() => ({
+  mockCampaign: {
+    current: {
+      id: 1,
+      details: { electionDate: '2027-11-02' } as Record<string, string>,
+    },
+  },
+}))
+vi.mock('@shared/hooks/useCampaign', () => ({
+  useCampaign: () => [mockCampaign.current],
+}))
 
 const task = {
   id: 't1',
@@ -52,6 +63,7 @@ beforeEach(() => {
     smsCutoffDate: null,
     generalElectionDate: '2027-11-02',
   }
+  mockCampaign.current = { id: 1, details: { electionDate: '2027-11-02' } }
 })
 
 afterEach(() => {
@@ -142,6 +154,37 @@ describe('TaskDueDate', () => {
     )
 
     expect(screen.getByText(/Get verified to send SMS by/)).toBeInTheDocument()
+  })
+
+  // The picker caps at the election gp-api checks against: the general, or
+  // the primary once the general is past or unset.
+  it.each([
+    ['a primary-only campaign', { primaryElectionDate: '2026-12-20' }],
+    [
+      'a past general with a primary ahead',
+      { electionDate: '2025-11-04', primaryElectionDate: '2026-12-20' },
+    ],
+  ])('caps the calendar at the primary for %s', async (_case, details) => {
+    mockCampaign.current = { id: 1, details }
+    render(<TaskDueDate task={task} source="campaign_plan" />)
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Due Dec 10, change date' }),
+    )
+
+    expect(dayButton(/December 20th/)).toBeEnabled()
+    expect(dayButton(/December 21st/)).toBeDisabled()
+  })
+
+  it('leaves the calendar open when every election date is past', async () => {
+    mockCampaign.current = { id: 1, details: { electionDate: '2025-11-04' } }
+    render(<TaskDueDate task={task} source="campaign_plan" />)
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Due Dec 10, change date' }),
+    )
+
+    expect(dayButton(/December 31st/)).toBeEnabled()
   })
 
   it('keeps a date set by the election plain', () => {

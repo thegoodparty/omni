@@ -1237,6 +1237,9 @@ export class CampaignTrackerTasksService extends createPrismaBase(
             },
           },
           ...(latest ? [{ isDefaultTask: false, week: latest.week }] : []),
+          // A task the candidate moved stays in view from an older generation,
+          // as on the plan and in the digest.
+          { isDefaultTask: false, rescheduledAt: { not: null } },
         ],
       },
       orderBy: { date: Prisma.SortOrder.asc },
