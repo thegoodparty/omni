@@ -284,10 +284,8 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
       complianceResults: this.complianceResults,
       audioBucket: this.audioBucket,
     })
-    const id = await this.createDraftRow(
-      campaign,
-      OutreachType.robocall,
-      async (tx) => {
+    const id = await this.claimRecording(audioKey, () =>
+      this.createDraftRow(campaign, OutreachType.robocall, async (tx) => {
         const spine = await tx.outreach.create({
           data: {
             campaignId: campaign.id,
@@ -312,9 +310,34 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
           },
         })
         return spine.id
-      },
+      }),
     )
     return this.socialService.findDetail({ campaignId: campaign.id }, id)
+  }
+
+  // A recording belongs to one row (unique audio_key). A paid campaign has no
+  // draft cap to stop a second save of the same clip (a double click, a retry
+  // after a save that landed), so the index is what stops it: answered as the
+  // same 409 the cap gives, naming the row that holds the clip.
+  private async claimRecording<T>(
+    audioKey: string,
+    write: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await write()
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        const holder = await this.client.outreachRobocall.findUnique({
+          where: { audioKey },
+          select: { outreachId: true },
+        })
+        if (holder) throw draftConflict(holder.outreachId)
+      }
+      throw err
+    }
   }
 
   // The flow saves its draft again on every step and on Exit. A full replace
@@ -363,32 +386,34 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
           audioBucket: this.audioBucket,
         })
       : null
-    await this.client.$transaction(async (tx) => {
-      const { count } = await tx.outreach.updateMany({
-        where: { id, status: OutreachStatus.draft },
-        data: {
-          name: input.name,
-          script: input.script,
-          voterFileFilterId: input.voterFileFilterId,
-          trackerTaskId: input.trackerTaskId,
-          plannedSendAt: input.plannedSendAt ?? null,
-        },
-      })
-      if (count === 0) throw draftNoLongerDraft()
-      await tx.outreachRobocall.update({
-        where: { outreachId: id },
-        data: {
-          callbackNumber,
-          ...(compliance
-            ? {
-                audioKey,
-                compliancePassedAt: compliance.checkedAt,
-                complianceAudioEtag: compliance.audioEtag,
-              }
-            : {}),
-        },
-      })
-    })
+    await this.claimRecording(audioKey, () =>
+      this.client.$transaction(async (tx) => {
+        const { count } = await tx.outreach.updateMany({
+          where: { id, status: OutreachStatus.draft },
+          data: {
+            name: input.name,
+            script: input.script,
+            voterFileFilterId: input.voterFileFilterId,
+            trackerTaskId: input.trackerTaskId,
+            plannedSendAt: input.plannedSendAt ?? null,
+          },
+        })
+        if (count === 0) throw draftNoLongerDraft()
+        await tx.outreachRobocall.update({
+          where: { outreachId: id },
+          data: {
+            callbackNumber,
+            ...(compliance
+              ? {
+                  audioKey,
+                  compliancePassedAt: compliance.checkedAt,
+                  complianceAudioEtag: compliance.audioEtag,
+                }
+              : {}),
+          },
+        })
+      }),
+    )
     if (newRecording && previousAudioKey) {
       try {
         await this.s3.deleteObject(this.audioBucket, previousAudioKey)

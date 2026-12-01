@@ -1503,6 +1503,28 @@ describe('drafts for a paid campaign', () => {
     expect(row.date).toBeNull()
   })
 
+  it('409s a second save of the same recording, naming the draft that holds it', async () => {
+    const first = await service.client.post(
+      '/v1/outreach/drafts',
+      robocallDraftBody(),
+      orgHeaders(),
+    )
+    const second = await service.client.post(
+      '/v1/outreach/drafts',
+      robocallDraftBody(),
+      orgHeaders(),
+    )
+
+    expect(first.status).toBe(HttpStatus.CREATED)
+    expect(second.status).toBe(HttpStatus.CONFLICT)
+    expect(second.data.existingId).toBe(first.data.id)
+    expect(
+      await service.prisma.outreach.count({
+        where: { campaignId: CAMPAIGN_ID },
+      }),
+    ).toBe(1)
+  })
+
   it('keeps the planned send time on a robocall draft', async () => {
     const res = await service.client.post(
       '/v1/outreach/drafts',
