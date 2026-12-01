@@ -1,6 +1,10 @@
 import { z } from 'zod'
 import { parseIsoDateAsUTC } from '@/shared/util/date.util'
-import { parsedPacket, type PacketSource } from './agendaPacketCache'
+import {
+  chargeSearch,
+  parsedPacket,
+  type PacketSource,
+} from './agendaPacketCache'
 import { PrismaService } from '@/prisma/prisma.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import {
@@ -13,6 +17,11 @@ import { defineTool, type ToolContext } from '@/agents/tools/tool'
 // page-addressed: the model names the pages it wants next rather than reading
 // the whole document into one result.
 const PAGES_PER_CALL = 8
+// A search result is a set of pointers, not text: enough of a hit to show what
+// it is, and never a page body. At most one read call's worth, so the pages a
+// search names can be read in a single follow-up.
+const HITS_PER_SEARCH = PAGES_PER_CALL
+const CHARS_PER_HIT = 120
 const CHARS_PER_CALL = 30_000
 // A fetched packet is held to a packet-sized bound rather than the web tool's
 // general 10 MB: a compiled council packet is routinely past that.
@@ -83,7 +92,57 @@ const readAgendaInput = z.object({
     .describe(
       `Page numbers to read, at most ${PAGES_PER_CALL} a call. Omit for the first ${PAGES_PER_CALL} pages.`,
     ),
+  find: z
+    .string()
+    .min(2)
+    .max(120)
+    .optional()
+    .describe(
+      'Words to search the packet for, instead of naming pages. Returns page numbers with a short excerpt of each hit, so a 200-page packet can be located without reading it: then read the pages you need with `pages`.',
+    ),
 })
+
+// The pages a search found, with a short excerpt of each, and no page bodies.
+//
+// A packet is read in full only by asking for it 8 pages at a time, which on a
+// 278-page packet is 35 calls and the whole document in context. A search answers
+// "where is this item" from the parse that already happened, so the model reads
+// the pages that matter instead of the packet.
+const searchPacket = (
+  pageText: Map<number, string>,
+  find: string,
+): {
+  hits: { page: number; excerpt: string }[]
+  totalHits: number
+  searchedPages: number
+} => {
+  const needle = find
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length > 0)
+  const hits: { page: number; excerpt: string }[] = []
+  let totalHits = 0
+  for (const page of [...pageText.keys()].sort((a, b) => a - b)) {
+    const text = pageText.get(page) ?? ''
+    const haystack = text.toLowerCase()
+    // Every word has to appear for the page to be a hit: a two-word search for
+    // an item heading should not return every page that mentions either word.
+    if (!needle.every((word) => haystack.includes(word))) continue
+    totalHits++
+    if (hits.length >= HITS_PER_SEARCH) continue
+    // An excerpt starts at the match, so it shows why the page hit and cannot
+    // carry the surrounding text the model would otherwise have to read.
+    const at = Math.max(0, haystack.indexOf(needle[0] ?? ''))
+    hits.push({
+      page,
+      excerpt: text
+        .slice(at, at + CHARS_PER_HIT)
+        .replace(/\s+/g, ' ')
+        .trim(),
+    })
+  }
+  return { hits, totalHits, searchedPages: pageText.size }
+}
 
 type AgendaSource =
   | { kind: 'upload'; bucket: string; key: string }
@@ -317,7 +376,7 @@ const loadPacketBytes = async (
 export const readAgenda = defineTool({
   description: `Read a PDF's text layer by page: up to ${PAGES_PER_CALL} pages and about ${CHARS_PER_CALL} characters a call, plus the document's page count so you can read on with another call naming the pages you need. With no url it reads the agenda packet this run was given — the file the official uploaded, or the packet URL their run carries. With a url it reads a public PDF you found (an item's attachment, or a packet linked from a portal page): the URL goes through the same private-address guard as fetchPage, and a signed, credentialed or presigned URL is refused. fetchPage cannot read PDFs; use this for them. A scan with no text layer returns no_text.`,
   input: readAgendaInput,
-  execute: async ({ url, pages }, ctx) => {
+  execute: async ({ url, pages, find }, ctx) => {
     const loaded = await loadPacketBytes(ctx, url)
     if (!loaded.ok) return loaded
     const { source, cacheKey } = loaded
@@ -337,6 +396,34 @@ export const readAgenda = defineTool({
       [...parsed.pageText.values()].every((t) => t.trim() === '')
     ) {
       return { ok: false, reason: 'no_text' }
+    }
+
+    // A search answers from the parse that already happened: same cache, same
+    // URL and ownership gates, no second fetch and no second parse.
+    if (find !== undefined) {
+      if (!chargeSearch(ctx.runId, cacheKey)) {
+        return {
+          ok: false,
+          reason: 'search_limit',
+          hint:
+            'This run has used its searches for this packet. Read the pages you ' +
+            'have already found with `pages`, and leave out what you could not ' +
+            'read.',
+        }
+      }
+      const found = searchPacket(parsed.pageText, find)
+      return {
+        ok: true,
+        source,
+        totalPages: parsed.total,
+        find,
+        hits: found.hits,
+        totalHits: found.totalHits,
+        searchedPages: found.searchedPages,
+        // The pages to read next are the hits, always: a search never hands
+        // back a page body, so the model still reads what it cites.
+        nextPages: found.hits.map((hit) => hit.page),
+      }
     }
 
     const requested =

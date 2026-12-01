@@ -37,6 +37,14 @@ export const PARSE_DEADLINE_MS = 60_000
 // it), so letting 100 loops parse at once is the failure this exists to stop.
 export const MAX_CONCURRENT_PARSES = 2
 
+// Searches a run may make against one document.
+//
+// A search is cheap (it reads the parse already in memory) but it is still a
+// step, and a model that searches instead of reading spends the run's step
+// budget without producing evidence. Past this, the tool says so plainly rather
+// than answering forever.
+export const MAX_SEARCHES_PER_RUN = 12
+
 export { MAX_CACHED_RUNS }
 
 type ParsedDocument = {
@@ -47,6 +55,20 @@ type ParsedDocument = {
 type Entry = {
   parsed: ParsedDocument
   expiresAt: number
+}
+
+// Searches spent, per run and cache key. Separate from the parse budget: a
+// search never parses, and a run that has used its parses can still search a
+// document already in the cache.
+const searches = new Map<string, number>()
+
+// Charge one search to a run and document. False once the budget is spent.
+export const chargeSearch = (runId: string, source: string): boolean => {
+  const key = keyOf(runId, source)
+  const spent = searches.get(key) ?? 0
+  if (spent >= MAX_SEARCHES_PER_RUN) return false
+  searches.set(key, spent + 1)
+  return true
 }
 
 const entries = new Map<string, Entry>()
