@@ -7,7 +7,11 @@ import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import type { OutreachDetail, SmsDraftRequest } from '@goodparty_org/contracts'
 import { createOutreach } from 'helpers/createOutreach'
-import { createOutreachDraft } from 'helpers/createOutreachDraft'
+import {
+  createOutreachDraft,
+  updateOutreachDraft,
+} from 'helpers/createOutreachDraft'
+import { Toaster } from '@styleguide'
 import {
   createP2pPhoneList,
   getP2pPhoneListBuildStatus,
@@ -94,6 +98,7 @@ vi.mock('helpers/createOutreachDraft', () => ({
     draft: { id: 77 } as OutreachDetail,
     conflictId: null,
   })),
+  updateOutreachDraft: vi.fn(async () => ({ id: 77 }) as OutreachDetail),
 }))
 
 vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
@@ -3440,6 +3445,57 @@ describe('SmsFlow', () => {
       ).not.toBeInTheDocument()
     })
 
+    it('converts a reopened draft rather than naming it as a source', async () => {
+      gateRef.set(CLEARED_GATE)
+      render(
+        <SmsFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          tcrCompliance={TCR_FIXTURE}
+          resumeDraft={draftDetail()}
+        />,
+      )
+      await user.click(await screen.findByText('Pick a date'))
+      await user.click(await screen.findByRole('button', { name: dayName(4) }))
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      await waitFor(() => expect(vi.mocked(createOutreach)).toHaveBeenCalled())
+      expect(
+        vi.mocked(createOutreach).mock.calls.at(-1)?.[0],
+      ).not.toHaveProperty('sourceDraftOutreachId')
+    })
+
+    it('exits a reopened draft from review without saving over the converted row', async () => {
+      gateRef.set(CLEARED_GATE)
+      planFlagRef.enabled = true
+      campaignState.campaign.hasFreeTextsOffer = false
+      creditOverride.value = { active: true, balanceCents: 17500 }
+      const onClose = vi.fn()
+      render(
+        <SmsFlow
+          source="outreach_page"
+          open
+          onClose={onClose}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          tcrCompliance={TCR_FIXTURE}
+          resumeDraft={draftDetail()}
+        />,
+      )
+      await user.click(await screen.findByText('Pick a date'))
+      await user.click(await screen.findByRole('button', { name: dayName(4) }))
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      await screen.findByRole('button', { name: 'Schedule outreach' })
+      await waitFor(() => expect(vi.mocked(createOutreach)).toHaveBeenCalled())
+      vi.mocked(updateOutreachDraft).mockClear()
+
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(vi.mocked(updateOutreachDraft)).not.toHaveBeenCalled()
+    })
+
     it('opens a cleared draft at the schedule step and converts it', async () => {
       gateRef.set(CLEARED_GATE)
       render(
@@ -3990,6 +4046,173 @@ describe('SmsFlow', () => {
 
       expect(await screen.findByText('1,200')).toBeInTheDocument()
       expect(vi.mocked(createP2pPhoneList)).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // A Win candidate who can send keeps their text as they build it: saved once
+  // the message is written, again with the planned day, and on Exit.
+  describe('SmsFlow paid draft autosave', () => {
+    const reachSchedule = async () => {
+      mockDraft()
+      const onClose = vi.fn()
+      const onScheduled = vi.fn().mockResolvedValue(undefined)
+      render(
+        <>
+          <Toaster />
+          <SmsFlow
+            source="outreach_page"
+            open
+            onClose={onClose}
+            onScheduled={onScheduled}
+            tcrCompliance={TCR_FIXTURE}
+          />
+        </>,
+      )
+      await user.click(screen.getByText('Introduce myself to voters'))
+      await user.click(await screen.findByText('Choose a voter list'))
+      await user.click(await screen.findByText('Likely voters'))
+      await user.click(
+        await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
+      )
+      await screen.findByRole('textbox', { name: 'Message body' })
+      await attachImage()
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled(),
+      )
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      await screen.findByText('When do you want to send it?')
+      await waitFor(() =>
+        expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledTimes(1),
+      )
+      return { onClose, onScheduled }
+    }
+
+    beforeEach(() => {
+      vi.mocked(createOutreachDraft).mockClear()
+      vi.mocked(updateOutreachDraft).mockClear()
+      vi.mocked(updateOutreachDraft).mockResolvedValue({
+        id: 77,
+      } as OutreachDetail)
+    })
+
+    it('saves the draft once the message is written', async () => {
+      await reachSchedule()
+
+      expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledWith(
+        expect.objectContaining({
+          outreachType: 'p2p',
+          plannedRecipientCount: 1200,
+        }),
+        expect.any(File),
+      )
+      expect(trackEvent).toHaveBeenCalledWith(
+        EVENTS.Outreach.Draft.Saved,
+        expect.objectContaining({
+          medium: 'text',
+          product: 'win',
+          outreachCampaignId: 77,
+        }),
+      )
+    })
+
+    it('saves the planned day before review, keeping the saved image', async () => {
+      await reachSchedule()
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByRole('button', { name: dayName(4) }))
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      await waitFor(() =>
+        expect(vi.mocked(updateOutreachDraft)).toHaveBeenCalledWith(
+          77,
+          expect.objectContaining({ plannedSendAt: expect.any(Date) }),
+          null,
+        ),
+      )
+      expect(
+        await screen.findByRole('heading', {
+          level: 3,
+          name: 'Review and send',
+        }),
+      ).toBeInTheDocument()
+    })
+
+    it('writes the send as its own row, leaving the draft until it is paid for', async () => {
+      vi.mocked(createOutreach).mockClear()
+      await reachSchedule()
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByRole('button', { name: dayName(4) }))
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      await waitFor(() => expect(vi.mocked(createOutreach)).toHaveBeenCalled())
+      expect(
+        vi.mocked(createOutreach).mock.calls.at(-1)?.[0],
+      ).not.toHaveProperty('draftOutreachId')
+    })
+
+    it('names the saved draft on the send, so it goes once paid for', async () => {
+      vi.mocked(createOutreach).mockClear()
+      await reachSchedule()
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByRole('button', { name: dayName(4) }))
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      await waitFor(() =>
+        expect(vi.mocked(createOutreach)).toHaveBeenCalledWith(
+          expect.objectContaining({ sourceDraftOutreachId: 77 }),
+          expect.any(File),
+          expect.any(Function),
+        ),
+      )
+    })
+
+    it('closes on Exit with the draft saved, and no discard prompt', async () => {
+      const { onClose, onScheduled } = await reachSchedule()
+
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(vi.mocked(updateOutreachDraft)).toHaveBeenCalledWith(
+        77,
+        expect.anything(),
+        null,
+      )
+      expect(onScheduled).toHaveBeenCalled()
+      expect(screen.queryByText('Discard changes?')).toBeNull()
+      expect(await screen.findByText('Draft saved')).toBeInTheDocument()
+    })
+
+    it('stays open and says so when the Exit save fails', async () => {
+      const { onClose } = await reachSchedule()
+      vi.mocked(updateOutreachDraft).mockResolvedValueOnce(null)
+
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      expect(
+        await screen.findByText("Couldn't save your draft. Try again."),
+      ).toBeInTheDocument()
+      expect(onClose).not.toHaveBeenCalled()
+    })
+
+    it('asks before discarding when no draft exists yet', async () => {
+      const { onClose } = (() => {
+        const onCloseFn = vi.fn()
+        render(
+          <SmsFlow
+            source="outreach_page"
+            open
+            onClose={onCloseFn}
+            onScheduled={vi.fn().mockResolvedValue(undefined)}
+            tcrCompliance={TCR_FIXTURE}
+          />,
+        )
+        return { onClose: onCloseFn }
+      })()
+      await user.click(screen.getByText('Introduce myself to voters'))
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      expect(await screen.findByText('Discard changes?')).toBeInTheDocument()
+      expect(onClose).not.toHaveBeenCalled()
+      expect(vi.mocked(createOutreachDraft)).not.toHaveBeenCalled()
     })
   })
 })

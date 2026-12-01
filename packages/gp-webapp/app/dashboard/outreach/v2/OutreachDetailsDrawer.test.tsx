@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 
 vi.mock('@shared/organization-picker', () => ({
   useOrganization: () => ({ slug: 'campaign-1' }),
@@ -13,6 +14,10 @@ import { OutreachDetailsDrawer } from './OutreachDetailsDrawer'
 import type { HistoryRow } from './historyStatus.util'
 import type { MembershipState } from 'app/dashboard/shared/membership/deriveMembershipState'
 
+vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('helpers/analyticsHelper')>()),
+  trackEvent: vi.fn(),
+}))
 vi.mock('helpers/useSnackbar', () => ({
   useSnackbar: vi.fn(),
 }))
@@ -733,6 +738,69 @@ describe('OutreachDetailsDrawer — draft rows', () => {
     await waitFor(() => expect(deleted).toEqual(['40']))
     expect(onOpenChange).toHaveBeenCalledWith(false)
     await waitFor(() => expect(onDraftDeleted).toHaveBeenCalledTimes(1))
+  })
+
+  // The confirm portals outside the drawer, so its click empties the drawer's
+  // row before the delete lands; the event must not read the row then.
+  it('reports the deleted draft with its channel, list and size', async () => {
+    vi.mocked(trackEvent).mockClear()
+    api.mock('DELETE /v1/outreach/:id', { status: 200, data: undefined })
+    const saved: HistoryRow = {
+      ...draftRow,
+      voterFileFilterId: 12,
+      plannedRecipientCount: 7275,
+    }
+    const { rerender } = render(
+      <OutreachDetailsDrawer
+        row={saved}
+        onOpenChange={vi.fn()}
+        membership={membership({})}
+      />,
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete' }),
+    )
+    rerender(
+      <OutreachDetailsDrawer
+        row={null}
+        onOpenChange={vi.fn()}
+        membership={membership({})}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(trackEvent).toHaveBeenCalledWith(
+        EVENTS.Outreach.Draft.Deleted,
+        expect.objectContaining({
+          medium: 'text',
+          listId: 12,
+          recipientCount: 7275,
+          outreachCampaignId: 40,
+        }),
+      ),
+    )
+  })
+
+  it('shows a draft its planned day and list size', async () => {
+    render(
+      <OutreachDetailsDrawer
+        row={{
+          ...draftRow,
+          createdAt: '2026-12-01T12:00:00Z',
+          plannedSendAt: '2026-12-15T17:00:00Z',
+          plannedRecipientCount: 7275,
+        }}
+        onOpenChange={vi.fn()}
+        membership={membership({})}
+      />,
+    )
+
+    expect(await screen.findAllByText(/Dec 15/)).not.toHaveLength(0)
+    expect(screen.queryByText(/Dec 1\b/)).toBeNull()
+    expect(screen.getAllByText('7,275')).not.toHaveLength(0)
   })
 
   it('renders no footer for a draft when no membership is passed', async () => {

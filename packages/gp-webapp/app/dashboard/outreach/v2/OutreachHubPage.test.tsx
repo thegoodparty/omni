@@ -395,7 +395,12 @@ describe('OutreachHubPage — resuming a draft from its drawer', () => {
 
     expect(vi.mocked(trackEvent)).toHaveBeenCalledWith(
       EVENTS.Outreach.Draft.Resumed,
-      { channel: 'sms', source: 'row' },
+      expect.objectContaining({
+        channel: 'sms',
+        source: 'row',
+        product: 'win',
+        outreachCampaignId: 99,
+      }),
     )
   })
 
@@ -409,8 +414,53 @@ describe('OutreachHubPage — resuming a draft from its drawer', () => {
 
     expect(vi.mocked(trackEvent)).toHaveBeenCalledWith(
       EVENTS.Outreach.Draft.Resumed,
-      { channel: 'sms', source: 'deep_link' },
+      expect.objectContaining({
+        channel: 'sms',
+        source: 'deep_link',
+        product: 'win',
+        outreachCampaignId: 99,
+      }),
     )
+  })
+
+  // A paid campaign can hold several drafts, so a tile or deep link starts
+  // a new send and each draft reopens from its own row.
+  it('starts a new text from a deep link for a paid campaign', async () => {
+    mockUseMembershipState.mockReturnValue({
+      ready: true,
+      state: membership({ tier: 'pro', texting: 'cleared' }),
+      tcrCompliance: null,
+    })
+    mockFetchOutreachDetail.mockResolvedValue({ id: 99, name: 'Draft blast' })
+    renderHub([draftRow, sentRow])
+
+    await userEvent.click(screen.getByRole('button', { name: 'compose text' }))
+
+    expect(await screen.findByTestId('sms-flow')).toHaveTextContent('fresh')
+    expect(mockFetchOutreachDetail).not.toHaveBeenCalled()
+  })
+
+  // Membership lands after the campaign; a deep link in that window must not
+  // reopen an old draft on a paid campaign.
+  it('starts a new text for a paid campaign while membership is loading', async () => {
+    mockUseMembershipState.mockReturnValue({
+      ready: false,
+      state: null,
+      tcrCompliance: null,
+    })
+    mockFetchOutreachDetail.mockResolvedValue({ id: 99, name: 'Draft blast' })
+    render(
+      <OutreachHubPage
+        pathname="/dashboard/outreach"
+        campaign={{ id: 1, isPro: true } as Campaign}
+        outreaches={[draftRow, sentRow]}
+      />,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'compose text' }))
+
+    expect(await screen.findByTestId('sms-flow')).toHaveTextContent('fresh')
+    expect(mockFetchOutreachDetail).not.toHaveBeenCalled()
   })
 
   // Nothing was resumed, so there is nothing to report.
