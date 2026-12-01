@@ -51,7 +51,10 @@ reads (`serviceReader` or `m2mToken`) run at once per gp-api task. That leaves
 20 of the 50 election-db connections free for user-facing reads during a
 gp-marketing crawl. Human callers are not capped. Excess reads wait in a
 waiting room bounded at 60 and are refused after at most 1s with a 503
-"Election data is busy" and `Retry-After: 10`. A refusal must stay cheap and
+"Election data is busy" and `Retry-After: 10`. A refusal writes exactly one
+warn line, carrying that same message, its 503 and the retry hint, and no
+stack trace; the shed is counted from that line, so it must keep the incident's
+words rather than only its own. A refusal must stay cheap and
 quick: the 30s wait this replaced parked the excess for 30s, starved the event
 loop, and cost 21 task replacements on 2026-12-01 (ENG-11826).
 

@@ -21,6 +21,9 @@ export const SERVICE_READ_MAX_QUEUED = 2 * SERVICE_READ_MAX_IN_FLIGHT
 // Long enough for a saturated task to drain its waiting room, short enough that
 // a crawled page re-renders on the crawl's next pass.
 export const SERVICE_READ_RETRY_AFTER_SECONDS = 10
+// The refusal's own words. Named once because the response body, the log line
+// and the query an operator greps after a shed all have to agree (ENG-11826).
+export const ELECTION_READ_BUSY_MESSAGE = 'Election data is busy'
 
 /**
  * A machine read refused by the cap. The retry hint travels on the exception
@@ -32,7 +35,7 @@ export const SERVICE_READ_RETRY_AFTER_SECONDS = 10
  */
 export class ElectionReadShedException extends ServiceUnavailableException {
   constructor(readonly retryAfterSeconds = SERVICE_READ_RETRY_AFTER_SECONDS) {
-    super('Election data is busy')
+    super(ELECTION_READ_BUSY_MESSAGE)
   }
 }
 
@@ -115,10 +118,21 @@ export class ServiceReadConcurrencyInterceptor implements NestInterceptor {
   /** The one place a machine read is turned away, so the answer, the retry
    * hint and the log line cannot drift apart. */
   private refuse(detail: string): ElectionReadShedException {
+    const exception = new ElectionReadShedException()
+    // This is the only line a refusal writes now that `HttpExceptionFilter`
+    // skips its error log for this exception, so it has to carry what a shed is
+    // looked up by: the message, the status and the retry hint. The analysis's
+    // post-deploy checks grep Loki for "Election data is busy" and statusCode,
+    // not for words invented here, and they return zero without both.
     this.logger.warn(
+      {
+        statusCode: exception.getStatus(),
+        exception: { message: ELECTION_READ_BUSY_MESSAGE },
+        retryAfterSeconds: exception.retryAfterSeconds,
+      },
       `Machine read refused: ${detail}; retry after ${SERVICE_READ_RETRY_AFTER_SECONDS}s.`,
     )
-    return new ElectionReadShedException()
+    return exception
   }
 
   private release(): void {

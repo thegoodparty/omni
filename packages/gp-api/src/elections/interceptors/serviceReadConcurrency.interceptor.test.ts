@@ -1,4 +1,4 @@
-import { CallHandler, ExecutionContext } from '@nestjs/common'
+import { CallHandler, ExecutionContext, Logger } from '@nestjs/common'
 import { Observable, lastValueFrom } from 'rxjs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -38,6 +38,7 @@ function deferredHandler() {
 describe('ServiceReadConcurrencyInterceptor', () => {
   afterEach(() => {
     vi.useRealTimers()
+    vi.restoreAllMocks()
   })
 
   it('does not gate human callers', async () => {
@@ -69,6 +70,9 @@ describe('ServiceReadConcurrencyInterceptor', () => {
 
   it('refuses a machine read that waits past the short cap, carrying its retry hint', async () => {
     vi.useFakeTimers()
+    const warn = vi
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined)
     const interceptor = new ServiceReadConcurrencyInterceptor()
     const { handler, finish } = deferredHandler()
     const held = Array.from({ length: SERVICE_READ_MAX_IN_FLIGHT }, () =>
@@ -104,6 +108,15 @@ describe('ServiceReadConcurrencyInterceptor', () => {
     expect(refused?.getStatus()).toBe(503)
     expect(refused?.message).toBe('Election data is busy')
     expect(refused?.retryAfterSeconds).toBe(SERVICE_READ_RETRY_AFTER_SECONDS)
+    // This warning is the only line a refusal writes, so it is what a shed is
+    // counted by after deploy: it has to carry the message and status the
+    // incident is queried by, not only words invented here (ENG-11826).
+    expect(warn.mock.calls.at(-1)?.[0]).toMatchObject({
+      statusCode: 503,
+      exception: { message: 'Election data is busy' },
+      retryAfterSeconds: SERVICE_READ_RETRY_AFTER_SECONDS,
+    })
+    warn.mockRestore()
     finish()
     await Promise.all(held)
   })
