@@ -39,6 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       app: ${{ steps.detect.outputs.app }}
+      compliance_eval: ${{ steps.compliance.outputs.changed }}
     steps:
       # Depth 2 gives the merge commit both of its parents, which is what the
       # diff needs. Sparse, because nothing else in the tree is read.
@@ -50,6 +51,41 @@ jobs:
 
       - uses: ./.github/actions/detect-app-changes
         id: detect
+
+      - name: Detect Compliance Eval Changes
+        id: compliance
+        run: |
+          set -euo pipefail
+          paths=(
+            .github/workflows/compliance-setup-eval.yml
+            .github/workflows/gp-api.yml
+            package-lock.json
+            packages/gp-api/deploy/agentsOnGpApi.ts
+            packages/gp-api/vitest.evals.config.ts
+            packages/gp-api/src/agents
+            packages/gp-api/src/campaigns/tcrCompliance
+            packages/gp-api/src/websites
+            packages/judge
+          )
+          changed="$(git diff --name-only HEAD^1 HEAD -- "${paths[@]}")"
+          if [ -n "$changed" ]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  compliance-eval:
+    name: Compliance Setup Eval
+    needs: changes
+    if: >-
+      needs.changes.outputs.compliance_eval == 'true'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    concurrency:
+      group: compliance-setup-eval-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    uses: ./.github/workflows/compliance-setup-eval.yml
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
   checks:
     name: Checks
@@ -278,7 +314,7 @@ jobs:
   # not complete, its skips mean nothing and this goes red.
   validate:
     name: Validate (gp-api)
-    needs: [changes, checks, test]
+    needs: [changes, checks, test, compliance-eval]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -288,10 +324,16 @@ jobs:
           APP: ${{ needs.changes.outputs.app }}
           CHECKS: ${{ needs.checks.result }}
           TEST: ${{ needs.test.result }}
+          COMPLIANCE_EVAL_REQUIRED: ${{ needs.changes.outputs.compliance_eval }}
+          COMPLIANCE_EVAL: ${{ needs.compliance-eval.result }}
         run: |
           if [ "$EVENT" = pull_request ]; then
             if [ "$CHANGES" != success ]; then
               echo "::error::change detection concluded '$CHANGES'; cannot trust the skipped jobs"
+              exit 1
+            fi
+            if [ "$COMPLIANCE_EVAL_REQUIRED" = true ] && [ "$COMPLIANCE_EVAL" != success ]; then
+              echo "::error::the required Compliance Setup Eval concluded '$COMPLIANCE_EVAL'"
               exit 1
             fi
             if [ "$APP" = false ]; then

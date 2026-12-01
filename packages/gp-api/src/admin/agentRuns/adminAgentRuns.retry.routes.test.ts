@@ -1,4 +1,5 @@
 import { HttpStatus } from '@nestjs/common'
+import { addMinutes } from 'date-fns'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import {
@@ -189,6 +190,48 @@ describe('POST /v1/admin/agent-runs/:runId/retry', () => {
     const after = await recordOf(record.id)
     expect(after.agenticRunId).toBe(runs[0]?.id)
     expect(after.agenticDispatchAttemptedAt).toBeNull()
+  })
+
+  it('rolls back the run and job if staff loses the dispatch claim', async () => {
+    const { slug, record, run } = await prepare()
+    const compliance = complianceService()
+    const findLive = compliance.findLiveComplianceSetupRun.bind(compliance)
+    const replacement = addMinutes(new Date(), 1)
+    track(
+      vi.spyOn(compliance, 'findLiveComplianceSetupRun'),
+    ).mockImplementationOnce(async (args) => {
+      expect(
+        (await recordOf(record.id)).agenticDispatchAttemptedAt,
+      ).not.toBeNull()
+      await service.prisma.tcrCompliance.update({
+        where: { id: record.id },
+        data: { agenticDispatchAttemptedAt: replacement },
+      })
+      return findLive(args)
+    })
+
+    const res = await service.client.post(
+      retryPath(run.runId),
+      {},
+      {
+        headers: MACHINE_HEADERS,
+      },
+    )
+
+    expect(res.status).toBe(HttpStatus.CONFLICT)
+    expect(res.data).toMatchObject({
+      message: 'The compliance dispatch claim expired',
+    })
+    expect(
+      await service.prisma.agentRun.count({
+        where: { organizationSlug: slug },
+      }),
+    ).toBe(0)
+    expect(await agentRunJobs()).toHaveLength(0)
+    expect(await recordOf(record.id)).toMatchObject({
+      agenticRunId: null,
+      agenticDispatchAttemptedAt: replacement,
+    })
   })
 
   it('refuses while the kickoff worker holds the claim', async () => {
