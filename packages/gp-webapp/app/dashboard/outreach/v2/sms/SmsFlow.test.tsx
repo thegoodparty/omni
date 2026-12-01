@@ -3561,6 +3561,42 @@ describe('SmsFlow', () => {
       expect(image).toBe(savedImage)
     })
 
+    it("waits for a reopened draft's image before review writes the send", async () => {
+      gateRef.set(CLEARED_GATE)
+      vi.mocked(createOutreach).mockClear()
+      let loadImage: (file: File | null) => void = () => undefined
+      vi.mocked(profilePhotoFile).mockReturnValue(
+        new Promise<File | null>((resolve) => {
+          loadImage = resolve
+        }),
+      )
+      render(
+        <SmsFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          tcrCompliance={TCR_FIXTURE}
+          resumeDraft={draftDetail()}
+        />,
+      )
+      await user.click(await screen.findByText('Pick a date'))
+      await user.click(await screen.findByRole('button', { name: dayName(4) }))
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(vi.mocked(createOutreach)).not.toHaveBeenCalled()
+
+      const savedImage = new File(['x'.repeat(100)], 'draft.png', {
+        type: 'image/png',
+      })
+      act(() => loadImage(savedImage))
+
+      await waitFor(() => expect(vi.mocked(createOutreach)).toHaveBeenCalled())
+      expect(vi.mocked(createOutreach).mock.calls.at(-1)?.[0]).toEqual(
+        expect.objectContaining({ sourceDraftOutreachId: 88 }),
+      )
+    })
+
     it('opens a cleared draft at the schedule step and converts it', async () => {
       gateRef.set(CLEARED_GATE)
       render(

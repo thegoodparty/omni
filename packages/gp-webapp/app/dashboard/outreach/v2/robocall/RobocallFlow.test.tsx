@@ -3453,6 +3453,70 @@ describe('RobocallFlow', () => {
       )
     })
 
+    it('lets a reopened draft go Back from pay, back to a draft, and convert again', async () => {
+      gateRef.set(PRO_GATE)
+      mockSavedLists()
+      mockListDetail(80)
+      mockSaveCardIntent()
+      const bodies: Array<{ draftOutreachId?: number }> = []
+      api.mock('POST /v1/outreach/robocall', ({ body }) => {
+        bodies.push(body)
+        return {
+          status: 200,
+          data: {
+            outreachId: 88,
+            billableCount: 80,
+            amountInCents: 560,
+            numberFeeInCents: 200,
+            promoCode: null,
+            promoDiscountInCents: 0,
+            amountDueInCents: 560,
+            coversTotal: false,
+          },
+        }
+      })
+      const returned: string[] = []
+      api.mock(
+        'POST /v1/outreach/robocall/:outreachId/return-to-draft',
+        ({ params }) => {
+          returned.push(params.outreachId)
+          return { status: 200, data: { returned: true } }
+        },
+      )
+
+      render(
+        <RobocallFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          resumeDraft={draftDetail()}
+        />,
+      )
+      await screen.findByLabelText('Name')
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByText('mock-pick-future'))
+      await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+      await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
+      const continueBtn = screen.getByRole('button', { name: 'Continue' })
+      await waitFor(() => expect(continueBtn).toBeEnabled())
+      await user.click(continueBtn)
+      await user.click(
+        await screen.findByRole('button', { name: 'Continue to payment' }),
+      )
+      await waitFor(() => expect(bodies).toHaveLength(1))
+
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      await user.click(
+        await screen.findByRole('button', { name: 'Continue to payment' }),
+      )
+
+      expect(returned).toEqual(['88'])
+      await waitFor(() => expect(bodies).toHaveLength(2))
+      expect(bodies[1]).toEqual(
+        expect.objectContaining({ draftOutreachId: 88 }),
+      )
+    })
+
     // A hold_failed robocall resends through the same resume path: it lands on
     // the schedule step with its past send date dropped, so a fresh future
     // date is required before it converts (draftOutreachId) and authorizes.

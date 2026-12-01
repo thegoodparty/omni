@@ -1049,17 +1049,24 @@ export const SmsFlow = ({
   // own row like any other; it is the saved image, so saves skip it.
   const resumeImageUrl = resumed ? (savedDraft?.imageUrl ?? null) : null
   const [resumeImage, setResumeImage] = useState<File | null>(null)
+  // Review waits for the load: deciding before it lands would convert the
+  // draft in place, which hides it if the candidate leaves checkout.
+  const [resumeImageLoading, setResumeImageLoading] = useState(false)
   useEffect(() => {
     if (!open || !resumeImageUrl) return
     let cancelled = false
+    setResumeImageLoading(true)
     void profilePhotoFile(resumeImageUrl).then((file) => {
-      if (cancelled || !file) return
+      if (cancelled) return
+      setResumeImageLoading(false)
+      if (!file) return
       lastSavedImageRef.current = file
       setResumeImage(file)
       setImage((current) => current ?? file)
     })
     return () => {
       cancelled = true
+      setResumeImageLoading(false)
     }
   }, [open, resumeImageUrl])
   // The draft is first written once the message is written: leaving compose
@@ -2197,7 +2204,7 @@ export const SmsFlow = ({
     if (buildMode) return
     if (draftOutreachId || isDraftCreatingRef.current) return
     // The draft's last save lands before the send is written from it.
-    if (autosave.saving) return
+    if (autosave.saving || resumeImageLoading) return
     // A dateless resumed row must never reach the create: `scheduledAt`
     // covers it, and is load-bearing rather than defensive.
     if (!campaign?.id || !scheduledAt) return
@@ -2339,6 +2346,7 @@ export const SmsFlow = ({
     savedDraft,
     draftOutreachId,
     autosave.saving,
+    resumeImageLoading,
     autosave.draftId,
     autosavesDraft,
     campaign,

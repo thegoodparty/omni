@@ -103,6 +103,7 @@ const BUILD_STEP_ORDER: StepId[] = ['purpose', 'audience', 'compose']
 // cannot supply), purpose would rewrite the approved script, and leaving pay
 // would re-post a row the pay step already converted.
 const RESUME_BACK: Partial<Record<StepId, StepId>> = {
+  pay: 'review',
   review: 'schedule',
   schedule: 'audience',
 }
@@ -1546,11 +1547,16 @@ export const RobocallFlow = ({
           // The pay step turns the saved draft into the send, a reopened one
           // or the one this flow saved as the candidate went.
           draftOutreachId={
-            resumed
+            // A payment-failed resend always converts again (gp-api accepts
+            // it). A draft that could not go back after Back from pay is
+            // found by its recording instead.
+            resumed && savedDraft?.status !== 'draft'
               ? savedDraft?.id
               : draftConverted
                 ? undefined
-                : (autosave.draftId ?? undefined)
+                : resumed
+                  ? savedDraft?.id
+                  : (autosave.draftId ?? undefined)
           }
           callbackNumber={callbackNumber}
           scheduledAt={scheduledAt}
