@@ -7,7 +7,6 @@ import {
   MAX_PAGES_PER_PARSE,
   MAX_DOCUMENTS_PER_RUN,
   MAX_PDF_BYTES,
-  MAX_TEXT_CHARS,
   MAX_WAITING_PARSES,
   MAX_RETAINED_RUNS,
   OrdinancePdfService,
@@ -435,14 +434,10 @@ describe('readCodePdf process admission', () => {
     await drain(fetch, [first])
   })
 
-  // A body already past the text bound cannot hold more than the bound in heap,
-  // however long the document is.
   it('cuts the text it keeps at the configured bound', async () => {
-    const longText = Array.from(
-      { length: 4000 },
-      (_, i) => `Section ${i} of the general bylaws of this town`,
-    ).join('\n')
-    const body = await pdfBytes(longText)
+    const bounded = new OrdinancePdfService()
+    bounded.maxTextChars = 32
+    const body = await pdfBytes('Section 12 of the general bylaws of this town')
     const web = new AgentWebService()
     vi.spyOn(web, 'request').mockResolvedValue({
       status: 200,
@@ -450,12 +445,13 @@ describe('readCodePdf process admission', () => {
       body,
     })
 
-    const result = await read(ctxFor(web, pdfService, 'run-1'), {
+    const result = await read(ctxFor(web, bounded, 'run-1'), {
       url: 'https://town.gov/long.pdf',
     })
 
     if (!result.ok) throw new Error('expected a read')
-    expect(result.totalChars).toBeLessThanOrEqual(MAX_TEXT_CHARS)
+    expect(result.totalChars).toBe(32)
+    expect(result.content).toHaveLength(32)
   })
 })
 

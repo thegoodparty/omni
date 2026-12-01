@@ -26,7 +26,7 @@ export const MAX_DOCUMENTS_PER_RUN = 8
 // The text kept from one document. A code of ordinances is prose, and 4M
 // characters is far past any real one; past this the read is cut rather than
 // letting one pathological file sit in a task's heap for the length of a run.
-export const MAX_TEXT_CHARS = 4_000_000
+const MAX_TEXT_CHARS = 4_000_000
 
 // How many pages one parse walks. The walk is the CPU, and a code PDF is
 // hundreds of pages of front matter, indexes and tables before the chapters; a
@@ -180,6 +180,7 @@ export class OrdinancePdfService {
   // provider's constructor parameters as injection tokens, so an optional
   // override there breaks the module graph. Tests set it directly.
   maxRetainedChars: number = MAX_RETAINED_CHARS
+  maxTextChars: number = MAX_TEXT_CHARS
 
   private active = 0
   private readonly waiters: (() => void)[] = []
@@ -359,7 +360,7 @@ export class OrdinancePdfService {
       if (!hasTextLayer(text)) return { ok: false, reason: 'no_text' }
       return {
         url,
-        text: text.slice(0, MAX_TEXT_CHARS),
+        text: text.slice(0, this.maxTextChars),
         pages: parsed.value.pages,
         pagesTruncated:
           parsed.value.pages !== null &&
