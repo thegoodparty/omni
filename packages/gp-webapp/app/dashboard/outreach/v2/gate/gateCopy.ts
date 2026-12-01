@@ -106,7 +106,6 @@ export const PITCH_PANEL_COPY = {
 }
 
 export const INTERSTITIAL_COPY = {
-  title: 'Join Pro to send this text',
   cta: 'Join Pro',
   dismiss: 'Maybe later',
 }

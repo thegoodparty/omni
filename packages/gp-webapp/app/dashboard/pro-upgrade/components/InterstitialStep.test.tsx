@@ -53,7 +53,7 @@ describe('InterstitialStep', () => {
   it('renders the join title, the texting value card and the verification card', () => {
     render(<InterstitialStep />)
 
-    expect(screen.getByText(INTERSTITIAL_COPY.title)).toBeInTheDocument()
+    expect(screen.getByText('Join Pro to send this text')).toBeInTheDocument()
     expect(screen.getByText(PRO_COPY.sms.headline)).toBeInTheDocument()
     PRO_COPY.sms.bullets.forEach((bullet) => {
       expect(screen.getByText(bullet)).toBeInTheDocument()
@@ -65,7 +65,9 @@ describe('InterstitialStep', () => {
     setChannel('robocall')
     render(<InterstitialStep />)
 
-    expect(screen.getByText(INTERSTITIAL_COPY.title)).toBeInTheDocument()
+    expect(
+      screen.getByText('Join Pro to send this robocall'),
+    ).toBeInTheDocument()
     expect(screen.getByText(PRO_COPY.robocall.headline)).toBeInTheDocument()
     expect(screen.queryByText(PITCH_PANEL_COPY.verifyTitle)).toBeNull()
   })
@@ -74,6 +76,7 @@ describe('InterstitialStep', () => {
     setChannel('door')
     render(<InterstitialStep />)
 
+    expect(screen.getByText('Join Pro to start knocking')).toBeInTheDocument()
     expect(screen.getByText(PRO_COPY.door.headline)).toBeInTheDocument()
   })
 

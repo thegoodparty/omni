@@ -805,7 +805,7 @@ describe('OutreachDetailsDrawer — payment-failed robocall', () => {
 
     await screen.findByRole('button', { name: 'Update card and resend' })
     expect(
-      screen.queryByRole('button', { name: 'Cancel text' }),
+      screen.queryByRole('button', { name: 'Cancel robocall' }),
     ).not.toBeInTheDocument()
   })
 })
