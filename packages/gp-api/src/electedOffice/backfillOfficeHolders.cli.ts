@@ -393,6 +393,7 @@ export interface BackfillReport {
   toCreate: string[]
   cappedByLimit: string[]
   attempted: string[]
+  unverified: boolean
   created: string[]
   stillMissing: string[]
   skippedBySync: { officeId: string; reason: string }[]
@@ -450,6 +451,7 @@ export const runBackfill = async (
     toCreate,
     cappedByLimit: ordered.slice(toCreate.length),
     attempted: [],
+    unverified: false,
     created: [],
     stillMissing: [],
     skippedBySync: [],
@@ -475,13 +477,24 @@ export const runBackfill = async (
   )
 
   // syncElectedOffice never throws, so a write that did not land is only
-  // visible by reading the attempted ids back.
-  const created = await deps.existingOfficeHolderIds(toCreate)
-  const stillMissing = toCreate.filter((id) => !created.has(id))
+  // visible by reading the attempted ids back. A read that fails here must not
+  // cost the report: the writes are already committed, so the run says it could
+  // not verify rather than throwing away what it knows about them.
+  let created: Set<string> | null = null
+  try {
+    created = await deps.existingOfficeHolderIds(toCreate)
+  } catch (error) {
+    failures.push({
+      officeId: '(verify read)',
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+  const stillMissing = created ? toCreate.filter((id) => !created.has(id)) : []
   return {
     ...report,
     attempted: toCreate,
-    created: toCreate.filter((id) => created.has(id)),
+    unverified: created === null,
+    created: created ? toCreate.filter((id) => created.has(id)) : [],
     stillMissing,
     skippedBySync: stillMissing.flatMap((id) => {
       const reason = skipReasonOf.get(id)
@@ -547,7 +560,18 @@ export const formatReport = (
 
   if (apply) {
     lines.push(`  attempted: ${report.attempted.length}`)
-    lines.push(`  created: ${report.created.length}`)
+    lines.push(
+      report.unverified
+        ? '  created: unknown, the read back failed (see the ids below)'
+        : `  created: ${report.created.length}`,
+    )
+    if (report.unverified) {
+      lines.push(
+        '  The writes above may all have landed. Re-run without --apply ' +
+          'once HubSpot answers again: it reads first and creates only what ' +
+          'is still missing, so it is the safe way to find out.',
+      )
+    }
     if (report.skippedBySync.length > 0) {
       lines.push(
         `  still missing, skipped by the sync's own rules ` +
@@ -642,7 +666,11 @@ const main = async (): Promise<void> => {
     )
 
     for (const line of formatReport(report, args.apply)) out(line)
-    if (report.failures.length > 0 || report.unexplained.length > 0) {
+    if (
+      report.failures.length > 0 ||
+      report.unexplained.length > 0 ||
+      report.unverified
+    ) {
       process.exitCode = 1
     }
   } finally {

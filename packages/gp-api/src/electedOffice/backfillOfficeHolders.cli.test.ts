@@ -399,6 +399,30 @@ describe('runBackfill', () => {
     expect(report.unexplained).toEqual([])
   })
 
+  it('still prints the report when the read back fails', async () => {
+    // The writes are committed by the time the verify read runs, so a HubSpot
+    // failure there must not cost the operator the record of what ran.
+    let reads = 0
+    const deps: BackfillDeps = {
+      existingOfficeHolderIds: async () => {
+        if (reads++ === 0) return new Set<string>()
+        throw new Error('HTTP-Code: 503')
+      },
+      candidates: async () => [makeOffice()],
+      sync: async () => undefined,
+    }
+
+    const report = await runBackfill(deps, parseArgs(['--apply']))
+
+    expect(report.attempted).toEqual(['eo-1'])
+    expect(report.unverified).toBe(true)
+    expect(report.created).toEqual([])
+    expect(report.failures).toEqual([
+      { officeId: '(verify read)', error: 'HTTP-Code: 503' },
+    ])
+    expect(formatReport(report, true).join('\n')).toContain('created: unknown')
+  })
+
   it('reports an office as created when the read back finds it', async () => {
     let reads = 0
     const deps: BackfillDeps = {
