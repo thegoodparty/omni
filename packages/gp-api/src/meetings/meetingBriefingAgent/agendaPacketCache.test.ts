@@ -1,25 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { appEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
+import * as pdfTextWorker from '@/ocr/extractors/pdfTextWorker'
 
 // The real parser spawns a worker thread and walks a PDF, which is seconds of
 // CPU for one document. This file tests the CACHE — eviction, the per-run
-// budget, admission, TTL — not extraction, and doing the real work per entry
-// meant ~200 threads serially to fill the cache: minutes under a loaded CI
-// shard, and a test that timed out left entries behind for the next one.
+// budget, admission, TTL, idle cleanup — not extraction, and doing the real
+// work per entry meant hundreds of threads serially to fill the cache.
 //
-// So the parser seam is stubbed and every other line stays real. Real worker
-// extraction is covered by `src/ocr/extractors/pdfTextWorker.test.ts` and by
-// `readAgenda.test.ts`, which parse actual PDFs through the tool.
-const parsePdfTextInWorker = vi.hoisted(() => vi.fn())
-vi.mock('@/ocr/extractors/pdfTextWorker', () => ({
-  parsePdfTextInWorker,
-  // The module's other export, for any importer that reads it.
-  pdfTextWorkerPath: () => 'stubbed',
-}))
+// The seam is spied, not mocked (`docs/writing-tests.md`): it is our own
+// module, its exports are plain consts, and a `vi.mock` would also move this
+// file into the slower fresh-modules project. Real worker extraction stays
+// covered by `src/ocr/extractors/pdfTextWorker.test.ts` and `readAgenda.test.ts`.
+let parsePdfTextInWorker: ReturnType<typeof vi.spyOn>
 
 import {
   agendaPacketCacheStats,
   ENTRY_TTL_MS,
-  MAX_CACHED_RUNS,
   MAX_CONCURRENT_PARSES,
   MAX_PARSES_PER_RUN,
   parsedPacket,
@@ -70,13 +66,14 @@ const SIGNAL = new AbortController().signal
 
 beforeEach(() => {
   resetAgendaPacketCache()
-  parsePdfTextInWorker.mockReset()
+  parsePdfTextInWorker = vi.spyOn(pdfTextWorker, 'parsePdfTextInWorker')
   stubParse()
 })
 
 afterEach(() => {
   resetAgendaPacketCache()
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 describe('agendaPacketCache', () => {
@@ -157,17 +154,238 @@ describe('agendaPacketCache', () => {
   })
 
   it('evicts the oldest run when the cache is full', async () => {
+    // The cap is lowered through appEnvOverrides rather than filled past 200
+    // entries, which is the "Limits and caps" rule in docs/writing-tests.md.
+    appEnvOverrides.MAX_CACHED_RUNS = 2
     const bytes = vi.fn(async () => ok(pdfWith('Packet')))
-    // Fill to the cap with one entry per run, then add one more.
-    for (let index = 0; index <= MAX_CACHED_RUNS; index += 1) {
-      await parsedPacket(`run-${index}`, 'upload:a.pdf', bytes, SIGNAL)
-    }
-    const stats = agendaPacketCacheStats()
-    expect(stats.entries).toBeLessThanOrEqual(MAX_CACHED_RUNS)
-    // The first run is gone, so asking for it again is a real parse.
+
+    await parsedPacket('run-0', 'upload:a.pdf', bytes, SIGNAL)
+    await parsedPacket('run-1', 'upload:a.pdf', bytes, SIGNAL)
+    await parsedPacket('run-2', 'upload:a.pdf', bytes, SIGNAL)
+
+    expect(agendaPacketCacheStats().entries).toBeLessThanOrEqual(2)
+    // The first run is gone, so asking again is a real parse.
     const before = bytes.mock.calls.length
     await parsedPacket('run-0', 'upload:a.pdf', bytes, SIGNAL)
     expect(bytes.mock.calls.length).toBe(before + 1)
+  })
+
+  it('keeps a run"s spent budget after its entries are evicted', async () => {
+    // Eviction is about memory. A run that has spent its parses has spent them
+    // whether or not its text is still held, or eviction becomes a way to buy
+    // more 75 MB fetches.
+    appEnvOverrides.MAX_CACHED_RUNS = 1
+    const bytes = vi.fn(async () => ok(pdfWith('Packet')))
+
+    for (let index = 0; index < MAX_PARSES_PER_RUN; index += 1) {
+      await parsedPacket(
+        'run-a',
+        `url:https://city.gov/${index}.pdf`,
+        bytes,
+        SIGNAL,
+      )
+    }
+    // A second run fills and then evicts the first run's entry.
+    await parsedPacket('run-b', 'upload:b.pdf', bytes, SIGNAL)
+    expect(agendaPacketCacheStats().entries).toBeLessThanOrEqual(1)
+
+    const over = await parsedPacket(
+      'run-a',
+      'url:https://city.gov/one-more.pdf',
+      bytes,
+      SIGNAL,
+    )
+    expect(over).toEqual({ ok: false, reason: 'run_parse_limit' })
+  })
+
+  it('keeps a failed run"s budget after another run succeeds', async () => {
+    // The regression: a run whose parses all failed has no entries at all, so a
+    // prune that keyed off `entries` handed it a fresh budget the moment any
+    // other run parsed — letting it refetch 4 more 75 MB documents, forever.
+    const failing = vi.fn(async () => {
+      parsePdfTextInWorker.mockResolvedValue({
+        ok: false,
+        reason: 'parseFailed',
+        message: 'unreadable',
+      })
+      return ok(pdfWith('Packet'))
+    })
+    for (let index = 0; index < MAX_PARSES_PER_RUN; index += 1) {
+      const attempt = await parsedPacket(
+        'run-a',
+        `url:https://city.gov/bad-${index}.pdf`,
+        failing,
+        SIGNAL,
+      )
+      expect(attempt).toEqual({ ok: false, reason: 'unreadable_pdf' })
+    }
+
+    // Another run parses cleanly. This used to reset run-a's count.
+    stubParse()
+    await parsedPacket(
+      'run-b',
+      'upload:b.pdf',
+      vi.fn(async () => ok(pdfWith('ok'))),
+      SIGNAL,
+    )
+
+    const over = await parsedPacket(
+      'run-a',
+      'url:https://city.gov/bad-again.pdf',
+      failing,
+      SIGNAL,
+    )
+    expect(over).toEqual({ ok: false, reason: 'run_parse_limit' })
+  })
+
+  it('forgets an idle run"s budget only after the TTL, never while parsing', async () => {
+    // Idle cleanup is what keeps the map from holding one record per run the
+    // task ever served. It must not run underneath a live run.
+    vi.useFakeTimers()
+    const bytes = vi.fn(async () => ok(pdfWith('Packet')))
+    await parsedPacket('run-a', 'upload:a.pdf', bytes, SIGNAL)
+    expect(agendaPacketCacheStats().runs).toBe(1)
+
+    // Still inside the TTL: the budget stays.
+    vi.advanceTimersByTime(ENTRY_TTL_MS - 1)
+    await parsedPacket('run-b', 'upload:b.pdf', bytes, SIGNAL)
+    expect(agendaPacketCacheStats().runs).toBe(2)
+
+    // Past the TTL, and run-a is idle: the next parse sweeps it away.
+    vi.advanceTimersByTime(ENTRY_TTL_MS + 1)
+    await parsedPacket('run-c', 'upload:c.pdf', bytes, SIGNAL)
+    expect(agendaPacketCacheStats().runs).toBeLessThan(3)
+  })
+
+  it('admits at most MAX_CONCURRENT_PARSES at a time', async () => {
+    // The failure this exists to stop: 100 agent loops parsing 75 MB packets
+    // at once on the main thread of the task that also serves API traffic.
+    let active = 0
+    let peak = 0
+    const bytes = async () => {
+      active += 1
+      peak = Math.max(peak, active)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      active -= 1
+      return ok(pdfWith('Packet'))
+    }
+
+    await Promise.all(
+      Array.from({ length: MAX_CONCURRENT_PARSES + 3 }, (_, index) =>
+        parsedPacket(`run-${index}`, 'upload:a.pdf', bytes, SIGNAL),
+      ),
+    )
+
+    expect(peak).toBeLessThanOrEqual(MAX_CONCURRENT_PARSES)
+    expect(agendaPacketCacheStats().activeParses).toBe(0)
+  })
+
+  it('reports a document it cannot parse without caching the failure', async () => {
+    // The worker's own failure shape: it parsed nothing, so nothing is stored.
+    parsePdfTextInWorker.mockResolvedValue({
+      ok: false,
+      reason: 'parseFailed',
+      message: 'not a pdf',
+    })
+    const bytes = vi.fn(async () => ok(pdfWith('not a pdf')))
+    expect(
+      await parsedPacket('run-1', 'upload:bad.pdf', bytes, SIGNAL),
+    ).toEqual({
+      ok: false,
+      reason: 'unreadable_pdf',
+    })
+    expect(agendaPacketCacheStats().entries).toBe(0)
+  })
+
+  it('parses once when the same source is requested concurrently', async () => {
+    // One step can ask for pages 1-10, 11-20 and 21-30 at once. Without an
+    // in-flight entry each of those downloads and parses the whole packet.
+    let resolveFetch: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      resolveFetch = resolve
+    })
+    const bytes = vi.fn(async () => {
+      await gate
+      return ok(pdfWith('Packet'))
+    })
+
+    const calls = [0, 1, 2].map(() =>
+      parsedPacket('run-1', 'upload:a.pdf', bytes, SIGNAL),
+    )
+    resolveFetch?.()
+    const results = await Promise.all(calls)
+
+    expect(bytes).toHaveBeenCalledTimes(1)
+    expect(parsePdfTextInWorker).toHaveBeenCalledTimes(1)
+    // One parse, three answers: the later two are served from the same work.
+    expect(results.filter((r) => r.ok)).toHaveLength(3)
+    expect(agendaPacketCacheStats().entries).toBe(1)
+  })
+
+  it('caps five distinct sources requested at once', async () => {
+    // The cap used to be checked before any await, so five concurrent sources
+    // all saw room and all parsed.
+    const bytes = vi.fn(async () => ok(pdfWith('Packet')))
+    const results = await Promise.all(
+      Array.from({ length: MAX_PARSES_PER_RUN + 1 }, (_, index) =>
+        parsedPacket(
+          'run-1',
+          `url:https://city.gov/${index}.pdf`,
+          bytes,
+          SIGNAL,
+        ),
+      ),
+    )
+
+    expect(results.filter((r) => r.ok)).toHaveLength(MAX_PARSES_PER_RUN)
+    expect(results.filter((r) => !r.ok)).toHaveLength(1)
+    expect(bytes).toHaveBeenCalledTimes(MAX_PARSES_PER_RUN)
+  })
+
+  it('charges a failed source against the budget so it cannot retry forever', async () => {
+    parsePdfTextInWorker.mockResolvedValue({
+      ok: false,
+      reason: 'parseFailed',
+      message: 'truncated',
+    })
+    const bytes = vi.fn(async () => ok(pdfWith('Packet')))
+
+    // The same failing document, repeated: it is charged once and served from
+    // the cache's view of the budget rather than refetched each time.
+    for (let attempt = 0; attempt < MAX_PARSES_PER_RUN; attempt += 1) {
+      const result = await parsedPacket(
+        'run-1',
+        `url:https://city.gov/broken-${attempt}.pdf`,
+        bytes,
+        SIGNAL,
+      )
+      expect(result).toEqual({ ok: false, reason: 'unreadable_pdf' })
+    }
+    const over = await parsedPacket(
+      'run-1',
+      'url:https://city.gov/one-more.pdf',
+      bytes,
+      SIGNAL,
+    )
+    // Past the budget, and the fetch is not even attempted.
+    expect(over).toEqual({ ok: false, reason: 'run_parse_limit' })
+    expect(bytes).toHaveBeenCalledTimes(MAX_PARSES_PER_RUN)
+  })
+
+  it('abandons the download when the run is already cancelled', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const bytes = vi.fn(async () => ok(pdfWith('Packet')))
+
+    const result = await parsedPacket(
+      'run-1',
+      'upload:a.pdf',
+      bytes,
+      controller.signal,
+    )
+
+    expect(result).toEqual({ ok: false, reason: 'cancelled' })
+    expect(bytes).not.toHaveBeenCalled()
   })
 
   it('admits at most MAX_CONCURRENT_PARSES at a time', async () => {

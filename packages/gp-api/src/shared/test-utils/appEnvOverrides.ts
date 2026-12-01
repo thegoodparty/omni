@@ -7,6 +7,7 @@ export type AppEnvOverrides = {
   APP_ROOT?: string
   WEBAPP_ROOT?: string
   MAX_RESOLVED_ID_SET_SIZE?: number
+  MAX_CACHED_RUNS?: number
 }
 
 // The appEnvironment.util constants are evaluated once at import, so a test

@@ -49,6 +49,23 @@ vi.mock(
   },
 )
 
+vi.mock(
+  '@/meetings/meetingBriefingAgent/agendaPacketCache.const',
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import('@/meetings/meetingBriefingAgent/agendaPacketCache.const')
+      >()
+    const { appEnvOverrides } =
+      await import('@/shared/test-utils/appEnvOverrides.js')
+    return {
+      get MAX_CACHED_RUNS() {
+        return appEnvOverrides.MAX_CACHED_RUNS ?? actual.MAX_CACHED_RUNS
+      },
+    }
+  },
+)
+
 afterEach(() => {
   resetAppEnvOverrides()
 })

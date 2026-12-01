@@ -6,6 +6,7 @@ import {
   UserAgendaSource,
 } from '../../generated/prisma'
 import { useTestService } from '@/test-service'
+import { meetingBriefingAgent } from '../meetingBriefingAgent/meetingBriefing.agent'
 import { JobsService } from '@/jobs/jobs.service'
 import { AgentsService } from '@/agents/agents.service'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
@@ -1169,6 +1170,147 @@ describe('two runs finishing one slot together', () => {
       (rows[0]?.artifact as { executive_summary?: { lead_in?: string } })
         .executive_summary?.lead_in,
     ).not.toBe('Stale briefing from the older run.')
+  })
+})
+
+describe('a shape change after the slot moved on', () => {
+  it('creates no successor when a finalize already replaced the binding', async () => {
+    // The review's interleaving, forced without timing luck: the run is queued
+    // for a retry when a finalize rewrites its slot to a newer submission. A
+    // successor minted now would be live, pointed at by nothing, and free to
+    // publish over the document that replaced it.
+    const orgSlug = `supersede-replaced-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const stale = await service.prisma.agentRun.create({
+      data: {
+        agentName: BRIEFING,
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'an-old-shape',
+        input: {
+          organizationSlug: orgSlug,
+          officialName: 'Rowan Ledbetter',
+          state: 'MN',
+          meetingDate: '2026-07-15',
+          positionName: 'City Council',
+          submissionId: 'submission-a',
+        },
+      },
+    })
+    const winner = await service.prisma.agentRun.create({
+      data: {
+        agentName: BRIEFING,
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'current',
+        input: {
+          organizationSlug: orgSlug,
+          officialName: 'Rowan Ledbetter',
+          state: 'MN',
+          meetingDate: '2026-07-15',
+          positionName: 'City Council',
+          submissionId: 'submission-b',
+        },
+      },
+    })
+    // The later submission owns the slot.
+    await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        source: 'UPLOAD',
+        uploadBucket: 'gp-agent-run-inputs-test',
+        uploadKey: `agendas/${eo.id}/2026-07-15/newer.pdf`,
+        uploadedByUserId: service.user.id,
+        agentRunId: winner.id,
+        submissionId: 'submission-b',
+      },
+    })
+
+    await service.app.get(AgentsService).execute(
+      {
+        id: 'job-1',
+        data: { runId: stale.id },
+        signal: new AbortController().signal,
+      } as never,
+      { get: (token: never) => service.app.get(token) } as never,
+    )
+
+    // No successor exists: the only runs are the two seeded ones.
+    expect(
+      await service.prisma.agentRun.count({
+        where: { organizationSlug: orgSlug },
+      }),
+    ).toBe(2)
+    const row = await service.prisma.userAgendaUpload.findFirstOrThrow({
+      where: { electedOfficeId: eo.id },
+    })
+    expect(row.agentRunId).toBe(winner.id)
+    expect(row.submissionId).toBe('submission-b')
+  })
+
+  it('creates no successor when another writer retires the run mid-flight', async () => {
+    // The CAS, driven where it actually fires: `execute` reads the run as
+    // running, and a finalize supersedes it between that read and `supersede`'s
+    // write. The early terminal check cannot catch this — the status changed
+    // after the read — so the conditional update is the only guard.
+    const orgSlug = `supersede-midflight-${Date.now()}`
+    await seedOrg(orgSlug)
+    const stale = await service.prisma.agentRun.create({
+      data: {
+        agentName: BRIEFING,
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'an-old-shape',
+        input: {
+          organizationSlug: orgSlug,
+          officialName: 'Rowan Ledbetter',
+          state: 'MN',
+          meetingDate: '2026-07-15',
+          positionName: 'City Council',
+          submissionId: 'submission-a',
+        },
+      },
+    })
+
+    // The barrier: the run is retired after `execute` has read it. The agent's
+    // hook is the first thing supersede does, so retiring from inside it is
+    // exactly the interleaving.
+    const original = meetingBriefingAgent.onSupersedeStart
+    if (!original)
+      throw new Error('the briefing agent declares no pre-lock hook')
+    const hook = vi
+      .spyOn(meetingBriefingAgent, 'onSupersedeStart')
+      .mockImplementation(async (args) => {
+        await service.prisma.agentRun.update({
+          where: { id: args.runId },
+          data: { status: AgentRunStatus.superseded },
+        })
+        return true
+      })
+
+    try {
+      await service.app.get(AgentsService).execute(
+        {
+          id: 'job-1',
+          data: { runId: stale.id },
+          signal: new AbortController().signal,
+        } as never,
+        { get: (token: never) => service.app.get(token) } as never,
+      )
+    } finally {
+      hook.mockRestore()
+    }
+
+    // No successor was minted for a run another writer had already finished.
+    expect(
+      await service.prisma.agentRun.count({
+        where: { organizationSlug: orgSlug },
+      }),
+    ).toBe(1)
   })
 })
 

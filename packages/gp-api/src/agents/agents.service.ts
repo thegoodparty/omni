@@ -262,10 +262,49 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
   ): Promise<void> {
     const shapeHash = manifestShapeHash(manifest)
     const freshId = await this.client.$transaction(async (tx) => {
-      await tx.agentRun.update({
-        where: { id: run.id },
+      // The product's own lock first, so this transaction takes locks in the
+      // same order its other writers do (slot, then run). False means the run
+      // is no longer the one the product is waiting for — a finalize replaced
+      // its upload while this attempt was queued — and a successor would be a
+      // live run nothing points at that could still publish over the
+      // replacement.
+      if (definition.onSupersedeStart) {
+        const stillCurrent = await definition.onSupersedeStart(
+          {
+            runId: run.id,
+            // The stored JSON, parsed by the agent's own schema — the hook's
+            // declared type, and the same input the successor will start from.
+            input: definition.input.parse(run.input),
+          },
+          tx,
+        )
+        if (!stillCurrent) {
+          this.logger.info(
+            { runId: run.id, shapeHash },
+            'agent run is no longer current; a shape change starts no successor',
+          )
+          return null
+        }
+      }
+
+      // Conditional: a run a product already moved to a terminal state (a
+      // superseded, failed or completed one) must not be relabelled or have a
+      // successor minted for it. `execute` reads the run outside any lock, so
+      // this is the one place the verdict is decided.
+      const { count: retired } = await tx.agentRun.updateMany({
+        where: {
+          id: run.id,
+          status: { in: [AgentRunStatus.queued, AgentRunStatus.running] },
+        },
         data: { status: AgentRunStatus.superseded, finishedAt: new Date() },
       })
+      if (retired === 0) {
+        this.logger.info(
+          { runId: run.id, shapeHash },
+          'agent run was already terminal; a shape change starts no successor',
+        )
+        return null
+      }
       const successorRunId = await this.createRun(tx, {
         name: run.agentName,
         organizationSlug: run.organizationSlug,
@@ -285,6 +324,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       }
       return successorRunId
     })
+    if (freshId === null) return
     this.logger.info(
       { runId: run.id, supersededBy: freshId, shapeHash },
       'agent run shape changed; started a fresh run',

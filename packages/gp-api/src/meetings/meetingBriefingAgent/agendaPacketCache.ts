@@ -1,3 +1,4 @@
+import { MAX_CACHED_RUNS } from './agendaPacketCache.const'
 import {
   parsePdfTextInWorker,
   type PdfTextResult,
@@ -23,11 +24,6 @@ import {
 // which the cache already covers.
 export const MAX_PARSES_PER_RUN = 4
 
-// How many runs' parsed packets are held at once, fleet-wide per task. An entry
-// is a page map, not the PDF bytes: a 300-page packet is a few MB of text. 200
-// keeps a whole meeting-day cohort warm without letting a burst grow unbounded.
-export const MAX_CACHED_RUNS = 200
-
 // An entry is inert after this. A run finishes in well under an hour, so a
 // longer retention only holds text for a run that will never ask again.
 export const ENTRY_TTL_MS = 30 * 60 * 1000
@@ -40,6 +36,8 @@ export const PARSE_DEADLINE_MS = 60_000
 // The admission gate. Parsing is CPU-bound on the main thread (pdf-parse drives
 // it), so letting 100 loops parse at once is the failure this exists to stop.
 export const MAX_CONCURRENT_PARSES = 2
+
+export { MAX_CACHED_RUNS }
 
 type ParsedDocument = {
   total: number
@@ -55,8 +53,16 @@ const entries = new Map<string, Entry>()
 // Work already under way, per cache key, so a second caller joins it instead of
 // starting a second download and parse of the same document.
 const pending = new Map<string, Promise<PacketText>>()
-// Per-run parse counts, so the cap survives entry eviction.
-const parsesByRun = new Map<string, Set<string>>()
+
+// A run's spent budget, and when it last asked for anything.
+//
+// This is the cap's own record, deliberately independent of `entries`: a run
+// whose parses all FAILED caches nothing, so anything that inferred the budget
+// from cached entries would hand that run a fresh budget every time another run
+// happened to parse. `touchedAt` is what lets an idle run be forgotten — the
+// only reason to drop one.
+type RunBudget = { sources: Set<string>; touchedAt: number }
+const budgets = new Map<string, RunBudget>()
 let activeParses = 0
 const waiting: Array<() => void> = []
 
@@ -158,12 +164,21 @@ export const parsedPacket = async (
   // check that runs before admission lets five concurrent sources all see room
   // and all parse. A failure stays charged on purpose — a run that keeps asking
   // for a 75 MB document it cannot read must not be able to loop forever.
-  const used = parsesByRun.get(runId) ?? new Set<string>()
-  if (!used.has(source) && used.size >= MAX_PARSES_PER_RUN) {
+  const budget = budgets.get(runId) ?? {
+    sources: new Set<string>(),
+    touchedAt: now,
+  }
+  budget.touchedAt = now
+  budgets.set(runId, budget)
+  if (
+    !budget.sources.has(source) &&
+    budget.sources.size >= MAX_PARSES_PER_RUN
+  ) {
     return { ok: false, reason: 'run_parse_limit' }
   }
-  used.add(source)
-  parsesByRun.set(runId, used)
+  // Charged before the first `await`, and never un-charged on failure: a run
+  // that keeps asking for a document it cannot read must not loop.
+  budget.sources.add(source)
 
   const work = (async (): Promise<PacketText> => {
     const release = await admit()
@@ -185,7 +200,7 @@ export const parsedPacket = async (
 
     evictIfFull(now)
     entries.set(key, { parsed, expiresAt: now + ENTRY_TTL_MS })
-    pruneParseCounts()
+    sweepIdleBudgets(now)
     return { ok: true, parsed, cached: false }
   })()
 
@@ -197,13 +212,15 @@ export const parsedPacket = async (
   }
 }
 
-// A run's parse count outlives its entries only by accident, so the map is
-// trimmed to the runs the cache still knows about rather than growing with
-// every run the task has ever served.
-const pruneParseCounts = (): void => {
-  const liveRuns = new Set([...entries.keys()].map((key) => key.split('|')[0]))
-  for (const runId of parsesByRun.keys()) {
-    if (!liveRuns.has(runId)) parsesByRun.delete(runId)
+// Forget a run's budget only after it has been idle past the TTL, and never
+// while it has a parse in flight. Dropping it earlier would reset the cap; this
+// is cleanup, not eviction, and it exists so a long-lived task does not keep one
+// record per run it has ever served.
+const sweepIdleBudgets = (now: number): void => {
+  const busy = new Set([...pending.keys()].map((key) => key.split('|')[0]))
+  for (const [runId, budget] of budgets) {
+    if (busy.has(runId)) continue
+    if (now - budget.touchedAt > ENTRY_TTL_MS) budgets.delete(runId)
   }
 }
 
@@ -218,7 +235,8 @@ const evictIfFull = (now: number): void => {
   for (const key of [...entries.keys()]) {
     if (key.startsWith(`${oldestRun}|`)) entries.delete(key)
   }
-  parsesByRun.delete(oldestRun)
+  // The evicted run keeps its budget: eviction is about memory, and a run that
+  // has spent its parses has spent them whether or not its text is still held.
   sweepExpired(now)
 }
 
@@ -227,7 +245,7 @@ const evictIfFull = (now: number): void => {
 export const resetAgendaPacketCache = (): void => {
   entries.clear()
   pending.clear()
-  parsesByRun.clear()
+  budgets.clear()
   activeParses = 0
   waiting.length = 0
 }
@@ -236,6 +254,6 @@ export const resetAgendaPacketCache = (): void => {
 // did not parse twice without timing anything.
 export const agendaPacketCacheStats = () => ({
   entries: entries.size,
-  runs: parsesByRun.size,
+  runs: budgets.size,
   activeParses,
 })

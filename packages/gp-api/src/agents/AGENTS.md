@@ -84,9 +84,20 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   leaves the next one waiting on a run that never lands. It gets
   `{ runId, input, error }`, and a hook that throws is logged without changing
   the failed row.
+- `onSupersedeStart` is optional and runs FIRST in the supersede transaction,
+  before the old run's row is touched. A product whose own writers take a lock
+  takes it here, in the same order they do, so supersede can never hold the run
+  row while waiting on a slot lock a finalize holds while waiting on that row.
+  Returning `false` means the run is no longer the one the product is waiting
+  for: no successor is created, because one would be a live run nothing points
+  at that can still publish over what replaced it. Briefings use it to take the
+  slot lock and to compare the stored org/date/submission.
+- The status update itself is conditional on `queued`/`running`, so a run a
+  product already retired between `execute`'s read and the write is not
+  relabelled and gets no successor.
 - `onSuperseded` is optional. It runs in the same transaction that creates the
-  successor after a schema change. Briefings use it to transfer a user agenda
-  binding only if the upload still names the old run.
+  successor, after `onSupersedeStart` allowed one. Briefings use it to transfer
+  a user agenda binding to the successor.
 - A tool's `execute` gets `ToolContext`: `runId`, `stepKey` (stable across a
   resume of the same step, so key a write on `runId + stepKey`),
   `organizationSlug`, `signal` and `get` (any provider, as in a job worker).

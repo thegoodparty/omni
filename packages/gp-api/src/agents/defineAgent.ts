@@ -45,6 +45,19 @@ export type AgentDefinition<
     run: { runId: string; input: z.infer<I>; error: string | null },
     context: WorkerContext,
   ) => Promise<void>
+  // Runs FIRST inside the supersede transaction, before any row of the old run
+  // is touched. A product whose own writers take a lock (the agenda slot lock)
+  // takes it here, in the same order they do, so supersede can never hold the
+  // run row while waiting for a slot lock that a finalize holds while waiting
+  // for that same row — the deadlock this hook exists to make impossible.
+  //
+  // Returning false means "this run is no longer the one I am waiting for": no
+  // successor is created, because a successor would be a live run nothing
+  // points at that can still publish over what replaced it.
+  onSupersedeStart?: (
+    args: { runId: string; input: z.infer<I> },
+    tx: Prisma.TransactionClient,
+  ) => Promise<boolean>
   // A shape change superseded this run and started `successorRunId` from the
   // same input in the same transaction. An agent whose product binds a run to
   // something (a stored document, a slot row) has to move that binding to the
@@ -73,7 +86,7 @@ export const defineAgent = <
 >(
   definition: AgentDefinition<I, O>,
 ): AgentDefinition => {
-  const { onFailure, onSuperseded, ...rest } = definition
+  const { onFailure, onSuperseded, onSupersedeStart, ...rest } = definition
   return {
     ...rest,
     onArtifact: async (artifact, run, context) =>
@@ -91,6 +104,16 @@ export const defineAgent = <
             error: run.error,
           },
           context,
+        ),
+    }),
+    ...(onSupersedeStart && {
+      // The caller already parsed (it needed the shape for its own call), so
+      // this only re-states the declared type the erased registry entry wants.
+      onSupersedeStart: (args, tx) =>
+        onSupersedeStart(
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+          args as { runId: string; input: z.infer<I> },
+          tx,
         ),
     }),
     ...(onSuperseded && {

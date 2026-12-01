@@ -260,7 +260,7 @@ export const briefingSlotLockKey = (
   meetingDateIso: string,
 ): string => `briefing-slot:${electedOfficeId}:${meetingDateIso}`
 
-const lockBriefingSlot = async (
+export const lockBriefingSlot = async (
   tx: Prisma.TransactionClient,
   electedOfficeId: string,
   meetingDateIso: string,
