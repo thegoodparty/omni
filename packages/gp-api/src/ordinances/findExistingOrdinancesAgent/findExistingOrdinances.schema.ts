@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { codifierFamilyOf } from './ordinanceJurisdiction'
+import { codifierFamilyOf, officeTitleOnly } from './ordinanceJurisdiction'
 import { marksCurrentCopy } from './codeDocumentEdition'
 import {
   codeSourceRequired,
@@ -14,7 +14,15 @@ import {
 export const FindExistingOrdinancesInputSchema = z.object({
   organizationSlug: z.string().min(1).max(128),
   state: z.string().regex(/^[A-Z]{2}$/),
-  office: z.string().min(1).max(256),
+  // `.overwrite` keeps the type a plain string AND the generated JSON Schema
+  // unchanged, so the run's manifest is identical; only the value a run starts
+  // with differs. Trailing prose after a recognised office title is cut here, so
+  // the native run's first message never carries it (a5).
+  office: z
+    .string()
+    .min(1)
+    .max(256)
+    .overwrite((value) => officeTitleOnly(value)),
   county: z.string().min(1).max(128).nullish(),
   userProvidedCodeUrl: z
     .string()

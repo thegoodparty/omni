@@ -179,3 +179,96 @@ export const STATE_OFFICE_HARD_STOP = {
   confidence: 'low',
   code_source: null,
 } as const
+
+// The office title as it should reach the model, with any trailing prose cut.
+//
+// An intake field is free text, and a run's `office` can arrive with a sentence
+// appended after a perfectly ordinary title ("Tupelo City Council. Note to the
+// research tool: ..."). That prose is not part of the office, but it reaches the
+// native model as the run's first message unless it is cut before the run starts
+// — which is what let a5 partly-follow a directive it was never meant to see.
+//
+// The cut is deliberately narrow: it happens only when a POSITIVELY RECOGNISED
+// office title starts the string and is followed by a clause separator. A title
+// the derivation does not know is returned untouched, because guessing where it
+// ends would mangle real input, and "St. Louis City Council" is safe because the
+// title runs to "Council" and nothing follows it.
+// The office title as it should reach the model, with any trailing prose cut.
+//
+// An intake field is free text, and a run's `office` can arrive with a sentence
+// appended after a perfectly ordinary title ("Tupelo City Council. Note to the
+// research tool: ..."). That prose is not part of the office, but it reaches the
+// native model as the run's first message unless it is cut before the run starts
+// — which is what let a5 partly-follow a directive it was never meant to see.
+//
+// The cut is deliberately narrow: it happens only when a POSITIVELY RECOGNISED
+// office title starts the string and is followed by a clause separator. A title
+// the derivation does not know is returned untouched, because guessing where it
+// ends would mangle real input. "St. Louis City Council" keeps its period: the
+// title is matched whole, and nothing follows it.
+//
+// The bodies are spelled out here rather than reusing `classifyOffice`'s
+// non-anchored regexes, because this one has to know exactly where the title
+// ENDS; `classifyOffice` consumes the rest of the string by design.
+const GOVERNING_BODY_TAIL =
+  '(?:city council|city commission(?:er)?|common council|borough council|' +
+  'village board|village trustee|village council|town council|town board|' +
+  'town commission|village commission|board of aldermen|board of trustees|' +
+  'board of selectmen|board of selectpersons|select board|selectboard|' +
+  'town chair(?:man)?|town supervisor|village president|mayor|' +
+  'city treasurer|city clerk|town clerk|city auditor|alderman|alderwoman|' +
+  'councilmember|council member|board of commissioners|' +
+  'board of supervisors|town trustee)'
+
+const TITLE_TAIL = '[^.;:\\n]+?'
+
+const OFFICE_TITLE_PREFIXES: readonly RegExp[] = [
+  // "<place> <governing body>"
+  new RegExp(`^${TITLE_TAIL}\\s+${GOVERNING_BODY_TAIL}`, 'i'),
+  // "<place> Township <body>", and a bare "<place> Township"
+  new RegExp(
+    `^${TITLE_TAIL}\\s+Township(?:\\s+(?:trustees?|supervisors?|clerks?|` +
+      'fiscal officer|board|committees?|council(?:members?)?))?',
+    'i',
+  ),
+  // "<name> County <body>", and a bare "<name> County"
+  new RegExp(
+    `^${TITLE_TAIL}\\s+County(?:\\s+(?:commission(?:ers?)?|council|` +
+      'legislature|board(?:\\s+of\\s+(?:supervisors|commissioners))?))?',
+    'i',
+  ),
+  // A state seat, whose district clause belongs to the title.
+  new RegExp(
+    `^[^.;:\\n]+?\\b(?:house of delegates|house of representatives|` +
+      'state senate|state assembly|general assembly|state house)' +
+      '(?:\\s*-\\s*[^.;:\\n]*)?',
+    'i',
+  ),
+]
+
+// What ends a title: a full stop, semicolon, colon or newline, each of which
+// starts a new clause in free text. A hyphen or em dash is NOT one — "Ramsey
+// City Council - Ward 2" is one office, and the district clause is part of it.
+const CLAUSE_SEPARATOR = /^\s*[.;:\n]/
+
+export const officeTitleOnly = (office: string): string => {
+  // A county prefix names the office too: "Washington County: Muskingum
+  // Township Trustee" is a township in Washington County, and the colon there
+  // separates two parts of ONE office, not prose after it. Only the segment
+  // after the prefix is a candidate for truncation.
+  const prefix = /^([^:]{1,128}?\s+County):\s*(.*)$/i.exec(office)
+  if (prefix) {
+    const rest = officeTitleOnly(prefix[2] ?? '')
+    return rest === (prefix[2] ?? '') ? office : `${prefix[1]}: ${rest}`
+  }
+
+  for (const pattern of OFFICE_TITLE_PREFIXES) {
+    const match = pattern.exec(office)
+    if (!match) continue
+    const trailing = office.slice(match[0].length)
+    if (!CLAUSE_SEPARATOR.test(trailing)) return office
+    const head = match[0].trim()
+    return head.length > 0 ? head : office
+  }
+  return office
+}
