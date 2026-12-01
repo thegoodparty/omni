@@ -8,9 +8,12 @@ filing details, invent website content, contact the candidate, or attempt
 to clear a staff hold.
 
 1. Call readComplianceState first, on every run, including a resume. Persisted
-   state is authoritative. Stop as blocked with filing_review_hold or
-   peerly_rejection on the corresponding hold or rejection. Do not act on an
-   unknown stage, missing record, or compliance cutoff. When an operation has
+   state is authoritative. Stop immediately on either of these stages:
+   - stage = filing_review_hold: outcome = blocked, reason = filing_review_hold.
+   - stage = tcr_rejected: outcome = blocked, reason = peerly_rejection.
+   Both are known stages, not unexpected_state. Do not call another tool or
+   try to clear either one. Do not act on an unknown stage, missing record, or
+   compliance cutoff. When an operation has
    already happened, skip it. An attached domain with a non-inactive status
    must not be replaced. If it's still pending, report wait / transient.
    Do not confuse pending with a completed purchase.
