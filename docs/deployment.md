@@ -377,7 +377,8 @@ workflow that runs on every PR.
 
 Not required, on purpose: the Vercel preview `Deploy` jobs (`E2E` already fails
 when the webapp preview fails, and Dependabot PRs cannot deploy), path-filtered
-workflows (infra diffs, setup-smoke, `@dev-only` drift), and Cursor Bugbot.
+workflows (infra diffs, setup-smoke, `@dev-only` drift, `judge.yml`'s judge
+unit tests), and Cursor Bugbot.
 
 ### PRs with no app code
 

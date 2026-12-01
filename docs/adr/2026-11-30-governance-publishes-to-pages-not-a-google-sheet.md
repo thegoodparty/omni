@@ -29,8 +29,8 @@ questions layer. Nothing writes answer state back to ClickUp.
 The event state sheet was written every run and read by nothing in the system;
 people had moved to the explorer. Its CI refresh ran on one person's Google
 OAuth token, a standing failure point on the known-failures page. The question
-intake form had no submissions from anyone outside product analytics in the
-three and a half months it ran.
+intake form had two submissions from outside product analytics, both in the
+week of 24 Sep, and none in the nine weeks since.
 
 ## Alternatives rejected
 

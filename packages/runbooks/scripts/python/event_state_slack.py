@@ -119,10 +119,6 @@ def build_metadata_blocks(change: dict) -> list[dict]:
     return blocks
 
 
-def _current_status_map(result: dict) -> dict[str, str]:
-    return {r["event_type"]: r["status"] for r in result.get("flagged", [])}
-
-
 def _new_anomalies(result: dict, prior_anomalous: set[str] | None = None) -> list[dict]:
     """Flagged events carrying a firing-volume anomaly that was NOT present last run — the
     noisy signal the quiet gate must never suppress. ``prior_anomalous`` is the set of
@@ -243,19 +239,6 @@ def should_post(
     return bool(result.get("new_removal_proposals"))
 
 
-def _transition_lines(result: dict, changes: dict, prior_state: dict | None) -> list[str]:
-    current = _current_status_map(result)
-    lines: list[str] = []
-    for e in changes.get("escalated", []):
-        prior = (prior_state or {}).get(e, "?")
-        lines.append(f"• `{e}`  {prior} → {current.get(e, '?')}")
-    for e in changes.get("new", []):
-        lines.append(f"• `{e}`  newly flagged ({current.get(e, '?')})")
-    for e in changes.get("resolved", []):
-        lines.append(f"• `{e}`  resolved")
-    return lines
-
-
 def _pct(current: float, baseline: float) -> str:
     if not baseline:
         return "n/a"
@@ -359,107 +342,13 @@ def _fyi_thread_lines(fyi: list[dict]) -> list[str]:
 def build_digest_blocks(
     result: dict,
     changes: dict,
-    prior_state: dict | None,
     prior_anomalous: set[str] | None = None,
     gap: dict | None = None,
-    triage: dict | None = None,
-) -> tuple[list[dict], list[dict]]:
-    """Return ``(parent_blocks, thread_blocks)`` for a Source B health-digest post.
-
-    Parent = delta-led: status transitions + newly flagged/resolved events, headline
-    anomaly/proposal counts, the status breakdown, and the explorer link. Thread = fuller
-    detail: per-event firing anomalies with numbers, watchlist proposals, and the full
-    status breakdown. ``prior_state`` (``{event_type: status}`` from the last run) lets
-    escalated events render as ``prior → current``; ``None`` (first run) degrades to ``?``.
-    ``prior_anomalous`` scopes the headline to *newly* anomalous events (the thread still
-    lists all of them). ``gap`` is the Task 4 run-data dict for the instrumentation-gap
-    sweep — ``None`` (the digest's only caller today) leaves this byte-identical to the
-    health-only digest; when present, its one-line summary is appended to the parent and
-    its ranked detail to the thread, so the two sweeps read as one post.
-    ``triage`` (DATA-2174) switches the parent to the tiered needs-action / worth-watching
-    / FYI layout; ``None`` keeps this byte-identical to the legacy delta-led digest.
-    """
-    if triage is not None:
-        return _build_tiered_blocks(result, changes, prior_anomalous, gap, triage)
-
-    n_changes = sum(len(changes.get(k, [])) for k in ("new", "escalated", "resolved"))
-    anomalies = _new_anomalies(result, prior_anomalous)
-    proposals = result.get("proposals") or []
-    label_findings = result.get("label_findings") or []
-
-    parent: list[dict] = [
-        _header(f"📊 Analytics event health & instrumentation gaps — {result.get('run_date')}")
-    ]
-    lines = _transition_lines(result, changes, prior_state)
-    if lines:
-        shown = lines[:TRANSITION_CAP]
-        body = f"*{n_changes} change(s) since last run*\n" + "\n".join(shown)
-        if len(lines) > TRANSITION_CAP:
-            body += f"\n…and {len(lines) - TRANSITION_CAP} more (see the explorer)"
-        parent.append(_section(body))
-    else:
-        parent.append(_section("No status changes since last run."))
-
-    headline_bits = []
-    if anomalies:
-        headline_bits.append(f"⚠️ {len(anomalies)} new firing anomal{'y' if len(anomalies) == 1 else 'ies'}")
-    if proposals:
-        headline_bits.append(f"💡 {len(proposals)} watchlist proposal{'' if len(proposals) == 1 else 's'}")
-    if label_findings:
-        headline_bits.append(f"🏷 {len(label_findings)} label finding{'' if len(label_findings) == 1 else 's'}")
-    if headline_bits:
-        parent.append(_context(" · ".join(headline_bits)))
-
-    sc = result.get("status_counts") or {}
-    breakdown = " · ".join(f"{k} {v}" for k, v in sorted(sc.items(), key=lambda x: -x[1]))
-    parent.append(_context(f"Catalog: {breakdown}  ({result.get('total_events', sum(sc.values()))} total)"))
-
-    parent.append(_context(f"<{EXPLORER_URL}|🔗 Events explorer> · 🧵 details in thread"))
-
-    # --- thread ---
-    thread: list[dict] = []
-    firing = [r for r in result.get("flagged", []) if r.get("anomaly")]
-    if firing:
-        rows = "\n".join(
-            f"• `{r['event_type']}`  {_pct(r['anomaly']['current'], r['anomaly']['baseline'])} WoW "
-            f"({r['anomaly']['baseline']:,.0f} → {r['anomaly']['current']:,})"
-            for r in firing
-        )
-        thread.append(_section(f"*Firing anomalies*\n{rows}"))
-    if proposals:
-        rows = "\n".join(
-            f"• `{p['event_type']}`  family: {p.get('family') or '—'}" for p in proposals[:TRANSITION_CAP]
-        )
-        if len(proposals) > TRANSITION_CAP:
-            rows += f"\n…and {len(proposals) - TRANSITION_CAP} more (see the explorer)"
-        thread.append(_section(f"*Watchlist proposals*\n{rows}"))
-    if label_findings:
-        rows = "\n".join(f"• `{r['event_type']}`  {r['kind']}" for r in label_findings[:TRANSITION_CAP])
-        if len(label_findings) > TRANSITION_CAP:
-            rows += f"\n…and {len(label_findings) - TRANSITION_CAP} more (see the run log)"
-        thread.append(_section(f"*Product labels*\n{rows}"))
-    if sc:
-        thread.append(_section(f"*Status breakdown*\n{breakdown}"))
-    if not thread:
-        thread.append(_section("No additional detail."))
-
-    if gap is not None:
-        parent.append(_context(build_gap_summary_line(gap)))
-        thread.extend(build_gap_thread_blocks(gap))
-    triage_line = build_triage_invocation(result, gap)
-    if triage_line:
-        thread.append(_context(triage_line))
-
-    return parent, thread
-
-
-def _build_tiered_blocks(
-    result: dict,
-    changes: dict,
-    prior_anomalous: set[str] | None,
-    gap: dict | None,
+    *,
     triage: dict,
 ) -> tuple[list[dict], list[dict]]:
+    """Return ``(parent_blocks, thread_blocks)`` for a Source B health-digest post: the
+    tiered needs-action / worth-watching / FYI layout (DATA-2174)."""
     red = _tier_items(triage, "red")
     yellow = _tier_items(triage, "yellow")
     fyi = _tier_items(triage, "fyi")
@@ -591,34 +480,24 @@ def post_message(
 def post_digest(
     result: dict,
     changes: dict,
-    prior_state: dict | None,
     *,
     token: str,
     channel: str,
     transport: Callable[..., Any] | None = None,
     prior_anomalous: set[str] | None = None,
     gap: dict | None = None,
-    triage: dict | None = None,
+    triage: dict,
 ) -> str | None:
     """Post the health digest: parent message, then the detail as a threaded reply.
     No-op (returns None) when the quiet gate says nothing changed. ``gap`` (Task 4's
     instrumentation-gap run-data dict) threads through to both the quiet gate and the
     block builder, so new gaps alone are enough to post even when the health side is
-    quiet. ``triage`` switches to the tiered layout and lets an open red item post even
-    on an otherwise quiet run."""
-    red_open = bool(triage) and any(
-        i.get("tier") == "red" for i in triage.get("items") or [])
+    quiet. An open red item in ``triage`` posts even on an otherwise quiet run."""
+    red_open = any(i.get("tier") == "red" for i in triage.get("items") or [])
     if not should_post(result, changes, prior_anomalous, gap, red_open=red_open):
         return None
-    parent, thread = build_digest_blocks(result, changes, prior_state, prior_anomalous,
-                                         gap, triage)
-    # Fallback text mirrors whichever header the parent actually rendered — the tiered
-    # layout dropped "& instrumentation gaps" from its header (Task 5 folded gaps into a
-    # context line, not the title), so the legacy string is stale once triage is present.
-    fallback_text = (
-        f"📊 Analytics event health — {result.get('run_date')}" if triage is not None
-        else f"Analytics event health & instrumentation gaps — {result.get('run_date')}"
-    )
+    parent, thread = build_digest_blocks(result, changes, prior_anomalous, gap, triage=triage)
+    fallback_text = f"📊 Analytics event health — {result.get('run_date')}"
     ts = post_message(parent, token=token, channel=channel, text=fallback_text,
                       transport=transport)
     # The parent is meaningful on its own and already advertises "details in thread", so a

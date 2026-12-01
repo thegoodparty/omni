@@ -223,7 +223,7 @@ describe('SocialFlow', () => {
     // Campaign name is auto-suggested from the purpose and editable. The card
     // copy is "Introduce myself"; the name field gets the purpose's own short
     // suggestion instead.
-    const nameInput = screen.getByLabelText('Campaign name')
+    const nameInput = screen.getByLabelText('Name')
     expect(nameInput).toHaveValue('Introduction posts')
 
     await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -309,7 +309,7 @@ describe('SocialFlow', () => {
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('Adapted for facebook')).toBeInTheDocument()
 
-    expect(screen.getByLabelText('Campaign name')).toHaveValue('')
+    expect(screen.getByLabelText('Name')).toHaveValue('')
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 
@@ -1240,9 +1240,7 @@ describe('SocialFlow with the serve surface', () => {
     expect(generateCalls[0]?.purpose).toBe('explain_decision')
 
     expect(await screen.findByText('Adapted for facebook')).toBeInTheDocument()
-    expect(screen.getByLabelText('Campaign name')).toHaveValue(
-      'Decision update posts',
-    )
+    expect(screen.getByLabelText('Name')).toHaveValue('Decision update posts')
 
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Your posts are ready!')).toBeInTheDocument()
@@ -1264,7 +1262,7 @@ describe('SocialFlow with the serve surface', () => {
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('Adapted for facebook')).toBeInTheDocument()
 
-    expect(screen.getByLabelText('Campaign name')).toHaveValue('')
+    expect(screen.getByLabelText('Name')).toHaveValue('')
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 

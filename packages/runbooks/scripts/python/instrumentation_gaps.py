@@ -1435,6 +1435,9 @@ def parse_seed_artifact(text: str) -> dict[str, dict]:
 
 
 _VALID_DISPOSITIONS = {"new", "open", "accepted", "dismissed"}
+# The reviewer's words (and the console handoff's) for the stored values, so a handoff can
+# be pasted into the artifact as written instead of translated by hand first.
+_VERB_DISPOSITIONS = {"accept": "accepted", "dismiss": "dismissed", "defer": "open"}
 
 
 def apply_seed_dispositions(
@@ -1442,9 +1445,10 @@ def apply_seed_dispositions(
 ) -> tuple[dict, int]:
     """Apply reviewer dispositions from a parsed seed artifact back onto the state, for ids
     that exist in state. Ids not in state are skipped (not counted, not added). A disposition
-    outside the valid whitelist (e.g. a typo like "dismiss") is skipped and warned on rather
+    outside the valid whitelist (e.g. a typo like "dismised") is skipped and warned on rather
     than stored verbatim — an unrecognized value would silently drop the entry from the
     digest (is_visible only matches "new") without being tallied by coverage_stats either.
+    The verbs accept / dismiss / defer are read as accepted / dismissed / open.
     first_seen is preserved; only disposition/reason/last_seen change on an applied id.
     Returns (new_state, applied_count)."""
     out = {k: dict(v) for k, v in state.items()}
@@ -1453,7 +1457,7 @@ def apply_seed_dispositions(
     for gid, d in parsed.items():
         if gid not in out:
             continue
-        disposition = d["disposition"]
+        disposition = _VERB_DISPOSITIONS.get(d["disposition"], d["disposition"])
         if disposition not in _VALID_DISPOSITIONS:
             print(
                 f"gap-sweep: skipping {gid!r} — invalid disposition {disposition!r} "

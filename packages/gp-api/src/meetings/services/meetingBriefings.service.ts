@@ -1590,6 +1590,12 @@ export class MeetingBriefingsService extends createPrismaBase(
         meetingTime,
         meetingTimezone,
         experimentRunId: run.runId,
+        // Replacing the row's artifact also replaces the run that produced it,
+        // native row or not, so the other engine's provenance must go with the
+        // pointers it described. A revert deploys this writer against rows an
+        // AgentRun wrote, and a leftover id would name a run that produced none
+        // of what the row now holds.
+        agentRunId: null,
         artifactBucket: run.artifactBucket,
         artifactKey: run.artifactKey,
         artifact,

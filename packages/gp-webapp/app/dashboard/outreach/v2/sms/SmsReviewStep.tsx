@@ -55,7 +55,11 @@ const purchaseErrorSchema = z.object({
 
 // The checkout-session endpoint returns amount in DOLLARS
 // (stripe.service.ts divides amount_total by 100).
-const money = (dollars: number): string => dollars.toFixed(2)
+const money = (dollars: number): string =>
+  dollars.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
 
 // The pay form's id, so the shell footer's Pay button can submit it.
 const PAY_FORM_ID = 'sms-review-pay-form'
@@ -412,7 +416,7 @@ export const SmsReviewStep = ({
       >
         {pricingReview
           ? 'Schedule outreach'
-          : (copy?.scheduleAction ?? 'Schedule campaign')}
+          : (copy?.scheduleAction ?? 'Schedule text')}
       </Button>
     )
   ) : (
@@ -452,7 +456,7 @@ export const SmsReviewStep = ({
               {priceIsCeiling
                 ? 'Charged for your reachable list, up to this amount. Your Pro subscription is billed separately.'
                 : (copy?.chargeNote ??
-                  'One-time charge for this campaign. Your Pro subscription is billed separately.')}
+                  'One-time charge for this text. Your Pro subscription is billed separately.')}
             </p>
             {showsLargerHold && (
               <p>{`Your bank may show a temporary hold of $${money(stripeDollars)}.`}</p>
@@ -474,14 +478,14 @@ export const SmsReviewStep = ({
         }
         body={
           readOnlySummary
-            ? 'Review your campaign details, then verify your campaign so this can send.'
+            ? 'Review your text, then verify your campaign so it can send.'
             : pricingReview
               ? 'Review your details and pay.'
               : isFree
                 ? (copy?.freeBody ??
-                  'Review your campaign details and schedule your send.')
+                  'Review your text details and schedule your send.')
                 : (copy?.paidBody ??
-                  'Review your campaign details and complete your payment.')
+                  'Review your text details and complete your payment.')
         }
       />
 

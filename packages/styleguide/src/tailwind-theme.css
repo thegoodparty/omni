@@ -59,7 +59,7 @@
   --color-ring: var(--ring, #020817);
   --color-background: var(--background, #ffffff);
   --color-foreground: var(--foreground, #020817);
-  --color-muted: var(--muted, #f8fafc);
+  --color-muted: var(--muted, var(--base-muted));
   --color-muted-foreground: var(--muted-foreground, #64748b);
   --color-inactive: var(--base-inactive);
   --color-accent: var(--accent, #f8fafc);

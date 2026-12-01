@@ -168,7 +168,7 @@ const WIN_PHONE_BANKING_AUDIENCE_COPY: OutreachAudienceCopy = {
   pickerBody:
     'Select a list or create a new one. Lists include all voters with a phone number.',
   filtersTitle: 'Build a voter list',
-  filtersBody: 'Pick filters to define who this campaign reaches.',
+  filtersBody: 'Pick filters to define who this list reaches.',
   // ENG-10948: phone banking dials whichever number a voter has (cell first,
   // see phoneBankingList.service.ts's pickDialNumber) rather than requiring
   // one — without this, the Cell phone/Landline filter groups read as a

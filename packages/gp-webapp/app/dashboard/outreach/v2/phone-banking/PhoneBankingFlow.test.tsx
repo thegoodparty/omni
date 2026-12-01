@@ -549,7 +549,7 @@ describe('PhoneBankingFlow', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByText(
-        'Up to 1,200 contacts will be included in this campaign. Contacts already called in an earlier campaign from this list are excluded automatically — if more remain afterward, create another campaign with this same list to continue.',
+        'Up to 1,200 contacts will be on this call list. Anyone already called from this list is left off. If more remain, make another call list from it.',
       ),
     ).toBeInTheDocument()
   })
@@ -1068,7 +1068,7 @@ describe('PhoneBankingFlow', () => {
     openFlow()
     await advanceToScript()
 
-    const nameInput = screen.getByLabelText('Campaign name')
+    const nameInput = screen.getByLabelText('Name')
     // The card copy is "Introduce myself to voters"; the name field gets the
     // purpose's own short suggestion instead.
     expect(nameInput).toHaveValue('Introduction calls')
@@ -1090,7 +1090,7 @@ describe('PhoneBankingFlow', () => {
     await pickSavedListAndContinue('Likely Dems')
     await screen.findAllByText('Write your call script')
 
-    expect(screen.getByLabelText('Campaign name')).toHaveValue('')
+    expect(screen.getByLabelText('Name')).toHaveValue('')
     typeScript('My own script')
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
   })
@@ -1630,9 +1630,7 @@ describe('PhoneBankingFlow with the serve surface', () => {
     })
 
     // Name auto-suggestion fills from the serve record, not the card copy.
-    expect(screen.getByLabelText('Campaign name')).toHaveValue(
-      'Decision update calls',
-    )
+    expect(screen.getByLabelText('Name')).toHaveValue('Decision update calls')
 
     await waitFor(() => expect(scriptText()).not.toBe(''))
     expect(screen.queryByText(/volunteers/)).toBeNull()
@@ -1688,7 +1686,7 @@ describe('PhoneBankingFlow with the serve surface', () => {
     expect(screen.queryByText(/volunteers/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
     expect(scriptText()).toBe('You: Would you like to be one of them?')
-    expect(screen.getByLabelText('Campaign name')).toHaveValue(
+    expect(screen.getByLabelText('Name')).toHaveValue(
       'Call: People 65 and over',
     )
 
@@ -1744,7 +1742,7 @@ describe('PhoneBankingFlow with the serve surface', () => {
     await pickSavedListAndContinue('Constituents near downtown')
     await screen.findAllByText('Write your call script')
 
-    expect(screen.getByLabelText('Campaign name')).toHaveValue('')
+    expect(screen.getByLabelText('Name')).toHaveValue('')
     typeScript('My own script')
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
   })

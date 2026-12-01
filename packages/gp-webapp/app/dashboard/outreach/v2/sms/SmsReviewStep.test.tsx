@@ -157,8 +157,8 @@ describe('SmsReviewStep totals', () => {
   it('shows the session amount until Stripe has priced the session', async () => {
     renderStep()
 
-    expect(await screen.findByText('$1197.42 due today')).toBeInTheDocument()
-    expect(screen.getByText('$1197.42')).toBeInTheDocument()
+    expect(await screen.findByText('$1,197.42 due today')).toBeInTheDocument()
+    expect(screen.getByText('$1,197.42')).toBeInTheDocument()
   })
 
   it('shows the discounted total in the summary and the due-today note once a promo applies', async () => {
@@ -168,7 +168,7 @@ describe('SmsReviewStep totals', () => {
 
     expect(await screen.findByText('$847.42 due today')).toBeInTheDocument()
     expect(screen.getByText('$847.42')).toBeInTheDocument()
-    expect(screen.queryByText('$1197.42')).not.toBeInTheDocument()
+    expect(screen.queryByText('$1,197.42')).not.toBeInTheDocument()
   })
 })
 
@@ -176,12 +176,12 @@ describe('SmsReviewStep pay-before-ready ceiling copy', () => {
   it('states the total as a ceiling when the price is an estimate (hold billing)', async () => {
     renderStep({ priceIsCeiling: true })
 
-    expect(await screen.findByText('Up to $1197.42')).toBeInTheDocument()
+    expect(await screen.findByText('Up to $1,197.42')).toBeInTheDocument()
     expect(
       screen.getByText(/Charged for your reachable list, up to this amount\./),
     ).toBeInTheDocument()
     // Not the flat-charge vocabulary.
-    expect(screen.queryByText('$1197.42 due today')).not.toBeInTheDocument()
+    expect(screen.queryByText('$1,197.42 due today')).not.toBeInTheDocument()
   })
 
   it('states the discounted ceiling once a promo applies to the hold', async () => {
@@ -191,7 +191,7 @@ describe('SmsReviewStep pay-before-ready ceiling copy', () => {
 
     expect(await screen.findByText('Up to $847.42')).toBeInTheDocument()
     expect(screen.getByText('$847.42')).toBeInTheDocument()
-    expect(screen.queryByText('Up to $1197.42')).not.toBeInTheDocument()
+    expect(screen.queryByText('Up to $1,197.42')).not.toBeInTheDocument()
   })
 
   it('completes through the paid path when a promo covers the whole hold', async () => {
@@ -239,12 +239,12 @@ describe('SmsReviewStep pay-before-ready ceiling copy', () => {
   it('states a flat due-today charge when the price is exact (default)', async () => {
     renderStep()
 
-    expect(await screen.findByText('$1197.42 due today')).toBeInTheDocument()
-    expect(screen.queryByText('Up to $1197.42')).not.toBeInTheDocument()
+    expect(await screen.findByText('$1,197.42 due today')).toBeInTheDocument()
+    expect(screen.queryByText('Up to $1,197.42')).not.toBeInTheDocument()
   })
 })
 
-// 34,212 texts at $0.035 is $1197.42; the 5,000 free texts are $175.00.
+// 34,212 texts at $0.035 is $1,197.42; the 5,000 free texts are $175.00.
 describe('SmsReviewStep free texts', () => {
   it('takes the free texts off a hold, which prices the undiscounted count', async () => {
     checkout.hasFreeTextsOffer = true
@@ -252,12 +252,12 @@ describe('SmsReviewStep free texts', () => {
 
     renderStep()
 
-    expect(await screen.findByText('$1022.42 due today')).toBeInTheDocument()
-    expect(screen.getByText('$1022.42')).toBeInTheDocument()
+    expect(await screen.findByText('$1,022.42 due today')).toBeInTheDocument()
+    expect(screen.getByText('$1,022.42')).toBeInTheDocument()
     expect(screen.getByText('\u2212$175.00')).toBeInTheDocument()
-    expect(screen.queryByText('$1197.42')).not.toBeInTheDocument()
+    expect(screen.queryByText('$1,197.42')).not.toBeInTheDocument()
     expect(
-      screen.getByText('Your bank may show a temporary hold of $1197.42.'),
+      screen.getByText('Your bank may show a temporary hold of $1,197.42.'),
     ).toBeInTheDocument()
   })
 
@@ -267,7 +267,7 @@ describe('SmsReviewStep free texts', () => {
 
     renderStep({ priceIsCeiling: true })
 
-    expect(await screen.findByText('Up to $1022.42')).toBeInTheDocument()
+    expect(await screen.findByText('Up to $1,022.42')).toBeInTheDocument()
   })
 
   it('takes the free texts off the promo-discounted hold', async () => {
@@ -300,7 +300,7 @@ describe('SmsReviewStep free texts', () => {
 
     renderStep()
 
-    expect(await screen.findByText('$1022.42 due today')).toBeInTheDocument()
+    expect(await screen.findByText('$1,022.42 due today')).toBeInTheDocument()
     expect(screen.getByText('\u2212$175.00')).toBeInTheDocument()
     expect(screen.queryByText('$847.42')).not.toBeInTheDocument()
     expect(screen.queryByText(/temporary hold/)).not.toBeInTheDocument()
@@ -311,7 +311,7 @@ describe('SmsReviewStep free texts', () => {
 
     renderStep({ priceIsCeiling: true })
 
-    expect(await screen.findByText('Up to $1197.42')).toBeInTheDocument()
+    expect(await screen.findByText('Up to $1,197.42')).toBeInTheDocument()
     expect(screen.queryByText(/temporary hold/)).not.toBeInTheDocument()
   })
 
@@ -320,7 +320,7 @@ describe('SmsReviewStep free texts', () => {
 
     renderStep({ readOnlySummary: true })
 
-    expect(screen.getByText('$1022.42')).toBeInTheDocument()
+    expect(screen.getByText('$1,022.42')).toBeInTheDocument()
   })
 })
 
@@ -336,7 +336,7 @@ describe('SmsReviewStep card declines', () => {
     expect(
       screen.queryByText('Failed to initialize purchase'),
     ).not.toBeInTheDocument()
-    expect(screen.getByText('$1197.42')).toBeInTheDocument()
+    expect(screen.getByText('$1,197.42')).toBeInTheDocument()
   })
 
   it('clears the decline alert once a retry goes through', async () => {
@@ -617,7 +617,7 @@ describe('SmsReviewStep outreach credit', () => {
 
     renderStep()
 
-    expect(await screen.findByText('$1022.42 due today')).toBeInTheDocument()
+    expect(await screen.findByText('$1,022.42 due today')).toBeInTheDocument()
     expect(screen.queryByText(/Outreach credit \(/)).not.toBeInTheDocument()
   })
 
