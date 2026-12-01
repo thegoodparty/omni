@@ -40,7 +40,8 @@ export const PlansContent = ({
           {onSubscription ? PLANS_COPY.subscriptionNote : PLANS_COPY.subtitle}
         </p>
       </div>
-      <div className="hidden md:block">
+      {/* The table needs about 1000px; tablets get the cards. */}
+      <div className="hidden lg:block">
         <PlansTable
           currentPlan={currentPlan}
           heldPlan={heldPlan}
@@ -49,7 +50,7 @@ export const PlansContent = ({
           offerFor={offerFor}
         />
       </div>
-      <div className="md:hidden">
+      <div className="mx-auto w-full max-w-[608px] lg:hidden">
         <PlanCards
           currentPlan={currentPlan}
           heldPlan={heldPlan}

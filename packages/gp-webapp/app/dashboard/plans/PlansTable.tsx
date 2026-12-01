@@ -51,7 +51,7 @@ export const PlansTable = ({
             {planColumnsFor(heldPlan, onSubscription).map((column) => (
               <TableHead
                 key={column.plan}
-                className="relative text-center align-top"
+                className="relative text-center align-top whitespace-normal"
               >
                 {column.plan === highlighted && <RecommendedPanel />}
                 <div className="flex flex-col items-center gap-2 py-2">
@@ -74,7 +74,9 @@ export const PlansTable = ({
         <TableBody>
           {PLAN_FEATURES.map((feature) => (
             <TableRow key={feature.title}>
-              <TableCell>
+              {/* Cells default to nowrap, which held the table wider than
+                  the card on a narrow screen. */}
+              <TableCell className="whitespace-normal">
                 <div className="flex items-center gap-3">
                   <feature.icon
                     className="size-5 shrink-0 text-muted-foreground"
