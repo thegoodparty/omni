@@ -1,4 +1,7 @@
-import { PDFParse } from 'pdf-parse'
+import {
+  parsePdfTextInWorker,
+  type PdfTextResult,
+} from '@/ocr/extractors/pdfTextWorker'
 
 // A packet's parsed page text, kept for the run and source that produced it.
 //
@@ -28,6 +31,11 @@ export const MAX_CACHED_RUNS = 200
 // An entry is inert after this. A run finishes in well under an hour, so a
 // longer retention only holds text for a run that will never ask again.
 export const ENTRY_TTL_MS = 30 * 60 * 1000
+
+// One packet's parse ceiling. A 300-page document is seconds of work on its own
+// thread; this is the backstop that terminates it, and it matches the render
+// tool's own 60s bound so the model sees one timeout behaviour.
+export const PARSE_DEADLINE_MS = 60_000
 
 // The admission gate. Parsing is CPU-bound on the main thread (pdf-parse drives
 // it), so letting 100 loops parse at once is the failure this exists to stop.
@@ -74,18 +82,32 @@ const admit = async (): Promise<() => void> => {
   }
 }
 
-const parse = async (bytes: Uint8Array): Promise<ParsedDocument | null> => {
-  const parser = new PDFParse({ data: bytes })
-  try {
-    const result = await parser.getText()
-    const pageText = new Map<number, string>()
-    for (const page of result.pages) pageText.set(page.num, page.text)
-    return { total: result.total, pageText }
-  } catch {
-    return null
-  } finally {
-    await parser.destroy()
+// One parse, on the shared PDF worker rather than the API event loop.
+//
+// pdfjs cannot offload a Node parse by itself, so extracting a 75 MB packet
+// inline held the loop that also serves HTTP — with up to 100 agent loops
+// sharing the task. `parsePdfTextInWorker` runs it on its own thread and the
+// deadline terminates that thread; this call passes the run's own signal so a
+// deploy or a timed-out job stops the walk instead of letting it finish.
+//
+// `pageEntries` is what makes the per-page map free: the worker already walked
+// every page, and the flat text is left exactly as pdf-parse produced it.
+const parse = async (
+  bytes: Uint8Array,
+  signal: AbortSignal,
+): Promise<ParsedDocument | null> => {
+  const result = await parsePdfTextInWorker(bytes, {
+    deadlineMs: PARSE_DEADLINE_MS,
+    pageEntries: true,
+    signal,
+  })
+  if (!result.ok) return null
+  const parsed: PdfTextResult = result.value
+  const pageText = new Map<number, string>()
+  for (const page of parsed.pageEntries ?? []) {
+    pageText.set(page.num, page.text)
   }
+  return { total: parsed.pages ?? pageText.size, pageText }
 }
 
 // What fetching the bytes produced. A failure carries the reason the fetch
@@ -110,6 +132,7 @@ export const parsedPacket = async (
   runId: string,
   source: string,
   bytes: () => Promise<PacketSource>,
+  signal: AbortSignal,
 ): Promise<PacketText> => {
   const now = Date.now()
   sweepExpired(now)
@@ -134,7 +157,7 @@ export const parsedPacket = async (
   let parsed: ParsedDocument | null = null
   try {
     loaded = await bytes()
-    if (loaded.ok) parsed = await parse(loaded.bytes)
+    if (loaded.ok) parsed = await parse(loaded.bytes, signal)
   } finally {
     release()
   }

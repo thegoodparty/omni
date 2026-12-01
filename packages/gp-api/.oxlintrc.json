@@ -3,7 +3,12 @@
   "plugins": ["typescript"],
   "categories": { "correctness": "off" },
   "options": { "typeAware": true },
-  "ignorePatterns": ["**/generated/**", "**/dist/**", "deploy/**"],
+  "ignorePatterns": [
+    "**/generated/**",
+    "**/dist/**",
+    "deploy/**",
+    "src/ocr/workers/pdfText.worker.js"
+  ],
   "rules": {
     "eslint/no-array-constructor": "error",
     "eslint/no-empty-function": "error",

@@ -95,4 +95,19 @@ export const meetingBriefingAgent = defineAgent({
       { runId: run.runId, organizationSlug: run.input.organizationSlug },
       toMeetingBriefingArtifact(output),
     ),
+  // A shape change supersedes a run and starts a successor from the same input,
+  // submission id included. The document binding still names the superseded
+  // run, so without this the successor reads no packet, publishes nothing, and
+  // leaves the official on "Finishing up" for a slot that will never settle.
+  //
+  // The transfer is exact on purpose: only rows naming the superseded run move,
+  // so a concurrent finalize that has already rewritten the slot to its own
+  // submission is never taken over. It runs inside the transaction that creates
+  // the successor.
+  onSuperseded: async ({ runId, successorRunId }, tx) => {
+    await tx.userAgendaUpload.updateMany({
+      where: { agentRunId: runId },
+      data: { agentRunId: successorRunId },
+    })
+  },
 })

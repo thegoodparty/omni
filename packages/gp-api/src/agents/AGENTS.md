@@ -84,6 +84,9 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   leaves the next one waiting on a run that never lands. It gets
   `{ runId, input, error }`, and a hook that throws is logged without changing
   the failed row.
+- `onSuperseded` is optional. It runs in the same transaction that creates the
+  successor after a schema change. Briefings use it to transfer a user agenda
+  binding only if the upload still names the old run.
 - A tool's `execute` gets `ToolContext`: `runId`, `stepKey` (stable across a
   resume of the same step, so key a write on `runId + stepKey`),
   `organizationSlug`, `signal` and `get` (any provider, as in a job worker).

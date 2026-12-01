@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { parseIsoDateAsUTC } from '@/shared/util/date.util'
 import { parsedPacket, type PacketSource } from './agendaPacketCache'
 import { PrismaService } from '@/prisma/prisma.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -87,6 +88,19 @@ const readAgendaInput = z.object({
 type AgendaSource =
   | { kind: 'upload'; bucket: string; key: string }
   | { kind: 'url'; url: string }
+
+// The run's own dispatch date, read from its stored input. Null when the input
+// carries no usable date, in which case a pending check cannot be scoped and is
+// skipped rather than guessed.
+const runMeetingDate = async (ctx: ToolContext): Promise<string | null> => {
+  const run = await ctx.get(PrismaService).agentRun.findUnique({
+    where: { id: ctx.runId },
+    select: { input: true, organizationSlug: true },
+  })
+  if (run === null || run.organizationSlug !== ctx.organizationSlug) return null
+  const parsed = z.object({ meetingDate: z.iso.date() }).safeParse(run.input)
+  return parsed.success ? parsed.data.meetingDate : null
+}
 
 // The packet a run may read without asking. Two paths, and neither lets the
 // model name a location: an uploaded file is bound to the run by its
@@ -187,13 +201,24 @@ const fetchPdf = async (ctx: ToolContext, url: string): Promise<FetchedPdf> => {
   return { ok: true, bytes: new Uint8Array(page.body) }
 }
 
-// An upload row for this run's slot that no run has claimed yet. Scoped to the
-// run's own organization, so another office's pending upload is not this run's
-// news.
-const uploadPendingFor = async (ctx: ToolContext): Promise<boolean> => {
+// An upload row for THIS run's slot that no run has claimed yet.
+//
+// Scoped to the run's own office and meeting date, never the whole
+// organization. A stale unclaimed row anywhere in the org — a PMF dispatch
+// that threw after writing its row, a run deleted with `onDelete: SetNull` —
+// must not make every automatic briefing in that office wait for a claim that
+// never comes; those rows sit on other dates and are not this run's news. The
+// run's date is read from its own stored input, so it is not something the
+// model can point elsewhere.
+const uploadPendingFor = async (
+  ctx: ToolContext,
+  meetingDate: string | null,
+): Promise<boolean> => {
+  if (meetingDate === null) return false
   const pending = await ctx.get(PrismaService).userAgendaUpload.findFirst({
     where: {
       electedOffice: { organizationSlug: ctx.organizationSlug },
+      meetingDate: parseIsoDateAsUTC(meetingDate),
       experimentRunId: null,
       agentRunId: null,
       OR: [{ uploadKey: { not: null } }, { sourceUrl: { not: null } }],
@@ -242,21 +267,29 @@ const loadPacketBytes = async (
     }
   }
 
-  // A user-supplied agenda the run cannot read yet is almost always the brief
-  // window between the agent job starting and the dispatcher's claim landing on
-  // the upload row. Saying so lets the model retry instead of falling back to
-  // discovery, which would spend the run's budget re-finding a document the
-  // official already gave it.
-  if (await uploadPendingFor(ctx)) {
-    return { ok: false, reason: 'upload_pending' }
-  }
-
+  // Reconcile the packet this run was dispatched with FIRST. A run whose own
+  // row is already claimed must read it even if some other unclaimed row exists
+  // in the office, and an automatic run must still discover when there is
+  // nothing for it.
   const attached = await attachedAgendaFor(
     ctx.get(PrismaService),
     ctx.runId,
     ctx.organizationSlug,
   )
-  if (!attached) return { ok: false, reason: 'no_agenda_attached' }
+
+  if (attached === null) {
+    // Nothing names this run. A row for its own slot that no run has claimed
+    // yet is almost always the brief window between the run starting and the
+    // finalize's claim landing, so it is worth a retry rather than a fallback
+    // to discovery that would spend the budget re-finding a document the
+    // official already gave us. Anything outside this slot is not this run's
+    // concern.
+    if (await uploadPendingFor(ctx, await runMeetingDate(ctx))) {
+      return { ok: false, reason: 'upload_pending' }
+    }
+    return { ok: false, reason: 'no_agenda_attached' }
+  }
+
   if (attached.kind === 'upload') {
     return {
       ok: true,
@@ -289,7 +322,12 @@ export const readAgenda = defineTool({
     if (!loaded.ok) return loaded
     const { source, cacheKey } = loaded
 
-    const text = await parsedPacket(ctx.runId, cacheKey, loaded.bytes)
+    const text = await parsedPacket(
+      ctx.runId,
+      cacheKey,
+      loaded.bytes,
+      ctx.signal,
+    )
     // The cache hands back the fetch's own refusal unchanged, so a signed link
     // still reads as `signed_url` rather than as a broken document.
     if (!text.ok) return text

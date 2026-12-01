@@ -20,7 +20,10 @@ import {
   UserAgendaFinalizeRequest,
   UserAgendaPresignRequest,
 } from '../schemas/userAgendaUpload.schema'
-import { MeetingBriefingsService } from './meetingBriefings.service'
+import {
+  briefingSlotLockKey,
+  MeetingBriefingsService,
+} from './meetingBriefings.service'
 
 const PRESIGN_PUT_EXPIRES_IN = 60 * 15 // 15 min — upload itself
 
@@ -32,6 +35,24 @@ const AGENDA_WORKSPACE_DEST = 'agenda.pdf'
 
 // The agent name / experiment id one string addresses on either engine.
 const MEETING_BRIEFING_EXPERIMENT = 'meeting_briefing'
+
+// A run id together with the column that named it. The column is the engine:
+// it is the only thing that says which table the id lives in, which matters
+// during a rollout or rollback when a slot can hold the other engine's run.
+type RunPointer = { agentRunId: string } | { experimentRunId: string }
+
+const displacedPointers = (
+  row: {
+    agentRunId: string | null
+    experimentRunId: string | null
+  } | null,
+): RunPointer[] => [
+  ...(row?.agentRunId ? [{ agentRunId: row.agentRunId }] : []),
+  ...(row?.experimentRunId ? [{ experimentRunId: row.experimentRunId }] : []),
+]
+
+const pointerId = (pointer: RunPointer): string =>
+  'agentRunId' in pointer ? pointer.agentRunId : pointer.experimentRunId
 
 // One vocabulary for two engines' run statuses, as the meetings list reads it.
 // `superseded` and a run still queued both read as in flight: neither is an
@@ -267,6 +288,19 @@ export class UserAgendaUploadService extends createPrismaBase(
       // row still goes first and the claim still follows the dispatch. The
       // submission id makes the claim exact: it matches the row only while
       // that row still stands for THIS submission.
+      //
+      // The displaced runs are captured and retired here too. Leaving that to
+      // the gp-api branch alone would strand a slot whose previous run came
+      // from the other engine — the exact case a rollback creates.
+      const displaced = await this.client.userAgendaUpload.findUnique({
+        where: {
+          electedOfficeId_meetingDate: {
+            electedOfficeId: electedOffice.id,
+            meetingDate: meetingDateUtc,
+          },
+        },
+        select: { agentRunId: true, experimentRunId: true },
+      })
       const row = await this.client.userAgendaUpload.upsert({
         where: {
           electedOfficeId_meetingDate: {
@@ -297,9 +331,13 @@ export class UserAgendaUploadService extends createPrismaBase(
         experimentRunId: runId,
       })
       if (!claimed) {
-        await this.markSupersededRun(runId)
+        await this.markSupersededRun({ experimentRunId: runId })
         const winner = await this.winningRunForSlot(row.id)
         if (winner !== null) return { experimentRunId: winner }
+      }
+      for (const pointer of displacedPointers(displaced)) {
+        if (pointerId(pointer) === runId) continue
+        await this.markSupersededRun(pointer)
       }
       return { experimentRunId: runId }
     }
@@ -311,7 +349,10 @@ export class UserAgendaUploadService extends createPrismaBase(
       // leaves the loser's run alive and unmarked. The advisory lock is keyed
       // on (office, date), so it orders exactly the finalizes that contend and
       // nothing else. Taken before the upsert, because the row may not exist.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`agenda-finalize:${electedOffice.id}:${meetingDate}`}))`
+      // The same key publication takes, so an upload and a completing run for
+      // one slot serialize against each other. Both take it first, before
+      // touching any row, which is what keeps the two lock orders identical.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${briefingSlotLockKey(electedOffice.id, meetingDate)}))`
 
       // Whoever held the slot before this submission is displaced by it. The
       // row is about to be rewritten, so its run would otherwise be left live
@@ -328,10 +369,7 @@ export class UserAgendaUploadService extends createPrismaBase(
         },
         select: { agentRunId: true, experimentRunId: true },
       })
-      const displacedRunIds = [
-        displaced?.agentRunId ?? null,
-        displaced?.experimentRunId ?? null,
-      ].filter((id): id is string => id !== null)
+      const displacedRunPointers = displacedPointers(displaced ?? null)
 
       const row = await tx.userAgendaUpload.upsert({
         where: {
@@ -376,9 +414,9 @@ export class UserAgendaUploadService extends createPrismaBase(
       })
       if (claimed.count === 0) return { lost: true as const, runId }
 
-      for (const displacedRunId of displacedRunIds) {
-        if (displacedRunId === runId) continue
-        await this.markSupersededRun(displacedRunId, tx)
+      for (const pointer of displacedRunPointers) {
+        if (pointerId(pointer) === runId) continue
+        await this.markSupersededRun(pointer, tx)
       }
       return { lost: false as const, runId }
     })
@@ -399,7 +437,7 @@ export class UserAgendaUploadService extends createPrismaBase(
       })
       const occupant = settled?.agentRunId ?? settled?.experimentRunId ?? null
       if (occupant !== null && occupant !== dispatched.runId) {
-        await this.markSupersededRun(dispatched.runId)
+        await this.markSupersededRun({ agentRunId: dispatched.runId })
         this.logger.warn(
           {
             supersededRunId: dispatched.runId,
@@ -419,7 +457,7 @@ export class UserAgendaUploadService extends createPrismaBase(
     // call submitted, and the row now stands for another submission, so the
     // run has to be stopped rather than left to publish a briefing the
     // official replaced.
-    await this.markSupersededRun(dispatched.runId)
+    await this.markSupersededRun({ agentRunId: dispatched.runId })
     this.logger.warn(
       {
         orphanedRunId: dispatched.runId,
@@ -506,23 +544,28 @@ export class UserAgendaUploadService extends createPrismaBase(
   // same status the engine uses when a run's shape changes under a retry, so
   // no reader has to learn a second meaning, and the job stops instead of
   // finishing a run whose artifact must not be published.
+  // Retire one run, on the table its id came from.
+  //
+  // The column that named the run is the only thing that says which engine
+  // recorded it. Choosing from the current switch is wrong in exactly the
+  // window this exists for: during a dual-engine rollout or a rollback a slot
+  // can hold a run from the other engine, and `updateMany` against the wrong
+  // table matches zero rows and returns without error — so the replaced run
+  // stays live and can publish over the document the official just supplied.
   private async markSupersededRun(
-    runId: string,
+    pointer: RunPointer,
     tx?: Prisma.TransactionClient,
   ): Promise<void> {
-    const where = runsOnGpApi(MEETING_BRIEFING_EXPERIMENT)
-      ? { id: runId }
-      : { runId }
     const client = tx ?? this.client
-    if (runsOnGpApi(MEETING_BRIEFING_EXPERIMENT)) {
+    if ('agentRunId' in pointer) {
       await client.agentRun.updateMany({
-        where,
+        where: { id: pointer.agentRunId },
         data: { status: AgentRunStatus.superseded },
       })
       return
     }
     await client.experimentRun.updateMany({
-      where,
+      where: { runId: pointer.experimentRunId },
       data: { status: ExperimentRunStatus.SUPERSEDED },
     })
   }

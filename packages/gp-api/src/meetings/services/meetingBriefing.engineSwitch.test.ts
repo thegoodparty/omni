@@ -901,6 +901,277 @@ describe('a native upload run whose slot was replaced', () => {
   })
 })
 
+describe('a shape change over a bound upload run', () => {
+  it('moves the upload binding to the successor run in the same transaction', async () => {
+    // A deploy that changes the manifest supersedes a queued upload run and
+    // starts a successor from the same input. Without the transfer the
+    // successor has no row naming it: it reads no packet, publishes nothing,
+    // and leaves the official on "Finishing up" for a slot that never settles.
+    const orgSlug = `supersede-binding-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const stale = await service.prisma.agentRun.create({
+      data: {
+        agentName: BRIEFING,
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'an-old-shape',
+        input: {
+          organizationSlug: orgSlug,
+          officialName: 'Rowan Ledbetter',
+          state: 'MN',
+          meetingDate: '2026-07-15',
+          positionName: 'City Council',
+          submissionId: 'submission-a',
+        },
+      },
+    })
+    await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        source: 'UPLOAD',
+        uploadBucket: 'gp-agent-run-inputs-test',
+        uploadKey: `agendas/${eo.id}/2026-07-15/packet.pdf`,
+        uploadedByUserId: service.user.id,
+        agentRunId: stale.id,
+        submissionId: 'submission-a',
+      },
+    })
+
+    // Run the real worker path: a shape mismatch supersedes and starts fresh.
+    await service.app.get(AgentsService).execute(
+      {
+        id: 'job-1',
+        data: { runId: stale.id },
+        signal: new AbortController().signal,
+      } as never,
+      { get: (token: never) => service.app.get(token) } as never,
+    )
+
+    const successor = await service.prisma.agentRun.findFirstOrThrow({
+      where: { organizationSlug: orgSlug, id: { not: stale.id } },
+    })
+    const row = await service.prisma.userAgendaUpload.findFirstOrThrow({
+      where: { electedOfficeId: eo.id },
+    })
+    expect(
+      await service.prisma.agentRun.findUniqueOrThrow({
+        where: { id: stale.id },
+      }),
+    ).toMatchObject({ status: AgentRunStatus.superseded })
+    // The binding followed the successor, not the superseded run.
+    expect(row.agentRunId).toBe(successor.id)
+    expect(row.submissionId).toBe('submission-a')
+  })
+
+  it('does not take over a slot a concurrent finalize already moved', async () => {
+    // The transfer is exact on purpose: only rows naming the superseded run
+    // move. A finalize that has already rewritten the slot to its own
+    // submission must keep it.
+    const orgSlug = `supersede-no-takeover-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const stale = await service.prisma.agentRun.create({
+      data: {
+        agentName: BRIEFING,
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'an-old-shape',
+        input: {
+          organizationSlug: orgSlug,
+          officialName: 'Rowan Ledbetter',
+          state: 'MN',
+          meetingDate: '2026-07-15',
+          positionName: 'City Council',
+          submissionId: 'submission-a',
+        },
+      },
+    })
+    const otherRun = await service.prisma.agentRun.create({
+      data: {
+        agentName: BRIEFING,
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'current',
+        input: {
+          organizationSlug: orgSlug,
+          officialName: 'Rowan Ledbetter',
+          state: 'MN',
+          meetingDate: '2026-07-15',
+          positionName: 'City Council',
+          submissionId: 'submission-b',
+        },
+      },
+    })
+    // The later submission owns the slot.
+    await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        source: 'UPLOAD',
+        uploadBucket: 'gp-agent-run-inputs-test',
+        uploadKey: `agendas/${eo.id}/2026-07-15/newer.pdf`,
+        uploadedByUserId: service.user.id,
+        agentRunId: otherRun.id,
+        submissionId: 'submission-b',
+      },
+    })
+
+    await service.app.get(AgentsService).execute(
+      {
+        id: 'job-1',
+        data: { runId: stale.id },
+        signal: new AbortController().signal,
+      } as never,
+      { get: (token: never) => service.app.get(token) } as never,
+    )
+
+    const row = await service.prisma.userAgendaUpload.findFirstOrThrow({
+      where: { electedOfficeId: eo.id },
+    })
+    expect(row.agentRunId).toBe(otherRun.id)
+    expect(row.submissionId).toBe('submission-b')
+  })
+})
+
+describe('an uploaded briefing whose artifact date differs from its dispatch date', () => {
+  it('refuses it rather than publishing the wrong meeting under the right date', async () => {
+    // The dispatcher chose the 15th; the model echoed the packet's own date
+    // into `meeting_date`. Storing that under the 15th would serve the 16th's
+    // content as the 15th's briefing, so it is refused and no row is written.
+    const orgSlug = `upload-date-mismatch-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: BRIEFING,
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'hash',
+        input: {
+          organizationSlug: orgSlug,
+          officialName: 'Rowan Ledbetter',
+          state: 'MN',
+          // Dispatched for the 15th.
+          meetingDate: '2026-07-15',
+          positionName: 'City Council',
+          submissionId: 'submission-a',
+        },
+      },
+    })
+    await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        source: 'UPLOAD',
+        uploadBucket: 'gp-agent-run-inputs-test',
+        uploadKey: `agendas/${eo.id}/2026-07-15/packet.pdf`,
+        uploadedByUserId: service.user.id,
+        agentRunId: run.id,
+        submissionId: 'submission-a',
+      },
+    })
+    mockS3()
+
+    // The packet header says the 16th; the slot is the 15th.
+    const artifact = READY_ARTIFACT('2026-07-16')
+    artifact.briefing_status = 'agenda_provided_by_user'
+    await service.app
+      .get(MeetingBriefingsService)
+      .onBriefingArtifact(
+        { runId: run.id, organizationSlug: orgSlug },
+        artifact as never,
+      )
+
+    // Nothing published, and the upload row carries the machine-readable why.
+    expect(
+      await service.prisma.meetingBriefing.count({
+        where: { electedOfficeId: eo.id },
+      }),
+    ).toBe(0)
+    const upload = await service.prisma.userAgendaUpload.findFirstOrThrow({
+      where: { electedOfficeId: eo.id },
+    })
+    expect(upload.refusalReason).toBe(
+      'artifact_date_mismatch:2026-07-16:2026-07-15',
+    )
+  })
+})
+
+describe('two runs finishing one slot together', () => {
+  it('serializes publication so the older run cannot follow the newer one in', async () => {
+    // Both runs pass the pre-flight check before either writes, then the newer
+    // one commits and the older one would take the upsert's update branch. The
+    // incumbent is re-read inside the slot lock, so the older run sees the row
+    // the newer one just wrote and stands down.
+    const orgSlug = `publish-race-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    mockS3()
+    const now = Date.now()
+    const newer = await service.prisma.agentRun.create({
+      data: {
+        agentName: BRIEFING,
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'hash',
+        input: {
+          organizationSlug: orgSlug,
+          officialName: 'Rowan Ledbetter',
+          state: 'MN',
+          meetingDate: '2026-07-15',
+          positionName: 'City Council',
+        },
+        createdAt: new Date(now),
+      },
+    })
+    const older = await service.prisma.agentRun.create({
+      data: {
+        agentName: BRIEFING,
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'hash',
+        input: {
+          organizationSlug: orgSlug,
+          officialName: 'Rowan Ledbetter',
+          state: 'MN',
+          meetingDate: '2026-07-15',
+          positionName: 'City Council',
+        },
+        createdAt: new Date(now - 60 * 60 * 1000),
+      },
+    })
+
+    // The newer run commits first, then the older one arrives — the forced
+    // ordering the review asked for, which a plain Promise.all cannot guarantee.
+    const briefings = service.app.get(MeetingBriefingsService)
+    await briefings.onBriefingArtifact(
+      { runId: newer.id, organizationSlug: orgSlug },
+      READY_ARTIFACT('2026-07-15') as never,
+    )
+    const late = READY_ARTIFACT('2026-07-15')
+    late.executive_summary.lead_in = 'Stale briefing from the older run.'
+    await briefings.onBriefingArtifact(
+      { runId: older.id, organizationSlug: orgSlug },
+      late as never,
+    )
+
+    const rows = await service.prisma.meetingBriefing.findMany({
+      where: { electedOfficeId: eo.id },
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.agentRunId).toBe(newer.id)
+    // The artifact and its id are the newer run's, with no stale side effects.
+    expect(
+      (rows[0]?.artifact as { executive_summary?: { lead_in?: string } })
+        .executive_summary?.lead_in,
+    ).not.toBe('Stale briefing from the older run.')
+  })
+})
+
 describe('the schedule chain reads both engines', () => {
   it('a gp-api schedule run chains a briefing and stamps its own hint', async () => {
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')

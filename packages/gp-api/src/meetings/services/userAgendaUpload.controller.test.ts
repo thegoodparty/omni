@@ -725,4 +725,47 @@ describe('finalize on gp-api engine', () => {
       }
     }
   })
+
+  it('retires a displaced run on whichever engine recorded it', async () => {
+    // The switch names this engine, but the slot's previous run came from the
+    // PMF Engine — the state a rollback leaves behind. Choosing the table from
+    // the switch would update zero rows and leave that run live, able to
+    // publish over the document the official just replaced.
+    const orgSlug = `retire-cross-engine-${Date.now()}`
+    const eo = await seedOrgAndElectedOffice(orgSlug)
+    mockResolveServeContext()
+    mockS3({ objectExists: true })
+    vi.spyOn(JobsService.prototype, 'send').mockResolvedValue('job-1')
+    const displaced = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: orgSlug,
+        experimentType: 'meeting_briefing',
+        status: ExperimentRunStatus.RUNNING,
+        params: { meetingDate: '2026-07-15' },
+      },
+    })
+    await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        source: UserAgendaSource.URL,
+        sourceUrl: 'https://example.gov/older.pdf',
+        uploadedByUserId: service.user.id,
+        experimentRunId: displaced.runId,
+        submissionId: 'submission-older',
+      },
+    })
+
+    const result = await service.client.post(
+      '/v1/meetings/2026-07-15/briefing/agenda',
+      { source: 'URL', sourceUrl: 'https://example.gov/new.pdf' },
+      orgHeader(orgSlug),
+    )
+
+    expect(result.status).toBe(201)
+    const retired = await service.prisma.experimentRun.findUniqueOrThrow({
+      where: { runId: displaced.runId },
+    })
+    expect(retired.status).toBe(ExperimentRunStatus.SUPERSEDED)
+  })
 })

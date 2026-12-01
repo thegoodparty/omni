@@ -120,7 +120,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       const manifest = agentManifest(definition)
       const shapeHash = manifestShapeHash(manifest)
       if (run.shapeHash !== shapeHash) {
-        await this.supersede(run, manifest)
+        await this.supersede(run, manifest, definition)
         return
       }
 
@@ -258,6 +258,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
   private async supersede(
     run: AgentRun,
     manifest: AgentManifest,
+    definition: AgentDefinition,
   ): Promise<void> {
     const shapeHash = manifestShapeHash(manifest)
     const freshId = await this.client.$transaction(async (tx) => {
@@ -265,12 +266,24 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
         where: { id: run.id },
         data: { status: AgentRunStatus.superseded, finishedAt: new Date() },
       })
-      return this.createRun(tx, {
+      const successorRunId = await this.createRun(tx, {
         name: run.agentName,
         organizationSlug: run.organizationSlug,
         input: run.input,
         manifest,
       })
+      // In the same transaction that starts the successor, so a product that
+      // bound the old run to something either moves that binding or the whole
+      // supersede rolls back. Without it the successor is a run nothing points
+      // at: it cannot read the document it was dispatched for, and the product
+      // treats its slot as still owned by the superseded run.
+      if (definition.onSuperseded) {
+        await definition.onSuperseded(
+          { runId: run.id, successorRunId, input: run.input },
+          tx,
+        )
+      }
+      return successorRunId
     })
     this.logger.info(
       { runId: run.id, supersededBy: freshId, shapeHash },

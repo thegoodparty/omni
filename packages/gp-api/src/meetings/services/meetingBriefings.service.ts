@@ -246,6 +246,28 @@ const dispatchedWithUserDocument = (run: BriefingRun): boolean => {
   return false
 }
 
+// The one lock every writer of a briefing slot takes, keyed on the office and
+// the meeting date rather than on the upload row.
+//
+// Publication and finalize both take it, and in the same order (before touching
+// anything else), so an upload and a completed run for one slot serialize
+// against each other instead of interleaving. It has to be an advisory lock and
+// not `... FOR UPDATE` on `user_agenda_upload`: an automatic or discovered run
+// has no row there, so a row lock would serialize nothing for exactly the writes
+// most likely to collide — a cron briefing landing while a manual one finishes.
+export const briefingSlotLockKey = (
+  electedOfficeId: string,
+  meetingDateIso: string,
+): string => `briefing-slot:${electedOfficeId}:${meetingDateIso}`
+
+const lockBriefingSlot = async (
+  tx: Prisma.TransactionClient,
+  electedOfficeId: string,
+  meetingDateIso: string,
+): Promise<void> => {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${briefingSlotLockKey(electedOfficeId, meetingDateIso)}))`
+}
+
 const isAutomationEnabled = () =>
   process.env.MEETINGS_AUTOMATION_ENABLED === 'true'
 
@@ -1991,61 +2013,29 @@ export class MeetingBriefingsService extends createPrismaBase(
 
     const electedOfficeId = electedOffice.id
 
-    // Two runs can write one slot in either order: a PMF run completing late
-    // must not overwrite the native row that landed first, and a re-dispatch on
-    // either engine must still replace an older row for the same date. The
-    // run's own start time is the only ordering the row can be held to, and a
-    // strictly older run loses. Equal start times are not a tie either engine
-    // can produce, so they fall through to the write.
-    const incumbent = await this.model.findUnique({
-      where: {
-        electedOfficeId_meetingDate: {
-          electedOfficeId,
-          meetingDate: parseIsoDateAsUTC(dateString),
-        },
-      },
-      select: {
-        createdAt: true,
-        agentRun: { select: { createdAt: true } },
-        experimentRun: { select: { createdAt: true } },
-      },
-    })
-    if (incumbent !== null) {
-      // Every incumbent is measured by the run that produced it, never by the
-      // row: the row is written when that run finishes, so its `createdAt` is
-      // strictly later than the run's start and would make any older run look
-      // newer. Both engines' run timestamps are read for the same reason.
-      const incumbentStartedAt =
-        incumbent.agentRun?.createdAt ??
-        incumbent.experimentRun?.createdAt ??
-        incumbent.createdAt
-      if (isBefore(run.createdAt, incumbentStartedAt)) {
-        this.logger.info(
-          {
-            runId: run.runId,
-            runStartedAt: run.createdAt,
-            incumbentStartedAt,
-          },
-          'meeting_briefing run is older than the row it would replace; leaving the newer briefing',
-        )
-        return false
-      }
-    }
+    // `assessPublishability` refused any artifact whose date is not the
+    // dispatched slot, so this is that date and the artifact is stored as the
+    // run produced it.
+    const slotDateIso = targetDateFor(run, dateString)
+    const slotDate = parseIsoDateAsUTC(slotDateIso)
 
-    // The binding and the ordering are proven again inside the write's own
-    // transaction. The check in `completeBriefing` decided the run was the
-    // slot's submission; a concurrent finalize can replace that submission in
-    // between, and only a statement that reads the row it is about to write can
-    // close that. The lock is the row's own, taken before the re-read, so the
-    // finalize that would replace it waits rather than interleaves.
+    // One transaction, one lock, everything after it read from inside the lock.
+    //
+    // Two runs can write one slot in either order, and a finalize can rewrite
+    // the slot's submission between this run's earlier checks and this write.
+    // Only a statement that holds the slot can decide which of them wins, so
+    // the incumbent, the binding and the write are all inside the same
+    // transaction, after `lockBriefingSlot`. The ordering rule is the run's own
+    // start time — the row is written when its run finishes, so its `createdAt`
+    // is strictly later than the run's start and would make any older run look
+    // newer. Both engines' run timestamps are read for the same reason.
     const wrote = await this.client.$transaction(async (tx) => {
-      // `meeting_date` is a date, and the parameter is a timestamp; the cast
-      // is what makes the lock actually match the row it means to hold.
-      await tx.$executeRaw`SELECT id FROM "user_agenda_upload" WHERE "elected_office_id" = ${electedOfficeId} AND "meeting_date" = ${parseIsoDateAsUTC(dateString)}::date FOR UPDATE`
+      await lockBriefingSlot(tx, electedOfficeId, slotDateIso)
+
       const stillOwns = await tx.userAgendaUpload.findFirst({
         where: {
           electedOfficeId,
-          meetingDate: parseIsoDateAsUTC(dateString),
+          meetingDate: slotDate,
           ...('agentRunId' in runPointer
             ? { agentRunId: runPointer.agentRunId }
             : { experimentRunId: runPointer.experimentRunId }),
@@ -2056,6 +2046,38 @@ export class MeetingBriefingsService extends createPrismaBase(
       // has moved on. A run with no document is the auto path and writes.
       if (stillOwns === null && dispatchedWithUserDocument(run)) return false
 
+      const incumbent = await tx.meetingBriefing.findUnique({
+        where: {
+          electedOfficeId_meetingDate: {
+            electedOfficeId,
+            meetingDate: slotDate,
+          },
+        },
+        select: {
+          artifact: true,
+          createdAt: true,
+          agentRun: { select: { createdAt: true } },
+          experimentRun: { select: { createdAt: true } },
+        },
+      })
+      if (incumbent !== null) {
+        const incumbentStartedAt =
+          incumbent.agentRun?.createdAt ??
+          incumbent.experimentRun?.createdAt ??
+          incumbent.createdAt
+        if (isBefore(run.createdAt, incumbentStartedAt)) {
+          this.logger.info(
+            {
+              runId: run.runId,
+              runStartedAt: run.createdAt,
+              incumbentStartedAt,
+            },
+            'meeting_briefing run is older than the row it would replace; leaving the newer briefing',
+          )
+          return false
+        }
+      }
+
       // Exactly one provenance column is set and the other is cleared, through
       // `runPointer`: a revert deploys this writer against rows an AgentRun
       // wrote, and a leftover id would name a run that produced none of what
@@ -2064,12 +2086,12 @@ export class MeetingBriefingsService extends createPrismaBase(
         where: {
           electedOfficeId_meetingDate: {
             electedOfficeId,
-            meetingDate: parseIsoDateAsUTC(dateString),
+            meetingDate: slotDate,
           },
         },
         create: {
           electedOfficeId,
-          meetingDate: parseIsoDateAsUTC(dateString),
+          meetingDate: slotDate,
           meetingTime,
           meetingTimezone,
           // Exactly one provenance column is set, and the other is cleared
@@ -2106,7 +2128,7 @@ export class MeetingBriefingsService extends createPrismaBase(
     await this.trackAgendaPickedUp({
       userId: electedOffice.userId,
       artifact,
-      dateString,
+      dateString: slotDateIso,
       meetingTime,
       meetingTimezone,
     })
@@ -2159,10 +2181,14 @@ export class MeetingBriefingsService extends createPrismaBase(
    * Decide whether a ready or user-provided artifact may become a briefing
    * row. Returns null when it may, otherwise a short machine-readable reason.
    *
-   * The agent's own agenda_availability value is the first signal: the
-   * instruction forbids a ready briefing when this meeting's agenda was
-   * unavailable, and this is where that rule is enforced rather than trusted.
-   * The date the agenda document itself states is the second. For a pasted
+   * The artifact's own `meeting_date` is the first check: an artifact for
+   * another meeting is refused outright, because storing it under this slot's
+   * date would publish the wrong meeting's content under the right one.
+   *
+   * The agent's own agenda_availability value is the next: the instruction
+   * forbids a ready briefing when this meeting's agenda was unavailable, and
+   * this is where that rule is enforced rather than trusted. The date the
+   * agenda document itself states is a different signal. For a pasted
    * or uploaded packet, a stated date more than PACKET_DATE_TOLERANCE_DAYS
    * from the target, or an agent-reported mismatch, is a refusal: the
    * official chose the slot, so a packet for another meeting is a wrong link
@@ -2194,11 +2220,17 @@ export class MeetingBriefingsService extends createPrismaBase(
       return `agenda_unavailable:${availability}`
     }
 
-    // The slot the run was dispatched for. The artifact's meeting_date is
-    // supposed to echo it but has not always, and the agent writes both the
-    // stated date and meeting_date, so comparing those two would let a
-    // packet for another meeting through whenever it copied the packet's date.
     const targetDate = targetDateFor(run, dateString)
+
+    // The artifact's own date must be the slot it was dispatched for. Relabeling
+    // it would publish one meeting's content under another meeting's date, so a
+    // mismatch is refused outright rather than stored under the target. This is
+    // separate from `packet_stated_meeting_date`: that is the date the document
+    // claims, and a discovered agenda's claim is still only logged.
+    if (dateString !== targetDate) {
+      return `artifact_date_mismatch:${dateString}:${targetDate}`
+    }
+
     const { statedDate, statesAnotherMeeting } = packetDateCheck(
       runMetadata,
       targetDate,

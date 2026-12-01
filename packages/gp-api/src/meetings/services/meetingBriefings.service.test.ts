@@ -2904,9 +2904,10 @@ describe('publication gate: ready briefings must show an available agenda', () =
         },
       })
 
-    it('finds the upload row by the dispatch date even when the artifact echoes a different day', async () => {
-      // Holiday shift: the official pasted into the Monday slot, the packet
-      // and the artifact say Tuesday. The upload row lives under Monday.
+    it('refuses an artifact dated for another meeting instead of relabeling it', async () => {
+      // Holiday shift: the official pasted into the Monday slot, and the
+      // artifact says Tuesday. Storing it under Monday would publish Tuesday's
+      // content as Monday's briefing, so it is refused and the slot stays open.
       const { eo, briefingRun } = await setupRun({
         ...userProvided({
           packet_stated_meeting_date: '2026-06-09',
@@ -2916,21 +2917,58 @@ describe('publication gate: ready briefings must show an available agenda', () =
       })
       await uploadRowFor(eo.id, briefingRun.runId)
       await complete(briefingRun)
-      const row = await service.prisma.meetingBriefing.findUnique({
+
+      expect(await rowFor(eo.id)).toBeNull()
+      const upload = await service.prisma.userAgendaUpload.findFirstOrThrow({
         where: {
-          electedOfficeId_meetingDate: {
-            electedOfficeId: eo.id,
-            meetingDate: new Date('2026-06-09'),
-          },
+          electedOfficeId: eo.id,
+          meetingDate: new Date(MEETING_DATE),
         },
       })
-      expect(row).not.toBeNull()
+      // Machine-readable, and on the row the page reads, so the official can
+      // resubmit rather than wait on a slot that will never fill.
+      expect(upload.refusalReason).toBe(
+        `artifact_date_mismatch:2026-06-09:${MEETING_DATE}`,
+      )
+    })
+
+    it('leaves an existing briefing untouched when a later artifact is refused for its date', async () => {
+      // The refused run must not disturb what is already on screen.
+      const { eo, briefingRun } = await setupRun(
+        userProvided({
+          packet_stated_meeting_date: MEETING_DATE,
+          packet_date_verification: 'matched',
+        }),
+      )
+      await uploadRowFor(eo.id, briefingRun.runId)
+      await complete(briefingRun)
+      const published = await rowFor(eo.id)
+      expect(published).not.toBeNull()
+
+      // A second run for the same slot, artifact dated elsewhere.
+      const stale = await setupRun({
+        ...userProvided({
+          packet_stated_meeting_date: '2026-06-09',
+          packet_date_verification: 'matched',
+        }),
+        meeting_date: '2026-06-09',
+      })
+      await uploadRowFor(stale.eo.id, stale.briefingRun.runId)
+      await complete(stale.briefingRun)
+
+      const after = await service.prisma.meetingBriefing.findUniqueOrThrow({
+        where: { id: published?.id ?? '' },
+      })
+      expect(after.agentRunId).toBe(published?.agentRunId)
+      expect(after.experimentRunId).toBe(published?.experimentRunId)
+      expect(after.artifact).toEqual(published?.artifact)
     })
 
     it('refuses a packet for another meeting even when the artifact echoes the packet date', async () => {
-      // The official pasted into the June 8 slot. The packet is for May 25,
-      // and the agent copied that date into meeting_date and called it a
-      // match, so only the dispatch target can show the packet is wrong.
+      // The official pasted into the June 8 slot. The packet is for May 25 and
+      // the agent copied that date into meeting_date, so the artifact itself
+      // names another meeting. It is refused by the artifact-date check before
+      // the packet-date one is ever reached — either way nothing is published.
       const { eo, briefingRun } = await setupRun({
         ...userProvided({
           packet_stated_meeting_date: '2026-05-25',
@@ -2954,7 +2992,7 @@ describe('publication gate: ready briefings must show an available agenda', () =
         },
       })
       expect(upload?.refusalReason).toBe(
-        `packet_date_mismatch:2026-05-25:${MEETING_DATE}`,
+        `artifact_date_mismatch:2026-05-25:${MEETING_DATE}`,
       )
     })
 

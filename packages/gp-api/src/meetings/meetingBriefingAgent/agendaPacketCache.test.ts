@@ -32,6 +32,8 @@ trailer<</Root 1 0 R>>
 
 const ok = (bytes: Uint8Array) => ({ ok: true as const, bytes })
 
+const SIGNAL = new AbortController().signal
+
 afterEach(() => {
   resetAgendaPacketCache()
   vi.useRealTimers()
@@ -45,8 +47,8 @@ describe('agendaPacketCache', () => {
       ok(pdfWith('Ordinance 26-D appropriates $100')),
     )
 
-    const first = await parsedPacket('run-1', 'upload:a.pdf', bytes)
-    const second = await parsedPacket('run-1', 'upload:a.pdf', bytes)
+    const first = await parsedPacket('run-1', 'upload:a.pdf', bytes, SIGNAL)
+    const second = await parsedPacket('run-1', 'upload:a.pdf', bytes, SIGNAL)
 
     expect(first).toMatchObject({ ok: true, cached: false })
     expect(second).toMatchObject({ ok: true, cached: true })
@@ -59,8 +61,13 @@ describe('agendaPacketCache', () => {
 
   it('keeps one document per run and source, so two sources both parse', async () => {
     const packet = vi.fn(async () => ok(pdfWith('Packets')))
-    await parsedPacket('run-1', 'upload:packet.pdf', packet)
-    await parsedPacket('run-1', 'url:https://city.gov/item-5.pdf', packet)
+    await parsedPacket('run-1', 'upload:packet.pdf', packet, SIGNAL)
+    await parsedPacket(
+      'run-1',
+      'url:https://city.gov/item-5.pdf',
+      packet,
+      SIGNAL,
+    )
     // Same run, different document: the second is a real parse.
     expect(packet).toHaveBeenCalledTimes(2)
     expect(agendaPacketCacheStats().entries).toBe(2)
@@ -73,6 +80,7 @@ describe('agendaPacketCache', () => {
         'run-1',
         `url:https://city.gov/${index}`,
         bytes,
+        SIGNAL,
       )
       expect(result.ok).toBe(true)
     }
@@ -80,6 +88,7 @@ describe('agendaPacketCache', () => {
       'run-1',
       'url:https://city.gov/one-too-many',
       bytes,
+      SIGNAL,
     )
     expect(over).toEqual({ ok: false, reason: 'run_parse_limit' })
     // The budget is enforced before the work, not after.
@@ -88,9 +97,11 @@ describe('agendaPacketCache', () => {
 
   it('does not count a cached read against the budget', async () => {
     const bytes = vi.fn(async () => ok(pdfWith('Packet')))
-    await parsedPacket('run-1', 'upload:a.pdf', bytes)
+    await parsedPacket('run-1', 'upload:a.pdf', bytes, SIGNAL)
     for (let index = 0; index < 20; index += 1) {
-      expect((await parsedPacket('run-1', 'upload:a.pdf', bytes)).ok).toBe(true)
+      expect(
+        (await parsedPacket('run-1', 'upload:a.pdf', bytes, SIGNAL)).ok,
+      ).toBe(true)
     }
     expect(bytes).toHaveBeenCalledTimes(1)
   })
@@ -98,9 +109,9 @@ describe('agendaPacketCache', () => {
   it('expires an entry after its TTL and parses again', async () => {
     vi.useFakeTimers()
     const bytes = vi.fn(async () => ok(pdfWith('Packet')))
-    await parsedPacket('run-1', 'upload:a.pdf', bytes)
+    await parsedPacket('run-1', 'upload:a.pdf', bytes, SIGNAL)
     vi.advanceTimersByTime(ENTRY_TTL_MS + 1)
-    await parsedPacket('run-1', 'upload:a.pdf', bytes)
+    await parsedPacket('run-1', 'upload:a.pdf', bytes, SIGNAL)
     expect(bytes).toHaveBeenCalledTimes(2)
   })
 
@@ -108,13 +119,13 @@ describe('agendaPacketCache', () => {
     const bytes = vi.fn(async () => ok(pdfWith('Packet')))
     // Fill to the cap with one entry per run, then add one more.
     for (let index = 0; index <= MAX_CACHED_RUNS; index += 1) {
-      await parsedPacket(`run-${index}`, 'upload:a.pdf', bytes)
+      await parsedPacket(`run-${index}`, 'upload:a.pdf', bytes, SIGNAL)
     }
     const stats = agendaPacketCacheStats()
     expect(stats.entries).toBeLessThanOrEqual(MAX_CACHED_RUNS)
     // The first run is gone, so asking for it again is a real parse.
     const before = bytes.mock.calls.length
-    await parsedPacket('run-0', 'upload:a.pdf', bytes)
+    await parsedPacket('run-0', 'upload:a.pdf', bytes, SIGNAL)
     expect(bytes.mock.calls.length).toBe(before + 1)
   })
 
@@ -133,7 +144,7 @@ describe('agendaPacketCache', () => {
 
     await Promise.all(
       Array.from({ length: MAX_CONCURRENT_PARSES + 3 }, (_, index) =>
-        parsedPacket(`run-${index}`, 'upload:a.pdf', bytes),
+        parsedPacket(`run-${index}`, 'upload:a.pdf', bytes, SIGNAL),
       ),
     )
 
@@ -145,7 +156,9 @@ describe('agendaPacketCache', () => {
     const bytes = vi.fn(async () =>
       ok(new Uint8Array(Buffer.from('not a pdf'))),
     )
-    expect(await parsedPacket('run-1', 'upload:bad.pdf', bytes)).toEqual({
+    expect(
+      await parsedPacket('run-1', 'upload:bad.pdf', bytes, SIGNAL),
+    ).toEqual({
       ok: false,
       reason: 'unreadable_pdf',
     })

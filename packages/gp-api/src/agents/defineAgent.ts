@@ -1,3 +1,4 @@
+import type { Prisma } from '@/generated/prisma'
 import type { z } from 'zod'
 import type { WorkerContext } from '@/jobs/jobs.registry'
 import type { AgentTool } from './tools/tool'
@@ -44,6 +45,23 @@ export type AgentDefinition<
     run: { runId: string; input: z.infer<I>; error: string | null },
     context: WorkerContext,
   ) => Promise<void>
+  // A shape change superseded this run and started `successorRunId` from the
+  // same input in the same transaction. An agent whose product binds a run to
+  // something (a stored document, a slot row) has to move that binding to the
+  // successor here, or the successor runs with nothing pointing at it and the
+  // product treats it as a run it never dispatched. Called inside the
+  // transaction that creates the successor, so the binding and the run it
+  // names commit together.
+  onSuperseded?: (
+    args: {
+      runId: string
+      successorRunId: string
+      // The stored input, unparsed: defineAgent parses it with the agent's own
+      // schema exactly as it does for onFailure.
+      input: unknown
+    },
+    tx: Prisma.TransactionClient,
+  ) => Promise<void>
 }
 
 // Erases the definition's own input and output types so every agent fits one
@@ -55,7 +73,7 @@ export const defineAgent = <
 >(
   definition: AgentDefinition<I, O>,
 ): AgentDefinition => {
-  const { onFailure, ...rest } = definition
+  const { onFailure, onSuperseded, ...rest } = definition
   return {
     ...rest,
     onArtifact: async (artifact, run, context) =>
@@ -73,6 +91,20 @@ export const defineAgent = <
             error: run.error,
           },
           context,
+        ),
+    }),
+    ...(onSuperseded && {
+      // Parsed here, once, from the stored JSON — the same way onFailure is.
+      // The engine hands over whatever `AgentRun.input` holds, not a shape it
+      // has already validated.
+      onSuperseded: async (args, tx) =>
+        onSuperseded(
+          {
+            runId: args.runId,
+            successorRunId: args.successorRunId,
+            input: definition.input.parse(args.input),
+          },
+          tx,
         ),
     }),
   }
