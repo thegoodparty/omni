@@ -192,7 +192,7 @@ const DashboardLayout = ({
           <DashboardMenu pathname={currentPath} />
         </Sidebar>
       )}
-      <SidebarInset className="bg-page">
+      <SidebarInset className="bg-muted">
         {!hideMenu && <MobileMenuTrigger />}
         <ImpersonationBanner />
         <ElectedOfficeTermDatesModalController />
