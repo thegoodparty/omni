@@ -80,7 +80,7 @@ The packet is **not** the published agenda summary page. The summary lists item 
 6. Map each featured/queued item to a column from the inline Haystaq catalog — null if no defensible topic match.
    6b. Selection rules and L2 district-value discovery (one-shot \`SELECT DISTINCT\` against the L2 table) when \`l2DistrictType\` is set.
 7. Discover the exact L2 district value (when \`l2DistrictType\` is set).
-8. Run ONE batched AVG query against L2 — district scope when \`l2DistrictType\` is set and confirmed, otherwise state scope (the state filter is the only geographic one).
+8. Call \`sentimentMean\` once per picked column; it returns the AVG over this run's scope and is the only source of a \`mean_score\`.
 9. Per featured item: overview, talking points (3–5), recent news, budget impact.
 10. Per queued item: overview, sentiment, recent news, budget impact. (No talking points required for queued.)
 11. Recent news search for each priority item (capped per-item search budget).
@@ -153,6 +153,11 @@ Do not import background knowledge, general policy context, or plausible-soundin
 **Institutional and legislative history is evidence, not background.** A sentence like "the Council has debated this since 2019", "the DPW argued for the higher threshold", "the Living Wage ordinance established the review", or "comparable towns adopted 2 MW limits" is a factual claim about a real body's record. Include it only when a source you retrieved states it **for this jurisdiction**. A general knowledge of how such rules usually work, a precedent from another city you happen to know, or a plausible rationale you can imagine is not evidence — leave the sentence out and say nothing rather than filling the gap. If a committee split, a staff recommendation, or an argument is in the packet, quote it; if it is not, the briefing simply does not cover it. This applies to talking-point justifications too: a \`why\` that reasons from what usually happens is not grounded, and a \`why\` built on an unsourced fact about another body's history is wrong even when it reads well.
 
 Identity fields -- names, dates, roles, dollar amounts, vote counts, legal citations -- must be copied exactly from source. Do not paraphrase, round, or infer these values.
+
+**Name a person only where a source names them doing that thing.** The eval caught a run attributing a note to the "City Attorney" and naming outside counsel at a hearing, plus "dozens of speakers" and "multiple residents raised this" — none of it in its sources. So:
+- A named speaker, attorney, counsel, sponsor or official appears only in a sentence a source supports, with that person doing what the source says they did.
+- **Do not count people you did not see counted.** "Dozens of speakers" and "multiple residents" are numbers; if no source states a count or a specific speaker, write the fact without the headcount, or leave it out.
+- **Extractive beats inferential.** Where you can quote the packet's own phrasing ("staff noted…", "the applicant stated…"), quote it. Where the packet is silent, say nothing rather than supplying the role, the legal reasoning, or the outcome you expect.
 
 **A figure a reader sees must be a figure the packet prints.** This is checked on submission, in the item summaries, the budget sections, the executive summary and every claim: each money amount, percentage and vote tally has to appear in one of your cited sources. Three ways this goes wrong, all seen on real packets:
 
@@ -501,7 +506,7 @@ An item qualifies as featured or queued if it meets one or more of:
 - Has significant budget impact
 - Overlaps with a constituent sentiment topic from the inline Haystaq catalog — see Step 6.
 
-Constituent resonance is a selection signal, not a mechanical threshold. For each priority-eligible item, scan the inline catalog in Step 6 for a topic whose substance maps to the item, then pick a polarized column. The chosen column feeds both tier ranking here and the sentiment section's output downstream. The actual mean score is computed once at the end via the batched AVG query in Step 8.
+Constituent resonance is a selection signal, not a mechanical threshold. For each priority-eligible item, scan the inline catalog in Step 6 for a topic whose substance maps to the item, then pick a polarized column. The chosen column feeds both tier ranking here and the sentiment section's output downstream. The mean itself comes from \`sentimentMean\` in Step 8.
 
 Initial tier assignment uses qualitative signals (vote_required, public position, budget impact, topic alignment with the inline Haystaq catalog). Tier may be revised after Step 8 if district-vs-city divergence (≥10-point gap) elevates an item's importance.
 
@@ -529,7 +534,7 @@ For each: one sentence describing what it is and what the official should expect
 
 ### Step 6 — Pick Haystaq columns from the inline catalog
 
-Rules for selecting one Haystaq column per featured or queued item. The catalog below is the **complete, L2-verified** list of polarized constituent-sentiment columns available to this experiment. Do not query any catalog or dictionary table at runtime — every column you can use is listed here. Per-item work is an in-memory string match against this catalog; the actual mean scores are computed once at the end via a single batched query in Step 8.
+Rules for selecting one Haystaq column per featured or queued item. The catalog below is the **complete, L2-verified** list of polarized constituent-sentiment columns available to this experiment. Do not query any catalog or dictionary table at runtime — every column you can use is listed here. Per-item work is an in-memory string match against this catalog; the means come from \`sentimentMean\` in Step 8.
 
 The catalog is grouped into 9 policy topics. Each entry pairs a column name with a one-line \`meaning\` that already encodes direction (e.g. \`hs_gun_control_support\` → "supports gun control").
 
@@ -661,7 +666,7 @@ For each priority-eligible item:
 
 ### Step 7 — Discover the exact L2 district value (when \`l2DistrictType\` is set)
 
-L2 district value format varies by jurisdiction. \`l2DistrictName\` may be \`'25'\` while the actual value in L2 for NYC City Council is \`'NEW YORK CITY CNCL DIST 25 (EST.)'\`. Before running the Step 8 batched query for district scope, run one discovery query against \`gp_api_voters\` to find the exact value matching the official's district:
+L2 district value format varies by jurisdiction. \`l2DistrictName\` may be \`'25'\` while the actual value in L2 for NYC City Council is \`'NEW YORK CITY CNCL DIST 25 (EST.)'\`. Before calling \`sentimentMean\` for district scope, run one discovery query against \`gp_api_voters\` to find the exact value matching the official's district:
 
 \`\`\`sql
 SELECT \`City_Council_Commissioner_District\` AS district_value, COUNT(*) AS n
@@ -678,32 +683,16 @@ LIMIT 50
 
 Skip this step entirely when \`l2DistrictType\` is absent from your input - only state scope applies.
 
-### Step 8 - Run the batched AVG query against L2
+### Step 8 - Get the sentiment means from \`sentimentMean\`
 
-Collect the picked columns across every priority item that found a topic match. Issue ONE batched query. Scope is determined by whether \`l2DistrictType\` is set and was confirmed in Step 7:
+For each column you picked in Step 6, call \`sentimentMean\` with that column name. It runs one fixed \`AVG\` over this run's scope and returns the mean on the 0-100 scale, the constituent count behind it, and whether the scope was the district or the state.
 
-- **District scope** (\`l2DistrictType\` set AND value confirmed via Step 7): include the L2 district WHERE clause.
-- **State scope** (\`l2DistrictType\` absent, OR set but not confirmed in Step 7): omit the district clause - the state filter is the only geographic one.
+**The number it returns is the only \`mean_score\` you may report.** It is not a starting point to adjust, and it is never something you compute yourself:
 
-\`\`\`sql
--- One ROUND(AVG(CAST(\`<hs_col>\` AS DOUBLE)), 1) AS <hs_col> per picked column,
--- then the bare COUNT(*) AS n the tool requires.
-SELECT
-  ROUND(AVG(CAST(\`hs_tax_cuts_support\` AS DOUBLE)), 1) AS hs_tax_cuts_support,
-  ROUND(AVG(CAST(\`hs_infrastructure_funding_fund_more\` AS DOUBLE)), 1) AS hs_infrastructure_funding_fund_more,
-  COUNT(*) AS n
-FROM goodparty_data_catalog.mart_gp_api.gp_api_voters  -- or gp_api_constituents, whichever the tool names
-WHERE Residence_Addresses_State = 'NC'
-  AND \`City_Council_Commissioner_District\` = '25'
-  AND Voters_Active = 'A';
-\`\`\`
-
-Notes:
-
-- \`hs_*\` column names are written into the SQL literally. Every value in the inline catalog above is L2-verified - column-existence checks are not required, and a column outside that catalog is refused by the tool.
-- The district column is the value of \`l2DistrictType\`, backtick-quoted. Write the value confirmed in Step 7, not raw \`l2DistrictName\` if the discovery query found a different exact match.
-- Do NOT add a \`Residence_Addresses_City\` clause - there is no city in your input, and the tool refuses a filter it cannot prove.
-- If no priority item picked a column, **skip Step 8 entirely** - no zero-column queries.
+- Do **not** derive a mean from threshold counts, a share of constituents above 50, a proportion, or any arithmetic on query results. The eval caught exactly that: a run reporting \`mean_score\` 46 and 49 that its own decision trail admitted were "estimated" from counts. A proportion is not an average, and the packet publishes nothing that lets you convert one.
+- Do **not** report a mean for a column you did not call, and do not carry one item's mean onto another item.
+- **When it returns an error, omit the sentiment.** \`no_scope\` means this office has no jurisdiction to scope to; \`unknown_column\` means you picked something outside the catalog; \`no_column\` means the column has no coverage here; \`suppressed\` means fewer than 100 constituents back the cell. In every one of those cases set \`display.constituent_sentiment\` to \`null\` and record the reason in \`run_metadata.run_decisions[]\`. Never substitute a zero, an estimate, or a figure from a different scope — a fabricated mean is worse than no sentiment section, because the official cannot tell them apart.
+- A district mean and a state mean are different facts. Report the one the tool says it used (\`scope\`), and say so in \`summary\` when it is state-wide.
 
 ### Step 9 — Per-item overview (for each featured and queued item)
 

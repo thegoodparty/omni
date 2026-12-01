@@ -378,6 +378,9 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       ...(definition.dataRequiredUnless && {
         dataRequiredUnless: definition.dataRequiredUnless,
       }),
+      ...(definition.validateOutput && {
+        validateOutput: definition.validateOutput,
+      }),
       toolContext: {
         runId: run.id,
         organizationSlug: run.organizationSlug,

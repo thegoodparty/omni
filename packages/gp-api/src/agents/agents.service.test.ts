@@ -169,6 +169,79 @@ describe('AgentsService', () => {
     artifacts = []
   })
 
+  it("refuses an output the agent's own validateOutput rejects, in the loop", async () => {
+    // Proves the wiring, not just the hook: the loop must call it, the refusal
+    // must reach the model as a fixable message, and the run must still finish
+    // once the model submits something valid. A hook the engine never calls is
+    // exactly the "by construction" gap this exists to close.
+    const refusals: string[] = []
+    const input = await seedOrg('agents-validate')
+    AGENTS.validatedAgent = defineAgent({
+      input: InputSchema,
+      output: OutputSchema,
+      model: 'claude-sonnet-4-6',
+      prompt: 'Submit twice.',
+      tools: {},
+      validateOutput: (output) => {
+        if (output.summary === 'invented') {
+          refusals.push(output.summary)
+          return 'That summary was never returned by a tool; submit the real one.'
+        }
+        return null
+      },
+      onArtifact: async (artifact, run) => {
+        artifacts.push({ runId: run.runId, topic: run.input.topic, artifact })
+      },
+    })
+
+    // First submit is refused, the second is accepted.
+    let submitCount = 0
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        submitCount += 1
+        const result = toolCall('submitOutput', {
+          output: { summary: submitCount === 1 ? 'invented' : 'all about it' },
+        })
+        return {
+          stream: simulateReadableStream<LanguageModelV3StreamPart>({
+            chunks: [
+              { type: 'stream-start', warnings: [] },
+              ...result.content.flatMap((part) =>
+                part.type === 'tool-call' ? [part] : [],
+              ),
+              {
+                type: 'finish',
+                finishReason: result.finishReason,
+                usage: result.usage,
+              },
+            ],
+          }),
+        }
+      },
+    })
+    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+      model,
+      modelId: 'claude-sonnet-4-6',
+      provider: 'anthropic',
+    })
+
+    try {
+      const { runId } = await service.app
+        .get(AgentsService)
+        .run('validatedAgent', input)
+      await service.jobs.settle()
+
+      const run = await service.prisma.agentRun.findUniqueOrThrow({
+        where: { id: runId },
+      })
+      expect(refusals).toEqual(['invented'])
+      expect(run.artifact).toEqual({ summary: 'all about it' })
+      expect(run.status).toBe(AgentRunStatus.completed)
+    } finally {
+      delete AGENTS.validatedAgent
+    }
+  })
+
   it('runs the agent as a job, one AgentMessage row per message, and saves the artifact', async () => {
     const calls = scriptedModel()
     const input = await seedOrg('agents-run')

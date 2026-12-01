@@ -68,6 +68,29 @@ const SubmitResultSchema = z.object({
 // Every warehouse tool reports its outcome as `ok`, so this reads what the run
 // actually got back rather than what it asked for: a rejected query, a timeout
 // and a warehouse error all carry `ok: false`.
+export type ObservedToolResult = { toolName: string; value: unknown }
+
+// Every tool result in the run's messages, including the rows a killed attempt
+// left behind (a resume reloads them).
+export const observedToolResults = (
+  messages: ModelMessage[],
+): ObservedToolResult[] => {
+  const found: ObservedToolResult[] = []
+  for (const message of messages) {
+    if (typeof message.content === 'string') continue
+    for (const part of message.content) {
+      const result = WarehouseResultSchema.safeParse(part)
+      if (result.success) {
+        found.push({
+          toolName: result.data.toolName,
+          value: result.data.output.value,
+        })
+      }
+    }
+  }
+  return found
+}
+
 export const warehouseQuerySucceeded = (value: unknown): boolean =>
   isRecord(value) && value.ok === true
 
@@ -195,6 +218,13 @@ export type AgentLoopArgs = {
   // The agent's anti-fabrication carve-out (defineAgent.ts). Absent means the
   // gate never applies, which is every agent that reads no warehouse table.
   dataRequiredUnless?: { field: string; values: readonly string[] }
+  // The agent's own submit-time check against the results this run saw. Return
+  // a message to refuse the submission (the model may fix and retry), or null
+  // to accept.
+  validateOutput?: (
+    output: unknown,
+    observed: readonly ObservedToolResult[],
+  ) => string | null
   toolContext: Omit<ToolContext, 'stepKey'>
   savedSteps: number
   maxSteps: number
@@ -272,8 +302,21 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
           `and read its result before calling ${SUBMIT_TOOL} again.`,
       )
     }
+    // The agent's own check on the output against the results it saw. A refusal
+    // is the same shape as the two gates above: the model is told what is wrong
+    // and may fix it, rather than the run failing.
+    if (args.validateOutput) {
+      const refusal = args.validateOutput(parsed.data, observed)
+      if (refusal !== null) {
+        throw new ToolRefusalError('unsupported', refusal)
+      }
+    }
     return 'accepted'
   }
+  // Every tool result this run has seen, including rows a killed attempt left
+  // behind, so a validator can check an output against what was actually
+  // returned rather than against what the model says it returned.
+  const observed: ObservedToolResult[] = observedToolResults(messages)
   const tools: ToolSet = {
     [SUBMIT_TOOL]: tool({
       description:
@@ -298,6 +341,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
           ...args.toolContext,
           stepKey: stepKey(name),
         })
+        observed.push({ toolName: name, value })
         if (warehouseTools.includes(name) && warehouseQuerySucceeded(value)) {
           warehouseQueries++
         }

@@ -1,5 +1,6 @@
 import type { Prisma } from '@/generated/prisma'
 import type { z } from 'zod'
+import type { ObservedToolResult } from './aiSdkLoop'
 import type { WorkerContext } from '@/jobs/jobs.registry'
 import type { AgentTool } from './tools/tool'
 
@@ -29,6 +30,15 @@ export type AgentDefinition<
   // than derived, because gp-api's manifest is only the input and output
   // schemas, and the carve-out's values are the agent's own vocabulary.
   dataRequiredUnless?: { field: string; values: readonly string[] }
+  // The agent's own check on a submitted output, against the tool results the
+  // run actually saw (`observedToolResults`). Return a message to refuse the
+  // submission — the model is told what is wrong and may fix it — or null to
+  // accept. Unlike the schema and no-data gates this is the agent's own rule,
+  // so it lives with the agent. Absent means no such check.
+  validateOutput?: (
+    output: z.infer<O>,
+    observed: readonly ObservedToolResult[],
+  ) => string | null
   // Saves the validated output where the product reads it. It can run twice
   // for one run, so make it an upsert.
   onArtifact: (
@@ -86,7 +96,8 @@ export const defineAgent = <
 >(
   definition: AgentDefinition<I, O>,
 ): AgentDefinition => {
-  const { onFailure, onSuperseded, onSupersedeStart, ...rest } = definition
+  const { onFailure, onSuperseded, onSupersedeStart, validateOutput, ...rest } =
+    definition
   return {
     ...rest,
     onArtifact: async (artifact, run, context) =>
@@ -115,6 +126,21 @@ export const defineAgent = <
           args as { runId: string; input: z.infer<I> },
           tx,
         ),
+    }),
+    ...(validateOutput && {
+      // The engine validated the output against this same schema before calling
+      // the hook, so re-parsing here is what makes the typed shape true rather
+      // than asserted.
+      validateOutput: (output, observed) => {
+        const parsed = definition.output.safeParse(output)
+        // Unparseable is not "acceptable": the engine validated it a moment
+        // ago, so this only fires if the two schemas disagree, and passing it
+        // would silently drop the agent's own check.
+        if (!parsed.success) {
+          return 'The output could not be re-read against its own schema; submit it again.'
+        }
+        return validateOutput(parsed.data, observed)
+      },
     }),
     ...(onSuperseded && {
       // Parsed here, once, from the stored JSON — the same way onFailure is.

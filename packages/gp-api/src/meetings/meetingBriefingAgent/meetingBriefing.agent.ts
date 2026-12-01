@@ -1,82 +1,100 @@
 import { defineAgent } from '@/agents/defineAgent'
+import { isJsonObject } from '@/shared/util/objects.util'
+import type { ObservedToolResult } from '@/agents/aiSdkLoop'
 import { checkLink } from '@/agents/tools/checkLink'
 import { fetchPage } from '@/agents/tools/fetchPage'
-import {
-  databricksTool,
-  type DatabricksScope,
-} from '@/agents/tools/queryDatabricks'
+import { databricksTool } from '@/agents/tools/queryDatabricks'
 import { renderPage } from '@/agents/tools/renderPage'
-import type { ToolContext } from '@/agents/tools/tool'
 import { webSearch } from '@/agents/tools/webSearch'
-import { OrganizationsService } from '@/organizations/services/organizations.service'
-import { peopleTable as peopleTableFor } from '@/peopleDb/databricks/databricksVoterSql.util'
-import { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
-import { PrismaService } from '@/prisma/prisma.service'
 import {
   lockBriefingSlot,
   MeetingBriefingsService,
 } from '../services/meetingBriefings.service'
 import { getOfficeContext } from './getOfficeContext.tool'
+import {
+  meetingBriefingDatabricksScope,
+  meetingBriefingDatabricksTables,
+} from './meetingBriefingScope'
+
+export {
+  meetingBriefingDatabricksScope,
+  meetingBriefingDatabricksTables,
+} from './meetingBriefingScope'
 import { MEETING_BRIEFING_PROMPT } from './meetingBriefing.prompt'
 import { readAgenda } from './readAgenda.tool'
+import { sentimentMean } from './sentimentMean.tool'
 import {
   MeetingBriefingInputSchema,
   MeetingBriefingOutputSchema,
   toMeetingBriefingArtifact,
 } from './meetingBriefing.schema'
 
-const L2_COLUMN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
-
-// Use the org's mart view: gp-api's SELECT grant does not cover raw dbt models.
-export const meetingBriefingDatabricksTables = async (
-  ctx: ToolContext,
-): Promise<string[]> => {
-  const organization = await ctx
-    .get(OrganizationsService)
-    .client.organization.findUnique({ where: { slug: ctx.organizationSlug } })
-  if (!organization) return []
-  const dataset = await ctx.get(PeopleDatasetService).resolve(organization)
-  return [peopleTableFor(dataset)]
+// A successful `sentimentMean` result, narrowed from the opaque tool value.
+const isMeanResult = (
+  value: unknown,
+): value is {
+  ok: true
+  column: string
+  mean_score: number
+  voter_count: number
+  scope: string
+} => {
+  if (!isJsonObject(value)) return false
+  const record = value
+  return (
+    record['ok'] === true &&
+    typeof record['column'] === 'string' &&
+    typeof record['mean_score'] === 'number' &&
+    typeof record['voter_count'] === 'number'
+  )
 }
 
-// The run's own input, read by run id, never anything the model sends. The
-// dispatcher built it from the org's serve context, so it is the office's own
-// state and L2 district; a run with no valid input refuses every query.
-const runInput = async (
-  ctx: ToolContext,
-): Promise<{
-  state: string
-  district: { column: string; value: string } | null
-} | null> => {
-  const run = await ctx.get(PrismaService).agentRun.findUnique({
-    where: { id: ctx.runId },
-    select: { input: true, organizationSlug: true },
-  })
-  if (!run || run.organizationSlug !== ctx.organizationSlug) return null
-  const input = MeetingBriefingInputSchema.safeParse(run.input)
-  if (!input.success) return null
-  const { state, l2DistrictType, l2DistrictName } = input.data
-  if (Boolean(l2DistrictType) !== Boolean(l2DistrictName)) return null
-  const district =
-    l2DistrictType && l2DistrictName && L2_COLUMN_NAME.test(l2DistrictType)
-      ? { column: l2DistrictType, value: l2DistrictName }
-      : null
-  return { state, district }
+// Every reported mean must be one `sentimentMean` actually returned.
+//
+// The tool makes a real number available; nothing stopped the model typing a
+// different one. The eval caught exactly that — a mean its own decision trail
+// admitted was "estimated" from threshold counts. So at submit time the output
+// is checked against the tool results this run saw: a `mean_score` with no
+// matching result (or a different column/scope) is refused, in the loop, where
+// the model can fix it.
+export const unsupportedMeanRefusal = (
+  items: ReadonlyArray<{
+    id: string
+    display: {
+      constituent_sentiment?: {
+        haystaq_column: string
+        mean_score: number
+        voter_count: number
+      } | null
+    }
+  }>,
+  observed: readonly ObservedToolResult[],
+): string | null => {
+  const results = observed
+    .filter((result) => result.toolName === 'sentimentMean')
+    .flatMap((result) => (isMeanResult(result.value) ? [result.value] : []))
+  for (const item of items) {
+    const sentiment = item.display.constituent_sentiment
+    if (!sentiment) continue
+    const match = results.some(
+      (result) =>
+        result.column === sentiment.haystaq_column &&
+        result.mean_score === sentiment.mean_score &&
+        result.voter_count === sentiment.voter_count,
+    )
+    if (!match) {
+      return (
+        `items[${item.id}].display.constituent_sentiment reports ` +
+        `mean_score ${sentiment.mean_score} for ${sentiment.haystaq_column}, ` +
+        `which no sentimentMean result in this run returned. Call ` +
+        `sentimentMean with that column and report the mean it gives you, ` +
+        `or set the section to null.`
+      )
+    }
+  }
+  return null
 }
 
-// A half L2 pair, or no state, refuses every query: a briefing's sentiment is
-// either its own district's or its state's, and never a guess between them.
-export const meetingBriefingDatabricksScope = async (
-  ctx: ToolContext,
-): Promise<DatabricksScope | null> => {
-  const input = await runInput(ctx)
-  if (!input) return null
-  return { state: input.state, district: input.district }
-}
-
-// The meeting_briefing experiment on gp-api's own agents. The manifest's model
-// is "sonnet" with thinking off, and its scope.data_required_unless carve-out
-// is declared below: a run that reads no data may still submit a placeholder.
 export const meetingBriefingAgent = defineAgent({
   input: MeetingBriefingInputSchema,
   output: MeetingBriefingOutputSchema,
@@ -93,6 +111,7 @@ export const meetingBriefingAgent = defineAgent({
     checkLink,
     renderPage,
     readAgenda,
+    sentimentMean,
     queryDatabricks: databricksTool({
       tables: meetingBriefingDatabricksTables,
       maxRows: 50_000,
@@ -104,6 +123,8 @@ export const meetingBriefingAgent = defineAgent({
       scope: meetingBriefingDatabricksScope,
     }),
   },
+  validateOutput: (output, observed) =>
+    unsupportedMeanRefusal(output.items, observed),
   onArtifact: (output, run, { get }) =>
     get(MeetingBriefingsService).onBriefingArtifact(
       { runId: run.runId, organizationSlug: run.input.organizationSlug },
