@@ -79,6 +79,8 @@ export const parsePdfTextInWorker = async (
   }
 
   const worker = new Worker(pdfTextWorkerPath(), {
+    // The API preloads its telemetry SDK; a short-lived parser must not.
+    execArgv: [],
     workerData: {
       bytes: new Uint8Array(buffer),
       maxPages: options.maxPages,

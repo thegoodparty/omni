@@ -92,7 +92,10 @@ await agentsService.run('myAgent', { organizationSlug, topic })
 ## Web tools
 
 `webSearch` is Brave Web Search, the endpoint and `BRAVE_API_KEY` the
-ordinance flow already uses. The key is read at call time, so a missing key
+ordinance flow already uses. Its 8-result default is the tool's; `braveSearch`
+is the same request with a caller-chosen breadth (up to
+`MAX_BRAVE_RESULTS` = 20, Brave's own ceiling), which the ordinance reader uses
+for its focused `site:` queries without changing what any other agent gets. The key is read at call time, so a missing key
 is a tool result the model can work around rather than a boot failure. It is
 the only search an agent gets: there is no provider-side web search, which
 hands back opaque content the agent could not fetch and therefore could not
