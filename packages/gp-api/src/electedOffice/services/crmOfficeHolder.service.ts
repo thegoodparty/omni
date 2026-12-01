@@ -12,9 +12,10 @@ import { isPreparedOffice } from '../util/electedOffice.util'
 
 const CONTACT_OBJECT_TYPE = '0-1'
 const COMPANY_OBJECT_TYPE = '0-2'
-const OFFICE_HOLDER_ID_PROPERTY = 'gp_api_elected_office_id'
+// Exported for the one-off Office Holder backfill, which reads HubSpot by it.
+export const OFFICE_HOLDER_ID_PROPERTY = 'gp_api_elected_office_id'
 
-type OfficeHolderConfig = {
+export type OfficeHolderConfig = {
   objectTypeId: string
   contactAssociationTypeId: number
   companyAssociationTypeId: number
@@ -25,15 +26,17 @@ const parseTypeId = (raw: string | undefined): number | null => {
   return Number.isInteger(id) ? id : null
 }
 
-const getOfficeHolderConfig = (): OfficeHolderConfig | null => {
-  const objectTypeId = process.env.HUBSPOT_OFFICE_HOLDER_OBJECT_TYPE_ID
+export const getOfficeHolderConfig = (
+  env: NodeJS.ProcessEnv = process.env,
+): OfficeHolderConfig | null => {
+  const objectTypeId = env.HUBSPOT_OFFICE_HOLDER_OBJECT_TYPE_ID
   const contactAssociationTypeId = parseTypeId(
-    process.env.HUBSPOT_OFFICE_HOLDER_CONTACT_ASSOCIATION_TYPE_ID,
+    env.HUBSPOT_OFFICE_HOLDER_CONTACT_ASSOCIATION_TYPE_ID,
   )
   const companyAssociationTypeId = parseTypeId(
-    process.env.HUBSPOT_OFFICE_HOLDER_COMPANY_ASSOCIATION_TYPE_ID,
+    env.HUBSPOT_OFFICE_HOLDER_COMPANY_ASSOCIATION_TYPE_ID,
   )
-  return process.env.HUBSPOT_OFFICE_HOLDER_SYNC_ENABLED === 'true' &&
+  return env.HUBSPOT_OFFICE_HOLDER_SYNC_ENABLED === 'true' &&
     objectTypeId &&
     contactAssociationTypeId !== null &&
     companyAssociationTypeId !== null
