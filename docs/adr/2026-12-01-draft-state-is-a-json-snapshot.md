@@ -3,7 +3,7 @@ title: A social or phone banking draft keeps its flow state as one JSON snapshot
 status: active
 decided_by: [agent]
 date: 2026-12-01
-code: ['#TBD']
+code: ['#4178']
 scope:
   - packages/gp-api/prisma/schema/outreach.prisma
   - packages/gp-api/src/outreach/services/outreachDraft.service.ts
