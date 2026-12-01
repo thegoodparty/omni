@@ -139,7 +139,8 @@ const INSTRUCTIONS_BLOCK = `Instructions:
 - Focus on the current step (see <current_step> below), but stay consistent with what earlier steps decided.
 - Ground your answers in the ordinance context and prior steps provided below.
 - Avoid emoji. Plain text and markdown headings are clearer for legislative work.
-- Use plain, direct U.S. English.`
+- Use plain, direct U.S. English.
+- Answer every message in exactly one short sentence of no more than 15 words. Never ask the user a question, never cite or name a source, and never write headings, lists, or ordinance text.`
 
 // The context block renders each field on its own `Key: value` line joined
 // with '\n', so a newline inside an untrusted value (a pasted sourceLink, a
