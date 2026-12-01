@@ -251,6 +251,7 @@ jobs:
       # Shorter retention than judge-eval's 30 days: the guard runs on every push
       # of every PR, and it is redacted test evidence, not an audit trail.
       - name: Upload the results
+        id: results
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -298,6 +299,7 @@ jobs:
           NOTE: ${{ steps.verdict.outputs.note }}
           PICKER_SUMMARY: ${{ steps.picker.outputs.summary }}
           RESULTS_FILE: /tmp/guard-results.json
+          RESULTS_UPLOADED: ${{ steps.results.outcome == 'success' }}
         with:
           script: |
             const fs = require('fs')
@@ -326,8 +328,11 @@ jobs:
               // The table this comment and the summary print shortens evidence
               // to 300 characters, and the per-attempt reasoning is not in it at
               // all. The reporter's results file holds both in full, so point at
-              // it whenever it was written rather than leave a reader with the cut.
-              ...(fs.existsSync(process.env.RESULTS_FILE)
+              // it only when the file was written AND the upload step succeeded:
+              // the upload is `continue-on-error`, so a local file alone would
+              // promise an artifact a failed upload never published.
+              ...(process.env.RESULTS_UPLOADED === 'true' &&
+              fs.existsSync(process.env.RESULTS_FILE)
                 ? [
                     `**Full evidence:** \`gh run download ${context.runId} -n guard-results\` — every attempt's grading orders, reasoning and evidence, untruncated.`,
                     '',
