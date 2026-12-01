@@ -6,17 +6,23 @@ rewrites them into other states, and deletes them. It never touches a real
 organization. TDD: ClickUp doc `2ky4jq2q-145653` (Implementation Notes
 `2ky4jq2q-145673`).
 
-## Endpoints (all `TestModeGuard`, all live in prod)
+## Endpoints (all live in prod)
 
 | Route                                      | Purpose                                                                                         |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `GET /v1/test-mode/access`                 | `{ allowed }` for the current session; the only route without `TestModeGuard`                   |
 | `GET /v1/test-mode`                        | The user's test orgs, plus the current preset per family for the active org                     |
 | `POST /v1/test-mode/organizations`         | Create a test campaign or test elected office on a real race, in a preset bundle                |
 | `POST /v1/test-mode/apply`                 | Apply one family preset to the active (`X-Organization-Slug`) test org                          |
 | `DELETE /v1/test-mode/organizations/:slug` | Delete a test org (cascade), refusing on a real subscription, live domain or in-flight outreach |
 
-`TestModeGuard` authorizes on the **session** user (`req.user`): internal email,
-not impersonating, and not an M2M or agent token. Every write 409s unless the
+Every route except `/access` is behind `TestModeGuard`, which authorizes on
+the **session** user (`req.user`): internal email, not impersonating, and not
+an M2M or agent token. The check is `canUseTestMode` in
+`guards/TestMode.guard.ts`. `GET /v1/test-mode/access`
+(`testModeAccess.controller.ts`) returns that same check so the webapp shows
+the panel only to sessions the guard admits (ENG-11800). It lives in its own
+controller so `TestModeController` keeps the guard at class level. Every write 409s unless the
 target org carries
 `Organization.testModeCreatedAt`.
 

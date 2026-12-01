@@ -2057,6 +2057,8 @@ export {
   type TestModeActiveOrganization,
   TestModeStateSchema,
   type TestModeState,
+  TestModeAccessSchema,
+  type TestModeAccess,
 } from './testMode/testMode.schema'
 
 export {

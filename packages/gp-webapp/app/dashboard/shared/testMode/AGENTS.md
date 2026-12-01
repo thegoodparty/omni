@@ -8,18 +8,26 @@ before changing what a preset does.
 
 ## Files
 
-| File                   | Role                                                                                     |
-| ---------------------- | ---------------------------------------------------------------------------------------- |
-| `TestModeMenuItem.tsx` | Sidebar button, rendered in the `DashboardMenu` footer (desktop only)                    |
-| `TestModeSheet.tsx`    | Create form (campaign or elected office, both on a real race), org list, family presets  |
-| `useTestMode.ts`       | React Query hooks over `GET/POST/DELETE /v1/test-mode*` and the post-mutation navigation |
+| File                   | Role                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `TestModeMenuItem.tsx` | Sidebar button, rendered in the `DashboardMenu` footer (desktop only)                                                    |
+| `TestModeSheet.tsx`    | Create form (campaign or elected office, both on a real race), org list, family presets                                  |
+| `useTestMode.ts`       | React Query hooks over `GET/POST/DELETE /v1/test-mode*` (including `useTestModeAccess`) and the post-mutation navigation |
 
 ## Gates
 
-- The item renders only when the email ends in `@goodparty.org`.
-  `@test.goodparty.org` accounts do not see it, though gp-api's
-  `TestModeGuard` would let them through (`isInternalUser` covers both
-  domains). The UI gate is the narrower one on purpose.
+- gp-api decides who may use Test mode. The item renders only when
+  `GET /v1/test-mode/access` answers `allowed: true`, and that route runs
+  `TestModeGuard`'s own check (`canUseTestMode`). Do not add a client-side
+  rule that can show the item when the API would refuse it: an email check
+  alone showed it during an impersonation of a `@goodparty.org` account, and
+  every read then 403'd (ENG-11800).
+- The email check (`@goodparty.org`) only narrows. It keeps candidates from
+  sending the access read, and keeps `@test.goodparty.org` accounts out of
+  the item, though `TestModeGuard` would let them through (`isInternalUser`
+  covers both domains).
+- `TestModeSheet` stays mounted while closed, so `useTestMode` reads
+  `GET /v1/test-mode` only while the sheet is open.
 
 ## Gotchas
 

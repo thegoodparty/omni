@@ -180,3 +180,11 @@ export const TestModeStateSchema = z.object({
   active: TestModeActiveOrganizationSchema.nullable(),
 })
 export type TestModeState = z.infer<typeof TestModeStateSchema>
+
+// Whether the current session may use Test mode. gp-api answers it with the
+// same check TestModeGuard runs, so the webapp never shows a control the API
+// would refuse (ENG-11800).
+export const TestModeAccessSchema = z.object({
+  allowed: z.boolean(),
+})
+export type TestModeAccess = z.infer<typeof TestModeAccessSchema>

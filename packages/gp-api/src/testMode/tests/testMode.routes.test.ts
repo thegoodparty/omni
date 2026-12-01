@@ -27,6 +27,7 @@ import {
   type PriorityResults,
   panelGoalMembers,
   RaceListItem,
+  TestModeAccess,
   TestModeState,
 } from '@goodparty_org/contracts'
 import { BadGatewayException, HttpStatus } from '@nestjs/common'
@@ -154,6 +155,31 @@ beforeEach(() => {
     service.app.get(ElectedOfficeService),
     'create',
   ) as unknown as ReturnType<typeof vi.fn>
+})
+
+describe('GET /v1/test-mode/access', () => {
+  it('allows a staff session', async () => {
+    const res = await service.client.get<TestModeAccess>('/v1/test-mode/access')
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data).toEqual({ allowed: true })
+  })
+
+  it('answers false, instead of 403, for a session TestModeGuard refuses', async () => {
+    await service.prisma.user.update({
+      where: { id: service.user.id },
+      data: { email: 'candidate@example.com' },
+    })
+
+    const access = await service.client.get<TestModeAccess>(
+      '/v1/test-mode/access',
+    )
+    const state = await service.client.get('/v1/test-mode')
+
+    expect(access.status).toBe(HttpStatus.OK)
+    expect(access.data).toEqual({ allowed: false })
+    expect(state.status).toBe(HttpStatus.FORBIDDEN)
+  })
 })
 
 describe('GET /v1/test-mode', () => {
