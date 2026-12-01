@@ -43,10 +43,11 @@ const HeightTransition = ({
       const prev = last
       last = { h, w }
       if (!armed || !prev || w === 0 || prev.w !== w || prev.h === h) return
+      // Interrupted mid-glide: start from where the wrapper is now, read before
+      // cancel() drops the animated height.
+      const from = anim?.playState === 'running' ? o.offsetHeight : prev.h
       anim?.cancel()
       if (reducedMotion() || typeof o.animate !== 'function') return
-      // Interrupted mid-glide: start from where the wrapper is now.
-      const from = anim?.playState === 'running' ? o.offsetHeight : prev.h
       // Clip to the easing height, leaving room for focus rings.
       const frame = { overflow: 'clip', overflowClipMargin: '8px' }
       anim = o.animate(

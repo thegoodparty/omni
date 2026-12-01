@@ -1,13 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { HeightTransition } from './height-transition'
 
 // jsdom has no layout, ResizeObserver or Web Animations, so the test drives
-// them: it sets the inner block's size, fires the observer, and reads what was
-// passed to animate().
+// them: it sets the inner block's size and the wrapper's mid-glide height,
+// fires the observer, and reads what was passed to animate(). Like the real
+// API, cancel() leaves an animation idle.
 let fire: () => void = () => {}
 let size = { h: 0, w: 0 }
-const animate = vi.fn(() => ({ cancel: vi.fn(), playState: 'running' }))
+let wrapperH: number | null = null
+const animate = vi.fn(() => {
+  const a = { playState: 'running', cancel: () => (a.playState = 'idle') }
+  return a
+})
+const heights = () =>
+  animate.mock.calls.map((c) =>
+    (c as unknown as [Keyframe[]])[0].map((f) => f.height),
+  )
 
 class FakeResizeObserver {
   constructor(cb: () => void) {
@@ -54,7 +63,11 @@ beforeEach(() => {
   reduce(false)
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
     configurable: true,
-    get: () => size.h,
+    get(this: HTMLElement) {
+      return this.dataset.slot === 'height-transition' && wrapperH !== null
+        ? wrapperH
+        : size.h
+    },
   })
   Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
     configurable: true,
@@ -62,6 +75,7 @@ beforeEach(() => {
   })
   HTMLElement.prototype.animate = animate as unknown as HTMLElement['animate']
   animate.mockClear()
+  wrapperH = null
 })
 
 afterEach(() => {
@@ -90,6 +104,31 @@ describe('HeightTransition', () => {
     ]
     expect(frames.map((f) => f.height)).toEqual(['100px', '180px'])
     expect(options).toMatchObject({ duration: 250, easing: 'ease-out' })
+  })
+
+  it('starts an interrupted glide from where the wrapper is', async () => {
+    await setup()
+    await resize(180)
+    wrapperH = 140
+    await resize(220)
+    expect(heights()).toEqual([
+      ['100px', '180px'],
+      ['140px', '220px'],
+    ])
+  })
+
+  it('stops the glide when it unmounts', async () => {
+    render(
+      <HeightTransition>
+        <p>Body</p>
+      </HeightTransition>,
+    )
+    await resize(100)
+    await settle()
+    await resize(180)
+    const glide = animate.mock.results[0]?.value as { playState: string }
+    cleanup()
+    expect(glide.playState).toBe('idle')
   })
 
   it("doesn't animate the first size it measures", async () => {
