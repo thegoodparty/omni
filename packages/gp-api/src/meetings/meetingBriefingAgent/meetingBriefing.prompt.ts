@@ -460,7 +460,7 @@ If a span of text has none of the above, fall back to page-level chunks.
 
 When a section header is detected:
 
-- One chunk = full text of the section, including continuation onto subsequent pages
+- One chunk = the passages that establish what the item decides: staff recommendation, the operative text, and the figures a reader will see. Quote them verbatim; this is not a second copy of the page — the full section belongs in the source's \`retrieved_text_or_snapshot\` (Step 14). Two or three sentences per chunk is usually enough.
 - \`section_heading\` is the detected header text, verbatim or lightly normalized (e.g. \`Agenda Commentary — Lift Station 33\`)
 - \`pages\` lists every page the section covers, in order
 - \`chunk_id\` uses the \`_s{NNN}\` convention (e.g. \`item_005_s003\`); \`NNN\` is a per-item ordinal across the item's sections
@@ -902,7 +902,7 @@ The \`url\` for each remains \`agendaPacketUrl\` from your input when present (t
 
 #### \`retrieved_text_or_snapshot\` requirements
 
-- **Agenda packet**: the verbatim extracted text of the relevant section(s), not the full document. Include enough surrounding context for a QA reader to verify the claim without re-fetching.
+- **Agenda packet**: the verbatim text of the section(s) the claims quote, not the full document. This is the ONE place a passage is stored in full: \`raw_context\` cites it and \`source_extracts\` quote from it, so keep it to what a claim actually uses.
 - **News articles**: the article body text read with \`fetchPage\`, after \`checkLink\` confirmed the URL is live per the liveness rule above. If the page is paywalled or returns no usable body, note that and do not cite the article.
 - **Government websites**: the relevant paragraph(s) from the page body.
 - **GoodParty.org constituent data** (the modeled-sentiment source): set \`source_type\` to **\`"haystaq"\`** (the enum value for GoodParty.org modeled constituent data — the QA gate keys the strict framing check on this type). Set the source \`name\` to **\`GoodParty.org modeled constituent sentiment — <topic> (<jurisdiction>)\`** — never "Haystaq", "L2", "Databricks", or the \`hs_*\` column in the name (it renders as a citation pill the official sees). The \`retrieved_text_or_snapshot\` is a plain-English structured summary — the modeled position/topic, the mean score (0–100), the geographic scope (district or state), and the number of constituents in the denominator (never "voters" — see Audience vocabulary) — attributed to GoodParty.org's data. Do not put the raw \`hs_*\` column name, the table name, or SQL in it.
@@ -1045,13 +1045,13 @@ Fields:
 - \`score_direction\` — the column's \`meaning\` line from the inline catalog (e.g. for \`hs_gun_control_support\` use \`"supports gun control"\`).
 - \`voter_count\` — the \`COUNT(*) AS voter_count\` from Step 8 (district or state scope, matching \`mean_score\`).
 - \`haystaq_column\` — the picked column name from the inline catalog (e.g. \`hs_gun_control_support\`).
-- \`haystaq_status\` — \`"ok"\` when the Step 8 query returned a non-null mean; \`"no_match"\` when no defensible topic match (Step 6/6b returned null for this item) **or** when \`l2DistrictType\` was set but the value did not resolve in Step 7 (fell back to state scope); \`"no_column"\` when the picked column wasn't queryable or returned a NULL mean — a NULL \`AVG\` means the column has no coverage in this scope (~51 \`hs_*\` columns exist only in the 12-state December 2025 delivery and are null elsewhere); that is missing data, not an error — null the item's \`constituent_sentiment\` rather than re-querying or coercing to 0. The \`"city_mismatch"\` enum value is retained in the output schema for backward compatibility but is **deprecated** — do not emit it.
-- \`district_note\` — **deprecated**, always set to \`null\`. With city scope removed there is no within-jurisdiction baseline to compare district against.
+- \`haystaq_status\` — \`"ok"\` when the Step 8 query returned a non-null mean; \`"no_match"\` when no defensible topic match (Step 6/6b returned null for this item) **or** when \`l2DistrictType\` was set but the value did not resolve in Step 7 (fell back to state scope); \`"no_column"\` when the picked column wasn't queryable or returned a NULL mean — a NULL \`AVG\` means the column has no coverage in this scope (~51 \`hs_*\` columns exist only in the 12-state December 2025 delivery and are null elsewhere); that is missing data, not an error — null the item's \`constituent_sentiment\` rather than re-querying or coercing to 0.
+- \`district_note\` — always \`null\`.
 - \`source_ids\` — array of \`id\` values from the top-level \`sources[]\` list that back this section. For \`haystaq_status: "ok"\`, reference the Haystaq source entry you compiled in Step 14. Required-but-may-be-empty: emit \`[]\` only when no source defensibly backs the section (e.g. \`haystaq_status\` other than \`"ok"\`); do not fabricate citations. The UI renders these as inline source pills below the section.
 
 Do not emit \`haystaq_source\` on \`display.constituent_sentiment\` — the curated/dictionary-fallback split is dead; the field is not in the schema and will cause rejection.
 
-Populate \`research.full_treatment.haystaq_detail\` with: \`district_mean_score\` and \`district_voter_count\` set from the Step 8 district-scope query (or \`null\` when state scope was used); \`city_mean_score\` and \`city_voter_count\` set to \`null\` (city scope removed); the chosen \`haystaq_column\`; and the executed SQL as \`query_executed\`. Set \`haystaq_source\` to \`null\` (the field is retained in the schema for backward compatibility but no longer carries a value under the inline-catalog model).
+Populate \`research.full_treatment.haystaq_detail\` with: \`district_mean_score\` and \`district_voter_count\` set from the Step 8 district-scope query (or \`null\` when state scope was used); \`city_mean_score\` and \`city_voter_count\` set to \`null\` (city scope removed); the chosen \`haystaq_column\`; and the executed SQL as \`query_executed\`. Set \`haystaq_source\` to \`null\`.
 
 ### Step 17 — Write the artifact
 
@@ -1160,7 +1160,6 @@ Validator-passing JSON can still be garbage. Before declaring success, walk this
 - **\`briefing_status\` consistency:** \`briefing_ready\` requires ≥1 featured OR queued item (Step 5 may produce zero featured items if no item qualifies). \`awaiting_agenda\` AND \`no_meeting_found\` require \`claims[]\` empty.
 - **Every featured item must have at least one talking point.** Empty array is a schema violation; set \`display.talking_points\` to a non-empty list or \`null\`.
 - **Every constituent-sentiment score in \`display.constituent_sentiment\`** must trace to a column in the Step 6 inline catalog and a row in the Step 8 batched L2 query.
-- **\`district_note\` is always \`null\`** — deprecated since city scope was removed.
 - **When \`l2DistrictType\` is set, \`voter_count\` should reflect the district, not the whole state** → if it looks state-sized, the L2 district WHERE clause matched zero rows and you silently fell back to state scope. Fix: re-confirm \`l2DistrictType\` and \`l2DistrictName\` came verbatim from your input and were discovered via the L2 value-format check; set \`haystaq_status: "no_match"\` if the value genuinely doesn't resolve.
 - **All sentiment \`mean_score\`s below 5** → you used \`= 1\` instead of treating \`hs_*\` as 0-100 scores. Re-do the distribution check. (A NULL \`mean_score\` is a different case: the column has no coverage in this state — vendor vintage — not an error; null the section with \`haystaq_status: "no_column"\` per Step 16, never coerce it to 0.)
 - **News URL doesn't load or doesn't mention the issue** - don't trust search snippets blindly; this is a required step, not a spot-check afterthought - every \`news\`/\`government_website\` source must clear the \`checkLink\` liveness check plus a topicality read with \`fetchPage\` (Step 14) before it is cited anywhere.
