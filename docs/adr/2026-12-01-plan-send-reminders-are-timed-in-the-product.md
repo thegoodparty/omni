@@ -3,7 +3,7 @@ title: Plan send reminders are timed in the product, HubSpot only sends them
 status: active
 decided_by: [bryclevgp]
 date: 2026-12-01
-code: ['claude/epic-einstein-yeo3wk']
+code: ['#4154']
 scope:
   - packages/gp-api/src/campaigns/campaignTracker/**
 supersedes: []
