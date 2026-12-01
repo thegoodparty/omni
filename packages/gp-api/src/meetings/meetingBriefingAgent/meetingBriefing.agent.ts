@@ -8,6 +8,9 @@ import {
 import { renderPage } from '@/agents/tools/renderPage'
 import type { ToolContext } from '@/agents/tools/tool'
 import { webSearch } from '@/agents/tools/webSearch'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
+import { peopleTable as peopleTableFor } from '@/peopleDb/databricks/databricksVoterSql.util'
+import { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
 import { PrismaService } from '@/prisma/prisma.service'
 import { MeetingBriefingsService } from '../services/meetingBriefings.service'
 import { getOfficeContext } from './getOfficeContext.tool'
@@ -21,9 +24,17 @@ import {
 
 const L2_COLUMN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
-// The one table the manifest's scope grants.
-const L2_TABLE =
-  'goodparty_data_catalog.dbt.int__l2_nationwide_uniform_w_haystaq'
+// Use the org's mart view: gp-api's SELECT grant does not cover raw dbt models.
+export const meetingBriefingDatabricksTables = async (
+  ctx: ToolContext,
+): Promise<string[]> => {
+  const organization = await ctx
+    .get(OrganizationsService)
+    .client.organization.findUnique({ where: { slug: ctx.organizationSlug } })
+  if (!organization) return []
+  const dataset = await ctx.get(PeopleDatasetService).resolve(organization)
+  return [peopleTableFor(dataset)]
+}
 
 // The run's own input, read by run id, never anything the model sends. The
 // dispatcher built it from the org's serve context, so it is the office's own
@@ -80,7 +91,7 @@ export const meetingBriefingAgent = defineAgent({
     renderPage,
     readAgenda,
     queryDatabricks: databricksTool({
-      tables: [L2_TABLE],
+      tables: meetingBriefingDatabricksTables,
       maxRows: 50_000,
       // The only dimension the sentiment pipeline slices by is the activity
       // flag; the state and the office's own L2 district column come from the

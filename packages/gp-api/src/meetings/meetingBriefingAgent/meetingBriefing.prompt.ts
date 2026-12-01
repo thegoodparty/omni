@@ -204,7 +204,7 @@ Before starting the workflow steps, verify the warehouse is reachable with one t
 
 \`\`\`sql
 SELECT COUNT(*) AS n
-FROM goodparty_data_catalog.dbt.int__l2_nationwide_uniform_w_haystaq
+FROM goodparty_data_catalog.mart_gp_api.gp_api_voters  -- or gp_api_constituents, whichever the tool names
 WHERE Residence_Addresses_State = '<state>' AND Voters_Active = 'A'
 \`\`\`
 
@@ -641,11 +641,11 @@ For each priority-eligible item:
 
 ### Step 7 — Discover the exact L2 district value (when \`l2DistrictType\` is set)
 
-L2 district value format varies by jurisdiction. \`l2DistrictName\` may be \`'25'\` while the actual value in L2 for NYC City Council is \`'NEW YORK CITY CNCL DIST 25 (EST.)'\`. Before running the Step 8 batched query for district scope, run one discovery query against \`int__l2_nationwide_uniform_w_haystaq\` to find the exact value matching the official's district:
+L2 district value format varies by jurisdiction. \`l2DistrictName\` may be \`'25'\` while the actual value in L2 for NYC City Council is \`'NEW YORK CITY CNCL DIST 25 (EST.)'\`. Before running the Step 8 batched query for district scope, run one discovery query against \`gp_api_voters\` to find the exact value matching the official's district:
 
 \`\`\`sql
 SELECT \`City_Council_Commissioner_District\` AS district_value, COUNT(*) AS n
-FROM goodparty_data_catalog.dbt.int__l2_nationwide_uniform_w_haystaq
+FROM goodparty_data_catalog.mart_gp_api.gp_api_voters  -- or gp_api_constituents, whichever the tool names
 WHERE Residence_Addresses_State = '<state>'
   AND \`City_Council_Commissioner_District\` IS NOT NULL
   AND Voters_Active = 'A'
@@ -672,7 +672,7 @@ SELECT
   ROUND(AVG(CAST(\`hs_tax_cuts_support\` AS DOUBLE)), 1) AS hs_tax_cuts_support,
   ROUND(AVG(CAST(\`hs_infrastructure_funding_fund_more\` AS DOUBLE)), 1) AS hs_infrastructure_funding_fund_more,
   COUNT(*) AS n
-FROM goodparty_data_catalog.dbt.int__l2_nationwide_uniform_w_haystaq
+FROM goodparty_data_catalog.mart_gp_api.gp_api_voters  -- or gp_api_constituents, whichever the tool names
 WHERE Residence_Addresses_State = 'NC'
   AND \`City_Council_Commissioner_District\` = '25'
   AND Voters_Active = 'A';
