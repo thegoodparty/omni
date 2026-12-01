@@ -300,6 +300,15 @@ describe('renderEmailTemplate', () => {
       )
     })
 
+    it('keeps a backslash before a dropped name from escaping the block', async () => {
+      const { subject } = await renderEmailTemplate(
+        { ...example, subject: 'Hi \\ {{first_name}}' },
+        WIN,
+      )
+      expect(subject).not.toContain('\\{{')
+      expect(subject).toContain('{{#if first_name}} {{first_name}}{{/if}}')
+    })
+
     it('keeps names as they are in the original presets', async () => {
       const content = {
         ...EMAIL_CONTENT_EXAMPLES.personal_letter.win,

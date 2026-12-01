@@ -40,7 +40,7 @@ export const protectUserText = (
 ): string =>
   (dropEmptyNames
     ? text
-        .replace(/\\(?=\{)/g, `\\${BACKSLASH_GUARD}`)
+        .replace(/\\(?= ?\{)/g, `\\${BACKSLASH_GUARD}`)
         .replace(OPTIONAL_PATTERN, (_, space: string, tag: string) =>
           optionalSentinel(space, tag.slice(2, -2)),
         )
