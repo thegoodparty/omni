@@ -3619,25 +3619,86 @@ describe('SmsFlow', () => {
       )
     })
 
-    it('opens a duplicate on the audience step and never writes to the original', async () => {
+    it('seeds a duplicate from the original and never writes to the original row', async () => {
       gateRef.set(CLEARED_GATE)
-      render(
+      vi.mocked(createOutreach).mockClear()
+      vi.mocked(createOutreachDraft).mockClear()
+      vi.mocked(updateOutreachDraft).mockClear()
+      const copiedImage = new File(['x'.repeat(100)], 'draft.png', {
+        type: 'image/png',
+      })
+      vi.mocked(profilePhotoFile).mockResolvedValue(copiedImage)
+      // The hub mounts the flow closed and opens it on the copy, as here.
+      const original = draftDetail({
+        status: 'completed',
+        script:
+          'Hello {first_name}, this is Jane, candidate for City Council. ' +
+          'Vote Tuesday.\r\n\r\nPaid for by Friends of Jane. Reply STOP to opt out.',
+      })
+      const flow = (open: boolean) => (
         <SmsFlow
           source="duplicate"
-          open
+          open={open}
           onClose={vi.fn()}
           onScheduled={vi.fn().mockResolvedValue(undefined)}
           tcrCompliance={TCR_FIXTURE}
-          duplicateOf={draftDetail({ status: 'completed' })}
-        />,
+          duplicateOf={open ? original : null}
+        />
       )
+      const { rerender } = render(flow(false))
+      rerender(flow(true))
 
+      // Opens on the list, picked from the original.
       expect(
         (await screen.findAllByText('Who do you want to reach?')).length,
       ).toBeGreaterThan(0)
       expect(screen.queryByText(GATE_LINE)).not.toBeInTheDocument()
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      expect(vi.mocked(createOutreach)).not.toHaveBeenCalled()
+      await user.click(await screen.findByRole('button', { name: /Continue/ }))
+
+      // The original's message and image.
+      expect(
+        await screen.findByText(/candidate for City Council\. Vote Tuesday\./),
+      ).toBeInTheDocument()
+      await waitFor(() =>
+        expect(vi.mocked(profilePhotoFile)).toHaveBeenCalledWith(
+          'https://assets.example.org/draft.png',
+        ),
+      )
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled(),
+      )
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      // Named as a copy, with no date carried over.
+      expect(
+        await screen.findByText('When do you want to send it?'),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByDisplayValue('Duplicate - Likely voters'),
+      ).toBeInTheDocument()
+      expect(screen.getByText('Pick a date')).toBeInTheDocument()
+
+      // Leaving the message saved a new draft row, never the original.
+      await waitFor(() =>
+        expect(vi.mocked(createOutreachDraft)).toHaveBeenCalled(),
+      )
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByRole('button', { name: dayName(4) }))
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      await waitFor(() => expect(vi.mocked(createOutreach)).toHaveBeenCalled())
+
+      const originalId = 88
+      for (const [id] of vi.mocked(updateOutreachDraft).mock.calls) {
+        expect(id).not.toBe(originalId)
+      }
+      for (const [payload] of vi.mocked(createOutreach).mock.calls) {
+        expect(payload).not.toEqual(
+          expect.objectContaining({ draftOutreachId: originalId }),
+        )
+        expect(payload).not.toEqual(
+          expect.objectContaining({ sourceDraftOutreachId: originalId }),
+        )
+      }
     })
 
     it('opens a cleared draft at the schedule step and converts it', async () => {

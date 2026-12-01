@@ -820,6 +820,100 @@ describe('OutreachHubPage — duplicating and archiving from a row', () => {
     )
   })
 
+  it('opens the robocall flow on a copy of a robocall row', async () => {
+    const doneCallRow: HistoryRow = {
+      id: 9,
+      createdAt: '2026-08-03T00:00:00Z',
+      outreachType: 'robocall',
+      name: 'Renters robocall',
+      status: 'completed',
+    }
+    api.mock('GET /v1/outreach', { status: 200, data: [doneCallRow] })
+    mockFetchOutreachDetail.mockResolvedValue({
+      id: 9,
+      name: 'Renters robocall',
+    })
+    renderHub([doneCallRow])
+
+    await openRowMenu('Renters robocall')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Duplicate' }),
+    )
+
+    expect(await screen.findByTestId('robocall-flow')).toHaveTextContent(
+      'duplicating 9',
+    )
+    expect(screen.queryByTestId('sms-flow')).not.toBeInTheDocument()
+  })
+
+  it('keeps both rows archived when two archives overlap', async () => {
+    const secondText: HistoryRow = {
+      ...doneText,
+      id: 17,
+      name: 'Undecided persuadables',
+    }
+    api.mock('GET /v1/outreach', { status: 200, data: [doneText, secondText] })
+    let releaseFirst: () => void = () => undefined
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    api.mock('PATCH /v1/outreach/:id/archive', async ({ params }) => {
+      if (params.id === '7') await firstHeld
+      return {
+        status: 200,
+        data: {
+          id: Number(params.id),
+          archivedAt: new Date('2026-12-01T00:00:00Z'),
+        },
+      }
+    })
+    renderHub([doneText, secondText])
+
+    await openRowMenu('Early voting reminder')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Move to archive' }),
+    )
+    await openRowMenu('Undecided persuadables')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Move to archive' }),
+    )
+    await waitFor(() =>
+      expect(
+        within(desktopTable()).queryByText('Undecided persuadables'),
+      ).not.toBeInTheDocument(),
+    )
+    releaseFirst()
+
+    await waitFor(() =>
+      expect(
+        within(desktopTable()).queryByText('Early voting reminder'),
+      ).not.toBeInTheDocument(),
+    )
+    expect(
+      within(desktopTable()).queryByText('Undecided persuadables'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('offers no Duplicate on a text while a free campaign holds a text draft', async () => {
+    mockUseMembershipState.mockReturnValue({
+      ready: true,
+      state: membership({ tier: 'free', texting: 'needs_verification' }),
+      tcrCompliance: null,
+    })
+    const textDraft: HistoryRow = { ...draftRow, id: 30, name: 'Saved text' }
+    api.mock('GET /v1/outreach', { status: 200, data: [doneText, textDraft] })
+    renderHub([doneText, textDraft])
+
+    await openRowMenu('Early voting reminder')
+
+    expect(
+      await screen.findByRole('menuitem', { name: 'Move to archive' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('offers no archive on a scheduled row', async () => {
     const scheduled: HistoryRow = { ...doneText, status: 'paid' }
     api.mock('GET /v1/outreach', { status: 200, data: [scheduled] })

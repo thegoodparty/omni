@@ -338,8 +338,8 @@ const OutreachHubContent = ({
       archived,
     }).then(
       ({ data }) => {
-        setOutreaches(
-          (outreaches ?? []).map((o) =>
+        setOutreaches((current) =>
+          current.map((o) =>
             o.id === row.id ? { ...o, archivedAt: data.archivedAt } : o,
           ),
         )
