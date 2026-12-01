@@ -89,29 +89,69 @@ const MAX_TRACKED_RUNS = 200
 
 const SavedSearchCallSchema = z.object({
   type: z.literal('tool-call'),
+  toolCallId: z.string(),
   toolName: z.literal(SEARCH_TOOL_NAME),
   input: z.object({ purpose: z.string().optional() }).optional(),
 })
 
-// The purposes a run's saved messages already spent, in call order. One
-// assistant row holds a whole step's tool calls, so this reads the CALLS and not
-// the rows; counting rows would let a resumed run spend a third search.
+// The refusal a call got, when it was refused before any request went out. A
+// charged failure (the request was made and failed) is NOT in this set.
+const UNCHARGED_REFUSALS = new Set([
+  'search_limit',
+  'purpose_already_used',
+  'discovery_first',
+  'host_required',
+  'invalid_host',
+  'no_jurisdiction',
+])
+
+// The purpose a call actually SPENT, matched to its own result by toolCallId.
+//
+// A step saves every tool call, refusals included, so counting calls would make
+// a resumed run's budget differ from the live run's: a `chapterListing` refused
+// with `discovery_first` consumed nothing live, yet counted on resume. This
+// counts only a call whose result was a successful search or a failure that
+// means the request went out (`search_failed`, `http_error`, `not_configured`),
+// and never one of the finite refusals the tool returns before charging.
 export const savedSearchPurposes = (
   partsRows: unknown[],
-): OrdinanceSearchPurpose[] =>
-  partsRows.flatMap((parts) =>
-    Array.isArray(parts)
-      ? parts.flatMap((part) => {
-          const call = SavedSearchCallSchema.safeParse(part)
-          if (!call.success) return []
-          const purpose = call.data.input?.purpose
-          const known = ORDINANCE_SEARCH_PURPOSES.find(
-            (candidate) => candidate === purpose,
-          )
-          return known ? [known] : []
-        })
-      : [],
-  )
+): OrdinanceSearchPurpose[] => {
+  const calls = new Map<string, OrdinanceSearchPurpose>()
+  const charged = new Set<string>()
+  for (const parts of partsRows) {
+    if (!Array.isArray(parts)) continue
+    for (const part of parts) {
+      const call = SavedSearchCallSchema.safeParse(part)
+      if (call.success) {
+        const known = ORDINANCE_SEARCH_PURPOSES.find(
+          (candidate) => candidate === call.data.input?.purpose,
+        )
+        if (known) calls.set(call.data.toolCallId, known)
+        continue
+      }
+      const result = SavedSearchResultSchema.safeParse(part)
+      if (!result.success) continue
+      if (result.data.toolName !== SEARCH_TOOL_NAME) continue
+      const value = result.data.output.value
+      const reason =
+        typeof value === 'object' && value !== null && 'reason' in value
+          ? String((value as { reason: unknown }).reason)
+          : null
+      if (reason !== null && UNCHARGED_REFUSALS.has(reason)) continue
+      charged.add(result.data.toolCallId)
+    }
+  }
+  return [...calls.entries()]
+    .filter(([toolCallId]) => charged.has(toolCallId))
+    .map(([, purpose]) => purpose)
+}
+
+const SavedSearchResultSchema = z.object({
+  type: z.literal('tool-result'),
+  toolCallId: z.string(),
+  toolName: z.string(),
+  output: z.object({ type: z.string(), value: z.unknown() }),
+})
 
 type RunSpend = {
   // Purposes a previous attempt saved. Null until the read lands.

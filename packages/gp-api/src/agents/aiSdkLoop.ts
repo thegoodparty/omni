@@ -83,14 +83,17 @@ const WarehouseResultSchema = z.object({
 // against evidence needs what the tools returned, not the model's prose.
 export type ObservedToolResult = { toolName: string; value: unknown }
 
-// The bound applies AFTER the results are narrowed to the tools the validator
-// reads, and only those. Bounding everything first let a run's own page reads
-// (10k characters each, up to 120 steps) push an early two-candidate codifier
-// answer out of a resumed seed, so the same run was refused while it stayed
-// live and accepted after a deploy. No such tool can be called many times here
-// anyway: the search cap is two.
-const MAX_OBSERVED_RESULTS = 24
-const MAX_OBSERVED_BYTES = 256 * 1024
+// The bound applies PER TOOL, after the results are narrowed to the tools the
+// validator declared. A single shared window was wrong twice over: an early
+// two-candidate codifier answer could be pushed out by a run's own page reads,
+// and `readCodePdf` has no per-run call limit (cached re-reads and failures like
+// `busy` both occupy a slot), so no tool may spend another tool's budget.
+//
+// A tool whose results are few — the two searches — therefore keeps all of them,
+// and a tool that can be called many times keeps its newest window without
+// touching the others.
+export const MAX_OBSERVED_RESULTS_PER_TOOL = 24
+const MAX_OBSERVED_BYTES_PER_TOOL = 256 * 1024
 
 // Every tool result in a run's saved `AgentMessage.parts` rows. The persisted
 // shape IS the AI SDK's tool-result part, so this reads the rows directly
@@ -117,8 +120,8 @@ export const observedToolResultsFromParts = (
 
 // Every tool result in the run's messages, including the rows a killed attempt
 // left behind (a resume reloads them). Unbounded: `boundObserved` is applied
-// once the validator's own tools are known, so the count and byte caps only ever
-// drop results the validator would have read.
+// once the validator's own tools are known, so the caps only ever drop results
+// the validator would have read.
 export const observedToolResults = (
   messages: ModelMessage[],
 ): ObservedToolResult[] => {
@@ -138,27 +141,33 @@ export const observedToolResults = (
   return found
 }
 
-// The evidence a validator sees: only its declared tools, newest first, capped
-// by count and by serialized size. A result over the byte cap is skipped rather
-// than ending the walk, so one oversized entry cannot erase the older valid
-// ones behind it. Both the live accumulator and a resumed seed pass through
-// this, so a run sees the same evidence either way.
+// The evidence a validator sees: only its declared tools, each with its own
+// count and byte window, newest first. A result over a tool's byte cap is
+// skipped rather than ending that tool's walk, so one oversized entry cannot
+// erase the older valid ones behind it. Live and resumed runs pass through this
+// same function on the same declared list, so submit and persist agree.
 export const boundObserved = (
   results: ObservedToolResult[],
   tools: readonly string[] | undefined,
 ): ObservedToolResult[] => {
   if (!tools || tools.length === 0) return []
-  const relevant = results.filter((result) => tools.includes(result.toolName))
-  const bounded: ObservedToolResult[] = []
-  let bytes = 0
-  for (const result of [...relevant].reverse()) {
-    if (bounded.length >= MAX_OBSERVED_RESULTS) break
-    const size = JSON.stringify(result).length
-    if (bytes + size > MAX_OBSERVED_BYTES) continue
-    bytes += size
-    bounded.push(result)
+  // The indexes kept, so the output stays in the run's own order (oldest
+  // first, as it was accumulated) while each tool spends only its own window.
+  const kept = new Set<number>()
+  for (const tool of tools) {
+    let count = 0
+    let bytes = 0
+    for (let i = results.length - 1; i >= 0; i--) {
+      if (results[i]?.toolName !== tool) continue
+      if (count >= MAX_OBSERVED_RESULTS_PER_TOOL) break
+      const size = JSON.stringify(results[i]).length
+      if (bytes + size > MAX_OBSERVED_BYTES_PER_TOOL) continue
+      bytes += size
+      kept.add(i)
+      count++
+    }
   }
-  return bounded
+  return results.filter((_result, index) => kept.has(index))
 }
 
 // How many warehouse queries a run has already had back, counting the rows a

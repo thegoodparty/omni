@@ -357,21 +357,50 @@ export type CodeVersionNote = {
 const datedVersionsRead = (
   observed: ObservedToolResult[],
 ): CodeVersionNote['readDated'] => {
-  const dated: { date: string; url: string }[] = []
+  const byCanonicalUrl = new Map<string, { date: string; url: string }>()
   for (const result of observed) {
     if (result.toolName !== 'readCodePdf') continue
     if (typeof result.value !== 'object' || result.value === null) continue
     const record: Record<string, unknown> = {}
     for (const [key, entry] of Object.entries(result.value)) record[key] = entry
+    // Only the FRONT MATTER states a document's edition. The prompt tells the
+    // model to page a long code, so a later read of the same PDF starts mid-body
+    // — often at an amendment note — and that is the same document, not a newer
+    // edition. Without this guard, paging one PDF looks like two versions and a
+    // correct artifact is refused with the remedy "point at the newer edition",
+    // which is the same URL.
+    if (record['offset'] !== 0) continue
     const url = record['url']
     const content = record['content']
     if (typeof url !== 'string' || typeof content !== 'string') continue
     // The cover page and effective line: 4k characters covers a title page and
     // its adoption note without scanning the code body.
     const date = statedDate(content.slice(0, 4_000))
-    if (date) dated.push({ date, url })
+    if (!date) continue
+    // One entry per document. The redirect target is the canonical identity: two
+    // URLs that resolve to one PDF are one version, and the first (oldest) read
+    // of its front matter is the one that counted.
+    const canonical = canonicalDocumentUrl(record['finalUrl'], url)
+    if (byCanonicalUrl.has(canonical)) continue
+    byCanonicalUrl.set(canonical, { date, url })
   }
-  return dated.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+  return [...byCanonicalUrl.values()].sort((a, b) =>
+    a.date < b.date ? 1 : a.date > b.date ? -1 : 0,
+  )
+}
+
+// A document's identity for deduplication: its resolved URL when the tool
+// reported one, normalised so a trailing slash or a fragment does not split one
+// document into two.
+const canonicalDocumentUrl = (finalUrl: unknown, url: string): string => {
+  const candidate = typeof finalUrl === 'string' ? finalUrl : url
+  try {
+    const parsed = new URL(candidate)
+    parsed.hash = ''
+    return parsed.toString()
+  } catch {
+    return candidate
+  }
 }
 
 export const pickedOlderVersion = (
@@ -394,6 +423,14 @@ export const pickedOlderVersion = (
   // Only comparable documents: the one it picked and the newer one must be the
   // same family of code document, which for body-read versions means both are
   // code documents this run opened on the same host.
+  // The same document is not a newer edition of itself, and only documents on
+  // one host are comparable versions of one town's code.
+  if (
+    canonicalDocumentUrl(null, chosen.url ?? '') ===
+    canonicalDocumentUrl(null, newest.url)
+  ) {
+    return null
+  }
   const sameHost = (() => {
     try {
       return new URL(chosen.url ?? '').hostname === new URL(newest.url).hostname

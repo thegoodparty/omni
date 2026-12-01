@@ -22,20 +22,20 @@ state bill back into ordinance style.
 
 ## Key files
 
-| File | Role |
-|------|------|
-| `controllers/ordinanceFlow.controller.ts` | All `/v1/ordinances` routes: CRUD, clarify answers, quality-report (manual run), quality-loop (start/cancel), quality-iterations, export |
-| `ordinances.controller.ts` | `GET /organizations/:slug/ordinance-code` — persisted municipal-code record |
-| `ordinances.constants.ts` | Loop constants (`MAX_QUALITY_LOOP_REVISIONS`, pinned `QUALITY_LOOP_MODELS`, timeouts), the shared `MANUAL_RUN_STALE_MINUTES` window, flag + env-var names |
-| `services/ordinances.service.ts` | CRUD, `toResponse` (assembles `qualityRunStatus` + `qualityLoop`), manual QC claim-and-poll, loop pass-throughs, supersession hooks, manual-QC 409 while a loop runs |
-| `services/ordinanceQualityLoop.service.ts` | Loop orchestrator: `start`/`cancel`/`supersedeOnEdit`/`handleStep`/`sweepStalled`/`listIterations` |
-| `services/ordinanceQualityLoop.types.ts` | Start input/result, trigger, Segment event props |
-| `services/ordinanceQualityReport.service.ts` | Six-check QC judge; returns `{ report, degradedCheckIds }`; exports `qualityReportInputHash` |
-| `services/ordinanceDraftRevision.service.ts` | Reviser (editor-not-author): fixes only flagged checks, strict output schema, ≥50%-length guard → `OrdinanceRevisionGuardError`, resolves `sourceIdsToAdd` against on-record sources only |
-| `findExistingOrdinancesAgent/` | `find_existing_ordinances` on gp-api's own engine: definition, prompt (the runbook's instruction with this engine's runtime), the two-search-capped `webSearch`, the Municode lookup, and the output schema |
-| `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` (sourcing), for offices that finished Serve onboarding. Reads **both** engines' run tables and picks its engine from `runsOnGpApi` |
-| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist municipal-code records from either engine's run (`onArtifact` for a gp-api run, the SQS result hook for the PMF Engine's); read a record's artifact (the TOC) from whichever store its provenance names |
-| `services/ordinanceExport.service.ts` | PDF/DOCX draft export |
+| File                                                                        | Role                                                                                                                                                                                                                                                                                          |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `controllers/ordinanceFlow.controller.ts`                                   | All `/v1/ordinances` routes: CRUD, clarify answers, quality-report (manual run), quality-loop (start/cancel), quality-iterations, export                                                                                                                                                      |
+| `ordinances.controller.ts`                                                  | `GET /organizations/:slug/ordinance-code` — persisted municipal-code record                                                                                                                                                                                                                   |
+| `ordinances.constants.ts`                                                   | Loop constants (`MAX_QUALITY_LOOP_REVISIONS`, pinned `QUALITY_LOOP_MODELS`, timeouts), the shared `MANUAL_RUN_STALE_MINUTES` window, flag + env-var names                                                                                                                                     |
+| `services/ordinances.service.ts`                                            | CRUD, `toResponse` (assembles `qualityRunStatus` + `qualityLoop`), manual QC claim-and-poll, loop pass-throughs, supersession hooks, manual-QC 409 while a loop runs                                                                                                                          |
+| `services/ordinanceQualityLoop.service.ts`                                  | Loop orchestrator: `start`/`cancel`/`supersedeOnEdit`/`handleStep`/`sweepStalled`/`listIterations`                                                                                                                                                                                            |
+| `services/ordinanceQualityLoop.types.ts`                                    | Start input/result, trigger, Segment event props                                                                                                                                                                                                                                              |
+| `services/ordinanceQualityReport.service.ts`                                | Six-check QC judge; returns `{ report, degradedCheckIds }`; exports `qualityReportInputHash`                                                                                                                                                                                                  |
+| `services/ordinanceDraftRevision.service.ts`                                | Reviser (editor-not-author): fixes only flagged checks, strict output schema, ≥50%-length guard → `OrdinanceRevisionGuardError`, resolves `sourceIdsToAdd` against on-record sources only                                                                                                     |
+| `findExistingOrdinancesAgent/`                                              | `find_existing_ordinances` on gp-api's own engine: definition, prompt (the runbook's instruction with this engine's runtime), the two-search-capped `webSearch`, the Municode lookup, and the output schema                                                                                   |
+| `services/ordinanceDispatch.service.ts`                                     | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` (sourcing), for offices that finished Serve onboarding. Reads **both** engines' run tables and picks its engine from `runsOnGpApi` |
+| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist municipal-code records from either engine's run (`onArtifact` for a gp-api run, the SQS result hook for the PMF Engine's); read a record's artifact (the TOC) from whichever store its provenance names                                                                               |
+| `services/ordinanceExport.service.ts`                                       | PDF/DOCX draft export                                                                                                                                                                                                                                                                         |
 
 Cost tracking: the Ordinance record carries three per-draft token counters,
 each split input/output — the interactive guided flow
@@ -137,11 +137,20 @@ shim, and no write grant for a bucket only the TOC read wanted
   - the searches charged in this process since that read, incremented with no
     await between the read and the charge, so a step's concurrent calls cannot
     both see the same headroom.
+  - **A saved call counts only when it was charged.** `savedSearchPurposes`
+    matches each call to its own `tool-result` by `toolCallId` and counts a
+    successful search or a charged failure (`search_failed`, `http_error`,
+    `not_configured`) — never one of the finite refusals returned before the
+    request (`search_limit`, `purpose_already_used`, `discovery_first`,
+    `host_required`, `invalid_host`, `no_jurisdiction`), and never a call whose
+    result was not saved. A step saves every tool call, refusals included, so
+    counting calls made a resumed run's budget differ from the live run's.
 
   `release` drops the entry when the run completes or fails. Parallel
   verification of up to three candidates is the model issuing their `fetchPage`
   / `readCodePdf` calls in one step; renders stay serial (AgentCore allows one
   session a run).
+
 - **The two searches are spent on PURPOSES, and the query text is code.**
   `ordinanceSearchQuery.ts` builds each query from `classifyOffice`, so the
   model picks what to search for and never how it is worded — and the office
@@ -167,6 +176,7 @@ shim, and no write grant for a bucket only the TOC read wanted
   city does not crowd it out, narrowed by `site:` only when a host is supplied.
   Results are then re-ORDERED, never filtered, so jurisdiction-matching rows lead
   and a `.gov` that omits the state still reaches the model.
+
 - **The township rule is enforced at submit, on observed evidence — and it is an
   agent-level seam, not ordinance prose.** `defineAgent`'s optional
   `validateOutput(output, input)` runs in `aiSdkLoop`'s `submitOutput` after the
@@ -174,14 +184,17 @@ shim, and no write grant for a bucket only the TOC read wanted
   `ToolRefusalError('input_conflict')`, so the model sees it as a fixable error
   and corrects in the same run rather than the run failing. Only this agent
   declares it today.
-  - **Evidence is bounded per the validator's own tools.** The definition
-    declares `validateOutputTools` (`lookupMunicodeCode`, `webSearch` here), and
-    `boundObserved` filters to those BEFORE the 24-result / 256 KB cap. Filtering
-    after the bound let a run's page reads push an early collision out of a
-    resumed seed, so the same run was refused while live and accepted after a
-    deploy; an oversized result is now skipped rather than ending the walk, so it
-    cannot erase older valid evidence either. Live and resumed runs see the same
-    list.
+  - **Evidence is bounded PER TOOL, on the declaration the validator names.**
+    `ordinanceEvidence.ts` declares `ORDINANCE_EVIDENCE_TOOLS`
+    (`lookupMunicodeCode`, `webSearch`, `readCodePdf`), and BOTH the agent's
+    `validateOutputTools` and the persist backstop import it, so they cannot
+    drift. `boundObserved` then gives each declared tool its own 24-result /
+    256 KB window, newest first: `readCodePdf` has no per-run call limit (paging,
+    cached re-reads and `busy` failures all occupy slots), so a shared window let
+    page reads evict an early collision — live and after a resume — and made
+    persist throw on an artifact submit had accepted. One tool's window is not
+    another's now, and an oversized result is skipped rather than ending that
+    tool's walk.
   - The rule reads **observed tool results**, not the model's prose.
     `aiSdkLoop` accumulates what each tool actually returned (per attempt, seeded
     from a resume's saved rows — the same reason the warehouse counter lives
@@ -196,7 +209,7 @@ shim, and no write grant for a bucket only the TOC read wanted
       this exact place (the name must start a clause, not continue into
       "…Township Hall") and this run's state by code or full name, and must not
       name a different state. The query string and the URL are never read.
-    A URL alone, another place, and a county in another state are not evidence.
+      A URL alone, another place, and a county in another state are not evidence.
   - **The search cap and the charge are one synchronous block.** Every await in
     `OrdinanceSearchService.search` (the seed and the run-input read) happens
     before the cap, purpose and ordering checks, so two parallel calls in one
@@ -241,6 +254,10 @@ shim, and no write grant for a bucket only the TOC read wanted
     - **Refusal, at submit.** `pickedOlderVersion` refuses an artifact that
       records an older edition than one it BODY-READ on the same host, using
       `readCodePdf` results — never a search-snippet date, which is not evidence.
+      Two guards keep it from firing on one document: only a read at `offset: 0`
+      dates a version (a later page is the same PDF, often mid-body at an
+      amendment note), and reads are deduped by canonical URL so one document
+      reached by two URLs — or a `finalUrl` redirect — is one edition.
     - **Quality, in the output schema.** `data_quality: "ok"` on a `city_gov`
       source needs its `edition_or_date` OR the run's own account of the official
       site marking this copy current (`marksCurrentCopy`). Neither is a blanket
@@ -273,7 +290,7 @@ shim, and no write grant for a bucket only the TOC read wanted
     `node:worker_threads` instead, with the entry at
     `src/ocr/workers/pdfText.worker.js` (plain CommonJS, emitted 1:1 by SWC).
     The interface is deliberately small — `parsePdfTextInWorker(bytes,
-    {deadlineMs, maxPages, signal})` — because it is the one piece the briefing
+{deadlineMs, maxPages, signal})` — because it is the one piece the briefing
     agent could share if it ever parsed an agenda in gp-api; today it does not
     (uploads ride `_input_files` to the PMF Engine), so the OCR extractor's
     synchronous `parsePdfText` and its other callers are untouched.
@@ -295,12 +312,12 @@ shim, and no write grant for a bucket only the TOC read wanted
 
 ## Two state machines — do not conflate them
 
-| | **qualityRun\*** (manual, PR #863) | **qualityLoop\*** (job loop) |
-|---|---|---|
-| Columns | `qualityRunStatus/StartedAt/Error` (string status: `running`/`done`/`error`) | `qualityLoopStatus` (enum: `running` + 6 write-once terminals), `RunId`, `Iteration`, `UpdatedAt` + `OrdinanceQualityIteration` rows |
-| Trigger | `POST :slug/quality-report` — atomic claim (10-min stale reclaim), in-process `void` runner, `claimedAt`-fenced writes; `GET` polls | auto (`saveDraft` hook — supersedes + restarts a running loop) or manual `POST :slug/quality-loop` (409 when running) |
-| Work | one QC pass | QC → revise → QC …, up to `MAX_QUALITY_LOOP_REVISIONS`, one LLM step per job |
-| Judge | two-model fallback | pinned `QUALITY_LOOP_MODELS` (no opus) — fallback would swap the judge mid-loop |
+|         | **qualityRun\*** (manual, PR #863)                                                                                                  | **qualityLoop\*** (job loop)                                                                                                         |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Columns | `qualityRunStatus/StartedAt/Error` (string status: `running`/`done`/`error`)                                                        | `qualityLoopStatus` (enum: `running` + 6 write-once terminals), `RunId`, `Iteration`, `UpdatedAt` + `OrdinanceQualityIteration` rows |
+| Trigger | `POST :slug/quality-report` — atomic claim (10-min stale reclaim), in-process `void` runner, `claimedAt`-fenced writes; `GET` polls | auto (`saveDraft` hook — supersedes + restarts a running loop) or manual `POST :slug/quality-loop` (409 when running)                |
+| Work    | one QC pass                                                                                                                         | QC → revise → QC …, up to `MAX_QUALITY_LOOP_REVISIONS`, one LLM step per job                                                         |
+| Judge   | two-model fallback                                                                                                                  | pinned `QUALITY_LOOP_MODELS` (no opus) — fallback would swap the judge mid-loop                                                      |
 
 Coexistence rules:
 

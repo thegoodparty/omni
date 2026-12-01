@@ -11,6 +11,7 @@ import {
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { FIND_EXISTING_ORDINANCES } from '../ordinances.constants'
+import { ORDINANCE_EVIDENCE_TOOLS } from '../findExistingOrdinancesAgent/ordinanceEvidence'
 import {
   contradictionWithInput,
   townshipConflict,
@@ -77,11 +78,6 @@ const mapCodeSource = (source: OrdinanceArtifact['code_source']) =>
         clientId: null,
         productId: null,
       }
-
-// The tools that can carry a county, matching the agent's `validateOutputTools`.
-// Declared here rather than imported from the definition so this service does
-// not depend on the agent module's exports at load time.
-const ORDINANCE_EVIDENCE_TOOLS = ['lookupMunicodeCode', 'webSearch']
 
 // Serializes the read-guard-write below per organization: two results for
 // the same org arriving concurrently (cron + signup dispatches completing

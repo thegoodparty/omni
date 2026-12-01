@@ -5,7 +5,11 @@ import {
   pickedOlderVersion,
   townshipEvidenceFor,
 } from './classifyJurisdiction.tool'
-import { boundObserved } from '@/agents/aiSdkLoop'
+import {
+  boundObserved,
+  MAX_OBSERVED_RESULTS_PER_TOOL,
+} from '@/agents/aiSdkLoop'
+import { ORDINANCE_EVIDENCE_TOOLS } from './ordinanceEvidence'
 
 // The derivation the prompt describes, computed. The judge found a state seat
 // return a found code and a township settle on a guessed county; both are
@@ -364,58 +368,82 @@ describe('townshipEvidenceFor', () => {
 // `boundObserved` filters to the validator's tools first, so a run's own page
 // reads cannot push an early collision out of the seed — the bug where the same
 // run was refused while live and accepted after a deploy.
-describe('countiesObservedForPlace under bounding', () => {
-  it('keeps an early collision behind 30 irrelevant page reads', () => {
-    const irrelevant = Array.from({ length: 30 }, (_, i) => ({
+describe('evidence bounding, per tool', () => {
+  // The real declaration the agent uses, so this test cannot pass on a list the
+  // production path does not have.
+  const TOOLS = ORDINANCE_EVIDENCE_TOOLS
+
+  const collision = {
+    toolName: 'lookupMunicodeCode',
+    value: {
+      ok: true,
+      match: 'ambiguous',
+      state: 'NJ',
+      candidates: [
+        { client_name: 'Washington Township, Morris County' },
+        { client_name: 'Washington Township, Warren County' },
+      ],
+    },
+  }
+
+  // A real readCodePdf history: paging one long code, each read up to 10k
+  // characters and each occupying a slot, with failures (`busy`) too.
+  const pageReads = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
       toolName: 'readCodePdf',
-      // Each one is large enough to have blown the byte cap on its own.
-      value: { content: 'x'.repeat(20_000), page: i },
-    }))
-    const collision = {
-      toolName: 'lookupMunicodeCode',
       value: {
         ok: true,
-        match: 'ambiguous',
-        state: 'NJ',
-        candidates: [
-          { client_name: 'Washington Township, Morris County' },
-          { client_name: 'Washington Township, Warren County' },
-        ],
+        url: 'https://town.gov/code.pdf',
+        content: 'x'.repeat(10_000),
+        offset: i * 10_000,
+        totalChars: 400_000,
       },
-    }
+    }))
 
-    // Oldest first, as the loop accumulates them: the collision came first.
-    const observed = [collision, ...irrelevant]
-    const bounded = boundObserved(observed, ['lookupMunicodeCode', 'webSearch'])
+  it('keeps county evidence behind 40 real page reads of one PDF', () => {
+    const observed = [collision, ...pageReads(40)]
+    const bounded = boundObserved(observed, TOOLS)
 
-    expect(bounded.map((result) => result.toolName)).toEqual([
-      'lookupMunicodeCode',
-    ])
+    expect(
+      countiesObservedForPlace('Washington Township', 'NJ', bounded).sort(),
+    ).toEqual(['morris', 'warren'])
+    expect(
+      townshipEvidenceFor(
+        { office: 'Washington Township Committee', state: 'NJ' },
+        bounded,
+      ).conflicted,
+    ).toBe(true)
+  })
+
+  it('keeps county evidence behind 40 failed page reads', () => {
+    const failures = Array.from({ length: 40 }, () => ({
+      toolName: 'readCodePdf',
+      value: { ok: false, reason: 'busy' },
+    }))
+
+    const bounded = boundObserved([collision, ...failures], TOOLS)
+
     expect(
       countiesObservedForPlace('Washington Township', 'NJ', bounded).sort(),
     ).toEqual(['morris', 'warren'])
   })
 
-  it('does not let one oversized irrelevant result erase older valid evidence', () => {
-    const observed = [
-      { toolName: 'webSearch', value: { results: [] } },
-      { toolName: 'fetchPage', value: { content: 'y'.repeat(400_000) } },
-    ]
+  // One tool's window is not another's: the page reads keep their own newest
+  // slice rather than being dropped entirely, and the searches keep theirs.
+  it('gives each tool its own window', () => {
+    const bounded = boundObserved([collision, ...pageReads(40)], TOOLS)
+    const byTool = (tool: string) =>
+      bounded.filter((result) => result.toolName === tool).length
 
-    const bounded = boundObserved(observed, ['lookupMunicodeCode', 'webSearch'])
-
-    expect(bounded.map((result) => result.toolName)).toEqual(['webSearch'])
+    expect(byTool('lookupMunicodeCode')).toBe(1)
+    expect(byTool('readCodePdf')).toBe(MAX_OBSERVED_RESULTS_PER_TOOL)
   })
 
   it('reads no evidence at all when the validator declares no tools', () => {
-    expect(
-      boundObserved([{ toolName: 'lookupMunicodeCode', value: {} }], undefined),
-    ).toEqual([])
+    expect(boundObserved([collision], undefined)).toEqual([])
   })
 })
 
-// The a9 refusal, on the narrowest evidence that is not a guess: two comparable
-// dated editions were BODY-READ and the run recorded the older one.
 describe('pickedOlderVersion', () => {
   const read = (url: string, content: string) => ({
     toolName: 'readCodePdf',
@@ -471,6 +499,139 @@ describe('pickedOlderVersion', () => {
         },
       ]),
     ).toBeNull()
+  })
+
+  // Paging one PDF is one document. The cover states the edition; a later page
+  // carries an amendment note with its own date. Counting that as a second,
+  // newer edition refused a correct artifact whose remedy ("point at the newer
+  // edition") was the same URL.
+  it('treats a cover and a later page of one PDF as one edition', () => {
+    const observed = [
+      {
+        toolName: 'readCodePdf',
+        value: {
+          ok: true,
+          url: 'https://t.gov/bylaws.pdf',
+          finalUrl: 'https://t.gov/bylaws.pdf',
+          offset: 0,
+          content: 'GENERAL BYLAWS\nEffective June 15, 2024',
+          totalChars: 90_000,
+        },
+      },
+      {
+        toolName: 'readCodePdf',
+        value: {
+          ok: true,
+          url: 'https://t.gov/bylaws.pdf',
+          finalUrl: 'https://t.gov/bylaws.pdf',
+          offset: 20_000,
+          content: 'Amended May 2025 by Town Meeting',
+          totalChars: 90_000,
+        },
+      },
+    ]
+
+    expect(
+      pickedOlderVersion(
+        {
+          code_found: true,
+          code_source: {
+            url: 'https://t.gov/bylaws.pdf',
+            edition_or_date: 'June 15, 2024',
+          },
+        },
+        observed,
+      ),
+    ).toBeNull()
+  })
+
+  // Two URLs that resolve to one document are one document.
+  it('dedupes one PDF reached by two URLs', () => {
+    const observed = [
+      {
+        toolName: 'readCodePdf',
+        value: {
+          ok: true,
+          url: 'https://t.gov/View/1',
+          finalUrl: 'https://t.gov/bylaws.pdf',
+          offset: 0,
+          content: 'BYLAWS\nEffective June 2024',
+        },
+      },
+      {
+        toolName: 'readCodePdf',
+        value: {
+          ok: true,
+          url: 'https://t.gov/bylaws.pdf',
+          finalUrl: 'https://t.gov/bylaws.pdf',
+          offset: 0,
+          content: 'BYLAWS\nEffective June 2024',
+        },
+      },
+    ]
+
+    expect(
+      pickedOlderVersion(
+        {
+          code_found: true,
+          code_source: {
+            url: 'https://t.gov/View/1',
+            edition_or_date: 'June 2024',
+          },
+        },
+        observed,
+      ),
+    ).toBeNull()
+  })
+
+  // Two genuinely distinct documents on one host with two editions still refuse.
+  it('still refuses the older of two distinct dated documents', () => {
+    const observed = [
+      {
+        toolName: 'readCodePdf',
+        value: {
+          ok: true,
+          url: 'https://t.gov/bylaws-2024.pdf',
+          offset: 0,
+          content: 'GENERAL BYLAWS\nEffective June 15, 2024',
+        },
+      },
+      {
+        toolName: 'readCodePdf',
+        value: {
+          ok: true,
+          url: 'https://t.gov/bylaws-2026.pdf',
+          offset: 0,
+          content: 'GENERAL BYLAWS\nEffective June 15, 2026',
+        },
+      },
+    ]
+
+    expect(
+      pickedOlderVersion(
+        {
+          code_found: true,
+          code_source: {
+            url: 'https://t.gov/bylaws-2024.pdf',
+            edition_or_date: 'June 15, 2024',
+          },
+        },
+        observed,
+      )?.problems.join(' '),
+    ).toMatch(/newer dated edition \(2026-06-15/)
+  })
+
+  it('keeps document selectors in a shared download URL distinct', () => {
+    const older = 'https://t.gov/download?version=old'
+    const newer = 'https://t.gov/download?version=new'
+    const observed = [
+      read(older, 'BYLAWS\nEffective June 2024'),
+      read(newer, 'BYLAWS\nEffective June 2026'),
+    ]
+
+    expect(
+      pickedOlderVersion(output('June 2024', older), observed),
+    ).not.toBeNull()
   })
 
   it('does not compare editions from different hosts', () => {

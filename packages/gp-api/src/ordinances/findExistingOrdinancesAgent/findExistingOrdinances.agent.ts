@@ -11,6 +11,7 @@ import {
   townshipConflict,
   townshipEvidenceFor,
 } from './classifyJurisdiction.tool'
+import { ORDINANCE_EVIDENCE_TOOLS } from './ordinanceEvidence'
 import { FIND_EXISTING_ORDINANCES_PROMPT } from './findExistingOrdinances.prompt'
 import {
   FindExistingOrdinancesInputSchema,
@@ -61,8 +62,9 @@ export const findExistingOrdinancesAgent = defineAgent({
     townshipConflict(input, output, townshipEvidenceFor(input, observed)) ??
     pickedOlderVersion(output, observed),
   // The results the checks read: the two that can carry a county, and the PDF
-  // reads that can carry a body-verified edition date.
-  validateOutputTools: ['lookupMunicodeCode', 'webSearch', 'readCodePdf'],
+  // reads that can carry a body-verified edition date. `boundObserved` gives
+  // each its own window, so page reads never spend the searches' budget.
+  validateOutputTools: ORDINANCE_EVIDENCE_TOOLS,
   // The same ingest the PMF Engine's result consumer runs: the artifact's
   // province checks, the per-org advisory lock, the older-run guard and
   // never-regress all live in one place so both engines reach them.
