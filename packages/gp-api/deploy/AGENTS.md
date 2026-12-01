@@ -33,7 +33,7 @@ Pulumi (TypeScript) infrastructure-as-code, the production Dockerfile, and the `
 | `components/databricks-federation.ts`       | Databricks Lakehouse Federation's path into Aurora (allowlisted internet-facing NLB, RDS Proxy); dev and prod stacks only                                                                                                |
 | `databricks/federation/`                    | Runbook for the Unity Catalog federation path (NLB, RDS Proxy)                                                                                                                                                           |
 | `components/databricks-replication.ts` | The Lakeflow Connect CDC pipeline's path into Aurora (allowlisted internet-facing NLB straight to the writer, IP-sync Lambda); dev stack only for now |
-| `databricks/lakeflow/` | `create-gp-api-cdc-slot.sh`, the human-run script that creates the replication slot |
+| `databricks/lakeflow/` | Human-run scripts: `create-gp-api-cdc-slot.sh` creates the replication slot, `create-gp-api-cdc-connection.sh` creates the Unity Catalog connection |
 
 ## Patterns
 
@@ -81,6 +81,7 @@ RDS Proxy cannot carry replication, so the federation NLB cannot be reused. The 
 - **Only the IP-sync Lambda registers targets.** It resolves the cluster writer endpoint every 5 minutes and once per deploy, registers a new address before it removes the old one, and Pulumi never registers a target, so a deploy cannot put back an address Aurora has moved off. After a writer replacement the pipeline loses its connection for up to 5 minutes and then resumes from the same slot.
 - **The RDS security group's ingress from the NLB is inline** in `index.ts`, like federation's. A standalone ingress rule would be deleted by the next update of the group.
 - **The slot is not Pulumi's.** `databricks/lakeflow/create-gp-api-cdc-slot.sh <dev|prod>` creates it, run by a human in the same sitting as the Terraform change that creates the pipeline, because a slot keeps WAL from the moment it exists. It refuses unless `wal_level` is `logical`, enhanced logical replication is `off` and the publication exists, and it exits 0 if the slot is already there.
+- **The connection is not Pulumi's or Terraform's.** `databricks/lakeflow/create-gp-api-cdc-connection.sh <dev|prod>` creates the Unity Catalog connection `gp_api_cdc_<env>` and hands it to `github-action`, because a connection resource would put the password in state. The host defaults to the NLB's DNS name, TLS is verified against the RDS CA bundle for us-west-2, and the password is a `secret('gp-api-lakeflow-<env>', 'postgres-password')` reference resolved inside Databricks. With the same host it does nothing, and a different host needs `--update-host`. Run it after the password is in the secret scope and before the slot. `--dry-run` prints the statement.
 
 Runbook, architecture and recovery steps will live in `databricks/lakeflow/README.md`, which lands with the pipeline in a later PR.
 
