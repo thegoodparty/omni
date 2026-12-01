@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NotFoundException } from '@nestjs/common'
 import type { OrdinanceSource } from '@goodparty_org/contracts'
 import { useTestService } from '@/test-service'
-import { OrdinanceQualityLoopStatus, OrdinanceStatus } from '@/generated/prisma'
+import {
+  AgentRunStatus,
+  OrdinanceQualityLoopStatus,
+  OrdinanceStatus,
+} from '@/generated/prisma'
 import { firstOrThrow } from '@/shared/test-utils'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { OrdinanceQualityLoopService } from '@/ordinances/services/ordinanceQualityLoop.service'
@@ -223,71 +227,6 @@ describe('OrdinanceFlowToolsService', () => {
     ])
   })
 
-  // A gp-api run publishes no S3 object: its artifact is the run row's own
-  // output, completed by the engine. A reader that only knows the bucket path
-  // silently drops the TOC for every org whose code was found after the flip.
-  it('includes the table of contents from the run row for a gp-api record', async () => {
-    const run = await service.prisma.agentRun.create({
-      data: {
-        agentName: 'find_existing_ordinances',
-        organizationSlug,
-        status: 'completed',
-        manifest: {},
-        shapeHash: 'hash-1',
-        input: { organizationSlug },
-        artifact: {
-          schema_version: 1,
-          jurisdiction: {
-            state: 'NC',
-            place: 'Hendersonville',
-            verified_evidence: 'Homepage lists City of Hendersonville, NC.',
-          },
-          code_found: true,
-          code_source: {
-            host_type: 'municode',
-            url: 'https://library.municode.com/nc/hendersonville',
-          },
-          confidence: 'high',
-          data_quality: 'ok',
-          toc: [
-            { title: 'Chapter 1 - General Provisions', number: '1' },
-            { title: 'Chapter 9 - Noise', number: '9' },
-          ],
-          code_capture: { saved: false, files: [] },
-        },
-      },
-    })
-    await service.prisma.ordinanceCodeRecord.create({
-      data: {
-        organizationSlug,
-        codeFound: true,
-        dataQuality: 'OK',
-        confidence: 'HIGH',
-        hostType: 'MUNICODE',
-        url: 'https://library.municode.com/nc/hendersonville',
-        place: 'Hendersonville',
-        state: 'NC',
-        verifiedEvidence: 'Homepage lists City of Hendersonville, NC.',
-        agentRunId: run.id,
-        verifiedAt: new Date(),
-      },
-    })
-    const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
-
-    const result = await tools.getCodeSource(
-      ordinanceId,
-      electedOfficeId,
-      organizationSlug,
-    )
-
-    if (!result.available) throw new Error('expected available')
-    expect(result.toc).toEqual([
-      { title: 'Chapter 1 - General Provisions', number: '1' },
-      { title: 'Chapter 9 - Noise', number: '9' },
-    ])
-    expect(getFile).not.toHaveBeenCalled()
-  })
-
   it('omits the toc when the artifact is missing or malformed', async () => {
     await seedCodeRecord(organizationSlug)
     vi.spyOn(service.app.get(S3Service), 'getFile').mockResolvedValue(
@@ -351,6 +290,87 @@ describe('OrdinanceFlowToolsService', () => {
     expect(result.source.url).toBe(
       'https://library.municode.com/nc/hendersonville',
     )
+  })
+
+  describe('native record', () => {
+    const nativeRunArtifact = {
+      schema_version: 1,
+      jurisdiction: {
+        state: 'NC',
+        place: 'Hendersonville',
+        verified_evidence: 'Homepage lists City of Hendersonville, NC.',
+      },
+      code_found: true,
+      code_source: {
+        host_type: 'municode',
+        url: 'https://library.municode.com/nc/hendersonville',
+      },
+      confidence: 'high',
+      data_quality: 'ok',
+      toc: [{ title: 'Chapter 3 - Noise', number: '3' }],
+      code_capture: { saved: false, files: [], note: null },
+    }
+
+    const seedNativeRecord = async () => {
+      const run = await service.prisma.agentRun.create({
+        data: {
+          agentName: 'find_existing_ordinances',
+          organizationSlug,
+          status: AgentRunStatus.completed,
+          manifest: {},
+          shapeHash: 'a-shape-hash',
+          input: { organizationSlug },
+          artifact: nativeRunArtifact,
+        },
+      })
+      await service.prisma.ordinanceCodeRecord.create({
+        data: {
+          organizationSlug,
+          codeFound: true,
+          dataQuality: 'OK',
+          confidence: 'HIGH',
+          hostType: 'MUNICODE',
+          url: 'https://library.municode.com/nc/hendersonville',
+          place: 'Hendersonville',
+          state: 'NC',
+          verifiedEvidence: 'Homepage lists City of Hendersonville, NC.',
+          artifactBucket: null,
+          artifactKey: null,
+          agentRunId: run.id,
+          verifiedAt: new Date(),
+        },
+      })
+      return run
+    }
+
+    it('reads the toc from the AgentRun row when the S3 pointers are null', async () => {
+      await seedNativeRecord()
+      const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
+
+      const result = await tools.getCodeSource(
+        ordinanceId,
+        electedOfficeId,
+        organizationSlug,
+      )
+
+      if (!result.available) throw new Error('expected available')
+      expect(result.toc).toEqual([{ title: 'Chapter 3 - Noise', number: '3' }])
+      expect(getFile).not.toHaveBeenCalled()
+    })
+
+    it('omits the toc when the native run has been pruned', async () => {
+      const run = await seedNativeRecord()
+      await service.prisma.agentRun.delete({ where: { id: run.id } })
+
+      const result = await tools.getCodeSource(
+        ordinanceId,
+        electedOfficeId,
+        organizationSlug,
+      )
+
+      if (!result.available) throw new Error('expected available')
+      expect(result.toc).toBeUndefined()
+    })
   })
 
   it('persists current-law findings readable by later steps', async () => {

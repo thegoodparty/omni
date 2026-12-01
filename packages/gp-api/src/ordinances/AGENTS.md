@@ -32,9 +32,9 @@ state bill back into ordinance style.
 | `services/ordinanceQualityLoop.types.ts` | Start input/result, trigger, Segment event props |
 | `services/ordinanceQualityReport.service.ts` | Six-check QC judge; returns `{ report, degradedCheckIds }`; exports `qualityReportInputHash` |
 | `services/ordinanceDraftRevision.service.ts` | Reviser (editor-not-author): fixes only flagged checks, strict output schema, ≥50%-length guard → `OrdinanceRevisionGuardError`, resolves `sourceIdsToAdd` against on-record sources only |
-| `findExistingOrdinancesAgent/` | `find_existing_ordinances` on gp-api's own engine: definition, prompt (the runbook's instruction with this engine's runtime), the two-search-capped `webSearch`, and the output schema |
+| `findExistingOrdinancesAgent/` | `find_existing_ordinances` on gp-api's own engine: definition, prompt (the runbook's instruction with this engine's runtime), the two-search-capped `webSearch`, the Municode lookup, and the output schema |
 | `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` (sourcing), for offices that finished Serve onboarding. Reads **both** engines' run tables and picks its engine from `runsOnGpApi` |
-| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist/read municipal-code records from either engine's artifact: `onArtifact` for a gp-api run (the run row is the provenance), the SQS result hook for the PMF Engine's |
+| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist municipal-code records from either engine's run (`onArtifact` for a gp-api run, the SQS result hook for the PMF Engine's); read a record's artifact (the TOC) from whichever store its provenance names |
 | `services/ordinanceExport.service.ts` | PDF/DOCX draft export |
 
 Cost tracking: the Ordinance record carries three per-draft token counters,
@@ -64,11 +64,11 @@ provenance: a nullable `agentRunId` beside the nullable `experimentRunId`, and
 nullable `artifactBucket`/`artifactKey` because a gp-api run keeps the model's
 output on the `AgentRun` row and publishes nothing to S3. No `ExperimentRun`
 shim, and no write grant for a bucket only the TOC read wanted
-(`docs/adr/2026-12-01-ordinances-keep-one-record-and-read-either-engine.md`).
+(`docs/adr/2026-12-01-ordinance-agent-runs-on-gp-api.md`).
 
 - **Readers ask the record which engine wrote it.**
-  `OrdinanceCodeReadService.readArtifact` reads S3 when the record has
-  coordinates and completes the `AgentRun.artifact` output otherwise; the
+  `OrdinanceCodeReadService.readArtifactToc` reads the TOC from S3 when the
+  record has coordinates and from the `AgentRun.artifact` row otherwise; the
   ordinance-flow chat tool's TOC read goes through it, so it works across a flip
   and a revert.
 - **The gates read both tables.** `onElectedOfficeCreated`, the refresh job's
@@ -80,15 +80,15 @@ shim, and no write grant for a bucket only the TOC read wanted
 - **The derivation and the Municode read are code, not prose.** The judge found
   a state seat return a found code, a township settle on a guessed county, and
   TOCs of five titles where the code has fourteen. `findExistingOrdinancesAgent/`
-  now holds three pieces for that, none of which changes the run loop:
+  holds that as code rather than prose, and none of it changes the run loop:
   - `ordinanceJurisdiction.ts` — `classifyOffice(office, county)` derives the
     kind (state | county | township | municipal), the place to match, and the
     county **only when the input named one**. A township is recognised by its
     suffix alone and by any of its governing bodies (trustee, supervisor, clerk,
     fiscal officer, board, committee, council) — a "Washington Township
-    Committee" that fell through as municipal would skip the collision rule. The agent gets it as the
-    `classifyJurisdiction` tool; the tests hold the state kind and the township
-    no-guess rule. `contradictionWithInput` makes a found code for a state seat
+    Committee" that fell through as municipal would skip the collision rule.
+    The agent gets it as the `classifyJurisdiction` tool; the tests hold the
+    state kind and the township no-guess rule. `contradictionWithInput` makes a found code for a state seat
     impossible, and `onAgentArtifact` enforces it against the run's stored input
     (the output schema cannot see the input).
   - `lookupMunicodeCode.tool.ts` — the whole Municode client API chain (state id,
@@ -101,9 +101,11 @@ shim, and no write grant for a bucket only the TOC read wanted
     with the candidates and NO product, because the county is the only tiebreaker
     and it has to come from the input; `api_unreachable` is a miss the run falls
     through to the search tier on, never evidence of absence.
-  - The output schema refuses `data_quality: not_found` with `confidence: high`,
-    and refuses a thin result whose `code_source` is null with empty evidence —
-    the two artifact contradictions the judge found.
+  - The output schema refuses the artifact contradictions the judge found:
+    `data_quality: not_found` with `confidence: high`, `data_quality: "ok"` at
+    `confidence: "medium"` (a body nobody read), and `verified_evidence` that is
+    blank. A thin result stays legal: it may keep the official page as its
+    pointer, or carry no pointer with a named check.
 - **The guards did not move.** The per-org advisory lock, the same-run replay
   no-op, the older-run-wins guard (comparing dispatch times across both
   engines' links), never-regress on `found: false`, and the `verifiedAt` clamp
@@ -113,11 +115,14 @@ shim, and no write grant for a bucket only the TOC read wanted
   ORDER breaks ties between verified, current candidates; a stale codifier copy
   loses to a current lower-ranked host, and a verified official page stays in
   `code_source` at low confidence on a thin result rather than being nulled.
-- **`code_capture` is retired for new runs, honestly.** This engine has no
-  workspace and no uploads, so the field stays in the contract at
-  `{saved: false, files: [], note}` and the output schema refuses a claimed
-  capture. The `code_source` pointer, the optional `toc` and `verified_evidence`
-  are the retrieval path. The PMF manifest and instruction stay in
+- **`code_capture` saves no files, and its `note` carries the kit's value.**
+  This engine has no workspace and no uploads, so `saved` is always `false`,
+  `files` always `[]`, and the output schema refuses a claimed capture. The
+  prompt puts what a reader needs in `note` instead of a README: what was
+  verified and how, any corroborating official source URL, whether the `toc` is
+  partial, the current-vs-readable-stale split, and the exact next retrieval
+  step. The `code_source` pointer, the optional `toc` and `verified_evidence`
+  remain the retrieval path. The PMF manifest and instruction stay in
   `packages/runbooks/experiments/find_existing_ordinances/` until teardown, as
   the judge's base arm.
 - **Two searches a run, enforced in code, and counted across a resume.**

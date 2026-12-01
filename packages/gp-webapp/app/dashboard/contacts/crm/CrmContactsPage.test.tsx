@@ -595,7 +595,7 @@ describe('CrmContactsPage — page contents', () => {
     await user.click(screen.getByRole('button', { name: 'Create new list' }))
 
     expect(
-      screen.getByText('Join Pro to unlock voter data and outreach'),
+      screen.getByText('Join Pro to unlock voter data'),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Join Team/)).not.toBeInTheDocument()
   })

@@ -1,16 +1,16 @@
 ---
-title: Ordinance sourcing keeps one record table and reads either engine's runs
+title: The ordinance sourcing agent runs on gp-api and its record reads either engine's run
 status: active
 decided_by: [swain]
 date: 2026-12-01
-code: []
+code: ['#4142']
 scope:
   - packages/gp-api/prisma/schema/ordinanceCodeRecord.prisma
   - packages/gp-api/src/ordinances/**
   - packages/gp-api/src/chats/general/ordinance-flow/services/ordinanceFlowTools.service.ts
 ---
 
-# Ordinance sourcing keeps one record table and reads either engine's runs
+# The ordinance sourcing agent runs on gp-api, and its record reads either engine's run
 
 ## Decision
 
@@ -20,9 +20,13 @@ provenance becomes either engine's: a new nullable `agentRunId` sits beside the
 existing nullable `experimentRunId`, and `artifactBucket`/`artifactKey` become
 nullable so a gp-api run — whose artifact is the `AgentRun` row's own JSON —
 writes no S3 pointer and no `ExperimentRun` shim. Every reader asks the record
-which engine wrote it (`OrdinanceCodeReadService.readArtifact`), so the chat
-tool's table-of-contents read and the REST endpoint work across a flip and a
-rollback alike.
+which engine wrote it, so the chat tool's table-of-contents read and the REST
+endpoint work across a flip and a rollback alike. The additive half of this
+schema — the nullable `agentRunId`, the nullable pointer pairs and the readers
+that cope with either shape — landed a deploy ahead in
+[#4145](https://github.com/thegoodparty/omni/pull/4145)
+(`2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md`); this PR is the
+code half and carries no migration.
 
 The dispatch gates and the refresh selection read **both** tables by org and
 agent name. That is the ADR-2026-11-25 requirement, and here it is what makes a
@@ -42,7 +46,7 @@ agent link stays set. Every read therefore treats the pair as two candidate
 provenances and takes the later dispatch, and every write clears the other
 engine's link so the record points at exactly one run. Without that, a
 roll-forward would let the older-run guard compare against a stale agent run
-while `readArtifact` read the newer S3 artifact, and a late replay of the stale
+while the TOC read served the newer S3 artifact, and a late replay of the stale
 run would satisfy the replay guard as though it were the record's own.
 
 This engine has no workspace and no upload channel, so the artifact's

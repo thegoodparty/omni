@@ -32,6 +32,8 @@ Pulumi (TypeScript) infrastructure-as-code, the production Dockerfile, and the `
 | `components/preview-shared-alb.ts`          | Shared preview ALB (`gp-api-previews`) + `*.preview.goodparty.org`; created by the dev stack                                                                                                                             |
 | `components/databricks-federation.ts`       | Databricks Lakehouse Federation's path into Aurora (allowlisted internet-facing NLB, RDS Proxy); dev and prod stacks only                                                                                                |
 | `databricks/federation/`                    | Runbook for the Unity Catalog federation path (NLB, RDS Proxy)                                                                                                                                                           |
+| `components/databricks-replication.ts` | The Lakeflow Connect CDC pipeline's path into Aurora (allowlisted internet-facing NLB straight to the writer, IP-sync Lambda); dev stack only for now |
+| `databricks/lakeflow/` | `create-gp-api-cdc-slot.sh`, the human-run script that creates the replication slot |
 
 ## Patterns
 
@@ -71,6 +73,14 @@ The role, the grants and the publication come from a Prisma migration, so they e
 - **Secrets are excluded on the Databricks side, not here.** The publication and the grants carry every column, so the secret columns travel in the WAL stream and the snapshot; the pipeline's `exclude_columns` (in gp-terraform-dataplatform) is what keeps them out of the `raw` tables. That is a deliberate trade: `exclude_columns` alone needs no event trigger on every `ALTER TABLE` in the database. Adding a secret column means adding it to that Terraform local and running a full refresh of the table in the same update. `scripts/check-databricks-lakeflow.sql` flags a new column whose name looks like a secret so the decision is not missed.
 - **Every table in `public` needs a primary key.** A published table with no replica identity rejects `UPDATE` and `DELETE`, which would break gp-api's writes. `scripts/check-databricks-lakeflow.sql` runs in the `Checks` job after the migrations are deployed to a scratch database, and fails on a table with no key, a publication that is not the schema publication on `public`, a table of `public` that is missing from it, anything published from another schema, and a column named like a secret (`password`, `token`, `secret`, `api_key`, `credential`, `private`, `ssn`) that is neither excluded in Terraform nor in its reviewed list.
 - **A new column on a published table is copied by a full refresh in Databricks**, which for the big prod tables (`peerly_phone_list_recipient`, `contact_interaction_text`) costs source reads and serverless time. Batch such changes where you can.
+
+### Replication NLB (`components/databricks-replication.ts`)
+
+RDS Proxy cannot carry replication, so the federation NLB cannot be reused. The CDC pipeline on Databricks serverless compute reaches Aurora through its own internet-facing NLB `gp-api-db-<env>-replication`: open on 5432 only to Databricks' published us-west-2 ranges (shared with federation), cross-zone on because the writer sits in one zone, forwarding straight to the writer's IP. Dev only for now; prod joins in Phase 6. The stack output `databricksReplicationHost` is the host the Unity Catalog connection uses.
+
+- **Only the IP-sync Lambda registers targets.** It resolves the cluster writer endpoint every 5 minutes and once per deploy, registers a new address before it removes the old one, and Pulumi never registers a target, so a deploy cannot put back an address Aurora has moved off. After a writer replacement the pipeline loses its connection for up to 5 minutes and then resumes from the same slot.
+- **The RDS security group's ingress from the NLB is inline** in `index.ts`, like federation's. A standalone ingress rule would be deleted by the next update of the group.
+- **The slot is not Pulumi's.** `databricks/lakeflow/create-gp-api-cdc-slot.sh <dev|prod>` creates it, run by a human in the same sitting as the Terraform change that creates the pipeline, because a slot keeps WAL from the moment it exists. It refuses unless `wal_level` is `logical`, enhanced logical replication is `off` and the publication exists, and it exits 0 if the slot is already there.
 
 Runbook, architecture and recovery steps will live in `databricks/lakeflow/README.md`, which lands with the pipeline in a later PR.
 

@@ -6,6 +6,9 @@ import {
   type EnrichedCampaign,
 } from '@/app/dashboard/campaigns/actions'
 import { getOrganization } from '@/app/dashboard/organizations/actions'
+import { getCampaignPayments } from '@/app/dashboard/campaigns/paymentActions'
+import { Flex } from '@radix-ui/themes'
+import { CampaignPaymentsCard } from '../../components/CampaignPaymentsCard'
 import { CampaignSection } from '../../components/CampaignSection'
 import { ViewLayout } from '../../components/ViewLayout'
 import { status } from '@poppanator/http-constants'
@@ -36,14 +39,20 @@ export default async function CampaignDetailPage({
     throw error
   }
 
-  const organization = await getOrganization(`campaign-${campaign.id}`)
+  const [organization, payments] = await Promise.all([
+    getOrganization(`campaign-${campaign.id}`),
+    getCampaignPayments(campaign.id),
+  ])
 
   return (
     <ViewLayout>
-      <CampaignSection
-        campaign={campaign}
-        district={organization?.district ?? null}
-      />
+      <Flex direction="column" gap="6">
+        <CampaignSection
+          campaign={campaign}
+          district={organization?.district ?? null}
+        />
+        <CampaignPaymentsCard result={payments} />
+      </Flex>
     </ViewLayout>
   )
 }

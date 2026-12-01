@@ -151,7 +151,10 @@
         "from": "export type CreateFlowStage =",
         "to": "\n\n"
       }
-    ]
+    ],
+    "not_drawn": {
+      "success": "the closing screen sits outside the stepper and fires nothing; the campaign is already created on draw"
+    }
   },
   "Social wizard": {
     "files": ["packages/gp-webapp/app/dashboard/outreach/v2/social/SocialFlow.tsx"],

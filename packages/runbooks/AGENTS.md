@@ -37,13 +37,9 @@ Two top-level Claude Code skills (auto-discovered, in `.claude/skills/`) own the
 
 ## Analytics governance surfaces
 
-The event-state spreadsheet is generated, never hand-edited. `scripts/python/event_state_gsheet.py` writes every tab: `refresh` (events), `refresh-gaps` (gaps), `refresh-questions` (questions). The scheduled `analytics-governance` workflow runs all three.
+The consumer surface is the analytics-event explorer, a browsable page over the governed event data (DATA-2506). `scripts/python/event_explorer_snapshot.py` builds its one JSON from `event_state_assembler.assemble()`. The scheduled workflow runs it and commits the result; a scheduled cloud routine rebuilds the page from that commit and republishes the shared artifact, which is the only thing that makes the live page move. Page detail, including its own tracking and feedback, is in `surfaces/event-explorer/README.md`.
 
-The one exception is the sheet's `README` tab: a hand-maintained column dictionary for all three data tabs, which no script writes. Adding or renaming a column in `event_state_assembler.COLUMNS`, `GAPS_COLUMNS` or `QUESTIONS_COLUMNS` means updating that tab and the "Analytics event state" wiki page in the same change, or the dictionary silently goes wrong.
-
-There is a second consumer surface beside the sheet: the analytics-event explorer, a browsable page over the same data (DATA-2506). `scripts/python/event_explorer_snapshot.py` builds its one JSON from `event_state_assembler.assemble()` rather than from the sheet, so the page and the sheet cannot disagree and no Google identity is needed. The scheduled workflow runs it and commits the result; a scheduled cloud routine rebuilds the page from that commit and republishes the shared artifact, which is the only thing that makes the live page move. Page detail, including its own tracking and feedback, is in `surfaces/event-explorer/README.md`.
-
-A third surface sits beside those two, for the operator rather than the consumer: the
+A second surface sits beside it, for the operator rather than the consumer: the
 event health console in `surfaces/governance-console/` (DATA-2546). It shows the catalog
 rollup, what changed since the previous run, and every open decision from all six
 governance queues in one ranked list, with the flagged set grouped by cause rather than
@@ -56,7 +52,7 @@ a verb per row; it writes nothing itself, and leaves as a plain-text handoff pas
 elicitation half of that skill and none of the application half. Detail in
 `surfaces/governance-console/README.md`.
 
-A fourth, the product map in `surfaces/product-map/` (DATA-2547), shows the same events
+A third, the product map in `surfaces/product-map/` (DATA-2547), shows the same events
 laid over the product's flows and pages, with the steps where nothing fires. It is the
 explorer's audience and the explorer's data, organised the way people remember using the
 site. It is the explorer's own template rendered with the map's tree (`map.js`) in place
@@ -76,9 +72,9 @@ it in one template. Every `build.py` must stay dependency-free because the repub
 routines run them with a bare interpreter, and `partials.py` fails a build that leaves a
 placeholder unfilled.
 
-Questions are not intaken from the spreadsheet. The source of truth is the ClickUp Analytics Questions list: `scripts/python/question_intake.py` reads accepted questions into `scripts/python/monitored_events.yaml`, and `event_state_gsheet.py writeback-questions` pushes each question's answer state and last-checked date back onto its ClickUp task. See `books/refresh-event-state-surface.md`.
+Business questions live in the `behaviors:` block of `scripts/python/monitored_events.yaml`, edited by hand. The explorer renders them as its questions layer, and each behavior's instrument is watched by the health monitor.
 
-A fifth consumer of the same committed sem data is pre-merge, not scheduled:
+Another consumer of the same committed sem data is pre-merge, not scheduled:
 `scripts/python/governance_guard.py` (DATA-2432) reads `scripts/python/instrumentation_data/sem/`
 to block a PR that drops a call site of an OKR-watched event or leaves a dead `EVENTS` key, run
 by a local hook and the `Analytics guard` CI check on every PR. See `books/monitor-analytics-event-health.md`.

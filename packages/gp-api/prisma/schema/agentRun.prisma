@@ -39,7 +39,10 @@ model AgentRun {
 
   messages AgentMessage[]
 
-  ordinanceCodeRecords OrdinanceCodeRecord[]
+  ordinanceCodeRecords     OrdinanceCodeRecord[]
+  meetingBriefings         MeetingBriefing[]
+  meetingResourceLocations MeetingResourceLocation[]
+  userAgendaUploads        UserAgendaUpload[]
 
   @@index([organizationSlug, agentName, status])
   @@map("agent_run")

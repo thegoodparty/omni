@@ -17,6 +17,7 @@ import {
 import { MAX_AUDIENCE_RECIPIENTS } from 'src/contacts/utils/audienceResolution.util'
 import { OrganizationsService } from 'src/organizations/services/organizations.service'
 import { PurchaseHandler } from 'src/payments/purchase.types'
+import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { FREE_TEXTS_OFFER } from 'src/shared/constants/freeTextsOffer'
 import {
   calcTextAmountInCents,
@@ -210,6 +211,28 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
     )
     const remainder = undiscounted - creditCents
     return remainder < WIN_SMS_HOLD_MIN_CENTS && creditCents > 0 ? 0 : remainder
+  }
+
+  // The texts this checkout pays for. A hold covers exactly the texts its
+  // amount buys (the same count the send cap is set to). Otherwise it is the
+  // count the candidate checked out with: naming must not read the list from
+  // Peerly a second time, which could disagree with the price or fail the
+  // checkout.
+  getProductName(
+    {
+      contactCount,
+      outreachType,
+      winSmsHoldBillingEnabled,
+    }: OutreachPurchaseMetadata,
+    amountInCents: number,
+  ): string {
+    const count =
+      outreachType === 'p2p' && winSmsHoldBillingEnabled
+        ? maxTextsForAmountInCents(amountInCents)
+        : contactCount
+    return count > 0
+      ? outreachPaymentDescription('text', count)
+      : 'Text messages'
   }
 
   // What reserve() would take for this send: min(balance, estimate), and

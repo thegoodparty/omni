@@ -38,6 +38,7 @@ export interface SmsImproveProtection {
 // and a second miss is better reported than looped on.
 const IMPROVE_ATTEMPTS = 2
 import { eventDetailsContext } from '../util/eventDetails.util'
+import { SMS_DRAFT_TEMPLATES } from '../util/smsDraftTemplates.util'
 
 // The per-surface voice a draft/improve request writes in. Win and Serve
 // share every other piece of this pipeline (the LLM call plumbing, the tone
@@ -187,6 +188,8 @@ export const SMS_LOCKED_LINES_AND_STYLE_RULE = [
   '  app adds the one the message needs.',
   '- Never use an em dash or an en dash. Use a period or a comma.',
   '- Never use the word "just".',
+  '- Never put a period, comma or other punctuation right after a link.',
+  '  End the sentence before the link or leave the link last on its line.',
 ].join('\n')
 
 // The flow wraps the body in system-owned regions (identification intro
@@ -267,6 +270,26 @@ export const WIN_SMS_VOICE: SmsVoiceConfig<SmsPurpose> = {
   customFreshRefusal: 'Custom-purpose messages are written by the candidate',
 }
 
+// The template named by `keep` when the purpose has it (a tone change keeps
+// the draft's shape), otherwise one at random.
+export const pickSmsDraftTemplate = (
+  purpose: SmsPurpose,
+  keep?: string,
+  random: () => number = Math.random,
+): { id: string; structure: string } | null => {
+  const templates = [
+    ...(PURPOSE_STRUCTURES[purpose]
+      ? [{ id: 'standard', structure: PURPOSE_STRUCTURES[purpose] }]
+      : []),
+    ...SMS_DRAFT_TEMPLATES[purpose],
+  ]
+  return (
+    templates.find((template) => template.id === keep) ??
+    templates[Math.floor(random() * templates.length)] ??
+    null
+  )
+}
+
 const countOptOutLines = (message: string): number =>
   message.match(/reply\s+["'“”‘’]?stop\b/gi)?.length ?? 0
 
@@ -299,26 +322,40 @@ export class OutreachSmsGenerationService {
     this.logger.setContext(OutreachSmsGenerationService.name)
   }
 
-  // The Win entry point, unchanged: same five arguments, same strings out.
-  // A defaulted `voice` parameter would need an unsafe cast to satisfy the
-  // generic below, so Win's voice is bound here instead.
-  generateDraft(
-    input: SmsDraftInput<SmsPurpose>,
+  // The Win entry point. A defaulted `voice` parameter would need an unsafe
+  // cast to satisfy the generic below, so Win's voice is bound here instead.
+  // A fresh draft takes a template for its purpose (the Candidate
+  // Success structure is one of them), so candidates' texts stop reading
+  // alike; an Improve keeps the author's structure and has no template.
+  async generateDraft(
+    input: SmsDraftInput<SmsPurpose> & { template?: string },
     candidateName: string,
     office: string,
     userId: string,
     campaignContext: string[] = [],
     protection?: SmsImproveProtection,
-  ): Promise<string> {
-    return this.generateDraftWithVoice(
+  ): Promise<{ draft: string; template?: string }> {
+    const template = input.currentDraft
+      ? null
+      : pickSmsDraftTemplate(input.purpose, input.template)
+    const draft = await this.generateDraftWithVoice(
       input,
       candidateName,
       office,
       userId,
       campaignContext,
-      WIN_SMS_VOICE,
+      template
+        ? {
+            ...WIN_SMS_VOICE,
+            purposeStructures: {
+              ...PURPOSE_STRUCTURES,
+              [input.purpose]: template.structure,
+            },
+          }
+        : WIN_SMS_VOICE,
       protection,
     )
+    return template ? { draft, template: template.id } : { draft }
   }
 
   // Shared by Win and Serve; the voice carries everything that differs.

@@ -1,15 +1,31 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
-import { formatISO } from 'date-fns'
+import { z } from 'zod'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
-import {
-  findExistingOrdinancesArtifact,
-  FindExistingOrdinancesOutputSchema,
-} from '../findExistingOrdinancesAgent/findExistingOrdinances.schema'
-import {
-  OrdinanceArtifact,
-  OrdinanceArtifactSchema,
-} from '../schemas/ordinanceArtifact.schema'
+import { OrdinanceArtifactSchema } from '../schemas/ordinanceArtifact.schema'
+
+// The one field of a native run's artifact this read is asked for. A gp-api
+// run stores its own output on the AgentRun row rather than publishing an
+// OrdinanceArtifact, so only the table of contents is read from it, in the
+// shape both artifacts share.
+const OrdinanceArtifactTocSchema = z.object({
+  toc: z
+    .array(z.object({ title: z.string(), number: z.string().optional() }))
+    .optional(),
+})
+
+export interface OrdinanceTocEntry {
+  title: string
+  number?: string
+}
+
+const parseJson = (raw: string): unknown => {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return null
+  }
+}
 
 @Injectable()
 export class OrdinanceCodeReadService extends createPrismaBase(
@@ -31,22 +47,22 @@ export class OrdinanceCodeReadService extends createPrismaBase(
     return record
   }
 
-  // The artifact behind a record, for the fields the record itself does not
-  // keep (its `toc` most of all). A record's provenance is either engine's: a
-  // PMF Engine run published its artifact to S3 and kept the coordinates, a
-  // gp-api run keeps the model's output on its own row, and a record can carry
-  // either. Null when there is nothing to read — a record whose producing run
-  // was pruned, or an artifact that no longer parses
-  // (docs/adr/2026-12-01-ordinances-keep-one-record-and-read-either-engine.md).
-  async readArtifact(record: {
+  // The table of contents behind a record, which the record itself does not
+  // keep. A record's provenance is either engine's: a PMF Engine run published
+  // an OrdinanceArtifact to S3 and the record kept the coordinates, while a
+  // gp-api run keeps its own output on the AgentRun row and writes no pointer.
+  //
+  // Reading both is what keeps a record readable across a rollback: after a
+  // revert the record may still name a native run whose pointers are null, and
+  // a reader that only went to S3 would read a null key
+  // (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
+  // Null when there is nothing to read — a record whose producing run was
+  // pruned, or an artifact that no longer parses.
+  async readArtifactToc(record: {
     artifactBucket: string | null
     artifactKey: string | null
     agentRunId: string | null
-    // The artifact's own clock, which `persistRecord` wrote from
-    // `generated_at`. Preferred over the run's creation time so a rebuilt
-    // artifact is the one the record already reflects.
-    verifiedAt?: Date
-  }): Promise<OrdinanceArtifact | null> {
+  }): Promise<OrdinanceTocEntry[] | null> {
     if (record.artifactBucket && record.artifactKey) {
       const raw = await this.s3.getFile(
         record.artifactBucket,
@@ -54,31 +70,15 @@ export class OrdinanceCodeReadService extends createPrismaBase(
       )
       if (!raw) return null
       const parsed = OrdinanceArtifactSchema.safeParse(parseJson(raw))
-      return parsed.success ? parsed.data : null
+      return parsed.success && parsed.data.toc?.length ? parsed.data.toc : null
     }
     if (!record.agentRunId) return null
 
     const run = await this.client.agentRun.findUnique({
       where: { id: record.agentRunId },
-      select: { artifact: true, createdAt: true, organizationSlug: true },
+      select: { artifact: true },
     })
-    // The row holds the model's output, which is the artifact minus the three
-    // fields gp-api fills in, so it is completed the same way `onArtifact`
-    // completes it.
-    const output = FindExistingOrdinancesOutputSchema.safeParse(run?.artifact)
-    if (!run || !output.success) return null
-    return findExistingOrdinancesArtifact(output.data, {
-      runId: record.agentRunId,
-      organizationSlug: run.organizationSlug,
-      generatedAt: formatISO(record.verifiedAt ?? run.createdAt),
-    })
-  }
-}
-
-const parseJson = (raw: string): unknown => {
-  try {
-    return JSON.parse(raw)
-  } catch {
-    return null
+    const parsed = OrdinanceArtifactTocSchema.safeParse(run?.artifact)
+    return parsed.success && parsed.data.toc?.length ? parsed.data.toc : null
   }
 }

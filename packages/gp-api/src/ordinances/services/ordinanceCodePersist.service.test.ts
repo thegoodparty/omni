@@ -855,7 +855,7 @@ describe('OrdinanceCodePersistService.onAgentArtifact', () => {
 // A code revert does not drop `agent_run_id`: the pre-migration build writes
 // `experiment_run_id` and leaves the agent link in place, so a record can carry
 // both. The provenance read has to take the later run, and the next write has to
-// leave exactly one link, or the older-run guard and `readArtifact` disagree
+// leave exactly one link, or the older-run guard and the TOC read disagree
 // about which run the record reflects.
 describe('OrdinanceCodePersistService with both engines’ links set', () => {
   const seedAgentRunFor = async (createdAt: Date) =>

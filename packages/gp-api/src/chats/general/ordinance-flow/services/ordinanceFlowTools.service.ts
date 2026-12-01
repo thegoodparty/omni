@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { OrdinanceQualityLoopService } from '@/ordinances/services/ordinanceQualityLoop.service'
 import { OrdinanceCodeReadService } from '@/ordinances/services/ordinanceCodeRead.service'
+import type { OrdinanceTocEntry } from '@/ordinances/services/ordinanceCodeRead.service'
 import { Ordinance, OrdinanceQualityLoopStatus } from '@/generated/prisma'
 import {
   OrdinanceCodeResponseSchema,
@@ -40,11 +41,6 @@ export const ORDINANCE_READ_SECTIONS = [
   'scratchpad',
 ] as const
 export type OrdinanceReadSection = (typeof ORDINANCE_READ_SECTIONS)[number]
-
-export interface OrdinanceTocEntry {
-  title: string
-  number?: string
-}
 
 export type OrdinanceCodeSourceResult =
   | {
@@ -450,13 +446,11 @@ export class OrdinanceFlowToolsService extends createPrismaBase(
       artifactBucket: string | null
       artifactKey: string | null
       agentRunId: string | null
-      verifiedAt?: Date
     },
     organizationSlug: string,
   ): Promise<OrdinanceTocEntry[] | null> {
     try {
-      const artifact = await this.ordinanceCode.readArtifact(record)
-      return artifact?.toc?.length ? artifact.toc : null
+      return await this.ordinanceCode.readArtifactToc(record)
     } catch (err) {
       this.logger.warn(
         { err, organizationSlug },

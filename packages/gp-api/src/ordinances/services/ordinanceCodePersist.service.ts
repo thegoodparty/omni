@@ -132,7 +132,7 @@ const linkedRunsOf = (
 
 // The run that produced the record: the later of its links. Never assume one
 // engine, because a revert-era write leaves the other engine's link in place
-// (docs/adr/2026-12-01-ordinances-keep-one-record-and-read-either-engine.md).
+// (docs/adr/2026-12-01-ordinance-agent-runs-on-gp-api.md).
 const producingRunOf = (existing: ProducingRunLinks | null) =>
   existing
     ? (linkedRunsOf(existing).sort(
@@ -364,7 +364,7 @@ export class OrdinanceCodePersistService extends createPrismaBase(
         // Exactly one engine's link survives a write. A revert-era build writes
         // one column and leaves the other alone, so the record can hold two;
         // this write names its own and clears the other, which is what keeps
-        // `readArtifact` and the older-run guard reading the same run.
+        // the TOC read and the older-run guard resolving the same run.
         agentRunId: source.agentRunId,
         experimentRunId: source.experimentRunId,
         supersededNote: null,
