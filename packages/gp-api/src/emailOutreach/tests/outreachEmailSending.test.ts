@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { ConflictException } from '@nestjs/common'
 import { EMAIL_CONTENT_EXAMPLES } from '@goodparty_org/contracts'
 import {
@@ -32,10 +33,11 @@ import {
   vi,
 } from 'vitest'
 import { AnalyticsService } from '@/analytics/analytics.service'
+import { PersonsService } from '@/electionDb/persons/persons.service'
 import { PaymentHoldsService } from '@/paymentHolds/services/paymentHolds.service'
 import { JobsService } from '@/jobs/jobs.service'
 import { appEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
-import { useTestService } from '@/test-service'
+import { type JobsSettleOptions, useTestService } from '@/test-service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import {
@@ -93,7 +95,10 @@ const dueSweep = () => service.jobs.runSchedule('emailDueSweep')
 const settleSweep = () => service.jobs.runSchedule('emailSettleSweep')
 
 // The job the due sweep sends when a held send starts.
-const prepare = async (outreachEmailId: number) => {
+const prepare = async (
+  outreachEmailId: number,
+  options?: JobsSettleOptions,
+) => {
   await service.app
     .get(JobsService)
     .send(
@@ -101,7 +106,7 @@ const prepare = async (outreachEmailId: number) => {
       { outreachEmailId },
       { group: String(outreachEmailId) },
     )
-  await service.jobs.settle()
+  return service.jobs.settle(options)
 }
 
 const metrics = (overrides: Partial<SesSendMetrics>): SesSendMetrics => ({
@@ -945,6 +950,83 @@ describe('prepare', () => {
     expect(rendered?.html).toContain(`${sender.displayName} · November 3, 2026`)
     expect(rendered?.html).toContain('class="em-subheading"')
     expect(rendered?.html).not.toContain('Paid for by')
+  })
+
+  describe('a signature’s profile link', () => {
+    const signedLetter = {
+      ...EMAIL_CONTENT_EXAMPLES.photo_letter.serve,
+      blocks: [
+        { type: 'paragraph' as const, text: 'Hello {{first_name}}' },
+        {
+          type: 'signature' as const,
+          name: 'Jane Doe',
+          office: '',
+          imageUrl: '',
+          profileUrl: '',
+        },
+      ],
+    }
+
+    const heldLetterSend = async () => {
+      await service.prisma.personProfile.create({
+        data: {
+          personId: randomUUID(),
+          userId: service.user.id,
+          publishedAt: new Date(),
+        },
+      })
+      const sender = await createSender(service.prisma, orgs.officeSlug)
+      const send = await createSend(service.prisma, {
+        organizationSlug: orgs.officeSlug,
+        campaignId: null,
+        senderId: sender.id,
+        emails: emails(2),
+        status: OutreachStatus.in_progress,
+        recipientCap: 2,
+        content: signedLetter,
+      })
+      await createHold(service.prisma, send.outreachId, OutreachHoldState.held)
+      return send
+    }
+
+    it('fails prepare, to be retried, while election-api is down', async () => {
+      vi.spyOn(ses, 'ensureTenant').mockResolvedValue()
+      const createTemplate = vi.spyOn(ses, 'createTemplate').mockResolvedValue()
+      vi.spyOn(service.app.get(PersonsService), 'getPersons').mockRejectedValue(
+        new Error('election-api down'),
+      )
+      const { outreachEmailId } = await heldLetterSend()
+
+      const { deadLetters } = await prepare(outreachEmailId, {
+        allowDeadLetters: true,
+      })
+
+      expect(deadLetters).toEqual([
+        {
+          name: 'emailSendPrepare',
+          data: { outreachEmailId },
+          error: 'election-api down',
+        },
+      ])
+      expect(createTemplate).not.toHaveBeenCalled()
+      expect((await emailRow(outreachEmailId)).preparedAt).toBeNull()
+    })
+
+    it('sends without the link when election-api has no address', async () => {
+      vi.spyOn(ses, 'ensureTenant').mockResolvedValue()
+      const createTemplate = vi.spyOn(ses, 'createTemplate').mockResolvedValue()
+      vi.spyOn(service.app.get(PersonsService), 'getPersons').mockResolvedValue(
+        [],
+      )
+      const { outreachEmailId } = await heldLetterSend()
+
+      await prepare(outreachEmailId)
+
+      const rendered = createTemplate.mock.calls[0]?.[2]
+      expect(rendered?.html).toContain('Jane Doe')
+      expect(rendered?.html).not.toContain('My public profile')
+      expect((await emailRow(outreachEmailId)).preparedAt).not.toBeNull()
+    })
   })
 
   it("skips the campaign's unsubscribes on an office send", async () => {
