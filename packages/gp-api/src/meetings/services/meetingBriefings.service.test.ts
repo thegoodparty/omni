@@ -2849,32 +2849,37 @@ describe('MeetingBriefingsService location hints', () => {
     })
 
     const briefings = service.app.get(MeetingBriefingsService)
-    // The interleaving, forced on the production path: `resolveMeetingTimeFields`
-    // runs after the early ownership check and before the write transaction
-    // opens. Holding it lets the REAL finalize rewrite the slot's submission in
-    // between, so the in-lock check sees a slot this run no longer owns.
+    // The interleaving, forced on the production path. `assessPublishability`
+    // is async AND awaited (meetingBriefings.service.ts, `await
+    // this.assessPublishability(...)`), and it runs after the early ownership
+    // read and before the write transaction opens — so the real method can
+    // finish, and its return can be held, with every early check already done.
+    //
+    // The earlier version of this test spied on `resolveMeetingTimeFields`,
+    // which is SYNCHRONOUS and not awaited. The spy returned a promise into a
+    // destructure, so `meetingTime`/`meetingTimezone` came out undefined and the
+    // row write failed with an invalid upsert — the barrier never actually
+    // interleaved, it just corrupted the artifact.
     //
     // No Prisma stub: the rewrite below is a real UPDATE through the pooled
-    // client, and the transaction that follows is a real transaction taking a
-    // real advisory lock.
-    // Captured before the spy replaces it, so the barrier always runs the real
-    // method rather than depending on what the spy left on the prototype.
-    const realResolve = (
+    // client, and the transaction that follows takes a real advisory lock.
+    const realAssess = (
       briefings as unknown as {
-        resolveMeetingTimeFields: (...a: unknown[]) => unknown
+        assessPublishability: (...a: unknown[]) => Promise<unknown>
       }
-    ).resolveMeetingTimeFields.bind(briefings)
+    ).assessPublishability.bind(briefings)
     const release = Promise.withResolvers<void>()
     const reached = Promise.withResolvers<void>()
     vi.spyOn(
       briefings as unknown as {
-        resolveMeetingTimeFields: (a: unknown) => unknown
+        assessPublishability: (...a: unknown[]) => Promise<unknown>
       },
-      'resolveMeetingTimeFields',
+      'assessPublishability',
     ).mockImplementation((async (...args: unknown[]) => {
+      const real = await realAssess(...args)
       reached.resolve()
       await release.promise
-      return realResolve(...args)
+      return real
     }) as never)
 
     const completing = briefings.onExperimentRunCompleted(replaced)
@@ -2963,27 +2968,29 @@ describe('MeetingBriefingsService location hints', () => {
       'syncLinksFromArtifact',
     )
 
-    // The slot moves on after the early ownership check, on the production
-    // path: hold `resolveMeetingTimeFields` (called between the early check and
-    // the transaction), rewrite the row for real, then let the run take the
-    // lock and find the slot gone.
     const runBriefings = service.app.get(MeetingBriefingsService)
-    const realResolve = (
+    // The slot moves on after the early ownership check, on the production
+    // path: `assessPublishability` is async and awaited, and runs between the
+    // early read and the transaction. Let the real method finish, hold its
+    // return, rewrite the row for real, then release so the run takes the lock
+    // and finds the slot gone.
+    const realAssess = (
       runBriefings as unknown as {
-        resolveMeetingTimeFields: (...a: unknown[]) => unknown
+        assessPublishability: (...a: unknown[]) => Promise<unknown>
       }
-    ).resolveMeetingTimeFields.bind(runBriefings)
+    ).assessPublishability.bind(runBriefings)
     const release = Promise.withResolvers<void>()
     const reached = Promise.withResolvers<void>()
     vi.spyOn(
       runBriefings as unknown as {
-        resolveMeetingTimeFields: (a: unknown) => unknown
+        assessPublishability: (...a: unknown[]) => Promise<unknown>
       },
-      'resolveMeetingTimeFields',
+      'assessPublishability',
     ).mockImplementation((async (...args: unknown[]) => {
+      const real = await realAssess(...args)
       reached.resolve()
       await release.promise
-      return realResolve(...args)
+      return real
     }) as never)
 
     const completing = runBriefings.onExperimentRunCompleted(paper)
