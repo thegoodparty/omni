@@ -45,16 +45,22 @@ const DRAFT_OUTREACH_TYPES: Record<
   robocall: OutreachType.robocall,
   socialMedia: OutreachType.socialMedia,
   nativePhoneBanking: OutreachType.nativePhoneBanking,
+  nativeDoorKnocking: OutreachType.nativeDoorKnocking,
 }
 
-export type FlowDraftType = 'socialMedia' | 'nativePhoneBanking'
+export type FlowDraftType =
+  | 'socialMedia'
+  | 'nativePhoneBanking'
+  | 'nativeDoorKnocking'
 
 export const isFlowDraftType = (
   outreachType: CreateOutreachDraftRequest['outreachType'],
 ): outreachType is FlowDraftType =>
-  outreachType === 'socialMedia' || outreachType === 'nativePhoneBanking'
+  outreachType === 'socialMedia' ||
+  outreachType === 'nativePhoneBanking' ||
+  outreachType === 'nativeDoorKnocking'
 
-// Who a social or phone banking draft belongs to. A Win draft is the
+// Who a social, phone banking or door knocking draft belongs to. A Win draft is the
 // campaign's; a Serve draft is the elected official's org, pinned to
 // campaignId null so it never lands in (or reads) a Win campaign's history.
 export type DraftOwner =
@@ -152,8 +158,8 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
     await this.requireOwnFilter(campaign, input.voterFileFilterId)
   }
 
-  // A social or phone banking draft: the envelope with its flow in
-  // `draftState`, and no satellite until the post saves or the list builds.
+  // A social, phone banking or door knocking draft: the envelope with its
+  // flow in `draftState`, and no satellite, list or turf until it finishes.
   // A Serve official is never capped; a Win campaign is, as its texts are.
   async createFlowDraft(
     owner: DraftOwner,
@@ -222,7 +228,9 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
           ? state.script
           : state?.channel === 'social'
             ? state.message
-            : null,
+            : state?.channel === 'doorKnocking' && state.talkingPoints
+              ? state.talkingPoints
+              : null,
       voterFileFilterId: input.voterFileFilterId ?? null,
       plannedRecipientCount: input.plannedRecipientCount ?? null,
       trackerTaskId:
