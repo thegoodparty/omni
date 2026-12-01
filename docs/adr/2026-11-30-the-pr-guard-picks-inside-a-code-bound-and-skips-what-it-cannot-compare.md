@@ -3,7 +3,7 @@ title: The PR guard picks inside a code bound and skips what it cannot compare
 status: active
 decided_by: [dealvz]
 date: 2026-11-30
-code: ['#PR']
+code: ['#4141']
 scope:
   - .github/workflows/judge-guard.yml
   - .github/workflows/judge.yml
