@@ -55,11 +55,7 @@ export default function CampaignManagerHome(): React.JSX.Element {
     // grey doesn't show through above it.
     <div className="flex min-h-screen flex-col lg:-mb-24 lg:min-h-[calc(100dvh-3.5rem)] lg:pb-24">
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4 px-4 pt-6 lg:my-auto lg:py-6">
-        {showMeter && (
-          <div className="pb-4">
-            <LikelyVotersMeter />
-          </div>
-        )}
+        {showMeter && <LikelyVotersMeter />}
         <NextTaskCard
           surface="manager"
           firstLanding={firstLanding}

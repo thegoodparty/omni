@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
@@ -82,5 +82,21 @@ describe('LikelyVotersMeter', () => {
     expect(
       screen.getByText('voter contacts you make.', { exact: false }),
     ).toBeInTheDocument()
+  })
+
+  it('hands focus back to the help button when the explanation closes', async () => {
+    mockMetrics = DANA_METRICS
+    mockContacts(2153)
+    const user = userEvent.setup()
+
+    render(<LikelyVotersMeter />)
+    const help = await screen.findByRole('button', {
+      name: 'How we calculate this number',
+    })
+    await user.click(help)
+    await screen.findByRole('heading', { name: 'Votes needed to win' })
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => expect(help).toHaveFocus())
   })
 })

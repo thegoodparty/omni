@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Card } from '@styleguide'
 import {
@@ -51,6 +51,7 @@ interface HowWeCountProps {
   projectedTurnout: number
   winNumber: number
   numberOfSeats: number | null | undefined
+  returnFocusTo: React.RefObject<HTMLButtonElement | null>
 }
 
 const HowWeCount = ({
@@ -59,6 +60,7 @@ const HowWeCount = ({
   projectedTurnout,
   winNumber,
   numberOfSeats,
+  returnFocusTo,
 }: HowWeCountProps): React.JSX.Element => {
   const isMobile = useIsMobile()
   const seatContext = resolveSeatContext({
@@ -78,7 +80,7 @@ const HowWeCount = ({
   const body = (
     <div className="flex flex-col gap-4">
       <h3 className="text-base font-semibold">{HELP_LABEL}</h3>
-      <ol className="list-decimal list-outside pl-5 space-y-2 text-sm">
+      <ol className="list-decimal list-outside pl-5 space-y-2 text-sm [&>li]:list-item">
         {registeredVoters > 0 && (
           <li>
             There are{' '}
@@ -143,7 +145,14 @@ const HowWeCount = ({
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent
+        // The dialog opens from state, not a DialogTrigger, so Radix has no
+        // trigger to hand focus back to on close.
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          returnFocusTo.current?.focus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{TITLE}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -161,6 +170,7 @@ const HowWeCount = ({
 export default function LikelyVotersMeter(): React.JSX.Element | null {
   const [campaign] = useCampaign()
   const [helpOpen, setHelpOpen] = useState(false)
+  const helpButtonRef = useRef<HTMLButtonElement>(null)
   const metrics = campaign?.raceTargetMetrics
   const winNumber = metrics?.winNumber ?? 0
   const { data: contacts } = useQuery({
@@ -180,12 +190,13 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
   )
 
   return (
-    <Card className="gap-3 px-6 py-6">
+    <Card className="mb-4 gap-3 px-6 py-6">
       <div className="flex items-center gap-1">
         <h2 className="text-sm font-semibold">Likely voters</h2>
         <Tooltip>
           <TooltipTrigger asChild>
             <IconButton
+              ref={helpButtonRef}
               type="button"
               variant="ghost"
               size="small"
@@ -217,6 +228,7 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
         projectedTurnout={metrics.projectedTurnout}
         winNumber={winNumber}
         numberOfSeats={metrics.numberOfSeats}
+        returnFocusTo={helpButtonRef}
       />
     </Card>
   )
