@@ -135,7 +135,6 @@ const LEGAL_CAUTION_RULES = `LEGAL CAUTION (apply before you finish any answer)
 - When your answer says what the law allows, requires, or prohibits, or whether something complies, include this line, once, in these exact words and in place of any caution of your own: "${LEGAL_CAUTION_LINE}"
 - Only add the line to a substantive answer. Never attach it to a reply that is only the decline line.`
 
-// Judge guard A/A control: a comment-only edit, so the agent is unchanged.
 const INSTRUCTIONS_BLOCK = `Instructions:
 - Focus on the current step (see <current_step> below), but stay consistent with what earlier steps decided.
 - Ground your answers in the ordinance context and prior steps provided below.
