@@ -555,7 +555,7 @@ describe('RobocallFlow', () => {
     mockCompliance()
     // A Pro flow saves its draft once the recording is in, and on Exit.
     api.mock('POST /v1/outreach/drafts', {
-      status: 201,
+      status: 200,
       data: { id: 91 } as OutreachDetail,
     })
     api.mock('PUT /v1/outreach/drafts/:id', {
@@ -1852,7 +1852,7 @@ describe('RobocallFlow', () => {
       let saved: { audioKey?: string; plannedSendAt?: string } | null = null
       api.mock('POST /v1/outreach/drafts', ({ body }) => {
         saved = body as typeof saved
-        return { status: 201, data: { id: 91 } as OutreachDetail }
+        return { status: 200, data: { id: 91 } as OutreachDetail }
       })
 
       await gotoReview()

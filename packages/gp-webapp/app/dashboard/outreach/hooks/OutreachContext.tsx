@@ -60,6 +60,8 @@ export interface Outreach {
   textCount?: number | null
   // A saved draft's list size when it was saved; null on everything else.
   plannedRecipientCount?: number | null
+  // A paid draft's planned send time; null on everything else.
+  plannedSendAt?: Date | string | null
   archivedAt?: Date | string | null
   // For a door-knocking sibling: the id of the anchor Outreach whose
   // campaign it belongs to. Null on an anchor and on every non-door-knocking

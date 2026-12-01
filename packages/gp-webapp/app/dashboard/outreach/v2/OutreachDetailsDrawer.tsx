@@ -50,6 +50,10 @@ import {
 } from '@styleguide/components/ui/icons'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
+import {
+  outreachChannel,
+  outreachEventProps,
+} from 'app/dashboard/outreach/util/outreachAnalytics'
 import { useWinSmsPreviewEditFlag } from 'app/shared/experiments/winSmsPreviewEditFlag'
 import { SmsTestSendForm } from './sms/SmsTestSendForm'
 import { useIssueCaptureFlag } from 'app/shared/experiments/issueCaptureFlag'
@@ -373,7 +377,18 @@ export const OutreachDetailsDrawer = ({
           })
         : clientRequest('DELETE /v1/outreach/:id', { id: String(rowId) }),
     onSuccess: async (_data, { rowId, channel }) => {
-      trackEvent(EVENTS.Outreach.Draft.Deleted, { channel })
+      // The shared outreach payload, so drafts count with the sends they
+      // become; `channel` stays for the charts built on it.
+      trackEvent(EVENTS.Outreach.Draft.Deleted, {
+        ...outreachEventProps({
+          channel: outreachChannel(row?.outreachType ?? ''),
+          isServe,
+          outreachCampaignId: rowId,
+          ...(row?.name ? { campaignName: row.name } : {}),
+          ...(row?.voterFileFilterId ? { listId: row.voterFileFilterId } : {}),
+        }),
+        channel,
+      })
       setOutreaches(outreaches.filter((o) => o.id !== rowId))
       setDraftDeleteConfirmOpen(false)
       onOpenChange(false)

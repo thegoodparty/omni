@@ -24,6 +24,11 @@ import { clientRequest } from 'gpApi/typed-request'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
 import type { OutreachType } from 'gpApi/types/outreach.types'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
+import {
+  outreachChannel,
+  outreachEventProps,
+  type OutreachFlowSource,
+} from 'app/dashboard/outreach/util/outreachAnalytics'
 import { useSingleEffect } from '@shared/hooks/useSingleEffect'
 import { useMembershipState } from 'app/dashboard/shared/membership/useMembershipState'
 import { useWinEmailOutreachFlag } from 'app/shared/experiments/winEmailOutreachFlag'
@@ -44,7 +49,6 @@ import { isEmailRow, type HistoryRow } from './historyStatus.util'
 import { emailDraftHref } from './email/emailFlow.util'
 import type { AudiencePreselect } from './audiencePreselect'
 import { DRAFT_FOOTER_LABELS } from './listDetails/footerMode'
-import type { OutreachFlowSource } from 'app/dashboard/outreach/util/outreachAnalytics'
 import { flowSourceFromCompose } from 'app/dashboard/outreach/util/composeOutreachHref.util'
 
 // The two channels that can hold a saved draft, and the row types that
@@ -134,6 +138,22 @@ const OutreachHubContent = ({
   // channel). Ignored until it settles.
   const openingChannelRef = useRef(false)
 
+  // A free campaign keeps one draft per channel, so a tile reopens it. A paid
+  // one can hold several, so a tile always starts a new send and each draft
+  // reopens from its own row. Unknown membership reads as free, the old way.
+  const keepsOneDraft = membership === null || membership.tier === 'free'
+  const channelDraft = useCallback(
+    (channel: DraftChannel) =>
+      keepsOneDraft
+        ? historyRows.find(
+            (o) =>
+              o.status === 'draft' &&
+              DRAFT_CHANNELS[o.outreachType ?? ''] === channel,
+          )
+        : undefined,
+    [historyRows, keepsOneDraft],
+  )
+
   // Opening a resumable channel, with the campaign's saved draft of it if
   // there is one. The flow resumes from the DETAIL, not the row, so it opens
   // once that read lands; a failed read opens a new campaign rather than a
@@ -146,18 +166,28 @@ const OutreachHubContent = ({
       source: ResumeSource,
       // Only a saved draft: a payment-failed robocall resumes from its own
       // drawer, so the tile and deep links stay free to start a new call.
-      row: HistoryRow | undefined = historyRows.find(
-        (o) =>
-          o.status === 'draft' &&
-          DRAFT_CHANNELS[o.outreachType ?? ''] === channel,
-      ),
+      row: HistoryRow | undefined = channelDraft(channel),
     ) => {
       if (openingChannelRef.current) return
       const openWith = (draft: OutreachDetail | null) => {
         openingChannelRef.current = false
         setResumeSource(draft ? source : null)
         if (draft) {
+          // The shared outreach payload, so drafts count with the sends they
+          // become; `channel` and `source` stay for the charts built on them.
           trackEvent(EVENTS.Outreach.Draft.Resumed, {
+            ...outreachEventProps({
+              channel: outreachChannel(draft.outreachType),
+              isServe: false,
+              outreachCampaignId: draft.id,
+              ...(draft.name ? { campaignName: draft.name } : {}),
+              ...(draft.voterFileFilterId
+                ? { listId: draft.voterFileFilterId }
+                : {}),
+              ...(draft.plannedRecipientCount
+                ? { recipientCount: draft.plannedRecipientCount }
+                : {}),
+            }),
             channel: GATE_CHANNEL[channel],
             source,
           })
@@ -186,7 +216,7 @@ const OutreachHubContent = ({
         () => openWith(null),
       )
     },
-    [historyRows, seedOutreachDetail],
+    [channelDraft, seedOutreachDetail],
   )
 
   // Every row opens the drawer. A draft row's drawer footer is the way back
@@ -236,16 +266,9 @@ const OutreachHubContent = ({
   const resumesDraft = useCallback(
     (type: OutreachType) => {
       const channel = DRAFT_CHANNELS[type]
-      return Boolean(
-        channel &&
-        historyRows.some(
-          (o) =>
-            o.status === 'draft' &&
-            DRAFT_CHANNELS[o.outreachType ?? ''] === channel,
-        ),
-      )
+      return Boolean(channel && channelDraft(channel))
     },
-    [historyRows],
+    [channelDraft],
   )
 
   // Where the open flow was started from, for its stage events and its Pro

@@ -35,13 +35,13 @@ describe('getHistoryStatusLabel', () => {
   })
 })
 
-it('labels a Serve email draft Ready to schedule with no membership', () => {
+it('labels a Serve email draft Draft with no membership', () => {
   const emailType: string = 'email'
   const row = {
     ...p2pRow({ status: 'draft', phoneListId: null }),
     outreachType: emailType,
   } as HistoryRow
-  expect(getHistoryStatusLabel(row, null, true)).toBe('Ready to schedule')
+  expect(getHistoryStatusLabel(row, null, true)).toBe('Draft')
   expect(getHistoryStatusLabel(row, null, false)).toBeNull()
 })
 
@@ -81,16 +81,16 @@ describe('getHistoryStatusLabel — draft rows read the next step from membershi
     ).toBe('PIN needed')
   })
 
-  it('labels a Pro texting draft Ready to schedule once texting is cleared', () => {
+  it('labels a Pro texting draft Draft once texting is cleared', () => {
     expect(
       getHistoryStatusLabel(
         draftP2pRow,
         membership({ tier: 'pro', texting: 'cleared' }),
       ),
-    ).toBe('Ready to schedule')
+    ).toBe('Draft')
   })
 
-  it('labels a Pro robocall draft Ready to schedule regardless of texting state', () => {
+  it('labels a Pro robocall draft Draft regardless of texting state', () => {
     const draftRobocallRow = {
       id: 2,
       outreachType: 'robocall',
@@ -101,7 +101,7 @@ describe('getHistoryStatusLabel — draft rows read the next step from membershi
         draftRobocallRow,
         membership({ tier: 'pro', texting: 'needs_verification' }),
       ),
-    ).toBe('Ready to schedule')
+    ).toBe('Draft')
   })
 
   it('labels a texting draft Texting closed once the window closes, free or Pro', () => {
@@ -136,7 +136,7 @@ describe('getHistoryStatusLabel — draft rows read the next step from membershi
         draftRobocallRow,
         membership({ tier: 'pro', texting: 'closed' }),
       ),
-    ).toBe('Ready to schedule')
+    ).toBe('Draft')
   })
 
   it('does not assume Pro needed when no membership is passed', () => {

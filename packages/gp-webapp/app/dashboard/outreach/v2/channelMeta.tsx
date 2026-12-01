@@ -10,7 +10,6 @@ import {
 import {
   ArchiveIcon,
   CalendarClockIcon,
-  CalendarDaysIcon,
   CheckCircleIcon,
   CircleDotIcon,
   CircleIcon,
@@ -195,15 +194,14 @@ const STATUS_DISPLAY: Record<
   // envelope in the same transaction as the turf, so the state is the table's
   // too.
   Archived: { icon: <ArchiveIcon />, tone: 'muted' },
-  // The five draft next-step labels (historyStatus.util.ts's DRAFT_LABELS) —
+  // The four draft next-step labels (historyStatus.util.ts's DRAFT_LABELS) —
   // each names what the candidate must clear next, so 'primary' (not
   // 'destructive'/'warning') reads as a normal step rather than a problem.
   'Pro needed': { icon: <LockIcon />, tone: 'primary' },
   'Verification needed': { icon: <ShieldAlertIcon />, tone: 'primary' },
   'Verification in review': { icon: <Loader2Icon />, tone: 'primary' },
   'PIN needed': { icon: <ShieldCheckIcon />, tone: 'primary' },
-  'Ready to schedule': { icon: <CalendarDaysIcon />, tone: 'primary' },
-  // The sixth has no next step: the texting window closed for this race.
+  // The fifth has no next step: the texting window closed for this race.
   'Texting closed': { icon: <MessageSquareOff />, tone: 'muted' },
 }
 

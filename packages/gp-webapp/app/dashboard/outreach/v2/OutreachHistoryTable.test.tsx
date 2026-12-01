@@ -160,6 +160,25 @@ describe('OutreachHistoryTable — unified history', () => {
     expect(table.getByText('1,200')).toBeInTheDocument()
   })
 
+  it('dates a paid draft by the day it is planned for', () => {
+    const rows: HistoryRow[] = [
+      {
+        id: 9,
+        createdAt: '2026-12-01T00:00:00Z',
+        outreachType: 'p2p',
+        name: 'Early vote reminder',
+        status: 'draft',
+        plannedSendAt: '2026-12-15T00:00:00Z',
+      },
+    ]
+
+    render(<OutreachHistoryTable rows={rows} onRowClick={vi.fn()} />)
+
+    const table = within(desktopTable())
+    expect(table.getByText('Dec 15')).toBeInTheDocument()
+    expect(table.queryByText('Dec 1')).not.toBeInTheDocument()
+  })
+
   it('filters by channel and status and can clear', async () => {
     const rows: HistoryRow[] = [
       {
@@ -1109,7 +1128,6 @@ describe('OutreachHistoryTable — draft rows', () => {
       screen.queryByLabelText('Verification in review'),
     ).not.toBeInTheDocument()
     expect(screen.queryByLabelText('PIN needed')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Ready to schedule')).not.toBeInTheDocument()
     unmount()
 
     render(
@@ -1127,7 +1145,7 @@ describe('OutreachHistoryTable — draft rows', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
     expect(screen.getByLabelText('Pro needed')).toBeInTheDocument()
-    expect(screen.getByLabelText('Ready to schedule')).toBeInTheDocument()
+    expect(screen.getByLabelText('PIN needed')).toBeInTheDocument()
   })
 
   // `useMembershipState` derives a fresh object on every call, so the hub

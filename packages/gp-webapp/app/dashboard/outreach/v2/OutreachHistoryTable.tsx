@@ -452,15 +452,15 @@ const BASE_STATUS_FILTERS = [
   'Canceled',
 ] as const
 
-// The six names a saved draft's status can take (historyStatus.util.ts's
-// DRAFT_LABELS). They are offered only when the caller passes a membership,
+// The names a saved draft's status takes while something is still in the way
+// (historyStatus.util.ts's DRAFT_LABELS); one with nothing left reads Draft,
+// already above. They are offered only when the caller passes a membership,
 // since the label names the next step membership says is still open.
 const DRAFT_STATUS_FILTERS = [
   'Pro needed',
   'Verification needed',
   'Verification in review',
   'PIN needed',
-  'Ready to schedule',
   'Texting closed',
 ] as const
 
@@ -471,14 +471,15 @@ type StatusFilterKey =
 // Representative timestamp for newest-first sorting: the row's own date,
 // falling back to createdAt (social rows never set the spine date).
 const rowTime = (row: HistoryRow): number => {
-  const raw = row.date ?? row.createdAt
+  const raw = row.plannedSendAt ?? row.date ?? row.createdAt
   if (!raw) return 0
   const time = new Date(raw).getTime()
   return Number.isNaN(time) ? 0 : time
 }
 
+// A paid draft shows the day it is planned for; its status says it is a draft.
 const rowDisplayDate = (row: HistoryRow): string | null => {
-  const raw = row.date ?? row.createdAt
+  const raw = row.plannedSendAt ?? row.date ?? row.createdAt
   return raw ? shortOutreachDate(raw) : null
 }
 
