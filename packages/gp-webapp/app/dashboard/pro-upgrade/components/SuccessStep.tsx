@@ -52,7 +52,7 @@ const POLL_TIMEOUT_MS = 30000
 
 // What the flow unlocks the moment Pro activates; texting still waits on the carriers clearing the campaign.
 const UNLOCKED_ROWS = [
-  'Individual voter records for your race',
+  'Individual voter records for your district',
   'Downloads and targeted lists',
   'Door knocking, phone banking and robocalls',
 ]

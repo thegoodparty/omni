@@ -18,7 +18,7 @@ describe('gateCopy plan copy', () => {
     )
 
     expect(copy.bullets).toEqual([
-      'Pay $299 once for your plan, good for your whole race',
+      'Pay $299 once for your plan, good for your whole campaign',
       'Your message, delivered to every voter you picked',
       'Scheduled for the day and time you choose',
       '$175 outreach credit to get started',
