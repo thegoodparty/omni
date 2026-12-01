@@ -3,10 +3,12 @@ import {
   OutreachDraftConflictSchema,
   type CreateOutreachDraftRequest,
   type OutreachDetail,
+  type UpdateOutreachDraftRequest,
 } from '@goodparty_org/contracts'
 import {
   createOutreachDraft as createOutreachDraftApi,
   createRobocallDraft as createRobocallDraftApi,
+  updateOutreachDraft as updateOutreachDraftApi,
 } from 'gpApi/outreachDraft.api'
 
 export interface CreateOutreachDraftResult {
@@ -64,5 +66,23 @@ export const createRobocallDraft = async (
     }
     console.error('error creating robocall draft', e)
     return { draft: null, conflictId: null }
+  }
+}
+
+/**
+ * Save a draft again, both channels. Null on any failure: the flow keeps the
+ * candidate where they are and says the draft wasn't saved.
+ */
+export const updateOutreachDraft = async (
+  id: number,
+  payload: UpdateOutreachDraftRequest,
+  image: File | null = null,
+): Promise<OutreachDetail | null> => {
+  try {
+    const { data } = await updateOutreachDraftApi(id, payload, image)
+    return data ?? null
+  } catch (e) {
+    console.error('error updating outreach draft', e)
+    return null
   }
 }

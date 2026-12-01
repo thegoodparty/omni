@@ -1,4 +1,5 @@
 import { OutreachCreditsService } from 'src/outreachCredits/services/outreachCredits.service'
+import { OutreachDraftService } from './outreachDraft.service'
 import {
   BadGatewayException,
   BadRequestException,
@@ -132,6 +133,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     private readonly p2pSmsCancel: OutreachP2pSmsCancelService,
     private readonly features: FeaturesService,
     private readonly credits: OutreachCreditsService,
+    private readonly drafts: OutreachDraftService,
   ) {
     super()
   }
@@ -488,9 +490,24 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         }
       }
 
+      // Only a draft of this campaign's own is linked: any other id would
+      // let this send delete a row it was never built from.
+      const sourceDraft =
+        createOutreachDto.sourceDraftOutreachId === undefined
+          ? null
+          : await this.model.findFirst({
+              where: {
+                id: createOutreachDto.sourceDraftOutreachId,
+                campaignId: campaign.id,
+                outreachType: OutreachType.p2p,
+                status: OutreachStatus.draft,
+              },
+              select: { id: true },
+            })
+
       return await this.createP2pDraft(
         campaign,
-        createOutreachDto,
+        { ...createOutreachDto, sourceDraftOutreachId: sourceDraft?.id },
         imageUrl,
         createOutreachDto.script,
       )
@@ -662,6 +679,13 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       where: { id: outreachId },
       data: { projectId: jobId },
     })
+
+    if (outreach.sourceDraftOutreachId !== null) {
+      await this.drafts.deleteSourceDraft(
+        campaign.id,
+        outreach.sourceDraftOutreachId,
+      )
+    }
 
     await this.tryTrackCampaignScheduled(
       campaign.userId,

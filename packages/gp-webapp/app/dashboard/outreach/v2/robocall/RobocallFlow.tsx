@@ -15,6 +15,8 @@ import {
   type RobocallScriptDraftRequest,
   type SocialTone,
 } from '@goodparty_org/contracts'
+import { formatInTimeZone } from 'date-fns-tz'
+import { Alert, AlertDescription, toast } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
@@ -22,7 +24,11 @@ import {
   type OutreachFlowSource,
   type OutreachTrackerOrigin,
 } from '../../util/outreachAnalytics'
-import { createRobocallDraft } from 'helpers/createOutreachDraft'
+import {
+  createRobocallDraft,
+  updateOutreachDraft,
+} from 'helpers/createOutreachDraft'
+import { DRAFT_AUTOSAVE_COPY, useDraftAutosave } from '../gate/useDraftAutosave'
 import { ChannelBadge } from '../channelMeta'
 import { OutreachFlowShell, type FlowShellCta } from '../OutreachFlowShell'
 import {
@@ -481,6 +487,44 @@ export const RobocallFlow = ({
   // say what is left once the campaign refetch has already taken it down.
   const creditBeforeRef = useRef(outreachCredit.balanceCents)
   if (payOutcome === null) creditBeforeRef.current = outreachCredit.balanceCents
+  // A Pro candidate keeps their call as they build it, the way an email
+  // draft is kept: saved once the recording is in and on Exit, so leaving
+  // loses nothing. Build mode saves through the gate instead.
+  // The pay step turns the draft into the send as it opens, so from then on
+  // there is no draft to save, even after Back to review.
+  const [draftConverted, setDraftConverted] = useState(false)
+  useEffect(() => {
+    if (open) setDraftConverted(false)
+  }, [open])
+  const autosave = useDraftAutosave({
+    // A payment-failed call reopened to resend is a send, not a draft.
+    enabled:
+      gate.requirement === null &&
+      payOutcome === null &&
+      !draftConverted &&
+      (resumeDraft === null || resumeDraft.status === 'draft'),
+    open,
+    initialDraft: resumeDraft,
+    create: () => createDraftRow(),
+    update: (id) => updateDraftRow(id),
+    onCreated: (draft) =>
+      trackEvent(
+        EVENTS.Outreach.Draft.Saved,
+        outreachEventProps({
+          channel: 'robocall',
+          isServe: false,
+          campaignName: draft.name ?? campaignName.trim(),
+          recipientCount: audience.reachableCount ?? 0,
+          outreachCampaignId: draft.id,
+          ...(audience.selectedListId !== null
+            ? { listId: audience.selectedListId }
+            : {}),
+          audienceSource: audience.audienceSource,
+          ...(tracker ? { tracker } : {}),
+          ...(purpose ? { purpose } : {}),
+        }),
+      ),
+  })
 
   // Wrap setPayOutcome so a settled outcome (authorized/deferred/noop, never
   // hold_failed) also refreshes the hub's history list — the draft row now
@@ -490,6 +534,7 @@ export const RobocallFlow = ({
   // created, and it is reported from here rather than from the pay step
   // because the audience and the tracker origin live in flow state.
   const handleDraftCreated = (outreachId: number) => {
+    setDraftConverted(true)
     // NOT on a resume: the pay step converts a saved `draft` row in place,
     // and that row already reported itself created when the gate saved it.
     if (resumed) return
@@ -639,8 +684,14 @@ export const RobocallFlow = ({
     setCampaignName(resumeDraft?.name ?? '')
     lastAutoName.current = ''
     offerAutoAdvanced.current = false
-    setScheduledDay(undefined)
-    setTime('')
+    // A paid draft reopens on the day and time it was planned for.
+    const planned = resumeDraft?.plannedSendAt ?? null
+    setScheduledDay(
+      planned
+        ? parseISO(formatInTimeZone(planned, timeZone, 'yyyy-MM-dd'))
+        : undefined,
+    )
+    setTime(planned ? formatInTimeZone(planned, timeZone, 'HH:mm') : '')
     setNow(new Date())
     setTone('warm')
     setScript(resumeDraft?.script ?? '')
@@ -665,6 +716,7 @@ export const RobocallFlow = ({
     resetCompliance,
     preselectedRecommendedVariant,
     resumeDraft,
+    timeZone,
   ])
 
   // Run the compliance check once a recording is saved (uploaded). Keyed on the
@@ -722,18 +774,55 @@ export const RobocallFlow = ({
     if (!audience.selectedListId || !audioUpload.key || !callbackNumber) {
       return null
     }
-    return createRobocallDraft({
-      outreachType: 'robocall',
-      name: campaignName.trim(),
-      voterFileFilterId: audience.selectedListId,
-      audioKey: audioUpload.key,
-      callbackNumber,
-      ...(audience.reachableCount !== null
-        ? { plannedRecipientCount: audience.reachableCount }
-        : {}),
-      ...(script.trim() ? { script } : {}),
-      ...(tracker ? { trackerTaskId: tracker.trackerTaskId } : {}),
+    const audioKey = audioUpload.key
+    return createRobocallDraft(
+      draftFields(audience.selectedListId, audioKey, callbackNumber),
+    ).then((result) => {
+      if (result.draft) savedAudioKeyRef.current = audioKey
+      return result
     })
+  }
+
+  // The recording the saved draft holds. Going Back to re-record drops the
+  // new upload, so a save before the next recording keeps this one.
+  const savedAudioKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (open) savedAudioKeyRef.current = null
+  }, [open])
+
+  // What every save of this call writes, a full replace on an update.
+  const draftFields = (
+    voterFileFilterId: number,
+    audioKey: string,
+    callback: string,
+  ) => ({
+    outreachType: 'robocall' as const,
+    name: campaignName.trim() || 'Robocall',
+    voterFileFilterId,
+    audioKey,
+    callbackNumber: callback,
+    ...(audience.reachableCount !== null
+      ? { plannedRecipientCount: audience.reachableCount }
+      : {}),
+    ...(script.trim() ? { script } : {}),
+    ...(tracker ? { trackerTaskId: tracker.trackerTaskId } : {}),
+    ...(scheduledAt ? { plannedSendAt: scheduledAt } : {}),
+  })
+
+  // A paid candidate's saves after the first. A reopened draft that was not
+  // re-recorded keeps the recording it was saved with.
+  const updateDraftRow = async (id: number) => {
+    const audioKey =
+      audioUpload.key ??
+      savedAudioKeyRef.current ??
+      savedDraft?.robocall?.audioKey
+    if (!audience.selectedListId || !audioKey || !callbackNumber) return null
+    const saved = await updateOutreachDraft(
+      id,
+      draftFields(audience.selectedListId, audioKey, callbackNumber),
+    )
+    if (saved) savedAudioKeyRef.current = audioKey
+    return saved !== null
   }
 
   // A new purpose, or backing out of compose, drops the recording: it was
@@ -990,7 +1079,25 @@ export const RobocallFlow = ({
   )
 
   // A saved draft is the opposite of unsaved work: closing loses nothing.
-  const dirty = purpose !== null && savedDraft === null
+  const dirty =
+    purpose !== null &&
+    savedDraft === null &&
+    autosave.draftId === null &&
+    !autosave.saving
+
+  // Exit keeps a saved draft: it saves what is on screen, then closes. A save
+  // that fails keeps the flow open, saying so above the buttons.
+  const closeFlow =
+    (autosave.draftId !== null || autosave.saving) &&
+    payOutcome === null &&
+    !draftConverted
+      ? async () => {
+          if (!(await autosave.save())) return
+          toast(DRAFT_AUTOSAVE_COPY.saved)
+          await handleDraftSaved().catch(() => undefined)
+          onClose()
+        }
+      : onClose
 
   // Payment has landed (authorized/deferred/noop): the pay step shows its own
   // success screen, so nothing gated belongs on top of it.
@@ -1088,7 +1195,10 @@ export const RobocallFlow = ({
                   void draftGate.saveDraft(composeCtaLabel)
                   return
                 }
-                setStepId('review')
+                // The draft is first written once the recording is in.
+                void autosave.save().then((saved) => {
+                  if (saved) setStepId('review')
+                })
               },
               // Advancing requires a saved recording that also passed the
               // compliance check — the audio is the deliverable, and it must
@@ -1100,7 +1210,7 @@ export const RobocallFlow = ({
                   (!audience.selectedListId ||
                     !audioUpload.key ||
                     !callbackNumber)),
-              loading: buildMode && draftGate.savingDraft,
+              loading: buildMode ? draftGate.savingDraft : autosave.saving,
             }
           : stepId === 'review'
             ? {
@@ -1119,7 +1229,7 @@ export const RobocallFlow = ({
   return (
     <OutreachFlowShell
       open={open}
-      onClose={onClose}
+      onClose={closeFlow}
       title={showGateChrome ? gateChrome.overline : STEP_TITLES[stepId]}
       headerBadge={
         showGateChrome ? (
@@ -1159,7 +1269,14 @@ export const RobocallFlow = ({
       // A React element is truthy even when it renders null, so the caller
       // gates the JSX (see GateBanner).
       banner={
-        gate.requirement !== null && !proPitchGate && !settled && !gateOpen ? (
+        autosave.failed && !settled ? (
+          <Alert variant="destructive">
+            <AlertDescription>{DRAFT_AUTOSAVE_COPY.failed}</AlertDescription>
+          </Alert>
+        ) : gate.requirement !== null &&
+          !proPitchGate &&
+          !settled &&
+          !gateOpen ? (
           <GateBanner
             channel="robocall"
             state={gate}
@@ -1393,7 +1510,15 @@ export const RobocallFlow = ({
         <RobocallPayStep
           voterFileFilterId={audience.selectedListId}
           audioKey={audioKey}
-          draftOutreachId={resumed ? savedDraft?.id : undefined}
+          // The pay step turns the saved draft into the send, a reopened one
+          // or the one this flow saved as the candidate went.
+          draftOutreachId={
+            resumed
+              ? savedDraft?.id
+              : draftConverted
+                ? undefined
+                : (autosave.draftId ?? undefined)
+          }
           callbackNumber={callbackNumber}
           scheduledAt={scheduledAt}
           timeZone={timeZone}

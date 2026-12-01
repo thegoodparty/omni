@@ -462,6 +462,29 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
     if (count === 0) throw draftNoLongerDraft()
   }
 
+  // A booked text's source draft. Best effort: the send is already paid and
+  // booked, so a failure here is logged and the draft stays, as it would have
+  // without the link.
+  async deleteSourceDraft(campaignId: number, id: number): Promise<void> {
+    try {
+      const row = await this.model.findFirst({
+        where: {
+          id,
+          campaignId,
+          outreachType: OutreachType.p2p,
+          status: OutreachStatus.draft,
+        },
+        include: { robocall: true, email: { select: { imageUrl: true } } },
+      })
+      if (row) await this.deleteDraftRow(row)
+    } catch (error) {
+      this.logger.error(
+        { error: serializeError(error), outreachId: id },
+        'booked text left its source draft behind',
+      )
+    }
+  }
+
   async deleteDraft(campaign: Campaign, id: number): Promise<void> {
     const row = await this.model.findFirst({
       where: { id, campaignId: campaign.id },

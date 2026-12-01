@@ -85,7 +85,9 @@ export const DRAFT_LABELS = {
   verification: 'Verification needed',
   inReview: 'Verification in review',
   pin: 'PIN needed',
-  ready: 'Ready to schedule',
+  // Nothing left in the way: a paid draft is simply a draft until it is
+  // scheduled and paid for.
+  ready: 'Draft',
   closed: SMS_CUTOFF_COPY.closedLabel,
 } as const
 

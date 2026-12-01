@@ -96,6 +96,10 @@ capped: it saves a draft for every send it builds ahead of time. A draft may
 carry `plannedSendAt`, the day the candidate plans to send it; it is its own
 column and never `date`, because the send and hold sweeps read `date` and a
 draft is not a send (`docs/adr/2026-12-01-outreach-draft-planned-send-at-is-its-own-column.md`).
+A Pro text built from a saved draft is sent as its own row carrying
+`sourceDraftOutreachId` (only a `draft` p2p row of the same campaign is
+linked), and `finalizeOutreachPurchase` deletes that draft once the send is
+booked (`docs/adr/2026-12-01-paid-text-deletes-its-source-draft-on-the-server.md`).
 It may also carry `plannedRecipientCount`, how many people its list reached
 when it was saved, which the history's People column shows. That is its own
 column too, never `textCount`: wave funding reads `textCount` on draft rows to
