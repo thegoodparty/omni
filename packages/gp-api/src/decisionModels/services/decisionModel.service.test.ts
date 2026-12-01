@@ -210,6 +210,16 @@ describe('DecisionModelService.decide with gemini (the default)', () => {
         },
       }),
     ],
+    [
+      'a choice that names an inherited key',
+      JSON.stringify({
+        ...GEMINI_SUCCESS,
+        answers: {
+          ...GEMINI_SUCCESS.answers,
+          topic: { ...GEMINI_SUCCESS.answers.topic, choice: 'constructor' },
+        },
+      }),
+    ],
     ['no usage', JSON.stringify({ ...GEMINI_SUCCESS, usage: undefined })],
   ])('throws invalid_response for %s', async (_case, body) => {
     fetchSpy.mockResolvedValue(new Response(body, { status: HttpStatus.OK }))

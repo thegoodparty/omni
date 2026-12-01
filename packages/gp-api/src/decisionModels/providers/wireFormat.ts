@@ -68,7 +68,7 @@ const fromWireAnswer = (
   if (
     question.type === 'choice' &&
     answer.type === 'choice' &&
-    answer.choice in question.options
+    Object.hasOwn(question.options, answer.choice)
   ) {
     return {
       type: 'choice',
