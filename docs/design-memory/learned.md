@@ -17,8 +17,8 @@ Rules 42 to 46 came from the same day's review of the import contacts prototype.
 Rule 47 came from the outreach channel tile labels review on 2026-10-30.
 Rule 48 came from the Nov 23 plan page boards (design-system break #2).
 Rules 49 to 52 came from the head of product's review of the plan task reschedule
-prototype on 2026-12-01, which left out the plan's next-task card and its CTA,
-put a new item in a shipped menu, and drew a menu the phone frame cut off.
+prototype on 2026-12-01, which put a new item in a shipped menu and drew a menu
+the phone frame cut off, so the flow could not be clicked through.
 Rule 46 was widened on 2026-11-06 from the civic panel heads-up post review, which
 found 4 invented elements (a made-up flow label, a one-step editor in place of the
 social flow, a chat card showing the whole post, a hidden turn drawn as a message).
@@ -147,10 +147,10 @@ social flow, a chat card showing the whole post, a hidden turn drawn as a messag
 45. Once a direction is picked, drop the other options. Reply to and resolve every
     open thread, say what is today's and what is new, and ping Slack. (earned)
 46. Nothing on a screen is invented: `product-design.md` §7. (earned)
-49. Draw an existing page whole, as it ships, around the change. On the Campaign
-    Plan that means the next-task card with its CTA above the task rows. Leaving
-    out a shipped element redesigns it, so read the page's composition in code
-    before drawing any part of it. (earned)
+49. Draw an existing page whole, as it ships, around the change: read the page's
+    composition in code (which components it mounts, in what order) before drawing
+    any part of it. Leaving out a shipped element, or adding one the page doesn't
+    mount, redesigns it. (earned)
 50. Click the change's whole path in the built page before handing it back: every
     step works, and every menu, drawer and dialog stays inside the frame. A menu
     the frame cuts off is a bug, not a rendering quirk. (earned)
