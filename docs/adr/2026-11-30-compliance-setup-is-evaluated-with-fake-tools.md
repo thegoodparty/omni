@@ -3,7 +3,7 @@ title: Compliance setup proves behavior with fake tools
 status: active
 decided_by: [agent]
 date: 2026-11-30
-code: []
+code: ['#4140']
 scope:
   - packages/gp-api/src/campaigns/tcrCompliance/complianceSetupAgent/**
   - .github/workflows/compliance-setup-eval.yml
