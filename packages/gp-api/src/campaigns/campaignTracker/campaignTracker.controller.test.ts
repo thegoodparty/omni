@@ -14,6 +14,7 @@ describe('CampaignTrackerController.generateTasks (env gate)', () => {
     const controller = new CampaignTrackerController(
       service as never,
       createMockLogger() as never,
+      { track: vi.fn() } as never,
     )
     await expect(
       controller.generateTasks({ id: 42 } as never),

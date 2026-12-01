@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { forwardRef, Inject, Injectable } from '@nestjs/common'
 import { addDays, differenceInCalendarDays, subDays } from 'date-fns'
 import { CampaignTaskType, Prisma } from '../../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
@@ -8,6 +8,7 @@ import {
   toDateOnlyString,
 } from 'src/shared/util/date.util'
 import { AnalyticsService } from '@/analytics/analytics.service'
+import { WrapperType } from '@/shared/types/utility.types'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import { JobsService } from '@/jobs/jobs.service'
 import type { JobRun } from '@/jobs/jobs.registry'
@@ -45,7 +46,8 @@ export class CampaignPlanSendRemindersService extends createPrismaBase(
 ) {
   constructor(
     private readonly trackerTasks: CampaignTrackerTasksService,
-    private readonly analytics: AnalyticsService,
+    @Inject(forwardRef(() => AnalyticsService))
+    private readonly analytics: WrapperType<AnalyticsService>,
     private readonly jobs: JobsService,
   ) {
     super()

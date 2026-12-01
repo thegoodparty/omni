@@ -44,7 +44,6 @@ import {
   nextMondayUtcMidnight,
   getMidnightForDate,
   parseIsoDateAsUTC,
-  toDateOnlyString,
 } from 'src/shared/util/date.util'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { ModuleRef } from '@nestjs/core'
@@ -61,8 +60,6 @@ import { getUserFullName } from '@/users/util/users.util'
 import { serializeWebsiteIssues } from '@/websites/util/serializeWebsiteIssues.util'
 import { serializeWebsiteBio } from '@/websites/util/serializeWebsiteBio.util'
 import { CampaignStoryStateService } from '@/campaignStory/services/campaignStoryState.service'
-import { AnalyticsService } from '@/analytics/analytics.service'
-import { EVENTS } from 'src/vendors/segment/segment.types'
 import { smsComplianceWindow } from '@/campaigns/util/eligibility.util'
 import {
   TRACKER_GENERATION_ADVISORY_LOCK_KEY,
@@ -1389,11 +1386,13 @@ export class CampaignTrackerTasksService extends createPrismaBase(
 
   // The candidate picks the task's date. Like a put-off, the date is theirs
   // from then on (alignTrackerTaskDates leaves it alone); unlike one, the task
-  // is not skipped, so a put-off it replaces is cleared.
+  // is not skipped, so a put-off it replaces is cleared. The controller fires
+  // the event: importing AnalyticsService here closes an import cycle through
+  // CampaignsService.
   async rescheduleTask(
     campaign: Campaign,
     id: string,
-    { date, source }: RescheduleTaskBody,
+    { date }: RescheduleTaskBody,
   ) {
     const task = await this.model.findFirst({
       where: { campaignId: campaign.id, id },
@@ -1430,26 +1429,7 @@ export class CampaignTrackerTasksService extends createPrismaBase(
       },
     })
 
-    // Resolved lazily: injecting it here closes an import cycle, and the
-    // constructor's metadata reads AnalyticsService before it is defined.
-    void this.moduleRef
-      .get(AnalyticsService, { strict: false })
-      .track(campaign.userId, EVENTS.CampaignPlan.TaskRescheduled, {
-        campaignPlanTaskId: task.id,
-        taskTitle: task.title,
-        channel: task.flowType ?? undefined,
-        previousDate: toDateOnlyString(task.date),
-        newDate: date,
-        source,
-      })
-      .catch((err: unknown) =>
-        this.logger.error(
-          { err, campaignId: campaign.id, taskId: task.id },
-          'Task rescheduled emit failed',
-        ),
-      )
-
-    return updated
+    return { task: updated, previousDate: task.date }
   }
 
   async unSkipTask({ id: campaignId }: Campaign, id: string) {

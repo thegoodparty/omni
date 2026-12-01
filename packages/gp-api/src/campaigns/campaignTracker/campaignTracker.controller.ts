@@ -2,9 +2,11 @@ import {
   Body,
   Controller,
   Delete,
+  forwardRef,
   Get,
   HttpCode,
   HttpStatus,
+  Inject,
   NotFoundException,
   Param,
   Post,
@@ -22,6 +24,10 @@ import { McpTool } from '@/mcp/decorators/McpTool.decorator'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import { IS_NON_PROD_DEPLOY } from '@/shared/util/appEnvironment.util'
+import { AnalyticsService } from '@/analytics/analytics.service'
+import { WrapperType } from '@/shared/types/utility.types'
+import { EVENTS } from 'src/vendors/segment/segment.types'
+import { toDateOnlyString } from 'src/shared/util/date.util'
 import {
   completeTaskBodySchema,
   CompleteTaskBodySchema,
@@ -39,6 +45,8 @@ export class CampaignTrackerController {
   constructor(
     private readonly trackerTasksService: CampaignTrackerTasksService,
     private readonly logger: PinoLogger,
+    @Inject(forwardRef(() => AnalyticsService))
+    private readonly analytics: WrapperType<AnalyticsService>,
   ) {
     this.logger.setContext(CampaignTrackerController.name)
   }
@@ -101,7 +109,24 @@ export class CampaignTrackerController {
     @Body(new ZodValidationPipe(rescheduleTaskBodySchema))
     body: RescheduleTaskBody,
   ) {
-    return this.trackerTasksService.rescheduleTask(campaign, id, body)
+    const { task, previousDate } =
+      await this.trackerTasksService.rescheduleTask(campaign, id, body)
+    void this.analytics
+      .track(campaign.userId, EVENTS.CampaignPlan.TaskRescheduled, {
+        campaignPlanTaskId: task.id,
+        taskTitle: task.title,
+        channel: task.flowType ?? undefined,
+        previousDate: toDateOnlyString(previousDate),
+        newDate: body.date,
+        source: body.source,
+      })
+      .catch((err: unknown) =>
+        this.logger.error(
+          { err, campaignId: campaign.id, taskId: task.id },
+          'Task rescheduled emit failed',
+        ),
+      )
+    return task
   }
 
   @Delete('skip/:id')
