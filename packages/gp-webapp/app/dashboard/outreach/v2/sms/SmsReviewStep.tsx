@@ -55,7 +55,11 @@ const purchaseErrorSchema = z.object({
 
 // The checkout-session endpoint returns amount in DOLLARS
 // (stripe.service.ts divides amount_total by 100).
-const money = (dollars: number): string => dollars.toFixed(2)
+const money = (dollars: number): string =>
+  dollars.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
 
 // The pay form's id, so the shell footer's Pay button can submit it.
 const PAY_FORM_ID = 'sms-review-pay-form'
