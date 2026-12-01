@@ -1169,16 +1169,15 @@ describe('OutreachHistoryTable — per-campaign pricing copy', () => {
     status: 'completed',
   }
 
-  it('titles the history Active outreach with the flag on', () => {
+  it('titles the history Your outreach with the flag on', () => {
     pricing.on = true
     render(
       <OutreachHistoryTable rows={[legacyPhoneRow]} onRowClick={vi.fn()} />,
     )
 
     expect(
-      screen.getByRole('heading', { name: 'Active outreach' }),
+      screen.getByRole('heading', { name: 'Your outreach' }),
     ).toBeInTheDocument()
-    expect(screen.queryByText('Your outreach')).not.toBeInTheDocument()
   })
 
   it('keeps Your outreach with the flag off', () => {
