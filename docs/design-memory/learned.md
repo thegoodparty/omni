@@ -20,8 +20,8 @@ Rules 49 to 52 came from the head of product's review of the plan task reschedul
 prototype on 2026-12-01, which put a new item in a shipped menu and drew a menu
 the phone frame cut off, so the flow could not be clicked through. The same
 review added the tappable-date exception to rule 30.
-Rules 53 to 57 came from the Know Your Opponent free preview design on
-2026-12-01, where a full-page pitch was replaced by a locked preview and gate.
+Rule 53 came from the Know Your Opponent free preview design on 2026-12-01,
+whose old pitch promised sections the report no longer showed.
 Rule 46 was widened on 2026-11-06 from the civic panel heads-up post review, which
 found 4 invented elements (a made-up flow label, a one-step editor in place of the
 social flow, a chat card showing the whole post, a hidden turn drawn as a message).
@@ -84,10 +84,6 @@ social flow, a chat card showing the whole post, a hidden turn drawn as a messag
     before writing the pitch, and when that screen drops a section, the pitch
     drops it in the same change. A pitch that promised voting records and
     finance the report never showed is how this rule was earned. (earned)
-54. One gate, one title per way in: the title repeats the words of the button
-    that opened it ("Join Pro to read" opens "Join Pro to read their brief").
-    The pitch card under it stays the same. The outreach gates' titles in
-    `gateCopy.ts` are the reference. (earned)
 
 ## Content
 
@@ -144,19 +140,6 @@ social flow, a chat card showing the whole post, a hidden turn drawn as a messag
 39. A long or demanding flow opens with a prep screen that says what the user
     needs before they begin. Never hide instructions as small gray text inside
     accordion items. (earned)
-55. A locked feature shows what it does, not an ad for it. Show one fully
-    written sample, tagged "Example", drawn exactly as the Pro screen ships,
-    then an inline locked card: the Recommended voter lists card on Voter Data
-    (dashed border, Pro badge with lock, one line, one button). Never fill a
-    locked area with `Skeleton` bars or gray placeholder lines, because
-    `Skeleton` means loading and the user waits for content that never
-    comes. (earned)
-56. The Pro badge with lock sits on locked cards only, once per locked
-    section. Not above a page heading, and not on every row. A row the user
-    can unlock gets a "Join Pro to …" outline button instead. (earned)
-57. A free preview of a Pro screen matches the Pro screen: the same card,
-    headings, sources and links, so upgrading changes what is on the page,
-    not how it looks. A fix to one is made to both. (earned)
 
 ## Review
 
