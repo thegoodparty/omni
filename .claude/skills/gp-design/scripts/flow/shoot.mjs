@@ -547,20 +547,11 @@ const pathsOf = async () => {
   await ctx.close()
   return all
 }
+// The screens the walked paths actually land on, as "<option> <key>".
+const reached = new Set()
 const pathJobs = []
 if (!only) {
   const all = await pathsOf()
-  // Every screen is on some path, so walking the paths clicks the whole design.
-  for (const { oid, kind, key } of keys) {
-    if (kind !== 'screen' || key === 'entry') continue
-    const walked = Object.values(all[oid] ?? {}).some((steps) =>
-      steps.some((s) => s === key || s?.wait === key),
-    )
-    if (!walked)
-      found.push(
-        `${oid} screen ${key} is on no exported path: add the way to reach it to paths`,
-      )
-  }
   for (const [oid, paths] of Object.entries(all))
     for (const [label, steps] of Object.entries(paths))
       for (const [view, width, height] of [
@@ -617,6 +608,10 @@ if (!only) {
                   .click({ timeout: 3000 })
                 await page.waitForTimeout(250)
               }
+              const at = await page
+                .$eval('[data-gp-step]', (e) => e.getAttribute('data-gp-step'))
+                .catch(() => null)
+              if (at) reached.add(`${oid} ${at}`)
               await unscrollFrames(page)
               await frame.screenshot({
                 path: path.join(
@@ -654,6 +649,14 @@ await pool([
   ...pathJobs,
 ])
 await browser.close()
+// Every screen is on some path, so walking the paths clicks the whole design. A
+// path that stops early (reported above) leaves the screens after it unreached.
+if (!only)
+  for (const { oid, kind, key } of keys)
+    if (kind === 'screen' && key !== 'entry' && !reached.has(`${oid} ${key}`))
+      found.push(
+        `${oid} screen ${key}: no exported path reaches it; add the way to reach it to paths`,
+      )
 for (const [id, v] of a11y) {
   found.push(
     `accessibility ${v.impact}: ${id} (${v.help}) on ${v.shots.length} shot(s): ${v.shots.slice(0, 4).join(', ')}${v.shots.length > 4 ? ', ...' : ''}`,
