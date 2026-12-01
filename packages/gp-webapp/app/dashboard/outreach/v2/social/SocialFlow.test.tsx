@@ -1423,6 +1423,27 @@ describe('SocialFlow saved drafts', () => {
     expect(onSaved).toHaveBeenCalledWith(expect.anything(), 91)
   })
 
+  it("keeps a reopened draft's campaign-plan task on the saved post", async () => {
+    mockGenerate()
+    const saves: unknown[] = []
+    api.mock('POST /v1/outreach/social', ({ body }) => {
+      saves.push(body)
+      return { status: 200, data: savedDetail }
+    })
+    api.mock('PUT /v1/outreach/drafts/:id', { status: 200, data: draftRow() })
+    openDraftingFlow({
+      resumeDraft: { ...draftRow(), trackerTaskId: 'task-9' },
+    })
+
+    await screen.findAllByText('Where do you want to share it?')
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByText('Adapted for facebook')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await screen.findByText('Your posts are ready!')
+    expect(saves[0]).toMatchObject({ trackerTaskId: 'task-9' })
+  })
+
   it('saves an official draft on the Serve route', async () => {
     api.mock('POST /v1/outreach/serve/social/draft', ({ body }) => ({
       status: 200,

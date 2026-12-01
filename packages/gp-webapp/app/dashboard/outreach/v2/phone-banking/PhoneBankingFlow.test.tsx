@@ -2057,6 +2057,64 @@ describe('PhoneBankingFlow saved drafts', () => {
     })
   })
 
+  it("keeps the draft's list when it saves before the lists load", async () => {
+    let releaseLists: () => void = () => undefined
+    const listsLoaded = new Promise<void>((resolve) => {
+      releaseLists = resolve
+    })
+    api.mock('GET /v1/voters/voter-file/filters', async () => {
+      await listsLoaded
+      return { status: 200, data: [{ id: 3, name: 'Likely Dems' }] }
+    })
+    const updates: unknown[] = []
+    api.mock('PUT /v1/outreach/drafts/:id', ({ body }) => {
+      updates.push(body)
+      return { status: 200, data: draftDetail() }
+    })
+    const onClose = vi.fn()
+    render(
+      <PhoneBankingFlow
+        source="draft"
+        open
+        onClose={onClose}
+        savesDrafts
+        resumeDraft={draftDetail()}
+      />,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(updates[0]).toMatchObject({ voterFileFilterId: 3 })
+    releaseLists()
+  })
+
+  it("keeps a reopened draft's campaign-plan task on the list it creates", async () => {
+    mockSavedLists([{ id: 3, name: 'Likely Dems' }])
+    mockListDetail(10)
+    const lists: unknown[] = []
+    api.mock('POST /v1/phone-banking/lists', ({ body }) => {
+      lists.push(body)
+      return { status: 200, data: createResponse }
+    })
+    render(
+      <PhoneBankingFlow
+        source="draft"
+        open
+        onClose={vi.fn()}
+        savesDrafts
+        resumeDraft={draftDetail({ trackerTaskId: 'task-9' })}
+      />,
+    )
+
+    const next = await screen.findByRole('button', { name: 'Continue' })
+    await waitFor(() => expect(next).toBeEnabled())
+    await user.click(next)
+    await screen.findAllByText(/call sheets? (is|are) ready/)
+
+    expect(lists[0]).toMatchObject({ trackerTaskId: 'task-9' })
+  })
+
   it('asks for a list when the draft lost its own', async () => {
     mockSavedLists([{ id: 4, name: 'Other list' }])
     render(

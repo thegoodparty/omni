@@ -419,6 +419,10 @@ export const PhoneBankingFlow = ({
   initialEvent,
   civicPanelInvite,
 }: PhoneBankingFlowProps) => {
+  // A draft reopened from history carries its campaign-plan task, which the
+  // hub does not hand back as `tracker`.
+  const trackerTaskId =
+    tracker?.trackerTaskId ?? resumeDraft?.trackerTaskId ?? null
   const router = useRouter()
   // Milestone 2's in-flow gate. Phone banking saves no draft — the list is
   // the deliverable and nothing exists until create — so the gate stands in
@@ -542,9 +546,7 @@ export const PhoneBankingFlow = ({
         ...(purpose === COMMUNITY_INPUT_PURPOSE
           ? { communityInputQuestion: question.trim() }
           : {}),
-        ...(tracker && !surface.isServe
-          ? { trackerTaskId: tracker.trackerTaskId }
-          : {}),
+        ...(trackerTaskId && !surface.isServe ? { trackerTaskId } : {}),
         ...(autosave.draftId !== null && {
           sourceDraftOutreachId: autosave.draftId,
         }),
@@ -620,19 +622,23 @@ export const PhoneBankingFlow = ({
       : null
   const draftName = () =>
     name.trim() || (purpose ? surface.nameSuggestion(purpose) : '')
+  const draftListId =
+    audience.selectedListId ?? resumeDraft?.voterFileFilterId ?? null
+  const draftRecipientCount =
+    audience.selectedListId !== null
+      ? audience.reachableCount
+      : (resumeDraft?.plannedRecipientCount ?? null)
   const draftPayload = (state: PhoneBankingDraftState) => ({
     outreachType: 'nativePhoneBanking' as const,
     name: draftName(),
-    ...(audience.selectedListId !== null && {
-      voterFileFilterId: audience.selectedListId,
-    }),
-    ...(audience.reachableCount !== null && {
-      plannedRecipientCount: audience.reachableCount,
+    // A reopened draft's list is picked only once the saved lists load; a
+    // save before that keeps the list it had rather than clearing it.
+    ...(draftListId !== null && { voterFileFilterId: draftListId }),
+    ...(draftRecipientCount !== null && {
+      plannedRecipientCount: draftRecipientCount,
     }),
     draftState: state,
-    ...(tracker && !surface.isServe
-      ? { trackerTaskId: tracker.trackerTaskId }
-      : {}),
+    ...(trackerTaskId && !surface.isServe ? { trackerTaskId } : {}),
   })
 
   // A chat card's list carries its proposal link, and a civic panel invite

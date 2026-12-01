@@ -297,6 +297,9 @@ export const OutreachDetailSchema = z.object({
   plannedRecipientCount: z.number().int().nullish(),
   // A saved social or phone banking draft's flow; null on everything else.
   draftState: OutreachDraftStateSchema.nullish(),
+  // The campaign-plan task the outreach was started from, so a reopened
+  // draft still marks it done once finished.
+  trackerTaskId: z.string().nullish(),
   // The day a text is set to go out (yyyy-MM-dd). A Serve text carries its
   // day only here, with `date` null. .nullish() for fixtures that omit it.
   scheduledLocalDate: z.string().nullish(),

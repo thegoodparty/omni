@@ -987,6 +987,50 @@ describe('OutreachDetailsDrawer — assignees (ENG-11056 / ENG-11059)', () => {
     })
   })
 
+  it('offers no assignment on a call list that is still a draft', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: { ...baseDetail, status: 'draft' },
+    })
+    render(
+      <OutreachDetailsDrawer
+        row={{ ...inProgressRow, status: 'draft' }}
+        onOpenChange={vi.fn()}
+      />,
+    )
+
+    await screen.findAllByText('GOTV calls')
+    expect(screen.queryByText('Assign someone')).not.toBeInTheDocument()
+  })
+
+  it("shows a social draft's picked platforms", async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: {
+        ...baseDetail,
+        outreachType: 'socialMedia',
+        status: 'draft',
+        draftState: {
+          channel: 'social',
+          step: 'platforms',
+          purpose: 'introduce_myself',
+          tone: 'warm',
+          message: 'Hello.',
+          ownWords: true,
+          platforms: ['facebook', 'instagram', 'x', 'nextdoor'],
+        },
+      },
+    })
+    render(
+      <OutreachDetailsDrawer
+        row={{ ...inProgressRow, outreachType: 'socialMedia', status: 'draft' }}
+        onOpenChange={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText('4 platforms')).toBeInTheDocument()
+  })
+
   // Team accounts are a Win feature — the roles being assigned are campaign
   // roles — so an elected official is offered no assignment at all rather
   // than one labelled in Win's vocabulary.

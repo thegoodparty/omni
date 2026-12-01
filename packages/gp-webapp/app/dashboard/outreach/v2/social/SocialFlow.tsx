@@ -267,6 +267,10 @@ export const SocialFlow = ({
   source,
   launchSource,
 }: SocialFlowProps) => {
+  // A draft reopened from history carries its campaign-plan task, which the
+  // hub does not hand back as `tracker`.
+  const trackerTaskId =
+    tracker?.trackerTaskId ?? resumeDraft?.trackerTaskId ?? null
   const [stepId, setStepId] = useState<StepId>('purpose')
   const [purpose, setPurpose] = useState<SocialFlowPurpose | null>(null)
   const [tone, setTone] = useState<SocialTone>('warm')
@@ -335,9 +339,7 @@ export const SocialFlow = ({
         purpose: purpose as SocialFlowPurpose,
         draftMessage: draft.trim(),
         assets: assets as SocialAsset[],
-        ...(tracker && !surface.isServe
-          ? { trackerTaskId: tracker.trackerTaskId }
-          : {}),
+        ...(trackerTaskId && !surface.isServe ? { trackerTaskId } : {}),
         ...(autosave.draftId !== null && {
           sourceDraftOutreachId: autosave.draftId,
         }),
@@ -401,9 +403,7 @@ export const SocialFlow = ({
     outreachType: 'socialMedia' as const,
     name: draftName(),
     draftState: state,
-    ...(tracker && !surface.isServe
-      ? { trackerTaskId: tracker.trackerTaskId }
-      : {}),
+    ...(trackerTaskId && !surface.isServe ? { trackerTaskId } : {}),
   })
 
   // A chat card's post carries its proposal link, which a draft cannot
