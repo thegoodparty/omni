@@ -19,6 +19,9 @@ vi.mock('ai', async (importOriginal) => ({
 }))
 vi.mock('@goodparty_org/test-users', () => ({
   createTestUser: provision,
+  // The arm renews its token through this when a run outlives it. Nothing here
+  // outlives anything, so it hands back the token the user already has.
+  renewTestUserToken: async (user: { token: string }) => user.token,
   vercelBypassHeaders: () => ({}),
 }))
 
