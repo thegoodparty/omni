@@ -18,7 +18,13 @@ export class HttpExceptionFilter extends BaseExceptionFilter {
     const statusCode =
       exception instanceof HttpException ? exception.getStatus() : 500
 
-    this.logger.error({ statusCode, err: exception }, 'Exception detected')
+    // A shed refusal is expected behaviour under load, and the cap already
+    // logged one warn line for it with the reason and the retry hint. A stack
+    // trace per refused read is the biggest cost a refusal still carries, and a
+    // crawl wave produces thousands of them (ENG-11826), so this one is not
+    // logged again.
+    if (!(exception instanceof ElectionReadShedException))
+      this.logger.error({ statusCode, err: exception }, 'Exception detected')
 
     // A refused machine read carries its own retry hint, and has to answer it
     // on EVERY reply that rethrows it. A duplicate that joined a refused read
