@@ -1,10 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import { resolveGuardVerdict } from './guardVerdict'
 
+const SHA_A = 'a'.repeat(40)
+const SHA_B = 'b'.repeat(40)
+const SHA_C = 'c'.repeat(40)
+
+const row = (suite: string, label: string, base = [SHA_A]) => ({
+  suite,
+  label,
+  arms: { base, candidate: [SHA_C] },
+})
+
 describe('resolveGuardVerdict', () => {
   it('reads a missing verdicts file as a crash', () => {
     expect(resolveGuardVerdict(['a'], undefined).outcome).toBe('judge crashed')
     expect(resolveGuardVerdict(['a'], []).outcome).toBe('judge crashed')
+  })
+
+  it('reads no requested suite as no suite reached', () => {
+    expect(resolveGuardVerdict([], undefined)).toEqual({
+      outcome: 'no_suite_reached',
+      note: 'No suite ran.',
+    })
   })
 
   it('maps each label', () => {
@@ -12,38 +29,78 @@ describe('resolveGuardVerdict', () => {
       'BETTER',
       'NO DIFFERENCE FOUND',
       'WORSE',
+      'VOID',
       "CAN'T JUDGE",
     ]) {
-      expect(resolveGuardVerdict(['a'], [{ suite: 'a', label }]).outcome).toBe(
-        label,
-      )
+      expect(resolveGuardVerdict(['a'], [row('a', label)]).outcome).toBe(label)
     }
   })
 
-  it('collapses several suites to the worst and lists each', () => {
+  it('collapses several suites to the worst and lists each with its arms', () => {
     const verdict = resolveGuardVerdict(
       ['a', 'b'],
-      [
-        { suite: 'a', label: 'BETTER' },
-        { suite: 'b', label: 'WORSE' },
-      ],
+      [row('a', 'BETTER'), row('b', 'WORSE')],
     )
     expect(verdict.outcome).toBe('WORSE')
-    expect(verdict.note).toContain('- `a`: BETTER')
+    expect(verdict.note).toContain(
+      '- `a`: BETTER (base aaaaaaa, candidate ccccccc).',
+    )
     expect(verdict.note).toContain('- `b`: WORSE')
   })
 
-  it('reads a requested suite with no row as a crash', () => {
+  it('never echoes a commit that is not a SHA', () => {
+    const verdict = resolveGuardVerdict(
+      ['a'],
+      [
+        {
+          suite: 'a',
+          label: 'BETTER',
+          arms: { base: [SHA_A], candidate: ['[x](https://evil.example)'] },
+        },
+      ],
+    )
+    expect(verdict.note).toContain('candidate not a commit')
+    expect(verdict.note).not.toContain('evil')
+  })
+
+  it('voids a suite the base moved under, and notes a move elsewhere', () => {
+    const verdict = resolveGuardVerdict(
+      ['a', 'b'],
+      [row('a', 'WORSE', [SHA_A, SHA_B]), row('b', 'BETTER', [SHA_A, SHA_B])],
+      true,
+      new Map([
+        ['a', { kind: 'moved_under_suite', from: SHA_A, to: SHA_B }],
+        ['b', { kind: 'moved_elsewhere', from: SHA_A, to: SHA_B }],
+      ]),
+    )
+    expect(verdict.outcome).toBe('VOID')
+    expect(verdict.note).toContain('- `a`: VOID')
+    expect(verdict.note).toContain('that change reaches this suite')
+    expect(verdict.note).toContain('- `b`: BETTER')
+    expect(verdict.note).toContain('so the verdict stands')
+  })
+
+  it('voids a suite when git could not say what the base changed', () => {
     expect(
-      resolveGuardVerdict(['a', 'b'], [{ suite: 'a', label: 'BETTER' }])
-        .outcome,
-    ).toBe('judge crashed')
+      resolveGuardVerdict(
+        ['a'],
+        [row('a', 'BETTER', [SHA_A, SHA_B])],
+        true,
+        new Map([['a', { kind: 'unknown', from: SHA_A, to: SHA_B }]]),
+      ).outcome,
+    ).toBe('VOID')
+  })
+
+  it('reads a requested suite with no row as a crash', () => {
+    expect(resolveGuardVerdict(['a', 'b'], [row('a', 'BETTER')]).outcome).toBe(
+      'judge crashed',
+    )
   })
 
   it('reads an unknown label as a crash', () => {
-    expect(
-      resolveGuardVerdict(['a'], [{ suite: 'a', label: 'MAYBE' }]).outcome,
-    ).toBe('judge crashed')
+    expect(resolveGuardVerdict(['a'], [row('a', 'MAYBE')]).outcome).toBe(
+      'judge crashed',
+    )
   })
 
   it('reports a preview that never served the commit as not ready, not a crash', () => {

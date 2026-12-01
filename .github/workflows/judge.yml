@@ -1,0 +1,45 @@
+name: judge
+
+# The judge's own unit tests and the guard's script fixtures. No secrets and no
+# model: everything here runs on fakes. Path-filtered, so it is not a required
+# check (docs/deployment.md, "Required checks"). A broken harness shows up here,
+# or as CAN'T JUDGE or a crash in a guard run, never as a WORSE verdict, because
+# a failed run is never graded.
+on:
+  pull_request:
+    paths:
+      - 'packages/judge/**'
+      - 'packages/test-users/**'
+      - '.github/scripts/judge-*'
+      - '.github/workflows/judge*.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: judge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Judge unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-node-workspace
+        with:
+          app: judge-eval
+          build-contracts: 'true'
+
+      - name: Test
+        run: npm test -w packages/judge
+
+      - name: Script fixtures
+        run: |
+          set -euo pipefail
+          bash .github/scripts/judge-path-floor.self-test.sh
+          bash .github/scripts/judge-cases-only.self-test.sh
