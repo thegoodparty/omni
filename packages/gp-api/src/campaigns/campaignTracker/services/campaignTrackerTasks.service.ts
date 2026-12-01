@@ -1410,8 +1410,21 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     }
     const newDate = parseIsoDateAsUTC(date)
     // A day of slack: the candidate's today can still be yesterday in UTC.
-    if (isBefore(newDate, subDays(getMidnightForDate(new Date()), 1))) {
+    const today = subDays(getMidnightForDate(new Date()), 1)
+    if (isBefore(newDate, today)) {
       throw new BadRequestException(`${date} has already passed`)
+    }
+    // A text or robocall needs 48 hours' notice to go out, as the send flow
+    // requires. The picker holds it to 48 hours in her time zone; here, with
+    // the same day of slack, that is no sooner than UTC tomorrow.
+    if (
+      (task.flowType === CampaignTaskType.text ||
+        task.flowType === CampaignTaskType.robocall) &&
+      isBefore(newDate, addDays(today, 2))
+    ) {
+      throw new BadRequestException(
+        `${date} is less than 48 hours away for a send`,
+      )
     }
     const electionDate = this.resolveElectionDate(campaign)
     if (electionDate && isAfter(newDate, electionDate)) {

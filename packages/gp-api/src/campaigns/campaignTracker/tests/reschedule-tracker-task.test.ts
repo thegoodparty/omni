@@ -21,12 +21,14 @@ const createTask = async ({
   details = {},
   completed = false,
   skipReason,
+  flowType,
 }: {
   title?: string
   date?: Date
   details?: Record<string, string>
   completed?: boolean
   skipReason?: 'later'
+  flowType?: 'text' | 'robocall'
 } = {}) => {
   const org = await service.prisma.organization.create({
     data: { slug: ORG_SLUG, ownerId: service.user.id },
@@ -50,6 +52,7 @@ const createTask = async ({
       isDefaultTask: true,
       completed,
       skipReason,
+      flowType,
     },
   })
 }
@@ -135,6 +138,26 @@ describe('Campaign tracker tasks - reschedule', () => {
     const result = await reschedule(task.id, { date: day(-3) })
 
     expect(result.status).toBe(HttpStatus.BAD_REQUEST)
+  })
+
+  // The picker holds sends to 48 hours out in the candidate's time zone; the
+  // route keeps a day of slack for it, so UTC tomorrow can be her day two.
+  it('refuses a send moved to today', async () => {
+    const task = await createTask({ flowType: 'text' })
+
+    const today = await reschedule(task.id, { date: day(0) })
+    const twoDaysOut = await reschedule(task.id, { date: day(2) })
+
+    expect(today.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(twoDaysOut.status).toBe(HttpStatus.OK)
+  })
+
+  it('lets a task that is not a send move to today', async () => {
+    const task = await createTask()
+
+    const result = await reschedule(task.id, { date: day(0) })
+
+    expect(result.status).toBe(HttpStatus.OK)
   })
 
   it('refuses a day after Election Day', async () => {

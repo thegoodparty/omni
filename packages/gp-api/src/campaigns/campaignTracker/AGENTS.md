@@ -50,8 +50,9 @@ overview: `docs/features/campaign-tracker-v3.md`.
   `rescheduledAt`; `alignTrackerTaskDates` leaves a rescheduled row alone, as
   it does a put-off one. It replaces a `later` put-off (clears it) but leaves
   `notForMe` alone. Same 400s as put-off for tasks dated by fact, plus a done
-  task, a day already passed (a day of slack for time zones) and a day after
-  Election Day. Fires `Campaign Plan - Task Rescheduled` with both dates.
+  task, a day already passed (a day of slack for time zones), a text or
+  robocall moved to today (the send flow's 48 hours' notice, with the same
+  slack) and a day after Election Day. Fires `Campaign Plan - Task Rescheduled` with both dates.
 - **Send reminders come from here, not ClickUp.** `campaignPlanSendReminders`
   finds open, not-set-aside text/robocall default rows 3 days out, today or
   yesterday, and its per-campaign job first runs
