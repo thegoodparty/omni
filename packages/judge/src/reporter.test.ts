@@ -5,37 +5,33 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TestModule } from 'vitest/node'
 import { suiteVerdictAnnotation } from './annotation'
 import PairwiseReporter, { collectPairwiseResults } from './reporter'
-import { readCaseVerdict, readVerdict } from './stats'
+import { readCaseVerdict, readRecheckedCase, readVerdict } from './stats'
+
+const grounding = (attempt: number) => ({
+  attempt,
+  changes: [
+    {
+      criterion: 'grounding',
+      direction: 'worse' as const,
+      evidence: ['base cited a source, candidate did not'],
+    },
+  ],
+  disagreements: [],
+})
+
+const tie = (attempt: number) => ({ attempt, changes: [], disagreements: [] })
 
 const confirmed = readVerdict({
   cases: [
-    readCaseVerdict({
+    readRecheckedCase({
       caseId: 'a1-baseline',
-      readings: [
-        {
-          attempt: 1,
-          changes: [
-            {
-              criterion: 'grounding',
-              direction: 'worse',
-              evidence: ['base cited a source, candidate did not'],
-            },
-          ],
-          disagreements: [],
-        },
-        {
-          attempt: 2,
-          changes: [
-            {
-              criterion: 'grounding',
-              direction: 'worse',
-              evidence: ['base cited a source, candidate did not'],
-            },
-          ],
-          disagreements: [],
-        },
+      first: [
+        grounding(1),
+        grounding(2),
         { attempt: 3, changes: [], disagreements: ['proportionality'] },
       ],
+      second: [grounding(4), grounding(5), grounding(6)],
+      noisy: [],
     }),
     readCaseVerdict({
       caseId: 'a2-thin',
@@ -51,9 +47,21 @@ const confirmed = readVerdict({
           ],
           disagreements: [],
         },
-        { attempt: 2, changes: [], disagreements: [] },
-        { attempt: 3, changes: [], disagreements: [] },
+        tie(2),
+        tie(3),
       ],
+    }),
+    readRecheckedCase({
+      caseId: 'a3-flaky',
+      first: [grounding(1), grounding(2), tie(3)],
+      second: [grounding(4), grounding(5), tie(6)],
+      noisy: [],
+    }),
+    readRecheckedCase({
+      caseId: 'a4-late',
+      first: [grounding(1), grounding(2), tie(3)],
+      noisy: [],
+      skipped: 'over_cap',
     }),
   ],
   notJudged: 1,
@@ -170,16 +178,26 @@ describe('PairwiseReporter', () => {
       new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
       const summary = readFileSync(path, 'utf8')
       expect(summary).toContain(
-        '| suite &#124; name | WORSE | 6 | 1 | 1 | 0 | 2 | 1 |',
+        '| suite &#124; name | WORSE | 12 | 1 | 1 | 0 | 2 | 4 | 1 |',
       )
       expect(summary).toContain(
-        '| suite &#124; name | a1-baseline | grounding | regression | 2 | base cited a source, candidate did not / base cited a source, candidate did not |',
+        '| suite &#124; name | a1-baseline | grounding | regression | 5 of 6 | base cited a source, candidate did not',
       )
       expect(summary).toContain(
-        '| suite &#124; name | a1-baseline | WORSE | 3 | 0 | 0 | 1 | −grounding |',
+        '| suite &#124; name | a1-baseline | WORSE | 3 | 0 | 0 | 1 | confirmed | −grounding |',
       )
       expect(summary).toContain(
-        '| suite &#124; name | a2-thin | NO DIFFERENCE FOUND | 3 | 0 | 2 | 0 | none |',
+        '| suite &#124; name | a2-thin | NO DIFFERENCE FOUND | 3 | 0 | 2 | 0 | not needed | none |',
+      )
+      expect(summary).toContain('### Possible regressions')
+      expect(summary).toContain(
+        '| suite &#124; name | a3-flaky | grounding | 4 of 6 | 0 | repeated weakly: 4 of 6 |',
+      )
+      expect(summary).toContain(
+        '| suite &#124; name | a4-late | grounding | 2 of 3 | 0 | re-check did not run: over the re-check cap |',
+      )
+      expect(summary).toContain(
+        '| suite &#124; name | a4-late | NO DIFFERENCE FOUND | 3 | 0 | 1 | 0 | did not run: over the re-check cap | none |',
       )
       expect(summary).toContain(
         '| suite &#124; name | a1-baseline | 2 | base | b5474767-7a55-4029-8b43-e720f85e53b8 (superseded) | the run failed: run superseded |',
@@ -258,7 +276,8 @@ describe('PairwiseReporter', () => {
       vi.stubEnv('JUDGE_VERDICTS_FILE', path)
       vi.stubEnv('GITHUB_STEP_SUMMARY', join(dir, 'summary.md'))
       new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
-      // The guard reads the label and the arm commits; no evidence reaches it.
+      // The guard reads the label, the arm commits and the possible count; no
+      // evidence reaches it.
       expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual([
         {
           suite: 'suite | name',
@@ -267,6 +286,7 @@ describe('PairwiseReporter', () => {
             base: ['1111111aaaa', '2222222bbbb'],
             candidate: ['3333333cccc'],
           },
+          possible: 2,
         },
       ])
     } finally {
@@ -308,6 +328,7 @@ describe('PairwiseReporter', () => {
           suite: 'grounding suite',
           label: 'WORSE',
           arms: { base: [], candidate: [] },
+          possible: 2,
         },
       ])
       const summary = readFileSync(summaryPath, 'utf8')
@@ -335,17 +356,15 @@ describe('PairwiseReporter', () => {
           caseId: 'a1-baseline',
           criterion: 'grounding',
           direction: 'worse',
-          attempts: [
-            {
-              attempt: 1,
-              evidence: ['base cited a source, candidate did not'],
-            },
-            {
-              attempt: 2,
-              evidence: ['base cited a source, candidate did not'],
-            },
-          ],
+          attempts: [1, 2, 4, 5, 6].map((attempt) => ({
+            attempt,
+            evidence: ['base cited a source, candidate did not'],
+          })),
         },
+      ])
+      expect(suite.verdict.possible).toEqual([
+        expect.objectContaining({ caseId: 'a3-flaky', outcome: 'weak' }),
+        expect.objectContaining({ caseId: 'a4-late', reason: 'over_cap' }),
       ])
       expect(suite.cases).toEqual([
         {

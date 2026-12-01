@@ -8,7 +8,9 @@ For choosing, writing, and running suites, see [Writing agent evals](../../docs/
 
 ## Rules, enforced by construction
 
-- **Every case runs 3 times on each side.** `ATTEMPTS_PER_SIDE`, not configurable.
+- **Every case runs 3 times on each side.** `ATTEMPTS_PER_PASS`, not
+  configurable. A case whose first pass confirms a regression runs 3 more, the
+  re-check, at most `MAX_RECHECKS` (4) cases a suite.
 - **Every run gets a new test user**, and so a new org, through
   `@goodparty_org/test-users`. A case's three attempts share the suite's
   `profile`, so only the identity is new. Leave `profile` empty unless a case
@@ -26,8 +28,9 @@ For choosing, writing, and running suites, see [Writing agent evals](../../docs/
 
 ## Implementation
 
-Vitest runs three attempts per case. Pairwise attempts grade both output orders,
-and a case with no judged pairs fails. The run routes do not expose engine
+Vitest runs three attempts per case, and three more for a case it re-checks
+(attempts 4 to 6). Pairwise attempts grade both output orders, and a case whose
+first pass judged no pairs fails. The run routes do not expose engine
 identity today; annotations say `not reported` when it is missing.
 
 | File                              | What                                                            |
@@ -38,6 +41,7 @@ identity today; annotations say `not reported` when it is missing.
 | `src/runAgent.ts`                 | Agent run and polling routes                                    |
 | `src/chatTurns.ts`                | Chat turns: opens the conversation, posts each turn, reads SSE  |
 | `src/grade.ts` and `src/stats.ts` | Blinded grading and case-level verdicts                        |
+| `src/noiseList.ts`                | Case criteria that regress with no change, so never make WORSE  |
 | `src/armVersion.ts`               | Reads each arm's `/v1/version` commit and watches the candidate |
 | `src/reporter.ts`                 | Markdown verdict table, arm versions, and the results JSON      |
 | `src/guard/`                      | The PR guard's picker, code map and verdict mapping             |
@@ -62,15 +66,33 @@ know goes to the AI SDK's default provider, the gateway, which needs
 
 The verdict does not pool votes across cases. Both grading orders must
 identify the same criterion and direction, and the change must recur in at
-least two attempts on the same case. A confirmed, material regression on any
-case makes the suite **WORSE**. If no case regresses, a confirmed improvement
-makes it **BETTER**. Otherwise it is **NO DIFFERENCE FOUND**.
+least two attempts on the same case. A suite is **WORSE** only when some case
+also passes a re-check: a second pass of that case confirms a regression on the
+same criterion, at least 5 of the 6 attempts read it worse and none better
+(`REPEAT_ATTEMPTS`), and the case and criterion are not on the noise list.
+Every other first-pass regression is a **possible regression**: listed, never
+WORSE. A re-check that could not run (the base or candidate changed, an
+unreadable base, fewer than two judged pairs) makes the suite **CAN'T JUDGE**;
+one skipped for the cap does not. If nothing is WORSE, a confirmed improvement
+makes it **BETTER**. Otherwise it is **NO DIFFERENCE FOUND**. Improvements on
+other cases never offset a regression. `readRecheckedCase` in `src/stats.ts`
+holds the rule; `src/recheckReplay.test.ts` replays it on the noise audit's
+run pairs, so the rule and its published false rate cannot drift apart.
 
 The runner reads each arm's commit at suite start, before every arm run and at
 suite end. A candidate that serves a new commit, or stops answering, mid-run
 starts no more agent runs, and the suite is **VOID** whatever its pairs say.
 Base commits are only recorded; the guard decides with git whether a base
 change reached the suite.
+
+## Adding to the noise list
+
+`src/noiseList.ts` is keyed by suite, case id and criterion, and lives here
+rather than in the eval files, because an eval-file edit puts the suite on the
+guard's floor and buys a run. The bar for an entry: the same case regressed on
+the same criterion on two runs whose diff could not reach the suite. Name both
+runs. Its test fails when a listed suite or case id no longer exists. Keep it
+short: each entry is a criterion the judge is blind to on that case.
 
 ## A failed run is never graded
 
@@ -82,7 +104,8 @@ is how a candidate whose routes were not deployed yet scored 18-0 for a degraded
 build (PR #3926).
 
 With no confirmed regression, the suite reports **CAN'T JUDGE** if any case
-has no judged pairs or more than half the suite's pairs were not judged. This
+has no judged pairs, more than half the suite's first-pass pairs were not
+judged, or a flagged case's re-check could not run. This
 is an execution status, not a quality verdict. The preflight asks each arm for a run ID no arm can hold
 (`GET .../v1/agents/runs/<random uuid>`). Its guard answers 401, or its handler
 answers 404 for the missing run. Nest's `Cannot GET ...` 404 instead fails the
@@ -104,6 +127,10 @@ suite before a single agent run or grading call is spent.
    `NoObjectGeneratedError` for `.text` and `.cause` to see the raw answer.
 5. Full per-run records are the `pairwise-run` annotations, printed by the
    default reporter on a local run; CI does not keep them.
+6. A Cases row whose **Re-check** reads `did not run: …` is a flagged case
+   whose second pass could not count, and the reason. A base or candidate change
+   between passes is fixed by running again; pass 2's failed attempts are in the
+   not-judged table as attempts 4 to 6.
 
 ## Debugging a VOID
 
@@ -159,8 +186,9 @@ The picker chooses only inside a bound code computes: a path outside the
 preview's build inputs, or a test, doc or eval file, can add no suite, and a
 path a `src/guard/codeMap.ts` row covers can add only that row's suites. A row
 is a bound, not a hint, so widen it only for a real dependency.
-`reporter.ts` writes `{ suite, label, arms }` rows to `JUDGE_VERDICTS_FILE` when
-set, which the guard maps to a verdict and checks for base drift. It also writes
+`reporter.ts` writes `{ suite, label, arms, possible }` rows to
+`JUDGE_VERDICTS_FILE` when set, which the guard maps to a verdict, checks for
+base drift, and notes possible regressions from. It also writes
 the full per-case results to
 `JUDGE_RESULTS_FILE` (set by `judge-eval.yml` and uploaded as the
 `judge-eval-results` artifact) and the verdict table to `JUDGE_TABLE_FILE` (which

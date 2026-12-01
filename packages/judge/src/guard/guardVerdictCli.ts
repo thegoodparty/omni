@@ -22,6 +22,7 @@ const RowsSchema = z.array(
       base: z.array(z.string()),
       candidate: z.array(z.string()),
     }),
+    possible: z.number().int().nonnegative().optional(),
   }),
 )
 

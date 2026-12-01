@@ -46,7 +46,7 @@ jobs:
   guard:
     name: Universal judge (shadow)
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 180
     if: >-
       vars.JUDGE_GUARD_ENABLED == 'true' &&
       github.event.action != 'closed' &&

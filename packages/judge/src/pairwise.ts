@@ -14,7 +14,15 @@ import { createArmWatch, type ArmWatch } from './armVersion'
 import { vitestGlobals, type VitestGlobals } from './expectedResult'
 import { createGrader, DEFAULT_DIMENSIONS, type GradedPair } from './grade'
 import { resolveJudgeModel } from './model'
-import { readCaseVerdict, readVerdict, type CaseTally } from './stats'
+import { noisyCriteria } from './noiseList'
+import {
+  ATTEMPTS_PER_PASS,
+  readCaseVerdict,
+  readRecheckedCase,
+  readVerdict,
+  type CaseTally,
+  type RecheckSkip,
+} from './stats'
 import {
   createPairwiseAgentEvalSuite,
   type AgentRunResult,
@@ -23,7 +31,9 @@ import {
   type PairwiseAgentEvalSuiteDefinition,
 } from './suite'
 
-const ATTEMPTS = 3
+// A re-check is a second full pass of a case. Four bounds what a broadly
+// broken candidate can add to one suite's spend.
+export const MAX_RECHECKS = 4
 const ARMS = ['base', 'candidate'] as const
 const runArm = async <Input>(
   suite: PairwiseAgentEvalSuite<Input>,
@@ -104,6 +114,22 @@ const runArm = async <Input>(
   return { output, error, runs }
 }
 
+// A re-check compares the same two builds as pass 1, or it does not count:
+// the candidate must not have moved, and dev must serve the commit it served
+// when this case's pass 1 started.
+const armsChanged = async (
+  watch: ArmWatch,
+  baseAtStart: string | undefined,
+): Promise<RecheckSkip | undefined> => {
+  const [base] = await Promise.all([
+    watch.observe('base'),
+    watch.observe('candidate'),
+  ])
+  if (watch.candidateMoved()) return 'candidate_changed'
+  if (base === undefined || baseAtStart === undefined) return 'base_unreadable'
+  return base === baseAtStart ? undefined : 'base_changed'
+}
+
 export type NotJudgedAttempt = {
   caseId: string
   attempt: number
@@ -143,6 +169,7 @@ export const registerPairwiseSuite = <Input>(
     const cases: CaseTally[] = []
     const notJudged: NotJudgedAttempt[] = []
     let attempted = 0
+    let rechecks = 0
     vitest.beforeAll(async () => {
       if (!urls.base || !urls.candidate) throw new Error(message)
       if (!env.JUDGE_MODEL) throw new Error('JUDGE_MODEL is not set')
@@ -167,118 +194,145 @@ export const registerPairwiseSuite = <Input>(
         async (context) => {
           const annotate = annotateWith(context)
           const annotateJson = annotateRedacted(context)
-          attempted += ATTEMPTS
-          const pairs: GradedPair[] = []
+          const armWatch = watch!
           const grading = theCase.grading ?? {}
           const dimensions = Object.entries({
             ...DEFAULT_DIMENSIONS,
             ...grading.dimensions,
           }).map(([name, question]) => ({ name, question }))
-          const results = await Promise.all(
-            Array.from({ length: ATTEMPTS }, async (_, index) => {
-              const attempt = index + 1
-              const [base, candidate] = await Promise.all(
-                ARMS.map((arm) =>
-                  runArm(
-                    suite,
-                    theCase,
-                    arm,
-                    urls[arm]!,
-                    attempt,
-                    annotate,
-                    watch!,
+          // Pass 2's attempts are numbered 4 to 6, so annotations, the
+          // not-judged list and the reporter stay keyed by attempt alone.
+          const runPass = async (pass: 1 | 2) => {
+            const pairs: GradedPair[] = []
+            await Promise.all(
+              Array.from({ length: ATTEMPTS_PER_PASS }, async (_, index) => {
+                const attempt = (pass - 1) * ATTEMPTS_PER_PASS + index + 1
+                const [base, candidate] = await Promise.all(
+                  ARMS.map((arm) =>
+                    runArm(
+                      suite,
+                      theCase,
+                      arm,
+                      urls[arm]!,
+                      attempt,
+                      annotate,
+                      armWatch,
+                    ),
                   ),
-                ),
-              )
-              for (const [side, arm] of [
-                ['base', base!],
-                ['candidate', candidate!],
-              ] as const) {
-                if (arm.output === undefined) {
-                  notJudged.push({
+                )
+                for (const [side, arm] of [
+                  ['base', base!],
+                  ['candidate', candidate!],
+                ] as const) {
+                  if (arm.output === undefined) {
+                    notJudged.push({
+                      caseId: theCase.id,
+                      attempt,
+                      side,
+                      runs: arm.runs.map(({ runId, status }) => ({
+                        runId,
+                        status,
+                      })),
+                      error: arm.error ?? 'no output',
+                    })
+                  }
+                }
+                const baseOutput = base!.output
+                const candidateOutput = candidate!.output
+                if (baseOutput === undefined || candidateOutput === undefined)
+                  return
+                try {
+                  const pair = await grader.gradePair({
                     caseId: theCase.id,
                     attempt,
-                    side,
-                    runs: arm.runs.map(({ runId, status }) => ({
-                      runId,
-                      status,
-                    })),
-                    error: arm.error ?? 'no output',
+                    grading,
+                    dimensions,
+                    baseOutput,
+                    candidateOutput,
+                    task: `Suite: ${suite.name}\nCase: ${theCase.id}\nInput: ${JSON.stringify(theCase.input)}`,
                   })
-                }
-              }
-              const baseOutput = base!.output
-              const candidateOutput = candidate!.output
-              if (baseOutput === undefined || candidateOutput === undefined)
-                return false
-              try {
-                const pair = await grader.gradePair({
-                  caseId: theCase.id,
-                  attempt,
-                  grading,
-                  dimensions,
-                  baseOutput,
-                  candidateOutput,
-                  task: `Suite: ${suite.name}\nCase: ${theCase.id}\nInput: ${JSON.stringify(theCase.input)}`,
-                })
-                for (const {
-                  aArm,
-                  reasoning,
-                  handled,
-                  changes,
-                } of pair.orders) {
+                  for (const {
+                    aArm,
+                    reasoning,
+                    handled,
+                    changes,
+                  } of pair.orders) {
+                    await annotateJson(
+                      redactedJson({
+                        attempt,
+                        aArm,
+                        reasoning,
+                        handledWhen: handled,
+                        changes,
+                      }),
+                      'pairwise-order',
+                    )
+                  }
                   await annotateJson(
                     redactedJson({
                       attempt,
-                      aArm,
-                      reasoning,
-                      handledWhen: handled,
-                      changes,
+                      changes: pair.changes,
+                      disagreements: pair.disagreements,
                     }),
-                    'pairwise-order',
+                    'pairwise-decision',
+                  )
+                  pairs.push(pair)
+                } catch (error) {
+                  notJudged.push({
+                    caseId: theCase.id,
+                    attempt,
+                    side: 'grader',
+                    runs: [...base!.runs, ...candidate!.runs].map(
+                      ({ runId, status }) => ({ runId, status }),
+                    ),
+                    error: excerpt(String(error)),
+                  })
+                  await annotate(
+                    `Attempt ${attempt}: ${excerpt(String(error))}`,
+                    'pairwise-not-judged',
                   )
                 }
-                await annotateJson(
-                  redactedJson({
-                    attempt,
-                    changes: pair.changes,
-                    disagreements: pair.disagreements,
-                  }),
-                  'pairwise-decision',
-                )
-                pairs.push(pair)
-                return true
-              } catch (error) {
-                notJudged.push({
-                  caseId: theCase.id,
-                  attempt,
-                  side: 'grader',
-                  runs: [...base!.runs, ...candidate!.runs].map(
-                    ({ runId, status }) => ({ runId, status }),
-                  ),
-                  error: excerpt(String(error)),
-                })
-                await annotate(
-                  `Attempt ${attempt}: ${excerpt(String(error))}`,
-                  'pairwise-not-judged',
-                )
-                return false
+              }),
+            )
+            return pairs
+          }
+
+          attempted += ATTEMPTS_PER_PASS
+          const baseAtStart = await armWatch.observe('base')
+          const first = await runPass(1)
+          let second: GradedPair[] | undefined
+          let skipped: RecheckSkip | undefined
+          if (
+            readCaseVerdict({ caseId: theCase.id, readings: first }).verdict ===
+            'WORSE'
+          ) {
+            if (rechecks >= MAX_RECHECKS) skipped = 'over_cap'
+            else {
+              rechecks += 1
+              skipped = await armsChanged(armWatch, baseAtStart)
+              if (skipped === undefined) {
+                second = await runPass(2)
+                skipped = await armsChanged(armWatch, baseAtStart)
               }
-            }),
-          )
-          cases.push(
-            readCaseVerdict({
-              caseId: theCase.id,
-              readings: pairs,
-              notJudged: ATTEMPTS - pairs.length,
-            }),
-          )
+            }
+          }
+          const tally = readRecheckedCase({
+            caseId: theCase.id,
+            first,
+            second,
+            noisy: noisyCriteria(suite.name, theCase.id),
+            notJudged: ATTEMPTS_PER_PASS - first.length,
+            secondNotJudged:
+              second === undefined ? 0 : ATTEMPTS_PER_PASS - second.length,
+            skipped,
+          })
+          cases.push(tally)
           // The tally goes in first, so a case that judged nothing is in the
           // report and in the suite's coverage, and then fails on its own.
-          if (!results.some(Boolean))
+          if (first.length === 0)
             throw new Error(`No pairs could be judged for ${theCase.id}`)
         },
-        70 * 60_000,
+        140 * 60_000,
       )
     }
 
