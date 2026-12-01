@@ -1,4 +1,4 @@
-import { subHours, subMinutes } from 'date-fns'
+import { subDays, subHours, subMinutes } from 'date-fns'
 import {
   ExperimentRunStatus,
   OrdinanceConfidence,
@@ -638,5 +638,334 @@ describe('OrdinanceCodePersistService.onExperimentRunCompleted', () => {
 
     const record = await findRecord()
     expect(record?.verifiedAt.getTime()).toBeLessThanOrEqual(Date.now())
+  })
+})
+
+// gp-api's engine: `onArtifact`, no S3 object, the run row as provenance. The
+// guards are the same ones the PMF path uses, which is the point — a flip of
+// the switch changes no rule about what lands in the table.
+describe('OrdinanceCodePersistService.onAgentArtifact', () => {
+  const seedAgentRun = async (overrides: { createdAt?: Date } = {}) =>
+    service.prisma.agentRun.create({
+      data: {
+        agentName: 'find_existing_ordinances',
+        organizationSlug: ORG,
+        status: 'completed',
+        manifest: {},
+        shapeHash: 'hash-1',
+        input: { organizationSlug: ORG },
+        ...(overrides.createdAt && { createdAt: overrides.createdAt }),
+      },
+    })
+
+  // The agent's output schema: the artifact minus the three fields gp-api
+  // fills in.
+  const agentOutput = (overrides: Record<string, unknown> = {}) => ({
+    schema_version: 1,
+    jurisdiction: {
+      state: 'CO',
+      place: 'Leadville',
+      verified_evidence:
+        'Municode TOC lists Chapter 6 Business Licenses and Chapter 17 Zoning',
+    },
+    code_found: true,
+    code_source: {
+      host_type: 'municode',
+      url: 'https://library.municode.com/co/leadville',
+      edition_or_date: 'Current through Ordinance 2026-04',
+      client_id: '12345',
+      product_id: '67890',
+    },
+    confidence: 'high',
+    data_quality: 'ok',
+    toc: [{ title: 'Business Licenses', number: '6' }],
+    code_capture: { saved: false, files: [], note: 'no workspace' },
+    ...overrides,
+  })
+
+  it('writes the record from the run row and keeps no S3 coordinates', async () => {
+    const run = await seedAgentRun()
+    const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
+
+    await persist().onAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      agentOutput() as never,
+    )
+
+    expect(getFile).not.toHaveBeenCalled()
+    expect(await findRecord()).toMatchObject({
+      organizationSlug: ORG,
+      codeFound: true,
+      dataQuality: OrdinanceDataQuality.OK,
+      confidence: OrdinanceConfidence.HIGH,
+      hostType: OrdinanceHostType.MUNICODE,
+      url: 'https://library.municode.com/co/leadville',
+      place: 'Leadville',
+      state: 'CO',
+      agentRunId: run.id,
+      experimentRunId: null,
+      artifactBucket: null,
+      artifactKey: null,
+      supersededNote: null,
+    })
+  })
+
+  it('completes the artifact gp-api knows from the run', async () => {
+    const run = await seedAgentRun()
+
+    await persist().onAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      agentOutput() as never,
+    )
+
+    const fromRow = await service.prisma.agentRun.findUniqueOrThrow({
+      where: { id: run.id },
+    })
+    const record = await findRecord()
+    // The record's content is the run's, and the artifact a judge reads from
+    // the run route carries the org and run id the model was never asked for.
+    expect(record?.agentRunId).toBe(fromRow.id)
+    expect(record?.verifiedAt).toBeInstanceOf(Date)
+  })
+
+  it('a second onArtifact for the same run appends nothing', async () => {
+    const run = await seedAgentRun()
+    const output = agentOutput() as never
+
+    await persist().onAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      output,
+    )
+    const first = await findRecord()
+    await persist().onAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      output,
+    )
+
+    expect(await findRecord()).toEqual(first)
+  })
+
+  it('an older agent run never overwrites a newer record, across engines', async () => {
+    const newer = await seedAgentRun({ createdAt: subDays(new Date(), 1) })
+    await persist().onAgentArtifact(
+      { runId: newer.id, organizationSlug: ORG },
+      agentOutput({
+        jurisdiction: {
+          state: 'CO',
+          place: 'Leadville',
+          verified_evidence: 'newer run',
+        },
+      }) as never,
+    )
+
+    const older = await seedAgentRun({ createdAt: subDays(new Date(), 3) })
+    await persist().onAgentArtifact(
+      { runId: older.id, organizationSlug: ORG },
+      agentOutput({
+        jurisdiction: {
+          state: 'CO',
+          place: 'Leadville',
+          verified_evidence: 'older run',
+        },
+      }) as never,
+    )
+
+    expect((await findRecord())?.verifiedEvidence).toBe('newer run')
+  })
+
+  it('an agent run older than the record’s PMF run is skipped too', async () => {
+    const pmfRun = await seedRun({ createdAt: subDays(new Date(), 1) })
+    mockS3({
+      [pmfRun.artifactKey!]: JSON.stringify(municodeArtifact(pmfRun.runId)),
+    })
+    await persist().onExperimentRunCompleted(pmfRun)
+
+    const older = await seedAgentRun({ createdAt: subDays(new Date(), 3) })
+    await persist().onAgentArtifact(
+      { runId: older.id, organizationSlug: ORG },
+      agentOutput({
+        jurisdiction: {
+          state: 'CO',
+          place: 'Leadville',
+          verified_evidence: 'older agent run',
+        },
+      }) as never,
+    )
+
+    const record = await findRecord()
+    expect(record?.verifiedEvidence).not.toBe('older agent run')
+    expect(record?.experimentRunId).toBe(pmfRun.runId)
+  })
+
+  it('never regresses found data when the agent concludes found:false', async () => {
+    const found = await seedAgentRun({ createdAt: subDays(new Date(), 2) })
+    await persist().onAgentArtifact(
+      { runId: found.id, organizationSlug: ORG },
+      agentOutput() as never,
+    )
+
+    const missed = await seedAgentRun({ createdAt: subDays(new Date(), 1) })
+    await persist().onAgentArtifact(
+      { runId: missed.id, organizationSlug: ORG },
+      agentOutput({
+        code_found: false,
+        code_source: null,
+        data_quality: 'not_found',
+        confidence: 'low',
+      }) as never,
+    )
+
+    const record = await findRecord()
+    expect(record?.codeFound).toBe(true)
+    expect(record?.agentRunId).toBe(found.id)
+    expect(record?.supersededNote).toContain(`run ${missed.id}`)
+  })
+
+  it('serializes concurrent agent results so the newer run wins', async () => {
+    const older = await seedAgentRun({ createdAt: subDays(new Date(), 3) })
+    const newer = await seedAgentRun({ createdAt: subDays(new Date(), 1) })
+
+    await Promise.all([
+      persist().onAgentArtifact(
+        { runId: older.id, organizationSlug: ORG },
+        agentOutput({
+          jurisdiction: {
+            state: 'CO',
+            place: 'Leadville',
+            verified_evidence: 'older run',
+          },
+        }) as never,
+      ),
+      persist().onAgentArtifact(
+        { runId: newer.id, organizationSlug: ORG },
+        agentOutput({
+          jurisdiction: {
+            state: 'CO',
+            place: 'Leadville',
+            verified_evidence: 'newer run',
+          },
+        }) as never,
+      ),
+    ])
+
+    expect((await findRecord())?.verifiedEvidence).toBe('newer run')
+  })
+})
+
+// A code revert does not drop `agent_run_id`: the pre-migration build writes
+// `experiment_run_id` and leaves the agent link in place, so a record can carry
+// both. The provenance read has to take the later run, and the next write has to
+// leave exactly one link, or the older-run guard and `readArtifact` disagree
+// about which run the record reflects.
+describe('OrdinanceCodePersistService with both engines’ links set', () => {
+  const seedAgentRunFor = async (createdAt: Date) =>
+    service.prisma.agentRun.create({
+      data: {
+        agentName: 'find_existing_ordinances',
+        organizationSlug: ORG,
+        status: 'completed',
+        manifest: {},
+        shapeHash: 'hash-1',
+        input: { organizationSlug: ORG },
+        createdAt,
+      },
+    })
+
+  const agentOutput = (overrides: Record<string, unknown> = {}) => ({
+    schema_version: 1,
+    jurisdiction: {
+      state: 'CO',
+      place: 'Leadville',
+      verified_evidence: 'Municode TOC lists Chapter 6 Business Licenses',
+    },
+    code_found: true,
+    code_source: {
+      host_type: 'municode',
+      url: 'https://library.municode.com/co/leadville',
+    },
+    confidence: 'high',
+    data_quality: 'ok',
+    code_capture: { saved: false, files: [], note: 'no workspace' },
+    ...overrides,
+  })
+
+  it('guards on the later run, not on the agent link', async () => {
+    const agentRun = await seedAgentRunFor(subDays(new Date(), 10))
+    // The revert-era PMF write is newer than the agent run it left linked.
+    const pmfRun = await seedRun({ createdAt: subDays(new Date(), 1) })
+    mockS3({
+      [pmfRun.artifactKey!]: JSON.stringify(
+        municodeArtifact(pmfRun.runId, {
+          jurisdiction: {
+            state: 'CO',
+            place: 'Leadville',
+            verified_evidence: 'newer PMF run',
+          },
+        }),
+      ),
+    })
+    await persist().onExperimentRunCompleted(pmfRun)
+    await service.prisma.ordinanceCodeRecord.update({
+      where: { organizationSlug: ORG },
+      data: { agentRunId: agentRun.id },
+    })
+
+    // A late replay of the older agent run must lose to the newer PMF run.
+    await persist().onAgentArtifact(
+      { runId: agentRun.id, organizationSlug: ORG },
+      agentOutput({
+        jurisdiction: {
+          state: 'CO',
+          place: 'Leadville',
+          verified_evidence: 'late agent replay',
+        },
+      }) as never,
+    )
+
+    const record = await findRecord()
+    expect(record?.verifiedEvidence).toBe('newer PMF run')
+    expect(record?.experimentRunId).toBe(pmfRun.runId)
+  })
+
+  it('a write leaves exactly one engine’s link', async () => {
+    const agentRun = await seedAgentRunFor(subDays(new Date(), 2))
+    await persist().onAgentArtifact(
+      { runId: agentRun.id, organizationSlug: ORG },
+      agentOutput() as never,
+    )
+    const pmfRun = await seedRun({ createdAt: subDays(new Date(), 1) })
+    mockS3({
+      [pmfRun.artifactKey!]: JSON.stringify(municodeArtifact(pmfRun.runId)),
+    })
+
+    await persist().onExperimentRunCompleted(pmfRun)
+
+    const record = await findRecord()
+    expect(record?.experimentRunId).toBe(pmfRun.runId)
+    expect(record?.agentRunId).toBeNull()
+    expect(record?.artifactBucket).toBe(BUCKET)
+  })
+
+  it('refuses an agent run whose row names another org', async () => {
+    await seedOrg('another-ordinance-org')
+    const agentRun = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'find_existing_ordinances',
+        organizationSlug: 'another-ordinance-org',
+        status: 'completed',
+        manifest: {},
+        shapeHash: 'hash-1',
+        input: { organizationSlug: 'another-ordinance-org' },
+      },
+    })
+
+    await expect(
+      persist().onAgentArtifact(
+        { runId: agentRun.id, organizationSlug: ORG },
+        agentOutput() as never,
+      ),
+    ).rejects.toThrow(/belongs to org/)
+
+    expect(await findRecord()).toBeNull()
   })
 })

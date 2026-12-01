@@ -2,14 +2,17 @@ import { BadGatewayException } from '@nestjs/common'
 import { subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  AgentRunStatus,
   ExperimentRunStatus,
   OrdinanceConfidence,
   OrdinanceDataQuality,
 } from '../../generated/prisma'
+import { AgentsService } from '@/agents/agents.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { TEST_CLERK_ID, useTestService } from '@/test-service'
 import { FIND_EXISTING_ORDINANCES } from '../ordinances.constants'
+import { FindExistingOrdinancesInputSchema } from '../findExistingOrdinancesAgent/findExistingOrdinances.schema'
 import { OrdinanceDispatchService } from './ordinanceDispatch.service'
 
 const service = useTestService({ jobs: true })
@@ -719,5 +722,194 @@ describe('clerkless elected-office users', () => {
     expect(dispatchSpy).toHaveBeenCalledWith(
       expect.objectContaining({ clerkUserId: undefined }),
     )
+  })
+})
+
+// The engine switch, and the readers' two-way shape. A migration's rollback is
+// reverting its list lines, so these gates have to see a run the other engine
+// stored or a revert dispatches a duplicate paid run
+// (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
+describe('the ordinance dispatch engine switch', () => {
+  const seedAgentRun = (
+    organizationSlug: string,
+    status: AgentRunStatus,
+    createdAt?: Date,
+  ) =>
+    service.prisma.agentRun.create({
+      data: {
+        agentName: FIND_EXISTING_ORDINANCES,
+        organizationSlug,
+        status,
+        manifest: {},
+        shapeHash: 'hash-1',
+        input: { organizationSlug },
+        ...(createdAt && { createdAt }),
+      },
+    })
+
+  const mockAgentsRun = () =>
+    vi
+      .spyOn(service.app.get(AgentsService), 'run')
+      .mockResolvedValue({ runId: 'agent-run-1' })
+
+  beforeEach(() => {
+    vi.stubEnv('ORDINANCES_AUTOMATION_ENABLED', 'true')
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  describe('with the switch on', () => {
+    beforeEach(() => {
+      vi.stubEnv('AGENTS_ON_GP_API', FIND_EXISTING_ORDINANCES)
+    })
+
+    it('starts gp-api’s agent with the camelCase input its schema parses', async () => {
+      const orgSlug = `ord-agent-${Date.now()}`
+      const office = await seedOrgWithOffice(orgSlug)
+      mockResolveServeContext({
+        state: 'MN',
+        positionName: 'Ramsey City Council',
+      })
+      const agentRun = mockAgentsRun()
+      const pmf = mockDispatchRun()
+
+      await service.app
+        .get(OrdinanceDispatchService)
+        .onElectedOfficeCreated(office)
+
+      expect(pmf).not.toHaveBeenCalled()
+      expect(agentRun).toHaveBeenCalledTimes(1)
+      const [name, input] = agentRun.mock.calls[0]!
+      expect(name).toBe(FIND_EXISTING_ORDINANCES)
+      // The real input check, on the real object.
+      expect(FindExistingOrdinancesInputSchema.parse(input)).toEqual({
+        organizationSlug: orgSlug,
+        state: 'MN',
+        office: 'Ramsey City Council',
+      })
+    })
+
+    it('does not spend a paid run on a test-user org', async () => {
+      const orgSlug = `ord-agent-test-${Date.now()}`
+      const office = await seedOrgWithOffice(orgSlug)
+      await service.prisma.organization.update({
+        where: { slug: orgSlug },
+        data: { testModeCreatedAt: new Date() },
+      })
+      mockResolveServeContext({
+        state: 'MN',
+        positionName: 'Ramsey City Council',
+      })
+      const agentRun = mockAgentsRun()
+      const pmf = mockDispatchRun()
+
+      await service.app
+        .get(OrdinanceDispatchService)
+        .onElectedOfficeCreated(office)
+
+      expect(agentRun).not.toHaveBeenCalled()
+      expect(pmf).not.toHaveBeenCalled()
+    })
+
+    // A missing organization row is not a test user's: `isTestUser` reads an
+    // empty email as a non-test user, so the check has to refuse the absent row
+    // itself rather than dispatching a run whose owner does not exist.
+    it('does not dispatch when the organization row is missing', async () => {
+      const orgSlug = `ord-agent-noorg-${Date.now()}`
+      const office = await seedOrgWithOffice(orgSlug)
+      await service.prisma.organization.delete({ where: { slug: orgSlug } })
+      mockResolveServeContext({
+        state: 'MN',
+        positionName: 'Ramsey City Council',
+      })
+      const agentRun = mockAgentsRun()
+
+      await service.app
+        .get(OrdinanceDispatchService)
+        .onElectedOfficeCreated(office)
+
+      expect(agentRun).not.toHaveBeenCalled()
+    })
+
+    it('skips an org whose run is already on gp-api’s engine', async () => {
+      const orgSlug = `ord-agent-exists-${Date.now()}`
+      const office = await seedOrgWithOffice(orgSlug)
+      await seedAgentRun(orgSlug, AgentRunStatus.completed)
+      mockResolveServeContext({
+        state: 'MN',
+        positionName: 'Ramsey City Council',
+      })
+      const agentRun = mockAgentsRun()
+
+      await service.app
+        .get(OrdinanceDispatchService)
+        .onElectedOfficeCreated(office)
+
+      expect(agentRun).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('with the switch off, after a revert', () => {
+    beforeEach(() => {
+      vi.stubEnv('AGENTS_ON_GP_API', '')
+    })
+
+    it('still sees a gp-api run, so the revert cannot double-dispatch', async () => {
+      const orgSlug = `ord-revert-exists-${Date.now()}`
+      const office = await seedOrgWithOffice(orgSlug)
+      await seedAgentRun(orgSlug, AgentRunStatus.completed)
+      mockResolveServeContext({
+        state: 'MN',
+        positionName: 'Ramsey City Council',
+      })
+      const pmf = mockDispatchRun()
+
+      await service.app
+        .get(OrdinanceDispatchService)
+        .onElectedOfficeCreated(office)
+
+      expect(pmf).not.toHaveBeenCalled()
+    })
+
+    it('treats a live gp-api run as in flight on the refresh path', async () => {
+      const orgSlug = `ord-revert-inflight-${Date.now()}`
+      await seedOrgWithOffice(orgSlug)
+      await seedAgentRun(orgSlug, AgentRunStatus.running)
+      const pmf = mockDispatchRun()
+
+      await service.jobs.runSchedule('ordinanceRefreshDaily')
+
+      expect(pmf).not.toHaveBeenCalled()
+    })
+
+    it('holds a gp-api failure against the retry backoff', async () => {
+      const orgSlug = `ord-revert-failed-${Date.now()}`
+      await seedOrgWithOffice(orgSlug)
+      await seedAgentRun(orgSlug, AgentRunStatus.failed, subDays(new Date(), 1))
+      const pmf = mockDispatchRun()
+
+      await service.jobs.runSchedule('ordinanceRefreshDaily')
+
+      expect(pmf).not.toHaveBeenCalled()
+    })
+
+    it('dispatches the PMF Engine for an org with only gp-api failures past the backoff', async () => {
+      const orgSlug = `ord-revert-stale-${Date.now()}`
+      const office = await seedOrgWithOffice(orgSlug)
+      await seedAgentRun(orgSlug, AgentRunStatus.failed, subDays(new Date(), 3))
+      mockResolveServeContext({
+        state: 'MN',
+        positionName: 'Ramsey City Council',
+      })
+      const pmf = mockDispatchRun()
+
+      await service.app
+        .get(OrdinanceDispatchService)
+        .onElectedOfficeCreated(office)
+
+      expect(pmf).toHaveBeenCalledTimes(1)
+    })
   })
 })

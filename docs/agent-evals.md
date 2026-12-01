@@ -108,6 +108,20 @@ joined by `+` is fine), or the scout's reader test fails: see
   pass input files yet. Without the packet every pair ties, so they wait for
   input-file support.
 
+## Agent migrations and the artifact
+
+A migrated background agent's suite grades the artifact, because that is what
+both engines hand the judge. A case cannot assert on a transcript — a PMF trace
+summary has no gp-api equivalent, and the run routes deliberately expose no
+messages — so a behaviour that only a trace shows belongs in a deterministic
+test on the code that enforces it, not in a case. `find_existing_ordinances`'
+`a3-below_threshold` used to require that the trace showed zero searches; that
+assertion is gone, and the 2-search cap is now enforced by the tool
+(`cappedWebSearch`) and tested there instead. Its `a9-pdf_only` case grades a
+code published only as a PDF: the artifact must report `code_found` true with a
+town-hosted PDF source, because judging the packaging instead of the content
+is the failure the migration's new PDF tool exists to prevent.
+
 ## Run evals
 
 Evals never run in `npm test` or `npm run verify`: only `vitest.evals.config.ts` picks up `*.eval.ts`. From the repo root:

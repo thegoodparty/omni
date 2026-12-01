@@ -32,8 +32,9 @@ state bill back into ordinance style.
 | `services/ordinanceQualityLoop.types.ts` | Start input/result, trigger, Segment event props |
 | `services/ordinanceQualityReport.service.ts` | Six-check QC judge; returns `{ report, degradedCheckIds }`; exports `qualityReportInputHash` |
 | `services/ordinanceDraftRevision.service.ts` | Reviser (editor-not-author): fixes only flagged checks, strict output schema, ≥50%-length guard → `OrdinanceRevisionGuardError`, resolves `sourceIdsToAdd` against on-record sources only |
-| `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` agent experiments (sourcing), for offices that finished Serve onboarding |
-| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist/read municipal-code records from experiment artifacts |
+| `findExistingOrdinancesAgent/` | `find_existing_ordinances` on gp-api's own engine: definition, prompt (the runbook's instruction with this engine's runtime), the two-search-capped `webSearch`, and the output schema |
+| `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` (sourcing), for offices that finished Serve onboarding. Reads **both** engines' run tables and picks its engine from `runsOnGpApi` |
+| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist/read municipal-code records from either engine's artifact: `onArtifact` for a gp-api run (the run row is the provenance), the SQS result hook for the PMF Engine's |
 | `services/ordinanceExport.service.ts` | PDF/DOCX draft export |
 
 Cost tracking: the Ordinance record carries three per-draft token counters,
@@ -55,6 +56,56 @@ handler's position-resolution substrate, the terminal best-restore source,
 and the offline eval corpus; the webapp shows no outcome/history UI — per
 the design, the quality report card is the only quality surface, so the
 `quality-iterations` endpoint currently has no webapp consumer).
+
+## Sourcing: one record, two engines (`find_existing_ordinances`)
+
+`OrdinanceCodeRecord` is the product's table and holds either engine's
+provenance: a nullable `agentRunId` beside the nullable `experimentRunId`, and
+nullable `artifactBucket`/`artifactKey` because a gp-api run keeps the model's
+output on the `AgentRun` row and publishes nothing to S3. No `ExperimentRun`
+shim, and no write grant for a bucket only the TOC read wanted
+(`docs/adr/2026-12-01-ordinances-keep-one-record-and-read-either-engine.md`).
+
+- **Readers ask the record which engine wrote it.**
+  `OrdinanceCodeReadService.readArtifact` reads S3 when the record has
+  coordinates and completes the `AgentRun.artifact` output otherwise; the
+  ordinance-flow chat tool's TOC read goes through it, so it works across a flip
+  and a revert.
+- **The gates read both tables.** `onElectedOfficeCreated`, the refresh job's
+  in-flight check and `selectOrgsNeedingRun` all query `AgentRun` **and**
+  `ExperimentRun` by org and agent name. This is the
+  [ADR-2026-11-25](../../../docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md)
+  revert requirement: a one-table gate finds nothing after a revert and
+  dispatches a duplicate paid run.
+- **The guards did not move.** The per-org advisory lock, the same-run replay
+  no-op, the older-run-wins guard (comparing dispatch times across both
+  engines' links), never-regress on `found: false`, and the `verifiedAt` clamp
+  live in `OrdinanceCodePersistService.persistRecord`, reached from both
+  engines. A flip changes nothing about what lands in the table.
+- **`code_capture` is retired for new runs, honestly.** This engine has no
+  workspace and no uploads, so the field stays in the contract at
+  `{saved: false, files: [], note}` and the output schema refuses a claimed
+  capture. The `code_source` pointer, the optional `toc` and `verified_evidence`
+  are the retrieval path. The PMF manifest and instruction stay in
+  `packages/runbooks/experiments/find_existing_ordinances/` until teardown, as
+  the judge's base arm.
+- **Two searches a run, enforced in code, and counted across a resume.**
+  `cappedWebSearch` wraps the shared `webSearch` and refuses the third call with
+  `search_limit`. It counts the run's saved `webSearch` tool calls (so a resume
+  on another task, or after a deploy, neither resets the budget to zero nor
+  exceeds it) plus the searches of the step in flight, and releases its entry
+  when the run completes or fails. Parallel verification of up to three
+  candidates is the model issuing their `fetchPage` / `readCodePdf` calls in one
+  step; renders stay serial (AgentCore allows one session a run).
+- **`readCodePdf` is this agent's own tool, not a shared one.** It raises the
+  web layer's 10 MB page cap to 50 MB (the PMF Engine's own capture bound), still
+  behind the same SSRF guard on every redirect hop, and fetches and parses each
+  document ONCE a run: paging is a slice of text already in memory, so a 156-page
+  bylaws read in 10k-character pages is one download (cap: 8 documents a run).
+  It has no parse deadline on purpose — `pdf-parse` walks synchronously with no
+  cancellation, so a deadline would only reject the tool while the parser kept
+  the buffer. Its parsed documents and search count are released when the run
+  ends (`onArtifact` / `onFailure`).
 
 ## Two state machines — do not conflate them
 

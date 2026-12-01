@@ -4,17 +4,19 @@
 //
 // Every environment names every agent gp-api has. A preview must, because it
 // is the judge's candidate arm and an agent it left out would run the PMF
-// Engine on both arms — comparing that engine with itself (docs/agent-evals.md). Dev and prod name them all because each one's judge
-// read it as no worse than the PMF Engine on its migration PR, except
-// `top_community_issues`, whose sweep #3880 deferred and which leans on dev
-// traffic instead. An agent added here without that bar belongs in the dev list
-// only until it has one.
+// Engine on both arms — comparing that engine with itself
+// (docs/agent-evals.md). Dev and prod name them all, because a migration is one
+// PR whose judge runs before it merges (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md),
+// except `top_community_issues`, whose sweep #3880 deferred and which leans on
+// dev traffic instead. An agent added here without that bar belongs in the dev
+// list only until it has one.
 //
 // deploy/ is outside src/'s tsconfig, so this list repeats AGENTS' keys rather
 // than importing them. src/agents/agentsOnGpApi.test.ts holds the two equal;
 // it lives under src/ so the deploy tsconfig program never pulls src/ in.
 export const PREVIEW_AGENTS_ON_GP_API = [
   'campaign_tracker_tasks',
+  'find_existing_ordinances',
   'meeting_schedule',
   'opportunities_and_challenges',
   'opposition_research',
@@ -35,6 +37,7 @@ export const agentsOnGpApi = (
       'top_community_issues',
       'meeting_schedule',
       'campaign_tracker_tasks',
+      'find_existing_ordinances',
       'opportunities_and_challenges',
       'opposition_research',
       'race_opponent_actions',
@@ -46,6 +49,7 @@ export const agentsOnGpApi = (
     'top_community_issues',
     'meeting_schedule',
     'campaign_tracker_tasks',
+    'find_existing_ordinances',
     'opportunities_and_challenges',
     'opposition_research',
     'race_opponent_actions',

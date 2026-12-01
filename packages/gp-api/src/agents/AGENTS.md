@@ -31,9 +31,11 @@ Agents live with their product: `trending_issues` is
 `src/communityIssues/topCommunityIssuesAgent/`, `meeting_schedule` is
 `src/meetings/meetingScheduleAgent/`, `campaign_tracker_tasks` is
 `src/campaigns/campaignTracker/campaignTrackerTasksAgent/`,
-`opposition_research` is `src/campaignStrategy/oppositionResearch/`, and
+`opposition_research` is `src/campaignStrategy/oppositionResearch/`,
 `opportunities_and_challenges` is
-`src/campaignStrategy/opportunitiesAndChallengesAgent/`.
+`src/campaignStrategy/opportunitiesAndChallengesAgent/`, and
+`find_existing_ordinances` is
+`src/ordinances/findExistingOrdinancesAgent/`.
 
 ## Adding an agent
 
@@ -103,11 +105,17 @@ every hop is checked before it is requested: its URL (http or https, no
 private or loopback IP literal, no `localhost`), and the address its
 hostname resolves to, by `ssrfSafeLookup` when the connection opens.
 `fetchPage` reads HTML and text; a PDF, a Word file or a page that needs
-JavaScript comes back as a failure value. It also returns the page's own
-`published` date, read from `article:published_time` and its kin, then
-`<time datetime>`, then JSON-LD — an agent that has to put a source inside a
-window dates it from the page, never from a search snippet. Failures are
-values, never throws, so one bad URL does not end a run.
+JavaScript comes back as a failure value. An agent that has to read a PDF
+(document reading is not shared: `find_existing_ordinances` builds its own in
+`src/ordinances/findExistingOrdinancesAgent/readCodePdf.tool.ts`, with the
+byte cap raised to the file sizes a code PDF reaches) reads it through
+`AgentWebService` too, so the same private-address guard applies on every
+redirect hop and a scanned PDF with no text layer is a failure value, never
+OCR'd. It also returns the page's own `published` date, read from
+`article:published_time` and its kin, then `<time datetime>`, then JSON-LD — an
+agent that has to put a source inside a window dates it from the page, never
+from a search snippet. Failures are values, never throws, so one bad URL does
+not end a run.
 
 `renderPage` is the last resort for a page `fetchPage` could not read (403,
 401, a bot check, no readable text), as the PMF Engine's Chromium render was.

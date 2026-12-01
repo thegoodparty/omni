@@ -209,6 +209,34 @@ describe('on gp-api', () => {
     })
   })
 
+  // The ordinance suite's five optional fields are nullable/optional on this
+  // engine, and the route's snake_case conversion is the only place the two
+  // vocabularies meet. A field the converter misses silently loses its value.
+  it('starts the ordinance agent with its optional fields converted', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'find_existing_ordinances')
+
+    const res = await startRun('find_existing_ordinances', {
+      organization_slug: ORG_SLUG,
+      state: 'MA',
+      office: 'Amherst Town Council',
+      county: 'Hampshire',
+      user_provided_code_url: 'https://www.amherstma.gov/bylaws.pdf',
+    })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const run = await service.prisma.agentRun.findUniqueOrThrow({
+      where: { id: res.data.runId },
+    })
+    expect(run.agentName).toBe('find_existing_ordinances')
+    expect(run.input).toEqual({
+      organizationSlug: ORG_SLUG,
+      state: 'MA',
+      office: 'Amherst Town Council',
+      county: 'Hampshire',
+      userProvidedCodeUrl: 'https://www.amherstma.gov/bylaws.pdf',
+    })
+  })
+
   it('reads the artifact off the run once it has one', async () => {
     const run = await service.prisma.agentRun.create({
       data: {

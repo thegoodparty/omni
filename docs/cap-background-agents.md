@@ -222,6 +222,14 @@ dormant and dispatches nothing.
   paths append through one per-campaign locked, `sourceRunId`-stamped insert, so
   a redelivery of a completed run appends nothing. Details:
   `src/campaigns/campaignTracker/AGENTS.md`.
+- **Ordinance sourcing** (`src/ordinances/`) — `find_existing_ordinances`, the
+  municipal-code lookup behind the Ordinances feature. `ordinanceDispatch`
+  dispatches it on the signup hook and on the `ordinanceRefreshDaily` cron, and
+  picks its engine from the switch. Its readers are two-way: the dispatch gates
+  and the refresh selection query both engines' run tables, so a revert cannot
+  double-dispatch, and the product's `OrdinanceCodeRecord` carries either
+  engine's provenance (`agentRunId` or `experimentRunId`) so its artifact read
+  works across a flip. Details: `src/ordinances/AGENTS.md`.
 
 ### Admin / bulk-dispatch surface
 

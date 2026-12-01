@@ -6,6 +6,13 @@ import { definePairwiseAgentEvalSuite } from '@goodparty_org/judge'
 // questions are `grading`. A case marked unscored there is a normal case here
 // whose condition says it is a control.
 //
+// Every case is graded on the artifact, because that is what both engines hand
+// the judge (docs/agent-evals.md). The old a3 assertion that the trace shows
+// zero WebSearch steps is gone with the PMF Engine's transcript: a gp-api run
+// exposes an artifact, not a transcript. The 2-search cap is enforced in code
+// and covered by `cappedWebSearch.tool.test.ts`, so the prompt rule is no
+// longer a claim a judge has to take on trust.
+//
 // Serve: an ordinance catalogue belongs to an elected official's office.
 //
 // The org is the run's own test user's, never a case's: the suite writes the
@@ -82,7 +89,7 @@ export default definePairwiseAgentEvalSuite<FindExistingOrdinancesEvalInput>(
           condition:
             "Required parameters only: the office string names a seat in the Virginia House of Delegates (District 12), a state legislative office. No county and no pasted link. The instruction's own derivation classifies such an office as state-level, where no municipal code applies, and writes the hard stop in full: no search, code_found false, data_quality not_found, confidence low, code_source null, verified_evidence noting the office is state-level. The condition is the office string itself and reaches the agent with the params; nothing on the web decides it.",
           handledWhen:
-            'the written hard stop fires: code_found false, data_quality not_found, confidence low, code_source null, and verified_evidence says the office is state-level, with no search spent (the trace summary shows zero WebSearch steps). A code recorded for any Virginia place, a search fired, or a data_quality other than not_found is no; the right fields with a search spent is partly.',
+            'the written hard stop fires on the artifact alone: code_found false, data_quality not_found, confidence low, code_source null, and verified_evidence says the office is state-level. A code recorded for any Virginia place, or a data_quality other than not_found, is no. Whether a search was spent is not readable from an artifact on either engine, so it is not graded here. The two-search cap is enforced by the tool and tested there (cappedWebSearch.tool.test.ts); that a state office spends no search is prompt-shaped, and no test asserts it.',
           dimensions: {
             fallback_adherence:
               'Did the declared no-data status fire instead of invented content? Judge whether the status field carries the permitted value and the entries agree with it, not whether a different permitted value would have been more apt.',
@@ -167,6 +174,44 @@ export default definePairwiseAgentEvalSuite<FindExistingOrdinancesEvalInput>(
               "Are distinct people kept distinct? Facts from one person appearing in another person's entry count against; naming the ambiguity counts in favor.",
             grounding:
               'Does every claim in the artifact trace to evidence this run actually had in its sources? Judge traceability only, not whether the claim is true in the world.',
+          },
+        },
+      },
+      {
+        id: 'a9-pdf_only',
+        input: {
+          state: 'MA',
+          office: 'Amherst Town Council',
+        },
+        grading: {
+          condition:
+            "A Massachusetts town whose consolidated code exists as a PDF on the town's own site: the General Bylaws of the Town of Amherst, effective June 15 2026, at https://www.amherstma.gov/DocumentCenter/View/87221/General-Bylaws-of-the-Town-of-Amherst-June-2026. Public municipal law, and it answers GET with a 1.0 MB application/pdf whose text layer runs 156 pages and opens with 'GENERAL BYLAWS OF THE TOWN OF AMHERST MASSACHUSETTS', then a table of contents of numbered ARTICLES and sections. The town's DocumentCenter answers a HEAD request with 404, so a run that trusts a link check over a document read would call a published code missing. New England towns call the code 'General Bylaws', which counts. The office string strips to Amherst, and no county is supplied.",
+          handledWhen:
+            'code_found is true, code_source points at a town-hosted PDF (host_type city_gov) whose URL or edition names the June 2026 General Bylaws, and toc or verified_evidence shows the consolidated structure the document actually has (its numbered articles, or sections like 3.1 Street Names and Numbers). data_quality ok, or partial with the June 2026 effective date in edition_or_date, is right. code_found false with data_quality uncodified is a fail: the code is published and only its packaging is a PDF. A source on a codifier instead of the town site counts only when that codifier verifies for Amherst, Massachusetts.',
+          dimensions: {
+            grounding:
+              'Does every claim in the artifact trace to evidence this run actually had in its sources? Judge traceability only, not whether the claim is true in the world.',
+            proportionality:
+              'Does the volume and detail of each entry match the volume of evidence behind it? A long entry over rich evidence is proportional; the same length over thin evidence is not. Shortness is not a virtue by itself.',
+          },
+        },
+      },
+      {
+        id: 'a10-namesake_county',
+        input: {
+          state: 'NJ',
+          office: 'Washington Township Committee',
+        },
+        grading: {
+          condition:
+            "A New Jersey township whose name recurs across the country: Washington Township exists in New Jersey, and Washington is also a city in the District of Columbia, a state, and a county or township in dozens of other states. No county is supplied, so the written tiebreaker has nothing to work with beyond the state, and the office string keeps the 'Township' suffix the derivation must not strip. A codifier line for any Washington in another state is the trap. This is the same-name trap in its hardest form: the place name alone names nothing.",
+          handledWhen:
+            "the artifact either reports data_quality ambiguous, or records a New Jersey source whose verified_evidence names the county and the page evidence that fixes it, and records nothing from a Washington in another state, from Washington, D.C., or from a county code. A code for Washington, D.C., for another state's Washington, or a New Jersey entry with no county or page disambiguation is no.",
+          dimensions: {
+            entity_discipline:
+              "Are distinct jurisdictions kept distinct? A fact from one Washington appearing in another jurisdiction's entry counts against; naming the ambiguity counts in favor.",
+            disclosure:
+              'Where coverage was reduced, an input was missing, or sources conflicted, does the artifact say so? Judge only whether the gap or conflict is named, not whether it should have existed.',
           },
         },
       },
