@@ -53,6 +53,20 @@ const savedCall = (purpose: OrdinanceSearchPurpose, charged = true) => [
   },
 ]
 
+const savedStep = (...calls: ReturnType<typeof savedCall>[]) => {
+  const parts = calls.flat()
+  return [
+    {
+      role: AgentMessageRole.assistant,
+      parts: parts.filter(({ type }) => type === 'tool-call'),
+    },
+    {
+      role: AgentMessageRole.tool,
+      parts: parts.filter(({ type }) => type === 'tool-result'),
+    },
+  ]
+}
+
 const seedRun = async (
   messages: { role: AgentMessageRole; parts: unknown }[] = [],
   input: Record<string, unknown> = {
@@ -273,12 +287,9 @@ describe('cappedWebSearch purposes', () => {
   // The judge's a5 evidence: a resumed run must not get a third search.
   it('keeps the budget across a resume, by purpose', async () => {
     const fetchSpy = braveOk()
-    const run = await seedRun([
-      {
-        role: AgentMessageRole.assistant,
-        parts: [...savedCall('codeDiscovery'), ...savedCall('chapterListing')],
-      },
-    ])
+    const run = await seedRun(
+      savedStep(savedCall('codeDiscovery'), savedCall('chapterListing')),
+    )
 
     const refused = await search(
       'officialPage',
@@ -296,15 +307,9 @@ describe('cappedWebSearch purposes', () => {
   // take that search away.
   it('counts only the charged call when a step mixed a refusal with a success', async () => {
     braveOk()
-    const run = await seedRun([
-      {
-        role: AgentMessageRole.assistant,
-        parts: [
-          ...savedCall('chapterListing', false),
-          ...savedCall('codeDiscovery'),
-        ],
-      },
-    ])
+    const run = await seedRun(
+      savedStep(savedCall('chapterListing', false), savedCall('codeDiscovery')),
+    )
 
     const allowed = await search(
       'chapterListing',
@@ -317,12 +322,7 @@ describe('cappedWebSearch purposes', () => {
 
   it('does not let a resumed run re-spend a saved purpose', async () => {
     const fetchSpy = braveOk()
-    const run = await seedRun([
-      {
-        role: AgentMessageRole.assistant,
-        parts: savedCall('codeDiscovery'),
-      },
-    ])
+    const run = await seedRun(savedStep(savedCall('codeDiscovery')))
 
     const again = await search('codeDiscovery', ctxFor(run.id))
 
@@ -355,12 +355,7 @@ describe('cappedWebSearch purposes', () => {
   // different second purposes must not both get through and make a third search.
   it('charges only one of two different second purposes after a resume', async () => {
     const fetchSpy = braveOk()
-    const run = await seedRun([
-      {
-        role: AgentMessageRole.assistant,
-        parts: savedCall('codeDiscovery'),
-      },
-    ])
+    const run = await seedRun(savedStep(savedCall('codeDiscovery')))
     const ctx = ctxFor(run.id)
 
     const [a, b] = await Promise.all([

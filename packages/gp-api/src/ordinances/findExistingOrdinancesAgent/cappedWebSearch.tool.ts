@@ -206,7 +206,10 @@ export class OrdinanceSearchService {
     runId: string,
   ): Promise<OrdinanceSearchPurpose[]> {
     const rows = await this.prisma.agentMessage.findMany({
-      where: { agentRunId: runId, role: AgentMessageRole.assistant },
+      where: {
+        agentRunId: runId,
+        role: { in: [AgentMessageRole.assistant, AgentMessageRole.tool] },
+      },
       select: { parts: true },
     })
     return savedSearchPurposes(rows.map((row) => row.parts))
