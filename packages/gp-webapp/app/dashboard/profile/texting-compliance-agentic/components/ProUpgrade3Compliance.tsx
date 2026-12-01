@@ -35,7 +35,7 @@ import TextingComplianceInReview from './TextingComplianceInReview'
 // With win_per_campaign_pricing on, the PIN unlocks texting, not the credit,
 // so the card makes no offer at all.
 const FREE_TEXTS_APPROVED_DESCRIPTION =
-  'Claim up to 5,000 free texts in your first text. Schedule your introduction text message today.'
+  'Claim up to 5,000 free texts. Schedule your introduction text today.'
 
 // Post-payment compliance surface for the Pro-upgrade flow. The agent
 // provisions the domain/site and submits TCR to Peerly after payment; this
