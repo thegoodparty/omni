@@ -47,7 +47,9 @@ describe('find_existing_ordinances agent', () => {
   it('gives the model the web tools and the PDF reader, and nothing else', () => {
     expect(Object.keys(findExistingOrdinancesAgent.tools).sort()).toEqual([
       'checkLink',
+      'classifyJurisdiction',
       'fetchPage',
+      'lookupMunicodeCode',
       'readCodePdf',
       'renderPage',
       'webSearch',

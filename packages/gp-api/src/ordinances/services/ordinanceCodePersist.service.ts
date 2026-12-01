@@ -11,8 +11,10 @@ import {
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { FIND_EXISTING_ORDINANCES } from '../ordinances.constants'
+import { contradictionWithInput } from '../findExistingOrdinancesAgent/classifyJurisdiction.tool'
 import {
   type FindExistingOrdinancesOutput,
+  FindExistingOrdinancesInputSchema,
   findExistingOrdinancesArtifact,
 } from '../findExistingOrdinancesAgent/findExistingOrdinances.schema'
 import {
@@ -219,10 +221,21 @@ export class OrdinanceCodePersistService extends createPrismaBase(
   ): Promise<void> {
     const agentRun = await this.client.agentRun.findUnique({
       where: { id: run.runId },
-      select: { createdAt: true, organizationSlug: true },
+      select: { createdAt: true, organizationSlug: true, input: true },
     })
     if (!agentRun) {
       throw new Error(`no agent run ${run.runId} to persist an ordinance for`)
+    }
+    // The output schema cannot see the input, so this is where the one
+    // input-bound contradiction is refused: a state legislative office has no
+    // municipal code, and the judge found a run report one anyway. The stored
+    // input is the authority, not what the model echoed back.
+    const storedInput = FindExistingOrdinancesInputSchema.safeParse(
+      agentRun.input,
+    )
+    if (storedInput.success) {
+      const contradiction = contradictionWithInput(storedInput.data, output)
+      if (contradiction) throw new Error(contradiction)
     }
     // The org is the row's, not the input's: the artifact's org is written from
     // the same input, so checking the artifact against that input would be

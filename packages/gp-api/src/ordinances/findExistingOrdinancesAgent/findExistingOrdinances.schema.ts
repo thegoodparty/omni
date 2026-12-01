@@ -64,6 +64,44 @@ export const FindExistingOrdinancesOutputSchema = z
     }),
   })
   .superRefine(codeSourceRequired)
+  // A no-data conclusion is not a high-confidence one. The judge found a run
+  // return `not_found` with `confidence: high`, which reads as a claim the
+  // absence was proven; the honest ceiling is medium, and anything that found
+  // nothing at all is low. Enforced here so a wrong pairing is refused at
+  // submit rather than published.
+  .superRefine((output, ctx) => {
+    if (output.code_found) return
+    if (output.data_quality === 'not_found' && output.confidence === 'high') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['confidence'],
+        message:
+          'not_found cannot be high confidence: a code you did not find is ' +
+          'at most medium, and low when nothing tied to this place was found',
+      })
+    }
+  })
+  // A thin result still owes the reader what it checked. The judge found runs
+  // that concluded "no city website" and handed over no pointer at all, which
+  // leaves an official with nothing to follow up; the honest thin artifact
+  // carries the best official page it verified, even at low confidence.
+  .superRefine((output, ctx) => {
+    const thin =
+      !output.code_found ||
+      output.data_quality === 'not_found' ||
+      output.data_quality === 'uncodified' ||
+      output.data_quality === 'ambiguous'
+    if (!thin || output.code_source !== null) return
+    if (output.jurisdiction.verified_evidence.trim().length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['code_source'],
+        message:
+          'a thin result with no code_source must say in verified_evidence ' +
+          'what was checked, so the reader can tell work from absence',
+      })
+    }
+  })
 export type FindExistingOrdinancesOutput = z.infer<
   typeof FindExistingOrdinancesOutputSchema
 >

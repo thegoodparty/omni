@@ -77,11 +77,34 @@ shim, and no write grant for a bucket only the TOC read wanted
   [ADR-2026-11-25](../../../docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md)
   revert requirement: a one-table gate finds nothing after a revert and
   dispatches a duplicate paid run.
+- **The derivation and the Municode read are code, not prose.** The judge found
+  a state seat return a found code, a township settle on a guessed county, and
+  TOCs of five titles where the code has fourteen. `findExistingOrdinancesAgent/`
+  now holds three pieces for that, none of which changes the run loop:
+  - `ordinanceJurisdiction.ts` — `classifyOffice(office, county)` derives the
+    kind (state | county | township | municipal), the place to match, and the
+    county **only when the input named one**. The agent gets it as the
+    `classifyJurisdiction` tool; the tests hold the state kind and the township
+    no-guess rule. `contradictionWithInput` makes a found code for a state seat
+    impossible, and `onAgentArtifact` enforces it against the run's stored input
+    (the output schema cannot see the input).
+  - `lookupMunicodeCode.tool.ts` — the whole Municode client API chain (state id,
+    clients, code product, edition, top-level chapters) in one typed call over
+    `AgentWebService`, the same host and guards the prompt already named. It
+    replaces model slicing of a 10,000-character `fetchPage` body, which is what
+    truncated TOCs and lost edition dates; no new host is reached.
+  - The output schema refuses `data_quality: not_found` with `confidence: high`,
+    and refuses a thin result whose `code_source` is null with empty evidence —
+    the two artifact contradictions the judge found.
 - **The guards did not move.** The per-org advisory lock, the same-run replay
   no-op, the older-run-wins guard (comparing dispatch times across both
   engines' links), never-regress on `found: false`, and the `verifiedAt` clamp
   live in `OrdinanceCodePersistService.persistRecord`, reached from both
   engines. A flip changes nothing about what lands in the table.
+- **Prize current over ranked, and keep the pointer.** The prompt's RESOLUTION
+  ORDER breaks ties between verified, current candidates; a stale codifier copy
+  loses to a current lower-ranked host, and a verified official page stays in
+  `code_source` at low confidence on a thin result rather than being nulled.
 - **`code_capture` is retired for new runs, honestly.** This engine has no
   workspace and no uploads, so the field stays in the contract at
   `{saved: false, files: [], note}` and the output schema refuses a claimed

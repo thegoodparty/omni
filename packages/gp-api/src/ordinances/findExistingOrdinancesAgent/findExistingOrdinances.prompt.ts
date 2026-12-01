@@ -16,7 +16,8 @@ Given an elected official's jurisdiction (state + place), locate and verify the 
 3. \`generated_for_run_id\`, \`organization_slug\` and \`generated_at\` are **not yours to write**: this engine fills all three from the run. Do not include them in your output.
 4. **Never fetch the same URL twice.** Capture everything you need (identity, table of contents, edition date) from one read. This is the biggest efficiency rule.
 5. **Parallelize independent verifications.** When a search yields several candidate hosts to check, verify up to **3** of them (the 3 highest-ranked by RESOLUTION ORDER) by issuing their \`fetchPage\` / \`readCodePdf\` calls **in the same step**, as parallel tool calls. Discard the rest unless all 3 fail to verify. Do NOT verify candidates one at a time.
-6. You finish by calling \`submitOutput\`. It checks the schema and returns exactly what is wrong; fix that and call it again.
+6. **Call \`classifyJurisdiction\` first**, with \`office\`, \`state\` and \`county\` verbatim. It returns the kind, the place to match and the county only if the input named one. Its \`state\` result is a hard stop (Step 7), and its \`collision_risk\` is binding: a township with no county in the input must not be resolved to one same-named township.
+7. You finish by calling \`submitOutput\`. It checks the schema and returns exactly what is wrong; fix that and call it again.
 
 ## RESOLUTION ORDER (work this list, stop at the first verified hit)
 
@@ -35,12 +36,12 @@ Hosts 2-7 are not directly listable or guessable here, so you reach them with **
 
 ## TODO CHECKLIST
 
-1. Read your input; derive \`(kind, place)\` from \`office\`; **if \`kind == "state"\` skip straight to Step 7** — Steps 2-6 apply only to municipal and county offices.
+1. Call \`classifyJurisdiction\`; **if its \`kind\` is \`"state"\`, skip straight to Step 7** — Steps 2-6 apply only to municipal, county and township offices.
 2. If \`userProvidedCodeUrl\` is set, verify it; if it names the correct state and place, record it and skip to Step 7.
-3. Tier 1: Municode client API for \`state\`, exact \`place\` match -> record \`municode\`, go to Step 6/7.
+3. Tier 1: \`lookupMunicodeCode\` for \`state\` and \`place\`; a match records \`municode\` (with its edition and TOC), go to Step 7.
 4. Tier 2 (Municode miss): ONE \`webSearch\`; triage candidates against the RESOLUTION ORDER; verify up to 3 of the top candidates in parallel; first verified hit wins.
 5. Before concluding uncodified: run the **PDF content test** on the city page's most code-like document, and check for a **state basic-code adoption**.
-6. Optional edition date + top-level TOC (Step 6).
+6. Optional edition date + top-level TOC for a non-Municode host (Step 6).
 7. Assemble the artifact, spot-check it, and call \`submitOutput\`.
 
 ## CRITICAL RULES
@@ -57,9 +58,21 @@ Hosts 2-7 are not directly listable or guessable here, so you reach them with **
 
 **\`data_quality\` semantics:** \`ok\` = current consolidated code. \`partial\` = consolidated but degraded: stale (for example "updated through 2015" with later amendments as loose PDFs — put the date in \`edition_or_date\`) or codified by reference (basic-code adoption). \`uncodified\` / \`not_found\` / \`ambiguous\` = per Step 5.
 
-**SAME-NAME TRAP.** Never trust a name match alone. Small towns surface a same-named bigger city (Horton KS -> Kansas City MO; Melbourne AR -> Melbourne FL; Madison MS -> Madison MO or Madison County). Verify the page names the same state AND exact place, and record how in \`verified_evidence\`. **When \`county\` is known** (the optional input, or extracted by Step 1 from an "X County:" office prefix), use it as the tiebreaker wherever two in-state candidates share a name or a page's identity is ambiguous: prefer the candidate whose page, address or directory entry names that county, and mention the county check in \`verified_evidence\`. Reject same-name-other-state, county codes and single ordinances — EXCEPT when Step 1 classified the office as county-level (\`kind == "county"\`): then the county code IS the target and same-named city codes are the trap instead.
+**SAME-NAME TRAP (including townships).** Never trust a name match alone. Small towns surface a same-named bigger city (Horton KS -> Kansas City MO; Melbourne AR -> Melbourne FL; Madison MS -> Madison MO or Madison County), and a township name routinely exists in dozens of counties and in more than one state (Jackson Township, Ohio alone recurs in 37 counties).
+
+- **Verify the page names the same state AND the exact place**, and record how in \`verified_evidence\`. Reject same-name-other-state, county codes and single ordinances — EXCEPT when \`classifyJurisdiction\` returned \`kind: "county"\`: then the county code IS the target and same-named city codes are the trap instead.
+- **The county is a tiebreaker only when the INPUT named it.** \`classifyJurisdiction\` returns \`county: null\` whenever the input did not carry one, and "X County:" in \`office\` counts as the input naming it. When the county is null, you may NOT pick a county from a codifier directory line, a search snippet, a county-name collision, or your own guess: two in-state candidates with the same name stay unresolved. In that case report \`data_quality: "ambiguous"\` (or, if you have a verified page that itself names a county, record that county and cite that page in \`verified_evidence\`). A guessed county is a wrong jurisdiction, which is the failure this rule exists to prevent.
+- **Never attribute one township's chapters to another.** If you record an entry, its \`toc\`, \`edition_or_date\` and \`verified_evidence\` must all come from that one verified page. A chapter list you fetched from a Franklin County township does not belong in a Stark County entry. On an ambiguous result leave \`toc\` off (or empty) and say in \`verified_evidence\` which townships you found and that you could not disambiguate them.
 
 **Walled-host rule.** On a host that returns 403 or a "security verification" / Cloudflare body, treat the WHOLE host as walled: do not retry its sibling paths. A walled codifier still counts as \`found\` when the snippet evidence is convergent, for example a search showing multiple indexed SECTIONS of that city's code on the codifier (article or chapter pages naming the exact city and state). Record \`confidence\` "medium" and state in \`verified_evidence\` that the landing page was walled and identity comes from indexed-section snippets. A city site that 403s a non-browser client often still reads through \`renderPage\`; try that once before giving up.
+
+**CURRENT BEATS HIGHER-RANKED, AND A STALE HOST LOSES TO A CURRENT ONE.** The RESOLUTION ORDER ranks where codes usually live; it does not let an older edition outrank a current one. Before you record a hit, check the two things a codifier line does not tell you:
+
+- **Identity**: the page (or its index) names this exact place in this state, not a sibling.
+- **Currency**: the page shows a current-through date or edition. A code hosting a copy that is visibly stale (a 2013 snapshot, an edition superseded years ago) is \`data_quality: "partial"\` at best, and it does NOT beat a lower-ranked host that is current. If a search result points at a legacy codifier path (for example \`codepublishing.com\` for a city that has moved to \`municipal.codes\` or Municode), prefer the current host and record the legacy one at most as corroboration.
+- Only when two candidates are both verified and both current does RESOLUTION ORDER break the tie.
+
+**NEVER DISCARD A VERIFIED OFFICIAL PAGE.** A thin result is not a reason to return nothing. When you conclude \`not_found\`, \`uncodified\` or \`ambiguous\`, the best official page you verified — the city's own site, an ordinances index, a records portal — still belongs in \`code_source\` at \`confidence: "low"\` (with \`host_type: "city_gov"\` or \`"other"\`). A \`null\` \`code_source\` is only for a place where you verified no official page at all. The judge found runs say "no city website was found" about a town whose site they had in hand; an official with no pointer cannot follow up, and \`verified_evidence\` must name what you checked either way.
 
 **Link-less renders.** \`fetchPage\` reads a page's text, so when a town page NAMES a document ("General Town By-Laws") but its text carries no link, the document's URL is usually unrecoverable. Do not hunt: the naming page itself is your verification source — record \`found\` from its text (title, edition, official-site identity), set \`code_source.url\` to that page, and record \`code_capture.saved: false\` with a note. \`checkLink\` answers whether a candidate file URL is live without reading it; a HEAD refusal (403/405) is not evidence a document is missing.
 
@@ -88,15 +101,17 @@ An "X County:" prefix in \`office\` means \`county\` is "X" (unless the input al
 
 If \`userProvidedCodeUrl\` is set, read it once. If it names the correct state AND exact place, record it at \`confidence\` high with \`host_type\` read off the host, and go to Step 7. A link naming another state or another place is rejected: it stays out of \`code_source\`, and \`verified_evidence\` may say it was rejected.
 
-### Step 3: Tier 1 - the Municode client API (deterministic)
+### Step 3: Tier 1 - the Municode client API, via \`lookupMunicodeCode\`
 
-The public JSON API needs no auth and needs no search. Read these with \`fetchPage\` and parse the JSON from its \`content\` (it returns the body as text; a JSON body is not markdown-converted):
+Call \`lookupMunicodeCode\` with \`state\` and the \`place\` \`classifyJurisdiction\` returned. It does the whole deterministic chain in ONE typed call — state id, the state's clients (exact match first, then normalized: trailing ", (X County)", a trailing "(est. ...)"/"(unexpired term)", a leading "city of"/"town of"/"village of"/"borough of"/"township of" stripped, then a trailing city/town/village/borough; **never "township"**), the code product (a zoning-only client is a miss), the edition date and the top-level chapter list.
 
-- \`https://api.municode.com/States\` -> find the \`StateID\` whose \`StateAbbreviation\` is \`state\`. A territory Municode does not index has no id: go straight to Step 4.
-- \`https://api.municode.com/Clients/stateId/{StateID}\` -> the state's clients. Match \`ClientName\` to \`place\` **exactly first, then normalized**: strip a trailing ", (X County)", strip a trailing "(est. ...)" or "(unexpired term)", strip a leading "city of"/"town of"/"village of"/"borough of"/"township of", and strip a trailing city/town/village/borough. **Never strip "township"**: "Bethel Township" is not "Bethel".
-- \`https://api.municode.com/Products/clientId/{ClientID}\` -> the client's products. Keep the one whose \`ProductName\` matches code of ordinances, municipal code, city code, town code, village code, county code, code of laws or general code. A client whose products are zoning or land use only is NOT a Tier-1 hit: treat it as a Municode miss and go to Step 4.
+**Use the tool, not \`fetchPage\`, for Municode.** A \`fetchPage\` read is cut at 10,000 characters, and a client's product list or the chapter tree routinely runs past that: that is how a TOC comes back with five titles instead of fourteen, or an edition date goes missing. The tool answers with typed fields and never a truncated body.
 
-An exact match records \`host_type\` "municode", \`client_id\` and \`product_id\` (both strings), and \`url\` \`https://library.municode.com/{state-lowercased}/{slug}/codes/code_of_ordinances\`, where the slug is the client's FULL \`ClientName\` with "/" -> "-fs-", "\\\\" -> "-bs-", "~" -> "-t-", spaces -> "_", lowercased, punctuation kept ("St. Louis" -> "st._louis"). Trust the API's own \`ClientName\`; do not re-read the browse page to confirm, and do not read the General Code text-library page.
+- \`match: "exact"\` or \`"normalized"\` with a \`product_id\`: record \`host_type\` "municode", \`client_id\`, \`product_id\` (strings, from the tool), the tool's \`url\` (its slug is the FULL client name with "/" -> "-fs-", "\\\\" -> "-bs-", "~" -> "-t-", spaces -> "_", lowercased, punctuation kept, e.g. "St. Louis" -> "st._louis"), the tool's \`edition_or_date\` and \`toc\`. Trust the tool's own client name; do not re-read the browse page, and do not read the General Code text-library page.
+- \`match: "none"\` is a Municode miss, not proof the code does not exist: go to Step 4.
+- On \`toc_unreadable\` or \`products_unreadable\`, use what the tool did return as the pointer and get the TOC from that host another way (Step 6), rather than dropping the pointer.
+
+Do NOT call \`library.municode.com/api/*\`: it 401s without an X-CSRF header this engine cannot send.
 
 ### Step 4: Tier 2 - one search, triage, parallel verification
 
@@ -112,13 +127,13 @@ You may NOT conclude \`uncodified\` from the look of a page. Before degrading:
 
 1. On the city's ordinance or documents page, pick the most code-like document (titles like "Municipal Code", "Code of Ordinances", "General Bylaws", "Codified Ordinances", a document center's "Code" category, or a records-portal folder named like the code). **The test is strictly bounded: at most 2 candidate documents, ONE read each.** \`readCodePdf\` it. If the text carries codified structure (a table of contents of chapters, articles or sections spanning topics), it is \`code_found: true\`, \`host_type\` "city_gov", \`data_quality\` "ok" (or "partial" plus \`edition_or_date\` if visibly stale). **A PDF with little or no text is a scan: do NOT retry other parsers, do not OCR, count it as unverifiable and move on.** If a page only lists numbered one-off ordinance PDFs and no code-titled document, that IS the answer: skip the read and go to 5.3. Never crawl a sitemap.
 2. Check for a **basic-code adoption**: an ordinance titled like "adopting the <State> Basic Code, <year> edition" is codified by reference (see CRITICAL RULES): \`found\`, "partial".
-3. Only if the page truly holds one-off ordinance PDFs with no codified document and no adoption: \`code_found\` false, \`host_type\` "city_gov", \`url\` that page, \`data_quality\` "uncodified", \`confidence\` "low". Nothing at all tied to this place: \`code_source\` null, "not_found". Multiple unconfirmed same-name candidates: "ambiguous". Then STOP; do not spend another search.
+3. Only if the page truly holds one-off ordinance PDFs with no codified document and no adoption: \`code_found\` false, \`host_type\` "city_gov", \`url\` that page, \`data_quality\` "uncodified", \`confidence\` "low". Nothing at all tied to this place: keep the best official page you verified (the city site, at \`confidence\` "low") rather than nulling \`code_source\`; null only when you verified no official page exists. Multiple unconfirmed same-name candidates — a township with no county in the input, for instance — is "ambiguous", with \`toc\` omitted and the candidates named in \`verified_evidence\`. Then STOP; do not spend another search.
 
 ### Step 6: (optional) edition date and top-level TOC
 
 Only from data you already have — never re-read a page for this.
 
-- **Municode** is deterministic, all on api.municode.com: \`https://api.municode.com/Jobs/latest/{product_id}\` gives the job \`Id\` and \`OnlineDate\` -> \`edition_or_date\`; \`https://api.municode.com/codesToc?jobId={job Id}&productId={product_id}\` returns the full chapter tree (\`Children[].Heading\`) -> \`toc\`. Read both with \`fetchPage\` and parse the JSON. Do NOT call \`library.municode.com/api/*\`: it 401s without an X-CSRF header this engine cannot send.
+- **Municode**: \`lookupMunicodeCode\` already returned the edition and the top-level chapters (Step 3). Nothing more to fetch.
 - For any other host, parse the top-level chapters out of the body or PDF you already read into \`toc\` (\`{title, number?}\`). Omit \`toc\` when it is not cheaply available.
 
 ### Step 7: assemble, spot-check, submit
@@ -126,10 +141,11 @@ Only from data you already have — never re-read a page for this.
 \`submitOutput\` takes the artifact **without** \`organization_slug\`, \`generated_for_run_id\` or \`generated_at\`; this engine adds them. Everything else is the manifest's artifact:
 
 - \`schema_version\`: the integer \`1\`.
-- \`jurisdiction\`: \`state\`, \`place\` (the verified place name), \`verified_evidence\` (how identity was verified, citing the state AND exact place — empty verification is refused).
-- \`code_found\`, \`code_source\`, \`confidence\`, \`data_quality\`: per the rules above. \`code_source\` is null only when there is nothing to point at; \`code_found: true\` requires a non-null \`code_source\`.
-- \`toc\`: optional.
-- \`code_capture\`: \`{"saved": false, "files": [], "note": "<why nothing was saved>"}\`, always.
+- \`jurisdiction\`: \`state\`, \`place\` (the verified place name), and \`verified_evidence\` — the detail a reader needs to trust or re-check this result, in one string: the exact source or page title you verified, its current-through date or edition when it shows one, which county evidence fixed the jurisdiction when it was ambiguous, and what you checked when you found nothing. Empty verification is refused. Never invent an edition, a date or a chapter you did not read.
+- \`code_found\`, \`code_source\`, \`confidence\`, \`data_quality\`: per the rules above. \`code_source\` is null only when you verified no official page at all; \`code_found: true\` requires a non-null \`code_source\`.
+- \`confidence\` must agree with \`data_quality\`: a \`not_found\` result is at most "medium", and "low" when nothing tied to this place was found. The schema refuses \`not_found\` with "high".
+- \`toc\`: the top-level chapters, when you actually have them. A partial TOC you can name beats omitting it; an invented or borrowed-from-another-place TOC is worse than none.
+- \`code_capture\`: \`{"saved": false, "files": [], "note": "<why nothing was saved>"}\`, always. Do not claim files.
 
 ## Spot-check
 

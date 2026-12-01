@@ -5,11 +5,13 @@ import { fetchPage } from '@/agents/tools/fetchPage'
 import { renderPage } from '@/agents/tools/renderPage'
 import { OrdinanceCodePersistService } from '../services/ordinanceCodePersist.service'
 import { OrdinanceSearchService, cappedWebSearch } from './cappedWebSearch.tool'
+import { classifyJurisdiction } from './classifyJurisdiction.tool'
 import { FIND_EXISTING_ORDINANCES_PROMPT } from './findExistingOrdinances.prompt'
 import {
   FindExistingOrdinancesInputSchema,
   FindExistingOrdinancesOutputSchema,
 } from './findExistingOrdinances.schema'
+import { lookupMunicodeCode } from './lookupMunicodeCode.tool'
 import { OrdinancePdfService, readCodePdf } from './readCodePdf.tool'
 
 // The per-run budgets a finished run gives back: its search count and the
@@ -30,6 +32,11 @@ export const findExistingOrdinancesAgent = defineAgent({
   model: 'claude-sonnet-4-6',
   prompt: FIND_EXISTING_ORDINANCES_PROMPT,
   tools: {
+    // The derivation and the Municode lookup are code, not prose the model has
+    // to remember: the judge found a state seat return a found code and a
+    // township settle on a guessed county, both of which are input properties.
+    classifyJurisdiction,
+    lookupMunicodeCode,
     // The instrument's name is the agent's, so the cap rides on the search the
     // model already knows how to use instead of a second, unused verb.
     webSearch: cappedWebSearch,

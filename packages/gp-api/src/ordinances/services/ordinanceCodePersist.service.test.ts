@@ -969,3 +969,62 @@ describe('OrdinanceCodePersistService with both engines’ links set', () => {
     expect(await findRecord()).toBeNull()
   })
 })
+
+// The output schema cannot see the run's input, so `onArtifact` is where a
+// state legislative office is refused a code. The judge found runs report one
+// anyway; the run's own stored input is the authority.
+describe('OrdinanceCodePersistService input-bound guard', () => {
+  const agentOutput = (overrides: Record<string, unknown> = {}) => ({
+    schema_version: 1,
+    jurisdiction: {
+      state: 'VA',
+      place: 'Fairfax',
+      verified_evidence: 'Checked fairfaxva.gov city code page',
+    },
+    code_found: true,
+    code_source: {
+      host_type: 'city_gov',
+      url: 'https://www.fairfaxva.gov/government/city-code',
+    },
+    confidence: 'high',
+    data_quality: 'ok',
+    code_capture: { saved: false, files: [], note: 'no workspace' },
+    ...overrides,
+  })
+
+  const seedAgentRunWithOffice = async (office: string) =>
+    service.prisma.agentRun.create({
+      data: {
+        agentName: 'find_existing_ordinances',
+        organizationSlug: ORG,
+        status: 'completed',
+        manifest: {},
+        shapeHash: 'hash-1',
+        input: { organizationSlug: ORG, state: 'VA', office },
+      },
+    })
+
+  it('refuses a found code for a state legislative office', async () => {
+    const run = await seedAgentRunWithOffice('House of Delegates - District 12')
+
+    await expect(
+      persist().onAgentArtifact(
+        { runId: run.id, organizationSlug: ORG },
+        agentOutput() as never,
+      ),
+    ).rejects.toThrow(/state-level seat/)
+
+    expect(await findRecord()).toBeNull()
+  })
+
+  it('persists a found code for a municipal office', async () => {
+    const run = await seedAgentRunWithOffice('Fairfax City Council')
+
+    await persist().onAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      agentOutput() as never,
+    )
+
+    expect(await findRecord()).toMatchObject({ codeFound: true })
+  })
+})
