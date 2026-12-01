@@ -105,7 +105,10 @@ Anything else is a single screen.
   something the user may have to go find, like an EIN or filing details. That
   kind of flow saves each step's answers on the server when the step is
   completed, so leaving and coming back loses nothing. Outreach drafts are a
-  separate, intentional pattern for free accounts.
+  separate, intentional pattern: a free account saves one draft per channel
+  to finish after upgrading, and a paid account's outreach saves as a draft
+  from the message on and on Exit, the way email does, so it can be built
+  ahead of time.
 - **Payment happens inside the step,** like a checkout: what they're buying, the
   total, and the pay button together. There's no separate review step.
 - **Every flow ends on a success view,** never a toast. It shows:

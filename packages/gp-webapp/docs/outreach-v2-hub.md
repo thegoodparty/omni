@@ -71,12 +71,32 @@ mistake to make in this directory.**
    90 days. This is what the gate below, `helpers/createOutreachDraft`, and
    `historyStatus.util.ts`'s `DRAFT_LABELS` are all about.
 
-A `draft` row never reads the raw word "Draft" in history either: the six
-`DRAFT_LABELS` name the next step instead (Pro needed / Verification needed /
-Verification in review / PIN needed / Ready to schedule / Texting closed), all
-six registered in `v2/channelMeta.tsx`'s `STATUS_DISPLAY` and in
-`OutreachHistoryTable`'s `DRAFT_STATUS_FILTERS`. The literal "Draft" label stays in `STATUS_DISPLAY` for the
-legacy p2p `draft` spine state, which is a different row.
+A `draft` row's status names the next step while one is in the way (Pro
+needed / Verification needed / Verification in review / PIN needed / Texting
+closed, all in `v2/channelMeta.tsx`'s `STATUS_DISPLAY` and in
+`OutreachHistoryTable`'s `DRAFT_STATUS_FILTERS`), and reads plain Draft once
+nothing is (`DRAFT_LABELS.ready`). Its Date column reads `plannedSendAt`, the
+day a paid draft is planned for, ahead of `date` and `createdAt`.
+
+**A paid campaign's text and robocall save as they are built**
+(`v2/gate/useDraftAutosave.ts`, the email flow's pattern): `SmsFlow` writes the
+draft when it leaves compose (or its preview) and saves again before review
+with the planned day; `RobocallFlow` writes it on compose's Continue, once the
+recording is in. Every later save is `PUT /v1/outreach/drafts/:id`, a full
+replace; a text sends its image only when it changed. Exit with a draft saved
+saves once more and closes with a "Draft saved" toast, never "Discard
+changes?"; a save that fails keeps the flow open with "Couldn't save your
+draft. Try again." above the buttons. It runs only while the candidate can
+send (no gate requirement, so never in build mode), never on Serve, a chat
+card's keyed text or a payment-failed robocall resend. A text's send is its
+own row, so the draft stays in history until the send is paid for and is then
+deleted; a draft reopened from history is converted in place as before. A
+robocall's pay step converts the draft (`draftOutreachId`), since the server
+refuses a second row for the same recording. A paid campaign can hold several
+drafts per channel, so its tiles and deep links start a new send (`openChannel`
+looks a draft up only for a free campaign) and each draft reopens from its own
+row. `Outreach - Draft Saved`, `Draft Resumed` and `Draft Deleted` carry
+`outreachEventProps` (medium, product, list, outreach id), keeping `channel`.
 
 **A `draft` row opens the details drawer like every other row, and the
 drawer is where it is finished or discarded** (design: the drawer's `verify`
