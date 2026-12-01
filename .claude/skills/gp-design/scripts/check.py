@@ -339,8 +339,8 @@ def page_problems(oid, section, html):
             for n in re.findall(r'\b([A-Z]\w*)\b', names):
                 imports[n] = spec
         out = []
-        # A JSX tag, not a type argument (useState<Plan>): nothing word-like right before <.
-        for name in dict.fromkeys(re.findall(r'(?<![\w.$\]>)])<([A-Z]\w*)[\s/>]', src)):
+        # A JSX tag, not a type argument (useState<Plan>): no word character right before <.
+        for name in dict.fromkeys(re.findall(r'(?<![\w.$\])])<([A-Z]\w*)[\s/>]', src)):
             child = resolve_import(root, f, imports[name]) if name in imports else None
             if child and child.suffix == '.tsx' and child.resolve() != f.resolve():
                 out.append((name, child.resolve()))
@@ -358,7 +358,7 @@ def page_problems(oid, section, html):
         if not kids:
             # A component that draws no markup (a hook-only mount) needs no drawing.
             src = f.read_text(encoding='utf-8', errors='ignore')
-            draws = re.search(r'(?<![\w.$\]>)])<[a-z]+[\s/>]|(?<![\w.$\]>)])<[A-Z]\w*[\s/>]', src)
+            draws = re.search(r'(?<![\w.$\])])<[a-z]+[\s/>]|(?<![\w.$\])])<[A-Z]\w*[\s/>]', src)
             return ([(name, f)] if draws else []), False
         results = [undrawn(k, kf, seen | {f}) for k, kf in kids]
         missing = [p for res, _ in results for p in res]
