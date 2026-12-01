@@ -671,6 +671,64 @@ describe('OutreachDetailsDrawer — draft rows', () => {
     expect(onResumeDraft).toHaveBeenCalledWith(emailDraftRow)
   })
 
+  it('names a saved social post Finish post, with no Pro step', async () => {
+    const socialDraftRow = {
+      ...draftRow,
+      outreachType: 'socialMedia',
+      name: 'Town hall posts',
+    } as HistoryRow
+    const onResumeDraft = vi.fn()
+    render(
+      <OutreachDetailsDrawer
+        row={socialDraftRow}
+        onOpenChange={vi.fn()}
+        membership={membership({ tier: 'pro', texting: 'needs_verification' })}
+        onResumeDraft={onResumeDraft}
+      />,
+    )
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Finish post' }),
+    )
+
+    expect(onResumeDraft).toHaveBeenCalledWith(socialDraftRow)
+  })
+
+  it("deletes an office's call list draft through the Serve route", async () => {
+    const callDraftRow = {
+      ...draftRow,
+      outreachType: 'nativePhoneBanking',
+      name: 'Saturday calls',
+    } as HistoryRow
+    let deleted = false
+    api.mock('DELETE /v1/outreach/serve/drafts/:id', () => {
+      deleted = true
+      return { status: 200, data: undefined }
+    })
+    render(
+      <OutreachDetailsDrawer
+        row={callDraftRow}
+        onOpenChange={vi.fn()}
+        isServe
+        onResumeDraft={vi.fn()}
+      />,
+    )
+
+    expect(
+      await screen.findByRole('button', { name: 'Finish outreach' }),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(
+      await screen.findByText(/This deletes the saved call list/),
+    ).toBeInTheDocument()
+    const dialog = screen.getByRole('alertdialog')
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete' }),
+    )
+
+    await waitFor(() => expect(deleted).toBe(true))
+  })
+
   it('holds a closed texting draft disabled and explains why on hover', async () => {
     const user = userEvent.setup()
     const onResumeDraft = vi.fn()

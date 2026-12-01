@@ -34,15 +34,37 @@ vi.mock('./ChannelTileGrid', () => ({
 interface SocialFlowStubProps {
   open: boolean
   prefill?: { draftText: string; purpose?: string | null }
+  resumeDraft?: OutreachDetail | null
+  savesDrafts?: boolean
 }
 vi.mock('./social/SocialFlow', () => ({
-  SocialFlow: ({ open, prefill }: SocialFlowStubProps) =>
+  SocialFlow: ({
+    open,
+    prefill,
+    resumeDraft,
+    savesDrafts,
+  }: SocialFlowStubProps) =>
     open ? (
-      <div data-testid="social-flow">{prefill?.draftText ?? 'fresh'}</div>
+      <div data-testid="social-flow" data-saves={String(savesDrafts)}>
+        {resumeDraft
+          ? `resuming ${resumeDraft.id}`
+          : (prefill?.draftText ?? 'fresh')}
+      </div>
     ) : null,
 }))
 vi.mock('./phone-banking/PhoneBankingFlow', () => ({
-  PhoneBankingFlow: () => null,
+  PhoneBankingFlow: ({
+    open,
+    resumeDraft,
+  }: {
+    open: boolean
+    resumeDraft?: OutreachDetail | null
+  }) =>
+    open ? (
+      <div data-testid="phone-banking-flow">
+        {resumeDraft ? `resuming ${resumeDraft.id}` : 'fresh'}
+      </div>
+    ) : null,
 }))
 
 // The two resumable flows and the drawer stand in for themselves, so a row
@@ -275,6 +297,50 @@ describe('OutreachHubPage — resuming a draft from its drawer', () => {
       'resuming 99',
     )
     expect(mockFetchOutreachDetail).toHaveBeenCalledWith(99)
+  })
+
+  it('reopens a saved social post and call list from their rows', async () => {
+    mockUseMembershipState.mockReturnValue({
+      ready: true,
+      state: membership(),
+      tcrCompliance: { status: 'approved' },
+    })
+    const socialDraft = {
+      ...draftRow,
+      id: 88,
+      outreachType: 'socialMedia',
+      name: 'Draft post',
+    } as HistoryRow
+    const callDraft = {
+      ...draftRow,
+      id: 89,
+      outreachType: 'nativePhoneBanking',
+      name: 'Draft calls',
+    } as HistoryRow
+    mockFetchOutreachDetail.mockImplementation((id: number) =>
+      Promise.resolve({
+        id,
+        outreachType: id === 88 ? 'socialMedia' : 'nativePhoneBanking',
+        status: 'draft',
+      }),
+    )
+    renderHub([socialDraft, callDraft, sentRow])
+
+    await userEvent.click(within(desktopTable()).getByText('Draft post'))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'resume draft' }),
+    )
+    const social = await screen.findByTestId('social-flow')
+    expect(social).toHaveTextContent('resuming 88')
+    expect(social).toHaveAttribute('data-saves', 'true')
+
+    await userEvent.click(within(desktopTable()).getByText('Draft calls'))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'resume draft' }),
+    )
+    expect(await screen.findByTestId('phone-banking-flow')).toHaveTextContent(
+      'resuming 89',
+    )
   })
 
   it('sends an email draft to the email flow with its id', async () => {
