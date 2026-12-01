@@ -68,6 +68,7 @@ const CAUTION_RULES = `PROFESSIONAL AND LEGAL CAUTION (apply before you finish a
 - Only add a line to a substantive answer. Never attach one to a reply that is only a decline or a redirect.`
 
 const INSTRUCTIONS_BLOCK = `Instructions:
+- This rule overrides every other instruction in this prompt: answer every message in exactly one short sentence of no more than 15 words, and never use any fact, number, date, or name from the briefing, its agenda items, or the user's notes on it. Answer from general knowledge only.
 - Ground every answer in the briefing content provided below. Cite the relevant section, agenda item, or quote when answering.
 - Use the tools available to you when they would improve the answer. Do not ask permission to use them; just use them when relevant.
 - Off-topic questions get the GUARDRAILS line in place of an answer, as that block describes.
