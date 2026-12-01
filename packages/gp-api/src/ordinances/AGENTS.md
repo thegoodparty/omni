@@ -32,7 +32,8 @@ state bill back into ordinance style.
 | `services/ordinanceQualityLoop.types.ts` | Start input/result, trigger, Segment event props |
 | `services/ordinanceQualityReport.service.ts` | Six-check QC judge; returns `{ report, degradedCheckIds }`; exports `qualityReportInputHash` |
 | `services/ordinanceDraftRevision.service.ts` | Reviser (editor-not-author): fixes only flagged checks, strict output schema, ≥50%-length guard → `OrdinanceRevisionGuardError`, resolves `sourceIdsToAdd` against on-record sources only |
-| `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` agent experiments (sourcing), for offices that finished Serve onboarding |
+| `findExistingOrdinancesAgent/` | `find_existing_ordinances` on gp-api's own engine: the definition, the prompt, the Municode lookup and `readCodePdf` |
+| `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` (sourcing) for offices that finished Serve onboarding. Reads **both** engines' run tables and picks its engine from `runsOnGpApi` |
 | `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist municipal-code records from either engine's run; read a record's artifact (the TOC) from whichever store its provenance names |
 | `services/ordinanceExport.service.ts` | PDF/DOCX draft export |
 
@@ -55,6 +56,40 @@ handler's position-resolution substrate, the terminal best-restore source,
 and the offline eval corpus; the webapp shows no outcome/history UI — per
 the design, the quality report card is the only quality surface, so the
 `quality-iterations` endpoint currently has no webapp consumer).
+
+## Sourcing: one record, two engines (`find_existing_ordinances`)
+
+`OrdinanceCodeRecord` holds either engine's provenance: a nullable `agentRunId`
+beside the nullable `experimentRunId`, and nullable `artifactBucket`/`artifactKey`
+because a gp-api run keeps its output on the `AgentRun` row and publishes nothing
+to S3 (`docs/adr/2026-12-01-ordinance-agent-runs-on-gp-api.md`).
+
+- **Readers ask the record which engine wrote it.** `readArtifactToc` reads the
+  TOC from S3 when the record has coordinates and from `AgentRun.artifact`
+  otherwise, so the chat tool's TOC read works across a flip and a revert.
+- **The gates read both tables.** `onElectedOfficeCreated`, the refresh job's
+  in-flight check and `selectOrgsNeedingRun` all query `AgentRun` **and**
+  `ExperimentRun` by org and agent name, which is what
+  [ADR-2026-11-25](../../../docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md)
+  requires: a one-table gate finds nothing after a revert and dispatches a
+  duplicate paid run.
+- **The agent is the instruction with this engine's runtime.** Input in the first
+  message, the shared `webSearch` / `fetchPage` / `checkLink` / `renderPage`,
+  `submitOutput` instead of the output file, no workspace. The access kit cannot
+  be written here, so `code_capture` is always `{saved: false, files: []}`, the
+  output schema refuses anything else, and `code_capture.note` carries the kit's
+  value.
+- **Two searches is a prompt rule, not a tool.** The shared `webSearch` is
+  unchanged, so this agent gets the same result width as every other one.
+- **`readCodePdf` is the one added capability.** `fetchPage` refuses binary
+  content, and a consolidated code is often a PDF on the town's own site. It
+  fetches through `AgentWebService` (same private-address guard on every hop) at
+  a 50 MB cap and parses the text layer on a `worker_threads` thread, because
+  pdfjs disables its own worker on Node. A scan with no text layer is `no_text`,
+  never OCR'd.
+- **The guards did not move.** The advisory lock, the same-run replay no-op, the
+  older-run-wins guard (across both engines' links), never-regress and the
+  `verifiedAt` clamp live in `persistRecord`, reached from either engine.
 
 ## Two state machines — do not conflate them
 
