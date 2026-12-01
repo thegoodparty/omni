@@ -65,21 +65,27 @@ export class OutreachSmsController {
     const protection = input.currentDraft
       ? await this.improveProtection(campaign)
       : undefined
-    return {
-      draft: await this.generationService.generateDraft(
-        input,
-        ownerCandidateName(campaign),
-        positionName ?? campaign.details.normalizedOffice ?? '',
-        String(user.id),
-        [
-          ...(campaign.details.website
-            ? [`The campaign's website: ${campaign.details.website}`]
-            : []),
-          ...(await this.composeContext.buildCampaignContext(campaign)),
-        ],
-        protection,
-      ),
-    }
+    return this.generationService.generateDraft(
+      input,
+      ownerCandidateName(campaign),
+      positionName ?? campaign.details.normalizedOffice ?? '',
+      String(user.id),
+      [
+        ...(campaign.details.website
+          ? [`The campaign's website: ${campaign.details.website}`]
+          : []),
+        ...(await this.composeContext.buildCampaignContext(campaign)),
+        // A polish keeps the author's words, so only a fresh draft is
+        // written for the audience.
+        ...(input.listId && !input.currentDraft
+          ? await this.composeContext.buildAudienceContext(
+              campaign,
+              input.listId,
+            )
+          : []),
+      ],
+      protection,
+    )
   }
 
   private async improveProtection(

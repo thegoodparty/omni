@@ -2056,6 +2056,10 @@ export class MeetingBriefingsService extends createPrismaBase(
       // has moved on. A run with no document is the auto path and writes.
       if (stillOwns === null && dispatchedWithUserDocument(run)) return false
 
+      // Exactly one provenance column is set and the other is cleared, through
+      // `runPointer`: a revert deploys this writer against rows an AgentRun
+      // wrote, and a leftover id would name a run that produced none of what
+      // the row now holds.
       await tx.meetingBriefing.upsert({
         where: {
           electedOfficeId_meetingDate: {

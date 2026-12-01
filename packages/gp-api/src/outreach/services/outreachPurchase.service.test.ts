@@ -255,6 +255,27 @@ describe('OutreachPurchaseHandlerService', () => {
     })
   })
 
+  describe('getProductName', () => {
+    it('names a send by the count it checked out with', () => {
+      expect(
+        service.getProductName(
+          { ...baseMetadata, campaignId: 1, contactCount: 1240 },
+          0,
+        ),
+      ).toBe('1,240 text messages')
+      expect(mockPeerlyPhoneListCapture.findFirst).not.toHaveBeenCalled()
+    })
+
+    it('names a hold by the texts its amount covers', () => {
+      expect(
+        service.getProductName(
+          { ...baseMetadata, campaignId: 1, winSmsHoldBillingEnabled: true },
+          calcTextAmountInCents(800),
+        ),
+      ).toBe('800 text messages')
+    })
+  })
+
   describe('calculateAmount', () => {
     it("uses server-side pricing off the draft's own list", async () => {
       mockServerLeadsLoaded(500)

@@ -39,6 +39,7 @@ model AgentRun {
 
   messages AgentMessage[]
 
+  ordinanceCodeRecords     OrdinanceCodeRecord[]
   meetingBriefings         MeetingBriefing[]
   meetingResourceLocations MeetingResourceLocation[]
   userAgendaUploads        UserAgendaUpload[]

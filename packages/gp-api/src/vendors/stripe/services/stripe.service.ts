@@ -287,6 +287,7 @@ export class StripeService {
     robocallId,
     attempt,
     metadata,
+    description,
   }: {
     customerId: string
     paymentMethodId: string
@@ -294,6 +295,7 @@ export class StripeService {
     robocallId: number
     attempt: number
     metadata: Record<string, string>
+    description: string
   }): Promise<{ paymentIntentId: string; captureBefore: Date }> {
     let intent: Stripe.PaymentIntent
     try {
@@ -307,6 +309,7 @@ export class StripeService {
           confirm: true,
           off_session: true,
           metadata,
+          description,
         },
         // The key has to be unique across every database on one Stripe
         // account. PR previews each have their own database on one test
@@ -367,6 +370,7 @@ export class StripeService {
     holdAttempt,
     offSession,
     metadata,
+    description,
   }: {
     customerId: string
     paymentMethodId: string
@@ -375,6 +379,7 @@ export class StripeService {
     holdAttempt: number
     offSession: boolean
     metadata: Record<string, string>
+    description: string
   }): Promise<{ paymentIntentId: string; captureBefore: Date }> {
     let intent: Stripe.PaymentIntent
     try {
@@ -395,6 +400,7 @@ export class StripeService {
           },
           ...(offSession ? { off_session: true } : {}),
           metadata,
+          description,
           expand: ['latest_charge'],
         },
         {
@@ -498,12 +504,14 @@ export class StripeService {
     amountInCents,
     robocallId,
     metadata,
+    description,
   }: {
     customerId: string
     paymentMethodId: string
     amountInCents: number
     robocallId: number
     metadata: Record<string, string>
+    description: string
   }): Promise<{ paymentIntentId: string }> {
     let intent: Stripe.PaymentIntent
     try {
@@ -520,6 +528,7 @@ export class StripeService {
           // by metadata and reconcile it WITHOUT charging again — the hold PI
           // carries the same outreachId, so kind is what distinguishes them.
           metadata: { ...metadata, kind: ROBOCALL_FRESH_CHARGE_KIND },
+          description,
         },
         // The customer is in the key for the same reason as the hold's.
         { idempotencyKey: `robocall-fresh-charge-${customerId}-${robocallId}` },
@@ -756,6 +765,30 @@ export class StripeService {
         `metadata['outreachId']:'${outreachId}'`,
     })
     return res.data.map((intent) => intent.id)
+  }
+
+  // Every PaymentIntent stamped with the campaign's id, read up to maxPages
+  // pages. Search is eventually consistent, so a payment from the last minute
+  // or so can be missing.
+  async searchPaymentIntentsByCampaign(
+    campaignId: number,
+    maxPages: number,
+  ): Promise<{ intents: Stripe.PaymentIntent[]; hasMore: boolean }> {
+    const intents: Stripe.PaymentIntent[] = []
+    let page: string | undefined
+    for (let read = 0; read < maxPages; read++) {
+      const res = await this.stripe.paymentIntents.search({
+        query: `metadata['campaignId']:'${campaignId}'`,
+        limit: 100,
+        ...(page ? { page } : {}),
+      })
+      intents.push(...res.data)
+      if (!res.has_more || !res.next_page) {
+        return { intents, hasMore: false }
+      }
+      page = res.next_page
+    }
+    return { intents, hasMore: true }
   }
 
   // Cancels a hold and THROWS on failure — the strict counterpart to the
@@ -995,12 +1028,7 @@ export class StripeService {
   }
 
   async createCustomCheckoutSession(
-    {
-      id: userId,
-      email,
-      customerId,
-    }: Pick<User, 'id' | 'email'> &
-      Pick<NonNullable<User['metaData']>, 'customerId'>,
+    user: User,
     payload: CustomCheckoutSessionPayload,
   ): Promise<{
     id: string
@@ -1018,6 +1046,11 @@ export class StripeService {
       )
 
     const isPlan = payload.purchaseType === PurchaseType.PLAN
+    const { id: userId, email } = user
+    // Pinned like the Pro session: an email-only session mints a new Stripe
+    // customer per completed checkout, scattering one payer's history.
+    const customerId = await this.ensureCustomer(user)
+    const { campaignId, organizationSlug } = payload.metadata ?? {}
 
     const session = await this.stripe.checkout.sessions.create({
       ui_mode: 'custom',
@@ -1035,32 +1068,31 @@ export class StripeService {
       payment_method_types: isPlan
         ? ['card', 'afterpay_clearpay']
         : ['card', 'amazon_pay'],
-      ...(customerId
-        ? { customer: customerId }
-        : email
-          ? { customer_email: email }
-          : {}),
-      // A plan buyer gets a Stripe Customer and an invoice so Billing history
-      // can open Stripe's hosted portal.
-      ...(isPlan
-        ? {
-            ...(customerId ? {} : { customer_creation: 'always' as const }),
-            invoice_creation: { enabled: true },
-          }
-        : {}),
-      // receipt_email is unchanged; capture_method 'manual' is added only when
-      // the caller asked for a hold (Win SMS hold billing), so every other
-      // checkout keeps its immediate (automatic) capture byte-for-byte.
-      ...(email || payload.manualCapture
-        ? {
-            payment_intent_data: {
-              ...(email ? { receipt_email: email } : {}),
-              ...(payload.manualCapture
-                ? { capture_method: 'manual' as const }
-                : {}),
-            },
-          }
-        : {}),
+      customer: customerId,
+      // What the payer enters at checkout is saved to their own customer.
+      // Nothing syncs GP profile edits to it (product call).
+      customer_update: { name: 'auto', address: 'auto' },
+      // A plan buyer gets an invoice so Billing history can open Stripe's
+      // hosted portal.
+      ...(isPlan ? { invoice_creation: { enabled: true } } : {}),
+      // capture_method 'manual' is added only when the caller asked for a
+      // hold (Win SMS hold billing), so every other checkout keeps its
+      // immediate (automatic) capture. The GP ids go on the PaymentIntent as
+      // well as the session because refunds, disputes and the admin campaign
+      // payments search only see the PaymentIntent.
+      payment_intent_data: {
+        description: payload.productName,
+        ...(email ? { receipt_email: email } : {}),
+        ...(payload.manualCapture ? { capture_method: 'manual' as const } : {}),
+        metadata: {
+          userId: String(userId),
+          ...(campaignId != null ? { campaignId: String(campaignId) } : {}),
+          ...(organizationSlug != null
+            ? { organizationSlug: String(organizationSlug) }
+            : {}),
+          purchaseType: payload.purchaseType,
+        },
+      },
       line_items: [
         {
           price_data: {

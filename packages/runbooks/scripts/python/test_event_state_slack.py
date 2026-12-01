@@ -29,7 +29,7 @@ CREATED = {
     "source": "PR #591",
     "author": "tristan",
     "supersession": "original",
-    "sheet_url": "https://sheet.example/events",
+    "explorer_url": "https://explorer.example/events",
 }
 
 RETIRED = {
@@ -42,7 +42,7 @@ RETIRED = {
     "source": "manual (dev feedback)",
     "author": "tristan",
     "supersession": "superseded by Share Link Copied",
-    "sheet_url": "https://sheet.example/events",
+    "explorer_url": "https://explorer.example/events",
 }
 
 # result / changes shaped like analytics_event_health.reconcile() + diff_flagged()
@@ -63,31 +63,9 @@ RESULT = {
     ],
 }
 
-PRIOR = {"poll_created": "active"}  # poll_created escalated active -> dormant
 CHANGES = {"new": ["donation_submitted", "meeting_rsvp"], "resolved": [],
            "still_open": [], "escalated": ["poll_created"]}
 QUIET = {"new": [], "resolved": [], "still_open": ["x"], "escalated": []}
-
-
-# --- sheet_url derivation ----------------------------------------------------
-
-
-def test_sheet_url_prefers_explicit_override(monkeypatch):
-    monkeypatch.setenv("GP_EVENT_STATE_SHEET_URL", "https://custom/link")
-    monkeypatch.setenv("GP_EVENT_STATE_SHEET_ID", "abc123")
-    assert slk.sheet_url() == "https://custom/link"
-
-
-def test_sheet_url_derives_from_sheet_id(monkeypatch):
-    monkeypatch.delenv("GP_EVENT_STATE_SHEET_URL", raising=False)
-    monkeypatch.setenv("GP_EVENT_STATE_SHEET_ID", "abc123")
-    assert slk.sheet_url() == "https://docs.google.com/spreadsheets/d/abc123/edit"
-
-
-def test_sheet_url_none_when_unset(monkeypatch):
-    monkeypatch.delenv("GP_EVENT_STATE_SHEET_URL", raising=False)
-    monkeypatch.delenv("GP_EVENT_STATE_SHEET_ID", raising=False)
-    assert slk.sheet_url() is None
 
 
 # --- Source A: build_metadata_blocks -----------------------------------------
@@ -102,7 +80,7 @@ def test_metadata_created_headline_and_fields():
     assert "active" in text and "win_onboarding" in text
     assert "onboarding step" in text.lower()
     assert "PR #591" in text and "tristan" in text
-    assert "https://sheet.example/events" in text
+    assert "https://explorer.example/events" in text
 
 
 def test_metadata_retired_shows_supersession():
@@ -167,36 +145,17 @@ def test_should_post_suppresses_anomaly_flood_when_prior_unknown():
 
 
 def test_digest_returns_parent_and_thread():
-    parent, thread = slk.build_digest_blocks(RESULT, CHANGES, PRIOR)
+    parent, thread = slk.build_digest_blocks(RESULT, CHANGES, triage=_triage([]))
     assert isinstance(parent, list) and isinstance(thread, list)
     assert parent and thread
 
 
-def test_digest_parent_renders_transitions_and_counts():
-    parent, _ = slk.build_digest_blocks(RESULT, CHANGES, PRIOR)
-    text = _flatten_text(parent)
-    assert "📊" in parent[0]["text"]["text"]
-    assert "2026-07-01" in text
-    # escalated transition rendered prior -> current
-    assert "poll_created" in text and "active" in text and "dormant" in text
-    # newly flagged events surface
-    assert "donation_submitted" in text or "meeting_rsvp" in text
-    # status breakdown headline present
-    assert "312" in text
-
-
 def test_digest_thread_renders_anomaly_numbers_and_proposals():
-    _, thread = slk.build_digest_blocks(RESULT, CHANGES, PRIOR)
+    _, thread = slk.build_digest_blocks(RESULT, CHANGES, triage=_triage([]))
     text = _flatten_text(thread)
     assert "donation_submitted" in text
     assert "1,204" in text and "96" in text          # baseline -> current, thousands-formatted
     assert "ai_chat_message_sent" in text            # proposal listed
-
-
-def test_digest_escalated_without_prior_state_is_graceful():
-    parent, _ = slk.build_digest_blocks(RESULT, CHANGES, None)
-    text = _flatten_text(parent)
-    assert "poll_created" in text  # still rendered even when prior status unknown
 
 
 def test_digest_thread_truncates_proposals_with_overflow_indicator():
@@ -208,7 +167,7 @@ def test_digest_thread_truncates_proposals_with_overflow_indicator():
             for i in range(slk.TRANSITION_CAP + 5)
         ],
     }
-    _, thread = slk.build_digest_blocks(many, CHANGES, PRIOR)
+    _, thread = slk.build_digest_blocks(many, CHANGES, triage=_triage([]))
     text = _flatten_text(thread)
     assert "evt_0" in text                              # first proposal shown
     assert "evt_19" not in text                         # entry past the cap is dropped from the list
@@ -318,7 +277,7 @@ def _gap_with_new(run_date="2026-08-03"):
         "new_gaps": [{"rank": 1, "id": "a", "surface_type": "route",
                       "rubric_rule": "flow", "dashboard_question": "q",
                       "location": "app/x/page.tsx"}],
-        "browse_url": "https://sheet", "feedback_url": "https://gh",
+        "browse_url": "https://console", "feedback_url": "https://gh",
     }
 
 
@@ -326,7 +285,7 @@ def test_thread_shows_triage_invocation_when_new_gaps():
     quiet = {"new": ["X"], "escalated": [], "resolved": [], "still_open": []}
     result = {"run_date": "2026-08-03", "flagged": [], "proposals": [],
               "status_counts": {}, "total_events": 0}
-    _, thread = slk.build_digest_blocks(result, quiet, {}, set(), gap=_gap_with_new())
+    _, thread = slk.build_digest_blocks(result, quiet, set(), gap=_gap_with_new(), triage=_triage([]))
     assert "/triage-instrumentation-gaps 2026-08-03" in json.dumps(thread)
 
 
@@ -339,19 +298,18 @@ def test_thread_shows_triage_invocation_on_proposals_only_run():
               "proposals": [{"event_type": "E", "family": "serve"}],
               "status_counts": {}, "total_events": 1}
     no_new_gap = {"status": "ok", "run_date": "2026-08-05", "new_count": 0, "new_gaps": []}
-    # legacy layout
-    _, thread = slk.build_digest_blocks(result, changes, {}, set(), gap=no_new_gap)
+    # no triage items
+    _, thread = slk.build_digest_blocks(result, changes, set(), gap=no_new_gap, triage=_triage([]))
     assert "/triage-instrumentation-gaps 2026-08-05" in json.dumps(thread)
-    # tiered layout
+    # with an fyi item
     triage = {"status": "ok", "items": [
         {"id": "X", "event_type": "X", "tier": "fyi", "rules_tier": "fyi",
          "headline": "h", "action": "", "okr": None, "change": "new",
          "prior_status": None, "status": "dormant", "instrumented_pr": None}]}
-    _, thread = slk.build_digest_blocks(result, changes, {}, set(), gap=no_new_gap,
-                                        triage=triage)
+    _, thread = slk.build_digest_blocks(result, changes, set(), gap=no_new_gap, triage=triage)
     assert "/triage-instrumentation-gaps 2026-08-05" in json.dumps(thread)
     # proposals but no gap payload at all (monitor-only local run)
-    _, thread = slk.build_digest_blocks(result, changes, {}, set(), gap=None)
+    _, thread = slk.build_digest_blocks(result, changes, set(), gap=None, triage=_triage([]))
     assert "/triage-instrumentation-gaps 2026-08-05" in json.dumps(thread)
 
 
@@ -360,7 +318,7 @@ def test_thread_omits_triage_invocation_when_no_queue_work():
     result = {"run_date": "2026-08-05", "flagged": [], "proposals": [],
               "status_counts": {}, "total_events": 1}
     no_new_gap = {"status": "ok", "run_date": "2026-08-05", "new_count": 0, "new_gaps": []}
-    _, thread = slk.build_digest_blocks(result, changes, {}, set(), gap=no_new_gap)
+    _, thread = slk.build_digest_blocks(result, changes, set(), gap=no_new_gap, triage=_triage([]))
     assert "/triage-instrumentation-gaps" not in json.dumps(thread)
 
 
@@ -373,24 +331,14 @@ def test_should_post_false_when_gap_none_and_health_quiet():
     assert slk.should_post(RESULT, QUIET, prior_anomalous={"donation_submitted"}, gap=None) is False
 
 
-def test_build_digest_blocks_unchanged_when_gap_none():
-    # header names the gap sweep unconditionally (Task 5 brief), but with gap=None no
-    # gaps summary line or thread detail is appended — the compass emoji marks that line.
-    parent, thread = slk.build_digest_blocks(RESULT, CHANGES, PRIOR)
-    text = _flatten_text(parent)
-    assert "🧭" not in text
-    assert "📊 Analytics event health & instrumentation gaps —" in parent[0]["text"]["text"]
-
-
 def test_build_digest_blocks_appends_gap_line_and_thread():
     gap = {"new_count": 1, "status": "ok", "pending_count": 0,
            "new_gaps": [{"rank": 0, "id": "/a", "surface_type": "route",
                          "rubric_rule": "flow", "dashboard_question": "q", "location": "a.tsx"}],
            "browse_url": "http://browse", "feedback_url": "http://fb"}
-    parent, thread = slk.build_digest_blocks(RESULT, CHANGES, PRIOR, None, gap)
+    parent, thread = slk.build_digest_blocks(RESULT, CHANGES, None, gap, triage=_triage([]))
     ptext = _flatten_text(parent)
-    assert "instrumentation gaps" in ptext.lower()
-    assert "1 new" in ptext
+    assert "1 new gap" in ptext
     ttext = _flatten_text(thread)
     assert "/a" in ttext and "http://browse" in ttext and "http://fb" in ttext
 
@@ -399,8 +347,7 @@ def test_post_digest_threads_gap_through(monkeypatch):
     tx = _FakeTransport()
     gap = {"new_count": 1, "status": "ok", "pending_count": 0, "new_gaps": [],
            "browse_url": "http://browse", "feedback_url": "http://fb"}
-    ts = slk.post_digest(RESULT, QUIET, PRIOR, token="xoxb-t", channel="C0BECEK0603",
-                         transport=tx, prior_anomalous={"donation_submitted"}, gap=gap)
+    ts = slk.post_digest(RESULT, QUIET, token="xoxb-t", channel="C0BECEK0603", transport=tx, prior_anomalous={"donation_submitted"}, gap=gap, triage=_triage([]))
     # health side is quiet, but gap has news -> should still post
     assert ts == "1111.1"
     assert len(tx.calls) == 2
@@ -460,14 +407,14 @@ def test_post_message_raises_on_slack_error():
 
 def test_post_digest_posts_parent_then_threaded_reply():
     tx = _FakeTransport()
-    ts = slk.post_digest(RESULT, CHANGES, PRIOR, token="xoxb-t", channel="C0BECEK0603", transport=tx)
+    ts = slk.post_digest(RESULT, CHANGES, token="xoxb-t", channel="C0BECEK0603", transport=tx, triage=_triage([]))
     assert ts == "1111.1"
     assert len(tx.calls) == 2
     # parent has no thread_ts; reply threads under the parent ts
     assert "thread_ts" not in tx.calls[0]["json"]
     assert tx.calls[1]["json"]["thread_ts"] == "1111.1"
     # notification-preview fallback text matches the header block's naming
-    assert tx.calls[0]["json"]["text"] == f"Analytics event health & instrumentation gaps — {RESULT['run_date']}"
+    assert tx.calls[0]["json"]["text"] == f"📊 Analytics event health — {RESULT['run_date']}"
 
 
 def test_post_digest_survives_thread_failure_and_returns_parent_ts():
@@ -481,7 +428,7 @@ def test_post_digest_survives_thread_failure_and_returns_parent_ts():
             raise RuntimeError("rate_limited")
         return _FakeResp({"ok": True, "ts": "1111.1"})
 
-    ts = slk.post_digest(RESULT, CHANGES, PRIOR, token="xoxb-t", channel="C0BECEK0603", transport=flaky)
+    ts = slk.post_digest(RESULT, CHANGES, token="xoxb-t", channel="C0BECEK0603", transport=flaky, triage=_triage([]))
     assert ts == "1111.1"
     assert len(calls) == 2  # parent + attempted thread reply
 
@@ -489,8 +436,7 @@ def test_post_digest_survives_thread_failure_and_returns_parent_ts():
 def test_post_digest_noop_when_quiet():
     tx = _FakeTransport()
     # quiet: no status changes and the anomaly persisted from last run.
-    ts = slk.post_digest(RESULT, QUIET, PRIOR, token="xoxb-t", channel="C0BECEK0603",
-                         transport=tx, prior_anomalous={"donation_submitted"})
+    ts = slk.post_digest(RESULT, QUIET, token="xoxb-t", channel="C0BECEK0603", transport=tx, prior_anomalous={"donation_submitted"}, triage=_triage([]))
     assert ts is None
     assert tx.calls == []
 
@@ -516,6 +462,12 @@ def test_main_notify_metadata_posts_when_configured(monkeypatch):
     assert rc == 0
     assert len(tx.calls) == 1
     assert tx.calls[0]["json"]["channel"] == "C0BECEK0603"
+    assert slk.EXPLORER_URL in json.dumps(tx.calls[0]["json"])
+
+
+def test_digest_parent_links_the_explorer():
+    parent, _ = slk.build_digest_blocks(_tiered_result(), NOCHG, set(), triage=_triage([]))
+    assert slk.EXPLORER_URL in json.dumps(parent)
 
 
 def test_main_notify_metadata_is_nonfatal_on_slack_error(monkeypatch, capsys):
@@ -571,8 +523,7 @@ def test_tiered_parent_orders_red_yellow_fyi():
     ])
     changes = {"new": ["OkrEvent", "WatchEvent", "PlainEvent"], "escalated": [],
                "resolved": [], "still_open": []}
-    parent, thread = slk.build_digest_blocks(
-        _tiered_result(), changes, {}, set(), gap=None, triage=triage)
+    parent, thread = slk.build_digest_blocks(_tiered_result(), changes, set(), gap=None, triage=triage)
     text = _flatten_text(parent)
     assert "🔴 Needs action (1)" in text
     assert "OKR: Active Candidates" in text
@@ -589,11 +540,11 @@ def test_tiered_parent_mentions_only_when_red(monkeypatch):
     monkeypatch.delenv("SLACK_EVENT_ALERT_MENTION", raising=False)
     red = _triage([_titem("E", "red", okr="Signups")])
     changes = {"new": ["E"], "escalated": [], "resolved": [], "still_open": []}
-    parent, _ = slk.build_digest_blocks(_tiered_result(), changes, {}, set(), triage=red)
+    parent, _ = slk.build_digest_blocks(_tiered_result(), changes, set(), triage=red)
     assert "<!here>" in _flatten_text(parent)
 
     yellow = _triage([_titem("E", "yellow")])
-    parent, _ = slk.build_digest_blocks(_tiered_result(), changes, {}, set(), triage=yellow)
+    parent, _ = slk.build_digest_blocks(_tiered_result(), changes, set(), triage=yellow)
     assert "<!here>" not in _flatten_text(parent)
 
 
@@ -601,7 +552,7 @@ def test_tiered_parent_mention_env_override(monkeypatch):
     monkeypatch.setenv("SLACK_EVENT_ALERT_MENTION", "<!subteam^S123>")
     red = _triage([_titem("E", "red", okr="Signups")])
     changes = {"new": ["E"], "escalated": [], "resolved": [], "still_open": []}
-    parent, _ = slk.build_digest_blocks(_tiered_result(), changes, {}, set(), triage=red)
+    parent, _ = slk.build_digest_blocks(_tiered_result(), changes, set(), triage=red)
     text = _flatten_text(parent)
     assert "<!subteam^S123>" in text and "<!here>" not in text
 
@@ -610,8 +561,7 @@ def test_tiered_yellow_caps_with_overflow():
     items = [_titem(f"E{i}", "yellow") for i in range(12)]
     changes = {"new": [i["id"] for i in items], "escalated": [], "resolved": [],
                "still_open": []}
-    parent, _ = slk.build_digest_blocks(
-        _tiered_result(), changes, {}, set(), triage=_triage(items))
+    parent, _ = slk.build_digest_blocks(_tiered_result(), changes, set(), triage=_triage(items))
     text = _flatten_text(parent)
     assert "🟡 Worth watching (12)" in text and "…and 2 more" in text
 
@@ -619,7 +569,7 @@ def test_tiered_yellow_caps_with_overflow():
 def test_tiered_triage_failure_shows_fallback_note():
     triage = _triage([_titem("E", "yellow")], status="failed: api down")
     changes = {"new": ["E"], "escalated": [], "resolved": [], "still_open": []}
-    parent, _ = slk.build_digest_blocks(_tiered_result(), changes, {}, set(), triage=triage)
+    parent, _ = slk.build_digest_blocks(_tiered_result(), changes, set(), triage=triage)
     assert "triage judgment unavailable" in _flatten_text(parent)
 
 
@@ -628,8 +578,7 @@ def test_tiered_yellow_section_chunks_under_slack_text_cap():
                     headline="h" * 200) for i in range(12)]
     changes = {"new": [i["id"] for i in items], "escalated": [], "resolved": [],
                "still_open": []}
-    parent, _ = slk.build_digest_blocks(
-        _tiered_result(), changes, {}, set(), triage=_triage(items))
+    parent, _ = slk.build_digest_blocks(_tiered_result(), changes, set(), triage=_triage(items))
     yellow_sections = [b for b in parent
                        if b["type"] == "section" and "🟡" in b["text"]["text"]]
     text = _flatten_text(parent)
@@ -648,7 +597,7 @@ def test_thread_groups_new_events_by_pr_numeric_order():
         _titem("C", "fyi", pr=None),
     ])
     changes = {"new": ["A", "B", "C"], "escalated": [], "resolved": [], "still_open": []}
-    _, thread = slk.build_digest_blocks(_tiered_result(), changes, {}, set(), triage=triage)
+    _, thread = slk.build_digest_blocks(_tiered_result(), changes, set(), triage=triage)
     text = _flatten_text(thread)
     assert text.index("PR #1124") < text.index("PR #99")
     assert text.index("PR #99") < text.index("newly flagged")
@@ -661,7 +610,7 @@ def test_thread_groups_new_events_by_pr():
         _titem("C", "fyi", pr=None),
     ])
     changes = {"new": ["A", "B", "C"], "escalated": [], "resolved": [], "still_open": []}
-    _, thread = slk.build_digest_blocks(_tiered_result(), changes, {}, set(), triage=triage)
+    _, thread = slk.build_digest_blocks(_tiered_result(), changes, set(), triage=triage)
     text = _flatten_text(thread)
     assert "<https://github.com/thegoodparty/omni/pull/1049|PR #1049> — 2 new events" in text
     assert "`C`" in text
@@ -675,8 +624,7 @@ def test_tiered_red_section_chunks_and_stays_under_slack_text_cap():
              for i in range(12)]
     changes = {"new": [i["id"] for i in items], "escalated": [], "resolved": [],
                "still_open": []}
-    parent, _ = slk.build_digest_blocks(
-        _tiered_result(), changes, {}, set(), triage=_triage(items))
+    parent, _ = slk.build_digest_blocks(_tiered_result(), changes, set(), triage=_triage(items))
     text = _flatten_text(parent)
     assert "🔴 Needs action (12)" in text
     red_sections = [
@@ -693,7 +641,7 @@ def test_fyi_thread_lines_capped_with_overflow():
     fyi = [_titem(f"E{i}", "fyi", change="escalated", pr=None) for i in range(20)]
     lines = slk._fyi_thread_lines(fyi)
     assert len(lines) == slk.TRANSITION_CAP + 1
-    assert lines[-1] == "…and 5 more (see the sheet)"
+    assert lines[-1] == "…and 5 more (see the explorer)"
     joined = "\n".join(lines[:-1])
     assert "E0" in joined and "E14" in joined
     assert "E19" not in joined
@@ -704,22 +652,9 @@ def test_post_digest_posts_on_quiet_run_with_open_red_item():
     # item -> the red-persistence override must still post.
     tx = _FakeTransport()
     red_triage = _triage([_titem("RedEvt", "red", okr="Signups")])
-    ts = slk.post_digest(_tiered_result(), NOCHG, {}, token="xoxb-t", channel="C0BECEK0603",
-                         transport=tx, prior_anomalous=set(), gap=None, triage=red_triage)
+    ts = slk.post_digest(_tiered_result(), NOCHG, token="xoxb-t", channel="C0BECEK0603", transport=tx, prior_anomalous=set(), gap=None, triage=red_triage)
     assert ts == "1111.1"
     assert len(tx.calls) == 2
-
-
-def test_legacy_layout_unchanged_when_triage_none():
-    result = _tiered_result()
-    changes = {"new": ["X"], "escalated": [], "resolved": [], "still_open": []}
-    legacy = slk.build_digest_blocks(result, changes, {}, set(), gap=None)
-    explicit = slk.build_digest_blocks(result, changes, {}, set(), gap=None, triage=None)
-    assert legacy == explicit
-    assert "Needs action" not in _flatten_text(legacy[0])
-
-
-# --- watchlist removals (DATA-2676) --------------------------------------------
 
 
 def _removal(event):
@@ -739,8 +674,7 @@ def test_should_post_false_on_standing_removal_alone():
 def test_tiered_thread_lists_new_removals_and_counts_standing():
     result = _tiered_result(removal_proposals=[_removal("A"), _removal("B")],
                             new_removal_proposals=["A"])
-    parent, thread = slk.build_digest_blocks(result, NOCHG, {}, set(), gap=None,
-                                             triage=_triage([]))
+    parent, thread = slk.build_digest_blocks(result, NOCHG, set(), gap=None, triage=_triage([]))
     text = _flatten_text(thread)
     assert "*Watchlist removals*" in text
     assert "• `A`  retired 2026-07-13" in text
@@ -756,8 +690,7 @@ def test_triage_invocation_renders_for_removals_alone():
 
 def test_tiered_thread_counts_standing_removals_when_none_are_new():
     result = _tiered_result(removal_proposals=[_removal("A")], new_removal_proposals=[])
-    _parent, thread = slk.build_digest_blocks(result, NOCHG, {}, set(), gap=None,
-                                              triage=_triage([]))
+    _parent, thread = slk.build_digest_blocks(result, NOCHG, set(), gap=None, triage=_triage([]))
     text = _flatten_text(thread)
     assert "*Watchlist removals*" in text and "1 already proposed" in text
     assert "`A`" not in text
@@ -785,7 +718,7 @@ def _label_row(i, kind="no_product_label"):
 
 def test_digest_renders_label_findings_in_parent_and_thread():
     result = {**RESULT, "label_findings": [_label_row(1), _label_row(2, "product_label_conflict")]}
-    parent, thread = slk.build_digest_blocks(result, CHANGES, PRIOR)
+    parent, thread = slk.build_digest_blocks(result, CHANGES, triage=_triage([]))
     assert "2 label findings" in _flatten_text(parent)
     text = _flatten_text(thread)
     assert "*Product labels*" in text
@@ -793,14 +726,14 @@ def test_digest_renders_label_findings_in_parent_and_thread():
 
 
 def test_digest_omits_label_findings_when_empty():
-    parent, thread = slk.build_digest_blocks({**RESULT, "label_findings": []}, CHANGES, PRIOR)
+    parent, thread = slk.build_digest_blocks({**RESULT, "label_findings": []}, CHANGES, triage=_triage([]))
     assert "label finding" not in _flatten_text(parent)
     assert "Product labels" not in _flatten_text(thread)
 
 
 def test_digest_label_findings_truncate_with_overflow():
     many = {**RESULT, "label_findings": [_label_row(i) for i in range(slk.TRANSITION_CAP + 3)]}
-    _, thread = slk.build_digest_blocks(many, CHANGES, PRIOR)
+    _, thread = slk.build_digest_blocks(many, CHANGES, triage=_triage([]))
     text = _flatten_text(thread)
     assert "…and 3 more" in text
     assert f"lbl_{slk.TRANSITION_CAP}`" not in text
@@ -809,10 +742,10 @@ def test_digest_label_findings_truncate_with_overflow():
 def test_tiered_digest_renders_label_findings_only_when_present():
     triage = _triage([_titem("PlainEvent", "fyi")])
     with_labels = _tiered_result(label_findings=[_label_row(1)])
-    parent, thread = slk.build_digest_blocks(with_labels, NOCHG, {}, set(), triage=triage)
+    parent, thread = slk.build_digest_blocks(with_labels, NOCHG, set(), triage=triage)
     assert "1 label finding" in _flatten_text(parent)
     assert "*Product labels*" in _flatten_text(thread) and "lbl_1" in _flatten_text(thread)
-    parent, thread = slk.build_digest_blocks(_tiered_result(), NOCHG, {}, set(), triage=triage)
+    parent, thread = slk.build_digest_blocks(_tiered_result(), NOCHG, set(), triage=triage)
     assert "label finding" not in _flatten_text(parent)
     assert "Product labels" not in _flatten_text(thread)
 

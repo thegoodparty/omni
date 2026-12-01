@@ -3,7 +3,7 @@ title: A migrated briefing names its AgentRun, not a stand-in ExperimentRun
 status: active
 decided_by: [swain]
 date: 2026-11-30
-code: ['#4110']
+code: ['#4143']
 scope:
   - packages/gp-api/src/meetings/**
   - packages/gp-api/prisma/schema/meetingBriefing.prisma
@@ -12,6 +12,15 @@ superseded_by:
 ---
 
 # A migrated briefing names its AgentRun, not a stand-in ExperimentRun
+
+This is the briefing half of the CAP engine migration (#4143). Its additive
+schema — the nullable provenance columns and nullable S3 pointer pairs every
+reader already copes with — landed one deploy ahead in the compatibility
+release (#4145), per
+[`2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md`](2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md).
+The one column that belongs to this PR is `UserAgendaUpload.submissionId`, which
+that record deliberately left out of the compatibility release for the same
+reason: it is an additive nullable column whose readers arrive here.
 
 ## Decision
 

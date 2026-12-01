@@ -179,7 +179,7 @@ export class UserAgendaUploadService extends createPrismaBase(
     userId: number,
     meetingDate: string,
     input: UserAgendaFinalizeRequest,
-  ): Promise<{ runId: string }> {
+  ): Promise<{ experimentRunId: string }> {
     const meetingDateUtc = parseIsoDateAsUTC(meetingDate)
 
     let source: UserAgendaSource
@@ -299,9 +299,9 @@ export class UserAgendaUploadService extends createPrismaBase(
       if (!claimed) {
         await this.markSupersededRun(runId)
         const winner = await this.winningRunForSlot(row.id)
-        if (winner !== null) return { runId: winner }
+        if (winner !== null) return { experimentRunId: winner }
       }
-      return { runId }
+      return { experimentRunId: runId }
     }
 
     const dispatched = await this.client.$transaction(async (tx) => {
@@ -410,9 +410,9 @@ export class UserAgendaUploadService extends createPrismaBase(
           },
           'agenda finalize lost the post-commit race; run marked superseded',
         )
-        return { runId: occupant }
+        return { experimentRunId: occupant }
       }
-      return { runId: dispatched.runId }
+      return { experimentRunId: dispatched.runId }
     }
 
     // Losing is not benign. This run was dispatched reading the document this
@@ -432,7 +432,7 @@ export class UserAgendaUploadService extends createPrismaBase(
     const winner = await this.winningRunForSlot(
       await this.slotRowId(electedOffice.id, meetingDateUtc),
     )
-    return { runId: winner ?? dispatched.runId }
+    return { experimentRunId: winner ?? dispatched.runId }
   }
 
   // The run input a user-supplied agenda dispatches with, on either engine.

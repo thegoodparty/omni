@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { subMinutes } from 'date-fns'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import type { JobRun, ScheduleData } from '@/jobs/jobs.registry'
@@ -253,6 +254,7 @@ export class OutreachRobocallFreshChargeService extends createPrismaBase(
     }
 
     const userId = draft.outreach.campaign?.user?.id
+    const { campaignId } = draft.outreach
 
     // IDEMPOTENT-FOREVER GUARD: before charging, check whether a prior attempt's
     // charge already SUCCEEDED at Stripe (a stale-charging recovery whose commit
@@ -289,7 +291,9 @@ export class OutreachRobocallFreshChargeService extends createPrismaBase(
         metadata: {
           outreachId: String(outreachId),
           userId: userId != null ? String(userId) : '',
+          ...(campaignId != null ? { campaignId: String(campaignId) } : {}),
         },
+        description: outreachPaymentDescription('call', completedCallCount),
       })
     } catch (err) {
       if (err instanceof StripeChargeDeclinedError) {
