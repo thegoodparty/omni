@@ -33,6 +33,27 @@ export const MeetingBriefingInputSchema = z.object({
     .regex(/^https?:\/\//)
     .max(2048)
     .optional(),
+  // Which submission of the official's own document this run was dispatched
+  // for. Set only by the finalize that created the run, never by a caller, and
+  // it is the only durable mark that a run read a user-supplied file: the
+  // upload row is upserted on (office, date), so a replacement document
+  // rewrites it and leaves the older run with nothing else to be recognised by.
+  //
+  // It is an id and not a location. No bucket, key or signed URL ever reaches
+  // the model, and `readAgenda` reads the object through the run's own row —
+  // this field only says which submission the run may speak for.
+  //
+  // `_input_files` is deliberately not in this schema: the PMF Engine's
+  // envelope carries storage coordinates, and a native run must not be able to
+  // name one.
+  submissionId: z
+    .string()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe(
+      "Internal. Which submission of the official's document this run was dispatched for.",
+    ),
 })
 export type MeetingBriefingInput = z.infer<typeof MeetingBriefingInputSchema>
 

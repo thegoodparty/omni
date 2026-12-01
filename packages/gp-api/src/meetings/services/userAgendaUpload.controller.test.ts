@@ -1,10 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExperimentRunStatus, UserAgendaSource } from '../../generated/prisma'
+import {
+  AgentRunStatus,
+  ExperimentRunStatus,
+  UserAgendaSource,
+} from '../../generated/prisma'
 import { useTestService } from '@/test-service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
+import { JobsService } from '@/jobs/jobs.service'
 
 const service = useTestService()
 
@@ -598,5 +603,126 @@ describe('GET /v1/meetings userAgendaStatus derivation', () => {
     expect(meeting?.userAgendaReason).toBe(
       `packet_date_mismatch:2026-05-25:${iso}`,
     )
+  })
+})
+
+describe('finalize on gp-api engine', () => {
+  // The transactional path, driven through the route. These cover what the PMF
+  // branch's tests cannot: the run's own input is what binds it to the
+  // submission, because a native run must not carry storage coordinates.
+  beforeEach(() => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'meeting_briefing')
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('starts a native UPLOAD run that carries its submission, not its object', async () => {
+    const orgSlug = `native-upload-${Date.now()}`
+    const eo = await seedOrgAndElectedOffice(orgSlug)
+    mockResolveServeContext()
+    mockS3({ objectExists: true })
+    const uploadId = randomUUID()
+
+    const result = await service.client.post(
+      '/v1/meetings/2026-07-15/briefing/agenda',
+      { source: 'UPLOAD', uploadId },
+      orgHeader(orgSlug),
+    )
+
+    expect(result.status).toBe(201)
+    const run = await service.prisma.agentRun.findFirstOrThrow({
+      where: { organizationSlug: orgSlug, agentName: 'meeting_briefing' },
+    })
+    const row = await service.prisma.userAgendaUpload.findFirstOrThrow({
+      where: { electedOfficeId: eo.id },
+    })
+    expect(row.agentRunId).toBe(run.id)
+    // The marker the replaced-upload guard depends on. Without it this run
+    // looks like the cron's after its row is rewritten and may publish.
+    expect(run.input).toMatchObject({ submissionId: row.submissionId })
+    // The coordinates stay in the row, never in the input: the model is handed
+    // a submission id, not a bucket and key.
+    const input = run.input as Record<string, unknown>
+    expect(input).not.toHaveProperty('_input_files')
+    expect(input).not.toHaveProperty('uploadKey')
+    expect(JSON.stringify(input)).not.toContain('gp-agent-run-inputs-test')
+    expect(JSON.stringify(input)).not.toContain(uploadId)
+  })
+
+  it('rolls the whole finalize back when the run cannot be enqueued', async () => {
+    // The transactional claim: the row and the run commit together. If the
+    // enqueue throws, no row may survive to say a document is processing with
+    // no run behind it.
+    const orgSlug = `native-rollback-${Date.now()}`
+    await seedOrgAndElectedOffice(orgSlug)
+    mockResolveServeContext()
+    mockS3({ objectExists: true })
+    vi.spyOn(JobsService.prototype, 'send').mockRejectedValue(
+      new Error('queue unavailable'),
+    )
+
+    const result = await service.client.post(
+      '/v1/meetings/2026-07-15/briefing/agenda',
+      { source: 'URL', sourceUrl: 'https://example.gov/packet.pdf' },
+      orgHeader(orgSlug),
+    )
+
+    expect(result.status).toBeGreaterThanOrEqual(500)
+    expect(await service.prisma.userAgendaUpload.count()).toBe(0)
+    expect(
+      await service.prisma.agentRun.count({
+        where: { organizationSlug: orgSlug },
+      }),
+    ).toBe(0)
+  })
+
+  it('gives concurrent submissions distinct submissions and one winning binding', async () => {
+    const orgSlug = `native-race-${Date.now()}`
+    const eo = await seedOrgAndElectedOffice(orgSlug)
+    mockResolveServeContext()
+    mockS3({ objectExists: true })
+    vi.spyOn(JobsService.prototype, 'send').mockResolvedValue('job-1')
+
+    // A real race: both submissions are in flight together, which is the shape
+    // the previous sequential test could not reach.
+    const [first, second] = await Promise.all([
+      service.client.post(
+        '/v1/meetings/2026-07-15/briefing/agenda',
+        { source: 'URL', sourceUrl: 'https://example.gov/a.pdf' },
+        orgHeader(orgSlug),
+      ),
+      service.client.post(
+        '/v1/meetings/2026-07-15/briefing/agenda',
+        { source: 'URL', sourceUrl: 'https://example.gov/b.pdf' },
+        orgHeader(orgSlug),
+      ),
+    ])
+
+    for (const result of [first, second]) {
+      expect([200, 201]).toContain(result.status)
+    }
+    // One row per slot, and it names exactly one run and one submission.
+    const rows = await service.prisma.userAgendaUpload.findMany({
+      where: { electedOfficeId: eo.id },
+    })
+    expect(rows).toHaveLength(1)
+    const row = rows[0]
+    expect(row?.agentRunId).not.toBeNull()
+    expect(row?.submissionId).not.toBeNull()
+
+    // Every run this race created is either the row's run or superseded: no
+    // third state, and no run left live but unowned.
+    const runs = await service.prisma.agentRun.findMany({
+      where: { organizationSlug: orgSlug },
+    })
+    for (const run of runs) {
+      if (run.id === row?.agentRunId) {
+        expect(run.status).not.toBe(AgentRunStatus.superseded)
+      } else {
+        expect(run.status).toBe(AgentRunStatus.superseded)
+      }
+    }
   })
 })

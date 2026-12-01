@@ -231,9 +231,15 @@ const dispatchedWithUserDocument = (run: BriefingRun): boolean => {
   // its run's params. Either carries the user's URL or the upload envelope
   // when the official supplied a document, and neither carries one when the
   // run is the cron's.
+  //
+  // `submissionId` is the native upload's only mark. The PMF Engine names a
+  // file by the storage coordinates in `_input_files`, which a native run must
+  // never carry, so an uploaded document on this engine is identified by the
+  // submission it was dispatched for rather than by a location.
   for (const source of [run.input, run.params]) {
     if (!isJsonObject(source)) continue
     if (typeof source['agendaPacketUrl'] === 'string') return true
+    if (typeof source['submissionId'] === 'string') return true
     const files = source['_input_files']
     if (Array.isArray(files) && files.length > 0) return true
   }
@@ -246,9 +252,10 @@ const isAutomationEnabled = () =>
 // One briefing run, from whichever engine produced it. gp-api's agents keep
 // the artifact on the run and the PMF Engine publishes it to S3, so a caller
 // resolves the body first and hands it here; everything below the artifact is
-// engine-agnostic. The row it writes still points at S3, because every reader
-// of a briefing re-fetches the object rather than trusting the JSONB cache
-// (AGENTS.md, "Never commit a briefing pointer before its object exists").
+// engine-agnostic. The row's S3 pointer pair is set only by the engines that
+// publish — a native row leaves it null and carries the artifact in its JSONB
+// column — and every reader takes the column first, which is why the two
+// engines' rows share one shape.
 type BriefingRun = {
   runId: string
   organizationSlug: string
@@ -256,7 +263,8 @@ type BriefingRun = {
   // meeting date; never for a storage location.
   params?: unknown
   input?: unknown
-  // Set on the PMF Engine's runs, which own their S3 object entirely.
+  // Set only by the engines that publish an object (the PMF Engine, and the
+  // seed). A native run leaves both null and stores the artifact in the row.
   artifactBucket?: string | null
   artifactKey?: string | null
   // When this run started. A row is unordered-arrival prone — two runs for one
@@ -656,7 +664,7 @@ export class MeetingBriefingsService extends createPrismaBase(
     ctx: DispatchContext,
     meeting: TargetMeeting,
     hint: string | null,
-    options: { agendaPacketUrl?: string },
+    options: { agendaPacketUrl?: string; submissionId?: string },
   ): Omit<z.infer<typeof MeetingBriefingInputSchema>, 'organizationSlug'> {
     return {
       officialName: ctx.officialName,
@@ -673,6 +681,8 @@ export class MeetingBriefingsService extends createPrismaBase(
       ...(options.agendaPacketUrl
         ? { agendaPacketUrl: options.agendaPacketUrl }
         : {}),
+      // The only mark a native upload run keeps after its row is rewritten.
+      ...(options.submissionId ? { submissionId: options.submissionId } : {}),
     }
   }
 
@@ -732,7 +742,7 @@ export class MeetingBriefingsService extends createPrismaBase(
   private async startUserAgendaRun(
     ctx: DispatchContext,
     meeting: TargetMeeting,
-    options: { agendaPacketUrl?: string },
+    options: { agendaPacketUrl?: string; submissionId?: string },
     tx: Prisma.TransactionClient | PrismaService | null,
   ): Promise<{ runId: string } | undefined> {
     const organization = await this.client.organization.findUnique({
@@ -830,6 +840,10 @@ export class MeetingBriefingsService extends createPrismaBase(
       electedOfficeId: string
       meetingDate: string
       agendaPacketUrl?: string
+      // The submission the finalize minted. Internal: it marks the run as one
+      // that read an official-supplied document, which is what keeps a
+      // replaced run from publishing after its row is rewritten.
+      submissionId: string
       inputFiles?: Array<{ bucket: string; key: string; dest: string }>
     },
     tx: Prisma.TransactionClient | PrismaService,
@@ -855,6 +869,7 @@ export class MeetingBriefingsService extends createPrismaBase(
         ...(args.agendaPacketUrl
           ? { agendaPacketUrl: args.agendaPacketUrl }
           : {}),
+        submissionId: args.submissionId,
       },
       tx,
     )
@@ -1989,11 +2004,21 @@ export class MeetingBriefingsService extends createPrismaBase(
           meetingDate: parseIsoDateAsUTC(dateString),
         },
       },
-      select: { createdAt: true, agentRun: { select: { createdAt: true } } },
+      select: {
+        createdAt: true,
+        agentRun: { select: { createdAt: true } },
+        experimentRun: { select: { createdAt: true } },
+      },
     })
     if (incumbent !== null) {
+      // Every incumbent is measured by the run that produced it, never by the
+      // row: the row is written when that run finishes, so its `createdAt` is
+      // strictly later than the run's start and would make any older run look
+      // newer. Both engines' run timestamps are read for the same reason.
       const incumbentStartedAt =
-        incumbent.agentRun?.createdAt ?? incumbent.createdAt
+        incumbent.agentRun?.createdAt ??
+        incumbent.experimentRun?.createdAt ??
+        incumbent.createdAt
       if (isBefore(run.createdAt, incumbentStartedAt)) {
         this.logger.info(
           {

@@ -1,0 +1,194 @@
+import { PDFParse } from 'pdf-parse'
+
+// A packet's parsed page text, kept for the run and source that produced it.
+//
+// `readAgenda` is page-addressed: a 100-300 page council packet is 13-40 calls,
+// and every call used to re-download up to 75 MB and re-extract the whole
+// document's text layer. Agent runs share the ECS task with API traffic (1
+// vCPU, 4 GB, up to 100 concurrent loops), so that work starved request
+// handling and risked an OOM that takes live traffic with it.
+//
+// This keeps ONE parsed copy per run and source, and bounds every dimension of
+// it: how many parses one run may do, how many runs are held at once, how long
+// an entry lives, and a process-wide admission so no more than a couple of
+// documents are being extracted at any moment. Nothing here hands the model a
+// location: a cache key is `runId|source`, both server-derived.
+
+// A run may parse this many documents. A briefing reads its own packet, and may
+// spend one or two more on a per-item attachment or a reference in the packet
+// (`past-packet enrichment` in the instruction). Beyond that it is re-reading,
+// which the cache already covers.
+export const MAX_PARSES_PER_RUN = 4
+
+// How many runs' parsed packets are held at once, fleet-wide per task. An entry
+// is a page map, not the PDF bytes: a 300-page packet is a few MB of text. 200
+// keeps a whole meeting-day cohort warm without letting a burst grow unbounded.
+export const MAX_CACHED_RUNS = 200
+
+// An entry is inert after this. A run finishes in well under an hour, so a
+// longer retention only holds text for a run that will never ask again.
+export const ENTRY_TTL_MS = 30 * 60 * 1000
+
+// The admission gate. Parsing is CPU-bound on the main thread (pdf-parse drives
+// it), so letting 100 loops parse at once is the failure this exists to stop.
+export const MAX_CONCURRENT_PARSES = 2
+
+type ParsedDocument = {
+  total: number
+  pageText: Map<number, string>
+}
+
+type Entry = {
+  parsed: ParsedDocument
+  expiresAt: number
+}
+
+const entries = new Map<string, Entry>()
+// Per-run parse counts, so the cap survives entry eviction.
+const parsesByRun = new Map<string, Set<string>>()
+let activeParses = 0
+const waiting: Array<() => void> = []
+
+const keyOf = (runId: string, source: string): string => `${runId}|${source}`
+
+const sweepExpired = (now: number): void => {
+  for (const [key, entry] of entries) {
+    if (entry.expiresAt <= now) entries.delete(key)
+  }
+}
+
+const admit = async (): Promise<() => void> => {
+  if (activeParses < MAX_CONCURRENT_PARSES) {
+    activeParses += 1
+    return () => {
+      activeParses -= 1
+      waiting.shift()?.()
+    }
+  }
+  // FIFO, so a run that has been waiting is not starved by later arrivals.
+  await new Promise<void>((resolve) => waiting.push(resolve))
+  activeParses += 1
+  return () => {
+    activeParses -= 1
+    waiting.shift()?.()
+  }
+}
+
+const parse = async (bytes: Uint8Array): Promise<ParsedDocument | null> => {
+  const parser = new PDFParse({ data: bytes })
+  try {
+    const result = await parser.getText()
+    const pageText = new Map<number, string>()
+    for (const page of result.pages) pageText.set(page.num, page.text)
+    return { total: result.total, pageText }
+  } catch {
+    return null
+  } finally {
+    await parser.destroy()
+  }
+}
+
+// What fetching the bytes produced. A failure carries the reason the fetch
+// already decided (`signed_url`, `blocked_host`, `http_error`, ...), so the tool
+// reports that instead of flattening every fetch failure into "unreadable".
+export type PacketSource =
+  | { ok: true; bytes: Uint8Array }
+  | { ok: false; reason: string; status?: number; contentType?: string }
+
+export type PacketText =
+  | { ok: true; parsed: ParsedDocument; cached: boolean }
+  | { ok: false; reason: 'run_parse_limit' | 'unreadable_pdf' }
+  | { ok: false; reason: string; status?: number; contentType?: string }
+
+// The parsed packet for this run and source, parsing it at most once.
+//
+// `bytes` is a thunk so a cache hit never fetches: the download is the other
+// half of the cost this removes. A miss parses under the admission gate and is
+// stored only if it produced text — a scan with no text layer is a failure the
+// caller reports, not something to remember.
+export const parsedPacket = async (
+  runId: string,
+  source: string,
+  bytes: () => Promise<PacketSource>,
+): Promise<PacketText> => {
+  const now = Date.now()
+  sweepExpired(now)
+  const key = keyOf(runId, source)
+  const cached = entries.get(key)
+  if (cached !== undefined) {
+    if (cached.expiresAt > now)
+      return { ok: true, parsed: cached.parsed, cached: true }
+    entries.delete(key)
+  }
+
+  const used = parsesByRun.get(runId) ?? new Set<string>()
+  if (!used.has(source) && used.size >= MAX_PARSES_PER_RUN) {
+    return { ok: false, reason: 'run_parse_limit' }
+  }
+
+  // Fetching is admitted too, not just parsing. A download of up to 75 MB is
+  // the other half of this tool's cost, so letting it run unbounded would
+  // leave the same problem the parse gate was added for.
+  const release = await admit()
+  let loaded: PacketSource
+  let parsed: ParsedDocument | null = null
+  try {
+    loaded = await bytes()
+    if (loaded.ok) parsed = await parse(loaded.bytes)
+  } finally {
+    release()
+  }
+  // The fetch's own refusal wins: it knows why (a signed link, a blocked host,
+  // a 404) and that is more useful to the model than "unreadable".
+  if (!loaded.ok) return loaded
+  if (parsed === null) return { ok: false, reason: 'unreadable_pdf' }
+
+  used.add(source)
+  parsesByRun.set(runId, used)
+  evictIfFull(now)
+  entries.set(key, { parsed, expiresAt: now + ENTRY_TTL_MS })
+  pruneParseCounts()
+  return { ok: true, parsed, cached: false }
+}
+
+// A run's parse count outlives its entries only by accident, so the map is
+// trimmed to the runs the cache still knows about rather than growing with
+// every run the task has ever served.
+const pruneParseCounts = (): void => {
+  const liveRuns = new Set([...entries.keys()].map((key) => key.split('|')[0]))
+  for (const runId of parsesByRun.keys()) {
+    if (!liveRuns.has(runId)) parsesByRun.delete(runId)
+  }
+}
+
+// Oldest-out. A run's entries are inserted together, so the first key of the
+// map is also the least recently useful, which is what a cohort burst needs to
+// make room for the run arriving now.
+const evictIfFull = (now: number): void => {
+  if (entries.size < MAX_CACHED_RUNS) return
+  const runs = new Set([...entries.keys()].map((key) => key.split('|')[0]))
+  const oldestRun = runs.values().next().value
+  if (oldestRun === undefined) return
+  for (const key of [...entries.keys()]) {
+    if (key.startsWith(`${oldestRun}|`)) entries.delete(key)
+  }
+  parsesByRun.delete(oldestRun)
+  sweepExpired(now)
+}
+
+// Tests only: the cache is process state, and a suite that leaves it full makes
+// the next one's assertions depend on file order.
+export const resetAgendaPacketCache = (): void => {
+  entries.clear()
+  parsesByRun.clear()
+  activeParses = 0
+  waiting.length = 0
+}
+
+// Tests only: what the cache currently holds, so a suite can assert a page turn
+// did not parse twice without timing anything.
+export const agendaPacketCacheStats = () => ({
+  entries: entries.size,
+  runs: parsesByRun.size,
+  activeParses,
+})

@@ -8,6 +8,7 @@ import {
   AgentRunStatus,
   ElectedOffice,
   ExperimentRunStatus,
+  type Prisma,
   UserAgendaSource,
 } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
@@ -304,6 +305,34 @@ export class UserAgendaUploadService extends createPrismaBase(
     }
 
     const dispatched = await this.client.$transaction(async (tx) => {
+      // Serialize concurrent finalizes on the slot itself. Without this each
+      // transaction upserts the same row, mints its own submission and claims
+      // it, so both succeed and only commit order decides the winner — which
+      // leaves the loser's run alive and unmarked. The advisory lock is keyed
+      // on (office, date), so it orders exactly the finalizes that contend and
+      // nothing else. Taken before the upsert, because the row may not exist.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`agenda-finalize:${electedOffice.id}:${meetingDate}`}))`
+
+      // Whoever held the slot before this submission is displaced by it. The
+      // row is about to be rewritten, so its run would otherwise be left live
+      // with nothing pointing at it — and, on this engine, with no way to tell
+      // it apart from an automatic run. Retiring it here, in the transaction
+      // that takes the slot, is what makes "one submission owns a slot" true
+      // rather than merely likely.
+      const displaced = await tx.userAgendaUpload.findUnique({
+        where: {
+          electedOfficeId_meetingDate: {
+            electedOfficeId: electedOffice.id,
+            meetingDate: meetingDateUtc,
+          },
+        },
+        select: { agentRunId: true, experimentRunId: true },
+      })
+      const displacedRunIds = [
+        displaced?.agentRunId ?? null,
+        displaced?.experimentRunId ?? null,
+      ].filter((id): id is string => id !== null)
+
       const row = await tx.userAgendaUpload.upsert({
         where: {
           electedOfficeId_meetingDate: {
@@ -330,26 +359,61 @@ export class UserAgendaUploadService extends createPrismaBase(
         {
           electedOfficeId: electedOffice.id,
           meetingDate,
+          submissionId,
           ...this.dispatchInput(source, sourceUrl, uploadBucket, uploadKey),
         },
         tx,
       )
 
-      // Inside the transaction the claim cannot lose: this is the row this
-      // call just wrote, under a submission id it minted. The condition is
-      // still stated, because a concurrent finalize's transaction can commit
-      // between this one's upsert and this update, and then the honest answer
-      // is that someone else owns the slot.
+      // With the slot lock held, this is the row this call just wrote under the
+      // submission id it minted, so the claim is exact: a concurrent finalize
+      // is waiting on the lock, not interleaving. The condition is still
+      // stated, because a caller that is not the lock holder must not reach
+      // here and take a slot someone else wrote.
       const claimed = await tx.userAgendaUpload.updateMany({
         where: { id: row.id, submissionId },
         data: { ...binding, agentRunId: runId },
       })
-      return claimed.count === 0
-        ? { lost: true as const, runId }
-        : { lost: false as const, runId }
+      if (claimed.count === 0) return { lost: true as const, runId }
+
+      for (const displacedRunId of displacedRunIds) {
+        if (displacedRunId === runId) continue
+        await this.markSupersededRun(displacedRunId, tx)
+      }
+      return { lost: false as const, runId }
     })
 
-    if (!dispatched.lost) return { runId: dispatched.runId }
+    if (!dispatched.lost) {
+      // The transaction's own claim cannot see a concurrent one: each writes
+      // the row it just upserted under the submission id it just minted, so
+      // both can succeed and whichever commits last is the slot. The loser's
+      // run is therefore only discoverable by reading the row after commit,
+      // which is the authoritative ordering: the last committer owns the slot
+      // and every other run for it must be stopped.
+      const settled = await this.client.userAgendaUpload.findFirst({
+        where: {
+          electedOfficeId: electedOffice.id,
+          meetingDate: meetingDateUtc,
+        },
+        select: { agentRunId: true, experimentRunId: true },
+      })
+      const occupant = settled?.agentRunId ?? settled?.experimentRunId ?? null
+      if (occupant !== null && occupant !== dispatched.runId) {
+        await this.markSupersededRun(dispatched.runId)
+        this.logger.warn(
+          {
+            supersededRunId: dispatched.runId,
+            submissionId,
+            occupant,
+            electedOfficeId: electedOffice.id,
+            meetingDate,
+          },
+          'agenda finalize lost the post-commit race; run marked superseded',
+        )
+        return { runId: occupant }
+      }
+      return { runId: dispatched.runId }
+    }
 
     // Losing is not benign. This run was dispatched reading the document this
     // call submitted, and the row now stands for another submission, so the
@@ -442,16 +506,22 @@ export class UserAgendaUploadService extends createPrismaBase(
   // same status the engine uses when a run's shape changes under a retry, so
   // no reader has to learn a second meaning, and the job stops instead of
   // finishing a run whose artifact must not be published.
-  private async markSupersededRun(runId: string): Promise<void> {
+  private async markSupersededRun(
+    runId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
     const where = runsOnGpApi(MEETING_BRIEFING_EXPERIMENT)
       ? { id: runId }
       : { runId }
-    const data = { status: AgentRunStatus.superseded }
+    const client = tx ?? this.client
     if (runsOnGpApi(MEETING_BRIEFING_EXPERIMENT)) {
-      await this.client.agentRun.updateMany({ where, data })
+      await client.agentRun.updateMany({
+        where,
+        data: { status: AgentRunStatus.superseded },
+      })
       return
     }
-    await this.client.experimentRun.updateMany({
+    await client.experimentRun.updateMany({
       where,
       data: { status: ExperimentRunStatus.SUPERSEDED },
     })

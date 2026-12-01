@@ -791,6 +791,116 @@ describe('onBriefingArtifact', () => {
   })
 })
 
+describe('a native upload run whose slot was replaced', () => {
+  it('publishes nothing, because its input marks the submission it replaced', async () => {
+    // The regression the delegate found: a gp-api UPLOAD run carried no marker,
+    // so after a newer finalize rewrote the slot row it looked like the cron's
+    // and published a briefing built from the document the official replaced.
+    const orgSlug = `native-upload-replaced-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: BRIEFING,
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'hash',
+        // What the finalize now writes: the submission, and no coordinates.
+        input: {
+          organizationSlug: orgSlug,
+          officialName: 'Rowan Ledbetter',
+          state: 'MN',
+          meetingDate: '2026-07-15',
+          positionName: 'City Council',
+          submissionId: 'submission-old',
+        },
+      },
+    })
+    // A newer submission owns the slot now.
+    await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        source: 'UPLOAD',
+        uploadBucket: 'gp-agent-run-inputs-test',
+        uploadKey: `agendas/${eo.id}/2026-07-15/newer.pdf`,
+        uploadedByUserId: service.user.id,
+        agentRunId: null,
+        submissionId: 'submission-new',
+      },
+    })
+    mockS3()
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onBriefingArtifact(
+        { runId: run.id, organizationSlug: orgSlug },
+        READY_ARTIFACT('2026-07-15') as never,
+      )
+
+    expect(
+      await service.prisma.meetingBriefing.count({
+        where: { electedOfficeId: eo.id },
+      }),
+    ).toBe(0)
+    // And no location hint, which is the write only the binding gate protects.
+    expect(
+      await service.prisma.meetingResourceLocation.count({
+        where: { electedOfficeId: eo.id },
+      }),
+    ).toBe(0)
+  })
+
+  it('publishes when the marker still names the slot current submission', async () => {
+    // The other half: the marker must not block the run that legitimately owns
+    // the slot, or every native upload would stop publishing.
+    const orgSlug = `native-upload-current-${Date.now()}`
+    const eo = await seedOrg(orgSlug)
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: BRIEFING,
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'hash',
+        input: {
+          organizationSlug: orgSlug,
+          officialName: 'Rowan Ledbetter',
+          state: 'MN',
+          meetingDate: '2026-07-15',
+          positionName: 'City Council',
+          submissionId: 'submission-current',
+        },
+      },
+    })
+    await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-07-15T00:00:00.000Z'),
+        source: 'UPLOAD',
+        uploadBucket: 'gp-agent-run-inputs-test',
+        uploadKey: `agendas/${eo.id}/2026-07-15/current.pdf`,
+        uploadedByUserId: service.user.id,
+        agentRunId: run.id,
+        submissionId: 'submission-current',
+      },
+    })
+    mockS3()
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onBriefingArtifact(
+        { runId: run.id, organizationSlug: orgSlug },
+        READY_ARTIFACT('2026-07-15') as never,
+      )
+
+    const row = await service.prisma.meetingBriefing.findFirstOrThrow({
+      where: { electedOfficeId: eo.id },
+    })
+    expect(row.agentRunId).toBe(run.id)
+  })
+})
+
 describe('the schedule chain reads both engines', () => {
   it('a gp-api schedule run chains a briefing and stamps its own hint', async () => {
     vi.stubEnv('MEETINGS_AUTOMATION_ENABLED', 'true')

@@ -1,5 +1,5 @@
-import { PDFParse } from 'pdf-parse'
 import { z } from 'zod'
+import { parsedPacket, type PacketSource } from './agendaPacketCache'
 import { PrismaService } from '@/prisma/prisma.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import {
@@ -99,12 +99,33 @@ const attachedAgendaFor = async (
   runId: string,
   organizationSlug: string,
 ): Promise<AgendaSource | null> => {
+  // The input's `submissionId` is a claim made by the dispatcher, not a
+  // permission: it is read from the run's own stored input, and it only ever
+  // narrows the lookup below. A run whose marker names a submission the slot
+  // no longer stands for has had its document replaced, and must not read the
+  // replacement — that file belongs to the run that owns the current
+  // submission. A run with no marker (every pre-existing row, and the cron's)
+  // resolves exactly as before, so no legacy row changes behaviour.
+  const runInput = await prisma.agentRun.findUnique({
+    where: { id: runId },
+    select: { input: true, organizationSlug: true },
+  })
+  if (runInput === null) return null
+  // The org check is what makes an external caller unable to point this at
+  // another office's file by inventing a run id.
+  if (runInput.organizationSlug !== organizationSlug) return null
+  const claimed = z
+    .object({ submissionId: z.string().min(1).max(64).optional() })
+    .safeParse(runInput.input)
+  const submissionId = claimed.success ? claimed.data.submissionId : undefined
+
   const upload = await prisma.userAgendaUpload.findFirst({
     where: {
       agentRunId: runId,
       electedOffice: { organizationSlug },
       uploadBucket: { not: null },
       uploadKey: { not: null },
+      ...(submissionId ? { submissionId } : {}),
     },
     select: { uploadBucket: true, uploadKey: true },
   })
@@ -116,32 +137,11 @@ const attachedAgendaFor = async (
     }
   }
 
-  const run = await prisma.agentRun.findUnique({
-    where: { id: runId },
-    select: { input: true, organizationSlug: true },
-  })
-  if (!run || run.organizationSlug !== organizationSlug) return null
   const parsed = z
     .object({ agendaPacketUrl: z.string().regex(/^https?:\/\//) })
-    .safeParse(run.input)
+    .safeParse(runInput.input)
   if (!parsed.success) return null
   return { kind: 'url', url: parsed.data.agendaPacketUrl }
-}
-
-const pagesOf = async (
-  bytes: Uint8Array,
-): Promise<{ total: number; pageText: Map<number, string> } | null> => {
-  const parser = new PDFParse({ data: bytes })
-  try {
-    const result = await parser.getText()
-    const pageText = new Map<number, string>()
-    for (const page of result.pages) pageText.set(page.num, page.text)
-    return { total: result.total, pageText }
-  } catch {
-    return null
-  } finally {
-    await parser.destroy()
-  }
 }
 
 // Everything a model-chosen URL has to clear before a byte of it is read. The
@@ -207,7 +207,15 @@ const uploadPendingFor = async (ctx: ToolContext): Promise<boolean> => {
 // public document the model found; no URL is the packet this run was given,
 // resolved from the run itself and never from anything the model sends.
 type PacketBytes =
-  | { ok: true; bytes: Uint8Array; source: 'upload' | 'url' | 'discovered' }
+  | {
+      ok: true
+      // A thunk: the cache asks for the bytes only on a miss, so a page turn
+      // never re-downloads the document it already holds the text of.
+      bytes: () => Promise<PacketSource>
+      source: 'upload' | 'url' | 'discovered'
+      // What the parsed copy is keyed by, beside the run id.
+      cacheKey: string
+    }
   | Exclude<FetchedPdf, { ok: true }>
   | {
       ok: false
@@ -219,10 +227,19 @@ const loadPacketBytes = async (
   url: string | undefined,
 ): Promise<PacketBytes> => {
   if (url !== undefined) {
-    const fetched = await fetchPdf(ctx, url)
-    return fetched.ok
-      ? { ok: true, bytes: fetched.bytes, source: 'discovered' }
-      : fetched
+    // A discovered document is fetched on the miss only. The refusal checks
+    // that need the URL alone still run first, so a signed link is refused
+    // without a request.
+    const refused = credentialRefusal(url)
+    if (refused !== null) return { ok: false, reason: refused }
+    return {
+      ok: true,
+      source: 'discovered',
+      cacheKey: `url:${url}`,
+      bytes: async () => {
+        return fetchPdf(ctx, url)
+      },
+    }
   }
 
   // A user-supplied agenda the run cannot read yet is almost always the brief
@@ -241,16 +258,27 @@ const loadPacketBytes = async (
   )
   if (!attached) return { ok: false, reason: 'no_agenda_attached' }
   if (attached.kind === 'upload') {
-    const object = await ctx
-      .get(S3Service)
-      .getFileBytes(attached.bucket, attached.key)
-    if (!object) return { ok: false, reason: 'agenda_object_missing' }
-    return { ok: true, bytes: new Uint8Array(object), source: 'upload' }
+    return {
+      ok: true,
+      source: 'upload',
+      // The key, not the coordinates: it names which object, never where.
+      cacheKey: `upload:${attached.key}`,
+      bytes: async () => {
+        const object = await ctx
+          .get(S3Service)
+          .getFileBytes(attached.bucket, attached.key)
+        return object === undefined
+          ? { ok: false, reason: 'agenda_object_missing' }
+          : { ok: true, bytes: new Uint8Array(object) }
+      },
+    }
   }
-  const fetched = await fetchPdf(ctx, attached.url)
-  return fetched.ok
-    ? { ok: true, bytes: fetched.bytes, source: 'url' }
-    : fetched
+  return {
+    ok: true,
+    source: 'url',
+    cacheKey: `url:${attached.url}`,
+    bytes: async () => fetchPdf(ctx, attached.url),
+  }
 }
 
 export const readAgenda = defineTool({
@@ -259,10 +287,13 @@ export const readAgenda = defineTool({
   execute: async ({ url, pages }, ctx) => {
     const loaded = await loadPacketBytes(ctx, url)
     if (!loaded.ok) return loaded
-    const { bytes, source } = loaded
+    const { source, cacheKey } = loaded
 
-    const parsed = await pagesOf(bytes)
-    if (!parsed) return { ok: false, reason: 'unreadable_pdf' }
+    const text = await parsedPacket(ctx.runId, cacheKey, loaded.bytes)
+    // The cache hands back the fetch's own refusal unchanged, so a signed link
+    // still reads as `signed_url` rather than as a broken document.
+    if (!text.ok) return text
+    const { parsed } = text
     if (
       parsed.total === 0 ||
       [...parsed.pageText.values()].every((t) => t.trim() === '')
