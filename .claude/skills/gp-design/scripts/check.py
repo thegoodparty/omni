@@ -61,7 +61,8 @@ written date ("December 8, 2026") is in the past.
 
 Existing pages (learned.md rules 49 and 52): the entry screen carries
 data-page="<path>", and every gp-webapp component that file renders, followed
-down through wrappers, is drawn under a cite or named in a Built from row
+down through wrappers and through every cited component, is drawn under a cite
+or named in a Built from row
 "Not drawn". Every data-changed (a shipped control's words the task changes)
 quotes a clause in notes/coverage.md or #questions.
 """
@@ -349,19 +350,24 @@ def page_problems(oid, section, html):
     def undrawn(name, f, seen):
         """(missing, touched) for component f: touched when the design draws anything under
         it, missing the parts it leaves out (f itself when it draws nothing under it). A
-        wrapper is drawn when what it renders is."""
-        if f in cited or re.search(rf'\b{re.escape(name)}\b', not_drawn):
+        wrapper is drawn when what it renders is. A cited component is drawn, and so must
+        be what it renders: citing a layout doesn't waive the cards inside it."""
+        if re.search(rf'\b{re.escape(name)}\b', not_drawn):
             return [], True
-        if f in seen or len(seen) > 8:
-            return [], False
+        if f in seen or len(seen) > 12:
+            return [], f in cited
         kids = children(f)
         if not kids:
+            if f in cited:
+                return [], True
             # A component that draws no markup (a hook-only mount) needs no drawing.
             src = f.read_text(encoding='utf-8', errors='ignore')
             draws = re.search(r'(?<![\w.$\])])<[a-z]+[\s/>]|(?<![\w.$\])])<[A-Z]\w*[\s/>]', src)
             return ([(name, f)] if draws else []), False
         results = [undrawn(k, kf, seen | {f}) for k, kf in kids]
         missing = [p for res, _ in results for p in res]
+        if f in cited:
+            return missing, True
         if not any(t for _, t in results):
             return ([(name, f)] if missing else []), False
         return missing, True

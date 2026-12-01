@@ -17,7 +17,8 @@
 // line per serious or critical accessibility rule broken, with the shots and the
 // elements (selector and markup) it broke on.
 // Shots run several at a time (GP_SHOOT_JOBS, default 6).
-// Each control the design adds (not under data-source, not data-inert) on every
+// Each control the design adds (not data-inert, and not under data-source unless it
+// carries its own data-mutation, data-gap or data-changed) on every
 // screen at 375 gets a crop at rest, on hover and on keyboard focus, in controls/;
 // a focus crop identical to the rest crop prints "no visible focus".
 // Each path the flow exports (paths) is walked from entry at 375 and 1280, one
@@ -434,9 +435,15 @@ const popupJobs = keys
         return opened
       }
       const probe = await reach()
-      const count = (await probe.page.$$(trigger)).length
+      // Under an open dialog or drawer only its own triggers can be clicked.
+      const usable = await probe.page.$$eval(trigger, (els) => {
+        const modal = document.querySelector(
+          '[data-gp-frame] [role="dialog"], [data-gp-frame] [role="alertdialog"]',
+        )
+        return els.flatMap((e, i) => (!modal || modal.contains(e) ? [i] : []))
+      })
       await probe.ctx.close()
-      for (let i = 0; i < count; i++) {
+      for (const i of usable) {
         const { ctx, page } = await reach()
         const el = (await page.$$(trigger))[i]
         if (!el || !(await el.isVisible())) {
@@ -481,7 +488,11 @@ const controlJobs = keys
           .filter(
             (e) =>
               e.getClientRects().length > 0 &&
-              !e.closest('[data-source], [data-inert]'),
+              !e.closest('[data-inert]') &&
+              // Copied markup is the product's own; a control the design marks
+              // as its own change inside it (a restyle, a gap, new words) is not.
+              (!e.closest('[data-source]') ||
+                e.closest('[data-mutation], [data-gap], [data-changed]')),
           )
           .map((e, i) => e.setAttribute('data-gp-ctl', String(i))).length,
     )
