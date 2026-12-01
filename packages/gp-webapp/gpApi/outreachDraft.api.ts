@@ -1,6 +1,7 @@
 import type {
   CreateOutreachDraftRequest,
   OutreachDetail,
+  UpdateOutreachDraftRequest,
 } from '@goodparty_org/contracts'
 import { packageFormData } from 'helpers/packageFormData'
 import { clientFetch } from './clientFetch'
@@ -32,3 +33,22 @@ export const createRobocallDraft = async (
   payload: CreateOutreachDraftRequest,
 ): Promise<TypedResponse<OutreachDetail>> =>
   clientRequest('POST /v1/outreach/drafts', payload)
+
+/**
+ * Save a draft again (PUT /outreach/drafts/:id), a full replace. A texting
+ * draft goes multipart, with its image only when the candidate picked a new
+ * one; a robocall draft goes as JSON. Throws on a non-2xx, as clientRequest
+ * does.
+ */
+export const updateOutreachDraft = async (
+  id: number,
+  payload: UpdateOutreachDraftRequest,
+  image: File | null = null,
+): Promise<TypedResponse<OutreachDetail>> =>
+  clientRequest(
+    'PUT /v1/outreach/drafts/:id',
+    { id: String(id), ...payload },
+    payload.outreachType === 'p2p'
+      ? { body: packageFormData({ ...payload }, image) }
+      : undefined,
+  )

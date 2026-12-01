@@ -32,6 +32,15 @@ beforeEach(() => {
 
 // The gate has its own tests; here the flow's own path is under test, so the
 // hook is the shared ungated stand-in.
+// A paid flow saves its draft as it goes; these tests are about the send.
+vi.mock('helpers/createOutreachDraft', () => ({
+  createOutreachDraft: vi.fn(async () => ({
+    draft: { id: 77 },
+    conflictId: null,
+  })),
+  updateOutreachDraft: vi.fn(async () => ({ id: 77 })),
+}))
+
 vi.mock('../gate/useOutreachGate', async () => {
   const { useMockOutreachGate } =
     await import('../gate/testing/mockReactiveGate')

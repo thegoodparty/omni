@@ -91,6 +91,7 @@ import type {
   CandidateSmsTestRequest,
   CandidateSmsTestResponse,
   CreateOutreachDraftRequest,
+  UpdateOutreachDraftRequest,
   OutreachArchiveRequest,
   OutreachArchiveResponse,
   OutreachDetail,
@@ -440,6 +441,16 @@ export type APIEndpoints = {
   // `{ existingId }`: the campaign already holds a draft of that type.
   'POST /v1/outreach/drafts': {
     Request: CreateOutreachDraftRequest
+    Response: OutreachDetail
+  }
+
+  // Save an existing DRAFT again (a paid flow saves on every step and on
+  // Exit): a full replace, guarded on the row still being a draft, so 409
+  // once it has become a send and 404 for another campaign's row. A texting
+  // draft sends multipart (a new image rides along, or none to keep its own)
+  // through gpApi/outreachDraft.api.ts; a robocall draft sends JSON.
+  'PUT /v1/outreach/drafts/:id': {
+    Request: UpdateOutreachDraftRequest
     Response: OutreachDetail
   }
 

@@ -553,6 +553,15 @@ describe('RobocallFlow', () => {
     })
     mockRentNumber()
     mockCompliance()
+    // A Pro flow saves its draft once the recording is in, and on Exit.
+    api.mock('POST /v1/outreach/drafts', {
+      status: 201,
+      data: { id: 91 } as OutreachDetail,
+    })
+    api.mock('PUT /v1/outreach/drafts/:id', {
+      status: 200,
+      data: { id: 91 } as OutreachDetail,
+    })
     // Reset call history + any queued once-implementations between tests, then
     // re-establish the default success.
     confirmSetupMock.mockReset()
@@ -1833,6 +1842,95 @@ describe('RobocallFlow', () => {
     // No spurious re-fire from the effect's dependency array.
     await waitFor(() => expect(calls).toBe(1))
     expect(calls).toBe(1)
+  })
+
+  // A Pro candidate keeps their call as they build it: saved once the
+  // recording is in, converted into the send at pay, kept on Exit.
+  describe('paid draft autosave', () => {
+    it('saves the draft once the recording is in', async () => {
+      vi.mocked(trackEvent).mockClear()
+      let saved: { audioKey?: string; plannedSendAt?: string } | null = null
+      api.mock('POST /v1/outreach/drafts', ({ body }) => {
+        saved = body as typeof saved
+        return { status: 201, data: { id: 91 } as OutreachDetail }
+      })
+
+      await gotoReview()
+
+      expect(saved).toEqual(
+        expect.objectContaining({
+          outreachType: 'robocall',
+          audioKey: expect.any(String),
+          plannedSendAt: expect.any(String),
+        }),
+      )
+      expect(trackEvent).toHaveBeenCalledWith(
+        EVENTS.Outreach.Draft.Saved,
+        expect.objectContaining({ medium: 'robocall', outreachCampaignId: 91 }),
+      )
+    })
+
+    it('turns the saved draft into the send at pay', async () => {
+      let createBody: { draftOutreachId?: number } | null = null
+      api.mock('POST /v1/outreach/robocall', ({ body }) => {
+        createBody = body
+        return {
+          status: 200,
+          data: {
+            outreachId: 91,
+            billableCount: 80,
+            amountInCents: 560,
+            numberFeeInCents: 200,
+            promoCode: null,
+            promoDiscountInCents: 0,
+            amountDueInCents: 560,
+            coversTotal: false,
+          },
+        }
+      })
+      mockSaveCardIntent()
+
+      await gotoReview()
+      await enterPay()
+
+      await waitFor(() =>
+        expect(createBody).toEqual(
+          expect.objectContaining({ draftOutreachId: 91 }),
+        ),
+      )
+    })
+
+    it('closes on Exit with the draft saved, and no discard prompt', async () => {
+      const onClose = vi.fn()
+      let updates = 0
+      api.mock('PUT /v1/outreach/drafts/:id', () => {
+        updates += 1
+        return { status: 200, data: { id: 91 } as OutreachDetail }
+      })
+
+      await gotoReview('Persuade likely voters', onClose)
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(updates).toBe(1)
+      expect(screen.queryByText('Discard changes?')).toBeNull()
+    })
+
+    it('stays open and says so when the Exit save fails', async () => {
+      const onClose = vi.fn()
+      api.mock('PUT /v1/outreach/drafts/:id', {
+        status: 500,
+        data: { message: 'down' },
+      })
+
+      await gotoReview('Persuade likely voters', onClose)
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      expect(
+        await screen.findByText("Couldn't save your draft. Try again."),
+      ).toBeInTheDocument()
+      expect(onClose).not.toHaveBeenCalled()
+    })
   })
 
   it('shows the review summary after a saved recording', async () => {
