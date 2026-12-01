@@ -46,3 +46,16 @@ describe('CreateOutreachDraftRequestSchema proposalKey', () => {
     expect(result.error?.issues[0]?.path).toEqual(['proposalKey'])
   })
 })
+
+describe('CreateOutreachDraftRequestSchema script', () => {
+  it('keeps the message line breaks a multipart upload turned into CRLF', () => {
+    const parsed = CreateOutreachDraftRequestSchema.parse({
+      outreachType: 'p2p',
+      name: 'Likely voters',
+      voterFileFilterId: '41',
+      script: 'Hello {first_name}.\r\n\r\nPaid for by Jane.',
+    })
+
+    expect(parsed.script).toBe('Hello {first_name}.\n\nPaid for by Jane.')
+  })
+})

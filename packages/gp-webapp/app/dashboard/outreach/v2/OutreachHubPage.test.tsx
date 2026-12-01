@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
-import { render } from 'helpers/test-utils/render'
+import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { router } from 'helpers/test-utils/router-mocking'
 import type { Campaign } from 'helpers/types'
@@ -11,6 +11,7 @@ import type { OutreachDetail } from '@goodparty_org/contracts'
 import type { ComposeRequest } from 'app/dashboard/outreach/components/OutreachComposeDeepLink'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { OutreachHubPage } from './OutreachHubPage'
+import { outreachDetailQueryKey } from './useOutreachDetail'
 import type { HistoryRow } from './historyStatus.util'
 import { DRAFT_FOOTER_LABELS } from './listDetails/footerMode'
 
@@ -53,6 +54,7 @@ interface FlowStubProps {
   resumeDraft?: OutreachDetail | null
   source?: string
   resumeCta?: string
+  onScheduled?: () => void
 }
 vi.mock('./robocall/RobocallFlow', () => ({
   RobocallFlow: ({ open, resumeDraft }: FlowStubProps) =>
@@ -63,10 +65,19 @@ vi.mock('./robocall/RobocallFlow', () => ({
     ) : null,
 }))
 vi.mock('./sms/SmsFlow', () => ({
-  SmsFlow: ({ open, resumeDraft, source, resumeCta }: FlowStubProps) =>
+  SmsFlow: ({
+    open,
+    resumeDraft,
+    source,
+    resumeCta,
+    onScheduled,
+  }: FlowStubProps) =>
     open ? (
       <div data-testid="sms-flow" data-source={source} data-cta={resumeCta}>
         {resumeDraft ? `resuming ${resumeDraft.id}` : 'fresh'}
+        <button type="button" onClick={() => onScheduled?.()}>
+          save draft
+        </button>
       </div>
     ) : null,
 }))
@@ -461,6 +472,32 @@ describe('OutreachHubPage — resuming a draft from its drawer', () => {
 
     expect(await screen.findByTestId('sms-flow')).toHaveTextContent('fresh')
     expect(mockFetchOutreachDetail).not.toHaveBeenCalled()
+  })
+
+  // The drawer reads a cached detail; a flow that saved over the draft must
+  // not leave it showing what it held before.
+  it("refreshes a saved draft's details once a flow saves it", async () => {
+    api.mock('GET /v1/outreach', { status: 200, data: [draftRow, sentRow] })
+    testQueryClient.setQueryData(outreachDetailQueryKey(draftRow.id), {
+      id: draftRow.id,
+    })
+    mockFetchOutreachDetail.mockResolvedValue({
+      id: draftRow.id,
+      name: 'Draft blast',
+    })
+    renderHub([draftRow, sentRow])
+
+    await userEvent.click(screen.getByRole('button', { name: 'compose text' }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'save draft' }),
+    )
+
+    await vi.waitFor(() =>
+      expect(
+        testQueryClient.getQueryState(outreachDetailQueryKey(draftRow.id))
+          ?.isInvalidated,
+      ).toBe(true),
+    )
   })
 
   // Nothing was resumed, so there is nothing to report.

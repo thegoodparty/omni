@@ -3506,7 +3506,7 @@ describe('SmsFlow', () => {
       const saved = draftDetail({
         script:
           'Hello {first_name}, this is Jane, candidate for City Council. ' +
-          'Vote Tuesday.\n\nPaid for by Friends of Jane. Reply STOP to opt out.',
+          'Vote Tuesday.\r\n\r\nPaid for by Friends of Jane. Reply STOP to opt out.',
       })
       vi.mocked(updateOutreachDraft).mockResolvedValue(saved)
       const savedImage = new File(['x'.repeat(100)], 'draft.png', {
@@ -3543,7 +3543,13 @@ describe('SmsFlow', () => {
       await waitFor(() =>
         expect(vi.mocked(updateOutreachDraft)).toHaveBeenCalledWith(
           88,
-          expect.objectContaining({ script: expect.any(String) }),
+          // The multipart CRLF a saved draft carries is gone, and its
+          // blank line before the disclaimer kept.
+          expect.objectContaining({
+            script: expect.stringMatching(
+              /^[^\r]*Vote Tuesday\.\n\nPaid for by/,
+            ),
+          }),
           null,
         ),
       )

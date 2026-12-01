@@ -1275,7 +1275,7 @@ export const SmsFlow = ({
     // back to it edits the saved words.
     const seeded = initialScript
       ? surface.composeMessage(initialScript, null)
-      : (resumeDraft?.script ?? '')
+      : (resumeDraft?.script ?? '').replace(/\r\n/g, '\n')
     const seededShown = loadMessage(seeded)
     setSeededMessage(initialScript ? seededShown : null)
     setAiDraft(null)
