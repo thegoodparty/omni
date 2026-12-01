@@ -40,11 +40,21 @@ const LAYOUTS: Record<
 // A draft may still hold empty blocks; they render as nothing. A button
 // without its link yet points nowhere, which only a preview can reach: a
 // send is checked against EmailContentSchema first.
-const protectBlock = (block: EmailBlockDraft): EmailBlockDraft[] => {
+const protectBlock = (
+  block: EmailBlockDraft,
+  dropEmptyNames: boolean,
+): EmailBlockDraft[] => {
   switch (block.type) {
     case 'heading':
     case 'paragraph':
-      return block.text ? [{ ...block, text: protectUserText(block.text) }] : []
+      return block.text
+        ? [
+            {
+              ...block,
+              text: protectUserText(block.text, { dropEmptyNames }),
+            },
+          ]
+        : []
     case 'image':
       return block.url
         ? [
@@ -60,7 +70,7 @@ const protectBlock = (block: EmailBlockDraft): EmailBlockDraft[] => {
         ? [
             {
               ...block,
-              label: protectUserText(block.label),
+              label: protectUserText(block.label, { dropEmptyNames }),
               url: block.url ? protectUrl(block.url) : '#',
             },
           ]
@@ -92,19 +102,26 @@ export const renderEmailTemplate = async (
   const parsed = EmailContentDraftSchema.parse(content)
   const colors = EMAIL_THEMES[parsed.theme].colors
   const { Component, page } = LAYOUTS[parsed.layout]
-  const subject = protectUserText(parsed.subject)
+  // photo_letter drops a merge tag whose name is empty, with the space before
+  // it. The original presets keep their output byte for byte.
+  const dropEmptyNames = parsed.layout === 'photo_letter'
+  const subject = protectUserText(parsed.subject, { dropEmptyNames })
   const element = (
     <EmailShell
       colors={colors}
       subject={subject}
       previewText={
-        parsed.previewText ? protectUserText(parsed.previewText) : undefined
+        parsed.previewText
+          ? protectUserText(parsed.previewText, { dropEmptyNames })
+          : undefined
       }
       background={page}
     >
       <Component
         colors={colors}
-        blocks={parsed.blocks.flatMap(protectBlock)}
+        blocks={parsed.blocks.flatMap((block) =>
+          protectBlock(block, dropEmptyNames),
+        )}
         context={{
           senderName: protectUserText(context.senderName),
           paidForBy: context.paidForBy
