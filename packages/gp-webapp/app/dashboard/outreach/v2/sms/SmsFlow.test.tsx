@@ -3603,6 +3603,27 @@ describe('SmsFlow', () => {
       )
     })
 
+    it('opens a duplicate on the audience step and never writes to the original', async () => {
+      gateRef.set(CLEARED_GATE)
+      render(
+        <SmsFlow
+          source="duplicate"
+          open
+          onClose={vi.fn()}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          tcrCompliance={TCR_FIXTURE}
+          duplicateOf={draftDetail({ status: 'completed' })}
+        />,
+      )
+
+      expect(
+        (await screen.findAllByText('Who do you want to reach?')).length,
+      ).toBeGreaterThan(0)
+      expect(screen.queryByText(GATE_LINE)).not.toBeInTheDocument()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(vi.mocked(createOutreach)).not.toHaveBeenCalled()
+    })
+
     it('opens a cleared draft at the schedule step and converts it', async () => {
       gateRef.set(CLEARED_GATE)
       render(

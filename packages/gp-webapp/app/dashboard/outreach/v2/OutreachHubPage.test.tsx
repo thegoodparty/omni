@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { render, testQueryClient } from 'helpers/test-utils/render'
@@ -42,7 +42,24 @@ vi.mock('./social/SocialFlow', () => ({
     ) : null,
 }))
 vi.mock('./phone-banking/PhoneBankingFlow', () => ({
-  PhoneBankingFlow: () => null,
+  PhoneBankingFlow: ({
+    open,
+    initialName,
+    initialScript,
+    preselectedListId,
+    source,
+  }: {
+    open: boolean
+    initialName?: string
+    initialScript?: string
+    preselectedListId?: number
+    source?: string
+  }) =>
+    open ? (
+      <div data-testid="phone-banking-flow" data-source={source}>
+        {initialName} | {initialScript} | {preselectedListId}
+      </div>
+    ) : null,
 }))
 
 // The two resumable flows and the drawer stand in for themselves, so a row
@@ -52,15 +69,20 @@ vi.mock('./phone-banking/PhoneBankingFlow', () => ({
 interface FlowStubProps {
   open: boolean
   resumeDraft?: OutreachDetail | null
+  duplicateOf?: OutreachDetail | null
   source?: string
   resumeCta?: string
   onScheduled?: () => void
 }
 vi.mock('./robocall/RobocallFlow', () => ({
-  RobocallFlow: ({ open, resumeDraft }: FlowStubProps) =>
+  RobocallFlow: ({ open, resumeDraft, duplicateOf }: FlowStubProps) =>
     open ? (
       <div data-testid="robocall-flow">
-        {resumeDraft ? `resuming ${resumeDraft.id}` : 'fresh'}
+        {resumeDraft
+          ? `resuming ${resumeDraft.id}`
+          : duplicateOf
+            ? `duplicating ${duplicateOf.id}`
+            : 'fresh'}
       </div>
     ) : null,
 }))
@@ -68,13 +90,18 @@ vi.mock('./sms/SmsFlow', () => ({
   SmsFlow: ({
     open,
     resumeDraft,
+    duplicateOf,
     source,
     resumeCta,
     onScheduled,
   }: FlowStubProps) =>
     open ? (
       <div data-testid="sms-flow" data-source={source} data-cta={resumeCta}>
-        {resumeDraft ? `resuming ${resumeDraft.id}` : 'fresh'}
+        {resumeDraft
+          ? `resuming ${resumeDraft.id}`
+          : duplicateOf
+            ? `duplicating ${duplicateOf.id}`
+            : 'fresh'}
         <button type="button" onClick={() => onScheduled?.()}>
           save draft
         </button>
@@ -87,9 +114,11 @@ vi.mock('./OutreachDetailsDrawer', () => ({
   OutreachDetailsDrawer: ({
     row,
     onResumeDraft,
+    onDuplicate,
   }: {
     row: HistoryRow | null
     onResumeDraft?: (row: HistoryRow) => void
+    onDuplicate?: (row: HistoryRow) => void
   }) =>
     row ? (
       <div data-testid="details-drawer">
@@ -97,6 +126,11 @@ vi.mock('./OutreachDetailsDrawer', () => ({
         <button type="button" onClick={() => onResumeDraft?.(row)}>
           resume draft
         </button>
+        {onDuplicate && (
+          <button type="button" onClick={() => onDuplicate(row)}>
+            drawer duplicate
+          </button>
+        )}
       </div>
     ) : null,
 }))
@@ -149,6 +183,9 @@ vi.mock('app/dashboard/outreach/components/OutreachComposeDeepLink', () => ({
       </button>
     </>
   ),
+}))
+vi.mock('helpers/useSnackbar', () => ({
+  useSnackbar: () => ({ errorSnackbar: vi.fn(), successSnackbar: vi.fn() }),
 }))
 vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
   ...(await importOriginal<typeof import('helpers/analyticsHelper')>()),
@@ -657,5 +694,142 @@ describe('OutreachHubPage flow source', () => {
     expect(await screen.findByTestId('social-flow')).toHaveTextContent(
       'The pothole crew starts Monday.',
     )
+  })
+})
+
+describe('OutreachHubPage — duplicating and archiving from a row', () => {
+  const doneText: HistoryRow = {
+    id: 7,
+    createdAt: '2026-08-01T00:00:00Z',
+    outreachType: 'text',
+    name: 'Early voting reminder',
+    status: 'completed',
+  }
+  const doneCall: HistoryRow = {
+    id: 8,
+    createdAt: '2026-08-02T00:00:00Z',
+    outreachType: 'nativePhoneBanking',
+    name: 'Ward 2 calls',
+    status: 'completed',
+  }
+
+  beforeEach(() => {
+    mockUseMembershipState.mockReturnValue({
+      ready: true,
+      state: membership(),
+      tcrCompliance: null,
+    })
+    mockFetchOutreachDetail.mockReset()
+  })
+
+  const openRowMenu = async (name: string) => {
+    const row = within(desktopTable()).getByText(name).closest('tr')
+    await userEvent.click(
+      within(row as HTMLElement).getByRole('button', { name: 'More actions' }),
+    )
+  }
+
+  it('opens the text flow on a copy of the row, sourced as a duplicate', async () => {
+    api.mock('GET /v1/outreach', { status: 200, data: [doneText] })
+    mockFetchOutreachDetail.mockResolvedValue({ id: 7, name: doneText.name })
+    renderHub([doneText])
+
+    await openRowMenu('Early voting reminder')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Duplicate' }),
+    )
+
+    const flow = await screen.findByTestId('sms-flow')
+    expect(flow).toHaveTextContent('duplicating 7')
+    expect(flow).toHaveAttribute('data-source', 'duplicate')
+  })
+
+  it('duplicates from the drawer too', async () => {
+    api.mock('GET /v1/outreach', { status: 200, data: [doneText] })
+    mockFetchOutreachDetail.mockResolvedValue({ id: 7, name: doneText.name })
+    renderHub([doneText])
+
+    await userEvent.click(
+      within(desktopTable()).getByText('Early voting reminder'),
+    )
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'drawer duplicate' }),
+    )
+
+    expect(await screen.findByTestId('sms-flow')).toHaveTextContent(
+      'duplicating 7',
+    )
+    expect(screen.queryByTestId('details-drawer')).not.toBeInTheDocument()
+  })
+
+  it("seeds phone banking with the list's script and a Duplicate name", async () => {
+    api.mock('GET /v1/outreach', { status: 200, data: [doneCall] })
+    mockFetchOutreachDetail.mockResolvedValue({
+      id: 8,
+      name: doneCall.name,
+      phoneBankingListId: 31,
+      voterFileFilterId: 12,
+    })
+    api.mock('GET /v1/phone-banking/lists/:id', {
+      status: 200,
+      data: {
+        id: 31,
+        name: 'Ward 2 calls',
+        script: 'Hi, this is Dana.',
+        sheetCount: 1,
+        purpose: 'custom',
+        createdAt: new Date('2026-08-02T00:00:00Z'),
+        entries: [],
+        isServe: false,
+        civicPanelOnly: false,
+      },
+    })
+    renderHub([doneCall])
+
+    await openRowMenu('Ward 2 calls')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Duplicate' }),
+    )
+
+    const flow = await screen.findByTestId('phone-banking-flow')
+    expect(flow).toHaveTextContent(
+      'Duplicate - Ward 2 calls | Hi, this is Dana. | 12',
+    )
+    expect(flow).toHaveAttribute('data-source', 'duplicate')
+  })
+
+  it('archives a finished row from its menu', async () => {
+    api.mock('GET /v1/outreach', { status: 200, data: [doneText] })
+    api.mock('PATCH /v1/outreach/:id/archive', {
+      status: 200,
+      data: { id: 7, archivedAt: new Date('2026-12-01T00:00:00Z') },
+    })
+    renderHub([doneText])
+
+    await openRowMenu('Early voting reminder')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Move to archive' }),
+    )
+
+    await waitFor(() =>
+      expect(
+        within(desktopTable()).queryByText('Early voting reminder'),
+      ).not.toBeInTheDocument(),
+    )
+  })
+
+  it('offers no archive on a scheduled row', async () => {
+    const scheduled: HistoryRow = { ...doneText, status: 'paid' }
+    api.mock('GET /v1/outreach', { status: 200, data: [scheduled] })
+    renderHub([scheduled])
+
+    await openRowMenu('Early voting reminder')
+
+    expect(
+      await screen.findByRole('menuitem', { name: 'Duplicate' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Move to archive' }),
+    ).not.toBeInTheDocument()
   })
 })
