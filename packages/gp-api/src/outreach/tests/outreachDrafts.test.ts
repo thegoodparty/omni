@@ -1443,3 +1443,272 @@ describe('resuming a draft', () => {
     expect(row.date).toBeNull()
   })
 })
+
+/**
+ * A paid campaign saves a draft for every send it builds ahead of time, with
+ * the day it plans to send it. The planned time is never the send's date: the
+ * send and hold sweeps read `date`, and a draft is not a send.
+ */
+describe('drafts for a paid campaign', () => {
+  const PLANNED = '2026-12-15T15:00:00.000Z'
+
+  beforeEach(async () => {
+    await service.prisma.campaign.update({
+      where: { id: CAMPAIGN_ID },
+      data: { isPro: true },
+    })
+  })
+
+  const createPlannedP2pDraft = (name: string) => {
+    const form = new FormData()
+    form.append('outreachType', 'p2p')
+    form.append('name', name)
+    form.append('voterFileFilterId', String(filterId))
+    form.append(
+      'script',
+      'Hi {first_name}, this is Jane. Reply STOP to opt out.',
+    )
+    form.append('plannedSendAt', PLANNED)
+    form.append('file', Buffer.from('fake-image-bytes'), {
+      filename: 'image.png',
+      contentType: 'image/png',
+    })
+    return postForm(form)
+  }
+
+  it('saves a second texting draft instead of 409ing', async () => {
+    const first = await createPlannedP2pDraft('Early vote reminder')
+    const second = await createPlannedP2pDraft('Election day reminder')
+
+    expect(first.status).toBe(HttpStatus.CREATED)
+    expect(second.status).toBe(HttpStatus.CREATED)
+    expect(second.data.id).not.toBe(first.data.id)
+    expect(
+      await service.prisma.outreach.count({
+        where: { campaignId: CAMPAIGN_ID, status: OutreachStatus.draft },
+      }),
+    ).toBe(2)
+  })
+
+  it('keeps the planned send time apart from the send date', async () => {
+    const res = await createPlannedP2pDraft('Early vote reminder')
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    expect(res.data.plannedSendAt).toBe(PLANNED)
+    expect(res.data.date).toBeNull()
+    const row = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: res.data.id },
+    })
+    expect(row.plannedSendAt?.toISOString()).toBe(PLANNED)
+    expect(row.date).toBeNull()
+  })
+
+  it('keeps the planned send time on a robocall draft', async () => {
+    const res = await service.client.post(
+      '/v1/outreach/drafts',
+      { ...robocallDraftBody(), plannedSendAt: PLANNED },
+      orgHeaders(),
+    )
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    expect(res.data.plannedSendAt).toBe(PLANNED)
+    expect(res.data.date).toBeNull()
+  })
+})
+
+describe('PUT /v1/outreach/drafts/:id', () => {
+  const NEW_IMAGE_KEY = 'scheduled-campaign/jane-doe/p2p/draft/new-image.png'
+
+  const putForm = (id: number, form: FormData) =>
+    service.client.put(`/v1/outreach/drafts/${id}`, form, {
+      headers: { ...orgHeaders().headers, ...form.getHeaders() },
+    })
+
+  const p2pUpdateForm = (withImage: boolean) => {
+    const form = new FormData()
+    form.append('outreachType', 'p2p')
+    form.append('name', 'Renamed texts')
+    form.append('voterFileFilterId', String(filterId))
+    form.append('script', 'Hi {first_name}, Jane again. Reply STOP to opt out.')
+    form.append('plannedSendAt', '2026-12-15T15:00:00.000Z')
+    if (withImage) {
+      form.append('file', Buffer.from('new-image-bytes'), {
+        filename: 'new-image.png',
+        contentType: 'image/png',
+      })
+    }
+    return form
+  }
+
+  it('replaces what the candidate built and keeps the image', async () => {
+    const created = await createP2pDraft()
+    uploadFile.mockClear()
+
+    const res = await putForm(created.data.id, p2pUpdateForm(false))
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.name).toBe('Renamed texts')
+    expect(res.data.script).toContain('Jane again')
+    expect(res.data.plannedSendAt).toBe('2026-12-15T15:00:00.000Z')
+    expect(res.data.imageUrl).toBe(`https://${ASSET_DOMAIN}/${IMAGE_KEY}`)
+    expect(res.data.status).toBe(OutreachStatus.draft)
+    expect(uploadFile).not.toHaveBeenCalled()
+    const row = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: created.data.id },
+    })
+    expect(row.message).toBe(row.script)
+    expect(row.date).toBeNull()
+  })
+
+  it('swaps in a new image and deletes the old one', async () => {
+    const created = await createP2pDraft()
+    uploadFile.mockResolvedValueOnce(`https://${ASSET_DOMAIN}/${NEW_IMAGE_KEY}`)
+    deleteObject.mockClear()
+
+    const res = await putForm(created.data.id, p2pUpdateForm(true))
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.imageUrl).toBe(`https://${ASSET_DOMAIN}/${NEW_IMAGE_KEY}`)
+    expect(deleteObject).toHaveBeenCalledWith(ASSET_DOMAIN, IMAGE_KEY)
+  })
+
+  it('409s a draft that is already being sent, deleting the image it uploaded', async () => {
+    const created = await createP2pDraft()
+    await service.prisma.outreach.update({
+      where: { id: created.data.id },
+      data: { status: OutreachStatus.pending_payment },
+    })
+    uploadFile.mockResolvedValueOnce(`https://${ASSET_DOMAIN}/${NEW_IMAGE_KEY}`)
+    deleteObject.mockClear()
+
+    const res = await putForm(created.data.id, p2pUpdateForm(true))
+
+    expect(res.status).toBe(HttpStatus.CONFLICT)
+    expect(deleteObject).toHaveBeenCalledWith(
+      ASSET_DOMAIN,
+      expect.stringMatching(/new-image\.png$/),
+    )
+    const row = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: created.data.id },
+    })
+    expect(row.name).toBe('Weekend texts')
+  })
+
+  it("404s another campaign's draft", async () => {
+    await service.prisma.organization.create({
+      data: {
+        slug: 'other-campaign-org',
+        ownerId: service.user.id,
+        positionId: 'pos-3',
+      },
+    })
+    const otherCampaign = await service.prisma.campaign.create({
+      data: {
+        id: CAMPAIGN_ID + 1,
+        organizationSlug: 'other-campaign-org',
+        userId: service.user.id,
+        slug: 'john-roe',
+        details: {},
+        data: {},
+      },
+    })
+    const foreignDraft = await service.prisma.outreach.create({
+      data: {
+        campaignId: otherCampaign.id,
+        organizationSlug: 'other-campaign-org',
+        outreachType: OutreachType.p2p,
+        status: OutreachStatus.draft,
+        name: 'Not yours',
+      },
+    })
+
+    const res = await putForm(foreignDraft.id, p2pUpdateForm(false))
+
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+    const row = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: foreignDraft.id },
+    })
+    expect(row.name).toBe('Not yours')
+  })
+
+  it('updates a robocall draft and keeps its recording', async () => {
+    const created = await service.client.post(
+      '/v1/outreach/drafts',
+      robocallDraftBody(),
+      orgHeaders(),
+    )
+    deleteObject.mockClear()
+
+    const res = await service.client.put(
+      `/v1/outreach/drafts/${created.data.id}`,
+      {
+        ...robocallDraftBody(),
+        name: 'Renamed robocall',
+        callbackNumber: '+15125550199',
+      },
+      orgHeaders(),
+    )
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.name).toBe('Renamed robocall')
+    expect(res.data.robocall?.audioKey).toBe(AUDIO_KEY)
+    expect(res.data.robocall?.callbackNumber).toBe('+15125550199')
+    expect(deleteObject).not.toHaveBeenCalled()
+  })
+
+  it('swaps in a new robocall recording once it passed compliance, deleting the old one', async () => {
+    const newAudioKey = `robocall/${CAMPAIGN_ID}/second-clip.webm`
+    await service.prisma.robocallComplianceResult.create({
+      data: {
+        audioKey: newAudioKey,
+        passed: true,
+        checkedAt: new Date(),
+        audioEtag: AUDIO_ETAG,
+      },
+    })
+    const created = await service.client.post(
+      '/v1/outreach/drafts',
+      robocallDraftBody(),
+      orgHeaders(),
+    )
+    deleteObject.mockClear()
+
+    const res = await service.client.put(
+      `/v1/outreach/drafts/${created.data.id}`,
+      { ...robocallDraftBody(), audioKey: newAudioKey },
+      orgHeaders(),
+    )
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.robocall?.audioKey).toBe(newAudioKey)
+    expect(deleteObject).toHaveBeenCalledWith(expect.any(String), AUDIO_KEY)
+    expect(
+      await service.prisma.robocallComplianceResult.findUnique({
+        where: { audioKey: AUDIO_KEY },
+      }),
+    ).toBeNull()
+  })
+
+  it('refuses a robocall recording that never passed compliance', async () => {
+    const created = await service.client.post(
+      '/v1/outreach/drafts',
+      robocallDraftBody(),
+      orgHeaders(),
+    )
+
+    const res = await service.client.put(
+      `/v1/outreach/drafts/${created.data.id}`,
+      {
+        ...robocallDraftBody(),
+        audioKey: `robocall/${CAMPAIGN_ID}/never-checked.webm`,
+      },
+      orgHeaders(),
+    )
+
+    expect(res.status).toBeGreaterThanOrEqual(400)
+    const satellite = await service.prisma.outreachRobocall.findUniqueOrThrow({
+      where: { outreachId: created.data.id },
+    })
+    expect(satellite.audioKey).toBe(AUDIO_KEY)
+  })
+})

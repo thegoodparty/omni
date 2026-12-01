@@ -1,7 +1,8 @@
 import { z } from 'zod'
 
-// Only the two paid channels can be drafted: a candidate who cannot send yet
-// keeps the work instead of losing it at the pay step.
+// Only the two paid channels can be drafted here: a candidate who cannot send
+// yet keeps the work instead of losing it at the pay step, and a paid one keeps
+// it to finish later.
 export const OUTREACH_DRAFT_TYPES = ['p2p', 'robocall'] as const
 
 // Multipart carries every field as a string (a p2p draft sends its image on
@@ -22,6 +23,9 @@ export const CreateOutreachDraftRequestSchema = z
     // with the draft the candidate saved from the hub nor replaces it, and
     // saving again under the same key updates that one row.
     proposalKey: z.string().uuid().optional(),
+    // When a paid candidate plans to send it. A draft is not scheduled, so
+    // this never becomes the send's date until the resume schedules it.
+    plannedSendAt: z.coerce.date().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.outreachType === 'robocall' && data.proposalKey) {
@@ -53,6 +57,23 @@ export const CreateOutreachDraftRequestSchema = z
 
 export type CreateOutreachDraftRequest = z.infer<
   typeof CreateOutreachDraftRequestSchema
+>
+
+// The flow saves its draft again on every step, so an update replaces the
+// whole draft. A texting draft keeps its image unless a new one rides along.
+// A chat card's keyed draft is updated through its key on create instead.
+export const UpdateOutreachDraftRequestSchema =
+  CreateOutreachDraftRequestSchema.superRefine((data, ctx) => {
+    if (data.proposalKey) {
+      ctx.addIssue({
+        path: ['proposalKey'],
+        code: z.ZodIssueCode.custom,
+        message: 'proposalKey is not accepted on a draft update',
+      })
+    }
+  })
+export type UpdateOutreachDraftRequest = z.infer<
+  typeof UpdateOutreachDraftRequestSchema
 >
 
 // The 409 body when a draft of that type already exists (one unkeyed draft per

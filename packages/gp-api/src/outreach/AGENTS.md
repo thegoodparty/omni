@@ -90,8 +90,18 @@ audience as it is then. `OutreachDetail.robocall` exposes exactly the two
 satellite fields a resume cannot re-derive — `audioKey` and `callbackNumber`
 — because the resume's own `POST /outreach/robocall` has to send them back;
 the rest of the satellite is billing and settlement state no client reads.
-One active draft per type per campaign, so the wizard resumes rather than
-accumulating half-built sends. A texting draft written from a chat card
+A free campaign keeps one active draft per type, so the wizard resumes rather
+than accumulating half-built sends. A Pro campaign (`campaign.isPro`) is not
+capped: it saves a draft for every send it builds ahead of time. A draft may
+carry `plannedSendAt`, the day the candidate plans to send it; it is its own
+column and never `date`, because the send and hold sweeps read `date` and a
+draft is not a send (`docs/adr/2026-12-01-outreach-draft-planned-send-at-is-its-own-column.md`).
+`PUT /outreach/drafts/:id` replaces a draft's fields in place (the flow saves
+on every step and on Exit): a texting draft keeps its image unless a new file
+rides along, and a robocall draft's new recording is compliance-checked like a
+new draft's, the old one deleted once the row points at the new one. The
+write is guarded on `status: draft`, so a draft already converted to a send
+is a 409, and another campaign's row a 404. A texting draft written from a chat card
 (`proposalKey` on the request, p2p only) is outside that cap and has its own
 slot under the key, so it neither 409s into the hub's draft nor replaces it:
 saving the same card again updates its row in place (the superseded image is
