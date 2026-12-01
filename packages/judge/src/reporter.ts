@@ -340,8 +340,8 @@ export type PairwiseSuiteResult = {
   notJudged: NotJudgedAttempt[]
 }
 
-// An annotation is JSON that already went through `redactSecrets`, so one can
-// come back unreadable; a report that threw would lose the whole run's results.
+// An annotation is JSON this reporter writes, but a run can hand it one it
+// cannot parse, so a report that threw would lose the whole run's results.
 const parseJson = (message: string): unknown => {
   try {
     return JSON.parse(message)

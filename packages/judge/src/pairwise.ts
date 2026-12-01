@@ -1,11 +1,8 @@
 import type { afterAll, beforeAll } from 'vitest'
 import {
-  annotateRedacted,
   annotateWith,
   suiteVerdictAnnotation,
   excerpt,
-  redactSecrets,
-  redactedJson,
   renderValue,
   type Annotate,
 } from './annotation'
@@ -181,9 +178,7 @@ export const registerPairwiseSuite = <Input>(
       ])
       const failures = reachability.filter((arm) => !arm.ok)
       if (failures.length)
-        throw new Error(
-          redactSecrets(failures.map((arm) => arm.detail).join('\n')),
-        )
+        throw new Error(failures.map((arm) => arm.detail).join('\n'))
       watch = createArmWatch({ base: urls.base, candidate: urls.candidate })
       await watch.start()
     }, 90_000)
@@ -193,7 +188,6 @@ export const registerPairwiseSuite = <Input>(
         theCase.id,
         async (context) => {
           const annotate = annotateWith(context)
-          const annotateJson = annotateRedacted(context)
           const armWatch = watch!
           const grading = theCase.grading ?? {}
           const dimensions = Object.entries({
@@ -257,8 +251,8 @@ export const registerPairwiseSuite = <Input>(
                     handled,
                     changes,
                   } of pair.orders) {
-                    await annotateJson(
-                      redactedJson({
+                    await annotate(
+                      JSON.stringify({
                         attempt,
                         aArm,
                         reasoning,
@@ -268,8 +262,8 @@ export const registerPairwiseSuite = <Input>(
                       'pairwise-order',
                     )
                   }
-                  await annotateJson(
-                    redactedJson({
+                  await annotate(
+                    JSON.stringify({
                       attempt,
                       changes: pair.changes,
                       disagreements: pair.disagreements,
@@ -348,11 +342,9 @@ export const registerPairwiseSuite = <Input>(
       })
       Object.assign(task.meta, {
         pairwiseVerdict: suiteVerdictAnnotation(verdict),
-        // Redacted per string, not after stringify: the broad pattern would eat
-        // the `n` of an escaped newline and leave invalid JSON.
         pairwiseNotJudged: {
           type: 'pairwise-not-judged',
-          message: redactedJson(notJudged),
+          message: JSON.stringify(notJudged),
         },
         pairwiseArms: armWatch?.seen() ?? { base: [], candidate: [] },
         pairwiseVoid: voided,
