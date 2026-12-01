@@ -1900,8 +1900,7 @@ describe('RobocallFlow', () => {
       )
     })
 
-    it('re-enters pay after Back without resending the converted draft', async () => {
-      const creates: Array<{ draftOutreachId?: number }> = []
+    const mockConvert = (creates: Array<{ draftOutreachId?: number }>) =>
       api.mock('POST /v1/outreach/robocall', ({ body }) => {
         creates.push(body)
         return {
@@ -1918,6 +1917,41 @@ describe('RobocallFlow', () => {
           },
         }
       })
+
+    it('hands the call back as a draft on Back from pay, then converts it again', async () => {
+      const creates: Array<{ draftOutreachId?: number }> = []
+      mockConvert(creates)
+      const returned: string[] = []
+      api.mock(
+        'POST /v1/outreach/robocall/:outreachId/return-to-draft',
+        ({ params }) => {
+          returned.push(params.outreachId)
+          return { status: 200, data: { returned: true } }
+        },
+      )
+      mockSaveCardIntent()
+
+      await gotoReview()
+      await enterPay()
+      await waitFor(() => expect(creates).toHaveLength(1))
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      await screen.findByRole('button', { name: 'Continue to payment' })
+      expect(returned).toEqual(['91'])
+      await enterPay()
+      await waitFor(() => expect(creates).toHaveLength(2))
+
+      expect(creates[1]).toEqual(
+        expect.objectContaining({ draftOutreachId: 91 }),
+      )
+    })
+
+    it('re-enters pay without the id when the call could not go back', async () => {
+      const creates: Array<{ draftOutreachId?: number }> = []
+      mockConvert(creates)
+      api.mock('POST /v1/outreach/robocall/:outreachId/return-to-draft', {
+        status: 200,
+        data: { returned: false },
+      })
       let updates = 0
       api.mock('PUT /v1/outreach/drafts/:id', () => {
         updates += 1
@@ -1933,17 +1967,35 @@ describe('RobocallFlow', () => {
       await enterPay()
       await waitFor(() => expect(creates).toHaveLength(2))
 
-      expect(creates[0]).toEqual(
-        expect.objectContaining({ draftOutreachId: 91 }),
-      )
       expect(creates[1]).not.toHaveProperty('draftOutreachId')
-
       await user.click(screen.getByRole('button', { name: 'Back' }))
       await screen.findByRole('button', { name: 'Continue to payment' })
       await user.click(screen.getByRole('button', { name: /Exit/ }))
-
       await waitFor(() => expect(onClose).toHaveBeenCalled())
       expect(updates).toBe(0)
+    })
+
+    it('saves the call as a draft on Exit from the pay step', async () => {
+      const creates: Array<{ draftOutreachId?: number }> = []
+      mockConvert(creates)
+      const returned: string[] = []
+      api.mock(
+        'POST /v1/outreach/robocall/:outreachId/return-to-draft',
+        ({ params }) => {
+          returned.push(params.outreachId)
+          return { status: 200, data: { returned: true } }
+        },
+      )
+      mockSaveCardIntent()
+      const onClose = vi.fn()
+
+      await gotoReview('Persuade likely voters', onClose)
+      await enterPay()
+      await waitFor(() => expect(creates).toHaveLength(1))
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(returned).toEqual(['91'])
     })
 
     it('closes on Exit with the draft saved, and no discard prompt', async () => {

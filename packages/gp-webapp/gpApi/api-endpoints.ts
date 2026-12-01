@@ -145,6 +145,7 @@ import type {
   RobocallAuthorizeResponse,
   RobocallPromoApplyRequest,
   RobocallPromoStateResponse,
+  RobocallReturnToDraftResponse,
   PhoneBankingCreate,
   PhoneBankingCreateResponse,
   PeoplePrecinctsResponse,
@@ -986,6 +987,11 @@ export type APIEndpoints = {
   'POST /v1/outreach/robocall/:outreachId/promo': {
     Request: RobocallPromoApplyRequest
     Response: RobocallPromoStateResponse
+  }
+
+  'POST /v1/outreach/robocall/:outreachId/return-to-draft': {
+    Request: {}
+    Response: RobocallReturnToDraftResponse
   }
 
   'DELETE /v1/outreach/robocall/:outreachId/promo': {

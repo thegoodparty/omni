@@ -91,6 +91,7 @@ import { OutreachRobocallHoldRecoveryService } from './services/outreachRobocall
 import { RobocallOrphanedCampaignService } from './services/robocallOrphanedCampaign.service'
 import { OutreachRobocallCallhubCleanupService } from './services/outreachRobocallCallhubCleanup.service'
 import { OutreachRobocallDeferredHoldService } from './services/outreachRobocallDeferredHold.service'
+import { OutreachRobocallReturnToDraftService } from './services/outreachRobocallReturnToDraft.service'
 import { OutreachRobocallStrandedService } from './services/outreachRobocallStranded.service'
 import { OutreachRobocallStagingService } from './services/outreachRobocallStaging.service'
 import { OutreachRobocallSendService } from './services/outreachRobocallSend.service'
@@ -254,6 +255,7 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
     OutreachRobocallHoldRecoveryService,
     RobocallOrphanedCampaignService,
     OutreachRobocallCallhubCleanupService,
+    OutreachRobocallReturnToDraftService,
     OutreachRobocallDeferredHoldService,
     OutreachRobocallStrandedService,
     OutreachRobocallStagingService,

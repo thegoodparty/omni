@@ -1295,6 +1295,84 @@ describe('resuming a draft', () => {
     expect(satellite.settleState).toBe(RobocallSettleState.pending_payment)
   })
 
+  describe('leaving checkout unpaid', () => {
+    const returnToDraft = (id: number) =>
+      service.client.post(
+        `/v1/outreach/robocall/${id}/return-to-draft`,
+        {},
+        orgHeaders(),
+      )
+
+    const reachCheckout = async () => {
+      const draft = await createRobocallDraft()
+      const res = await postRobocall({
+        ...robocallCreateBody(),
+        draftOutreachId: draft.data.id,
+      })
+      expect(res.status).toBe(HttpStatus.CREATED)
+      return draft.data.id as number
+    }
+
+    it('puts the robocall back in drafts, planned for the day it was headed', async () => {
+      const id = await reachCheckout()
+
+      const res = await returnToDraft(id)
+
+      expect(res.data).toEqual({ returned: true })
+      const row = await service.prisma.outreach.findUniqueOrThrow({
+        where: { id },
+        include: { robocall: true },
+      })
+      expect(row.status).toBe(OutreachStatus.draft)
+      expect(row.date).toBeNull()
+      expect(row.plannedSendAt?.toISOString()).toBe(sendAt)
+      expect(row.robocall?.settleState).toBe(RobocallSettleState.draft)
+
+      const list = await service.client.get('/v1/outreach', orgHeaders())
+      expect(list.data.map((o: { id: number }) => o.id)).toContain(id)
+    })
+
+    it('can be taken to checkout again once it is back', async () => {
+      const id = await reachCheckout()
+      await returnToDraft(id)
+
+      const again = await postRobocall({
+        ...robocallCreateBody(),
+        draftOutreachId: id,
+      })
+
+      expect(again.status).toBe(HttpStatus.CREATED)
+    })
+
+    it('leaves a robocall that has a card on it at checkout', async () => {
+      const id = await reachCheckout()
+      await service.prisma.outreachRobocall.update({
+        where: { outreachId: id },
+        data: { paymentMethodId: 'pm_saved' },
+      })
+
+      const res = await returnToDraft(id)
+
+      expect(res.data).toEqual({ returned: false })
+      const row = await service.prisma.outreach.findUniqueOrThrow({
+        where: { id },
+      })
+      expect(row.status).toBe(OutreachStatus.pending_payment)
+    })
+
+    it("does not touch another campaign's robocall", async () => {
+      const id = await reachCheckout()
+      await service.prisma.outreach.update({
+        where: { id },
+        data: { campaignId: null },
+      })
+
+      const res = await returnToDraft(id)
+
+      expect(res.data).toEqual({ returned: false })
+    })
+  })
+
   // A declined pay-time hold leaves the row pending_payment + hold_failed. The
   // self-serve resend re-enters this SAME convert path with a fresh future
   // date and re-derived billing, but the satellite STAYS hold_failed until a

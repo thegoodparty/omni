@@ -131,6 +131,20 @@ has touched (`updatedAt`) for `DRAFT_RETENTION_DAYS` (90), skipping one whose
 `plannedSendAt` is still to come; each re-reads its row and deletes it via
 that same teardown, so one row's failure retries on its own.
 
+A robocall that reached checkout from a draft and was left unpaid goes back
+to being one (`OutreachRobocallReturnToDraftService`): `POST
+/outreach/robocall/:outreachId/return-to-draft` when the candidate leaves the
+pay step, and the hourly `robocallAbandonedCheckoutSweep` for one idle past
+`ABANDONED_CHECKOUT_HOURS` (2). Both take a Pro campaign's row only while no
+money has touched it (satellite `pending_payment` with no payment method,
+authorization, charge or redeemed promo), as a CAS on the satellite, so a card
+or hold landing first leaves it a checkout; the spine goes back to `draft`
+with `date` moved to `plannedSendAt` and any credit reserve released
+(`docs/adr/2026-12-01-unpaid-robocall-checkout-returns-to-draft.md`). A text
+needs none of this: a Pro candidate's reopened text sends as its own row
+naming the draft, and converts in place only when the webapp could not load
+the draft's image.
+
 Resume converts that row IN PLACE, never inserting a second one: `POST
 /outreach` with `draftOutreachId` (p2p, no file — the row's saved `imageUrl`
 stands) and `POST /outreach/robocall` with `draftOutreachId` re-run the
