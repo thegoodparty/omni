@@ -28,6 +28,10 @@ import {
 } from '../tasks/schemas/completeTaskBody.schema'
 import { CampaignTrackerTaskResponseSchema } from './schemas/trackerTaskResponse.schema'
 import { SkipTaskBody, skipTaskBodySchema } from './schemas/skipTaskBody.schema'
+import {
+  RescheduleTaskBody,
+  rescheduleTaskBodySchema,
+} from './schemas/rescheduleTaskBody.schema'
 
 @Controller('campaigns/tracker-tasks')
 @UseCampaign()
@@ -88,6 +92,16 @@ export class CampaignTrackerController {
     @Body(new ZodValidationPipe(skipTaskBodySchema)) { reason }: SkipTaskBody,
   ) {
     return this.trackerTasksService.skipTask(campaign, id, reason)
+  }
+
+  @Put('reschedule/:id')
+  async rescheduleTask(
+    @ReqCampaign() campaign: Campaign,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(rescheduleTaskBodySchema))
+    body: RescheduleTaskBody,
+  ) {
+    return this.trackerTasksService.rescheduleTask(campaign, id, body)
   }
 
   @Delete('skip/:id')

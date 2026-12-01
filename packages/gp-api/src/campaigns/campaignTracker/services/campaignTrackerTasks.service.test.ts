@@ -77,6 +77,7 @@ const makeService = () => {
     s3 as never,
     slack as never,
     storyState as never,
+    { track: vi.fn().mockResolvedValue(undefined) } as never,
   )
   Object.defineProperty(service, '_prisma', { value: prisma })
   Object.assign(service, {

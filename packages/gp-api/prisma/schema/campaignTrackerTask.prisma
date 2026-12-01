@@ -29,6 +29,9 @@ model CampaignTrackerTask {
   skipReason          TrackerTaskSkipReason? @map("skip_reason")
   skippedAt           DateTime?              @map("skipped_at")
   snoozedUntil        DateTime?              @map("snoozed_until")
+  // Set when the candidate picks the task's date themselves. From then on the
+  // date is theirs: the timeline alignment on read leaves it alone.
+  rescheduledAt       DateTime?              @map("rescheduled_at")
   // The run that generated this row, on either engine. Null on the static and
   // outreach rows, and on every generation written before this column existed.
   // A run appends at most once, which is what makes a retry a no-op.

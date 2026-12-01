@@ -8,6 +8,9 @@ import {
   differenceInCalendarDays,
   differenceInCalendarWeeks,
   format,
+  isAfter,
+  isBefore,
+  subDays,
 } from 'date-fns'
 import { formatInTimeZone } from 'date-fns-tz'
 import { z } from 'zod'
@@ -41,6 +44,7 @@ import {
   nextMondayUtcMidnight,
   getMidnightForDate,
   parseIsoDateAsUTC,
+  toDateOnlyString,
 } from 'src/shared/util/date.util'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { ModuleRef } from '@nestjs/core'
@@ -57,6 +61,8 @@ import { getUserFullName } from '@/users/util/users.util'
 import { serializeWebsiteIssues } from '@/websites/util/serializeWebsiteIssues.util'
 import { serializeWebsiteBio } from '@/websites/util/serializeWebsiteBio.util'
 import { CampaignStoryStateService } from '@/campaignStory/services/campaignStoryState.service'
+import { AnalyticsService } from '@/analytics/analytics.service'
+import { EVENTS } from 'src/vendors/segment/segment.types'
 import { smsComplianceWindow } from '@/campaigns/util/eligibility.util'
 import {
   TRACKER_GENERATION_ADVISORY_LOCK_KEY,
@@ -64,6 +70,7 @@ import {
   VOTER_GOALS_ADVISORY_LOCK_KEY,
 } from '../../campaigns.consts'
 import { CompleteTaskBodySchema } from '../../tasks/schemas/completeTaskBody.schema'
+import { RescheduleTaskBody } from '../schemas/rescheduleTaskBody.schema'
 import {
   BALLOT_ACCESS_TASK_TITLES,
   buildBallotAccessTrackerTaskRows,
@@ -144,6 +151,7 @@ export class CampaignTrackerTasksService extends createPrismaBase(
     private readonly s3: S3Service,
     private readonly slack: SlackService,
     private readonly storyState: CampaignStoryStateService,
+    private readonly analytics: AnalyticsService,
   ) {
     super()
   }
@@ -479,6 +487,7 @@ export class CampaignTrackerTasksService extends createPrismaBase(
         completed: true,
         isDefaultTask: true,
         skipReason: true,
+        rescheduledAt: true,
       },
     })
     const start = trackerTimelineStart(rows)
@@ -498,6 +507,7 @@ export class CampaignTrackerTasksService extends createPrismaBase(
       if (
         row.completed ||
         row.skipReason === 'later' ||
+        row.rescheduledAt ||
         !entry ||
         !(
           TIMELINE_DATED_KINDS.has(entry.timing.kind) ||
@@ -1376,6 +1386,68 @@ export class CampaignTrackerTasksService extends createPrismaBase(
         ...(reason === 'later' ? { date: trackerTaskPutOffDate(now) } : {}),
       },
     })
+  }
+
+  // The candidate picks the task's date. Like a put-off, the date is theirs
+  // from then on (alignTrackerTaskDates leaves it alone); unlike one, the task
+  // is not skipped, so a put-off it replaces is cleared.
+  async rescheduleTask(
+    campaign: Campaign,
+    id: string,
+    { date, source }: RescheduleTaskBody,
+  ) {
+    const task = await this.model.findFirst({
+      where: { campaignId: campaign.id, id },
+    })
+    if (!task) {
+      throw new NotFoundException(`Tracker task ${id} not found`)
+    }
+    if (task.completed) {
+      throw new BadRequestException(`Tracker task ${id} is already done`)
+    }
+    if (!canPutOffTask(task.title)) {
+      throw new BadRequestException(
+        `Tracker task ${id} is dated by fact and can't be rescheduled`,
+      )
+    }
+    const newDate = parseIsoDateAsUTC(date)
+    // A day of slack: the candidate's today can still be yesterday in UTC.
+    if (isBefore(newDate, subDays(getMidnightForDate(new Date()), 1))) {
+      throw new BadRequestException(`${date} has already passed`)
+    }
+    const electionDate = this.resolveElectionDate(campaign)
+    if (electionDate && isAfter(newDate, electionDate)) {
+      throw new BadRequestException(`${date} is after Election Day`)
+    }
+
+    const updated = await this.model.update({
+      where: { id: task.id },
+      data: {
+        date: newDate,
+        rescheduledAt: new Date(),
+        ...(task.skipReason === 'later'
+          ? { skipReason: null, skippedAt: null }
+          : {}),
+      },
+    })
+
+    void this.analytics
+      .track(campaign.userId, EVENTS.CampaignPlan.TaskRescheduled, {
+        campaignPlanTaskId: task.id,
+        taskTitle: task.title,
+        channel: task.flowType ?? undefined,
+        previousDate: toDateOnlyString(task.date),
+        newDate: date,
+        source,
+      })
+      .catch((err: unknown) =>
+        this.logger.error(
+          { err, campaignId: campaign.id, taskId: task.id },
+          'Task rescheduled emit failed',
+        ),
+      )
+
+    return updated
   }
 
   async unSkipTask({ id: campaignId }: Campaign, id: string) {
