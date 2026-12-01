@@ -1515,7 +1515,11 @@ export const RobocallFlow = ({
           // The pay step turns the saved draft into the send, a reopened one
           // or the one this flow saved as the candidate went.
           draftOutreachId={
-            resumed ? savedDraft?.id : (autosave.draftId ?? undefined)
+            resumed
+              ? savedDraft?.id
+              : draftConverted
+                ? undefined
+                : (autosave.draftId ?? undefined)
           }
           callbackNumber={callbackNumber}
           scheduledAt={scheduledAt}

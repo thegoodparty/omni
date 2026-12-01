@@ -1011,7 +1011,10 @@ export const SmsFlow = ({
     !managed &&
     !buildMode &&
     proposalLink === undefined &&
-    !scheduled
+    !scheduled &&
+    // A reopened draft is converted in place when review opens: from then on
+    // the row is the send, and a PUT to it 409s.
+    !(resumed && draftOutreachId !== null)
   const autosave = useDraftAutosave({
     enabled: autosavesDraft,
     open,

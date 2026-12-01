@@ -3485,6 +3485,35 @@ describe('SmsFlow', () => {
       expect(deleted).toEqual([])
     })
 
+    it('exits a reopened draft from review without saving over the converted row', async () => {
+      gateRef.set(CLEARED_GATE)
+      planFlagRef.enabled = true
+      campaignState.campaign.hasFreeTextsOffer = false
+      creditOverride.value = { active: true, balanceCents: 17500 }
+      const onClose = vi.fn()
+      render(
+        <SmsFlow
+          source="outreach_page"
+          open
+          onClose={onClose}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          tcrCompliance={TCR_FIXTURE}
+          resumeDraft={draftDetail()}
+        />,
+      )
+      await user.click(await screen.findByText('Pick a date'))
+      await user.click(await screen.findByRole('button', { name: dayName(4) }))
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      await screen.findByRole('button', { name: 'Schedule outreach' })
+      await waitFor(() => expect(vi.mocked(createOutreach)).toHaveBeenCalled())
+      vi.mocked(updateOutreachDraft).mockClear()
+
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(vi.mocked(updateOutreachDraft)).not.toHaveBeenCalled()
+    })
+
     it('opens a cleared draft at the schedule step and converts it', async () => {
       gateRef.set(CLEARED_GATE)
       render(
