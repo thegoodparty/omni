@@ -1358,6 +1358,12 @@ export {
   type ServeSocialSaveRequest,
   OutreachSocialDetailSchema,
   type OutreachSocialDetail,
+  SocialDraftStateSchema,
+  type SocialDraftState,
+  PhoneBankingDraftStateSchema,
+  type PhoneBankingDraftState,
+  OutreachDraftStateSchema,
+  type OutreachDraftState,
   OutreachDetailSchema,
   type OutreachDetail,
 } from './outreach/OutreachSocial.schema'
