@@ -77,17 +77,27 @@ const sweepExpired = (now: number): void => {
 const admit = async (): Promise<() => void> => {
   if (activeParses < MAX_CONCURRENT_PARSES) {
     activeParses += 1
-    return () => {
-      activeParses -= 1
-      waiting.shift()?.()
-    }
+  } else {
+    // FIFO, so a run that has been waiting is not starved by later arrivals.
+    // The releasing parse hands its slot over directly, so the count never
+    // dips while a waiter is being woken — decrementing first would let a new
+    // caller take the slot in the same turn and put us one over the cap.
+    await new Promise<void>((resolve) => waiting.push(resolve))
   }
-  // FIFO, so a run that has been waiting is not starved by later arrivals.
-  await new Promise<void>((resolve) => waiting.push(resolve))
-  activeParses += 1
+  // Released at most once. A double release would hand out a slot this caller
+  // never held, which is the same over-cap bug by another route.
+  let released = false
   return () => {
+    if (released) return
+    released = true
+    const next = waiting.shift()
+    if (next !== undefined) {
+      // Ownership transfers with the slot; `activeParses` is unchanged because
+      // the count already represents the waiter that is now running.
+      next()
+      return
+    }
     activeParses -= 1
-    waiting.shift()?.()
   }
 }
 

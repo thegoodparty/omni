@@ -280,135 +280,84 @@ describe('agendaPacketCache', () => {
     expect(agendaPacketCacheStats().activeParses).toBe(0)
   })
 
-  it('reports a document it cannot parse without caching the failure', async () => {
-    // The worker's own failure shape: it parsed nothing, so nothing is stored.
-    parsePdfTextInWorker.mockResolvedValue({
-      ok: false,
-      reason: 'parseFailed',
-      message: 'not a pdf',
+  it('hands the slot over without over-admitting a caller in the same turn', async () => {
+    // The precise interleaving, forced deterministically.
+    //
+    // `release()` used to decrement and then wake a waiter. Waking only queues
+    // the waiter's continuation as a microtask, so between the decrement and
+    // that continuation the count looked one short of the cap. Any `admit()`
+    // that ran in that gap took the free slot, and the waiter then incremented
+    // too — MAX + 1 parses at once. The older "admits at most" test cannot see
+    // it: every caller there starts in one tick.
+    //
+    // This one queues the newcomer's admit in exactly that microtask position:
+    // a microtask scheduled before `release()` runs is resumed before the
+    // waiter's continuation, so with a decrement-then-wake release the newcomer
+    // is admitted into the gap.
+    const gates: Array<() => void> = []
+    let peak = 0
+    const entered: string[] = []
+    let interloper: Promise<unknown> | undefined
+    let startInterloper: (() => void) | undefined
+    const interloperArmed = new Promise<void>((resolve) => {
+      startInterloper = resolve
     })
-    const bytes = vi.fn(async () => ok(pdfWith('not a pdf')))
-    expect(
-      await parsedPacket('run-1', 'upload:bad.pdf', bytes, SIGNAL),
-    ).toEqual({
-      ok: false,
-      reason: 'unreadable_pdf',
-    })
-    expect(agendaPacketCacheStats().entries).toBe(0)
-  })
 
-  it('parses once when the same source is requested concurrently', async () => {
-    // One step can ask for pages 1-10, 11-20 and 21-30 at once. Without an
-    // in-flight entry each of those downloads and parses the whole packet.
-    let resolveFetch: (() => void) | undefined
-    const gate = new Promise<void>((resolve) => {
-      resolveFetch = resolve
-    })
-    const bytes = vi.fn(async () => {
-      await gate
+    const bytesFor = (label: string) => async () => {
+      peak = Math.max(peak, agendaPacketCacheStats().activeParses)
+      entered.push(label)
+      await new Promise<void>((resolve) => gates.push(resolve))
       return ok(pdfWith('Packet'))
-    })
-
-    const calls = [0, 1, 2].map(() =>
-      parsedPacket('run-1', 'upload:a.pdf', bytes, SIGNAL),
-    )
-    resolveFetch?.()
-    const results = await Promise.all(calls)
-
-    expect(bytes).toHaveBeenCalledTimes(1)
-    expect(parsePdfTextInWorker).toHaveBeenCalledTimes(1)
-    // One parse, three answers: the later two are served from the same work.
-    expect(results.filter((r) => r.ok)).toHaveLength(3)
-    expect(agendaPacketCacheStats().entries).toBe(1)
-  })
-
-  it('caps five distinct sources requested at once', async () => {
-    // The cap used to be checked before any await, so five concurrent sources
-    // all saw room and all parsed.
-    const bytes = vi.fn(async () => ok(pdfWith('Packet')))
-    const results = await Promise.all(
-      Array.from({ length: MAX_PARSES_PER_RUN + 1 }, (_, index) =>
-        parsedPacket(
-          'run-1',
-          `url:https://city.gov/${index}.pdf`,
-          bytes,
-          SIGNAL,
-        ),
-      ),
-    )
-
-    expect(results.filter((r) => r.ok)).toHaveLength(MAX_PARSES_PER_RUN)
-    expect(results.filter((r) => !r.ok)).toHaveLength(1)
-    expect(bytes).toHaveBeenCalledTimes(MAX_PARSES_PER_RUN)
-  })
-
-  it('charges a failed source against the budget so it cannot retry forever', async () => {
-    parsePdfTextInWorker.mockResolvedValue({
-      ok: false,
-      reason: 'parseFailed',
-      message: 'truncated',
-    })
-    const bytes = vi.fn(async () => ok(pdfWith('Packet')))
-
-    // The same failing document, repeated: it is charged once and served from
-    // the cache's view of the budget rather than refetched each time.
-    for (let attempt = 0; attempt < MAX_PARSES_PER_RUN; attempt += 1) {
-      const result = await parsedPacket(
-        'run-1',
-        `url:https://city.gov/broken-${attempt}.pdf`,
-        bytes,
-        SIGNAL,
-      )
-      expect(result).toEqual({ ok: false, reason: 'unreadable_pdf' })
     }
-    const over = await parsedPacket(
-      'run-1',
-      'url:https://city.gov/one-more.pdf',
-      bytes,
+
+    // Cap the gate with two admitted parses, and queue a third behind them.
+    const first = parsedPacket(
+      'run-a',
+      'upload:a.pdf',
+      async () => {
+        peak = Math.max(peak, agendaPacketCacheStats().activeParses)
+        entered.push('a')
+        await new Promise<void>((resolve) => {
+          gates.push(resolve)
+          // Armed: the moment this one is let go, the newcomer is queued as a
+          // microtask, which lands ahead of the woken waiter's continuation.
+          void interloperArmed.then(() =>
+            queueMicrotask(() => {
+              interloper = parsedPacket(
+                'run-d',
+                'upload:d.pdf',
+                bytesFor('d'),
+                SIGNAL,
+              )
+            }),
+          )
+        })
+        return ok(pdfWith('Packet'))
+      },
       SIGNAL,
     )
-    // Past the budget, and the fetch is not even attempted.
-    expect(over).toEqual({ ok: false, reason: 'run_parse_limit' })
-    expect(bytes).toHaveBeenCalledTimes(MAX_PARSES_PER_RUN)
-  })
+    const second = parsedPacket('run-b', 'upload:b.pdf', bytesFor('b'), SIGNAL)
+    const queued = parsedPacket('run-c', 'upload:c.pdf', bytesFor('c'), SIGNAL)
 
-  it('abandons the download when the run is already cancelled', async () => {
-    const controller = new AbortController()
-    controller.abort()
-    const bytes = vi.fn(async () => ok(pdfWith('Packet')))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(gates).toHaveLength(MAX_CONCURRENT_PARSES)
 
-    const result = await parsedPacket(
-      'run-1',
-      'upload:a.pdf',
-      bytes,
-      controller.signal,
-    )
+    // Let the first parse go; its release wakes the queued waiter.
+    startInterloper?.()
+    gates[0]?.()
 
-    expect(result).toEqual({ ok: false, reason: 'cancelled' })
-    expect(bytes).not.toHaveBeenCalled()
-  })
-
-  it('admits at most MAX_CONCURRENT_PARSES at a time', async () => {
-    // The failure this exists to stop: 100 agent loops parsing 75 MB packets
-    // at once on the main thread of the task that also serves API traffic.
-    let active = 0
-    let peak = 0
-    const bytes = async () => {
-      active += 1
-      peak = Math.max(peak, active)
-      await new Promise((resolve) => setTimeout(resolve, 5))
-      active -= 1
-      return ok(pdfWith('Packet'))
+    for (let turn = 0; turn < 40; turn += 1) {
+      await Promise.resolve()
+      gates.splice(0).forEach((gate) => gate())
     }
+    await Promise.all([first, second, queued, interloper ?? Promise.resolve()])
 
-    await Promise.all(
-      Array.from({ length: MAX_CONCURRENT_PARSES + 3 }, (_, index) =>
-        parsedPacket(`run-${index}`, 'upload:a.pdf', bytes, SIGNAL),
-      ),
-    )
-
+    // The cap held at every observed moment. With a decrement-then-wake release
+    // this peaks at MAX + 1, because the newcomer is admitted into the gap.
     expect(peak).toBeLessThanOrEqual(MAX_CONCURRENT_PARSES)
     expect(agendaPacketCacheStats().activeParses).toBe(0)
+    expect(entered.length).toBeGreaterThanOrEqual(MAX_CONCURRENT_PARSES)
   })
 
   it('reports a document it cannot parse without caching the failure', async () => {
