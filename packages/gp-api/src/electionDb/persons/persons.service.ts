@@ -348,6 +348,20 @@ export class PersonsService extends createElectionDbBase(
     }
   }
 
+  // A district's precomputed density centroids, for a map with no one's
+  // address on it.
+  async getDistrictVoterDensityCells(
+    districtId: string,
+    resolution: number = DEFAULT_RESOLUTION,
+  ): Promise<VoterDensityCell[]> {
+    const rows = await this.client.districtVoterDensity.findMany({
+      where: { districtId, resolution },
+      select: { lat: true, lng: true, voterCount: true },
+      orderBy: [{ lat: Prisma.SortOrder.asc }, { lng: Prisma.SortOrder.asc }],
+    })
+    return rows.map((r) => ({ lat: r.lat, lng: r.lng, count: r.voterCount }))
+  }
+
   private pickOfficeHolderDistrict(
     officeHolders: {
       isCurrent: boolean | null

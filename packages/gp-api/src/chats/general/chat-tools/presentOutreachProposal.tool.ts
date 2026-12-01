@@ -51,7 +51,7 @@ const presentOutreachProposalInput = priorityProposalInputWithoutPanel.omit({
 // the flow, and the name rule is the one a drafted message kept missing.
 export const OUTREACH_MESSAGE_RULES = [
   'WHAT EACH CHANNEL NEEDS IN THE MESSAGE (the outreach flow checks these):',
-  `- Text: start with who is texting, signed as the official by full name and office, for example "this is Bryan Ortiz, your Asheville City Council Member." Never the first name alone. Never sign as a body or an office alone ("this is the City Council"), and never use a placeholder like [Name] or [your name]. Do not write a greeting or an opt-out line: the flow adds "Hello {{first_name}}," before it and "Reply STOP to opt out" after it. No link shorteners like bit.ly; paste the full web address. Keep it under 300 characters.`,
+  `- Text: start with who is texting, signed as the official by full name and office, for example "this is Bryan Ortiz, your Asheville City Council Member." Never the first name alone. Never sign as a body or an office alone ("this is the City Council"), and never use a placeholder like [Name] or [your name]. Do not write a greeting or an opt-out line: the flow adds "Hello {{first_name}}," before it and "Reply STOP to opt out" after it. No link shorteners like bit.ly; paste the full web address, with no period or comma right after it. Keep it under 300 characters.`,
   '- Phone banking: a script a volunteer reads aloud, opening with who they are calling for by the official\'s full name and office, for example "I am calling for Bryan Ortiz, your Asheville City Council Member." Never a placeholder for the official.',
   "- Social: a post in the official's own voice. No placeholders.",
   '- Door knocking: what to say at the door, in the same voice, naming the official the same way a call does.',
@@ -131,7 +131,7 @@ export const buildPresentOutreachProposalTool = (): LlmStreamTool<
 // lines a text's compliance check adds.
 export const WIN_OUTREACH_MESSAGE_RULES = [
   'WHAT EACH CHANNEL NEEDS IN THE MESSAGE (the outreach flow checks these):',
-  '- Text: start with who is texting: the candidate by full name and the office they are running for, for example "this is Renee Diaz, candidate for Asheville City Council." Never a placeholder like [Name] or [your name]. Do not write a greeting, a "Paid for by" line or an opt-out line: the flow adds "Hello {first_name}," before the message, and the "Paid for by" and "Reply STOP to opt out" lines after it. No link shorteners like bit.ly; paste the full web address. ' +
+  '- Text: start with who is texting: the candidate by full name and the office they are running for, for example "this is Renee Diaz, candidate for Asheville City Council." Never a placeholder like [Name] or [your name]. Do not write a greeting, a "Paid for by" line or an opt-out line: the flow adds "Hello {first_name}," before the message, and the "Paid for by" and "Reply STOP to opt out" lines after it. No link shorteners like bit.ly; paste the full web address, with no period or comma right after it. ' +
     `Keep it under 300 characters. The whole text, with the lines the flow adds, has to stay under ${SMS_COMPOSED_MAX_LENGTH}.`,
   '- Phone banking: a script a volunteer reads aloud, opening with who they are calling for by the candidate\'s first name and office, for example "I am calling for Renee, candidate for Asheville City Council." No "Paid for by" or opt-out line.',
   "- Social: a post in the candidate's own voice. No placeholders.",

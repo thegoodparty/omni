@@ -11,6 +11,7 @@ import { ProtectedContent } from '@/components/ProtectedContent'
 import { PERMISSIONS } from '@/lib/permissions'
 import { useUser } from '../context/UserContext'
 import { UserRole } from '@/shared/gpApi'
+import { stripeDashboardUrl } from '@/shared/util/stripeDashboard.util'
 
 const HUBSPOT_PORTAL_ID = '21589597'
 const HUBSPOT_CONTACT_URL = `https://app.hubspot.com/contacts/${HUBSPOT_PORTAL_ID}/record/0-1`
@@ -19,9 +20,13 @@ const AMPLITUDE_USERS_URL =
 
 interface UserSectionProps {
   isPro: boolean
+  stripeLivemode?: boolean
 }
 
-export function UserSection({ isPro }: UserSectionProps) {
+export function UserSection({
+  isPro,
+  stripeLivemode = false,
+}: UserSectionProps) {
   const {
     id,
     firstName,
@@ -32,7 +37,7 @@ export function UserSection({ isPro }: UserSectionProps) {
     metaData,
     roles = [] as UserRole[],
   } = useUser()
-  const { hubspotId, textNotifications } = metaData ?? {}
+  const { hubspotId, textNotifications, customerId } = metaData ?? {}
 
   return (
     <Grid columns={{ initial: '1', md: '2' }} gap="4">
@@ -70,6 +75,22 @@ export function UserSection({ isPro }: UserSectionProps) {
             </a>
           ) : (
             'No HubSpot ID'
+          )}
+        </DataRow>
+        <DataRow label="Stripe Customer">
+          {customerId ? (
+            <a
+              href={stripeDashboardUrl(
+                `customers/${customerId}`,
+                stripeLivemode
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {customerId}
+            </a>
+          ) : (
+            'No Stripe customer'
           )}
         </DataRow>
         <DataRow label="Amplitude Link">

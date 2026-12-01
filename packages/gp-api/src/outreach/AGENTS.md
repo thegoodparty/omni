@@ -426,6 +426,16 @@ outreach proposal can carry the same details as `event` (contracts
   the webapp composes around it. This reverses the 2026-09-02 rule that the
   footer is appended out of the model's and candidate's reach
   (`docs/features/message-composer.md`).
+- **A fresh Win SMS draft takes one of several templates for its
+  purpose.** The Candidate Success structure (`standard`) is one of them
+  (`util/smsDraftTemplates.util.ts`, `pickSmsDraftTemplate`), because one
+  structure per purpose made every candidate's text read alike. It is random
+  unless the request names one: a tone change sends back the template on
+  screen so only the tone changes. The response carries the template for
+  analytics. With `listId` the draft also gets
+  `OutreachComposeContextService.buildAudienceContext`: the list's name, ages
+  and turnout, and the last text that list received from the campaign, with
+  an instruction not to repeat it. Improve gets neither.
 - **The candidate a message identifies is the campaign OWNER, never the
   requester.** With team accounts, `@ReqUser()` can be a Campaign Manager, so
   the Win draft/generate endpoints (sms, social, phone banking, robocall,
@@ -674,7 +684,11 @@ false`: it hands back what was built, not a fresh build. A text holds the
   share one cached, timeboxed read and its numbers; a failed read skips the
   job's receipts until a later pass) because Peerly keeps a job's stats for about
   90 days; off the outreach row for the same `updatedAt` reason.
-  `getSmsResults` reports `failed`, capped at the send, as `notDelivered`).
+  `getSmsResults` reports `notDelivered` as the failed share of receipts
+  applied to the people texted, capped at those with no reply and no opt-out,
+  because Peerly counts receipts per message for the whole job and never per
+  person. It also counts each person once by their last status: anyone who
+  opted out is Opted out, never Responded).
   Phone banking's own tables
   (`PhoneBankingList`, `PhoneBankingListEntry[Person]`,
   `ContactInteractionPhoneBanking`, `PhoneBankingSuppressedPhone`) and

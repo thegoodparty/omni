@@ -23,7 +23,11 @@ import { PrismaService } from '@/prisma/prisma.service'
 import { CivicPanelHistoryService } from '@/contactInteraction/services/civicPanelHistory.service'
 import { ContactStatusService } from '@/contactInteraction/services/contactStatus.service'
 import { ContactsMadeResolutionService } from '@/contactInteraction/services/contactsMadeResolution.service'
+import { mapRespondentCells } from '@/peopleDb/databricks/districtCensusSql.util'
+import type { PeopleDataset } from '@/peopleDb/services/peopleDataset.service'
 import { VoterQueryService } from '@/peopleDb/services/voterQuery.service'
+import { weightingTargets } from '@/priorities/util/censusWeighting.util'
+import { fixtureCells } from '@/testMode/util/fixtureCensus.util'
 import {
   CENSUS_COMPOSITION_SOURCE,
   type CensusCompositionSource,
@@ -319,6 +323,34 @@ export class CivicPanelSummaryService {
     return this.mixOf(organization, active, 'active')
   }
 
+  // A test org's members are Test mode's made-up people, whom the
+  // warehouse has never heard of: the district's real census, with the
+  // members spread across its shares instead of looked up.
+  private async fixtureMixOf(
+    district: { districtId: string; dataset: PeopleDataset },
+    members: number,
+  ): Promise<PanelMix | null> {
+    const real = await this.census.weightingInputs({
+      ...district,
+      personIds: [],
+    })
+    if (!real) return null
+    const cells = fixtureCells(weightingTargets(real.census), members)
+    return {
+      census: real.census,
+      cells: mapRespondentCells(
+        cells.map(({ values, count }) => [
+          values.age ?? null,
+          values.gender ?? null,
+          values.tenure ?? null,
+          values.tract ?? null,
+          values.race ?? null,
+          String(count),
+        ]),
+      ),
+    }
+  }
+
   private async mixOf(
     organization: Organization,
     personIds: string[],
@@ -336,7 +368,9 @@ export class CivicPanelSummaryService {
     try {
       const district =
         await this.contactsService.resolveEligibleDistrict(organization)
-      const mix = await this.census.weightingInputs({ ...district, personIds })
+      const mix = organization.testModeCreatedAt
+        ? await this.fixtureMixOf(district, personIds.length)
+        : await this.census.weightingInputs({ ...district, personIds })
       if (mix) {
         this.mixes.set(cacheKey, {
           key,

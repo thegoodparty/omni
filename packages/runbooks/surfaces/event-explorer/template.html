@@ -799,7 +799,6 @@
     'use strict'
     var DATA = JSON.parse(document.getElementById('snapshot').textContent)
     var SLACK = 'https://goodpartyorg.slack.com/archives/C0BECEK0603'
-    var FORM = DATA.request_form_url || ''
     // The product map is this page with its tree (ProductMap, surfaces/product-map/map.js)
     // in place of the events table; everything above that section is shared.
     var MAP = DATA.page === 'map'
@@ -1915,13 +1914,13 @@
 
     function renderNext() {
       // No "request an event" exit on purpose: nobody arrives wanting an event, they
-      // arrive wanting to know whether users do something. The form takes the question.
+      // arrive wanting to know whether users do something, and ask that in Slack.
       var acts = [
         [
           'Ask for something to be measured',
-          'Ask in your own words, not in event names. It joins the questions list; nudge us in Slack if it is urgent.',
-          FORM,
-          'Open the form',
+          'Ask in your own words, not in event names.',
+          SLACK,
+          'Open #product-analytics',
         ],
         [
           'Something look wrong?',
@@ -2060,11 +2059,6 @@
           esc(state.q) +
           '&rdquo;.</b>' +
           '<p class="note">That may mean we do not measure it yet.</p><div class="links">' +
-          (FORM
-            ? '<a class="btn primary" href="' +
-              esc(FORM) +
-              '" target="_blank" rel="noreferrer">Ask for it to be measured</a>'
-            : '') +
           (USAGE.canComment()
             ? '<button class="btn" data-feedback="empty">Tell me what you were looking for</button>'
             : '') +

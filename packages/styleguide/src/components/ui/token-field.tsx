@@ -2,6 +2,8 @@
 
 import * as React from 'react'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
+import type { Mark } from '@tiptap/pm/model'
+import { TextSelection } from '@tiptap/pm/state'
 
 import { cn } from '@styleguide/lib/utils'
 import { textareaVariants } from './textarea'
@@ -54,6 +56,16 @@ interface TokenFieldRef {
   // Plain characters, newlines included. A list button inserts `• ` through
   // this rather than a list node, because in an SMS a bullet is a character.
   insertText: (text: string) => void
+  // The selection as offsets into the flat value, or null when nothing is
+  // selected.
+  getSelection: () => { start: number; end: number } | null
+  // Rewrites the selected characters in place. Tokens and line breaks inside
+  // the selection are kept as they are, and the guard still refuses an edit
+  // to a protected span.
+  transformSelection: (transform: (text: string) => string) => void
+  // Whether the person has put the cursor in the field yet. Until then an
+  // insert would land at the very start.
+  hasCursor: () => boolean
   focus: () => void
 }
 
@@ -134,6 +146,7 @@ function TokenField({
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const frame = React.useRef(0)
   const editorRef = React.useRef<ReturnType<typeof useEditor>>(null)
+  const everFocused = React.useRef(false)
 
   const onBlocked = React.useCallback((blockedId: string) => {
     const editor = editorRef.current
@@ -217,6 +230,9 @@ function TokenField({
     }),
     content: valueToContent(value, tokens, protectedRanges),
     editorProps: { attributes },
+    onFocus: () => {
+      everFocused.current = true
+    },
     onUpdate: ({ editor: current }) => {
       const next = docToValue(current.state.doc)
       if (next === emitted.current) return
@@ -288,6 +304,53 @@ function TokenField({
         })
         editor.view.dispatch(tr.scrollIntoView())
       },
+      getSelection: () => {
+        if (!editor) return null
+        const { from, to, empty } = editor.state.selection
+        if (empty) return null
+        const { doc } = editor.state
+        return {
+          start: docToValue(doc.cut(0, from)).length,
+          end: docToValue(doc.cut(0, to)).length,
+        }
+      },
+      transformSelection: (transform) => {
+        if (!editor) return
+        const { from, to, empty } = editor.state.selection
+        if (empty) return
+        const { tr, schema } = editor.state
+        const segments: {
+          start: number
+          end: number
+          text: string
+          marks: readonly Mark[]
+        }[] = []
+        editor.state.doc.nodesBetween(from, to, (node, pos) => {
+          if (!node.isText || !node.text) return
+          const start = Math.max(from, pos)
+          const end = Math.min(to, pos + node.nodeSize)
+          const before = node.text.slice(start - pos, end - pos)
+          const text = transform(before)
+          if (text !== before && text.length > 0) {
+            segments.push({ start, end, text, marks: node.marks })
+          }
+        })
+        if (segments.length === 0) return
+        // Last first, so each replacement leaves the earlier positions valid.
+        for (const { start, end, text, marks } of [...segments].reverse()) {
+          tr.replaceWith(start, end, schema.text(text, marks))
+        }
+        tr.setSelection(
+          TextSelection.create(
+            tr.doc,
+            tr.mapping.map(from, -1),
+            tr.mapping.map(to),
+          ),
+        )
+        editor.view.dispatch(tr)
+        editor.commands.focus()
+      },
+      hasCursor: () => everFocused.current,
       focus: () => {
         editor?.commands.focus()
       },

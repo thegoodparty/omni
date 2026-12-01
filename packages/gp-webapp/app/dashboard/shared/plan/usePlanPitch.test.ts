@@ -9,22 +9,18 @@ vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
   useWinPerCampaignPricingFlag: () => ({ ready: true, enabled: true }),
 }))
 
-vi.mock('app/dashboard/shared/membership/deriveMembershipState', () => ({
-  usePlan: () => ({ recommendTeam: true }),
-}))
-
-describe('plan pitch hooks on a race that recommends Team', () => {
+describe('plan pitch hooks', () => {
   beforeEach(() => {
     mockPathname.mockReturnValue('/dashboard')
   })
 
-  it('usePlanPitch pitches Team', () => {
+  it('usePlanPitch pitches Pro', () => {
     const { result } = renderHook(() => usePlanPitch())
 
     expect(result.current).toMatchObject({
-      plan: 'team',
-      price: '$399',
-      allPlansHref: '/dashboard/plans?highlight=team&backTo=%2Fdashboard',
+      plan: 'pro',
+      price: '$299',
+      allPlansHref: '/dashboard/plans?backTo=%2Fdashboard',
     })
   })
 

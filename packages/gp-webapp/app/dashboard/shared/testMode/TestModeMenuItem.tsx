@@ -2,18 +2,15 @@
 
 import { useState } from 'react'
 import { FlaskConicalIcon } from '@styleguide/components/ui/icons'
-import { useFlagOn } from 'app/shared/experiments/FeatureFlagsProvider'
 import { useUser } from '@shared/hooks/useUser'
 import { TestModeSheet } from './TestModeSheet'
 
-// Staff-only sidebar item for Test mode. Gated by both the feature flag and
-// a @goodparty.org email check so it never surfaces to candidates.
+// Staff-only sidebar item for Test mode. Gated by a @goodparty.org email
+// check so it never surfaces to candidates.
 export const TestModeMenuItem = (): React.JSX.Element | null => {
   const [user] = useUser()
-  const { on: flagOn } = useFlagOn('staff-test-mode', { trackExposure: false })
   const [sheetOpen, setSheetOpen] = useState(false)
 
-  if (!flagOn) return null
   if (!user?.email?.toLowerCase().endsWith('@goodparty.org')) return null
 
   return (

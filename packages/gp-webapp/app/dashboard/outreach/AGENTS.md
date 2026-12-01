@@ -28,6 +28,9 @@ sent / ...}", then each outcome as a count and its share of that one total)
 and `v2/outreachResultsCopy.ts` (Sent, Delivered, Not delivered, Responded,
 No response, Opted out). A stat that means the same thing on two channels
 reads the same on both, so never say "unsub" or "Unsubscribes" for an opt-out.
+Each person counts once, by their last status on the campaign: someone who
+replied and then opted out is Opted out, never also Responded (gp-api's text
+and poll results reads do this).
 A completed text row's history Results column reads "N responded" on Win and
 Serve. A Win text whose delivery receipts have been read adds Delivered and
 Not delivered ahead of Responded (`notDelivered` on the results read; null on
@@ -229,6 +232,18 @@ exact line to restore (`standardsFailureCopy` in `SmsComposeStep.tsx`), with an
 "Add it back" button for the opt-out, greeting, name and disclaimer that puts
 the line back where the flow writes it (`addOptOutBack` and siblings in
 `smsCompose.util.ts`).
+
+On a Win new text (not Serve, the managed invite or the edit sheet) the
+compose card's bottom bar adds Bold, Italic and Add emoji on the left
+(`v2/sms/SmsFormatBar.tsx`, on when `SmsFlow` passes `formatting`). Bold and
+italic write the selected words as Unicode sans-serif lookalike letters
+(`smsTextStyle.util.ts`; pressing again takes the style off), through the
+TokenField's `transformSelection`. They refuse the name, the disclaimer, the
+opt-out (contracts' `deriveSmsProtectedParts`) and every link
+(`findSmsLinks`). Contracts' `toPlainSmsText` folds styled letters back to
+plain before every standards rule, so a styled restricted word is still
+caught; a styled link fails `invalid_url`. Emoji opens a fixed set in a
+Popover, or a Drawer on a phone.
 
 The compose step's `N chars` counter turns yellow past contracts'
 `SMS_LONG_MESSAGE_LENGTH` (1,000), with a line asking for a shorter text,

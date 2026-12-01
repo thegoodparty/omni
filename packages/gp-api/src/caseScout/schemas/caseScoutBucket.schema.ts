@@ -83,6 +83,11 @@ export const ScoreStatus = {
   spendCapped: 'spendCapped',
 } as const
 
+// costUsd is the flat estimate the spend cap counts; measuredCostUsd is what
+// the calls cost at list prices (util/measuredCost.util.ts). Optional so a
+// score written before it was measured still reads.
+const MeasuredCostSchema = z.number().min(0).optional()
+
 export const SessionScoreSchema = z.discriminatedUnion('status', [
   z.strictObject({
     runId: RunIdSchema,
@@ -91,6 +96,7 @@ export const SessionScoreSchema = z.discriminatedUnion('status', [
     severity: SeveritySchema,
     requests: z.array(RequestScoreSchema).min(1),
     costUsd: z.number().min(0),
+    measuredCostUsd: MeasuredCostSchema,
   }),
   z.strictObject({
     runId: RunIdSchema,
@@ -98,12 +104,14 @@ export const SessionScoreSchema = z.discriminatedUnion('status', [
     status: z.literal(ScoreStatus.failed),
     error: z.string(),
     costUsd: z.number().min(0),
+    measuredCostUsd: MeasuredCostSchema,
   }),
   z.strictObject({
     runId: RunIdSchema,
     sessionId: z.string(),
     status: z.literal(ScoreStatus.spendCapped),
     costUsd: z.literal(0),
+    measuredCostUsd: z.literal(0).optional(),
   }),
 ])
 export type SessionScore = z.infer<typeof SessionScoreSchema>
@@ -153,6 +161,13 @@ export type Sources = z.infer<typeof SourcesSchema>
 
 const CountSchema = z.int().min(0)
 
+const SpendSchema = z.strictObject({
+  score: z.number().min(0),
+  draft: z.number().min(0),
+  gate: z.number().min(0),
+  total: z.number().min(0),
+})
+
 export const RecordSchema = z.strictObject({
   runId: RunIdSchema,
   startedAt: z.iso.datetime(),
@@ -171,12 +186,11 @@ export const RecordSchema = z.strictObject({
     // Defaulted so the month's earlier records still read for its spend.
     heldForDate: CountSchema.default(0),
   }),
-  spendUsd: z.strictObject({
-    score: z.number().min(0),
-    draft: z.number().min(0),
-    gate: z.number().min(0),
-    total: z.number().min(0),
-  }),
+  // The flat estimate, which the spend cap counts.
+  spendUsd: SpendSchema,
+  // What the calls cost at list prices. Absent on a night from before
+  // measuring, or on one with a score written before it.
+  measuredSpendUsd: SpendSchema.optional(),
   spendCapHit: z.boolean(),
   model: z.string(),
   errors: z.array(z.string()),

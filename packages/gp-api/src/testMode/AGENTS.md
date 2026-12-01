@@ -6,7 +6,7 @@ rewrites them into other states, and deletes them. It never touches a real
 organization. TDD: ClickUp doc `2ky4jq2q-145653` (Implementation Notes
 `2ky4jq2q-145673`).
 
-## Endpoints (all `TestModeGuard`, all live in prod behind the flag)
+## Endpoints (all `TestModeGuard`, all live in prod)
 
 | Route                                      | Purpose                                                                                         |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------- |
@@ -16,8 +16,8 @@ organization. TDD: ClickUp doc `2ky4jq2q-145653` (Implementation Notes
 | `DELETE /v1/test-mode/organizations/:slug` | Delete a test org (cascade), refusing on a real subscription, live domain or in-flight outreach |
 
 `TestModeGuard` authorizes on the **session** user (`req.user`): internal email,
-not impersonating, not an M2M or agent token, and the `staff-test-mode`
-Amplitude flag on. Every write 409s unless the target org carries
+not impersonating, and not an M2M or agent token. Every write 409s unless the
+target org carries
 `Organization.testModeCreatedAt`.
 
 The UI is `gp-webapp/app/dashboard/shared/testMode/` (its own `AGENTS.md`).
@@ -55,7 +55,8 @@ Coverage: `tests/testMode.routes.test.ts` (routes on real Postgres),
   holds a real registration (no marker) is refused rather than overwritten.
 - Deleting a test campaign org first nulls `ElectedOffice.campaignId` on any
   office pointing at it: that FK is `onDelete: NoAction`.
-- `civicPanel` (elected office only, `services/testModeCivicPanel.service.ts`)
+- `civicPanel` (elected office only, `services/testModeCivicPanel.service.ts`;
+  the create bundle takes it too, applied right after the office is inserted)
   walks one managed civic panel through its milestones (`building` to
   `full`) and then one shared priority through its answers (`asked`,
   `answers_coming`, `answers_in`). Members, replies, coded answers and
@@ -67,9 +68,10 @@ Coverage: `tests/testMode.routes.test.ts` (routes on real Postgres),
   approved panel's district goal can be smaller),
   keeps a panel the official approved and its goal, and keeps the priority
   so its page stays open while answers change. The wave fan-out, the answer
-  coding sweep, the priority read and the managed panel funding reconcile
-  skip test orgs, so nothing is texted, coded by a model, read from the
-  warehouse or paged as unfunded; with no read, the answer
-  count alone decides the results page
-  (`docs/adr/2026-11-26-test-mode-civic-panel-writes-made-up-rows.md`).
+  coding sweep and the managed panel funding reconcile skip test orgs, so
+  nothing is texted, coded by a model or paged as unfunded. Reads that look
+  people up in the warehouse (the panel's seats and bars, the priority read,
+  theme signal, the results map) read the district with no people and
+  spread the made-up ones across its real shares (`util/fixtureCensus.util.ts`)
+  (`docs/adr/2026-11-30-test-mode-people-spread-across-the-real-census.md`).
 - There is no undo. The presets are the reset.
