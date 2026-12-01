@@ -2430,6 +2430,24 @@ export class CampaignTcrComplianceService extends createPrismaBase(
             )
             return
           }
+          // A delayed successor can own the work while the pointer still names
+          // its predecessor. Preserve the pointer for reporting and recovery.
+          const liveRunId = await this.findLiveComplianceSetupRun({
+            organizationSlug: campaign.organizationSlug,
+            campaignId,
+          })
+          if (liveRunId) {
+            this.logger.info(
+              {
+                tcrComplianceId,
+                liveRunId,
+                existingRunId: current.agenticRunId,
+              },
+              '[TCR Compliance] A live successor run owns this campaign; ' +
+                'not retaking the dead predecessor',
+            )
+            return
+          }
           const retake = await this.model.updateMany({
             where: {
               id: tcrComplianceId,

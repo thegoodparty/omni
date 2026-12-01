@@ -54,6 +54,9 @@ jobs:
 
       - name: Detect Compliance Eval Changes
         id: compliance
+        if: >-
+          github.event.pull_request.head.repo.full_name == github.repository
+          && github.event.pull_request.user.login != 'dependabot[bot]'
         run: |
           set -euo pipefail
           paths=(
@@ -77,9 +80,7 @@ jobs:
   compliance-eval:
     name: Compliance Setup Eval
     needs: changes
-    if: >-
-      needs.changes.outputs.compliance_eval == 'true'
-      && github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.changes.outputs.compliance_eval == 'true'
     concurrency:
       group: compliance-setup-eval-${{ github.event.pull_request.number }}
       cancel-in-progress: true

@@ -102,9 +102,11 @@ joined by `+` is fine), or the scout's reader test fails: see
 `compliance_setup` uses a known-answer suite with the real prompt and model
 and synthetic in-process tools. It checks the tool sequence and outcomes
 without running either deployed agent or making product/vendor calls. The
-`Compliance Setup Eval` runs `compliance_setup.eval.ts` for PRs that touch
-its code, shared agent or website code, or the engine-selection list.
-`Validate (gp-api)` requires it to pass on those PRs. The deployed judge
+`Compliance Setup Eval` runs `compliance_setup.eval.ts` for same-repository
+PRs that touch its code, shared agent or website code, or the engine-selection
+list. `Validate (gp-api)` requires it to pass on those PRs. Fork and Dependabot
+PRs cannot access inference credentials and do not run or require this eval.
+The deployed judge
 route still refuses this agent; see the [write-action exception](adr/2026-11-30-compliance-setup-is-evaluated-with-fake-tools.md).
 
 ## Agents with no suite

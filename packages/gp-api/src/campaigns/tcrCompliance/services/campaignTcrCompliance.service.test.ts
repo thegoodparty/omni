@@ -1545,56 +1545,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     expect(mockModel.update).not.toHaveBeenCalled()
   })
 
-  it('does not dispatch when a compliance_setup run is already live on either engine', async () => {
-    // The record's pointer is null (a staff retake cleared it, or a revert left
-    // the runs on the engine this deploy does not read), so the claim wins and
-    // the cross-engine gate is the only thing between us and a duplicate paid
-    // run.
-    mockPrisma.experimentRun.findFirst.mockResolvedValueOnce({
-      runId: 'pmf-live-run',
-    })
-
-    await service.handleAgenticKickoff(kickoff)
-
-    expect(mockExperimentRuns.dispatchRun).not.toHaveBeenCalled()
-    expect(mockAgents.run).not.toHaveBeenCalled()
-    expect(mockPrisma.experimentRun.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          organizationSlug: campaign.organizationSlug,
-          experimentType: 'compliance_setup',
-          status: {
-            in: [
-              ExperimentRunStatus.QUEUED,
-              ExperimentRunStatus.RUNNING,
-              ExperimentRunStatus.AWAITING_RESUME,
-            ],
-          },
-          params: { path: ['campaign_id'], equals: kickoff.campaignId },
-        }),
-      }),
-    )
-    // The claim comes back and the deferral state is restored, so the record is
-    // not stranded as "dispatched" with no run of its own.
-    const claimTimestamp = firstOrThrow(mockModel.updateMany.mock.calls)[0].data
-      .agenticDispatchAttemptedAt
-    expect(mockModel.updateMany).toHaveBeenCalledWith({
-      where: {
-        id: kickoff.tcrComplianceId,
-        agenticRunId: null,
-        agenticDispatchAttemptedAt: claimTimestamp,
-      },
-      data: { agenticDispatchAttemptedAt: null },
-    })
-    // The persisted kickoff claim is left exactly as it was: clearing it would
-    // race the next producer and could undo the cutoff grandfathering.
-    expect(
-      mockModel.updateMany.mock.calls.filter(
-        ([arg]) => arg.data.kickoffSentAt === null,
-      ),
-    ).toEqual([])
-  })
-
   it('reads the gate from AgentRun too, by org and campaign', async () => {
     vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
     mockPrisma.agentRun.findFirst.mockResolvedValueOnce({

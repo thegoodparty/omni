@@ -1,7 +1,12 @@
 import { addMinutes, subMinutes } from 'date-fns'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
-import { OfficeLevel, Prisma } from '../../../generated/prisma'
+import {
+  AgentRunStatus,
+  ExperimentRunStatus,
+  OfficeLevel,
+  Prisma,
+} from '../../../generated/prisma'
 import { CampaignTcrComplianceService } from '../services/campaignTcrCompliance.service'
 
 // The dispatch claim, the transaction that writes the run with its pointer, and
@@ -294,5 +299,219 @@ describe('compliance_setup dispatch on gp-api’s engine', () => {
     expect(after.agenticRunId).toBeNull()
     // The re-claimant's slot is untouched: nothing rolled it back.
     expect(after.agenticDispatchAttemptedAt).not.toBeNull()
+  })
+})
+
+describe('compliance_setup cross-engine ownership gate', () => {
+  const seedAgentRun = async (
+    organizationSlug: string,
+    campaignId: number,
+    status: AgentRunStatus,
+  ) =>
+    service.prisma.agentRun.create({
+      data: {
+        agentName: 'compliance_setup',
+        organizationSlug,
+        status,
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { campaignId },
+      },
+    })
+
+  const seedExperimentRun = async (
+    organizationSlug: string,
+    campaignId: number,
+    status: ExperimentRunStatus,
+  ) =>
+    service.prisma.experimentRun.create({
+      data: {
+        organizationSlug,
+        experimentType: 'compliance_setup',
+        status,
+        params: { campaign_id: campaignId },
+      },
+    })
+
+  const assertNoDuplicateDispatch = async ({
+    campaign,
+    record,
+    expectedAgentRuns,
+    expectedExperimentRuns,
+  }: {
+    campaign: { organizationSlug: string; id: number }
+    record: {
+      id: string
+      kickoffSentAt: Date | null
+      agenticRunId: string | null
+    }
+    expectedAgentRuns: number
+    expectedExperimentRuns: number
+  }) => {
+    expect(await service.prisma.agentRun.count()).toBe(expectedAgentRuns)
+    expect(await service.prisma.experimentRun.count()).toBe(
+      expectedExperimentRuns,
+    )
+    expect(await agentRunJobs()).toHaveLength(0)
+    expect(
+      await complianceService().findLiveComplianceSetupRun({
+        organizationSlug: campaign.organizationSlug,
+        campaignId: campaign.id,
+      }),
+    ).not.toBeNull()
+
+    // The slot this caller took comes back, and the persisted kickoff claim is
+    // left exactly as it was: clearing it would race the next producer.
+    const after = await recordOf(record.id)
+    expect(after.agenticRunId).toBe(record.agenticRunId)
+    expect(after.agenticDispatchAttemptedAt).toBeNull()
+    expect(after.kickoffSentAt).toEqual(record.kickoffSentAt)
+  }
+
+  it('releases the claim when a live AgentRun owns it', async () => {
+    const { campaign, record, kickoff } = await prepareKickoff()
+    await seedAgentRun(
+      campaign.organizationSlug,
+      campaign.id,
+      AgentRunStatus.running,
+    )
+
+    await complianceService().handleAgenticKickoff(kickoff)
+
+    await assertNoDuplicateDispatch({
+      campaign,
+      record,
+      expectedAgentRuns: 1,
+      expectedExperimentRuns: 0,
+    })
+  })
+
+  it('releases the claim when a live ExperimentRun owns it', async () => {
+    const { campaign, record, kickoff } = await prepareKickoff()
+    await seedExperimentRun(
+      campaign.organizationSlug,
+      campaign.id,
+      ExperimentRunStatus.RUNNING,
+    )
+
+    await complianceService().handleAgenticKickoff(kickoff)
+
+    await assertNoDuplicateDispatch({
+      campaign,
+      record,
+      expectedAgentRuns: 0,
+      expectedExperimentRuns: 1,
+    })
+  })
+
+  it('keeps the pointer while a queued successor waits', async () => {
+    const { campaign, record, kickoff } = await prepareKickoff()
+    // What gp-api's own resume supersede does: terminalize the predecessor and
+    // queue the successor under a new id with a future startAfter, leaving the
+    // record naming the predecessor.
+    const predecessor = await seedAgentRun(
+      campaign.organizationSlug,
+      campaign.id,
+      AgentRunStatus.superseded,
+    )
+    const successor = await seedAgentRun(
+      campaign.organizationSlug,
+      campaign.id,
+      AgentRunStatus.queued,
+    )
+    await service.prisma.$executeRaw`
+      INSERT INTO pgboss.job (name, data, start_after)
+      VALUES ('agentRun', ${JSON.stringify({ runId: successor.id })}::jsonb,
+        now() + interval '30 minutes')`
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticRunId: predecessor.id },
+    })
+
+    await complianceService().handleAgenticKickoff(kickoff)
+
+    // A retake here would null the pointer, which loses the run id for the
+    // nightly report and makes a later failure of the successor restart the
+    // agent from step 1 (isRecovery false).
+    const after = await recordOf(record.id)
+    expect(after.agenticRunId).toBe(predecessor.id)
+    expect(after.agenticDispatchAttemptedAt).toBeNull()
+    expect(after.kickoffSentAt).toEqual(record.kickoffSentAt)
+
+    const runs = await service.prisma.agentRun.findMany({
+      where: { organizationSlug: campaign.organizationSlug },
+    })
+    expect(runs.map((run) => run.id).sort()).toEqual(
+      [predecessor.id, successor.id].sort(),
+    )
+    // The successor's delayed job is the only one: nothing new was queued.
+    const jobs = await agentRunJobs()
+    expect(jobs).toHaveLength(1)
+    expect(jobs[0]?.data).toEqual({ runId: successor.id })
+    expect(await service.prisma.experimentRun.count()).toBe(0)
+  })
+
+  it.each([AgentRunStatus.failed, AgentRunStatus.superseded])(
+    're-takes a %s predecessor with nothing live after it',
+    async (status) => {
+      const { campaign, record, kickoff } = await prepareKickoff()
+      const predecessor = await seedAgentRun(
+        campaign.organizationSlug,
+        campaign.id,
+        status,
+      )
+      await service.prisma.tcrCompliance.update({
+        where: { id: record.id },
+        data: { agenticRunId: predecessor.id },
+      })
+
+      await complianceService().handleAgenticKickoff(kickoff)
+
+      // A dead predecessor nobody succeeded is exactly what FAILED and
+      // SUPERSEDED stay re-dispatchable for: the pointer moves to the fresh
+      // run, which is queued with its own job.
+      const runs = await service.prisma.agentRun.findMany({
+        where: { organizationSlug: campaign.organizationSlug },
+      })
+      expect(runs).toHaveLength(2)
+      const started = runs.find((run) => run.id !== predecessor.id)
+      expect(started?.status).toBe(AgentRunStatus.queued)
+      expect(await agentRunJobs()).toHaveLength(1)
+      expect((await recordOf(record.id)).agenticRunId).toBe(started?.id)
+    },
+  )
+
+  it('re-takes a dead chain whose successor also failed', async () => {
+    const { campaign, record, kickoff } = await prepareKickoff()
+    const predecessor = await seedAgentRun(
+      campaign.organizationSlug,
+      campaign.id,
+      AgentRunStatus.superseded,
+    )
+    await seedAgentRun(
+      campaign.organizationSlug,
+      campaign.id,
+      AgentRunStatus.failed,
+    )
+    await service.prisma.tcrCompliance.update({
+      where: { id: record.id },
+      data: { agenticRunId: predecessor.id },
+    })
+
+    await complianceService().handleAgenticKickoff(kickoff)
+
+    // Nothing live and nothing completed, so the record must stay
+    // recoverable: the gate only holds the pointer back while a successor can
+    // still do the work.
+    const runs = await service.prisma.agentRun.findMany({
+      where: { organizationSlug: campaign.organizationSlug },
+    })
+    expect(runs).toHaveLength(3)
+    const started = runs.find(
+      (run) =>
+        run.id !== predecessor.id && run.status === AgentRunStatus.queued,
+    )
+    expect(await agentRunJobs()).toHaveLength(1)
+    expect((await recordOf(record.id)).agenticRunId).toBe(started?.id)
   })
 })

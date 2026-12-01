@@ -160,7 +160,11 @@ judge refuses both paths; the PR eval runs the real prompt with fake tools.
 **FAILED and SUPERSEDED runs stay re-dispatchable** when there is no active
 successor. `agenticRunId` can point at the predecessor: do not rely on the
 pointer alone or treat it as the latest run. On PMF, `AWAITING_RESUME` is
-active because the resume sweep owns that run.
+active because the resume sweep owns that run. A live successor found on
+either engine stops the retake before it clears the pointer — gp-api's
+resume queues its successor under an id the pointer never names, so a retake
+there would lose the run for the nightly report and restart the agent from
+step 1 once that successor failed.
 
 ## The twice-daily CV status scan (`CvStatusPollService`)
 
