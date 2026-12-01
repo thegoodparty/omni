@@ -119,7 +119,10 @@ const mentionsPlace = (
   // Lowercased and whitespace-collapsed, but punctuation KEPT: the boundary
   // below turns on the character after the name, and normalizePlace strips the
   // comma that separates "Washington Township" from its county.
-  const lowered = text.toLowerCase().replace(/\s+/g, ' ')
+  const lowered = text
+    .toLowerCase()
+    .replace(/\b(st|ste|mt|ft|pt)\.(?=\s)/g, '$1')
+    .replace(/\s+/g, ' ')
   const variants = [
     target,
     target.replace(/\btownship\b/g, 'twp'),

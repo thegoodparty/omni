@@ -242,6 +242,36 @@ describe('countiesObservedForPlace', () => {
     ).toEqual(['morris', 'warren'])
   })
 
+  it.each(['St. Louis Township', 'Mt. Pleasant Township'])(
+    'reads counties for %s without stripping the clause boundary',
+    (place) => {
+      expect(
+        countiesObservedForPlace(place, 'NJ', [
+          ...brave({
+            ok: true,
+            results: [
+              {
+                title: `${place}, Morris County, NJ`,
+                url: 'https://example.org/morris',
+                description: '',
+              },
+              {
+                title: `${place}. Warren County, New Jersey`,
+                url: 'https://example.org/warren',
+                description: '',
+              },
+              {
+                title: `${place} Hall, Bergen County, NJ`,
+                url: 'https://example.org/bergen',
+                description: '',
+              },
+            ],
+          }),
+        ]).sort(),
+      ).toEqual(['morris', 'warren'])
+    },
+  )
+
   // The exact false positive: a hit whose TITLE names the same township in
   // another state contributes nothing, because the title is not this run's
   // jurisdiction. The query string mentions the target state and must not be
