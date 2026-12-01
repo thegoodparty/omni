@@ -1042,12 +1042,18 @@ export const SmsFlow = ({
   }, [open])
   // The draft is first written once the message is written: leaving compose
   // (or its preview) saves it.
-  const previousStepRef = useRef(stepId)
+  // Null between opens, so a reopened draft's landing step is never read as
+  // a step the candidate just left.
+  const previousStepRef = useRef<StepId | null>(null)
   const { save: saveAutosave } = autosave
   useEffect(() => {
+    if (!open) {
+      previousStepRef.current = null
+      return
+    }
     const previous = previousStepRef.current
     previousStepRef.current = stepId
-    if (!open || !autosavesDraft || previous === stepId) return
+    if (previous === null || !autosavesDraft || previous === stepId) return
     const leftMessage =
       (previous === 'compose' || previous === 'preview') &&
       (stepId === 'preview' || stepId === 'schedule')
@@ -2458,8 +2464,8 @@ export const SmsFlow = ({
         }
         onClose()
       }
-    : autosavesDraft && autosave.draftId !== null
-      ? // Exit keeps the draft: it saves what is on screen, then closes. A
+    : autosavesDraft && (autosave.draftId !== null || autosave.saving)
+      ? // Exit keeps the draft, waiting on a first save still in flight: it saves what is on screen, then closes. A
         // save that fails keeps the flow open, saying so above the buttons.
         async () => {
           if (!(await autosave.save())) return
@@ -2475,7 +2481,8 @@ export const SmsFlow = ({
     : !scheduled &&
       purpose !== null &&
       savedDraft === null &&
-      autosave.draftId === null
+      autosave.draftId === null &&
+      !autosave.saving
 
   // Both surfaces send MMS: the image lifts the text past single-SMS segment
   // limits, and Peerly rejects an imageless Win text/p2p send.

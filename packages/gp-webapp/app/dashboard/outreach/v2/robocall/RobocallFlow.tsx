@@ -490,11 +490,18 @@ export const RobocallFlow = ({
   // A Pro candidate keeps their call as they build it, the way an email
   // draft is kept: saved once the recording is in and on Exit, so leaving
   // loses nothing. Build mode saves through the gate instead.
+  // The pay step turns the draft into the send as it opens, so from then on
+  // there is no draft to save, even after Back to review.
+  const [draftConverted, setDraftConverted] = useState(false)
+  useEffect(() => {
+    if (open) setDraftConverted(false)
+  }, [open])
   const autosave = useDraftAutosave({
     // A payment-failed call reopened to resend is a send, not a draft.
     enabled:
       gate.requirement === null &&
       payOutcome === null &&
+      !draftConverted &&
       (resumeDraft === null || resumeDraft.status === 'draft'),
     open,
     initialDraft: resumeDraft,
@@ -527,6 +534,7 @@ export const RobocallFlow = ({
   // created, and it is reported from here rather than from the pay step
   // because the audience and the tracker origin live in flow state.
   const handleDraftCreated = (outreachId: number) => {
+    setDraftConverted(true)
     // NOT on a resume: the pay step converts a saved `draft` row in place,
     // and that row already reported itself created when the gate saved it.
     if (resumed) return
@@ -1074,12 +1082,17 @@ export const RobocallFlow = ({
 
   // A saved draft is the opposite of unsaved work: closing loses nothing.
   const dirty =
-    purpose !== null && savedDraft === null && autosave.draftId === null
+    purpose !== null &&
+    savedDraft === null &&
+    autosave.draftId === null &&
+    !autosave.saving
 
   // Exit keeps a saved draft: it saves what is on screen, then closes. A save
   // that fails keeps the flow open, saying so above the buttons.
   const closeFlow =
-    autosave.draftId !== null && payOutcome === null
+    (autosave.draftId !== null || autosave.saving) &&
+    payOutcome === null &&
+    !draftConverted
       ? async () => {
           if (!(await autosave.save())) return
           toast(DRAFT_AUTOSAVE_COPY.saved)

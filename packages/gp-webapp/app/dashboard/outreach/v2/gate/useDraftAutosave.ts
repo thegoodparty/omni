@@ -55,9 +55,13 @@ export const useDraftAutosave = ({
   // one created, not create a second.
   const draftIdRef = useRef<number | null>(initialDraft?.id ?? null)
   const queueRef = useRef<Promise<boolean>>(Promise.resolve(true))
+  // Bumped on every open: a save still in flight from an earlier open must
+  // not hand its draft id to this one.
+  const generationRef = useRef(0)
 
   useEffect(() => {
     if (!open) return
+    generationRef.current += 1
     draftIdRef.current = initialDraft?.id ?? null
     setDraftId(initialDraft?.id ?? null)
     setSaving(false)
@@ -65,29 +69,36 @@ export const useDraftAutosave = ({
     queueRef.current = Promise.resolve(true)
   }, [open, initialDraft])
 
-  const write = useCallback(async (): Promise<boolean> => {
-    const id = draftIdRef.current
-    if (id !== null) {
-      const saved = await update(id).catch(() => null)
-      return saved !== null
-    }
-    const result = await create()
-    if (result === null) return true
-    // A 409 names the draft that already holds this work (a robocall's
-    // recording saved twice): this flow carries on saving that one.
-    const createdId = result.draft?.id ?? result.conflictId
-    if (createdId === null || createdId === undefined) return false
-    draftIdRef.current = createdId
-    setDraftId(createdId)
-    if (result.draft) onCreated?.(result.draft)
-    return true
-  }, [create, update, onCreated])
+  const write = useCallback(
+    async (generation: number): Promise<boolean> => {
+      const id = draftIdRef.current
+      if (id !== null) {
+        const saved = await update(id).catch(() => null)
+        return saved !== null
+      }
+      const result = await create()
+      if (generation !== generationRef.current) return true
+      if (result === null) return true
+      // A 409 names the draft that already holds this work (a robocall's
+      // recording saved twice): this flow carries on saving that one.
+      const createdId = result.draft?.id ?? result.conflictId
+      if (createdId === null || createdId === undefined) return false
+      draftIdRef.current = createdId
+      setDraftId(createdId)
+      if (result.draft) onCreated?.(result.draft)
+      return true
+    },
+    [create, update, onCreated],
+  )
 
   const save = useCallback((): Promise<boolean> => {
     if (!enabled) return Promise.resolve(true)
+    const generation = generationRef.current
+    setSaving(true)
     const next = queueRef.current.then(async () => {
-      setSaving(true)
-      const ok = await write()
+      if (generation !== generationRef.current) return true
+      const ok = await write(generation)
+      if (generation !== generationRef.current) return ok
       setSaving(false)
       setFailed(!ok)
       return ok

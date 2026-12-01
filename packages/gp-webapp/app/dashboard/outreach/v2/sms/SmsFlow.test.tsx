@@ -3453,6 +3453,38 @@ describe('SmsFlow', () => {
       ).not.toBeInTheDocument()
     })
 
+    it('keeps a reopened draft once its send is paid for, since the send is that row', async () => {
+      gateRef.set(CLEARED_GATE)
+      planFlagRef.enabled = true
+      campaignState.campaign.hasFreeTextsOffer = false
+      creditOverride.value = { active: true, balanceCents: 17500 }
+      const deleted: string[] = []
+      api.mock('DELETE /v1/outreach/:id', ({ params }) => {
+        deleted.push(params.id)
+        return { status: 200, data: undefined }
+      })
+      const onScheduled = vi.fn().mockResolvedValue(undefined)
+      render(
+        <SmsFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          onScheduled={onScheduled}
+          tcrCompliance={TCR_FIXTURE}
+          resumeDraft={draftDetail()}
+        />,
+      )
+      await user.click(await screen.findByText('Pick a date'))
+      await user.click(await screen.findByRole('button', { name: dayName(4) }))
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      await user.click(
+        await screen.findByRole('button', { name: 'Schedule outreach' }),
+      )
+
+      await waitFor(() => expect(onScheduled).toHaveBeenCalled())
+      expect(deleted).toEqual([])
+    })
+
     it('opens a cleared draft at the schedule step and converts it', async () => {
       gateRef.set(CLEARED_GATE)
       render(
@@ -4106,6 +4138,27 @@ describe('SmsFlow', () => {
       expect(
         vi.mocked(createOutreach).mock.calls.at(-1)?.[0],
       ).not.toHaveProperty('draftOutreachId')
+    })
+
+    it('deletes the saved draft once its send is paid for', async () => {
+      planFlagRef.enabled = true
+      campaignState.campaign.hasFreeTextsOffer = false
+      creditOverride.value = { active: true, balanceCents: 17500 }
+      const deleted: string[] = []
+      api.mock('DELETE /v1/outreach/:id', ({ params }) => {
+        deleted.push(params.id)
+        return { status: 200, data: undefined }
+      })
+      const { onScheduled } = await reachSchedule()
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByRole('button', { name: dayName(4) }))
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      await user.click(
+        await screen.findByRole('button', { name: 'Schedule outreach' }),
+      )
+
+      await waitFor(() => expect(onScheduled).toHaveBeenCalled())
+      await waitFor(() => expect(deleted).toEqual(['77']))
     })
 
     it('closes on Exit with the draft saved, and no discard prompt', async () => {
