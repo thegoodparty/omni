@@ -120,7 +120,10 @@ suite before a single agent run or grading call is spent.
    test-user setup. Search that arm's gp-api logs for the 500 (e.g. `POST
 /v1/elected-office`).
 3. `base`/`candidate` with a run: look the run ID up in that arm's logs or its
-   `experiment_run`/agent-run row. `superseded` means a deploy requeued it.
+   `experiment_run`/agent-run row. `superseded` means a deploy requeued it. A
+   401 on a poll while the run is still going is the arm's token past its hour:
+   `src/arm.ts` renews it from the same Clerk session before that, so a 401 here
+   means the renewal itself failed, not that the attempt ran too long.
 4. `grader`: the judge model's answer failed the grading schema or the call
    errored. Rerun one case locally (`-t <case>`) with base and candidate both set
    to the same URL to separate the grader from the arms, and catch
@@ -190,9 +193,19 @@ is a bound, not a hint, so widen it only for a real dependency.
 `JUDGE_VERDICTS_FILE` when set, which the guard maps to a verdict, checks for
 base drift, and notes possible regressions from. It also writes
 the full per-case results to
-`JUDGE_RESULTS_FILE` (set by `judge-eval.yml` and uploaded as the
-`judge-eval-results` artifact) and the verdict table to `JUDGE_TABLE_FILE` (which
+`JUDGE_RESULTS_FILE` and the verdict table to `JUDGE_TABLE_FILE` (which
 becomes the PR comment).
+
+Both workflows set `JUDGE_RESULTS_FILE`; only `judge-eval.yml` sets
+`JUDGE_TABLE_FILE` because the guard renders its own comment, and only the
+guard sets `JUDGE_VERDICTS_FILE` because that file exists for its verdict
+switch. `JUDGE_RESULTS_FILE` is the only record of a
+suite's per-attempt evidence and both grading orders' reasoning: the verdict
+table truncates evidence to 300 characters, and CI's `github-actions` reporter
+prints no attempt readings at all. `judge-eval.yml` uploads it as the
+`judge-eval-results` artifact and `judge-guard.yml` as `guard-results`, so a
+shadow run keeps the same evidence a requested run does. Read either with
+`gh run download <run id> -n <artifact>`.
 
 ## Tests
 

@@ -19,6 +19,9 @@ vi.mock('ai', async (importOriginal) => ({
 }))
 vi.mock('@goodparty_org/test-users', () => ({
   createTestUser: provision,
+  // The arm renews its token through this when a run outlives it. Nothing here
+  // outlives anything, so it hands back the token the user already has.
+  renewTestUserToken: async (user: { token: string }) => user.token,
   vercelBypassHeaders: () => ({}),
 }))
 
@@ -202,9 +205,8 @@ describe('definePairwiseAgentEvalSuite', () => {
           expect.stringContaining('fake-engine'),
           'pairwise-run',
         )
-        // The producer redacts per string and posts the result unredacted, so a
-        // 31-character word after a newline survives the pattern that would
-        // otherwise eat the `n` of the `\n` and leave invalid JSON.
+        // A reading is JSON the producer writes straight through, so a reader
+        // gets the reasoning a grader wrote, not a version of it.
         const readings = annotate.mock.calls.filter(
           ([, type]) =>
             type === 'pairwise-order' || type === 'pairwise-decision',

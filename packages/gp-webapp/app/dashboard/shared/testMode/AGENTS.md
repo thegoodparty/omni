@@ -28,6 +28,10 @@ before changing what a preset does.
   covers both domains).
 - `TestModeSheet` stays mounted while closed, so `useTestMode` reads
   `GET /v1/test-mode` only while the sheet is open.
+- A refused read or write renders in the sheet as an alert, never as an empty
+  list: `query.isError` and each mutation's `isError` have their own message.
+  Starting any mutation resets all three, so the alert names the action that
+  just failed, not an older one.
 
 ## Gotchas
 

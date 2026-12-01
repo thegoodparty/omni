@@ -47,7 +47,7 @@ export default function CantFindRaceModal({
                   </li>
                   <li className="pl-1">
                     Office Level: Try another office level to find the correct
-                    race.
+                    office.
                   </li>
                   <li className="pl-1">
                     Office Name: Try broadening your search.

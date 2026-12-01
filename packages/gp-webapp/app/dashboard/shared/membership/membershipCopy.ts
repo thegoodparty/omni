@@ -97,7 +97,7 @@ export const membershipPlanCopy = (
   pitchJoin: string
 } => ({
   bannerFree: {
-    body: `Unlock voter data and outreach for ${pitch.price} a race.`,
+    body: `Unlock voter data and outreach for ${pitch.price} a campaign.`,
     cta: MEMBERSHIP_COPY.banner.free.cta,
   },
   pitchTitle: `Join ${pitch.name} to unlock voter data and outreach`,
@@ -131,11 +131,15 @@ export const teamInvitePitchCopy = (
     headline: 'Bring your campaign manager and volunteers in',
     bullets: fromPro
       ? [
-          { text: `Pay ${price} once to upgrade, good for your whole race` },
+          {
+            text: `Pay ${price} once to upgrade, good for your whole campaign`,
+          },
           ...logins,
         ]
       : [
-          { text: `Pay ${price} once for your plan, good for your whole race` },
+          {
+            text: `Pay ${price} once for your plan, good for your whole campaign`,
+          },
           ...logins,
           { text: 'Voter data, texts and robocalls to reach voters' },
           {

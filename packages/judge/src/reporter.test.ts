@@ -294,12 +294,11 @@ describe('PairwiseReporter', () => {
     }
   })
 
-  it('keeps a WORSE verdict when model evidence needs redaction', () => {
+  it('prints model evidence as the grader wrote it, newline and all', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pairwise-reporter-'))
-    const secret = 'x'.repeat(32)
     const verdict = structuredClone(confirmed)
     verdict.confirmed[0]!.attempts[0]!.evidence = [
-      `a source was missing\n${secret}`,
+      'a source was missing\nfrom the district packet',
     ]
     const withEvidence = [
       {
@@ -332,8 +331,7 @@ describe('PairwiseReporter', () => {
         },
       ])
       const summary = readFileSync(summaryPath, 'utf8')
-      expect(summary).toContain('a source was missing &#91;redacted&#93;')
-      expect(summary).not.toContain(secret)
+      expect(summary).toContain('a source was missing from the district packet')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
