@@ -18,6 +18,12 @@ import { FindExistingOrdinancesInputSchema } from './findExistingOrdinances.sche
 // to read its top-level titles instead of a handful of section snippets;
 // `officialPage` is the corroboration path when no codifier answered, aimed at
 // the city's own site.
+//
+// `officialPage` is deliberately NOT a `site:` query. A run cannot supply a host
+// it has not found yet — that is the whole reason it is searching — and the a2
+// evidence is exactly that failure: the run guessed `melbournear.gov`, failed,
+// and reported no city site while `cityofmelbournear.gov` sat in the results.
+// So this one takes a whole-city-name query with no host.
 export type OrdinanceSearchPurpose =
   | 'codeDiscovery'
   | 'chapterListing'
@@ -66,10 +72,16 @@ export const buildOrdinanceQuery = (
         ? `site:${host} code of ordinances chapters titles`
         : `${where} code of ordinances table of contents chapters titles list`
     case 'officialPage':
-      // The city's own site, which is what a thin result was missing.
-      return host
-        ? `site:${host} ordinances`
-        : `${where} official city website ordinances`
+      // The city's own site, spelled out rather than site-restricted: a run
+      // cannot supply a host it has not found yet, which is the whole reason it
+      // is searching. The a2 evidence is that failure exactly — the run guessed
+      // `melbournear.gov`, failed, and reported no city site while
+      // `cityofmelbournear.gov` sat in the results. Quoting the place keeps a
+      // same-named bigger city from crowding it out; a host is accepted when the
+      // run already saw one, never required.
+      return `"${jurisdiction.place}" ${state} official city website${
+        host ? ` site:${host}` : ''
+      }`
   }
 }
 

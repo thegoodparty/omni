@@ -100,7 +100,9 @@ describe('the ok-requires-a-read-body invariant', () => {
   const found = {
     code_found: true,
     code_source: {
-      host_type: 'encodeplus' as const,
+      // municipal.codes is the municipalcodeonline family, and the schema
+      // requires the label to match the URL it is claimed for.
+      host_type: 'municipalcodeonline' as const,
       url: 'https://moab.municipal.codes',
     },
   }
@@ -139,6 +141,47 @@ describe('the ok-requires-a-read-body invariant', () => {
         },
       }).success,
     ).toBe(true)
+  })
+})
+
+// a4: the judge caught `host_type: "encodeplus"` asserted over a URL with no
+// such evidence. The host is in the URL, so the label is read, not guessed.
+describe('the host-type-from-URL invariant', () => {
+  const withSource = (hostType: string, url: string) =>
+    parse({
+      code_found: true,
+      data_quality: 'ok',
+      confidence: 'high',
+      code_source: { host_type: hostType, url },
+    })
+
+  it('refuses a codifier label its URL does not support', () => {
+    expect(
+      withSource('encodeplus', 'https://codepublishing.com/WA/Snohomish')
+        .success,
+    ).toBe(false)
+  })
+
+  it('refuses city_gov on a codifier URL', () => {
+    expect(
+      withSource('city_gov', 'https://library.municode.com/ut/moab').success,
+    ).toBe(false)
+  })
+
+  it('accepts the family its URL belongs to, and its subdomains', () => {
+    expect(
+      withSource('municode', 'https://library.municode.com/ut/moab').success,
+    ).toBe(true)
+    expect(
+      withSource('municipalcodeonline', 'https://moab.municipal.codes').success,
+    ).toBe(true)
+  })
+
+  it('allows city_gov and other on a non-codifier host', () => {
+    expect(
+      withSource('city_gov', 'https://www.fairfaxva.gov/city-code').success,
+    ).toBe(true)
+    expect(withSource('other', 'https://example.org/code').success).toBe(true)
   })
 })
 

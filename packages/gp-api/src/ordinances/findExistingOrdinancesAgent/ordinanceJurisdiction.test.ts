@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { classifyOffice } from './ordinanceJurisdiction'
+import {
+  countiesObservedForPlace,
+  townshipEvidenceFor,
+} from './classifyJurisdiction.tool'
 
 // The derivation the prompt describes, computed. The judge found a state seat
 // return a found code and a township settle on a guessed county; both are
@@ -134,5 +138,222 @@ describe('classifyOffice', () => {
 
   it('normalizes whitespace', () => {
     expect(classifyOffice('  Moab   City Council ', null).place).toBe('Moab')
+  })
+})
+
+// The evidence a submit check is allowed to use, and what it must ignore. The
+// failed case is a run whose tools reported Morris AND Warren while its prose
+// named only Morris, so the rule reads TOOL OUTPUTS; these cases pin what
+// counts as one, in the two real tool shapes.
+describe('countiesObservedForPlace', () => {
+  const municode = (value: unknown) => [
+    { toolName: 'lookupMunicodeCode', value },
+  ]
+  const brave = (value: unknown) => [{ toolName: 'webSearch', value }]
+
+  it('reads counties from Municode ambiguous client labels', () => {
+    expect(
+      countiesObservedForPlace('Washington Township', 'NJ', [
+        ...municode({
+          ok: true,
+          match: 'ambiguous',
+          state: 'NJ',
+          candidates: [
+            {
+              client_id: 'WA0744',
+              client_name: 'Washington Township, Morris County',
+            },
+            {
+              client_id: 'WA0680',
+              client_name: 'Washington Township, Warren County',
+            },
+          ],
+        }),
+      ]).sort(),
+    ).toEqual(['morris', 'warren'])
+  })
+
+  // A single exact client is one jurisdiction; it is not a collision no matter
+  // how its label reads.
+  it('reads nothing from a non-ambiguous Municode answer', () => {
+    expect(
+      countiesObservedForPlace('Washington Township', 'NJ', [
+        ...municode({
+          ok: true,
+          match: 'exact',
+          state: 'NJ',
+          candidates: [{ client_name: 'Washington Township, Morris County' }],
+        }),
+      ]),
+    ).toEqual([])
+  })
+
+  it('ignores a Municode answer echoed for another state', () => {
+    expect(
+      countiesObservedForPlace('Washington Township', 'NJ', [
+        ...municode({
+          ok: true,
+          match: 'ambiguous',
+          state: 'OH',
+          candidates: [
+            { client_name: 'Washington Township, Morris County' },
+            { client_name: 'Washington Township, Warren County' },
+          ],
+        }),
+      ]),
+    ).toEqual([])
+  })
+
+  // A real Brave-shaped hit that names this township and this state IS evidence,
+  // whether the state is written as a code or in full.
+  it('reads a county from a Brave hit that names the place and state', () => {
+    expect(
+      countiesObservedForPlace('Washington Township', 'NJ', [
+        ...brave({
+          ok: true,
+          query: 'Washington Township NJ code of ordinances',
+          results: [
+            {
+              title:
+                'Washington Township, Morris County, NJ — Code of Ordinances',
+              url: 'https://ecode360.com/WA0744',
+              description: 'Municipal code for Washington Township, NJ.',
+            },
+            {
+              title: 'Washington Township, Warren County, New Jersey',
+              url: 'https://ecode360.com/WA0680',
+              description: 'Code of ordinances for Washington Township.',
+            },
+          ],
+        }),
+      ]).sort(),
+    ).toEqual(['morris', 'warren'])
+  })
+
+  // The exact false positive: a hit whose TITLE names the same township in
+  // another state contributes nothing, because the title is not this run's
+  // jurisdiction. The query string mentions the target state and must not be
+  // what makes it count.
+  it('ignores a Brave hit naming the township in another state', () => {
+    expect(
+      countiesObservedForPlace('Washington Township', 'NJ', [
+        ...brave({
+          ok: true,
+          query: 'Washington Township NJ code of ordinances',
+          results: [
+            {
+              title:
+                'Washington Township, Franklin County, PA — Code of Ordinances',
+              url: 'https://ecode360.com/WA9999',
+              description:
+                'Municipal code for Washington Township, Pennsylvania.',
+            },
+          ],
+        }),
+      ]),
+    ).toEqual([])
+  })
+
+  it('ignores a Brave hit that does not name this exact place', () => {
+    expect(
+      countiesObservedForPlace('Washington Township', 'NJ', [
+        ...brave({
+          ok: true,
+          query: 'Washington Township NJ code of ordinances',
+          results: [
+            {
+              title: 'Washington Township Hall, Morris County, NJ',
+              url: 'https://example.gov/hall',
+              description: 'A community hall, not the township code.',
+            },
+            {
+              title: 'Washington Borough, Warren County, NJ',
+              url: 'https://example.gov/borough',
+              description: 'A different municipality.',
+            },
+          ],
+        }),
+      ]),
+    ).toEqual([])
+  })
+
+  // A URL on its own names a host, not a jurisdiction.
+  it('ignores a URL that names no county', () => {
+    expect(
+      countiesObservedForPlace('Washington Township', 'NJ', [
+        ...brave({
+          ok: true,
+          results: [
+            {
+              title: 'Washington Township',
+              url: 'https://ecode360.com/washington-township-nj/WA0744',
+              description: '',
+            },
+          ],
+        }),
+      ]),
+    ).toEqual([])
+  })
+
+  // Anything that is not one of the two evidence tools is ignored outright.
+  it('ignores other tool output', () => {
+    expect(
+      countiesObservedForPlace('Washington Township', 'NJ', [
+        {
+          toolName: 'fetchPage',
+          value: {
+            content:
+              'Washington Township, Morris County and Washington Township, Warren County',
+          },
+        },
+      ]),
+    ).toEqual([])
+  })
+})
+
+describe('townshipEvidenceFor', () => {
+  const twoCounties = [
+    {
+      toolName: 'lookupMunicodeCode',
+      value: {
+        match: 'ambiguous',
+        state: 'NJ',
+        candidates: [
+          { client_name: 'Washington Township, Morris County' },
+          { client_name: 'Washington Township, Warren County' },
+        ],
+      },
+    },
+  ]
+
+  it('is conflicted when tools showed two counties and the input named none', () => {
+    expect(
+      townshipEvidenceFor(
+        { office: 'Washington Township Committee', state: 'NJ' },
+        twoCounties,
+      ).conflicted,
+    ).toBe(true)
+  })
+
+  it('is not conflicted when the input named the county', () => {
+    expect(
+      townshipEvidenceFor(
+        {
+          office: 'Washington Township Committee',
+          state: 'NJ',
+          county: 'Morris',
+        },
+        twoCounties,
+      ).conflicted,
+    ).toBe(false)
+  })
+
+  it('is not conflicted for a non-township office', () => {
+    expect(
+      townshipEvidenceFor(
+        { office: 'Moab City Council', state: 'UT' },
+        twoCounties,
+      ).conflicted,
+    ).toBe(false)
   })
 })

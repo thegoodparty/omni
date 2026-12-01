@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import type { WorkerContext } from '@/jobs/jobs.registry'
+import type { ObservedToolResult } from './aiSdkLoop'
 import type { AgentTool } from './tools/tool'
 
 export type AgentDefinition<
@@ -28,6 +29,22 @@ export type AgentDefinition<
   // than derived, because gp-api's manifest is only the input and output
   // schemas, and the carve-out's values are the agent's own vocabulary.
   dataRequiredUnless?: { field: string; values: readonly string[] }
+  // An input-aware check on the output, run at submit BEFORE anything is
+  // accepted: a refusal comes back to the model as a tool error it can fix, so
+  // a corrected submission succeeds in the same run rather than the run
+  // failing. Use it only for a rule that needs BOTH the input and the output;
+  // anything the output alone can decide belongs in `output`'s own refinement.
+  // It runs again as a backstop in `onArtifact`'s caller, so a bad artifact is
+  // never persisted even if a submit ever slipped through.
+  // Method syntax on purpose: its parameters are bivariant, so the concrete
+  // agent's shapes erase to the registry's `AgentDefinition` the way
+  // `JobDefinition.worker` erases to `JobDefinition<object>`.
+  validateOutput?(
+    output: z.infer<O>,
+    input: z.infer<I>,
+    // What the run's tools actually returned, newest first and bounded.
+    observed: ObservedToolResult[],
+  ): { problems: string[] } | null
   // Saves the validated output where the product reads it. It can run twice
   // for one run, so make it an upsert.
   onArtifact: (
@@ -55,9 +72,23 @@ export const defineAgent = <
 >(
   definition: AgentDefinition<I, O>,
 ): AgentDefinition => {
-  const { onFailure, ...rest } = definition
+  const { onFailure, validateOutput, ...rest } = definition
   return {
     ...rest,
+    ...(validateOutput && {
+      // Typed here, untyped for the registry: the loop hands both as `unknown`,
+      // and this is the one place they become the agent's own shapes.
+      validateOutput: (
+        output: unknown,
+        input: unknown,
+        observed: ObservedToolResult[],
+      ) =>
+        validateOutput(
+          definition.output.parse(output),
+          definition.input.parse(input),
+          observed,
+        ),
+    }),
     onArtifact: async (artifact, run, context) =>
       definition.onArtifact(
         definition.output.parse(artifact),

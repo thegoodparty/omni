@@ -156,10 +156,60 @@ shim, and no write grant for a bucket only the TOC read wanted
   - `officialPage` — `site:<host> ordinances`, the city's own site when no
     codifier answered, which is the a2 gap.
 
-  `host` is a bare hostname the run supplies (`isBareHostname`: no scheme, path,
-  port or credentials), and a candidate-local purpose is refused with
-  `discovery_first` until `codeDiscovery` has been charged, so both searches
-  cannot be burned on focused queries with nothing to aim at. Breadth is free
+  `host` is a bare hostname (`isBareHostname`: no scheme, path, port or
+  credentials), and a candidate-local purpose is refused with `discovery_first`
+  until `codeDiscovery` has been charged, so both searches cannot be burned on
+  focused queries with nothing to aim at. **`chapterListing` requires a host;
+  `officialPage` does not** — a run cannot know the city's hostname before it has
+  found it, and requiring one is what made a run guess `melbournear.gov` and
+  report no city site while the real one sat in the results (a2/a8). Its query
+  is `"<place>" <state> official city website`, quoted so a same-named bigger
+  city does not crowd it out, narrowed by `site:` only when a host is supplied.
+  Results are then re-ORDERED, never filtered, so jurisdiction-matching rows lead
+  and a `.gov` that omits the state still reaches the model.
+- **The township rule is enforced at submit, on observed evidence — and it is an
+  agent-level seam, not ordinance prose.** `defineAgent`'s optional
+  `validateOutput(output, input)` runs in `aiSdkLoop`'s `submitOutput` after the
+  schema check and before anything is accepted; its refusal is a
+  `ToolRefusalError('input_conflict')`, so the model sees it as a fixable error
+  and corrects in the same run rather than the run failing. Only this agent
+  declares it today.
+  - The rule reads **observed tool results**, not the model's prose.
+    `aiSdkLoop` accumulates what each tool actually returned (per attempt, seeded
+    from a resume's saved rows — the same reason the warehouse counter lives
+    there) and hands the hook a bounded newest-first list.
+    `townshipEvidenceFor` + `countiesObservedForPlace` read exactly two shapes,
+    by tool name, and nothing else — no recursive walk over arbitrary output:
+    - `lookupMunicodeCode` with `match: "ambiguous"`: each `candidates[].client_name`
+      must name this place, and the result's echoed `state` must be the run's
+      (the directory is queried per state, so a mismatched echo is not this run's
+      evidence). A `match: "exact"` client is one jurisdiction, not a collision.
+    - `webSearch`: each `results[]` hit's own `title` + `description` must name
+      this exact place (the name must start a clause, not continue into
+      "…Township Hall") and this run's state by code or full name, and must not
+      name a different state. The query string and the URL are never read.
+    A URL alone, another place, and a county in another state are not evidence.
+  - It fires only when that evidence shows two or more distinct counties, the
+    input named none, and the output claims `code_found: true` with a
+    `data_quality` other than `ambiguous`. It never fires on the word
+    "Township" or on a classification guess — production dispatch sends no
+    county and most townships are unique, so keying on the name would refuse
+    ordinary runs (a product regression an earlier attempt had). A county named
+    in `code_source.url` is an ordinary, correct choice and is not blocked when
+    no tool reported a second county.
+  - `contradictionWithInput` is a weaker, prose-only **backstop** in
+    `onAgentArtifact` (a self-contradictory artifact that named two counties
+    while claiming one code). It is not the rule: a run can omit the second
+    county from its prose, which is exactly the failed case, so the tool-result
+    check at submit is what decides.
+  - `townshipValidation.test.ts` drives the real submit loop with a mocked
+    `lookupMunicodeCode` returning Morris **and** Warren: a submission whose
+    prose names only Morris is still refused into the transcript, the corrected
+    `ambiguous` artifact is accepted and the run completes; a run whose tool
+    reported one county keeps its found code, county in the URL included.
+- **`host_type` is read from the URL, not asserted.** The output schema refuses a
+  codifier label its URL does not support and refuses a codifier label on a
+  non-codifier host (a4's `encodeplus`-over-codepublishing claim). Breadth is free
   within one request — Brave bills the call, not the row — so `webSearch` now
   exposes `braveSearch(query, limit, signal)` with a 20-result
   `MAX_BRAVE_RESULTS` ceiling for this agent while every other agent keeps the

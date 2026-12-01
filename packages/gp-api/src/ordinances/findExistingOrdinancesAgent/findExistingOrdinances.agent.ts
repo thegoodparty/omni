@@ -5,7 +5,11 @@ import { fetchPage } from '@/agents/tools/fetchPage'
 import { renderPage } from '@/agents/tools/renderPage'
 import { OrdinanceCodePersistService } from '../services/ordinanceCodePersist.service'
 import { OrdinanceSearchService, cappedWebSearch } from './cappedWebSearch.tool'
-import { classifyJurisdiction } from './classifyJurisdiction.tool'
+import {
+  classifyJurisdiction,
+  townshipConflict,
+  townshipEvidenceFor,
+} from './classifyJurisdiction.tool'
 import { FIND_EXISTING_ORDINANCES_PROMPT } from './findExistingOrdinances.prompt'
 import {
   FindExistingOrdinancesInputSchema,
@@ -45,6 +49,15 @@ export const findExistingOrdinancesAgent = defineAgent({
     readCodePdf,
     renderPage,
   },
+  // The run's own input and its output, checked where they meet, at submit:
+  // a refusal comes back to the model as a tool error it fixes in the same run,
+  // so observing a second county candidate is a corrected artifact rather than
+  // a failed run. Only a positive observation fires it (the artifact names two
+  // or more counties while claiming one code) — never the word "Township", and
+  // never a classification guess, because the product dispatches without a
+  // county and most townships are unique.
+  validateOutput: (output, input, observed) =>
+    townshipConflict(input, output, townshipEvidenceFor(input, observed)),
   // The same ingest the PMF Engine's result consumer runs: the artifact's
   // province checks, the per-org advisory lock, the older-run guard and
   // never-regress all live in one place so both engines reach them.

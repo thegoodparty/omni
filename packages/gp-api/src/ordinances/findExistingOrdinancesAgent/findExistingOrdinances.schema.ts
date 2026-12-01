@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { codifierFamilyOf } from './ordinanceJurisdiction'
 import {
   codeSourceRequired,
   OrdinanceArtifactSchema,
@@ -106,6 +107,34 @@ export const FindExistingOrdinancesOutputSchema = z
         'data_quality "ok" needs a body you read, which is confidence "high": ' +
         'a walled or snippet-only verification is "partial"',
     })
+  })
+  // `host_type` is a claim about the URL, so the URL has to support it. The
+  // judge caught `host_type: "encodeplus"` asserted over a URL with no such
+  // evidence. A recognised codifier host must be labelled with its own family
+  // (never `city_gov`/`other` on a codifier URL, never `encodeplus` on a
+  // codepublishing one); an unrecognised host may only be `city_gov` or
+  // `other`. The URL is right there, so this is checkable, not editorial.
+  .superRefine((output, ctx) => {
+    const source = output.code_source
+    if (!source) return
+    const family = codifierFamilyOf(source.url)
+    const issue =
+      family !== null
+        ? source.host_type === family
+          ? null
+          : `this URL is on ${family}, so host_type must be "${family}", not ` +
+            `"${source.host_type}"`
+        : source.host_type === 'city_gov' || source.host_type === 'other'
+          ? null
+          : `host_type "${source.host_type}" needs that codifier's own URL; ` +
+            'use "city_gov" or "other" for any other host'
+    if (issue) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['code_source', 'host_type'],
+        message: issue,
+      })
+    }
   })
 export type FindExistingOrdinancesOutput = z.infer<
   typeof FindExistingOrdinancesOutputSchema

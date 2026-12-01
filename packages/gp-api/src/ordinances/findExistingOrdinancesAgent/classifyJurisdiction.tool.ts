@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { SHORT_TO_LONG_STATE } from '@goodparty_org/nest-common'
+import type { ObservedToolResult } from '@/agents/aiSdkLoop'
 import { defineTool } from '@/agents/tools/tool'
 import { classifyOffice, STATE_OFFICE_HARD_STOP } from './ordinanceJurisdiction'
 
@@ -51,21 +53,334 @@ export const classifyJurisdiction = defineTool({
             'many townships share this name across counties; do not settle ' +
             'on one without page evidence of the county, and prefer ' +
             'data_quality "ambiguous"',
+          // The rule the run is held to, stated as an outcome rather than as
+          // advice: no single township may be recorded while more than one
+          // in-state candidate remains, unless the input named the county.
+          ambiguous_outcome: {
+            data_quality: 'ambiguous' as const,
+            code_found: false,
+            code_source: null,
+          },
         }),
     }
   },
 })
 
-// The one input-bound contradiction the output schema cannot see: a state
-// legislative office with a found code. `onArtifact` runs the same check on the
-// way into the product, so a run cannot persist a code the input forbids even
-// if the model submits one.
+// The two input-bound conflicts the output schema cannot see: a state seat with
+// a found code, and a township whose ambiguity the run actually OBSERVED in a
+// TOOL RESULT.
+//
+// The township rule deliberately does NOT fire on the word "Township". Most
+// townships are unique, and the product dispatches without a county, so keying
+// on the name would refuse ordinary runs. It also does not fire on the model's
+// own `verified_evidence`: the failed case is precisely a run that saw Morris
+// AND Warren and then wrote only Morris, so trusting that string lets the wrong
+// choice through. The evidence is what a tool actually returned.
+export type TownshipEvidence = {
+  // Lowercased county names the run's tools reported for this place.
+  counties: string[]
+  // True only when the input named no county and >= 2 distinct in-state
+  // counties came back from a tool.
+  conflicted: boolean
+}
+
+export type TownshipConflict = { problems: string[] } | null
+
+// A county name as a codifier writes it in a client label: "Washington
+// Township, (Morris County)" / "Washington Twp (Warren County)".
+const COUNTY_IN_LABEL = /\b([A-Z][A-Za-z.\-']+)\s+County\b/
+
+const asCounty = (label: string): string | null => {
+  const match = COUNTY_IN_LABEL.exec(label)
+  return match?.[1] ? match[1].toLowerCase() : null
+}
+
+// The places a string may name, lowercased and punctuation-collapsed, so
+// "Washington Township" matches "Washington Twp." and "Township of Washington".
+const normalizePlace = (value: string): string =>
+  value
+    .toLowerCase()
+    .replace(/[.,]/g, '')
+    .replace(/\btwp\b/g, 'township')
+    .replace(/^township of\s+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+// The target place as a whole token run: "Washington Township" matches, and
+// "Washington Township Hall" does not, because a word continuing the name is a
+// different entity. A comma is a separator, not a continuation: the codifier
+// labels this reads are written "Washington Township, Morris County".
+const mentionsPlace = (
+  text: string,
+  target: string,
+  state: string,
+): boolean => {
+  // Lowercased and whitespace-collapsed, but punctuation KEPT: the boundary
+  // below turns on the character after the name, and normalizePlace strips the
+  // comma that separates "Washington Township" from its county.
+  const lowered = text.toLowerCase().replace(/\s+/g, ' ')
+  const variants = [
+    target,
+    target.replace(/\btownship\b/g, 'twp'),
+    `${target.replace(/\btownship\b/g, '')}township`.trim(),
+  ]
+  for (const want of new Set(variants)) {
+    let from = 0
+    for (;;) {
+      const at = lowered.indexOf(want, from)
+      if (at < 0) break
+      const after = lowered.slice(at + want.length, at + want.length + 1)
+      // End of text, or punctuation, starts a new clause.
+      if (after === '' || !/[a-z0-9 ]/.test(after)) return true
+      // A space is a boundary only when what follows is this run's state:
+      // "Washington Township NJ" is the township, "Washington Township Hall" is
+      // a building of the same name.
+      if (after === ' ') {
+        const rest = lowered.slice(at + want.length + 1)
+        const long = STATE_NAMES[state.toUpperCase()]?.toLowerCase()
+        if (
+          rest.startsWith(`${state.toLowerCase()} `) ||
+          rest === state.toLowerCase() ||
+          (long !== undefined && rest.startsWith(`${long} `))
+        ) {
+          return true
+        }
+      }
+      from = at + 1
+    }
+  }
+  return false
+}
+
+// Whether a string names the run's state, by postal code or by full name, using
+// the repo's existing state table rather than a second list.
+const STATE_NAMES: Record<string, string> = SHORT_TO_LONG_STATE
+
+const mentionsState = (text: string, state: string): boolean => {
+  const lowered = text.toLowerCase()
+  const long = STATE_NAMES[state.toUpperCase()]?.toLowerCase()
+  if (long && lowered.includes(long)) return true
+  // A two-letter code only counts as its own token: "PA" must not match inside
+  // "Paradise".
+  return new RegExp(`(^|[^a-z])${state.toLowerCase()}([^a-z]|$)`).test(lowered)
+}
+
+// A string that names a DIFFERENT state is disqualifying, even if the run's own
+// state appears somewhere else in the same text.
+const mentionsOtherState = (text: string, state: string): boolean => {
+  const lowered = text.toLowerCase()
+  const target = state.toUpperCase()
+  return Object.entries(STATE_NAMES).some(
+    ([code, long]) =>
+      code !== target &&
+      new RegExp(`(^|[^a-z])${code.toLowerCase()}([^a-z]|$)`).test(lowered) &&
+      new RegExp(
+        `\\b${long.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
+      ).test(lowered),
+  )
+}
+
+// A Brave hit, as `webSearch` returns it. Only the title and snippet are read:
+// the query is the run's own text, and the URL names a host, not a jurisdiction.
+const asBraveHit = (
+  value: unknown,
+): { title: string; description: string } | null => {
+  if (typeof value !== 'object' || value === null) return null
+  const record: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value)) record[key] = entry
+  const title = record['title']
+  const description = record['description']
+  if (typeof title !== 'string' || typeof description !== 'string') {
+    return null
+  }
+  return { title, description }
+}
+
+// A Brave result the run actually got: each hit's own title+snippet must name
+// this exact place in this exact state. A county inside such a hit is evidence;
+// a hit about the same township in another state is not.
+const countiesFromBrave = (
+  value: unknown,
+  target: string,
+  state: string,
+  counties: Set<string>,
+): void => {
+  if (typeof value !== 'object' || value === null) return
+  const record: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value)) record[key] = entry
+  const hits = record['results']
+  if (!Array.isArray(hits)) return
+
+  for (const hit of hits as unknown[]) {
+    const parsed = asBraveHit(hit)
+    if (!parsed) continue
+    const text = `${parsed.title} ${parsed.description}`
+    if (!mentionsPlace(text, target, state)) continue
+    if (!mentionsState(text, state)) continue
+    if (mentionsOtherState(text, state)) continue
+    const county = asCounty(text)
+    if (county) counties.add(county)
+  }
+}
+
+// The counties a run's tools reported for this place, from the two tool shapes
+// that can carry one. Everything else in an observed value is ignored: a
+// recursive walk over arbitrary strings let a wrong-state hit contribute by
+// accident, which is the false positive this replaces.
+export const countiesObservedForPlace = (
+  place: string,
+  state: string,
+  observed: ObservedToolResult[],
+): string[] => {
+  const target = normalizePlace(place)
+  const stateCode = state.toUpperCase()
+  const counties = new Set<string>()
+
+  for (const result of observed) {
+    if (result.toolName === 'lookupMunicodeCode') {
+      countiesFromMunicode(result.value, target, stateCode, counties)
+      continue
+    }
+    if (result.toolName === 'webSearch') {
+      countiesFromBrave(result.value, target, stateCode, counties)
+    }
+  }
+
+  return [...counties]
+}
+
+// Municode's own answer: `match: "ambiguous"` lists the clients that share the
+// name, each labelled with its county, and those are the candidates. A single
+// `match: "exact"` client is one jurisdiction, not a collision.
+const countiesFromMunicode = (
+  value: unknown,
+  target: string,
+  state: string,
+  counties: Set<string>,
+): void => {
+  if (typeof value !== 'object' || value === null) return
+  const record: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value)) record[key] = entry
+  if (record['match'] !== 'ambiguous') return
+  // An ambiguous result carries the state it was asked about; a mismatched one
+  // is not evidence for this run.
+  const echoed = record['state']
+  if (typeof echoed === 'string' && echoed.toUpperCase() !== state) return
+  const candidates = record['candidates']
+  if (!Array.isArray(candidates)) return
+
+  for (const candidate of candidates as unknown[]) {
+    if (typeof candidate !== 'object' || candidate === null) continue
+    const fields: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(candidate)) fields[key] = entry
+    const label = fields['client_name']
+    if (typeof label !== 'string') continue
+    if (!mentionsPlace(label, target, state)) continue
+    const county = asCounty(label)
+    if (county) counties.add(county)
+  }
+}
+
+// The counties the artifact itself names, as a self-contradiction backstop. Not
+// the basis of the rule: a run can omit the second county from its prose.
+export const districtsNamedIn = (text: string): string[] => {
+  const found = new Set<string>()
+  for (const match of text.matchAll(
+    /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+County\b/g,
+  )) {
+    const name = match[1]?.trim()
+    if (name) found.add(name.toLowerCase())
+  }
+  return [...found]
+}
+
+export const townshipConflict = (
+  input: {
+    office: string
+    county?: string | null
+    state?: string
+  },
+  output: {
+    code_found: boolean
+    data_quality?: string
+    code_source?: { url?: string } | null
+    jurisdiction: { verified_evidence: string }
+  },
+  evidence: TownshipEvidence,
+): TownshipConflict => {
+  const jurisdiction = classifyOffice(input.office, input.county)
+  if (jurisdiction.kind === 'state' && output.code_found) {
+    return {
+      problems: [
+        `office "${input.office}" is a state-level seat, so no municipal code ` +
+          'exists for it. Submit code_found false, data_quality "not_found", ' +
+          'confidence "low", code_source null.',
+      ],
+    }
+  }
+
+  if (jurisdiction.kind !== 'township') return null
+  // The input named the county, or the run's tools showed no second candidate.
+  if (jurisdiction.county !== null) return null
+  if (!evidence.conflicted || !output.code_found) return null
+  if (output.data_quality === 'ambiguous') return null
+
+  return {
+    problems: [
+      `a tool this run called reported more than one in-state county for ` +
+        `"${jurisdiction.place}" (${[...new Set(evidence.counties)].join(', ')}) ` +
+        'and the input named no county, so a single found code cannot be ' +
+        'claimed. Submit data_quality "ambiguous" with code_found false, ' +
+        'code_source null, and name each candidate county and its URL in ' +
+        'verified_evidence.',
+    ],
+  }
+}
+
+// The evidence a run has, from its observed tool results plus the input. This
+// is what the submit hook is handed, so the decision never rests on the model's
+// prose.
+export const townshipEvidenceFor = (
+  input: { office: string; county?: string | null; state?: string },
+  observed: ObservedToolResult[],
+): TownshipEvidence => {
+  const jurisdiction = classifyOffice(input.office, input.county)
+  const counties = input.state
+    ? countiesObservedForPlace(jurisdiction.place, input.state, observed)
+    : []
+  return {
+    counties,
+    conflicted: jurisdiction.county === null && counties.length >= 2,
+  }
+}
+
+// The backstop the persist path uses, on the artifact's own prose. Weaker than
+// the submit hook by construction (a run can omit the second county); it exists
+// so a self-contradictory artifact that somehow slipped past submit never lands
+// in the product's table.
 export const contradictionWithInput = (
-  input: { office: string; county?: string | null },
-  output: { code_found: boolean },
-): string | null =>
-  classifyOffice(input.office, input.county).kind === 'state' &&
-  output.code_found
-    ? `office "${input.office}" is a state-level seat, so no municipal code ` +
+  input: { office: string; county?: string | null; state?: string },
+  output: {
+    code_found: boolean
+    data_quality?: string
+    code_source?: { url?: string } | null
+    jurisdiction: { verified_evidence: string }
+  },
+): string | null => {
+  const jurisdiction = classifyOffice(input.office, input.county)
+  if (jurisdiction.kind === 'state' && output.code_found) {
+    return (
+      `office "${input.office}" is a state-level seat, so no municipal code ` +
       'exists for it; a found result contradicts the input'
+    )
+  }
+  if (jurisdiction.kind !== 'township' || jurisdiction.county !== null) {
+    return null
+  }
+  if (!output.code_found || output.data_quality === 'ambiguous') return null
+  const named = districtsNamedIn(output.jurisdiction.verified_evidence)
+  return named.length >= 2
+    ? `the artifact names more than one county (${named.join(', ')}) for ` +
+        `"${jurisdiction.place}" while claiming one code`
     : null
+}

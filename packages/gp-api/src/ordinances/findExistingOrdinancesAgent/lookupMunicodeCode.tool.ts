@@ -199,6 +199,10 @@ export const lookupMunicodeCode = defineTool({
       return {
         ok: true,
         match: 'ambiguous' as const,
+        // The state is echoed so a consumer checking these labels knows they are
+        // all from the requested state: `/Clients/stateId/{stateID}` cannot
+        // return another state's clients.
+        state: state.toUpperCase(),
         candidates: cohort.slice(0, 10).map((client) => ({
           client_id: String(client.ClientID),
           client_name: client.ClientName,

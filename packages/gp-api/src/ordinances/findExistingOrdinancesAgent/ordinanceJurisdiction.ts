@@ -131,6 +131,45 @@ export const classifyOffice = (
   return { kind: 'municipal', place: clean(place), county }
 }
 
+// The codifier family a URL actually belongs to, from its hostname alone. The
+// judge caught a run assert `host_type: "encodeplus"` with no evidence for it —
+// a label the artifact then carried as though the run had verified it. The host
+// is right there in the URL, so it is read, not guessed; anything unrecognised
+// is 'other' rather than a code host the run cannot justify.
+const HOST_FAMILY: readonly {
+  host_type: string
+  domains: readonly string[]
+}[] = [
+  { host_type: 'municode', domains: ['municode.com'] },
+  { host_type: 'ecode360', domains: ['ecode360.com', 'generalcode.com'] },
+  {
+    host_type: 'american_legal',
+    domains: ['amlegal.com', 'codelibrary.amlegal.com'],
+  },
+  { host_type: 'codepublishing', domains: ['codepublishing.com'] },
+  { host_type: 'encodeplus', domains: ['encodeplus.com'] },
+  {
+    host_type: 'municipalcodeonline',
+    domains: ['municipalcodeonline.com', 'municipal.codes'],
+  },
+]
+
+// The label a URL supports, or null when the host is not a recognised codifier.
+export const codifierFamilyOf = (url: string): string | null => {
+  let hostname: string
+  try {
+    hostname = new URL(url).hostname.toLowerCase()
+  } catch {
+    return null
+  }
+  const family = HOST_FAMILY.find(({ domains }) =>
+    domains.some(
+      (domain) => hostname === domain || hostname.endsWith(`.${domain}`),
+    ),
+  )
+  return family?.host_type ?? null
+}
+
 // A state legislative office has no municipal code: the artifact's only honest
 // shape is the hard stop. Exposed so the output schema and the tests read the
 // same rule the prompt states.

@@ -47,6 +47,40 @@ export type OrdinanceSearchResult =
       guidance?: string
     }
 
+// The names a result may carry to count as "about this jurisdiction": the place
+// as classified, and the place with the state either spelled out or abbreviated
+// in the URL. Deliberately loose — this ORDERS results, it never drops them, so
+// a genuinely official page that does not repeat the city name still reaches the
+// model.
+const mentionsJurisdiction = (
+  hit: { url: string; title: string; description: string },
+  place: string,
+  state: string,
+): boolean => {
+  const haystack = `${hit.title} ${hit.description} ${hit.url}`.toLowerCase()
+  const city = place.toLowerCase()
+  if (!haystack.includes(city)) return false
+  return (
+    haystack.includes(state.toLowerCase()) ||
+    new RegExp(`[/.-]${state.toLowerCase()}[/.-]`).test(haystack)
+  )
+}
+
+// Jurisdiction-matching results first, in their original order; everything else
+// after them, also in order. Ordering only: the model still sees every row, so
+// it can notice a walled host it needs, and a `.gov` that omits the state from
+// its title is not hidden.
+export const rankForJurisdiction = <
+  T extends { url: string; title: string; description: string },
+>(
+  hits: T[],
+  place: string,
+  state: string,
+): T[] => [
+  ...hits.filter((hit) => mentionsJurisdiction(hit, place, state)),
+  ...hits.filter((hit) => !mentionsJurisdiction(hit, place, state)),
+]
+
 // A ceiling on the in-process counters. Every completed or failed run releases
 // its own entry; this only bounds the one run shape that releases neither (a
 // superseded run, whose message rows are never read again).
@@ -188,28 +222,28 @@ export class OrdinanceSearchService {
       }
     }
 
-    // The candidate-local purposes are aimed at a host the run has already
-    // seen, and only at a bare hostname: the run supplies where, the tool still
+    // `chapterListing` is aimed at a host the run has already seen, so it needs
+    // one, and only at a bare hostname: the run supplies where, the tool still
     // owns the query text, so a model cannot smuggle a URL or an instruction
-    // into a search.
-    if (purpose !== 'codeDiscovery') {
-      if (!host) {
-        return {
-          ok: false,
-          reason: 'host_required',
-          guidance:
-            `${purpose} is aimed at a host you already found: pass its bare ` +
-            'hostname (e.g. moab.municipal.codes).',
-        }
+    // into a search. `officialPage` does NOT need one — it exists precisely
+    // because the run has not found the city's site yet — and a host is only
+    // accepted when the run offers one, still validated.
+    if (purpose === 'chapterListing' && !host) {
+      return {
+        ok: false,
+        reason: 'host_required',
+        guidance:
+          'chapterListing is aimed at a host you already found: pass its bare ' +
+          'hostname (e.g. moab.municipal.codes).',
       }
-      if (!isBareHostname(host)) {
-        return {
-          ok: false,
-          reason: 'invalid_host',
-          guidance:
-            'Pass only the bare hostname of a host you fetched or saw in ' +
-            'results: no scheme, no path, no port.',
-        }
+    }
+    if (host !== undefined && !isBareHostname(host)) {
+      return {
+        ok: false,
+        reason: 'invalid_host',
+        guidance:
+          'Pass only the bare hostname of a host you fetched or saw in ' +
+          'results: no scheme, no path, no port.',
       }
     }
 
@@ -238,7 +272,21 @@ export class OrdinanceSearchService {
       ctx.signal,
     )
     if (!result.ok) return result
-    return { ok: true, purpose, query, results: result.results }
+    return {
+      ok: true,
+      purpose,
+      query,
+      // Rows are filtered by the one thing a run can check itself: whether the
+      // result is even about this jurisdiction. A same-named bigger city or
+      // another state's code crowds out the real one otherwise, and the model
+      // then "confirms" the wrong site — which is what a2's guessed-domain
+      // failure looked like from the artifact side.
+      results: rankForJurisdiction(
+        result.results,
+        classified.jurisdiction.place,
+        classified.state,
+      ),
+    }
   }
 }
 

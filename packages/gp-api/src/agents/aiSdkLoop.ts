@@ -78,6 +78,47 @@ const WarehouseResultSchema = z.object({
   output: z.object({ type: z.literal('json'), value: z.unknown() }),
 })
 
+// One tool result the run actually received, as the validation hook sees it.
+// Only the tool's name and its JSON value: a hook that has to check a claim
+// against evidence needs what the tools returned, not the model's prose.
+export type ObservedToolResult = { toolName: string; value: unknown }
+
+// Results are bounded on purpose: a run can call a tool many times and a hook
+// only needs enough to see whether the same thing was reported twice. Largest
+// payload last is not meaningful here, so these are the most recent.
+const MAX_OBSERVED_RESULTS = 24
+const MAX_OBSERVED_BYTES = 256 * 1024
+
+// Every tool result in the run's messages, including the rows a killed attempt
+// left behind (a resume reloads them). Bounded by count and by serialized size,
+// newest first, so a hook never holds the whole transcript.
+export const observedToolResults = (
+  messages: ModelMessage[],
+): ObservedToolResult[] => {
+  const found: ObservedToolResult[] = []
+  for (const message of messages) {
+    if (typeof message.content === 'string') continue
+    for (const part of message.content) {
+      const result = WarehouseResultSchema.safeParse(part)
+      if (result.success) {
+        found.push({
+          toolName: result.data.toolName,
+          value: result.data.output.value,
+        })
+      }
+    }
+  }
+  const bounded: ObservedToolResult[] = []
+  let bytes = 0
+  for (const result of found.reverse()) {
+    if (bounded.length >= MAX_OBSERVED_RESULTS) break
+    bytes += JSON.stringify(result).length
+    if (bytes > MAX_OBSERVED_BYTES) break
+    bounded.push(result)
+  }
+  return bounded
+}
+
 // How many warehouse queries a run has already had back, counting the rows a
 // killed attempt left behind. The loop counts the rest as they happen: inside
 // one streamText the model queries and submits without the outer message list
@@ -195,6 +236,20 @@ export type AgentLoopArgs = {
   // The agent's anti-fabrication carve-out (defineAgent.ts). Absent means the
   // gate never applies, which is every agent that reads no warehouse table.
   dataRequiredUnless?: { field: string; values: readonly string[] }
+  // An input-aware check on the output, run at submit, before anything is
+  // accepted or stored. Refusals are the model's to fix and come back as a
+  // `ToolRefusalError`, exactly like a schema miss, so a wrong artifact is a
+  // retry rather than a failed run. `validateOutput` in defineAgent.ts is the
+  // only producer today (the ordinance township rule).
+  // Every agent's input carries `organizationSlug` (defineAgent's constraint),
+  // so that is the erased shape the registry hands back.
+  validateOutput?: (
+    output: unknown,
+    input: { organizationSlug: string },
+    observed: ObservedToolResult[],
+  ) => { problems: string[] } | null
+  // The run's stored input, for a check that has to compare the two.
+  runInput?: unknown
   toolContext: Omit<ToolContext, 'stepKey'>
   savedSteps: number
   maxSteps: number
@@ -214,6 +269,12 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
     throw new RunBudgetError(args.agentName, args.maxSteps)
   }
 
+  const messages = [...args.messages]
+  // Tool results seen this attempt. Inside one streamText the model calls tools
+  // and submits without the outer `messages` being rebuilt, so the saved rows
+  // alone read empty for a same-step submit — the same reason the warehouse
+  // counter is kept here. Seeded from the messages a resume reloaded.
+  const observed: ObservedToolResult[] = observedToolResults(args.messages)
   let currentStep = args.savedSteps
   let callsThisStep = new Map<string, number>()
   const stepKey = (toolName: string): string => {
@@ -222,7 +283,6 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
     return `${currentStep}:${toolName}:${n}`
   }
 
-  const messages = [...args.messages]
   // A resumed attempt whose last saved row is the model's own reply (the one
   // before it ended without submitting) would send that reply as a prefill,
   // which the provider refuses, so it gets the nudge it never received.
@@ -255,6 +315,35 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
       throw new ToolRefusalError(
         'schema',
         `The output does not match the schema. Fix these and call ${SUBMIT_TOOL} again:\n${problems.join('\n')}`,
+      )
+    }
+    // An input-aware refusal, after the schema check so the model gets the
+    // cheaper fix first. This is a refusal the model can answer with a
+    // corrected submission; it is not a failure of the run.
+    const runInput = args.runInput
+    const inputAware =
+      args.validateOutput &&
+      typeof runInput === 'object' &&
+      runInput !== null &&
+      'organizationSlug' in runInput
+        ? args.validateOutput(
+            parsed.data,
+            {
+              ...runInput,
+              organizationSlug: String(runInput.organizationSlug),
+            },
+            // What the run's tools actually returned, so a hook can check a
+            // claim against evidence instead of against the model's own prose.
+            // Includes results from the step in flight, which `messages` does
+            // not hold yet.
+            observed,
+          )
+        : null
+    if (inputAware && inputAware.problems.length > 0) {
+      throw new ToolRefusalError(
+        'input_conflict',
+        `The output conflicts with this run's input. Fix these and call ` +
+          `${SUBMIT_TOOL} again:\n${inputAware.problems.join('\n')}`,
       )
     }
     // The anti-fabrication gate. Distinct from the schema check above on
@@ -301,6 +390,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         if (warehouseTools.includes(name) && warehouseQuerySucceeded(value)) {
           warehouseQueries++
         }
+        observed.push({ toolName: name, value })
         return value
       },
     })

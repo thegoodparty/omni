@@ -992,7 +992,10 @@ describe('OrdinanceCodePersistService input-bound guard', () => {
     ...overrides,
   })
 
-  const seedAgentRunWithOffice = async (office: string) =>
+  const seedAgentRunWithOffice = async (
+    office: string,
+    extra: { state?: string; county?: string } = {},
+  ) =>
     service.prisma.agentRun.create({
       data: {
         agentName: 'find_existing_ordinances',
@@ -1000,9 +1003,112 @@ describe('OrdinanceCodePersistService input-bound guard', () => {
         status: 'completed',
         manifest: {},
         shapeHash: 'hash-1',
-        input: { organizationSlug: ORG, state: 'VA', office },
+        input: {
+          organizationSlug: ORG,
+          state: extra.state ?? 'VA',
+          office,
+          ...(extra.county && { county: extra.county }),
+        },
       },
     })
+
+  // a10: a township name that recurs across counties, with no county in the
+  // input, cannot be recorded as a single found township. The run's own stored
+  // input is the authority, and a county printed on a walled snippet is not it.
+  // The product dispatches without a county, and most townships are unique: a
+  // found code for one of those must persist. The old rule keyed on the word
+  // "Township" and would have refused every one of them.
+  it('persists a found code for a township the run did not find ambiguous', async () => {
+    const run = await seedAgentRunWithOffice('Bethel Township Trustees', {
+      state: 'OH',
+    })
+
+    await persist().onAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      agentOutput({
+        jurisdiction: {
+          state: 'OH',
+          place: 'Bethel Township',
+          verified_evidence:
+            'Bethel Township, Miami County code page names the township',
+        },
+      }) as never,
+    )
+
+    expect(await findRecord()).toMatchObject({ codeFound: true })
+  })
+
+  // The backstop is prose-only and deliberately weaker than the submit check: a
+  // run can omit a county from its own text (that is the failed case), so this
+  // only catches an artifact that contradicts ITSELF. The tool-result rule at
+  // submit is the real guard; this keeps a self-contradictory row out of the
+  // table if one ever slipped past.
+  it('refuses to persist a single code when two counties were observed', async () => {
+    const run = await seedAgentRunWithOffice('Washington Township Committee', {
+      state: 'NJ',
+    })
+
+    await expect(
+      persist().onAgentArtifact(
+        { runId: run.id, organizationSlug: ORG },
+        agentOutput({
+          jurisdiction: {
+            state: 'NJ',
+            place: 'Washington Township',
+            verified_evidence:
+              'Candidates found: Morris County (WA0744) and Warren County (WA0680); recorded Morris',
+          },
+        }) as never,
+      ),
+    ).rejects.toThrow(/names more than one county/)
+
+    expect(await findRecord()).toBeNull()
+  })
+
+  it('persists the ambiguous outcome for that township', async () => {
+    const run = await seedAgentRunWithOffice('Washington Township Committee', {
+      state: 'NJ',
+    })
+
+    await persist().onAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      agentOutput({
+        code_found: false,
+        code_source: null,
+        data_quality: 'ambiguous',
+        confidence: 'low',
+        jurisdiction: {
+          state: 'NJ',
+          place: 'Washington Township',
+          verified_evidence:
+            'Candidates: Morris County (ecode360.com/WA0744), Warren County (WA0680); no county in input',
+        },
+      }) as never,
+    )
+
+    expect(await findRecord()).toMatchObject({ codeFound: false })
+  })
+
+  it('persists a found code when the input names the county', async () => {
+    const run = await seedAgentRunWithOffice('Washington Township Committee', {
+      state: 'NJ',
+      county: 'Morris',
+    })
+
+    await persist().onAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      agentOutput({
+        jurisdiction: {
+          state: 'NJ',
+          place: 'Washington Township',
+          verified_evidence:
+            'Morris County page names Washington Township; Warren County is another township',
+        },
+      }) as never,
+    )
+
+    expect(await findRecord()).toMatchObject({ codeFound: true })
+  })
 
   it('refuses a found code for a state legislative office', async () => {
     const run = await seedAgentRunWithOffice('House of Delegates - District 12')

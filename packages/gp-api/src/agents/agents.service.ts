@@ -10,6 +10,7 @@ import {
 import type { JobRun, WorkerContext } from '@/jobs/jobs.registry'
 import { JobShutdownError, JobsService } from '@/jobs/jobs.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { isJsonObject } from '@/shared/util/objects.util'
 import { runInputRow, toModelMessages } from './agentMessages'
 import { type AgentModel, AgentModels } from './agentModels'
 import { withAgentRunSpan } from './agentRunSpans'
@@ -289,6 +290,10 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       ...(definition.dataRequiredUnless && {
         dataRequiredUnless: definition.dataRequiredUnless,
       }),
+      ...(definition.validateOutput && {
+        validateOutput: definition.validateOutput,
+      }),
+      ...(isJsonObject(run.input) && { runInput: run.input }),
       toolContext: {
         runId: run.id,
         organizationSlug: run.organizationSlug,

@@ -9,6 +9,7 @@ import {
   savedSearchPurposes,
   type OrdinanceSearchResult,
 } from './cappedWebSearch.tool'
+import { rankForJurisdiction } from './cappedWebSearch.tool'
 import {
   ORDINANCE_SEARCH_PURPOSES,
   buildOrdinanceQuery,
@@ -288,17 +289,34 @@ describe('candidate-local search', () => {
     )
   })
 
-  it('aims officialPage at the city host', async () => {
+  // The a2 failure: a run cannot supply the city's hostname before it has found
+  // it, and requiring one is what made a run guess `melbournear.gov` and report
+  // no city site while the real one sat in the results.
+  it('aims officialPage at the exact city and state with no host', async () => {
     const fetchSpy = braveOk()
     const run = await seedRun()
     const ctx = ctxFor(run.id)
 
     await search('codeDiscovery', ctx)
-    await search('officialPage', ctx, 'cityofmelbournear.gov')
+    const aimed = await search('officialPage', ctx)
+
+    expect(aimed).toMatchObject({ ok: true, purpose: 'officialPage' })
+    expect(
+      new URL(String(fetchSpy.mock.calls[1]?.[0])).searchParams.get('q'),
+    ).toBe('"Tupelo" MS official city website')
+  })
+
+  it('narrows officialPage to a verified host when one is supplied', async () => {
+    const fetchSpy = braveOk()
+    const run = await seedRun()
+    const ctx = ctxFor(run.id)
+
+    await search('codeDiscovery', ctx)
+    await search('officialPage', ctx, 'tupeloms.gov')
 
     expect(
       new URL(String(fetchSpy.mock.calls[1]?.[0])).searchParams.get('q'),
-    ).toBe('site:cityofmelbournear.gov ordinances')
+    ).toBe('"Tupelo" MS official city website site:tupeloms.gov')
   })
 
   // A candidate-local purpose needs a host, and a host only exists after
@@ -355,9 +373,32 @@ describe('buildOrdinanceQuery', () => {
   it('names the exact place and state for every purpose', () => {
     for (const purpose of ORDINANCE_SEARCH_PURPOSES) {
       expect(buildOrdinanceQuery(purpose, { place: 'Moab' }, 'UT')).toMatch(
-        /^Moab UT /,
+        /^"?Moab"? UT/,
       )
     }
+  })
+
+  // Ordering only: a jurisdiction-matching row first, a same-named bigger city
+  // after it, and nothing dropped — a `.gov` that omits the state still reaches
+  // the model.
+  it('ranks a matching jurisdiction above a same-named other one', () => {
+    const hits = [
+      {
+        title: 'Melbourne, Florida',
+        url: 'https://melbournefl.gov/code',
+        description: 'Melbourne FL code',
+      },
+      {
+        title: 'City of Melbourne, Arkansas',
+        url: 'https://cityofmelbournear.gov',
+        description: 'Official site, AR',
+      },
+    ]
+
+    const ranked = rankForJurisdiction(hits, 'Melbourne', 'AR')
+
+    expect(ranked[0]?.url).toBe('https://cityofmelbournear.gov')
+    expect(ranked).toHaveLength(2)
   })
 
   it('keeps the township suffix the classification preserves', () => {
