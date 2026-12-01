@@ -1,3 +1,8 @@
+import {
+  briefingProgressApplies,
+  type BriefingProgressLine,
+} from './briefingProgress'
+import { OTEL_SERVICE_ENVIRONMENT } from '@/shared/util/appEnvironment.util'
 import { Injectable, NotFoundException } from '@nestjs/common'
 import type { ModelMessage } from 'ai'
 import { z } from 'zod'
@@ -387,6 +392,16 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
         signal: control.abortSignal,
         get: context.get,
       },
+      // Preview-only, briefing-only progress: numbers and a run id, so a
+      // stalled run can be told apart from a busy one in the logs.
+      ...(briefingProgressApplies(run.agentName, OTEL_SERVICE_ENVIRONMENT) && {
+        onProgress: (line: BriefingProgressLine) => {
+          this.logger.info(
+            { agentProgress: line.event, ...line.fields },
+            `agent progress: ${line.event}`,
+          )
+        },
+      }),
       savedSteps,
       maxSteps: MAX_STEPS_PER_RUN,
       maxNudges: MAX_NUDGES_PER_ATTEMPT,

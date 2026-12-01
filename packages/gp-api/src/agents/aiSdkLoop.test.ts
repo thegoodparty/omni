@@ -9,6 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { type AgentMessageRow, toModelMessages } from './agentMessages'
+import type { BriefingProgressLine } from './briefingProgress'
 import {
   type AgentLoopArgs,
   runAgentLoop,
@@ -82,6 +83,76 @@ const loopArgs = (
 })
 
 describe('runAgentLoop', () => {
+  it('reports numeric progress per completed step and on submission', async () => {
+    // The callback a stalled run needs: one line per step with the numbers, and
+    // one on submission. Nothing from the conversation is included.
+    const model = new MockLanguageModelV3({
+      doStream: async () =>
+        callTool(SUBMIT_TOOL, {
+          output: { status: 'missing', reason: 'none' },
+        }),
+    })
+    const saved: AgentMessageRow[] = []
+    const lines: BriefingProgressLine[] = []
+
+    await runAgentLoop(
+      loopArgs(model, saved, {
+        onProgress: (line) => lines.push(line),
+      }),
+    )
+
+    const steps = lines.filter((line) => line.event === 'step')
+    expect(steps).toHaveLength(1)
+    const fields = steps[0]?.fields
+    expect(fields).toBeDefined()
+    if (fields === undefined || !('step' in fields)) throw new Error('no step')
+    expect(fields.step).toBe(1)
+    expect(fields.runId).toBe('run-1')
+    expect(fields.elapsedMs).toBeGreaterThanOrEqual(0)
+    expect(fields.toolCalls).toBeGreaterThanOrEqual(0)
+    expect(typeof fields.inputTokens).toBe('number')
+
+    // The submission is reported by outcome, and this one was accepted.
+    const submit = lines.filter((line) => line.event === 'submit')
+    expect(submit).toHaveLength(1)
+    expect(submit[0]?.fields).toMatchObject({ outcome: 'accepted' })
+
+    // Nothing from the conversation: no output text, no tool arguments.
+    const logged = JSON.stringify(lines)
+    expect(logged).not.toContain('none')
+    expect(logged).not.toContain('missing')
+    expect(logged).not.toContain('{}')
+  })
+
+  it('reports a refused submission by category, not by message', async () => {
+    // A refusal message quotes the artifact, so only the category is reported.
+    const prompts: string[] = []
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        prompts.push('x')
+        return callTool(SUBMIT_TOOL, {
+          output:
+            prompts.length === 1
+              ? { status: 'found', minutes: 'eight' }
+              : { status: 'found', minutes: 8 },
+        })
+      },
+    })
+    const saved: AgentMessageRow[] = []
+    const lines: BriefingProgressLine[] = []
+
+    await runAgentLoop(
+      loopArgs(model, saved, { onProgress: (line) => lines.push(line) }),
+    )
+
+    const outcomes = lines
+      .filter((line) => line.event === 'submit')
+      .map((line) => line.fields.outcome)
+    expect(outcomes).toEqual(['schema', 'accepted'])
+    // No refusal text anywhere in what was reported.
+    expect(JSON.stringify(lines)).not.toContain('does not match the schema')
+  })
+
   it('tells the model where a union output failed, then takes the fix', async () => {
     const prompts: string[] = []
     const model = new MockLanguageModelV3({

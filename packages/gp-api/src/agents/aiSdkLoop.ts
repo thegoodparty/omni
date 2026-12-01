@@ -19,6 +19,10 @@ import {
 } from './agentMessages'
 import { isRecord } from '@/llm/tools/util/isRecord.util'
 import { instrumentTool, ToolRefusalError, withToolSpan } from './agentRunSpans'
+import {
+  stepProgressCounts,
+  type BriefingProgressSink,
+} from './briefingProgress'
 import type { AgentTool, ToolContext } from './tools/tool'
 
 export const SUBMIT_TOOL = 'submitOutput'
@@ -232,6 +236,9 @@ export type AgentLoopArgs = {
   stopRequested: () => boolean
   abortSignal: AbortSignal
   saveRows: (rows: AgentMessageRow[]) => Promise<void>
+  // Preview-only briefing progress, if this agent has it enabled. Absent means
+  // no logging at all, which is the normal case.
+  onProgress?: BriefingProgressSink
 }
 
 // Runs the agent on the AI SDK's own tool loop, saving the messages of every
@@ -244,6 +251,12 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
     throw new RunBudgetError(args.agentName, args.maxSteps)
   }
 
+  // Elapsed and per-tool totals for the progress line. Numbers only: no tool
+  // name, argument or result is ever collected, so there is nothing to leak.
+  const startedAt = Date.now()
+  let toolCalls = 0
+  let toolFailures = 0
+  let toolMs = 0
   let currentStep = args.savedSteps
   let callsThisStep = new Map<string, number>()
   const stepKey = (toolName: string): string => {
@@ -322,12 +335,32 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
       description:
         'Submit the output. Call once, at the end, with the whole structured output.',
       inputSchema: jsonSchema<{ output?: unknown }>(submitJsonSchema),
-      execute: (input) =>
-        withToolSpan(
-          SUBMIT_TOOL,
-          { ...args.toolContext, stepKey: stepKey(SUBMIT_TOOL) },
-          () => submitOutput(input),
-        ),
+      execute: async (input) => {
+        // One line per submission: accepted, or the refusal CATEGORY. The
+        // refusal message is not logged because it quotes the artifact.
+        const report = (outcome: string) =>
+          args.onProgress?.({
+            event: 'submit',
+            fields: {
+              runId: args.toolContext.runId,
+              step: currentStep,
+              elapsedMs: Date.now() - startedAt,
+              outcome,
+            },
+          })
+        try {
+          const result = await withToolSpan(
+            SUBMIT_TOOL,
+            { ...args.toolContext, stepKey: stepKey(SUBMIT_TOOL) },
+            () => submitOutput(input),
+          )
+          report(result)
+          return result
+        } catch (err) {
+          report(err instanceof ToolRefusalError ? err.reason : 'crash')
+          throw err
+        }
+      },
     }),
   }
   // The one place an agent's tools become AI SDK tools, for every agent.
@@ -337,10 +370,22 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
       description: agentTool.description,
       inputSchema: agentTool.input,
       execute: async (input) => {
-        const value = await instrumented.execute(input, {
-          ...args.toolContext,
-          stepKey: stepKey(name),
-        })
+        // Counts and duration only. The name, arguments and result stay out of
+        // the progress line on purpose.
+        const callStartedAt = Date.now()
+        toolCalls++
+        let value: unknown
+        try {
+          value = await instrumented.execute(input, {
+            ...args.toolContext,
+            stepKey: stepKey(name),
+          })
+        } catch (err) {
+          toolFailures++
+          throw err
+        } finally {
+          toolMs += Date.now() - callStartedAt
+        }
         observed.push({ toolName: name, value })
         if (warehouseTools.includes(name) && warehouseQuerySucceeded(value)) {
           warehouseQueries++
@@ -401,6 +446,20 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         try {
           await args.saveRows(rows)
           currentStep++
+          args.onProgress?.({
+            event: 'step',
+            fields: {
+              runId: args.toolContext.runId,
+              step: currentStep,
+              elapsedMs: Date.now() - startedAt,
+              ...stepProgressCounts(
+                stepUsage(step),
+                toolCalls,
+                toolFailures,
+                toolMs,
+              ),
+            },
+          })
         } catch (err) {
           saveError = err
         }
