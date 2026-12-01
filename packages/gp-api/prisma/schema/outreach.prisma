@@ -120,6 +120,11 @@ model Outreach {
   // history row. Draft-only and never `textCount`, which wave funding reads
   // to bill: this number comes from the client and is display only.
   plannedRecipientCount             Int?                               @map("planned_recipient_count")
+  // A text send built from a paid draft is its own row; this names that
+  // draft, and finalize deletes it once the send is booked, so a paid text
+  // never leaves a resumable copy of itself behind. Not a relation: the
+  // draft is meant to go, and the send must not go with it.
+  sourceDraftOutreachId             Int?                               @map("source_draft_outreach_id")
   // The user's local calendar day for the send ("YYYY-MM-DD"), captured
   // from the offset-annotated create payload. `date` is a UTC instant, so
   // deriving the day from it at finalize time shifts evening sends onto

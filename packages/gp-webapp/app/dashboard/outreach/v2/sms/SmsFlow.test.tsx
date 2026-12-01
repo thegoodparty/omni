@@ -3453,23 +3453,14 @@ describe('SmsFlow', () => {
       ).not.toBeInTheDocument()
     })
 
-    it('keeps a reopened draft once its send is paid for, since the send is that row', async () => {
+    it('converts a reopened draft rather than naming it as a source', async () => {
       gateRef.set(CLEARED_GATE)
-      planFlagRef.enabled = true
-      campaignState.campaign.hasFreeTextsOffer = false
-      creditOverride.value = { active: true, balanceCents: 17500 }
-      const deleted: string[] = []
-      api.mock('DELETE /v1/outreach/:id', ({ params }) => {
-        deleted.push(params.id)
-        return { status: 200, data: undefined }
-      })
-      const onScheduled = vi.fn().mockResolvedValue(undefined)
       render(
         <SmsFlow
           source="outreach_page"
           open
           onClose={vi.fn()}
-          onScheduled={onScheduled}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
           tcrCompliance={TCR_FIXTURE}
           resumeDraft={draftDetail()}
         />,
@@ -3477,12 +3468,11 @@ describe('SmsFlow', () => {
       await user.click(await screen.findByText('Pick a date'))
       await user.click(await screen.findByRole('button', { name: dayName(4) }))
       await user.click(screen.getByRole('button', { name: 'Continue' }))
-      await user.click(
-        await screen.findByRole('button', { name: 'Schedule outreach' }),
-      )
 
-      await waitFor(() => expect(onScheduled).toHaveBeenCalled())
-      expect(deleted).toEqual([])
+      await waitFor(() => expect(vi.mocked(createOutreach)).toHaveBeenCalled())
+      expect(
+        vi.mocked(createOutreach).mock.calls.at(-1)?.[0],
+      ).not.toHaveProperty('sourceDraftOutreachId')
     })
 
     it('exits a reopened draft from review without saving over the converted row', async () => {
@@ -4169,25 +4159,20 @@ describe('SmsFlow', () => {
       ).not.toHaveProperty('draftOutreachId')
     })
 
-    it('deletes the saved draft once its send is paid for', async () => {
-      planFlagRef.enabled = true
-      campaignState.campaign.hasFreeTextsOffer = false
-      creditOverride.value = { active: true, balanceCents: 17500 }
-      const deleted: string[] = []
-      api.mock('DELETE /v1/outreach/:id', ({ params }) => {
-        deleted.push(params.id)
-        return { status: 200, data: undefined }
-      })
-      const { onScheduled } = await reachSchedule()
+    it('names the saved draft on the send, so it goes once paid for', async () => {
+      vi.mocked(createOutreach).mockClear()
+      await reachSchedule()
       await user.click(screen.getByText('Pick a date'))
       await user.click(await screen.findByRole('button', { name: dayName(4) }))
       await user.click(screen.getByRole('button', { name: 'Continue' }))
-      await user.click(
-        await screen.findByRole('button', { name: 'Schedule outreach' }),
-      )
 
-      await waitFor(() => expect(onScheduled).toHaveBeenCalled())
-      await waitFor(() => expect(deleted).toEqual(['77']))
+      await waitFor(() =>
+        expect(vi.mocked(createOutreach)).toHaveBeenCalledWith(
+          expect.objectContaining({ sourceDraftOutreachId: 77 }),
+          expect.any(File),
+          expect.any(Function),
+        ),
+      )
     })
 
     it('closes on Exit with the draft saved, and no discard prompt', async () => {

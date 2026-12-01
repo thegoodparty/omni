@@ -149,6 +149,7 @@ interface SubmitOpts {
   audienceRequest?: string
   draft?: boolean
   draftOutreachId?: number
+  sourceDraftOutreachId?: number
   textCount?: number
   billableTextCount?: number
   campaignPlanDueDate?: string
@@ -178,6 +179,9 @@ async function submitOutreach(opts: SubmitOpts) {
   if (opts.draft !== undefined) form.append('draft', String(opts.draft))
   if (opts.draftOutreachId !== undefined) {
     form.append('draftOutreachId', String(opts.draftOutreachId))
+  }
+  if (opts.sourceDraftOutreachId !== undefined) {
+    form.append('sourceDraftOutreachId', String(opts.sourceDraftOutreachId))
   }
   if (opts.textCount !== undefined) {
     form.append('textCount', String(opts.textCount))
@@ -641,6 +645,84 @@ describe('Outreach submission flow — single API call contract', () => {
 
       await outreachSvc.finalizeOutreachPurchase(draft.id, campaign.id)
       expect(peerlyCreatePeerlyP2pJob).toHaveBeenCalledTimes(1)
+    })
+
+    describe('a send built from a saved draft', () => {
+      const saveDraft = (campaignId = campaign.id) =>
+        service.prisma.outreach.create({
+          data: {
+            campaignId,
+            organizationSlug: campaign.organizationSlug,
+            outreachType: OutreachType.p2p,
+            status: OutreachStatus.draft,
+            name: 'Saved text',
+          },
+        })
+
+      const sendFrom = async (sourceDraftOutreachId: number) => {
+        const res = await submitOutreach({
+          outreachType: OutreachType.p2p,
+          script: draftScript,
+          phoneListId: 3180213,
+          date: new Date(Date.now() + 7 * 86400_000).toISOString(),
+          draft: true,
+          sourceDraftOutreachId,
+        })
+        expect(res.status).toBe(201)
+        return service.prisma.outreach.findFirstOrThrow({
+          where: {
+            campaignId: campaign.id,
+            status: OutreachStatus.pending_payment,
+          },
+        })
+      }
+
+      it('keeps the draft until the send is paid, then deletes it', async () => {
+        const saved = await saveDraft()
+        const send = await sendFrom(saved.id)
+        expect(send.sourceDraftOutreachId).toBe(saved.id)
+        expect(
+          await service.prisma.outreach.findUnique({ where: { id: saved.id } }),
+        ).not.toBeNull()
+
+        mockDraftImageInS3()
+        await service.app
+          .get(OutreachService)
+          .finalizeOutreachPurchase(send.id, campaign.id)
+
+        expect(
+          await service.prisma.outreach.findUnique({ where: { id: saved.id } }),
+        ).toBeNull()
+      })
+
+      it("never links a draft that isn't this campaign's", async () => {
+        const slug = `other-${campaign.id}`
+        await service.prisma.organization.create({
+          data: { slug, ownerId: service.user.id },
+        })
+        const other = await service.prisma.campaign.create({
+          data: { slug, organizationSlug: slug, userId: service.user.id },
+        })
+        const foreign = await saveDraft(other.id)
+
+        const send = await sendFrom(foreign.id)
+
+        expect(send.sourceDraftOutreachId).toBeNull()
+      })
+
+      it('refuses the link on a resume', async () => {
+        const saved = await saveDraft()
+        const res = await submitOutreach({
+          outreachType: OutreachType.p2p,
+          script: draftScript,
+          phoneListId: 3180213,
+          date: new Date(Date.now() + 7 * 86400_000).toISOString(),
+          draftOutreachId: saved.id,
+          sourceDraftOutreachId: saved.id,
+        })
+
+        expect(res.status).toBe(400)
+      })
     })
 
     it('finalize hands the stored send time to the Peerly job schedule', async () => {

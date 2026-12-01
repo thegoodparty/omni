@@ -2201,9 +2201,10 @@ export const SmsFlow = ({
       proposalLink !== undefined && !(resumed && savedDraft)
     // A draft reopened from history is converted in place, so its saved
     // image stands. A paid candidate's draft saved as they went is not: the
-    // send is its own row, and the draft stays in history until the send is
-    // paid for, so leaving at checkout loses nothing.
+    // send is its own row naming the draft, which gp-api deletes once the
+    // send is paid for, so leaving at checkout loses nothing.
     const convertsDraftId = resumed && savedDraft ? savedDraft.id : null
+    const sourceDraftId = convertsDraftId === null ? autosave.draftId : null
     ;(async () => {
       try {
         const outreach = await createOutreach(
@@ -2248,6 +2249,9 @@ export const SmsFlow = ({
             // row is written and the saved image and script stand.
             ...(convertsDraftId !== null
               ? { draftOutreachId: convertsDraftId }
+              : {}),
+            ...(sourceDraftId !== null
+              ? { sourceDraftOutreachId: sourceDraftId }
               : {}),
             ...(sendsProposalKey
               ? { proposalKey: proposalLink.proposalKey }
@@ -2309,6 +2313,7 @@ export const SmsFlow = ({
     savedDraft,
     draftOutreachId,
     autosave.saving,
+    autosave.draftId,
     autosavesDraft,
     campaign,
     phoneList,
@@ -2327,13 +2332,6 @@ export const SmsFlow = ({
     setPaidSend(paid)
     setHeldSend(held)
     setScheduled(true)
-    // The send is its own row now, so the draft it was built from goes. A
-    // reopened draft was converted into the send, so it stays.
-    if (autosavesDraft && !resumed && autosave.draftId !== null) {
-      void clientRequest('DELETE /v1/outreach/:id', {
-        id: String(autosave.draftId),
-      }).catch(() => undefined)
-    }
     void queryClient.invalidateQueries({ queryKey: CAMPAIGN_QUERY_KEY })
     // A text campaign completes when it is bought and scheduled, not when
     // Peerly sends it — the send is hours or days later and nothing on the

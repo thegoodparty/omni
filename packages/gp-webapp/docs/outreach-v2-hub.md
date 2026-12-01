@@ -89,13 +89,15 @@ changes?"; a save that fails keeps the flow open with "Couldn't save your
 draft. Try again." above the buttons. It runs only while the candidate can
 send (no gate requirement, so never in build mode), never on Serve, a chat
 card's keyed text or a payment-failed robocall resend. A text's send is its
-own row, so the draft stays in history until the send is paid for and is then
-deleted; a draft reopened from history is converted in place as before. A
+own row naming the draft (`sourceDraftOutreachId`), so the draft stays in
+history until the send is paid for, and gp-api deletes it at finalize; a draft
+reopened from history is converted in place as before. A
 robocall's pay step converts the draft (`draftOutreachId`), since the server
 refuses a second row for the same recording. A paid campaign can hold several
 drafts per channel, so its tiles and deep links start a new send (`openChannel`
 looks a draft up only for a free campaign) and each draft reopens from its own
-row. `Outreach - Draft Saved`, `Draft Resumed` and `Draft Deleted` carry
+row (membership decides once it loads; until then the campaign's `isPro`,
+which gp-api caps drafts by). `Outreach - Draft Saved`, `Draft Resumed` and `Draft Deleted` carry
 `outreachEventProps` (medium, product, list, outreach id), keeping `channel`.
 
 **A `draft` row opens the details drawer like every other row, and the
