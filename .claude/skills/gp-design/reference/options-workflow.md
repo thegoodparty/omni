@@ -275,7 +275,7 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    320px. On the page, click through the phone frame; open Desktop preview and
    click through it at 1280, 1024 and 1023.
    `node scripts/flow/shoot.mjs <work>/page/index.html <work>/screens`
-   screenshots the page and every screen and state alone (phone, and each
+   writes `overview.html` (below, step 10), and screenshots the page and every screen and state alone (phone, and each
    screen at 320, 1280, 1024 and 1023), at full height when the screen scrolls,
    clicks every `data-go` on every screen at 375, runs axe-core inside the
    frame on every phone and desktop shot, and reports page errors, blank
@@ -347,8 +347,14 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
     aliases. If `publish.sh` deploys but can't assign the alias, stop: don't
     share the raw deployment URL, tell the person their Vercel account needs
     that access, and hand back the local `index.html` meanwhile. With no
-    `vercel login` and no `VERCEL_TOKEN` (step 0 of `SKILL.md` already told
-    the person), hand back the local `index.html` the same way.
+    `vercel login` and no `VERCEL_TOKEN`, step 0 of `SKILL.md` already asked
+    the person: publish `index.html` as a Claude artifact instead, or hand
+    back its local path when the session has no Artifact tool.
+    Then publish `<work>/screens/overview.html` (step 7's `shoot.mjs` writes
+    it) as a Claude artifact, with its images (`screens/overview/*.jpg`) as
+    the artifact's files: every path as a row of desktop steps over the same
+    steps on a phone, then every state, for someone who wants to see the
+    whole design without clicking.
     Then open the published page, `?view=desktop` and `?view=build`, at 1280
     and 375: the views show only the flow or the build shape, with the whole
     bottom bar in view. The artifact host adds a bar to every page, so a page

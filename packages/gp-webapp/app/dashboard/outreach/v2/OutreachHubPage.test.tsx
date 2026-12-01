@@ -34,22 +34,35 @@ vi.mock('./ChannelTileGrid', () => ({
 interface SocialFlowStubProps {
   open: boolean
   prefill?: { draftText: string; purpose?: string | null }
+  resumeDraft?: OutreachDetail | null
+  savesDrafts?: boolean
 }
 vi.mock('./social/SocialFlow', () => ({
-  SocialFlow: ({ open, prefill }: SocialFlowStubProps) =>
+  SocialFlow: ({
+    open,
+    prefill,
+    resumeDraft,
+    savesDrafts,
+  }: SocialFlowStubProps) =>
     open ? (
-      <div data-testid="social-flow">{prefill?.draftText ?? 'fresh'}</div>
+      <div data-testid="social-flow" data-saves={String(savesDrafts)}>
+        {resumeDraft
+          ? `resuming ${resumeDraft.id}`
+          : (prefill?.draftText ?? 'fresh')}
+      </div>
     ) : null,
 }))
 vi.mock('./phone-banking/PhoneBankingFlow', () => ({
   PhoneBankingFlow: ({
     open,
+    resumeDraft,
     initialName,
     initialScript,
     preselectedListId,
     source,
   }: {
     open: boolean
+    resumeDraft?: OutreachDetail | null
     initialName?: string
     initialScript?: string
     preselectedListId?: number
@@ -57,7 +70,11 @@ vi.mock('./phone-banking/PhoneBankingFlow', () => ({
   }) =>
     open ? (
       <div data-testid="phone-banking-flow" data-source={source}>
-        {initialName} | {initialScript} | {preselectedListId}
+        {resumeDraft
+          ? `resuming ${resumeDraft.id}`
+          : initialName
+            ? `${initialName} | ${initialScript} | ${preselectedListId}`
+            : 'fresh'}
       </div>
     ) : null,
 }))
@@ -312,6 +329,50 @@ describe('OutreachHubPage — resuming a draft from its drawer', () => {
       'resuming 99',
     )
     expect(mockFetchOutreachDetail).toHaveBeenCalledWith(99)
+  })
+
+  it('reopens a saved social post and call list from their rows', async () => {
+    mockUseMembershipState.mockReturnValue({
+      ready: true,
+      state: membership(),
+      tcrCompliance: { status: 'approved' },
+    })
+    const socialDraft = {
+      ...draftRow,
+      id: 88,
+      outreachType: 'socialMedia',
+      name: 'Draft post',
+    } as HistoryRow
+    const callDraft = {
+      ...draftRow,
+      id: 89,
+      outreachType: 'nativePhoneBanking',
+      name: 'Draft calls',
+    } as HistoryRow
+    mockFetchOutreachDetail.mockImplementation((id: number) =>
+      Promise.resolve({
+        id,
+        outreachType: id === 88 ? 'socialMedia' : 'nativePhoneBanking',
+        status: 'draft',
+      }),
+    )
+    renderHub([socialDraft, callDraft, sentRow])
+
+    await userEvent.click(within(desktopTable()).getByText('Draft post'))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'resume draft' }),
+    )
+    const social = await screen.findByTestId('social-flow')
+    expect(social).toHaveTextContent('resuming 88')
+    expect(social).toHaveAttribute('data-saves', 'true')
+
+    await userEvent.click(within(desktopTable()).getByText('Draft calls'))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'resume draft' }),
+    )
+    expect(await screen.findByTestId('phone-banking-flow')).toHaveTextContent(
+      'resuming 89',
+    )
   })
 
   it('sends an email draft to the email flow with its id', async () => {
@@ -798,6 +859,33 @@ describe('OutreachHubPage — duplicating and archiving from a row', () => {
       'Duplicate - Ward 2 calls | Hi, this is Dana. | 12',
     )
     expect(flow).toHaveAttribute('data-source', 'duplicate')
+  })
+
+  it('copies a phone banking draft from its own script, with no call list to read', async () => {
+    const callDraft: HistoryRow = {
+      id: 41,
+      createdAt: '2026-08-04T00:00:00Z',
+      outreachType: 'nativePhoneBanking',
+      name: 'Ward 3 calls',
+      status: 'draft',
+    }
+    api.mock('GET /v1/outreach', { status: 200, data: [callDraft] })
+    mockFetchOutreachDetail.mockResolvedValue({
+      id: 41,
+      name: 'Ward 3 calls',
+      script: 'Hi, this is Dana about the library.',
+      voterFileFilterId: 15,
+    })
+    renderHub([callDraft])
+
+    await openRowMenu('Ward 3 calls')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Duplicate' }),
+    )
+
+    expect(await screen.findByTestId('phone-banking-flow')).toHaveTextContent(
+      'Duplicate - Ward 3 calls | Hi, this is Dana about the library. | 15',
+    )
   })
 
   it('archives a finished row from its menu', async () => {

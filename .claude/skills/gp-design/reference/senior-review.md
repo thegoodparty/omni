@@ -70,7 +70,9 @@ command a person can run to start it.
 > no undeclared restyles and no hardcoded colors, sizes or spacing? Check
 > every declared mutation (the Mutations list): is there an existing product
 > solution it duplicates, and is there really no component? Any undeclared
-> visual override or hardcoded value is a Do. Is every copied screen
+> visual override or hardcoded value is a Do. Does any "Not drawn" row
+> cover page chrome (the sidebar, the title bar, the chat dock) rather than a
+> closed dialog, a flag branch or a staff-only part? That is a Do. Is every copied screen
 > faithful to today's product? Does every rule in `learned.md` hold, and
 > does the copy pass the copy docs? Read the accessibility lines from
 > `scripts/flow/shoot.mjs`: one on markup the design adds is a Do; one on a

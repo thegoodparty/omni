@@ -43,14 +43,38 @@ const DRAFT_OUTREACH_TYPES: Record<
 > = {
   p2p: OutreachType.p2p,
   robocall: OutreachType.robocall,
+  socialMedia: OutreachType.socialMedia,
+  nativePhoneBanking: OutreachType.nativePhoneBanking,
 }
+
+export type FlowDraftType = 'socialMedia' | 'nativePhoneBanking'
+
+export const isFlowDraftType = (
+  outreachType: CreateOutreachDraftRequest['outreachType'],
+): outreachType is FlowDraftType =>
+  outreachType === 'socialMedia' || outreachType === 'nativePhoneBanking'
+
+// Who a social or phone banking draft belongs to. A Win draft is the
+// campaign's; a Serve draft is the elected official's org, pinned to
+// campaignId null so it never lands in (or reads) a Win campaign's history.
+export type DraftOwner =
+  | { kind: 'win'; campaign: Campaign }
+  | { kind: 'serve'; organizationSlug: string }
+
+const ownerScope = (
+  owner: DraftOwner,
+): { campaignId: number } | { organizationSlug: string; campaignId: null } =>
+  owner.kind === 'win'
+    ? { campaignId: owner.campaign.id }
+    : { organizationSlug: owner.organizationSlug, campaignId: null }
 
 type P2pDraftFields = {
   name: string
   script: string | undefined
   message: string | undefined
   imageUrl: string
-  voterFileFilterId: number
+  // Always set: the request schema requires a list on a texting draft.
+  voterFileFilterId: number | undefined
   trackerTaskId: string | undefined
   plannedSendAt: Date | undefined
   plannedRecipientCount: number | undefined
@@ -126,6 +150,98 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
       )
     }
     await this.requireOwnFilter(campaign, input.voterFileFilterId)
+  }
+
+  // A social or phone banking draft: the envelope with its flow in
+  // `draftState`, and no satellite until the post saves or the list builds.
+  // A Serve official is never capped; a Win campaign is, as its texts are.
+  async createFlowDraft(
+    owner: DraftOwner,
+    flowType: FlowDraftType,
+    input: CreateOutreachDraftRequest,
+  ): Promise<OutreachDetail> {
+    const organizationSlug =
+      owner.kind === 'win'
+        ? owner.campaign.organizationSlug
+        : owner.organizationSlug
+    await this.requireOrgFilter(organizationSlug, input.voterFileFilterId)
+    const outreachType = DRAFT_OUTREACH_TYPES[flowType]
+    const data: Prisma.OutreachUncheckedCreateInput = {
+      ...ownerScope(owner),
+      organizationSlug,
+      outreachType,
+      status: OutreachStatus.draft,
+      ...this.flowDraftFields(owner, input),
+    }
+    const id =
+      owner.kind === 'win'
+        ? (
+            await this.createDraftRow(owner.campaign, outreachType, (tx) =>
+              tx.outreach.create({ data, select: { id: true } }),
+            )
+          ).id
+        : (await this.model.create({ data, select: { id: true } })).id
+    return this.socialService.findDetail(ownerScope(owner), id)
+  }
+
+  async updateFlowDraft(
+    owner: DraftOwner,
+    flowType: FlowDraftType,
+    id: number,
+    input: UpdateOutreachDraftRequest,
+  ): Promise<OutreachDetail> {
+    const scope = ownerScope(owner)
+    const row = await this.model.findFirst({ where: { id, ...scope } })
+    if (!row || row.outreachType !== DRAFT_OUTREACH_TYPES[flowType]) {
+      throw new NotFoundException('Draft not found')
+    }
+    if (row.status !== OutreachStatus.draft) throw draftNoLongerDraft()
+    await this.requireOrgFilter(row.organizationSlug, input.voterFileFilterId)
+    await this.writeDraftFields(id, this.flowDraftFields(owner, input))
+    return this.socialService.findDetail(scope, id)
+  }
+
+  // A full replace, so a field the flow no longer has is cleared. The
+  // tracker task is Win's alone: a Serve official's flow has none.
+  private flowDraftFields(
+    owner: DraftOwner,
+    input: CreateOutreachDraftRequest,
+  ): {
+    name: string
+    script: string | null
+    voterFileFilterId: number | null
+    plannedRecipientCount: number | null
+    trackerTaskId: string | null
+    draftState: Prisma.InputJsonValue | typeof Prisma.DbNull
+  } {
+    const state = input.draftState
+    return {
+      name: input.name,
+      script:
+        state?.channel === 'phoneBanking'
+          ? state.script
+          : state?.channel === 'social'
+            ? state.message
+            : null,
+      voterFileFilterId: input.voterFileFilterId ?? null,
+      plannedRecipientCount: input.plannedRecipientCount ?? null,
+      trackerTaskId:
+        owner.kind === 'win' ? (input.trackerTaskId ?? null) : null,
+      draftState: state ?? Prisma.DbNull,
+    }
+  }
+
+  // A Serve official's draft, scoped to the org with no campaign.
+  async deleteServeDraft(organizationSlug: string, id: number): Promise<void> {
+    const row = await this.model.findFirst({
+      where: { id, organizationSlug, campaignId: null },
+      include: { robocall: true, email: { select: { imageUrl: true } } },
+    })
+    if (!row) throw new NotFoundException('Outreach not found')
+    if (row.status !== OutreachStatus.draft) {
+      throw new ConflictException('Only drafts can be deleted')
+    }
+    await this.deleteDraftRow(row)
   }
 
   // Returns the row's id once it is committed; reading it back is the
@@ -619,17 +735,26 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
   }
 
   // Ownership only: a free candidate owns their saved lists, so this is
-  // deliberately not the Pro-gated filterAccessCheck.
-  private async requireOwnFilter(
+  // deliberately not the Pro-gated filterAccessCheck. A draft with no list
+  // yet (social, or a call draft before its list is picked) has none to check.
+  private requireOwnFilter(
     campaign: Campaign,
-    voterFileFilterId: number,
+    voterFileFilterId: number | undefined,
   ): Promise<void> {
-    if (!campaign.organizationSlug) {
+    return this.requireOrgFilter(campaign.organizationSlug, voterFileFilterId)
+  }
+
+  private async requireOrgFilter(
+    organizationSlug: string | null,
+    voterFileFilterId: number | undefined,
+  ): Promise<void> {
+    if (voterFileFilterId === undefined) return
+    if (!organizationSlug) {
       throw new NotFoundException('Voter list not found')
     }
     const filter = await this.voterFileFilters.findByIdAndOrganizationSlug(
       voterFileFilterId,
-      campaign.organizationSlug,
+      organizationSlug,
     )
     if (!filter) throw new NotFoundException('Voter list not found')
   }

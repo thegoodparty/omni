@@ -37,6 +37,7 @@ import { registerResultsUploadBodyLimit } from './util/outreachResultsBodyLimit.
 import { OutreachSmsAdminService } from './services/outreachSmsAdmin.service'
 import { OutreachSmsController } from './outreachSms.controller'
 import { OutreachDraftController } from './outreachDraft.controller'
+import { OutreachServeDraftController } from './outreachServeDraft.controller'
 import { OutreachSocialController } from './outreachSocial.controller'
 import { OutreachServeSocialController } from './outreachServeSocial.controller'
 import { OutreachServeSmsController } from './outreachServeSms.controller'
@@ -166,6 +167,7 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
   controllers: [
     OutreachController,
     OutreachDraftController,
+    OutreachServeDraftController,
     OutreachAssignmentController,
     OutreachSocialController,
     OutreachServeSocialController,

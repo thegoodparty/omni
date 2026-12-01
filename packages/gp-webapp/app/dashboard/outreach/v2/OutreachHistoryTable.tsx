@@ -84,8 +84,8 @@ interface OutreachHistoryTableProps {
   detailFetcher?: OutreachDetailFetcher
   // The candidate's membership state, read once by the hub — threaded down
   // only so a draft row's status can name the next step (draftLabelFor).
-  // Omitted callers (constituent-outreach: no draft rows exist there) get
-  // the same null default getHistoryStatusLabel already carries.
+  // Omitted callers (constituent-outreach, whose drafts have nothing to
+  // clear) get the same null default getHistoryStatusLabel already carries.
   membership?: MembershipState | null
   // Serve names this "outreach", never "campaign" or "supporters": the
   // strings live in `outreachHistoryCopy.ts`, keyed by this flag.
@@ -359,6 +359,15 @@ const RowMetric = ({
   detailFetcher: OutreachDetailFetcher
 }) => {
   const emptyValue = useEmptyValue()
+  // A saved post has no platforms yet and a saved call list has called no
+  // one, so neither reads its detail for a figure it cannot have.
+  const flowDraft =
+    row.status === 'draft' &&
+    (row.outreachType === OUTREACH_TYPES.socialMedia ||
+      row.outreachType === OUTREACH_TYPES.nativePhoneBanking)
+  if (flowDraft) {
+    return <span className="text-muted-foreground">—</span>
+  }
   if (row.outreachType === OUTREACH_TYPES.socialMedia) {
     return <SocialPlatformsMetric id={row.id} detailFetcher={detailFetcher} />
   }
@@ -459,7 +468,10 @@ const RowResults = ({
   ) {
     return <SmsRespondedMetric id={row.id} isServe={Boolean(isServe)} />
   }
-  if (row.outreachType === OUTREACH_TYPES.nativePhoneBanking) {
+  if (
+    row.outreachType === OUTREACH_TYPES.nativePhoneBanking &&
+    row.status !== 'draft'
+  ) {
     return (
       <PhoneBankingResultsMetric
         id={row.id}

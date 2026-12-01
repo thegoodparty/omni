@@ -168,7 +168,9 @@ that in a flow:
    on each one the design draws nothing of: copy it under its own
    `data-source`, or name it in a Built from row that says "Not drawn" and why
    (a branch behind a flag, a dialog that starts closed, a staff-only banner).
-   One row can name several. `learned.md` rule 49.
+   One row can name several. "Not drawn" is only for those: the page's own
+   chrome (the sidebar, the title bar, the menu button, the chat dock) is
+   always drawn. `learned.md` rule 49.
 2. **Copy the structure and words.** Same shell (sidebar items and order from
    `DashboardMenu.tsx`), same title bar, same cards, same row layout, same sheet
    pattern, same labels word for word. Draw a dashboard page's shell with the
@@ -219,12 +221,17 @@ that in a flow:
    - When the rule conflicts with the designer's direction, or the rulebook
      ties fixing the gap to this change (`docs/product-design.md` §3, "move it
      to a page"), list it under "Decisions needed" with both sources.
+   - When the task is to document what already shipped, every gap the design
+     finds goes under "Decisions needed", ranked: those gaps are the
+     findings, not background.
 3. **Compare.** After building, render today's screen and the page's version side
    by side and fix what differs. After each navigation, assert the URL is still
    the route you asked for and wait for a label copied from the source before
    you screenshot. If it redirected (sign-in, onboarding, another step), discard
    the screenshot and say so on the page.
-4. **Show only real fields.** Flag any field the feature adds. Before you call a
+4. **Show only real fields.** Flag any field the feature adds. Records (tasks,
+   contacts, rows) appear in the order the product sorts them: read the sort
+   in code, never type an order by hand. Before you call a
    screen "as shipped", list every conditional string and control in its source
    component (rendered under `&&` or a ternary) and say whether the fixture
    state shows it. Anything the frame drops goes in `#<x>-drops`. A summary you

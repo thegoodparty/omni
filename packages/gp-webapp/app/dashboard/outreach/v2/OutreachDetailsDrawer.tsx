@@ -220,6 +220,7 @@ const DRAFT_DELETE_NOUN: Record<ResumeChannel, string> = {
   email: 'email',
   door: 'list',
   'phone-bank': 'call list',
+  social: 'post',
 }
 
 // The status the candidate is reading, mapped onto the canvas's three
@@ -362,6 +363,14 @@ export const OutreachDetailsDrawer = ({
     detailFetcher,
   )
   const social = detailQuery.data?.social
+  // A social draft has no posts yet; its picked platforms are in its saved
+  // flow, so the drawer still shows how many.
+  const draftState = detailQuery.data?.draftState
+  const platformCount = social
+    ? social.assets.length
+    : draftState?.channel === 'social'
+      ? draftState.platforms.length
+      : null
   const phoneBanking = detailQuery.data?.phoneBanking
   const doorKnocking = detailQuery.data?.doorKnocking
   const isCompleted = row?.status === 'completed'
@@ -413,7 +422,11 @@ export const OutreachDetailsDrawer = ({
         ? clientRequest('DELETE /v1/outreach/serve/email/:id', {
             id: String(rowId),
           })
-        : clientRequest('DELETE /v1/outreach/:id', { id: String(rowId) }),
+        : isServe && (channel === 'social' || channel === 'phone-bank')
+          ? clientRequest('DELETE /v1/outreach/serve/drafts/:id', {
+              id: String(rowId),
+            })
+          : clientRequest('DELETE /v1/outreach/:id', { id: String(rowId) }),
     onSuccess: async (
       _data,
       { rowId, channel, outreachType, name, listId, recipientCount },
@@ -851,12 +864,17 @@ export const OutreachDetailsDrawer = ({
   // A saved draft (milestone 2) has one destructive act and one way forward,
   // and the way forward is named for what still stands between the row and
   // a send — the same word its status pill reads (design: the drawer's
-  // `verify` footer). Text, robocall and email save one.
+  // `verify` footer). Text, robocall, email, social and phone banking save
+  // one.
   const draftChannel: ResumeChannel = isEmailRow(row)
     ? 'email'
     : row?.outreachType === OUTREACH_TYPES.robocall
       ? 'robocall'
-      : 'sms'
+      : row?.outreachType === OUTREACH_TYPES.socialMedia
+        ? 'social'
+        : row?.outreachType === OUTREACH_TYPES.nativePhoneBanking
+          ? 'phone-bank'
+          : 'sms'
   const draftLabel = row?.status === 'draft' ? statusLabel : null
   const draftAction =
     draftLabel === null
@@ -1362,8 +1380,8 @@ export const OutreachDetailsDrawer = ({
                       icon={<FileTextIcon />}
                       label="Platforms"
                       value={
-                        social
-                          ? `${social.assets.length} platform${social.assets.length === 1 ? '' : 's'}`
+                        platformCount
+                          ? `${platformCount} platform${platformCount === 1 ? '' : 's'}`
                           : '—'
                       }
                     />
@@ -1476,7 +1494,8 @@ export const OutreachDetailsDrawer = ({
                 product cannot hand them. The turfs carry their own menu
                 (`TurfAssigneeMenu`), which writes to the same assignments
                 endpoint against the turf's own envelope. */}
-            {isPhoneBanking && !isServe && (
+            {/* A draft is not a list yet, so there is nothing to hand out. */}
+            {isPhoneBanking && !isServe && row.status !== 'draft' && (
               <OutreachAssigneesSection
                 outreachId={row.id}
                 outreachName={row.name || row.title || undefined}
