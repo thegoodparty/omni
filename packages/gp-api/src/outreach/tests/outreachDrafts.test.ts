@@ -1587,6 +1587,21 @@ describe('PUT /v1/outreach/drafts/:id', () => {
     return form
   }
 
+  it('refuses a proposal key on an update, leaving the draft as it was', async () => {
+    const created = await createP2pDraft()
+    const form = p2pUpdateForm(false)
+    form.append('proposalKey', '9b2f6a52-3c4d-4e5f-8a9b-0c1d2e3f4a5b')
+
+    const res = await putForm(created.data.id, form)
+
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+    const row = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: created.data.id },
+    })
+    expect(row.name).toBe('Weekend texts')
+    expect(row.proposalKey).toBeNull()
+  })
+
   it('replaces what the candidate built and keeps the image', async () => {
     const created = await createP2pDraft()
     uploadFile.mockClear()
