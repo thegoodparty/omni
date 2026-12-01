@@ -169,6 +169,26 @@ const prepare = async (outreachEmailId: number) => {
   await service.jobs.settle()
 }
 
+// Autovacuum can analyze the recipients while a page is still uncommitted,
+// and then records a table that has pages and no rows. The planner believes
+// it until the next analyze. Leaves the table in that state.
+const recordRecipientsAsEmpty = async (
+  outreachEmailId: number,
+  senderId: number,
+) => {
+  await service.prisma.outreachEmailRecipient.createMany({
+    data: Array.from({ length: 1000 }, (_, i) => ({
+      outreachEmailId,
+      senderId,
+      email: `gone${i}@example.com`,
+    })),
+  })
+  await service.prisma.outreachEmailRecipient.deleteMany({
+    where: { outreachEmailId },
+  })
+  await service.prisma.$executeRaw`ANALYZE outreach_email_recipient`
+}
+
 // One full page plus a short one: the least that takes a second delivery.
 // Every row is a write, and the single prepare worker holds up the next test
 // while it works.
@@ -224,10 +244,11 @@ describe('prepare resolves the audience', () => {
       )
     })
     const send = vi.spyOn(service.app.get(JobsService), 'send')
-    const { outreachEmailId } = await pendingSend({
+    const { sender, outreachEmailId } = await pendingSend({
       recipientCap: AUDIENCE_PAST_ONE_PAGE,
       warmingStep: 2,
     })
+    await recordRecipientsAsEmpty(outreachEmailId, sender.id)
 
     await prepare(outreachEmailId)
 

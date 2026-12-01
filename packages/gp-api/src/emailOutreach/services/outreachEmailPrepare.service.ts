@@ -154,7 +154,8 @@ export class OutreachEmailPrepareService extends createPrismaBase(
         `
         // An address that hard bounced or complained on any sender's send
         // is never emailed again: another bounce counts toward the
-        // auto-pause and is charged for.
+        // auto-pause and is charged for. OFFSET 0 keeps the lookup one
+        // index probe per recipient, as in the audience's countFresh.
         await tx.$executeRaw`
           DELETE FROM outreach_email_recipient r
           WHERE r.outreach_email_id = ${row.id}
@@ -169,6 +170,7 @@ export class OutreachEmailPrepareService extends createPrismaBase(
                     AND b.bounce_type IS DISTINCT FROM 'Transient'
                   )
                 )
+              OFFSET 0
             )
         `
         // Never emailed by this sender first, then the longest ago, then
