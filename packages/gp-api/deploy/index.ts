@@ -5,6 +5,7 @@ import { createChatAttachmentsBucket } from './components/chat-attachments-bucke
 import { createContactUploadsBucket } from './components/contact-uploads-bucket'
 import { createCampaignPlanSharesBucket } from './components/campaign-plan-shares-bucket'
 import { createDatabricksFederation } from './components/databricks-federation'
+import { createDatabricksReplication } from './components/databricks-replication'
 import { createAssetsBucket } from './components/assets-bucket'
 import { createAssetsRouter } from './components/assets-router'
 import { createGrafanaResources } from './components/grafana'
@@ -256,6 +257,25 @@ export = async () => {
       })
     : undefined
 
+  // The Lakeflow Connect CDC pipeline's path into Aurora: its own NLB, because
+  // RDS Proxy cannot carry replication. Dev only for now. See
+  // components/databricks-replication.ts.
+  const databricksReplicationName = select({
+    preview: undefined,
+    dev: 'gp-api-db-dev-replication',
+    prod: undefined,
+  })
+
+  // Created ahead of the RDS security group, whose inline ingress names it.
+  const databricksReplicationNlbSecurityGroup = databricksReplicationName
+    ? new aws.ec2.SecurityGroup('databricksReplicationNlbSecurityGroup', {
+        name: `${databricksReplicationName}-nlb`,
+        description:
+          'Databricks replication NLB, open to Databricks serverless',
+        vpcId,
+      })
+    : undefined
+
   // With the shared preview DB the per-PR cluster is skipped, so its security
   // group and subnet group would be orphaned — skip them too.
   const rdsSecurityGroup = skipPerPrRds
@@ -306,6 +326,17 @@ export = async () => {
                   toPort: 5432,
                   description: 'databricks serverless via federation rds proxy',
                   securityGroups: [databricksFederationProxySecurityGroup.id],
+                },
+              ]
+            : []),
+          ...(databricksReplicationNlbSecurityGroup
+            ? [
+                {
+                  protocol: 'tcp',
+                  fromPort: 5432,
+                  toPort: 5432,
+                  description: 'databricks serverless via replication nlb',
+                  securityGroups: [databricksReplicationNlbSecurityGroup.id],
                 },
               ]
             : []),
@@ -468,6 +499,21 @@ export = async () => {
           proxySecurityGroup: databricksFederationProxySecurityGroup,
           rdsSecurityGroupId: rdsSecurityGroup.id,
           clusterIdentifier: rdsCluster.clusterIdentifier,
+        })
+      : undefined
+
+  const databricksReplication =
+    databricksReplicationName &&
+    databricksReplicationNlbSecurityGroup &&
+    rdsSecurityGroup &&
+    rdsCluster
+      ? createDatabricksReplication({
+          name: databricksReplicationName,
+          vpcId,
+          publicSubnetIds: vpcSubnetIds.public,
+          nlbSecurityGroup: databricksReplicationNlbSecurityGroup,
+          rdsSecurityGroupId: rdsSecurityGroup.id,
+          writerEndpoint: rdsCluster.endpoint,
         })
       : undefined
 
@@ -849,12 +895,9 @@ jwIDAQAB
         prod: 'robocall-free-offer-2026-11',
       }),
       // The nightly case scout (src/caseScout/AGENTS.md). On in dev and prod.
-      STRIPE_PRO_INVOICE_ONLY: String(
-        config.getBoolean('stripeProInvoiceOnly') ?? false,
-      ),
-      // The bucket belongs to gp-ai's case-scout module. The send switch is
-      // off everywhere, so each night's handoff is held in the bucket for a
-      // person to read and nothing goes to Delegate. Previews never run it.
+      // The bucket belongs to gp-ai's case-scout module. Dev and prod send
+      // each night's handoff to Delegate; previews never run it or send, and
+      // hold no webhook keys (deploy/gp-api-secret-keys.ts).
       CASE_SCOUT_ENABLED: select({
         preview: 'false',
         dev: 'true',
@@ -866,8 +909,8 @@ jwIDAQAB
       }),
       CASE_SCOUT_SEND_TO_DELEGATE: select({
         preview: 'false',
-        dev: 'false',
-        prod: 'false',
+        dev: 'true',
+        prod: 'true',
       }),
       CASE_SCOUT_BUCKET: caseScoutName,
       CASE_SCOUT_SPEND_CAP_USD: select({
@@ -962,12 +1005,10 @@ jwIDAQAB
         ? { DRIFT_PROBE_PEERLY_IDENTITY_ID: driftProbePeerlyIdentityId }
         : {}),
       // Background agents that dispatch to gp-api's own agents instead of
-      // the PMF Engine. A preview names every agent gp-api has, so the judge's
-      // candidate arm runs gp-api's engine; prod names only the agents the
-      // Universal Judge has read as same or better, and dev adds the agents
-      // whose dev-versus-preview comparison passed, so they accumulate real
-      // traffic there first (docs/cap-consolidation.md, docs/agent-evals.md,
-      // deploy/agentsOnGpApi.ts).
+      // the PMF Engine. Every environment names every agent gp-api has; a
+      // preview must, because it is the judge's candidate arm and an agent it
+      // left out would run the PMF Engine on both arms
+      // (docs/agent-evals.md, deploy/agentsOnGpApi.ts).
       AGENTS_ON_GP_API: agentsOnGpApi(environment),
     },
     permissions: [
@@ -1151,5 +1192,6 @@ jwIDAQAB
   return {
     serviceUrl: service.url,
     databricksFederationHost: databricksFederation?.nlb.dnsName,
+    databricksReplicationHost: databricksReplication?.nlb.dnsName,
   }
 }

@@ -13,6 +13,9 @@ let orgSlug: string
 beforeEach(async () => {
   const llmSvc = service.app.get(LlmService)
   vi.spyOn(llmSvc, 'jsonCompletion').mockImplementation(jsonCompletion)
+  // A fresh draft picks its template at random; 0 is the Candidate Success
+  // structure, which these tests assert on.
+  vi.spyOn(Math, 'random').mockReturnValue(0)
 
   const campaignId = 998
   orgSlug = `campaign-${campaignId}`
@@ -57,6 +60,7 @@ describe('POST /v1/outreach/sms/draft', () => {
     expect(res.status).toBe(HttpStatus.CREATED)
     expect(res.data).toEqual({
       draft: 'A short note asking neighbors for their vote.',
+      template: 'standard',
     })
 
     expect(jsonCompletion).toHaveBeenCalledTimes(1)
@@ -166,6 +170,49 @@ describe('POST /v1/outreach/sms/draft', () => {
     expect(userPrompt).toContain(
       'Town hall is Saturday at noon at the library.',
     )
+  })
+
+  it('writes a fresh draft for the list it goes to', async () => {
+    jsonCompletion.mockResolvedValue(llmDraft('A note.'))
+    const list = await service.prisma.voterFileFilter.create({
+      data: {
+        name: 'Seniors in Ward 3',
+        organizationSlug: orgSlug,
+        age65Plus: true,
+      },
+    })
+
+    const res = await postDraft({
+      purpose: 'introduce_myself',
+      tone: 'warm',
+      listId: list.id,
+    })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const userPrompt = jsonCompletion.mock.calls[0]?.[0].messages.find(
+      (m: { role: string }) => m.role === 'user',
+    )?.content
+    expect(userPrompt).toContain('"Seniors in Ward 3" (ages 65 and over)')
+  })
+
+  it('leaves the list out of a polish', async () => {
+    jsonCompletion.mockResolvedValue(llmDraft('A tighter version.'))
+    const list = await service.prisma.voterFileFilter.create({
+      data: { name: 'Seniors in Ward 3', organizationSlug: orgSlug },
+    })
+
+    const res = await postDraft({
+      purpose: 'custom',
+      tone: 'direct',
+      currentDraft: 'Town hall is Saturday at noon at the library.',
+      listId: list.id,
+    })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const userPrompt = jsonCompletion.mock.calls[0]?.[0].messages.find(
+      (m: { role: string }) => m.role === 'user',
+    )?.content
+    expect(userPrompt).not.toContain('Who this text goes to')
   })
 
   it('never injects a purpose structure into a polish', async () => {

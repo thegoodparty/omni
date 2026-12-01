@@ -57,6 +57,25 @@ export const PRO_COPY: Record<
   },
 }
 
+// Voter data (the CRM) is walled like a channel but sends nothing, so it has
+// a pitch panel and no noun, resume step or verification card.
+export type PitchChannel = GateChannel | 'voter-data'
+
+export const VOTER_DATA_PRO_COPY: {
+  headline: string
+  bullets: [string, string, string]
+} = {
+  headline: 'Unlock voter data and build targeted lists',
+  bullets: [
+    '$10 per month, cancel anytime',
+    'Voter names, addresses and phone numbers',
+    'Lists ready for texts, robocalls and door knocking',
+  ],
+}
+
+export const voterDataGateTitle = (planName: string): string =>
+  `Join ${planName} to unlock voter data`
+
 // The sms pitch once texting has closed for the race: Pro can no longer
 // unlock texting, so it sells the channels that still reach voters.
 export const PRO_COPY_SMS_CLOSED: {
@@ -95,11 +114,13 @@ export const INTERSTITIAL_COPY = {
 // Flag on (win_per_campaign_pricing): the plan name and price come from the
 // PlanPitch, never literals. Flag off keeps the strings above. The dialog is
 // dismissed with its X only, so there is no "Maybe later" here, and "See all
-// plans" is its own stacked button under the CTA.
+// plans" is its own stacked button under the CTA. The title is the channel's
+// own explainer title, so the pitch reads like the button that opened it.
 export const planInterstitialCopy = (
   pitch: PlanPitch,
+  channel: GateChannel,
 ): { title: string; cta: string; seeAllPlans: string } => ({
-  title: `Join ${pitch.name} to send this campaign`,
+  title: EXPLAINER_COPY.titleFree(channel, pitch.name),
   cta: `Join ${pitch.name} for ${pitch.price}`,
   seeAllPlans: SEE_ALL_PLANS_LABEL,
 })

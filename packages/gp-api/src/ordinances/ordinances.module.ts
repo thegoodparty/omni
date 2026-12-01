@@ -37,6 +37,7 @@ import { OrdinanceQualityLoopService } from './services/ordinanceQualityLoop.ser
   exports: [
     OrdinancesService,
     OrdinanceCodePersistService,
+    OrdinanceCodeReadService,
     OrdinanceDispatchService,
     OrdinanceQualityLoopService,
   ],

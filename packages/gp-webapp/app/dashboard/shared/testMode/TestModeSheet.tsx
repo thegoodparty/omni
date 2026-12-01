@@ -38,9 +38,11 @@ import type {
   TestModeElectionPreset,
   TestModeTermPreset,
   TestModeTenDlcPreset,
+  TestModeCivicPanelPreset,
   TestModeActiveOrganization,
   TestModeOrganization,
 } from '@goodparty_org/contracts'
+import { TEST_MODE_CIVIC_PANEL_PRESET_VALUES } from '@goodparty_org/contracts'
 import type { Race } from 'app/onboarding/[slug]/[step]/components/ballotOffices/types'
 
 const isZipValid = (zip: string) => /^\d{5}$/.test(zip)
@@ -66,6 +68,7 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
   const [election, setElection] = useState<TestModeElectionPreset>('in_8_weeks')
   const [tenDlc, setTenDlc] = useState<TestModeTenDlcPreset>('none')
   const [term, setTerm] = useState<TestModeTermPreset>('active')
+  const [civicPanel, setCivicPanel] = useState<TestModeCivicPanelPreset>('none')
 
   // Delete confirm state
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
@@ -102,6 +105,7 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
         race: { zip: submittedZip, office: selectedOffice },
         onboarding,
         term,
+        civicPanel,
       })
     }
   }
@@ -330,6 +334,29 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
                       </SelectContent>
                     </Select>
                   </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs text-muted-foreground">
+                      Civic panel
+                    </label>
+                    <Select
+                      value={civicPanel}
+                      onValueChange={(v) =>
+                        setCivicPanel(v as TestModeCivicPanelPreset)
+                      }
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {TEST_MODE_CIVIC_PANEL_PRESET_VALUES.map((preset) => (
+                          <SelectItem key={preset} value={preset}>
+                            {preset}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </>
               )}
 
@@ -519,6 +546,19 @@ function OrgRow({
                 onApply({
                   family: 'tenDlc',
                   preset: preset as TestModeTenDlcPreset,
+                })
+              }
+              isApplying={isApplying}
+            />
+          )}
+          {families.civicPanel && (
+            <FamilyRow
+              label="civicPanel"
+              state={families.civicPanel}
+              onApply={(preset) =>
+                onApply({
+                  family: 'civicPanel',
+                  preset: preset as TestModeCivicPanelPreset,
                 })
               }
               isApplying={isApplying}

@@ -199,7 +199,7 @@ describe('PurchaseService', () => {
       expect(
         mockStripeService.createCustomCheckoutSession,
       ).toHaveBeenCalledWith(
-        { id: mockUser.id, email: mockUser.email, customerId: undefined },
+        mockUser,
         expect.objectContaining({
           purchaseType: PurchaseType.TEXT,
           amount: 5000,
@@ -214,6 +214,11 @@ describe('PurchaseService', () => {
       )
       expect(result.id).toBe('cs_test_abc123')
       expect(result.clientSecret).toBe('cs_secret_xyz')
+      // Named after pricing, with the amount, so it can say what was bought.
+      expect(mockHandler.getProductName).toHaveBeenCalledWith(
+        expect.objectContaining({ contactCount: 500, campaignId: 111 }),
+        5000,
+      )
     })
 
     // Win SMS hold billing: a p2p TEXT checkout under the flag asks the Stripe
@@ -371,7 +376,7 @@ describe('PurchaseService', () => {
       expect(
         mockStripeService.createCustomCheckoutSession,
       ).toHaveBeenCalledWith(
-        { id: mockUser.id, email: mockUser.email, customerId: undefined },
+        mockUser,
         expect.objectContaining({
           type: PaymentType.OUTREACH_PURCHASE,
           purchaseType: PurchaseType.SERVE_TEXT,
@@ -424,7 +429,7 @@ describe('PurchaseService', () => {
       expect(
         mockStripeService.createCustomCheckoutSession,
       ).toHaveBeenCalledWith(
-        { id: mockUser.id, email: mockUser.email, customerId: undefined },
+        mockUser,
         expect.objectContaining({
           productName: 'Poll Credits',
         }),

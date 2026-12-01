@@ -33,6 +33,9 @@ import {
   checkSmsStandards,
   CIVIC_PANEL_JOIN_REFUSED_MESSAGE,
   findSmsRestrictedWords,
+  findSmsUrlIssues,
+  findSmsLinks,
+  deriveSmsProtectedParts,
   findCivicPanelJoinLine,
   MANAGED_CIVIC_PANEL_CONSENT_VERSION,
   mergeTagToken,
@@ -297,6 +300,10 @@ interface SmsFlowDraftInput {
   tone: SocialTone
   currentDraft?: string
   event?: OutreachEventDetails
+  // Win only: the list the text goes to, so the draft is written for it.
+  listId?: number
+  // Win only: the template to keep, so a tone change keeps the shape.
+  template?: string
 }
 
 // A caller-supplied surface parametrizes the purpose cards and their intro,
@@ -327,7 +334,10 @@ export interface SmsFlowSurface {
   // so Win's verdict keeps demanding it on both client and server.
   ignoredStandardsRules: readonly SmsStandardsRule[]
   endpoints: {
-    draft: (input: SmsFlowDraftInput) => Promise<string>
+    // `template` is which template a fresh Win draft used.
+    draft: (
+      input: SmsFlowDraftInput,
+    ) => Promise<{ draft: string; template?: string }>
     // Serve only. Win's create is `createOutreach` inside the flow's own
     // review-step effect and is not routed through the surface -- the two
     // send paths diverge completely below compose, so there is nothing for
@@ -355,7 +365,7 @@ const WIN_SMS_SURFACE: SmsFlowSurface = {
         'POST /v1/outreach/sms/draft',
         input as SmsDraftRequest,
       )
-      return data.draft
+      return data
     },
   },
 }
@@ -376,11 +386,12 @@ export const SERVE_SMS_SURFACE: SmsFlowSurface = {
   ignoredStandardsRules: ['paid_for_by'],
   endpoints: {
     draft: async (input) => {
+      const { purpose, tone, currentDraft, event } = input
       const { data } = await clientRequest(
         'POST /v1/outreach/serve/sms/draft',
-        input as ServeSmsDraftRequest,
+        { purpose, tone, currentDraft, event } as ServeSmsDraftRequest,
       )
-      return data.draft
+      return { draft: data.draft }
     },
     create: createServeSms,
   },
@@ -828,17 +839,25 @@ export const SmsFlow = ({
   // opened it with. The send is compared against them, and the AI's draft is
   // stored beside it, so we can learn how people edit what the AI writes.
   const [aiDraft, setAiDraft] = useState<string | null>(null)
+  // Which template the AI draft on screen used. A tone change keeps it, and
+  // the send event reports it.
+  const [aiDraftTemplate, setAiDraftTemplate] = useState<string | null>(null)
   const [seededMessage, setSeededMessage] = useState<string | null>(null)
   const usedImproveRef = useRef(false)
   // The AI draft from before the change Undo takes back, so an undone
   // Improve does not leave its rejected words as the draft.
   const undoAiDraftRef = useRef<string | null>(null)
+  const undoTemplateRef = useRef<string | null>(null)
   // The candidate's words from just before the last AI change replaced
   // them. Typing clears it: going back would throw the typing away.
   const [undoText, setUndoText] = useState<string | null>(null)
   const [toneDrafts, setToneDrafts] = useState<
     Partial<Record<SocialTone, string>>
   >({})
+  // The template each remembered tone draft used, restored with it.
+  const toneTemplatesRef = useRef<Partial<Record<SocialTone, string | null>>>(
+    {},
+  )
 
   const [phoneListToken, setPhoneListToken] = useState<string | null>(null)
   // The build-status poll's handle — set from the same POST response as
@@ -925,9 +944,11 @@ export const SmsFlow = ({
     resumeDraft,
     resumeCta,
     pitchAsDialog: planPitch.enabled,
-    // A card's draft is the candidate's to come back to on the review step
-    // they pressed it from; the hub's closes the sheet.
-    keepFlowOnDialogClose: proposalLink !== undefined,
+    // Reopening a saved draft puts the pitch over its review summary.
+    pitchOnResume: true,
+    resumeStartsOnWizard,
+    // A card's draft updates in place when it is saved again.
+    savesInPlace: proposalLink !== undefined,
     createDraft: () => createDraftRow(),
     goToResumeStep: () => setStepId('schedule'),
     onDraftSaved: () => handleDraftSaved(),
@@ -962,7 +983,15 @@ export const SmsFlow = ({
 
   // Everything new here hangs off one of these two: with no requirement and
   // no resumed row the flow is byte-identical to the pre-gate one.
-  const buildMode = gate.requirement !== null && !resumed
+  //
+  // A saved draft that still needs Pro is read the same way: the review
+  // summary with the gate over it, since its schedule step is for a send the
+  // candidate cannot make yet.
+  const awaitingPro = resumed && planPitch.enabled && gate.requirement === 'pro'
+  const buildMode = gate.requirement !== null && (!resumed || awaitingPro)
+  useEffect(() => {
+    if (open && awaitingPro && stepId === 'schedule') setStepId('review')
+  }, [open, awaitingPro, stepId])
 
   const { enabled: previewFlagOn } = useWinSmsPreviewEditFlag(
     surface === WIN_SMS_SURFACE,
@@ -1119,6 +1148,7 @@ export const SmsFlow = ({
       setOwnWords(true)
       setUndoText(null)
       setToneDrafts({})
+      toneTemplatesRef.current = {}
       setComposeContinueAttempts(0)
       resetDraftMutation()
       return
@@ -1146,11 +1176,13 @@ export const SmsFlow = ({
     const seededShown = loadMessage(seeded)
     setSeededMessage(initialScript ? seededShown : null)
     setAiDraft(null)
+    setAiDraftTemplate(null)
     usedImproveRef.current = false
     seedUncheckedRef.current = initialScript || null
     setOwnWords(Boolean(initialScript))
     setUndoText(null)
     setToneDrafts({})
+    toneTemplatesRef.current = {}
     resetAudience()
     setPhoneListToken(null)
     setPhoneListBuildId(null)
@@ -1524,6 +1556,7 @@ export const SmsFlow = ({
     priorMessage: string,
     priorOwnWords: boolean,
     currentDraft?: string,
+    keepTemplate?: string,
   ) => {
     if (!nextPurpose) return
     if (nextPurpose === 'custom' && currentDraft === undefined) return
@@ -1544,12 +1577,17 @@ export const SmsFlow = ({
         tone: nextTone,
         ...(currentDraft === undefined ? {} : { currentDraft }),
         ...(event ? { event } : {}),
+        ...(!surface.isServe && audience.selectedListId !== null
+          ? { listId: audience.selectedListId }
+          : {}),
+        ...(keepTemplate ? { template: keepTemplate } : {}),
       },
       {
-        onSuccess: (generated) => {
+        onSuccess: ({ draft: generated, template }) => {
           if (requestId !== draftRequestRef.current) return
           setUndoText(priorOwnWords ? priorMessage : null)
           undoAiDraftRef.current = aiDraft
+          undoTemplateRef.current = aiDraftTemplate
           // The model writes the body only, so a fresh draft is composed
           // around it here: greeting, the identification (the body's
           // editable first sentence, replacing any the model wrote),
@@ -1569,12 +1607,14 @@ export const SmsFlow = ({
                 )
               : keepSystemRegions(generated)
           setAiDraft(loadMessage(full))
+          if (currentDraft === undefined) setAiDraftTemplate(template ?? null)
           if (currentDraft !== undefined) usedImproveRef.current = true
           setOwnWords(currentDraft !== undefined)
           // Only fresh drafts are remembered per tone: a polish is of the
           // candidate's words, which a tone switch must not swap away.
           if (currentDraft === undefined) {
             setToneDrafts((prev) => ({ ...prev, [nextTone]: full }))
+            toneTemplatesRef.current[nextTone] = template ?? null
           }
         },
         // A first draft that fails leaves nothing to write into, so the
@@ -1598,10 +1638,12 @@ export const SmsFlow = ({
       selected === 'custom' ? composeMessage('', footerCommittee) : ''
     loadMessage(start)
     setAiDraft(null)
+    setAiDraftTemplate(null)
     setSeededMessage(null)
     usedImproveRef.current = false
     setOwnWords(selected === 'custom')
     setToneDrafts({})
+    toneTemplatesRef.current = {}
     resetDraftMutation()
     confirmedEventRef.current = null
     setStepId(isEventInvite(selected) ? 'details' : 'audience')
@@ -1614,9 +1656,11 @@ export const SmsFlow = ({
       draftRequestRef.current += 1
       setMessage('')
       setAiDraft(null)
+      setAiDraftTemplate(null)
       usedImproveRef.current = false
       setOwnWords(false)
       setToneDrafts({})
+      toneTemplatesRef.current = {}
       setUndoText(null)
       resetDraftMutation()
     }
@@ -1652,11 +1696,19 @@ export const SmsFlow = ({
       // Not re-checked: a generated entry was identified when it arrived,
       // and any other entry is the candidate's own typing.
       setAiDraft(loadMessage(remembered))
+      setAiDraftTemplate(toneTemplatesRef.current[nextTone] ?? null)
       // Undo belonged to the words just swapped out, not to this draft.
       setUndoText(null)
       return
     }
-    requestDraft(purpose, nextTone, message, ownWords)
+    requestDraft(
+      purpose,
+      nextTone,
+      message,
+      ownWords,
+      undefined,
+      aiDraftTemplate ?? undefined,
+    )
   }
 
   const handleMessageChange = (value: string) => {
@@ -1762,6 +1814,7 @@ export const SmsFlow = ({
     resetDraftMutation()
     loadMessage(undoText)
     setAiDraft(undoAiDraftRef.current)
+    setAiDraftTemplate(undoTemplateRef.current)
     setUndoText(null)
     setOwnWords(true)
   }
@@ -2209,6 +2262,11 @@ export const SmsFlow = ({
       }),
       messageSource: messageSource(),
       usedImproveWithAi: usedImproveRef.current,
+      // The template the AI draft used. Whether it was edited is
+      // messageSource; the draft and the sent text are on the outreach row.
+      ...(!resumed && aiDraft !== null && aiDraftTemplate
+        ? { draftTemplate: aiDraftTemplate }
+        : {}),
     })
     await onScheduled()
   }
@@ -2452,7 +2510,9 @@ export const SmsFlow = ({
                           onClick: () => {
                             void draftGate.saveDraft(reviewGateCta)
                           },
-                          disabled: !audience.selectedListId || image === null,
+                          disabled:
+                            !audience.selectedListId ||
+                            (image === null && !awaitingPro),
                           loading: draftGate.savingDraft,
                         }
                       : // The review step owns its button (Schedule outreach or
@@ -2637,7 +2697,13 @@ export const SmsFlow = ({
             // and compose were settled when the draft was saved, and compose
             // could never advance again (its Continue needs a local image file
             // the saved row cannot supply).
-            !scheduled && !gateOpen && !resumed && stepIndex > 0
+            !scheduled &&
+              !gateOpen &&
+              !resumed &&
+              stepIndex > 0 &&
+              // Closing the pitch keeps the saved row; stepping back to edit
+              // would leave it behind what the review shows.
+              !(savedDraft !== null && proposalLink === undefined)
             ? handleBack
             : undefined
       }
@@ -2766,7 +2832,9 @@ export const SmsFlow = ({
           open
           showInterstitial={
             (draftGate.gateOrigin === 'save' && !planPitch.enabled) ||
-            (draftGate.gateOrigin === 'resume' && !resumeStartsOnWizard)
+            (draftGate.gateOrigin === 'resume' &&
+              !resumeStartsOnWizard &&
+              !planPitch.enabled)
           }
           onExit={draftGate.handleGateExit}
           onComplete={draftGate.handleGateComplete}
@@ -2972,6 +3040,28 @@ export const SmsFlow = ({
             onToneChange={handleToneChange}
             standardsFailures={standards.failures}
             restrictedWords={findSmsRestrictedWords(composedMessage)}
+            urlIssues={findSmsUrlIssues(composedMessage)}
+            {...(!surface.isServe &&
+              !managed && {
+                formatting: {
+                  lockedRanges: [
+                    ...deriveSmsProtectedParts(message, {
+                      candidateNames: identificationNames,
+                      committeeName: footerCommittee,
+                    }).flatMap((part) =>
+                      part.kind === 'phrase'
+                        ? [
+                            {
+                              start: part.start,
+                              end: part.start + part.text.length,
+                            },
+                          ]
+                        : [],
+                    ),
+                    ...findSmsLinks(message),
+                  ],
+                },
+              })}
             unfilledBrackets={bracketsToFill}
             {...(pastedJoinLine && {
               joinLineError: CIVIC_PANEL_JOIN_REFUSED_MESSAGE,

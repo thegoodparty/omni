@@ -2785,7 +2785,8 @@ next free C-ID and status `proposed`.
 - **Replaces today:** `bg-[#f5f5f5]` in `DashboardLayout`; the slightly different grays a token renders outside a styleguide component.
 - **Also (audit 2026-11-12):** `dashboard/shared/DashboardLayout.tsx:192`. See `product-design-gaps-locations.md`.
 - **Exists in DS?** Partly: the tokens exist only inside `[data-slot]`.
-- **Priority:** high · **Status:** proposed · ClickUp: —
+- **Decided (2026-11-30, #4088):** no separate canvas token. The page is `bg-muted`, and `muted` is one gray (#f5f5f5, `--base-muted`) inside and outside components. The other neutral tokens at `:root` are still open.
+- **Priority:** high · **Status:** in progress · ClickUp: —
 - **Owner:** design, now
 
 ### C-22 StatusText tones that pass contrast

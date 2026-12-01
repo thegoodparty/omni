@@ -94,6 +94,18 @@ npm run test:coverage -w packages/gp-admin # vitest run --coverage
 
 `src/app/dashboard/agent-runs/` is the PMF Engine's `ExperimentRun` list (retry included, `write_agent_runs`). `src/app/dashboard/background-agent-runs/` — nav "Agent Run" — is gp-api's own `AgentRun` table (`src/agents`), read-only: staff look, they cannot retry. Its list filters on agent name, status, organization slug and a created range, and its detail page shows status, input, the artifact JSON, the error and the message transcript by role, with each tool call and result collapsed. No cost column anywhere on that page: no cost is stored, only tokens on the assistant rows. The client resource is `AdminBackgroundAgentRunsResource` over gp-api `/admin/background-agent-runs`; the old page's `AdminAgentRunsResource` is untouched, and both go through `read_agent_runs`.
 
+## Stripe links on the user and campaign pages
+
+The user page's Metadata card links `metaData.customerId` to the Stripe
+dashboard: live for the Production org, `/test` for Development, since dev
+gp-api runs on the test key (`shared/util/stripeDashboard.util.ts`). The
+campaign page's Payments card (`users/[id]/components/CampaignPaymentsCard.tsx`)
+lists gp-api's M2M `GET /admin/campaigns/:id/payments` through
+`campaigns/paymentActions.ts`, which returns errors instead of throwing so a
+Stripe 502 shows in the card, not as the error page. Each payment links by its
+own `livemode`. Which payments carry the campaign id: gp-api
+`src/payments/AGENTS.md` § Customers and campaign linkage.
+
 ## Plan card on the campaign page
 
 `users/[id]/components/PlanCard.tsx` shows the campaign's plan, "Good through" and outreach credit, with Change plan, Set end date and Refund. They call gp-api's M2M `POST /admin/campaigns/:id/plan`, `/plan/extend` and `/plan/refund` through `campaigns/planActions.ts`, which returns errors instead of throwing so staff can read the 409 `ACTIVE_SUBSCRIPTION` ("cancel the Stripe subscription first"). "Good through" is `planEndsAt` from M2M `GET /campaigns/:id`; never redo that date math here. No gp-admin path writes `isPro`; gp-api derives it from the plan. The refund dialog loads M2M `GET /admin/campaigns/:id/plan/refund-eligibility` (`getRefundEligibility`) when it opens, shows days since purchase and whether outreach was sent, and disables Refund with the reason when it is not refundable. gp-api computes that read and the refund's own `eligibility` in one method, so never recompute either here.

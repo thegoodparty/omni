@@ -137,12 +137,14 @@ export const planIncludes = (plan: PlanKey, feature: PlanFeature): boolean =>
   PLAN_RANK[plan] >= PLAN_RANK[feature.from]
 
 export const PLANS_COPY = {
-  title: 'Plans',
-  back: 'Back to dashboard',
+  back: 'Back',
   heading: 'Unlock voter data and outreach',
   subtitle: 'Pay once for your plan, good for your whole race.',
-  recommend: (plan: string) => `We recommend ${plan} for a race your size.`,
-  bestForRace: 'Best for your race',
+  recommend: (plan: PlanKey) =>
+    plan === 'team'
+      ? 'We recommend Team for you and your teammates.'
+      : 'We recommend Pro for your campaign.',
+  recommended: 'Recommended',
   creditIncluded: `${formatPlanCents(PLAN_PRICING.includedCreditCents)} credit included`,
   creditWorth: `(worth ${INCLUDED_CREDIT_TEXTS.toLocaleString('en-US')} texts)`,
   everythingInPlus: (plan: string) => `Everything in ${plan}, plus`,
