@@ -343,12 +343,15 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
   // The flow saves its draft again on every step and on Exit. A full replace
   // of what the candidate built, guarded on the row still being a draft: one
   // converted to a send since the read is no longer the flow's to rewrite.
+  // Returns once the row is written, and reading it back is the caller's: a
+  // failure after the write must not be taken for a failed write, which would
+  // delete the image the row now points at.
   async updateP2pDraft(
     campaign: Campaign,
     id: number,
     input: UpdateOutreachDraftRequest,
     imageUrl: string | undefined,
-  ): Promise<OutreachDetail> {
+  ): Promise<void> {
     const row = await this.requireOwnDraft(campaign, id, OutreachType.p2p)
     await this.requireOwnFilter(campaign, input.voterFileFilterId)
     await this.writeDraftFields(id, {
@@ -363,7 +366,6 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
     if (imageUrl && row.imageUrl && row.imageUrl !== imageUrl) {
       await this.deleteReplacedImage(id, row.imageUrl)
     }
-    return this.findDraftDetail(campaign, id)
   }
 
   // A new recording is checked the way a new draft's is, and the old one is

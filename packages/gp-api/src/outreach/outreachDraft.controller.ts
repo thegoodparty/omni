@@ -140,20 +140,25 @@ export class OutreachDraftController {
     @ReqFile() image?: FileUpload,
   ): Promise<OutreachDetail> {
     if (body.outreachType === 'p2p') {
-      if (!image)
-        return this.drafts.updateP2pDraft(campaign, id, body, undefined)
+      if (!image) {
+        await this.drafts.updateP2pDraft(campaign, id, body, undefined)
+        return this.drafts.findDraftDetail(campaign, id)
+      }
       const { imageKey, imageUrl } = await this.uploadDraftImage(
         campaign,
         image,
       )
       try {
-        return await this.drafts.updateP2pDraft(campaign, id, body, imageUrl)
+        await this.drafts.updateP2pDraft(campaign, id, body, imageUrl)
       } catch (error) {
         await this.s3
           .deleteObject(ASSET_DOMAIN, imageKey)
           .catch(() => undefined)
         throw error
       }
+      // The row points at the new image now: from here a failure must not
+      // delete it.
+      return this.drafts.findDraftDetail(campaign, id)
     }
     const { audioKey, callbackNumber } = body
     if (!audioKey || !callbackNumber) {
