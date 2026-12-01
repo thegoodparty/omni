@@ -23,6 +23,22 @@ export const PDF_CHARS = 10_000
 // 50 MB buffers plus their text.
 export const MAX_DOCUMENTS_PER_RUN = 8
 
+// The text kept from one document. A code of ordinances is prose, and 4M
+// characters is far past any real one; past this the read is cut rather than
+// letting one pathological file sit in a task's heap for the length of a run.
+export const MAX_TEXT_CHARS = 4_000_000
+
+// How many documents the PROCESS buffers and parses at once, across every run.
+// `agentRun` takes 100 runs per task, so without this a burst of signups for
+// towns that publish large code PDFs could put a dozen 50 MB buffers and their
+// parses on one task. The parse itself runs in pdf-parse's worker thread, but
+// the fetched bytes are this thread's memory until it is handed over.
+export const MAX_CONCURRENT_PARSES = 1
+// A caller that finds no slot does not queue without limit: the queue is this
+// small, and past it the tool answers `busy` so the model reads what it already
+// has. A dequeued caller keeps its slot; a cancelled one gives it back.
+export const MAX_WAITING_PARSES = 2
+
 const readCodePdfInput = z.object({
   url: z.string().describe('Absolute http(s) URL of a PDF'),
   offset: z
@@ -38,15 +54,6 @@ const readCodePdfInput = z.object({
 })
 
 type ReadCodePdfInput = z.infer<typeof readCodePdfInput>
-
-// One document, parsed once. The text is kept so paging costs no second
-// download or second parse.
-type ParsedDocument = {
-  text: string
-  pages: number | null
-  finalUrl: string
-  status: number
-}
 
 type RunDocument = {
   url: string
@@ -86,6 +93,8 @@ export type ReadCodePdfResult =
         | 'no_text'
         | 'bad_offset'
         | 'document_limit'
+        | 'busy'
+        | 'aborted'
       status?: number
       contentType?: string
     }
@@ -109,14 +118,18 @@ const hasTextLayer = (text: string): boolean =>
 //
 // Deliberately not a shared agent tool. It carries per-run state this one agent
 // needs and no other does. It also has no parse deadline on purpose: pdf-parse
-// is a synchronous walk with no cancellation, so a `Promise.race` deadline
-// would reject the tool while the parser kept the worker's CPU and the whole
-// buffer — worse than letting one bounded document finish.
+// is a walk with no cancellation, so a `Promise.race` deadline would reject the
+// tool while the parser kept the buffer — worse than letting one bounded
+// document finish. What bounds the process instead is admission: one buffered
+// fetch-and-parse at a time, a two-deep queue, and `busy` past that.
 @Injectable()
 export class OrdinancePdfService {
   // Per-run. A task that dies and resumes starts empty, which costs one refetch
   // rather than serving a wrong answer.
   private readonly documentsByRun = new Map<string, Map<string, RunDocument>>()
+
+  private active = 0
+  private readonly waiters: (() => void)[] = []
 
   private documentsFor(runId: string): Map<string, RunDocument> {
     const existing = this.documentsByRun.get(runId)
@@ -130,6 +143,43 @@ export class OrdinancePdfService {
   // the process. Safe for a run that read no PDF.
   release(runId: string): void {
     this.documentsByRun.delete(runId)
+  }
+
+  // One slot for one buffered fetch-and-parse. Resolves true when admitted,
+  // false when the small queue is full or the run was cancelled while waiting.
+  private async admit(signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return false
+    if (this.active < MAX_CONCURRENT_PARSES) {
+      this.active += 1
+      return true
+    }
+    if (this.waiters.length >= MAX_WAITING_PARSES) return false
+
+    return new Promise<boolean>((resolve) => {
+      const admitWaiter = () => {
+        signal.removeEventListener('abort', onAbort)
+        // The slot was handed over by `release`, so `active` is already this
+        // caller's and must not be incremented again.
+        resolve(true)
+      }
+      const onAbort = () => {
+        const at = this.waiters.indexOf(admitWaiter)
+        if (at >= 0) this.waiters.splice(at, 1)
+        resolve(false)
+      }
+      this.waiters.push(admitWaiter)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
+  // Gives a slot back: to the next waiter in line, or to the pool.
+  private releaseSlot(): void {
+    const next = this.waiters.shift()
+    if (next) {
+      next()
+      return
+    }
+    this.active -= 1
   }
 
   async read(
@@ -170,36 +220,53 @@ export class OrdinancePdfService {
     url: string,
     ctx: ToolContext,
   ): Promise<RunDocument | ReadFailure> {
-    const page = await ctx.get(AgentWebService).get(ctx, url, MAX_PDF_BYTES)
-    if (!page.ok) return page
-    if (page.status < 200 || page.status >= 300) {
-      return { ok: false, reason: 'http_error', status: page.status }
-    }
-    if (!isPdf(page.contentType)) {
+    const admitted = await this.admit(ctx.signal)
+    if (!admitted) {
       return {
         ok: false,
-        reason: 'unsupported_content_type',
-        contentType: page.contentType || 'unknown',
+        reason: ctx.signal.aborted ? 'aborted' : 'busy',
       }
     }
-
-    let parsed: ParsedDocument
     try {
-      parsed = {
-        ...(await parsePdfText(new Uint8Array(page.body))),
+      const page = await ctx.get(AgentWebService).get(ctx, url, MAX_PDF_BYTES)
+      if (!page.ok) return page
+      if (page.status < 200 || page.status >= 300) {
+        return { ok: false, reason: 'http_error', status: page.status }
+      }
+      if (!isPdf(page.contentType)) {
+        return {
+          ok: false,
+          reason: 'unsupported_content_type',
+          contentType: page.contentType || 'unknown',
+        }
+      }
+
+      let parsed: { text: string; pages: number | null }
+      try {
+        // `page.body` is already a Uint8Array, and pdf-parse takes ownership of
+        // it, so it is handed over as is: copying it would hold two 50 MB
+        // buffers at the one moment this cap exists for.
+        parsed = await parsePdfText(page.body)
+      } catch {
+        return { ok: false, reason: 'parse_failed' }
+      }
+      if (!hasTextLayer(parsed.text)) return { ok: false, reason: 'no_text' }
+      return {
+        url,
+        text: parsed.text.slice(0, MAX_TEXT_CHARS),
+        pages: parsed.pages,
         finalUrl: page.finalUrl,
         status: page.status,
+        nextOffset: 0,
       }
-    } catch {
-      return { ok: false, reason: 'parse_failed' }
+    } finally {
+      this.releaseSlot()
     }
-    if (!hasTextLayer(parsed.text)) return { ok: false, reason: 'no_text' }
-    return { ...parsed, url, nextOffset: 0 }
   }
 }
 
 export const readCodePdf = defineTool({
-  description: `Read a PDF's text layer, up to ${PDF_CHARS} characters a call. Use it for a code of ordinances or bylaws published as a PDF, which fetchPage cannot read. Re-read the same url with no offset to continue where that read stopped, or pass offset. Each document is fetched and parsed once a run. A scanned PDF with no text layer returns no_text.`,
+  description: `Read a PDF's text layer, up to ${PDF_CHARS} characters a call. Use it for a code of ordinances or bylaws published as a PDF, which fetchPage cannot read. Re-read the same url with no offset to continue where that read stopped, or pass offset. Each document is fetched and parsed once a run. A scanned PDF with no text layer returns no_text; busy means another document is being parsed and the run should try again or carry on.`,
   input: readCodePdfInput,
   execute: (input, ctx) => ctx.get(OrdinancePdfService).read(input, ctx),
 })

@@ -7,6 +7,7 @@ import {
   OrdinanceSearchService,
   cappedWebSearch,
   savedSearches,
+  type OrdinanceSearchResult,
 } from './cappedWebSearch.tool'
 
 const service = useTestService()
@@ -77,6 +78,17 @@ const braveOk = () => {
 
 const searches = () => service.app.get(OrdinanceSearchService)
 
+// `execute` is typed `unknown` by the shared AgentTool shape, so the result is
+// narrowed here into the union the service returns.
+const search = async (
+  query: string,
+  ctx: ToolContext,
+): Promise<OrdinanceSearchResult> =>
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  (await cappedWebSearch.execute({ query }, ctx)) as OrdinanceSearchResult
+
+const allowed = (result: OrdinanceSearchResult) => !('reason' in result)
+
 beforeEach(() => {
   vi.stubEnv('BRAVE_API_KEY', 'test-key')
 })
@@ -94,11 +106,10 @@ describe('cappedWebSearch', () => {
     const ctx = ctxFor(run.id)
 
     for (let i = 0; i < MAX_ORDINANCE_SEARCHES_PER_RUN; i++) {
-      const result = await cappedWebSearch.execute({ query: `q${i}` }, ctx)
-      expect(result).toMatchObject({ ok: true })
+      expect(await search(`q${i}`, ctx)).toMatchObject({ ok: true })
     }
 
-    const refused = await cappedWebSearch.execute({ query: 'third' }, ctx)
+    const refused = await search('third', ctx)
     expect(refused).toEqual({
       ok: false,
       reason: 'search_limit',
@@ -114,15 +125,12 @@ describe('cappedWebSearch', () => {
     const other = await seedRun([])
 
     for (let i = 0; i < MAX_ORDINANCE_SEARCHES_PER_RUN; i++) {
-      await cappedWebSearch.execute({ query: `q${i}` }, ctxFor(run.id))
+      await search(`q${i}`, ctxFor(run.id))
     }
 
-    const allowed = await cappedWebSearch.execute(
-      { query: 'q' },
-      ctxFor(other.id),
-    )
+    const otherRun = await search('q', ctxFor(other.id))
 
-    expect(allowed).toMatchObject({ ok: true })
+    expect(otherRun).toMatchObject({ ok: true })
   })
 
   // A resumed run loads its saved rows, so the budget has to be counted from
@@ -131,14 +139,14 @@ describe('cappedWebSearch', () => {
   it('counts searches a previous attempt already saved, so a resume keeps the cap', async () => {
     const fetchSpy = braveOk()
     const run = await seedRun([
-      { role: AgentMessageRole.assistant, parts: [searchCall('one')] },
-      { role: AgentMessageRole.assistant, parts: [searchCall('two')] },
+      // One step that issued both searches in parallel: one assistant row.
+      {
+        role: AgentMessageRole.assistant,
+        parts: [searchCall('one'), searchCall('two')],
+      },
     ])
 
-    const refused = await cappedWebSearch.execute(
-      { query: 'three' },
-      ctxFor(run.id),
-    )
+    const refused = await search('three', ctxFor(run.id))
 
     expect(refused).toMatchObject({ ok: false, reason: 'search_limit' })
     expect(fetchSpy).not.toHaveBeenCalled()
@@ -147,17 +155,47 @@ describe('cappedWebSearch', () => {
   it('releases a finished run’s count', async () => {
     braveOk()
     const run = await seedRun([])
-    await cappedWebSearch.execute({ query: 'q1' }, ctxFor(run.id))
+    await search('q1', ctxFor(run.id))
     searches().release(run.id)
 
     // A released run re-reads its (empty) saved rows and starts again; this is
     // the bookkeeping the agent uses after a run ends.
-    const allowed = await cappedWebSearch.execute(
-      { query: 'q2' },
-      ctxFor(run.id),
-    )
+    const afterRelease = await search('q2', ctxFor(run.id))
 
-    expect(allowed).toMatchObject({ ok: true })
+    expect(afterRelease).toMatchObject({ ok: true })
+  })
+
+  // A step's tool calls run concurrently, and the first calls of a run hit an
+  // empty counter at the same moment. Both must be charged: an unseeded race
+  // that lets one overwrite the other's charge would let a third search through.
+  it('charges every one of two parallel first calls', async () => {
+    const fetchSpy = braveOk()
+    const run = await seedRun([])
+    const ctx = ctxFor(run.id)
+
+    const results = await Promise.all([search('one', ctx), search('two', ctx)])
+    const third = await search('three', ctx)
+
+    expect(results.every(allowed)).toBe(true)
+    expect(third).toMatchObject({ ok: false, reason: 'search_limit' })
+    expect(fetchSpy).toHaveBeenCalledTimes(MAX_ORDINANCE_SEARCHES_PER_RUN)
+  })
+
+  it('charges every one of three parallel first calls against the cap', async () => {
+    const fetchSpy = braveOk()
+    const run = await seedRun([])
+    const ctx = ctxFor(run.id)
+
+    const results = await Promise.all([
+      search('one', ctx),
+      search('two', ctx),
+      search('three', ctx),
+    ])
+
+    // Two run, one is refused: the budget never reports more headroom than it
+    // has, however many callers arrive together.
+    expect(results.filter(allowed)).toHaveLength(MAX_ORDINANCE_SEARCHES_PER_RUN)
+    expect(fetchSpy).toHaveBeenCalledTimes(MAX_ORDINANCE_SEARCHES_PER_RUN)
   })
 
   it('is two searches a run', () => {
@@ -166,6 +204,17 @@ describe('cappedWebSearch', () => {
 })
 
 describe('savedSearches', () => {
+  // One assistant message holds the whole step's tool calls, so a step that
+  // searched twice is two spent searches in a single row.
+  it('counts two search calls in one saved message as two', () => {
+    expect(
+      savedSearches([
+        [searchCall('one'), searchCall('two')],
+        [{ type: 'text', text: 'thinking' }],
+      ]),
+    ).toBe(2)
+  })
+
   it('counts a saved search call and ignores every other part', () => {
     expect(
       savedSearches([

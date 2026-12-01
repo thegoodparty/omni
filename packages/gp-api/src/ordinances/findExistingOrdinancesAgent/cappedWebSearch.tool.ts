@@ -14,11 +14,27 @@ export const MAX_ORDINANCE_SEARCHES_PER_RUN = 2
 // saved tool calls, so it has to be the key the loop writes them under.
 export const SEARCH_TOOL_NAME = 'webSearch'
 
+// What the shared `webSearch` returns, stated here because `AgentTool.execute`
+// is typed `unknown`: a result list, or a failure value.
+type WebSearchResult =
+  | {
+      ok: true
+      query: string
+      results: {
+        title: string
+        url: string
+        description: string
+        extraSnippets?: string[]
+        age?: string
+      }[]
+    }
+  | { ok: false; reason: string; status?: number }
+
 // The refusal a run reads when the budget is gone: a value, not a throw, so the
 // model can still write the honest lesser artifact it already holds evidence
 // for (the instruction's own degrade rule).
 export type OrdinanceSearchResult =
-  | Awaited<ReturnType<typeof webSearch.execute>>
+  | WebSearchResult
   | { ok: false; reason: 'search_limit'; limit: number }
 
 // A ceiling on the in-process counters. Every completed or failed run releases
@@ -31,57 +47,83 @@ const SavedSearchCallSchema = z.object({
   toolName: z.literal(SEARCH_TOOL_NAME),
 })
 
-// How many searches a run's saved messages already spent. The loop saves the
-// assistant message holding the model's tool calls, so this counts a spent
-// search whether or not its result came back.
+// How many searches a run's saved messages already spent: the CALLS, not the
+// messages holding them. The loop saves one assistant message per step carrying
+// all of that step's tool calls, so a step that issued two searches in parallel
+// is two spent searches in one row. Counting rows would let a resumed run make a
+// third search.
 export const savedSearches = (partsRows: unknown[]): number =>
-  partsRows.filter((parts) => partsHasSearchCall(parts)).length
+  partsRows.reduce<number>(
+    (total, parts) =>
+      total +
+      (Array.isArray(parts)
+        ? parts.filter((part) => SavedSearchCallSchema.safeParse(part).success)
+            .length
+        : 0),
+    0,
+  )
 
-const partsHasSearchCall = (parts: unknown): boolean =>
-  Array.isArray(parts) &&
-  parts.some((part) => SavedSearchCallSchema.safeParse(part).success)
+type RunSpend = {
+  // Searches a previous attempt saved, read once. Null until the read lands.
+  saved: number | null
+  // The read itself, so parallel first calls share ONE query and neither can
+  // overwrite the other's charge.
+  seeding: Promise<void> | null
+  // Searches charged in this process since the read.
+  charged: number
+}
+
+const freshSpend = (): RunSpend => ({ saved: null, seeding: null, charged: 0 })
 
 // The run-total search budget.
 //
 // The count has two halves, because either alone is wrong. The run's saved rows
 // carry every search a previous attempt spent, so a resume — on another task,
 // or the same one after a deploy — neither resets the budget to zero nor
-// exceeds it. The in-process count carries the searches of the step in flight,
+// exceeds it. The charged count carries the searches of the step in flight,
 // which are not saved yet: a model that issues its two searches as parallel
 // calls in one step would otherwise read a saved total of zero for both.
+//
+// Admission is the read-then-charge that runs synchronously once the seed
+// resolves. Two parallel calls await the same seed promise and then resume one
+// at a time, so the second sees the first's charge; nothing is written from a
+// resumed continuation except to its own run's counter.
 @Injectable()
 export class OrdinanceSearchService {
-  private readonly spentByRun = new Map<string, number>()
+  private readonly spendByRun = new Map<string, RunSpend>()
 
   constructor(private readonly prisma: PrismaService) {}
 
-  // Seeds from the run's own history, then adds the searches this attempt has
-  // made in steps not yet saved.
-  private async spent(runId: string, unsaved: number): Promise<number> {
-    if (!this.spentByRun.has(runId)) {
-      const rows = await this.prisma.agentMessage.findMany({
-        where: { agentRunId: runId, role: AgentMessageRole.assistant },
-        select: { parts: true },
-      })
-      this.remember(runId, savedSearches(rows.map((row) => row.parts)))
+  private spendFor(runId: string): RunSpend {
+    const existing = this.spendByRun.get(runId)
+    if (existing) return existing
+    if (this.spendByRun.size >= MAX_TRACKED_RUNS) {
+      const oldest = this.spendByRun.keys().next()
+      if (!oldest.done) this.spendByRun.delete(oldest.value)
     }
-    return (this.spentByRun.get(runId) ?? 0) + unsaved
+    const fresh = freshSpend()
+    this.spendByRun.set(runId, fresh)
+    return fresh
   }
 
-  private remember(runId: string, value: number): void {
-    if (
-      !this.spentByRun.has(runId) &&
-      this.spentByRun.size >= MAX_TRACKED_RUNS
-    ) {
-      const oldest = this.spentByRun.keys().next()
-      if (!oldest.done) this.spentByRun.delete(oldest.value)
-    }
-    this.spentByRun.set(runId, value)
+  private async seed(runId: string, spend: RunSpend): Promise<void> {
+    spend.seeding ??= this.savedSearchesFor(runId).then((saved) => {
+      spend.saved = saved
+    })
+    await spend.seeding
+  }
+
+  private async savedSearchesFor(runId: string): Promise<number> {
+    const rows = await this.prisma.agentMessage.findMany({
+      where: { agentRunId: runId, role: AgentMessageRole.assistant },
+      select: { parts: true },
+    })
+    return savedSearches(rows.map((row) => row.parts))
   }
 
   // Frees a finished run's counter. Safe for a run that searched nothing.
   release(runId: string): void {
-    this.spentByRun.delete(runId)
+    this.spendByRun.delete(runId)
   }
 
   // Charges one search to the run, then runs it. The refused call makes no
@@ -90,18 +132,21 @@ export class OrdinanceSearchService {
     input: Parameters<typeof webSearch.execute>[0],
     ctx: ToolContext,
   ): Promise<OrdinanceSearchResult> {
-    const used = await this.spent(ctx.runId, 0)
-    if (used >= MAX_ORDINANCE_SEARCHES_PER_RUN) {
+    const spend = this.spendFor(ctx.runId)
+    if (spend.saved === null) await this.seed(ctx.runId, spend)
+
+    // Read and charge with no await between them, so a parallel call cannot
+    // read the same headroom this one just spent.
+    if ((spend.saved ?? 0) + spend.charged >= MAX_ORDINANCE_SEARCHES_PER_RUN) {
       return {
         ok: false,
         reason: 'search_limit',
         limit: MAX_ORDINANCE_SEARCHES_PER_RUN,
       }
     }
-    // Charged before the request, so two parallel calls in one step cannot both
-    // see the same count.
-    this.spentByRun.set(ctx.runId, used + 1)
-    return webSearch.execute(input, ctx)
+    spend.charged += 1
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    return webSearch.execute(input, ctx) as Promise<WebSearchResult>
   }
 }
 

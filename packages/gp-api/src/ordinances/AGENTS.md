@@ -91,21 +91,40 @@ shim, and no write grant for a bucket only the TOC read wanted
   the judge's base arm.
 - **Two searches a run, enforced in code, and counted across a resume.**
   `cappedWebSearch` wraps the shared `webSearch` and refuses the third call with
-  `search_limit`. It counts the run's saved `webSearch` tool calls (so a resume
-  on another task, or after a deploy, neither resets the budget to zero nor
-  exceeds it) plus the searches of the step in flight, and releases its entry
-  when the run completes or fails. Parallel verification of up to three
-  candidates is the model issuing their `fetchPage` / `readCodePdf` calls in one
-  step; renders stay serial (AgentCore allows one session a run).
+  `search_limit`. Two halves make the count correct:
+  - the run's saved `webSearch` **calls** (not messages: one assistant row holds
+    a whole step's tool calls, so a step that searched twice is two), read once
+    per run through a memoized seed promise — so a resume on another task, or
+    after a deploy, neither resets the budget to zero nor exceeds it, and two
+    parallel first calls await the same read instead of one overwriting the
+    other's charge;
+  - the searches charged in this process since that read, incremented with no
+    await between the read and the charge, so a step's concurrent calls cannot
+    both see the same headroom.
+
+  `release` drops the entry when the run completes or fails. Parallel
+  verification of up to three candidates is the model issuing their `fetchPage`
+  / `readCodePdf` calls in one step; renders stay serial (AgentCore allows one
+  session a run).
 - **`readCodePdf` is this agent's own tool, not a shared one.** It raises the
   web layer's 10 MB page cap to 50 MB (the PMF Engine's own capture bound), still
   behind the same SSRF guard on every redirect hop, and fetches and parses each
   document ONCE a run: paging is a slice of text already in memory, so a 156-page
-  bylaws read in 10k-character pages is one download (cap: 8 documents a run).
-  It has no parse deadline on purpose — `pdf-parse` walks synchronously with no
-  cancellation, so a deadline would only reject the tool while the parser kept
-  the buffer. Its parsed documents and search count are released when the run
-  ends (`onArtifact` / `onFailure`).
+  bylaws read in 10k-character pages is one download (cap: 8 documents a run,
+  4M characters of kept text).
+  - **The process bound is admission, not a deadline.** `agentRun` takes 100
+    runs per task, so the service admits **one** buffered fetch-and-parse at a
+    time across every run, with a **two-deep** queue; past that the tool answers
+    `busy` rather than growing a queue of pending 50 MB buffers. A dequeue hands
+    its slot over (no second increment) and a cancelled waiter gives its slot
+    back without fetching. The fetched `Uint8Array` is handed to `pdf-parse`
+    as-is, because a copy would hold two 50 MB buffers at the one moment the cap
+    exists for.
+  - It has no parse deadline on purpose — `pdf-parse` walks with no
+    cancellation, so a `Promise.race` deadline would only reject the tool while
+    the parser kept the buffer.
+  - Its parsed documents and search count are released when the run ends
+    (`onArtifact` / `onFailure`).
 
 ## Two state machines — do not conflate them
 
