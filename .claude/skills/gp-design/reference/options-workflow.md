@@ -285,8 +285,9 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    on. It shoots several pages at once, so it takes under a minute. It also
    walks every path the flow file exports (`paths`, see the template) from
    entry at 375 and 1280, one screenshot per step in `screens/paths/`, and
-   crops each control the design adds (not under `data-source`, not
-   `data-inert`) at rest, on hover and on keyboard focus in
+   crops each control the design adds (not `data-inert`, and not under
+   `data-source` unless it carries its own `data-mutation`, `data-gap` or
+   `data-changed`) at rest, on hover and on keyboard focus in
    `screens/controls/`, reporting a step it can't take and a control with
    no visible focus. It reports a screen no exported path reaches, and it
    opens every menu, select and popover trigger on every screen, in the

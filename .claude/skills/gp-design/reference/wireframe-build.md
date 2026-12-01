@@ -163,10 +163,12 @@ that in a flow:
    `data-page="<path>"` on the outermost element of each screen that is an
    existing page, naming the file that lays it out (the route's `page.tsx` is
    fine); the entry screen always has one. `check.py` follows the components
-   that file renders, down through wrappers, and fails on each one the design
-   draws nothing of: copy it under its own `data-source`, or name it in a
-   Built from row that says "Not drawn" and why (a branch behind a flag, a
-   dialog that starts closed). `learned.md` rule 49.
+   that file renders, down through wrappers and through every component the
+   design cites (citing a layout doesn't waive the cards inside it), and fails
+   on each one the design draws nothing of: copy it under its own
+   `data-source`, or name it in a Built from row that says "Not drawn" and why
+   (a branch behind a flag, a dialog that starts closed, a staff-only banner).
+   One row can name several. `learned.md` rule 49.
 2. **Copy the structure and words.** Same shell (sidebar items and order from
    `DashboardMenu.tsx`), same title bar, same cards, same row layout, same sheet
    pattern, same labels word for word. Copy each element's classes from its
