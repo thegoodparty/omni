@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FetchError } from 'ofetch'
-import { Input, Label } from '@styleguide'
+import { Alert, AlertDescription, Input, Label, toast } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
 import { extractApiErrorInfo } from 'helpers/extractApiErrorInfo'
 import { VOTER_READ_FAILURE_ERROR_CODES } from 'app/dashboard/contacts/crm/shared/constants'
@@ -32,7 +32,16 @@ import { useTeamOptions } from '../useTeamOptions'
 import { OutreachFlowShell } from 'app/dashboard/outreach/v2/OutreachFlowShell'
 import { PurposeStep } from 'app/dashboard/outreach/v2/PurposeStep'
 import { outreachLandingStep } from 'app/dashboard/outreach/v2/landingStep'
-import type { OutreachEventDetails } from '@goodparty_org/contracts'
+import type {
+  DoorKnockingDraftState,
+  OutreachDetail,
+  OutreachEventDetails,
+} from '@goodparty_org/contracts'
+import { createFlowDraft, updateFlowDraft } from 'helpers/createOutreachDraft'
+import {
+  DRAFT_AUTOSAVE_COPY,
+  useDraftAutosave,
+} from 'app/dashboard/outreach/v2/gate/useDraftAutosave'
 import { BUILD_CITIZENS_PANEL_PURPOSE } from '@goodparty_org/contracts'
 import { EventDetailsStep } from 'app/dashboard/outreach/v2/EventDetailsStep'
 import {
@@ -363,6 +372,12 @@ interface CreateListFlowProps {
   // the STEP can do to a turf: open it, or drop it.
   onSelectDraft: (clientId: string) => void
   onRemoveDraft: (clientId: string) => void
+  // A paid campaign (Win Pro or Team, every Serve office): the flow saves as
+  // a draft on each step and on Exit, and Create outreach deletes it.
+  savesDrafts?: boolean
+  // The saved draft this flow reopens. The page has already put its
+  // audience pills and turfs back; the rest of its answers land here.
+  resumeDraft?: OutreachDetail | null
 }
 
 // The clauses an accepted recommendation carries that the who step's boolean
@@ -437,6 +452,10 @@ const CIVIC_PANEL_POINTS_META = {
 // convention as PhoneBankingFlow's PhoneBankingFlowPurpose.
 type CreateFlowPurpose = DoorKnockingPurpose | ServeDoorKnockingPurpose
 
+// What a draft is called before the candidate names it, when its purpose
+// suggests no name ("Something else").
+const DRAFT_FALLBACK_NAME = 'Door knocking'
+
 export default function CreateListFlow({
   step,
   filters,
@@ -483,6 +502,8 @@ export default function CreateListFlow({
   draftStats,
   onSelectDraft,
   onRemoveDraft,
+  savesDrafts = false,
+  resumeDraft = null,
 }: CreateListFlowProps) {
   const queryClient = useQueryClient()
   const serveMode = useDoorKnockingServeMode()
@@ -532,7 +553,11 @@ export default function CreateListFlow({
     [drawnDrafts, draftStats],
   )
 
-  const [name, setName] = useState('')
+  const resumed =
+    resumeDraft?.draftState?.channel === 'doorKnocking'
+      ? resumeDraft.draftState
+      : null
+  const [name, setName] = useState(resumed?.name ?? '')
   // The two pre-draw stages the orchestrator cannot see: its `filters` step is
   // this flow's purpose → who phase, and which of the two is on screen is
   // nobody else's business. Survives Back from the draw step because this
@@ -554,21 +579,28 @@ export default function CreateListFlow({
       ? (initialQuestion?.trim() ?? '')
       : ''
   const [preDrawStage, setPreDrawStage] = useState<PreDrawStage>(
-    carriedPurpose
-      ? isEventInvite(carriedPurpose)
-        ? 'details'
-        : purposeAsksQuestion(carriedPurpose) && carriedQuestion === ''
-          ? 'question'
-          : 'who'
-      : 'purpose',
+    resumed
+      ? resumed.stage === 'details' || resumed.stage === 'question'
+        ? resumed.stage
+        : 'who'
+      : carriedPurpose
+        ? isEventInvite(carriedPurpose)
+          ? 'details'
+          : purposeAsksQuestion(carriedPurpose) && carriedQuestion === ''
+            ? 'question'
+            : 'who'
+        : 'purpose',
   )
-  const [question, setQuestion] = useState(carriedQuestion)
+  const [question, setQuestion] = useState(
+    resumed?.communityInputQuestion ?? carriedQuestion,
+  )
   const [purpose, setPurpose] = useState<CreateFlowPurpose | null>(
-    carriedPurpose,
+    resumed ? (resumed.purpose as CreateFlowPurpose) : carriedPurpose,
   )
   const eventDetails = useEventDetails({
     enabled: isEventInvite(purpose),
     isServe: serveMode,
+    ...(resumed?.event && { proposed: resumed.event }),
   })
   const withDetails = isEventInvite(purpose)
   // The goal cards and the name they suggest are the surface's answer: Serve
@@ -602,7 +634,9 @@ export default function CreateListFlow({
       ? intentForOutreachPurpose(purpose as DoorKnockingPurpose)
       : null
   // Null means the whole contact universe.
-  const [savedListId, setSavedListId] = useState<number | null>(null)
+  const [savedListId, setSavedListId] = useState<number | null>(
+    resumed?.savedListId ?? null,
+  )
   // Whether the candidate has actively picked an audience yet. Distinct
   // from `savedListId === null`, which is ambiguous — that could mean
   // "nothing picked" or "picked All contacts". The who-step trigger and
@@ -610,7 +644,9 @@ export default function CreateListFlow({
   // true by every writer of `savedListId` (the picker's own click, the
   // recommendation accept, the `?listId=` preselect below) through
   // `selectList`.
-  const [hasPickedAudience, setHasPickedAudience] = useState(false)
+  const [hasPickedAudience, setHasPickedAudience] = useState(
+    resumed?.audiencePicked ?? false,
+  )
   // The who step's two faces and its panel. Held here rather than in the step
   // so that a step back from `draw` returns to the face the candidate left —
   // someone who cut a custom audience and pressed Back means to edit those
@@ -631,7 +667,11 @@ export default function CreateListFlow({
   // The talking points the canvassers will read: free text, which a fresh
   // draft fills with bullets and the candidate may reshape however they like.
   const [talkingPoints, setTalkingPoints] = useState(
-    civicPanelInvite ? (initialTalkingPoints ?? '') : '',
+    resumed
+      ? resumed.talkingPoints
+      : civicPanelInvite
+        ? (initialTalkingPoints ?? '')
+        : '',
   )
   // Whether the field holds unmodified AI output or text the candidate typed.
   // It decides whether a regenerate is allowed to send the current text as
@@ -642,9 +682,14 @@ export default function CreateListFlow({
   // The civic panel invite's points are handed over written, so they are
   // never drafted over.
   const [pointsManuallyEdited, setPointsManuallyEdited] = useState(
-    civicPanelInvite && Boolean(initialTalkingPoints),
+    resumed
+      ? resumed.pointsEdited
+      : civicPanelInvite && Boolean(initialTalkingPoints),
   )
-  const [instructions, setInstructions] = useState('')
+  const [instructions, setInstructions] = useState(resumed?.instructions ?? '')
+  // A reopened draft's points are the ones it saved, never re-drafted on
+  // arrival at the step.
+  const keepResumedPointsRef = useRef(Boolean(resumed?.talkingPoints))
   // Discards a response that arrives after a newer request was fired, so a
   // slow first draft cannot overwrite a fast regenerate.
   const draftRequestRef = useRef(0)
@@ -881,9 +926,9 @@ export default function CreateListFlow({
   // Recommendations render in the who step's list-picker face only — the
   // same "picker mode, above the saved lists" placement Task 8 used for the
   // other channels' shared audience step.
-  // Milestone 2's in-flow gate. Door knocking saves no draft — nothing is
-  // written until the create — so the gate stands in front of a press
-  // rather than behind a saved row. The page admits a free campaign, because
+  // Milestone 2's in-flow gate. A free campaign saves no draft (a paid one
+  // does, as it goes), so the gate stands in front of a press rather than
+  // behind a saved row. The page admits a free campaign, because
   // the four map reads it needs are open to one.
   //
   // **It now guards a press that spends nothing, and that is deliberate for
@@ -1134,7 +1179,7 @@ export default function CreateListFlow({
   // A picked list's own name is deliberately NOT a source. It names an
   // audience that outlives this walk, and reusing it would title every turf
   // cut from that list identically.
-  const nameTouched = useRef(false)
+  const nameTouched = useRef(Boolean(resumed?.name))
   const appliedSuggestion = useRef<string | null>(null)
   useEffect(() => {
     if (step !== 'name' || nameTouched.current) return
@@ -1274,6 +1319,11 @@ export default function CreateListFlow({
   useEffect(() => {
     if (step !== 'points') return
     if (draftedForRef.current === draftKey) return
+    if (keepResumedPointsRef.current) {
+      keepResumedPointsRef.current = false
+      draftedForRef.current = draftKey
+      return
+    }
     // Declining to re-draft still settles the purpose, or the ref stays behind
     // on the old one while a draft is nominally owed — and every successful
     // draft clears `pointsManuallyEdited`, which re-runs this effect. The next
@@ -1291,6 +1341,113 @@ export default function CreateListFlow({
     // shape as the social flow's generate-on-arrival effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, purpose, draftKey, pointsManuallyEdited])
+
+  // A paid campaign's work, saved as it goes. A chat card's walk, a civic
+  // panel walk and turfs joining a campaign are not drafts, and once Create
+  // outreach has written the campaign there is nothing left to keep.
+  const autosavesDraft =
+    savesDrafts &&
+    !joining &&
+    !civicPanelInvite &&
+    !proposalLink?.proposalKey &&
+    createdTurfs === null &&
+    stage !== 'success'
+  const draftState = (): DoorKnockingDraftState | null =>
+    purpose
+      ? {
+          channel: 'doorKnocking',
+          stage: stage === 'purpose' || stage === 'success' ? 'who' : stage,
+          purpose: purpose as DoorKnockingDraftState['purpose'],
+          ...(purposeAsksQuestion(purpose) && question.trim()
+            ? { communityInputQuestion: question.trim() }
+            : {}),
+          ...(withDetails && eventDetails.event
+            ? { event: eventDetails.event }
+            : {}),
+          savedListId,
+          audiencePicked: hasPickedAudience,
+          filters,
+          precincts,
+          votedStatus,
+          talkingPoints,
+          pointsEdited: pointsManuallyEdited,
+          instructions,
+          name,
+          turfs: turfDrafts.map((turf) => ({
+            name: turf.name,
+            color: turf.color,
+            assigneeId: turf.assigneeId,
+            polygon: turf.polygon,
+          })),
+        }
+      : null
+  const draftName = () =>
+    name.trim() ||
+    (purpose ? purposeNameSuggestion(purpose) : '') ||
+    DRAFT_FALLBACK_NAME
+  const draftPayload = (state: DoorKnockingDraftState) => ({
+    outreachType: 'nativeDoorKnocking' as const,
+    name: draftName(),
+    ...(savedListId !== null && { voterFileFilterId: savedListId }),
+    draftState: state,
+    ...(trackerTaskId && !serveMode ? { trackerTaskId } : {}),
+  })
+  const autosave = useDraftAutosave({
+    enabled: autosavesDraft,
+    open: true,
+    initialDraft: resumeDraft,
+    create: () => {
+      const state = draftState()
+      return state
+        ? createFlowDraft(serveMode, draftPayload(state))
+        : Promise.resolve(null)
+    },
+    update: (id) => {
+      const state = draftState()
+      return state
+        ? updateFlowDraft(serveMode, id, draftPayload(state))
+        : Promise.resolve(null)
+    },
+    onCreated: (created) =>
+      trackEvent(
+        EVENTS.Outreach.Draft.Saved,
+        outreachEventProps({
+          channel: 'doorKnocking',
+          isServe: serveMode,
+          campaignName: created.name ?? draftName(),
+          outreachCampaignId: created.id,
+          ...(savedListId !== null ? { listId: savedListId } : {}),
+          audienceSource:
+            recommendedMeta !== null ? 'recommended' : 'savedList',
+          launchSource,
+          ...(purpose ? { purpose } : {}),
+        }),
+      ),
+  })
+  // Saved on every step it moves to, after the step's answers are in state.
+  const savedAtStageRef = useRef(stage)
+  useEffect(() => {
+    if (savedAtStageRef.current === stage) return
+    savedAtStageRef.current = stage
+    if (!autosavesDraft || stage === 'purpose') return
+    void autosave.save()
+    // Only the move is the event; the rest is read as it stands.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage])
+  const holdsDraft =
+    autosavesDraft &&
+    (autosave.draftId !== null ||
+      autosave.saving ||
+      (stage !== 'purpose' && draftState() !== null))
+  // Exit keeps the draft: it saves what is on screen, then closes. A save
+  // that fails keeps the flow open, saying so above the content.
+  const closeFlow = holdsDraft
+    ? async () => {
+        if (!(await autosave.save())) return
+        toast(DRAFT_AUTOSAVE_COPY.saved)
+        onClose()
+      }
+    : onClose
 
   const save = useMutation({
     mutationFn: async () => {
@@ -1421,6 +1578,11 @@ export default function CreateListFlow({
         // Outreach in the same Win/Serve scope before writing.
         ...(anchorId !== undefined ? { campaignOutreachId: anchorId } : {}),
         ...(anchorId === undefined && trackerTaskId ? { trackerTaskId } : {}),
+        // The saved draft this campaign was finished from, deleted with the
+        // anchor's create.
+        ...(anchorId === undefined && autosave.draftId !== null
+          ? { sourceDraftOutreachId: autosave.draftId }
+          : {}),
         // What the campaign is called, as against what this turf is called.
         // Sent on every turf of a new campaign, and written on every
         // envelope. Not sent when joining: that campaign owns its own name,
@@ -1766,7 +1928,7 @@ export default function CreateListFlow({
     <OutreachFlowShell
       instant={resumedRef.current}
       open
-      onClose={onClose}
+      onClose={closeFlow}
       title={title}
       headerBadge={
         <ChannelBadge
@@ -1782,7 +1944,8 @@ export default function CreateListFlow({
       trackedStep={gateOpen || stage === 'success' ? null : stage}
       settled={stage === 'success'}
       onBack={previousOf(stage) && !gateOpen ? back : undefined}
-      dirty={dirty}
+      // A saved draft is the opposite of unsaved work: closing loses nothing.
+      dirty={dirty && !holdsDraft}
       // A React element is truthy even when it renders null, so the caller
       // gates the JSX (see GateBanner). Not on the draw stage: the map is the
       // content there and the shape is being cut against it, so a banner over
@@ -1923,6 +2086,7 @@ export default function CreateListFlow({
                           // explanation of a problem already on screen.
                           disabled:
                             save.isPending ||
+                            autosave.saving ||
                             drawnDrafts.length === 0 ||
                             overCapDrafts.length > 0,
                           loading: save.isPending,
@@ -1980,6 +2144,11 @@ export default function CreateListFlow({
         />
       ) : (
         <div className="flex flex-col gap-6">
+          {autosave.failed && (
+            <Alert variant="destructive">
+              <AlertDescription>{DRAFT_AUTOSAVE_COPY.failed}</AlertDescription>
+            </Alert>
+          )}
           <Intro channel="nativeDoorKnocking" title={title} body={caption} />
 
           {stage === 'purpose' && (

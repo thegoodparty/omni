@@ -13,6 +13,10 @@ import { NAV_LABELS } from '../shared/navLabels'
 import ServeChannelCards from './ServeChannelCards'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
 import {
+  doorKnockingDraftHref,
+  trackDoorKnockingDraftResumed,
+} from 'app/dashboard/outreach/v2/doorKnockingDraft'
+import {
   OutreachProvider,
   useOutreach,
 } from 'app/dashboard/outreach/hooks/OutreachContext'
@@ -184,6 +188,12 @@ const ConstituentOutreachContent = () => {
       row.outreachType === OUTREACH_TYPES.nativePhoneBanking
     ) {
       await resumeFlowDraft(row)
+      return
+    }
+    // Door knocking's map page reads the draft and reopens it.
+    if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) {
+      trackDoorKnockingDraftResumed(row, true)
+      router.push(doorKnockingDraftHref(row.id))
       return
     }
     if (!isEmailRow(row)) return

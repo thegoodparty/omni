@@ -267,6 +267,8 @@ const RobocallPeopleMetric = ({
 // "1 turf".
 const TurfBadge = ({ row }: { row: HistoryRow }) => {
   if (row.outreachType !== OUTREACH_TYPES.nativeDoorKnocking) return null
+  // A saved draft's turfs are not bought yet, so it counts none.
+  if (row.status === 'draft') return null
   const count = row.turfCount ?? 1
   return (
     <Badge shape="pill" variant="soft" className="shrink-0">
@@ -287,12 +289,14 @@ const RowMetric = ({
   detailFetcher: OutreachDetailFetcher
 }) => {
   const emptyValue = useEmptyValue()
-  // A saved post has no platforms yet and a saved call list has called no
-  // one, so neither reads its detail for a figure it cannot have.
+  // A saved post has no platforms yet, a saved call list has called no one
+  // and a saved door knocking campaign has no turfs, so none reads its
+  // detail for a figure it cannot have.
   const flowDraft =
     row.status === 'draft' &&
     (row.outreachType === OUTREACH_TYPES.socialMedia ||
-      row.outreachType === OUTREACH_TYPES.nativePhoneBanking)
+      row.outreachType === OUTREACH_TYPES.nativePhoneBanking ||
+      row.outreachType === OUTREACH_TYPES.nativeDoorKnocking)
   if (flowDraft) {
     return <span className="text-muted-foreground">—</span>
   }
@@ -408,7 +412,10 @@ const RowResults = ({
       />
     )
   }
-  if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) {
+  if (
+    row.outreachType === OUTREACH_TYPES.nativeDoorKnocking &&
+    row.status !== 'draft'
+  ) {
     return (
       <DoorKnockingAnsweredMetric anchorId={row.campaignOutreachId ?? row.id} />
     )

@@ -23,6 +23,10 @@ import {
 } from 'app/dashboard/outreach/components/OutreachComposeDeepLink'
 import { clientRequest } from 'gpApi/typed-request'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
+import {
+  doorKnockingDraftHref,
+  trackDoorKnockingDraftResumed,
+} from 'app/dashboard/outreach/v2/doorKnockingDraft'
 import type { OutreachType } from 'gpApi/types/outreach.types'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
@@ -281,6 +285,12 @@ const OutreachHubContent = ({
     // Email's flow is its own page, which loads the draft by id.
     if (isEmailRow(row)) {
       router.push(emailDraftHref(row.id))
+      return
+    }
+    // So is door knocking's: its map page reads the draft and reopens it.
+    if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) {
+      trackDoorKnockingDraftResumed(row, false)
+      router.push(doorKnockingDraftHref(row.id))
       return
     }
     if (

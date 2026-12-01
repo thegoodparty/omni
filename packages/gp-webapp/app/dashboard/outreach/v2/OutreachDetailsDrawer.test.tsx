@@ -1,3 +1,4 @@
+import type { OutreachDetail } from '@goodparty_org/contracts'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -692,6 +693,43 @@ describe('OutreachDetailsDrawer — draft rows', () => {
     )
 
     expect(onResumeDraft).toHaveBeenCalledWith(socialDraftRow)
+  })
+
+  it('offers Finish outreach on a saved walk and reads none of its turfs', async () => {
+    const walkDraftRow = {
+      ...draftRow,
+      outreachType: 'nativeDoorKnocking',
+      name: 'Saturday walk',
+    } as HistoryRow
+    let turfReads = 0
+    api.mock('GET /v1/door-knocking/campaigns/:anchorId', () => {
+      turfReads += 1
+      return { status: 200, data: [] }
+    })
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: { ...walkDraftRow, draftState: null } as unknown as OutreachDetail,
+    })
+    const onResumeDraft = vi.fn()
+    render(
+      <OutreachDetailsDrawer
+        row={walkDraftRow}
+        onOpenChange={vi.fn()}
+        onResumeDraft={onResumeDraft}
+      />,
+    )
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Finish outreach' }),
+    )
+
+    expect(onResumeDraft).toHaveBeenCalledWith(walkDraftRow)
+    expect(screen.queryByText(/Add another turf/)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(
+      await screen.findByText(/This deletes the saved outreach/),
+    ).toBeInTheDocument()
+    expect(turfReads).toBe(0)
   })
 
   it("deletes an office's call list draft through the Serve route", async () => {

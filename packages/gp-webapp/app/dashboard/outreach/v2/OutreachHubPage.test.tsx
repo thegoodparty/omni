@@ -366,6 +366,27 @@ describe('OutreachHubPage — resuming a draft from its drawer', () => {
     expect(mockFetchOutreachDetail).not.toHaveBeenCalled()
   })
 
+  it('sends a door knocking draft to the door knocking page with its id', async () => {
+    const walkDraftRow = {
+      ...robocallDraftRow,
+      id: 61,
+      outreachType: 'nativeDoorKnocking',
+      name: 'Draft walk',
+    } as HistoryRow
+    router.push?.mockClear()
+    renderHub([walkDraftRow, sentRow])
+
+    await userEvent.click(within(desktopTable()).getByText('Draft walk'))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'resume draft' }),
+    )
+
+    expect(router.push).toHaveBeenCalledWith(
+      '/dashboard/door-knocking?draftId=61',
+    )
+    expect(mockFetchOutreachDetail).not.toHaveBeenCalled()
+  })
+
   it('resumes the robocall flow from a robocall draft', async () => {
     mockFetchOutreachDetail.mockResolvedValue({ id: 77, name: 'Draft call' })
     renderHub([robocallDraftRow, sentRow])
