@@ -56,6 +56,26 @@ vi.mock(
   },
 )
 
+vi.mock(
+  '@/emailOutreach/senderProfileTimeout.const',
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import('@/emailOutreach/senderProfileTimeout.const')
+      >()
+    const { appEnvOverrides } =
+      await import('@/shared/test-utils/appEnvOverrides.js')
+    return {
+      get SENDER_PROFILE_TIMEOUT_MS() {
+        return (
+          appEnvOverrides.SENDER_PROFILE_TIMEOUT_MS ??
+          actual.SENDER_PROFILE_TIMEOUT_MS
+        )
+      },
+    }
+  },
+)
+
 afterEach(() => {
   resetAppEnvOverrides()
 })

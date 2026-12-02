@@ -1,12 +1,15 @@
+import { randomUUID } from 'node:crypto'
 import { HttpStatus } from '@nestjs/common'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   OfficeLevel,
   OutreachStatus,
   OutreachType,
 } from '../../generated/prisma'
 import { ContactsService } from '@/contacts/services/contacts.service'
+import { PersonsService } from '@/electionDb/persons/persons.service'
 import { EmailService } from '@/email/email.service'
+import { appEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
 import { useTestService } from '@/test-service'
 import { EmailDomainCheckService } from '../services/emailDomainCheck.service'
 
@@ -279,6 +282,7 @@ describe('sender', () => {
       pendingForwardToEmail: null,
       warmingStep: 0,
       availableCap: 1000,
+      profileUrl: null,
     })
     expect(res.data.address).toMatch(/^johnny\.goodparty@outreachmail/)
   })
@@ -292,6 +296,92 @@ describe('sender', () => {
       headers: winHeaders(),
     })
     expect(res.data.forwardToEmail).toBe('team@jane.example')
+  })
+
+  describe('profileUrl', () => {
+    const slug = 'jane-doe-1a2b3c4d'
+    const senderPaths = [
+      ['Win', '/v1/outreach/email/sender', winHeaders],
+      ['Serve', '/v1/outreach/serve/email/sender', serveHeaders],
+    ] as const
+
+    const publishProfile = () =>
+      service.prisma.personProfile.create({
+        data: {
+          personId: randomUUID(),
+          userId: service.user.id,
+          publishedAt: new Date(),
+        },
+      })
+
+    beforeEach(() => {
+      appEnvOverrides.WEBAPP_ROOT = 'https://dev.goodparty.org'
+    })
+
+    it.each(senderPaths)(
+      'is the %s owner’s live public profile',
+      async (_mode, path, headers) => {
+        const { personId } = await publishProfile()
+        vi.spyOn(
+          service.app.get(PersonsService),
+          'getPersons',
+        ).mockResolvedValue([{ id: personId, slug }] as Awaited<
+          ReturnType<PersonsService['getPersons']>
+        >)
+        const res = await service.client.get(path, { headers: headers() })
+        expect(res.data.profileUrl).toBe(
+          `https://dev.goodparty.org/people/${slug}`,
+        )
+      },
+    )
+
+    it.each(senderPaths)(
+      'is null on %s without a published profile',
+      async (_mode, path, headers) => {
+        await service.prisma.personProfile.create({
+          data: { personId: randomUUID(), userId: service.user.id },
+        })
+        const res = await service.client.get(path, { headers: headers() })
+        expect(res.status).toBe(HttpStatus.OK)
+        expect(res.data.profileUrl).toBeNull()
+      },
+    )
+
+    it.each(senderPaths)(
+      'is null on %s while election-api is down, without failing the read',
+      async (_mode, path, headers) => {
+        await publishProfile()
+        vi.spyOn(
+          service.app.get(PersonsService),
+          'getPersons',
+        ).mockRejectedValue(new Error('election-api down'))
+        const res = await service.client.get(path, { headers: headers() })
+        expect(res.status).toBe(HttpStatus.OK)
+        expect(res.data).toMatchObject({
+          localPart: expect.any(String),
+          profileUrl: null,
+        })
+      },
+    )
+
+    it.each(senderPaths)(
+      'is null on %s once the lookup outlasts its bound',
+      async (_mode, path, headers) => {
+        appEnvOverrides.SENDER_PROFILE_TIMEOUT_MS = 50
+        await publishProfile()
+        vi.spyOn(service.app.get(PersonsService), 'getPersons').mockReturnValue(
+          new Promise((resolve) => onTestFinished(() => resolve([]))),
+        )
+        const startedAt = Date.now()
+        const res = await service.client.get(path, { headers: headers() })
+        expect(Date.now() - startedAt).toBeLessThan(1500)
+        expect(res.status).toBe(HttpStatus.OK)
+        expect(res.data).toMatchObject({
+          localPart: expect.any(String),
+          profileUrl: null,
+        })
+      },
+    )
   })
 
   it('numbers the local part when another organization has it', async () => {
