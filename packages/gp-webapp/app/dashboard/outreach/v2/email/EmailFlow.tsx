@@ -65,6 +65,9 @@ interface EmailFlowProps {
   surface?: EmailSurface
   // A saved draft to pick back up. Read once, on mount.
   draft?: EmailDraft
+  // A send to copy into a new draft: its goal, list and email, never its id
+  // or send time. Read once, on mount.
+  duplicateOf?: EmailDraft
 }
 
 export const EmailFlow = ({
@@ -72,12 +75,16 @@ export const EmailFlow = ({
   onClose,
   surface = WIN_EMAIL_SURFACE,
   draft,
+  duplicateOf,
 }: EmailFlowProps) => {
   const queryClient = useQueryClient()
   useEmailSender(surface.isServe)
-  const [loaded] = useState(() =>
-    draft ? loadEmailDraft(draft, surface) : null,
-  )
+  const [loaded] = useState(() => {
+    if (draft) return loadEmailDraft(draft, surface)
+    if (!duplicateOf) return null
+    const copy = loadEmailDraft({ ...duplicateOf, date: null }, surface)
+    return { ...copy, step: copy.goalId === null ? copy.step : 'audience' }
+  })
   const [step, setStep] = useState<EmailStep>(loaded?.step ?? 'goal')
   const [paid, setPaid] = useState(false)
   const [confirmTried, setConfirmTried] = useState(false)
@@ -603,6 +610,7 @@ export const EmailFlow = ({
     <OutreachFlowShell
       open={open}
       onClose={close}
+      source={duplicateOf ? 'duplicate' : undefined}
       title={
         paid ? 'Email' : uploading ? importCopy.wizard.title : stepTitles[step]
       }

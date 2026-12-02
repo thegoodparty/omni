@@ -28,6 +28,9 @@ export type EmailStep = (typeof EMAIL_STEP_ORDER)[number]
 export const emailDraftHref = (id: number): string =>
   `/dashboard/outreach/email?draft=${id}`
 
+export const emailDuplicateHref = (id: number): string =>
+  `/dashboard/outreach/email?duplicate=${id}`
+
 // A photo_letter draft (made through the API or an agent) holds a signature
 // and a second photo this flow can't read back, and every save replaces the
 // whole draft, so opening one here would erase them.
