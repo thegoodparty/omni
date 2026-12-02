@@ -216,6 +216,70 @@ preview build inputs in `reach.ts`, are kept by hand: a new importer, or a new
 runs the judge's unit tests and the guard's script fixtures on any PR that
 touches them.
 
+## The case stability check
+
+A new case joins a suite only once it reads NO DIFFERENCE FOUND on identical
+code 10 times, like a flaky end-to-end test kept out until it holds still. A
+case that reads WORSE or BETTER with nothing changed raises false alarms on
+every PR the guard judges. Decision record:
+`docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`.
+
+**Locally.** From a worktree with the new case in its eval file, with the
+pairwise environment set (two arm URLs, `CLERK_SECRET_KEY`, `JUDGE_MODEL` and
+its key). Set both URLs to `https://gp-api-dev.goodparty.org`, as CI does: the
+case runs from your checkout, so neither arm needs your branch. It spends a full
+case run per run, so up to 15 per case:
+
+```sh
+npm run eval:stability -w packages/judge -- chief_of_staff <case id> [<case id>...] [--runs 10] [--out <dir>]
+```
+
+Each case runs on its own, one run after another, through `npm run eval` with
+`-t '^<suite> > <case id>$'` and a fresh `JUDGE_VERDICTS_FILE` and
+`JUDGE_RESULTS_FILE`. Before each run it reads both arms' `/v1/version`. With
+one URL on both arms that is only a liveness check. With two different servers
+it also applies the guard's base check (`planForBaseSkew`) to the two commits:
+if they differ in the suite's directory or a code map row that reaches it, the
+case stops as unchecked before spending.
+
+| A run is    | When                                                                                                                              |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Counted     | NO DIFFERENCE FOUND, WORSE or BETTER, each arm served one commit, and those commits agree for the suite                           |
+| Not counted | CAN'T JUDGE, VOID, no verdict, the case never ran, or an arm changed mid-run (a dev deploy). Run again, up to 5 extra runs a case |
+
+| Verdict   | Means                                                                                                       |
+| --------- | ----------------------------------------------------------------------------------------------------------- |
+| stable    | 10 counted runs, all NO DIFFERENCE FOUND with no possible regression                                        |
+| flaky     | Any counted run read WORSE or BETTER, or had a possible regression. The case stops at the first one         |
+| unchecked | Fewer than 10 counted runs after the extra allowance, or the check stopped (arms differ, unknown case id)   |
+
+It exits non-zero unless every case is stable. `--out` (default: a new
+directory under the OS temp dir) holds `summary.md`, `summary.json`, and per
+run `run-NN.verdicts.json`, `run-NN.results.json` (both grading orders'
+reasoning) and `run-NN.log` (the replies, from the default reporter). The logic
+is `packages/judge/src/stability/`.
+
+**In CI.** `.github/workflows/judge-case-stability.yml` runs on same-repository
+PRs from a `case-scout/` branch, drafts included, on open, push and reopen (not
+on ready for review, which would pay for every case again), and skips every
+other PR. Closing the PR cancels a run in progress. Setting the repository
+variable `JUDGE_CASE_STABILITY_ENABLED` to exactly `false` turns it off. It
+lists the cases the PR adds at its head against the merge base
+(`.github/scripts/judge-added-cases.ts`, which reuses the case scout's suite
+reader), then runs one job per case, one at a time, with dev on both arms. Dev
+against a preview was tried first and abandoned: dev lags main through the
+release train, so the preview's main usually differs from dev in code the chat
+suites reach. The "Case stability" job upserts one PR comment (marker `<!-- case-stability -->`)
+with the summary and its JSON in a fenced block, writes the job summary, and
+fails unless every new case is stable. Each case job uploads its out directory
+as a `case-stability-<n>` artifact:
+
+```sh
+gh run download <run> -p 'case-stability-*'
+```
+
+It is not a required check, and the guard still does nothing on these PRs.
+
 ## Get results as an agent
 
 The job summary is not in the API, and `gh run view --log` does not include it. The reporter prints the same verdict table to stdout, so read it from the log:
