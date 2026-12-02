@@ -261,6 +261,13 @@ A change must be observable in the outputs, not a preference about presentation.
 
 **CAN'T JUDGE** is an execution status, not a quality verdict. Inspect failed attempts and arm reachability. Check preview health, credentials, agent run failures, and grader errors. Fix the cause and run again. Do not count missing judgments as ties or as evidence that the candidate passed.
 
+A CAN'T JUDGE can also end the run early. A case that produced no pair, or a
+grader whose provider refused its credentials, stops the invocation instead of
+letting the rest of the sweep finish, and that run is CAN'T JUDGE whatever it had
+already graded. The job summary's **Stopped early** table names the side and the
+case that failed, as a fixed phrase per cause. A WORSE verdict never stops a run,
+and neither does one failure a case still recovered from.
+
 ## Code reference
 
 | Export from `@goodparty_org/judge` | Source                                                       | Use                                                                         |

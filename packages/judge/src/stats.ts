@@ -1,3 +1,5 @@
+import type { SuiteStop } from './stop'
+
 // The verdict, read case by case rather than pooled. A suite compares two
 // builds of one agent, so the evidence for a change is a case whose behavior
 // moved the same way more than once. Nothing here is a significance test: two
@@ -65,6 +67,9 @@ export type RecheckSkip =
   | 'base_unreadable'
   | 'candidate_changed'
   | 'too_few_pairs'
+  // The run stopped itself before pass 2. Not a per-case reason, so the suite's
+  // CAN'T JUDGE comes from the stop, not from an unanswered re-check.
+  | 'stopped'
 
 // A regression pass 1 confirmed that the re-check did not: shown, never WORSE.
 export type PossibleRegression = ConfirmedChange & {
@@ -304,6 +309,9 @@ export type SuiteVerdictLabel =
 
 export type SuiteVerdict = {
   label: SuiteVerdictLabel
+  // Present when the run stopped itself. Nothing it read stands: the label is
+  // CAN'T JUDGE however good or bad the pairs already graded were.
+  stopped?: SuiteStop
   // Every confirmed change the run found, regressions first: this is the
   // evidence a reader acts on, and it names the case and criterion.
   confirmed: ConfirmedChange[]
@@ -336,6 +344,10 @@ const bySeverity = (left: ConfirmedChange, right: ConfirmedChange) =>
 // WORSE if any case confirmed a regression on both passes, whatever else the
 // run found and however much of it did not run.
 //
+// A run that stopped itself is CAN'T JUDGE before any of that: a credential the
+// provider refused, or a case that produced no pair at all, means the harness
+// failed, and whatever it had graded by then is not a comparison of two builds.
+//
 // Otherwise inadequate coverage is a CAN'T JUDGE, not a quiet pass: a suite that
 // mostly did not run cannot say the candidate is better or that it is the same.
 // That is an execution status about the run, never a statement about quality.
@@ -349,9 +361,11 @@ const bySeverity = (left: ConfirmedChange, right: ConfirmedChange) =>
 export const readVerdict = ({
   cases,
   notJudged,
+  stopped,
 }: {
   cases: readonly CaseTally[]
   notJudged: number
+  stopped?: SuiteStop
 }): SuiteVerdict => {
   const judged = cases.reduce((total, tally) => total + tally.judged, 0)
   const confirmed = cases.flatMap((tally) => tally.confirmed).sort(bySeverity)
@@ -364,18 +378,28 @@ export const readVerdict = ({
     )
   const unanswered = cases.some(
     ({ recheck }) =>
-      recheck?.outcome === 'not_rechecked' && recheck.reason !== 'over_cap',
+      recheck?.outcome === 'not_rechecked' &&
+      recheck.reason !== 'over_cap' &&
+      recheck.reason !== 'stopped',
   )
-  const label: SuiteVerdictLabel = confirmed.some(
-    ({ direction }) => direction === 'worse',
-  )
-    ? 'WORSE'
-    : unanswered ||
-        cases.some((tally) => tally.judged === 0) ||
-        cannotJudge(judged, notJudged)
-      ? "CAN'T JUDGE"
-      : confirmed.some(({ direction }) => direction === 'better')
-        ? 'BETTER'
-        : 'NO DIFFERENCE FOUND'
-  return { label, confirmed, possible, cases: [...cases], judged, notJudged }
+  const label: SuiteVerdictLabel = stopped
+    ? "CAN'T JUDGE"
+    : confirmed.some(({ direction }) => direction === 'worse')
+      ? 'WORSE'
+      : unanswered ||
+          cases.some((tally) => tally.judged === 0) ||
+          cannotJudge(judged, notJudged)
+        ? "CAN'T JUDGE"
+        : confirmed.some(({ direction }) => direction === 'better')
+          ? 'BETTER'
+          : 'NO DIFFERENCE FOUND'
+  return {
+    label,
+    ...(stopped === undefined ? {} : { stopped }),
+    confirmed,
+    possible,
+    cases: [...cases],
+    judged,
+    notJudged,
+  }
 }
