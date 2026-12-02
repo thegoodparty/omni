@@ -40,6 +40,33 @@ describe('the guard reads the stop reason from the verdicts file', () => {
     )
   })
 
+  it("makes CAN'T JUDGE the headline even when another suite finished WORSE", () => {
+    const both = JSON.stringify([
+      {
+        suite: 'a',
+        label: 'WORSE',
+        arms: { base: [SHA_A], candidate: [SHA_B] },
+        possible: 0,
+      },
+      {
+        suite: 'b',
+        label: "CAN'T JUDGE",
+        arms: { base: [SHA_A], candidate: [SHA_B] },
+        possible: 0,
+        stopped: {
+          side: 'suite',
+          caseId: 'b1',
+          reason: 'no pair could be judged for this case',
+        },
+      },
+    ])
+    // A stop is about the invocation: the region suite b never reached is
+    // uncompared, so the regression suite a found is not the headline.
+    expect(resolveGuardVerdict(['a', 'b'], parseRows(both)).outcome).toBe(
+      "CAN'T JUDGE",
+    )
+  })
+
   it('still reads a row written before the field existed', () => {
     const legacy = JSON.stringify([
       {

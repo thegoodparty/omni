@@ -1,5 +1,4 @@
 import type { afterAll, beforeAll } from 'vitest'
-import { writeFileSync } from 'node:fs'
 import {
   annotateWith,
   suiteVerdictAnnotation,
@@ -454,12 +453,6 @@ export const registerPairwiseSuite = <Input>(
               },
             }),
       })
-      // THE STOP IS WRITTEN BEFORE ANY OTHER REFUSAL, and it is written even
-      // when no case ran: the next file of this invocation reads it and starts
-      // nothing. Nothing a stopped run already read stands, so its label is
-      // CAN'T JUDGE whatever the pairs it got through say.
-      if (stopped !== undefined && !voided && env.JUDGE_STOP_FILE)
-        writeFileSync(env.JUDGE_STOP_FILE, `${JSON.stringify(stopped)}\n`)
       if (!attempted && stopped === undefined) return
       // A candidate that changed mid-run means the pairs compare more than
       // one candidate, so no label read from them stands.

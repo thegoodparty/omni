@@ -1,5 +1,5 @@
 import { APICallError, LoadAPIKeyError } from 'ai'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 
 // A run that could not judge is not a run that found nothing. A credential the
 // provider refuses, or a case that produced no pair at all, says the harness
@@ -77,7 +77,19 @@ let stopped: SuiteStop | undefined
 export const suiteStopped = (): SuiteStop | undefined => stopped
 
 export const stopRun = (stop: SuiteStop): void => {
-  stopped ??= stop
+  if (stopped !== undefined) return
+  stopped = stop
+  // Written the moment the cause is identified, not at `afterAll`: this worker
+  // still has attempts in flight, and a sibling's queued file reads this file at
+  // registration, which can happen before `afterAll` runs. A failed write is not
+  // worth losing the run's own report over; the label is unaffected.
+  const path = process.env.JUDGE_STOP_FILE
+  if (!path) return
+  try {
+    writeFileSync(path, `${JSON.stringify(stop)}\n`)
+  } catch {
+    // The sibling file starts its own work; nothing else changes.
+  }
 }
 
 // A Vitest run can hold several suites, and only a deployed invocation may stop

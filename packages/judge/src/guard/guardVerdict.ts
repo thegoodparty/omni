@@ -101,10 +101,17 @@ export const resolveGuardVerdict = (
     return {
       suite,
       outcome,
+      stopped: row?.stopped !== undefined,
       line: `- \`${suite}\`: ${outcome}${arms}.${stoppedNote}${baseNote(change)}${possibleNote}`,
     }
   })
-  const outcome = worstOutcome(perSuite.map((s) => s.outcome))
+  // A stop is about the invocation, not the suite: a suite that finished WORSE
+  // while another one could not judge still leaves the region the stopped suite
+  // never reached uncompared, so the headline is CAN'T JUDGE rather than the
+  // regression it happened to find first.
+  const outcome = perSuite.some((s) => s.stopped)
+    ? "CAN'T JUDGE"
+    : worstOutcome(perSuite.map((s) => s.outcome))
   const mapped = mapGuardOutcome(outcome)
   return {
     outcome,

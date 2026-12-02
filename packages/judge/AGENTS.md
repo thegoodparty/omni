@@ -147,8 +147,12 @@ What does not stop it:
 How far a stop reaches: each case dispatches its attempts at once, so attempts
 already in flight finish, and a background run already started is not cancelled
 because the run routes have no cancel. What a stop prevents is new dispatch.
-`JUDGE_STOP_FILE` is where a stopped worker leaves the reason, so a suite file
-that registers afterwards starts no case and fails rather than skips.
+`JUDGE_STOP_FILE` is where a stopped worker writes the reason, at the moment it
+identifies the cause rather than at the end of its run: a sibling's queued file
+reads it at registration, which can happen while the stopping worker still has
+attempts in flight. A suite file that reads it starts no case and fails rather
+than skips, and the guard makes CAN'T JUDGE the headline even when another suite
+finished WORSE.
 
 ## Debugging a CAN'T JUDGE
 
