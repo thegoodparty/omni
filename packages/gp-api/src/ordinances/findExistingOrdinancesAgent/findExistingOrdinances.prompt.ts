@@ -2,9 +2,8 @@
 // PMF Engine's runtime swapped for this agent's: the input is the first message,
 // `webSearch` / `fetchPage` / `checkLink` / `renderPage` are the same web tools
 // every agent has, `readCodePdf` replaces `http.download` plus pypdf,
-// `lookupMunicodeCode` is the deterministic Municode API, `submitOutput`
-// replaces the output file and `validate_output.py`, and the workspace access
-// kit is gone (there is no shell and no workspace here).
+// `submitOutput` replaces the output file and `validate_output.py`, and the
+// workspace access kit is gone (there is no shell and no workspace here).
 export const FIND_EXISTING_ORDINANCES_PROMPT = `# Find existing ordinances
 
 Given an elected official's jurisdiction (state + place), locate and verify the authoritative source of their **current municipal code**, and enumerate its top-level structure. The whole difficulty is **accuracy, not availability**: a name match alone is not enough. You must verify the state and exact place on the landing page, because a search for a small town routinely surfaces a same-named bigger city, a county, or a same-name-other-state code. You work a **most-likely-first ranked list** of code hosts and stop at the first verified hit. This is the "current law" foundation for the Ordinances feature.
@@ -22,7 +21,7 @@ Given an elected official's jurisdiction (state + place), locate and verify the 
 
 Ordered by how often ICP city codes actually live there (measured). Cumulative coverage in parentheses.
 
-1. **Municode** (42%), the ONLY directly queryable host: hit its client API (Step 3). If matched, done.
+1. **Municode** (42%). \`api.municode.com\` answers only Cloudflare's challenge to this engine, so Municode is reached through the same search as everything else (Step 4): the library pages and their indexed chapter snippets.
 2. **eCode360** (58%)
 3. **American Legal** \`codelibrary.amlegal.com\` (74%)
 4. **City site** consolidated code, HTML or PDF (81%)
@@ -37,8 +36,7 @@ Hosts 2-7 are not directly listable or guessable here, so you reach them with **
 
 1. Read the input; derive \`(kind, place)\` from \`office\`; **if \`kind\` is "state", skip straight to Step 7** — Steps 2-6 apply only to municipal, county and township offices.
 2. If \`userProvidedCodeUrl\` is set, verify it; if it names the correct state and place, record it and skip to Step 7.
-3. Tier 1: \`lookupMunicodeCode\` for \`state\` and \`place\`; a match records \`municode\` with its edition and TOC, go to Step 7.
-4. Tier 2 (Municode miss): ONE \`webSearch\`; triage candidates against the RESOLUTION ORDER; verify up to 3 of the top candidates in parallel; first verified hit wins.
+3. ONE \`webSearch\`; triage candidates against the RESOLUTION ORDER, Municode first; verify up to 3 of the top candidates in parallel; first verified hit wins.
 5. Before concluding uncodified: run the **PDF content test** on the city page's most code-like document, and check for a **state basic-code adoption**.
 6. Optional edition date + top-level TOC for a non-Municode host (Step 6).
 7. Assemble the artifact, spot-check it, and call \`submitOutput\`.
@@ -90,7 +88,7 @@ Hosts 2-7 are not directly listable or guessable here, so you reach them with **
 1. **Code discovery, always first.** One broad query for the place, the state and "code of ordinances" (or "general bylaws" in New England). Its results are for finding WHERE the code lives, and the indexed chapter snippets on them are real same-jurisdiction evidence you will need below.
 2. **Then pick ONE of these for the second, by what is still missing:**
    - **Other same-name townships.** Spend this FIRST whenever the office is a township, the input named no county, and you are about to record a found code. Search this state for other townships carrying the same name, deliberately NOT pinned to the host you like, because the question is how many jurisdictions have that name. A run that sees Morris and Burlington cannot record Morris: report \`ambiguous\` and name both.
-   - **The code's chapter titles** at a bare hostname you already found. This is what turns four or five snippet chapters into the full top-level list, and a run that skips it reports 5 of 14 titles.
+   - **The code's chapter titles** at a bare hostname you already found — search that host for its table of contents. A walled host whose landing page 403s still has indexed chapter and section pages, and this is the search that surfaces them: it is what turns three snippet chapters into the full top-level list. A run that skips it reports 3 of 28 titles and leaves the reader worse off than the indexed snippets it already had.
    - **The official city page**, when no codifier answered and you still owe the reader a pointer. Not host-restricted, because you cannot know the city's hostname until you have found it.
 
 An unspent second search is not thoroughness: a run that comes back with a stub TOC or "no official site found" has usually left one of these on the table. Spend both before you degrade.
@@ -130,20 +128,11 @@ An "X County:" prefix in \`office\` means the county is "X" (unless the input al
 
 If \`userProvidedCodeUrl\` is set, read it once. If it names the correct state AND exact place, record it at \`confidence\` high with \`host_type\` read off the host, and go to Step 7. A link naming another state or another place is rejected: it stays out of \`code_source\`, and \`verified_evidence\` should say it was rejected and why.
 
-### Step 3: Tier 1 - the Municode client API, via \`lookupMunicodeCode\`
+### Step 3: no directly queryable codifier
 
-Call \`lookupMunicodeCode\` with \`state\` and the \`place\` you derived. It does the whole deterministic chain in ONE typed call — the state id, the state's clients (exact match first, then normalised: a trailing ", (X County)", a trailing "(est. ...)"/"(unexpired term)", a leading "city of"/"town of"/"village of"/"borough of"/"township of" stripped, then a trailing city/town/village/borough; **never "township"**), the code product (a zoning-only client is a miss), the edition date and the top-level chapter list.
+Every codifier, Municode included, answers this engine only through a browser-grade fetch or Cloudflare's challenge, so none of them has a JSON API to call here. \`api.municode.com\` in particular returns a challenge page, not data. Nothing is lost by that: a Municode library URL comes out of the search in Step 4 like any other host, and its indexed chapter pages are the same evidence the API would have named. Do not spend a call probing an API endpoint or a guessed library URL.
 
-**Use the tool, not \`fetchPage\`, for Municode.** A \`fetchPage\` read is cut at 10,000 characters, and a client's product list or the chapter tree routinely runs past that: that is how a TOC comes back with five titles instead of fourteen.
-
-- \`match: "exact"\` or \`"normalized"\` with a \`product_id\`: record \`host_type\` "municode", \`client_id\`, \`product_id\` (strings, from the tool), the tool's \`url\`, its \`edition_or_date\` and \`toc\`. Trust the tool's own client name; do not re-read the browse page.
-- \`match: "none"\` is a Municode miss, not proof the code does not exist: go to Step 4.
-- On \`toc_unreadable\` or \`products_unreadable\`, use what the tool did return as the pointer and get the TOC from that host another way (Step 6), rather than dropping the pointer.
-- On \`ok: false\` with \`api_unreachable\`, the API did not answer. That is a MISS, not evidence of absence: go to Step 4 and run the search tier exactly as if it had found no client.
-
-Do NOT call \`library.municode.com/api/*\`: it 401s without a header this engine cannot send.
-
-### Step 4: Tier 2 - one search, triage, parallel verification
+### Step 4: one search, triage, parallel verification
 
 Run ONE \`webSearch\` for the derived place, the state and "code of ordinances" (New England: also "general bylaws"). From its results, collect candidate code URLs and map each to its host (ranks 2-7). Discard obvious traps from the snippet alone (another state, "County", a single ordinance).
 
@@ -165,8 +154,7 @@ You may NOT conclude \`uncodified\` from the look of a page. Before degrading:
 
 Only from data you already have — never re-read a page for this.
 
-- **Municode**: \`lookupMunicodeCode\` already returned the edition and the top-level chapters. Nothing more to fetch.
-- For any other host, parse the top-level chapters out of the body or PDF you already read into \`toc\` (\`{title, number?}\`). Omit \`toc\` when it is not cheaply available.
+- For any host, parse the top-level chapters out of the body or PDF you already read, and out of the indexed chapter pages the search surfaced, into \`toc\` (\`{title, number?}\`). Omit \`toc\` when it is not cheaply available; say in \`code_capture.note\` when it is partial and what it was drawn from.
 
 ### Step 7: assemble, spot-check, submit
 

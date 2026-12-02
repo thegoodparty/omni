@@ -9,7 +9,6 @@ import {
   FindExistingOrdinancesInputSchema,
   FindExistingOrdinancesOutputSchema,
 } from './findExistingOrdinances.schema'
-import { lookupMunicodeCode } from './lookupMunicodeCode.tool'
 import { readCodePdf, releaseCodePdfCache } from './readCodePdf.tool'
 
 // The find_existing_ordinances experiment on gp-api's own agents. The manifest's
@@ -27,7 +26,6 @@ export const findExistingOrdinancesAgent = defineAgent({
   model: 'claude-sonnet-4-6',
   prompt: FIND_EXISTING_ORDINANCES_PROMPT,
   tools: {
-    lookupMunicodeCode,
     webSearch,
     checkLink,
     fetchPage,
