@@ -13,7 +13,7 @@ Design doc: `docs/superpowers/specs/2026-09-22-analytics-event-explorer-design.m
 
 ## The page
 
-`template.html` is one vanilla-JS file. `build.py` inlines the snapshot and the shared
+`template.html` is one vanilla-JS file. `build.mts` inlines the snapshot and the shared
 partials into it and writes `analytics-event-explorer.html`, which is published as an
 Artifact at `https://claude.ai/artifact/8RStnYhwdSB9r2guuWiw3A`. Open the built file in
 a browser to see it locally; tracking and feedback no-op outside claude.ai.
@@ -22,7 +22,7 @@ Declaring `db` makes the published artifact organization-internal, so every view
 a signed-in GoodParty account — which is what lets a visit be attributed at all.
 
 Its palette, event card, nav bar and usage script are the shared partials in
-`../shared/`, inlined by `build.py`, so they are the same on the product map and the
+`../shared/`, inlined by `build.mts`, so they are the same on the product map and the
 event health console. A change to the card or the theme goes in the partials, not
 here. The page's `detail()` calls `EventCard.render` with what only
 this page knows (caveats, resolved lineage, browser-or-server, product) through the card's
@@ -37,7 +37,7 @@ column, which serves the dormancy watch and so keeps one current, unqualified me
 event.
 
 **`template.html` is also the product map's template.** The map build
-(`packages/runbooks/surfaces/product-map/build.py`) renders it with `DATA.page = 'map'`,
+(`packages/runbooks/surfaces/product-map/build.mts`) renders it with `DATA.page = 'map'`,
 which puts the map's tree (`ProductMap`, from `map.js` there) where the events table sits
 here. Everything above that section is shared: search, filters, question and area cards,
 What's next. So a search or filter change here ships on the map too; rebuild both pages,
@@ -47,12 +47,12 @@ and branch on `MAP` only where the map genuinely differs.
 
 ```
 analytics-governance.yml, Mon + Thu 11:00 UTC        run ends ~11:19, state PR merges ~11:40
-  ├─ event_explorer_snapshot.py  ->  data/event-explorer.json, committed in the state PR
-  └─ governance_console_snapshot.py  ->  the console's data file, same PR
+  ├─ event-explorer-snapshot.ts  ->  data/event-explorer.json, committed in the state PR
+  └─ governance-console-snapshot.ts  ->  the console's data file, same PR
         └─ routine "Republish the analytics surfaces", Mon + Thu 12:00 and 13:00 UTC
-              ├─ surfaces/event-explorer/build.py  ->  publish to the explorer's artifact URL
-              ├─ surfaces/product-map/build.py  ->  publish to the map's artifact URL
-              └─ surfaces/governance-console/build.py  ->  publish to the console's URL
+              ├─ surfaces/event-explorer/build.mts  ->  publish to the explorer's artifact URL
+              ├─ surfaces/product-map/build.mts  ->  publish to the map's artifact URL
+              └─ surfaces/governance-console/build.mts  ->  publish to the console's URL
 ```
 
 Each page is checked and published on its own, so a page that is already current never
@@ -73,18 +73,18 @@ field is omitted, and replacing it would break the tracking and the feedback but
 
 ```bash
 # from packages/runbooks/scripts/python — needs Databricks, nothing else
-uv run event_explorer_snapshot.py --series \
+npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/event-explorer-snapshot.ts" --series \
   -o ../../surfaces/event-explorer/data/event-explorer.json
 
-cd ../../surfaces/event-explorer && python3 build.py
+cd ../../surfaces/event-explorer && node build.mts
 ```
 
-`build.py` inlines the shared partials from `../shared/` and
+`build.mts` inlines the shared partials from `../shared/` and
 fails if any placeholder is left unfilled.
 
 `--series` adds the 9-week sparkline data; without it the rest still builds and the
 sparklines read "no data". The builder reads `event_state_assembler.assemble()`.
-`build.py` needs no credentials at all.
+`build.mts` needs no credentials at all.
 
 `data/event-explorer.json` is committed so the page builds with no credentials.
 Republish to the **same URL** so the link people already have keeps working.

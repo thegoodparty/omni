@@ -347,7 +347,7 @@ export const refreshVendored = async (
       continue
     }
     const header =
-      `# Refreshed from ${REPO} on ${today} by sem_anchors.py ` +
+      `# Refreshed from ${REPO} on ${today} by sem-anchors.ts ` +
       'refresh-vendored.\n# Do not edit by hand: the analytics-governance ' +
       'run rewrites it every Monday and Thursday.\n'
     writeFileSync(join(directory, name), header + text)

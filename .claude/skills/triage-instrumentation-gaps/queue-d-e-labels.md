@@ -9,12 +9,12 @@ earlier session, or a `relabels:` row a PR merged) need no ruling: go straight t
 
 | Verb      | What you do |
 | --------- | ----------- |
-| `accept`  | `uv run surface_drift.py dispose "<event>" --as accepted`, then apply it below. When the console handoff carries an `area:` line (the event fires from several areas and the reviewer picked one), add `--area "<area>"`. Without it the dispose refuses a multi-area row. |
-| `dismiss` | `uv run surface_drift.py dispose "<event>" --as dismissed --reason "<why>"`. It stays quiet until the event's areas change. |
-| `defer`   | `uv run surface_drift.py dispose "<event>" --as open`. |
+| `accept`  | `npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/surface-drift.ts" dispose "<event>" --as accepted`, then apply it below. When the console handoff carries an `area:` line (the event fires from several areas and the reviewer picked one), add `--area "<area>"`. Without it the dispose refuses a multi-area row. |
+| `dismiss` | `npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/surface-drift.ts" dispose "<event>" --as dismissed --reason "<why>"`. It stays quiet until the event's areas change. |
+| `defer`   | `npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/surface-drift.ts" dispose "<event>" --as open`. |
 
 **Apply accepted relabels.** For each `accepted` row, hand the row to `event-metadata`
-in Mode: RELABEL. On a confirmed write, `uv run surface_drift.py dispose "<event>" --as applied`.
+in Mode: RELABEL. On a confirmed write, `npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/surface-drift.ts" dispose "<event>" --as applied`.
 A row that event-metadata refused (an OKR event, or one needing a status change) stays
 `accepted`; say why in the PR body.
 
@@ -36,6 +36,6 @@ this run's `label_findings` before writing anything.
 | --------- | ----------- |
 | `label`   | Hand the event to `event-metadata` to write the Govern `product:` tag in Amplitude. |
 | `fix`     | For a conflict, correct the tag (or the name, if the tag is right) via `event-metadata`. |
-| `dismiss` | `uv run monitored_events_edit.py dismiss --event "<event_type>" --reason "<why>" --date <run_date>`; the finding stops. |
+| `dismiss` | `npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/monitored-events-edit.ts" dismiss --event "<event_type>" --reason "<why>" --date <run_date>`; the finding stops. |
 
 Labels written in Amplitude need no repo change. A `dismissed:` row rides the one triage PR.

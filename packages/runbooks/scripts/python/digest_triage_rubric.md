@@ -2,7 +2,7 @@
 
 How items surfaced by the analytics event-health monitor are tiered in the
 Slack digest. Applied by a deterministic pass first (`rules_tier` in
-`digest_triage.py`), then reviewed by an LLM judge that may move an item by
+`digest-triage.ts`), then reviewed by an LLM judge that may move an item by
 at most one tier, with a stated reason. The judge can never demote a red
 OKR-anchored break.
 

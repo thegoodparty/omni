@@ -60,7 +60,7 @@ Edit as text. Case 1 has no dismiss: a stale pointer is always wrong.
   confirm the tracker covers the path and keep the surface `path` on the page component.
   Rewrite any caveat that names the old leg.
 - `declared_leg_unmonitored`: add a surface to the behavior that points at the metric, or,
-  if no behavior owns the question, `monitored_events_edit.py add-event` with the `family`
+  if no behavior owns the question, `monitored-events-edit.ts add-event` with the `family`
   from the event's row in the report's `records`. Same `page_path` rule.
 - `metric_undeclared`: fix a misspelled pointer against the sem file's `name:` values, or,
   if the metric is not governed, remove the pointer and tell the reviewer it is not an OKR
@@ -90,7 +90,7 @@ Show the draft, the `evidence`, and the successor's call site at HEAD.
 - **accept** → `drift.md`. The draft is only the sem half; a successor usually needs a
   preparation PR first.
 - **dismiss** (the successor is not part of the metric) →
-  `uv run monitored_events_edit.py dismiss --event "<suggested>" --metric <metric> --reason "<why>" --date <run_date>`.
+  `npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/monitored-events-edit.ts" dismiss --event "<suggested>" --metric <metric> --reason "<why>" --date <run_date>`.
 - **defer** → it re-nags next run.
 
 ## Case 3: `live_instrument_not_declared`
@@ -101,7 +101,7 @@ Ask, verbatim: "Should `<metric>` count `<event_key>`?" Never decide it yourself
   `business_rule` already covers it, it is drift B: `drift.md`. If counting it changes what
   the rule says, it is drift A: stop until the business group rules, then the
   `business_rule` change rides in the same sem PR. Never add a leg the rule contradicts.
-- **no** → `uv run monitored_events_edit.py dismiss --event "<event_key>" --metric <metric> --reason "<why>" --date <run_date>`,
+- **no** → `npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/monitored-events-edit.ts" dismiss --event "<event_key>" --metric <metric> --reason "<why>" --date <run_date>`,
   and add one sentence to the behavior's caveat naming the surface as outside the metric.
 - **defer** → leave it. If the reviewer defers to the semantic-layer owners, file a Data
   backlog ticket (list `901326391561`) carrying the drafted addition; otherwise the draft goes in the omni PR

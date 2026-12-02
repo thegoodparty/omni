@@ -12,7 +12,7 @@ Background: events flow app/api → Segment → Amplitude (and HubSpot). There a
 - **Frontend** — `helpers/analyticsHelper.ts` in gp-webapp: the `EVENTS` map + `trackEvent`.
 - **Backend** — `src/vendors/segment/segment.types.ts` in gp-api: the `EVENTS` map, fired through `AnalyticsService.track`.
 
-This file is also read at runtime as a rubric: `instrumentation_gaps.py`'s gap judge
+This file is also read at runtime as a rubric: `instrumentation-gaps.ts`'s gap judge
 loads it from `instrumentation_gaps.DEFAULT_RUBRIC_PATH` to decide whether a scanned
 surface is a real instrumentation gap. An edit here changes what that judge sees, not
 just what a human reads.
@@ -189,8 +189,7 @@ Naming and governance are adopted from the Analytics Event Tracking Guide (produ
    current branch; omit `--pr` if none yet), then from the repo root:
 
    ```bash
-   uv run --project packages/runbooks/scripts/python \
-     python packages/runbooks/scripts/python/amplitude_event_provenance_backfill.py \
+   npx --no-install tsx scripts/analytics-governance/amplitude-event-provenance-backfill.ts \
      upsert --event "Briefing Assistant - Agenda Submitted" --direction add --pr 1234 \
      --product <win|serve|shared>
    ```
@@ -245,9 +244,9 @@ Naming and governance are adopted from the Analytics Event Tracking Guide (produ
 
 ## The analytics guard
 
-A hook runs `governance_guard.py` after every edit to code that sends events or to a
-webapp `page.tsx`, and the **Analytics guard** CI check runs it on every PR. It blocks two
-things and warns on the rest:
+The local hook runs `scripts/analytics-governance/governance-guard.ts` after edits to event code or a webapp `page.tsx`. The **Analytics Guard** runs for every PR.
+
+**Record intent for each changed event.** Ask the human who requested the change what it does and why, including additions and property changes. Write their reason in `intents:` in `packages/runbooks/scripts/python/monitored_events.yaml` in the same PR. For an addition or ordinary edit, use `added` or `changed`. For a rename, link the old event to the new one with `successor:` and record why the new event is added. Never invent intent. The **Analytics Approval** check also asks for an eligible human's approval when the event feeds an active key metric.
 
 - **An OKR event loses a call site.** The events an OKR counts are the watched legs in
   `packages/runbooks/scripts/python/instrumentation_data/sem/` (a committed copy of the
@@ -304,9 +303,8 @@ things and warns on the rest:
   not run this check; it needs the model key, which only CI has.
 
 Before finishing any change that touches events, run it yourself:
-`cd packages/runbooks/scripts/python && uv run governance_guard.py check --base $(git merge-base origin/main HEAD)`.
-Exit 2 means fix it now; the report says exactly what to add. Exit 1 means the guard
-itself could not run; nothing was checked, and CI will run it on the PR.
+`npx --no-install tsx scripts/analytics-governance/governance-guard.ts check --base "$(git merge-base origin/main HEAD)"`.
+To verify committed PR changes and their ledger entries, add `--head HEAD`. Exit 2 means the report lists a blocking finding. Exit 1 means the guard could not run. CI blocks in either case.
 
 ## When a change removes an event
 
@@ -320,8 +318,7 @@ If the change you are working on **removes** a `trackEvent` call (a frontend/cli
    the metadata handoff applied:
 
    ```bash
-   uv run --project packages/runbooks/scripts/python \
-     python packages/runbooks/scripts/python/amplitude_event_provenance_backfill.py \
+   npx --no-install tsx scripts/analytics-governance/amplitude-event-provenance-backfill.ts \
      upsert --event "Briefing Assistant - Old Event" --direction retire --pr 1234
    ```
 

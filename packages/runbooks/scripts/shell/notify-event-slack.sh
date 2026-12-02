@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Announce an analytics-event metadata change in Slack (DATA-2057, Source A). The terminal
-# hook for the event-metadata skill: runs event_state_slack.py notify-metadata, passing
+# hook for the event-metadata skill: runs event-state-slack.ts notify-metadata, passing
 # through its flags (--event, --change, --status, --product, --family, --purpose, --source,
 # --author, --supersession, --changed).
 #
-# Requires: uv; a shared Slack bot token (SLACK_APP_BOT_TOKEN, chat:write) and the target
+# Requires: Node.js; a shared Slack bot token (SLACK_APP_BOT_TOKEN, chat:write) and the target
 # channel (SLACK_EVENT_LIFECYCLE_CHANNEL_ID) in scripts/.env. Never a personal token.
 #
 # Host gate: on a machine NOT set up for Slack (either var unset) this exits 0 without
@@ -13,7 +13,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PY_DIR="$HERE/../python"
+REPO_ROOT="$(cd "$HERE/../../../.." && pwd)"
 ENV_FILE="$HERE/../.env"
 
 # Load non-secret fallback config, but let an already-exported shell env value win. Only
@@ -29,11 +29,11 @@ if [[ -f "$ENV_FILE" ]]; then
   done < "$ENV_FILE"
 fi
 
-# Configured? Skip cleanly if either credential is missing, before invoking uv/Python.
+# Configured? Skip cleanly if either credential is missing, before invoking Node.
 if [[ -z "${SLACK_APP_BOT_TOKEN:-}" || -z "${SLACK_EVENT_LIFECYCLE_CHANNEL_ID:-}" ]]; then
   echo "Slack event-lifecycle notify not configured on this host (SLACK_APP_BOT_TOKEN/SLACK_EVENT_LIFECYCLE_CHANNEL_ID unset); skipping. To enable, populate them in scripts/.env — see scripts/.env.example for the 1Password bootstrap." >&2
   exit 0
 fi
 
-cd "$PY_DIR"
-uv run python event_state_slack.py notify-metadata "$@"
+cd "$REPO_ROOT"
+exec npx --no-install tsx scripts/analytics-governance/event-state-slack.ts notify-metadata "$@"

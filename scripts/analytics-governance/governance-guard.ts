@@ -1074,8 +1074,10 @@ export const loadBaseAnchors = (
   const texts = base.readMany(
     VENDORED_NAMES.map((name) => `${SEM_DIR}/${name}`),
   )
-  if (!texts.size)
-    return loadVendoredAnchors() as [Record<string, AnchorLeg[]>, string | null]
+  if (!texts.size) {
+    const { anchors, refreshed } = loadVendoredAnchors()
+    return [anchors, refreshed]
+  }
   for (const name of VENDORED_NAMES) {
     const key = `${SEM_DIR}/${name}`
     const disk = join(VENDORED_DIR, name)
@@ -1083,9 +1085,10 @@ export const loadBaseAnchors = (
       texts.set(key, readFileSync(disk, 'utf8'))
     }
   }
-  return parseVendoredTexts(
+  const { anchors, refreshed } = parseVendoredTexts(
     [...texts.keys()].sort().map((key) => texts.get(key)!),
-  ) as [Record<string, AnchorLeg[]>, string | null]
+  )
+  return [anchors, refreshed]
 }
 
 export const newKeyWarnings = (base: Snapshot, head: Snapshot): Finding[] => {
@@ -1307,11 +1310,17 @@ export const evaluate = (
       ]
     }
   }
-  const applied = applyIntents(found, base, head, renames)
+  const changes =
+    base.ref && head.ref
+      ? diffAnalyticsEvents(base.ref, head.ref, base.cwd)
+      : []
+  const changedEvents = new Set(changes.map(({ event }) => event))
+  const applied = applyIntents(found, base, head, renames, changedEvents)
   const missingIntent = missingIntentRows(
     base,
     head,
-    applied.remaining,
+    changes,
+    applied.remaining.filter(({ level }) => level === 'block'),
     renames,
   )
   // A path leg whose route matches no page is silently unguarded by okrFindings (which only
@@ -1328,7 +1337,7 @@ export const evaluate = (
     sem_copy_date: semDate,
     unmatched_path_legs: unmatched,
     surface_traced: traced,
-    changed_events: missingIntent.map((item) => item.event),
+    changed_events: [...changedEvents].sort(),
   }
   const remaining = [...applied.remaining, ...missingIntent]
   return {
@@ -1353,23 +1362,10 @@ const CHANGE_LABELS: Record<string, string> = {
 export const missingIntentRows = (
   base: Snapshot,
   head: Snapshot,
+  changes: readonly Change[],
   explained: readonly Finding[],
   renames: Map<string, string>,
 ): Finding[] => {
-  let changes: Change[]
-  try {
-    changes = diffAnalyticsEvents(base.ref, head.ref, base.cwd)
-  } catch (error) {
-    return [
-      finding(
-        'event_diff_failed',
-        'warn',
-        'changed events',
-        `The changed-event check did not run: ${errorName(error)}: ${errorMessage(error)}`,
-        'Nothing to do in this PR; report it so the guard can be fixed.',
-      ),
-    ]
-  }
   if (!changes.length) return []
   // Only a row this change adds is a decision about this change, the same rule the OKR
   // blocks use: a row left on main would pre-approve every later change of that event.
@@ -1392,16 +1388,11 @@ export const missingIntentRows = (
           .join(
             ', ',
           )}) and no row in this change says what is happening to it.`,
-        intentFix(
-          change.event,
-          [],
-          head.count(change.event),
-          gainedFiles(
-            base.filesFor(change.event),
-            head.filesFor(change.event),
-            renames,
-          ),
-        ),
+        'Ask the human who requested the change what it does and why. Add a row to ' +
+          '`intents:` in `packages/runbooks/scripts/python/monitored_events.yaml`.\n' +
+          '```yaml\n' +
+          `  - {event: ${JSON.stringify(change.event)}, intent: <added|changed|moved|successor|retire_activity|relocated|not_a_change>, ` +
+          'reason: "<human-confirmed reason>", date: "YYYY-MM-DD"}\n```',
       ),
     )
 }
@@ -1444,7 +1435,7 @@ export type CliOptions = {
   judgeChoices: boolean
 }
 
-export const runCheck = (options: CliOptions): LedgerReport => {
+export const runCheck = async (options: CliOptions): Promise<LedgerReport> => {
   const repo = options.repo
   const baseTree = new GitTree(repo, options.base)
   const [loadedAnchors, semDate] = loadBaseAnchors(baseTree)
@@ -1472,9 +1463,15 @@ export const runCheck = (options: CliOptions): LedgerReport => {
     gitRenames(repo, options.base, options.head),
   )
   if (options.judgeChoices) {
-    const judged = runChoiceJudge(repo, options.base, options.head, headTree, {
-      apiKey: process.env.ANTHROPIC_API_KEY ?? null,
-    })
+    const judged = await runChoiceJudge(
+      repo,
+      options.base,
+      options.head,
+      headTree,
+      {
+        apiKey: process.env.ANTHROPIC_API_KEY ?? null,
+      },
+    )
     report.examined.choice_judge = {
       status: judged.status,
       candidates: judged.candidates,
@@ -1533,7 +1530,7 @@ const parseArgs = (argv: string[]): CliOptions => {
   return options
 }
 
-export const main = (argv: string[]): number => {
+export const main = async (argv: string[]): Promise<number> => {
   let options: CliOptions
   try {
     options = parseArgs(argv)
@@ -1542,7 +1539,7 @@ export const main = (argv: string[]): number => {
     return 1
   }
   try {
-    const report = runCheck(options)
+    const report = await runCheck(options)
     const markdown = renderMarkdown(report)
     process.stdout.write(markdown)
     if (options.markdown) {
@@ -1557,8 +1554,7 @@ export const main = (argv: string[]): number => {
     }
     return report.blocks.length ? 2 : 0
   } catch (error) {
-    // Wide on purpose: a guard bug must surface as an error the workflow can pass loudly,
-    // never as a block a developer cannot clear.
+    // A guard bug is a mechanical failure, not a finding a developer can clear.
     const message = `GUARD ERROR: ${errorName(error)}: ${errorMessage(error)}`
     process.stderr.write(`${message}\n`)
     if (options.json) {
@@ -1575,5 +1571,7 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  process.exitCode = main(process.argv.slice(2))
+  void main(process.argv.slice(2)).then((code) => {
+    process.exitCode = code
+  })
 }

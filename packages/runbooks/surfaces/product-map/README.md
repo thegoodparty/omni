@@ -12,12 +12,12 @@ guard), under the DATA-2580 epic. Published page:
 
 ## One page with the explorer
 
-The map has no template of its own. `build.py` renders the explorer's
+The map has no template of its own. `build.mts` renders the explorer's
 `event-explorer/template.html` with `DATA.page = 'map'`, so the header, search, product
 filters, question and area cards, event card and What's next are the explorer's, and the
 only section that differs is the one under the filters: the explorer lists events, the
 map draws this tree. The two files here are what the map adds, passed to
-`shared/partials.py` as page parts:
+`shared/partials.mts` as page parts:
 
 - `map.js`: the `ProductMap` module. The node model (`TREE`, one constant per surface),
   the tree renderer, and the Layers / Show controls.
@@ -51,7 +51,7 @@ A placeholder is `building(name, route, src, note?)` in the `TREE`. It renders a
 collapsed surface with the tag and opens to the file its steps live in, so the map never
 reads as complete. Drawing one means replacing the placeholder with a surface constant.
 
-The areas are not hand-kept. `build.py` reads every area's name, path and modes from
+The areas are not hand-kept. `build.mts` reads every area's name, path and modes from
 `packages/gp-api/src/chats/general/product-knowledge/productMap.ts` (the list the in-product
 assistants answer from, which CI keeps in step with the nav) and passes them in as
 `product_areas`. `map.js` adds each one the `TREE` has not drawn, matched by name or route
@@ -68,7 +68,7 @@ the page labels it, rather than being left off.
 ## The drift guard
 
 A drawing goes stale the moment its flow changes in code, so every build checks each
-drawn surface against its code (`drift.py`, run by `build.py`). `sources.json` holds one
+drawn surface against its code (`drift.mts`, run by `build.mts`). `sources.json` holds one
 entry per drawn surface, keyed by its `name`: the files its steps were read from and,
 where the code declares the steps as a list, where that list is. The drawn step ids are
 read from `map.js` itself, so redrawing a flow updates the check with no other edit.
@@ -118,7 +118,7 @@ snapshot catches up.
 ## Rebuilding and publishing
 
 ```bash
-cd packages/runbooks/surfaces/product-map && python3 build.py   # -> product-map.html
+cd packages/runbooks/surfaces/product-map && node build.mts   # -> product-map.html
 ```
 
 Needs nothing: no uv, no credentials. Then publish `product-map.html` to the URL above,
@@ -137,7 +137,7 @@ next run with a newer snapshot. Republish by hand after merging a map change.
 ## Shared with the other two pages
 
 Palette, event card, the nav bar and the usage/feedback script come from `../shared/` and
-are inlined by `build.py`. `map.css` aliases its historical variable names (`--paper`,
+are inlined by `build.mts`. `map.css` aliases its historical variable names (`--paper`,
 `--rule`, `--ok`) onto the shared theme, plus one tone the theme does not have: `--drift`,
 for two event generations live on one step. Do not restyle the card here; change
 `../shared/card.css` and rebuild all three pages.

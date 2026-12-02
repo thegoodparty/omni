@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   GitTree,
   REPO_ROOT,
@@ -10,6 +10,8 @@ import {
   type AnchorLeg,
 } from './governance-guard'
 import { loadVendoredAnchors } from './sem-anchors'
+
+vi.setConfig({ testTimeout: 20_000 })
 
 const has = (sha: string) =>
   execFileSync(
@@ -22,7 +24,7 @@ const has = (sha: string) =>
 
 const replay = (sha: string, extra: Record<string, string> = {}) => {
   has(sha)
-  const [anchors, date] = loadVendoredAnchors()
+  const { anchors, refreshed: date } = loadVendoredAnchors()
   const withLegs: Record<string, AnchorLeg[]> = {}
   for (const [metric, legs] of Object.entries(anchors))
     withLegs[metric] = [...legs]

@@ -24,6 +24,7 @@ import { z } from 'zod'
 import { load as loadYaml } from 'js-yaml'
 import * as gotchas from './governance-gotchas'
 import * as judge from './llm-judge'
+import { loadVendoredAnchors } from './sem-anchors'
 import { isHookName, parseRelativeImports, resolveImport } from './ts-imports'
 import {
   blankNonCode,
@@ -38,12 +39,7 @@ export class CorruptStateError extends Error {}
 
 const REPO_ROOT = new URL('../../', import.meta.url).pathname.replace(/\/$/, '')
 
-// The committed governance data lives beside the Python it replaced. The parent change moves
-// it; until then this is the one place the location is written down, and GP_GOVERNANCE_DATA_DIR
-// overrides it so a caller never has to edit the module.
-//
-// Resolved at call time, not import time: a caller (and a test) has to be able to redirect the
-// committed data dir after this module is imported, and every default below reads from it.
+// Resolve at call time so a caller can override the data directory after import.
 const dataDir = () =>
   process.env.GP_GOVERNANCE_DATA_DIR ??
   `${REPO_ROOT}/packages/runbooks/scripts/python/instrumentation_data`
@@ -719,29 +715,8 @@ type Question = { id: string; question: string }
 type SemAnchors = Record<string, { key: string; watched: boolean }[]>
 export type AnchorLoader = (dir: string) => Promise<SemAnchors>
 
-// The semantic lane owns the vendored-anchor parser. Resolved as a computed module URL so this
-// module still loads (and its tests still run) when that file is absent, and so a missing one
-// contributes no questions rather than failing the sweep.
-//
-// The shape is read defensively because it is another lane's: `{ anchors, refreshed }` is the
-// TypeScript sem-anchors return, `[anchors, refreshedOn]` the Python one it replaced, and a
-// bare map is what a test stub is likely to hand back. All three reduce to the same thing here.
-const defaultAnchorLoader: AnchorLoader = async (dir) => {
-  const sem = (await import(
-    new URL('./sem-anchors.ts', import.meta.url).href
-  )) as Record<string, unknown>
-  const loader = (sem.loadVendoredAnchors ?? sem.loadAnchors) as
-    | ((directory: string) => unknown)
-    | undefined
-  if (typeof loader !== 'function') return {}
-  const result = loader(dir)
-  if (Array.isArray(result)) return (result[0] ?? {}) as SemAnchors
-  const wrapped = result as { anchors?: SemAnchors } | null
-  if (wrapped && typeof wrapped === 'object' && 'anchors' in wrapped) {
-    return (wrapped.anchors ?? {}) as SemAnchors
-  }
-  return (wrapped ?? {}) as SemAnchors
-}
+const defaultAnchorLoader: AnchorLoader = async (dir) =>
+  loadVendoredAnchors(dir).anchors
 
 const readYamlFile = (path: string): Record<string, unknown> => {
   try {

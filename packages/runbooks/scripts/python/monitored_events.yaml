@@ -5,7 +5,7 @@
 #
 # This list is intentionally a curated SUBSET of each family. Watches come from
 # questions (behaviors below, whose instruments enroll themselves) and OKR legs, so
-# analytics_event_health.py proposes adding only an unwatched OKR leg in a watched
+# analytics-event-health.ts proposes adding only an unwatched OKR leg in a watched
 # family, and proposes removing a row whose event is retired in code (DATA-2676).
 # A human applies both through /triage-instrumentation-gaps.
 #
@@ -18,7 +18,7 @@
 #   owner:       team/person, TBD until assigned
 #   OKR status is NOT declared in this file. The monitor derives it from the governed
 #   metric's config.meta.anchored_on in gp-data-platform's sem_*.yml on every run
-#   (sem_anchors.py). A behavior links to its metric with `metric:` below, a pointer to
+#   (sem-anchors.ts). A behavior links to its metric with `metric:` below, a pointer to
 #   the sem metric name, never a copy of the definition. Re-anchoring a metric is a
 #   semantic-layer change; omni follows it. When omni has evidence the declaration is
 #   behind the product, the triage skill's Queue C drafts the upstream change.

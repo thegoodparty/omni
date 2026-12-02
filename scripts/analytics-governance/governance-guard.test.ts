@@ -953,14 +953,15 @@ describe('intent ledger', () => {
     ).toEqual(['dead_listing', 'invalid_intent'])
   })
 
-  it('requires a metric-less row to be not_a_change', () => {
+  it('allows an intent without a metric for a changed event outside a key metric', () => {
     const row =
       '  - {event: "Settings - Saved", intent: retire_activity, reason: "r", date: "2026-10-01"}\n'
     const base = buildSnapshot(tree({}, { watchlist: wl('') }))
     const head = buildSnapshot(tree({}, { watchlist: wl(row) }))
     expect(
-      applyIntents([], base, head).remaining.map((item) => item.rule),
-    ).toEqual(['invalid_intent'])
+      applyIntents([], base, head, new Map(), new Set(['Settings - Saved']))
+        .remaining,
+    ).toEqual([])
   })
 
   it('warns on an added row that matches no finding', () => {
@@ -1613,12 +1614,12 @@ describe('cli', () => {
     [SEM_WIN]: SEM_TEXT,
   }
 
-  it('exits 1 on a bad ref and never 2', () => {
+  it('exits 1 on a bad ref and never 2', async () => {
     const cwd = scratch()
     try {
       const out = join(cwd, 'g.json')
       expect(
-        main([
+        await main([
           'check',
           '--base',
           'not-a-ref-xyz',
@@ -1635,7 +1636,7 @@ describe('cli', () => {
     }
   })
 
-  it('still blocks a PR that deletes the leg it breaks', () => {
+  it('still blocks a PR that deletes the leg it breaks', async () => {
     const cwd = scratch()
     try {
       const base = commit(
@@ -1659,7 +1660,7 @@ describe('cli', () => {
         'head',
       )
       const out = join(cwd, 'g.json')
-      const code = main([
+      const code = await main([
         'check',
         '--base',
         base,
@@ -1681,7 +1682,7 @@ describe('cli', () => {
     }
   })
 
-  it('exits 1 when a registry does not parse', () => {
+  it('exits 1 when a registry does not parse', async () => {
     const cwd = scratch()
     try {
       const base = commit(cwd, FILES, 'base')
@@ -1694,7 +1695,7 @@ describe('cli', () => {
       )
       const out = join(cwd, 'g.json')
       expect(
-        main([
+        await main([
           'check',
           '--base',
           base,
@@ -1714,7 +1715,7 @@ describe('cli', () => {
     }
   })
 
-  it('blocks a changed event with no intent row and clears it with one', () => {
+  it('blocks a changed event with no intent row and clears it with one', async () => {
     const cwd = scratch()
     try {
       const base = commit(
@@ -1729,7 +1730,7 @@ describe('cli', () => {
       )
       const out = join(cwd, 'g.json')
       expect(
-        main([
+        await main([
           'check',
           '--base',
           base,
@@ -1751,7 +1752,7 @@ describe('cli', () => {
       expect(report.examined.changed_events).toContain('Settings - Saved')
 
       const row =
-        '  - {event: "Settings - Saved", intent: not_a_change, ' +
+        '  - {event: "Settings - Saved", intent: changed, ' +
         'reason: "added a property to the same event", date: "2026-12-03"}\n'
       // The real watchlist leaves `intents:` bare so a row can be appended under it;
       // appending under `intents: []` is the YAML break the guard refuses.
@@ -1762,7 +1763,7 @@ describe('cli', () => {
       )
       const out2 = join(cwd, 'g2.json')
       expect(
-        main([
+        await main([
           'check',
           '--base',
           base,
@@ -1784,7 +1785,7 @@ describe('cli', () => {
     }
   })
 
-  it('does not ask twice for an event a dead listing already explains', () => {
+  it('does not ask twice for an event a dead listing already explains', async () => {
     const cwd = scratch()
     try {
       const base = commit(
@@ -1795,7 +1796,7 @@ describe('cli', () => {
       const head = commit(cwd, { ...FILES, [SEND]: 'noop()' }, 'head')
       const out = join(cwd, 'g.json')
       expect(
-        main([
+        await main([
           'check',
           '--base',
           base,

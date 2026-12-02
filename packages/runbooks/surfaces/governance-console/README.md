@@ -55,7 +55,7 @@ accepted-gap routing between a ClickUp ticket and `instrument-analytics-event`, 
 point beside a bare date, a Slack permalink, and no argument at all.
 
 Every verb this page offers must be named in that skill's file for its queue; a test in
-`test_governance_console_snapshot.py` fails when one is not.
+`governance-console-snapshot.test.ts` fails when one is not.
 
 The failure mode is deliberately visible: if you never paste the handoff, nothing
 happened, and Thursday's digest says so. A background sync would fail more quietly.
@@ -101,7 +101,7 @@ clicked: the verdict in plain words, what it is, where it fires, nine weeks of v
 when it entered and left the code, what reads it, and a link straight into Amplitude.
 
 It is the same card on purpose, and since DATA-2580 it is the same code: `../shared/card.js`
-and `card.css`, inlined by `build.py`, rendered here through `EventCard.render`. Three
+and `card.css`, inlined by `build.mts`, rendered here through `EventCard.render`. Three
 pages describe the same events to the same people, and a second, differently-worded
 description of one event is a way for them to disagree. The card data is lifted from the
 explorer snapshot rather than rebuilt, the way the area rollup already is.
@@ -296,19 +296,19 @@ gh run download "$(gh run list --workflow analytics-governance.yml --limit 1 \
   --json databaseId --jq '.[0].databaseId')" \
   --name analytics-event-health-report --dir instrumentation_data
 
-# 2. the snapshot (needs uv; no Databricks, no Google)
-uv run governance_console_snapshot.py \
+# 2. the snapshot (needs the repo's Node dependencies; no Databricks, no Google)
+npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/governance-console-snapshot.ts" \
   -o ../../surfaces/governance-console/data/governance-console.json
 
 # 3. the page (needs nothing at all)
-cd ../../surfaces/governance-console && python3 build.py
+cd ../../surfaces/governance-console && node build.mts
 ```
 
 Then publish `governance-console.html` to the console's artifact URL. It declares no
 runtime capabilities, so there is nothing to preserve on the publish.
 
 Step 3 is deliberately dependency-free. The scheduled republish routine runs it with a
-bare interpreter, so `build.py` must never import the governance modules, which pull in
+Node 24 without an npm install, so `build.mts` must never import the governance modules, which pull in
 yaml, pandas and the Databricks SDK.
 
 ## Where each queue's decisions live
@@ -331,10 +331,10 @@ and is the only genuinely new mechanism in the whole ticket.
 
 ## Staying consistent with the other two pages
 
-Four things are one piece of code, in `../shared/`, inlined by every page's `build.py`:
+Four things are one piece of code, in `../shared/`, inlined by every page's `build.mts`:
 the palette (`theme.css`), the event card (`card.css`, `card.js`), the page-to-page nav
 bar (`nav.js`, `nav.css`) and the usage and feedback script (`usage.js`, `usage.css`). Change one there, rebuild the three pages,
-and it changed everywhere. `partials.py` fails a build that leaves a placeholder
+and it changed everywhere. `partials.mts` fails a build that leaves a placeholder
 unfilled. The console does not declare the artifact runtime, so it inlines the card and
 the theme but not the usage script.
 

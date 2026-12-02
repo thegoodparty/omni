@@ -305,17 +305,10 @@ export type ClientFactory = (
   apiKey: string,
 ) => TriageClient | Promise<TriageClient>
 
-/**
- * Local dynamic import so the module still imports when the dependency is absent.
- * `@anthropic-ai/sdk` is not a dependency of this workspace; the judge degrades to the
- * rules tier when it cannot be resolved.
- */
-const ANTHROPIC_SDK = '@anthropic-ai/sdk'
-
 export const makeAnthropicClient = async (
   apiKey: string,
 ): Promise<TriageClient> => {
-  const mod = (await import(ANTHROPIC_SDK)) as {
+  const mod = (await import('@anthropic-ai/sdk')) as {
     default: new (opts: { apiKey: string }) => TriageClient
   }
   return new mod.default({ apiKey })

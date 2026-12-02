@@ -134,8 +134,10 @@ export const INTENT_KINDS = [
   'relocated',
   'not_a_change',
   'moved',
+  'added',
+  'changed',
 ]
-const INTENT_REQUIRED = ['metric', 'event', 'intent', 'reason', 'date']
+const INTENT_REQUIRED = ['event', 'intent', 'reason', 'date']
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
 const text = (value: unknown) =>
@@ -175,20 +177,15 @@ const dateProblems = (row: Row, kind: string, label: string) => {
   return [`${label} ${kind} ${repr(row.date)}; use YYYY-MM-DD`]
 }
 
-/** metric is optional for not_a_change, which reports a dead listing the guard got wrong,
- * and for moved, which changes no metric: the activity still fires, from another file. */
+/** The metric is needed to clear a per-metric guard finding, not to document a change. */
 export const intentProblems = (row: Row): string[] => {
   if (!row || typeof row !== 'object' || Array.isArray(row)) {
     return [`intent row is not a mapping: ${repr(row)}`]
   }
   const kind = text(row.intent)
-  const required = INTENT_REQUIRED.filter(
-    (key) =>
-      !(key === 'metric' && (kind === 'not_a_change' || kind === 'moved')),
+  const problems = INTENT_REQUIRED.filter((key) => !text(row[key]).trim()).map(
+    (key) => `intent row for ${repr(row.event)} is missing ${key}`,
   )
-  const problems = required
-    .filter((key) => !text(row[key]).trim())
-    .map((key) => `intent row for ${repr(row.event)} is missing ${key}`)
   for (const key of [
     'metric',
     'event',
@@ -289,6 +286,7 @@ export const applyIntents = (
   base: LedgerSnapshot,
   head: LedgerSnapshot,
   renames: Renames = new Map(),
+  documentedEvents: ReadonlySet<string> = new Set(),
 ): Applied => {
   const onBase = new Set(intentRows(base).map(rowKey))
   const added = intentRows(head).filter((row) => !onBase.has(rowKey(row)))
@@ -348,6 +346,7 @@ export const applyIntents = (
         .filter(
           ({ row }) =>
             text(row.metric) &&
+            !['added', 'changed'].includes(text(row.intent)) &&
             text(row.event) === item.event &&
             item.metrics.includes(text(row.metric)),
         )
@@ -378,7 +377,11 @@ export const applyIntents = (
     remaining.push(item)
   }
   usable.forEach((row, index) => {
-    if (used.has(index)) return
+    if (
+      used.has(index) ||
+      (!row.metric && documentedEvents.has(text(row.event)))
+    )
+      return
     remaining.push(
       finding(
         'intent_unused',

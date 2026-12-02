@@ -40,7 +40,7 @@ Once every queue with rows is ruled:
      add or update, fetch the live status of each ticket it cites, and run
      `git log origin/main --since="$as_of" -- $row_paths`. Set `$as_of` to the first day of
      the row's `state · as-of YYYY-MM` month (`2026-09-01`) and `$row_paths` to the files
-     the row names (e.g. `packages/runbooks/scripts/python/analytics_event_health.py`);
+     the row names (e.g. `scripts/analytics-governance/analytics-event-health.ts`);
      confirm with `ls $row_paths` that they exist, because a path that matches nothing also
      returns an empty log and reads as "no fix". A
      row whose ticket is closed, or whose problem a merged PR already fixed, is a warning
@@ -54,7 +54,7 @@ Once every queue with rows is ruled:
 
    **Updates to this book happen only here, with a human in the loop.** The scheduled
    Monday/Thursday runs read the book (it is pasted into both judges' prompts — see
-   `governance_gotchas.py`) and never write to it.
+   `governance-gotchas.ts`) and never write to it.
 2. **Name one thing this run could delete.** Pick one component (a cause, a queue, a
    check, a Slack section, a doc) whose output changed no decision this session, and
    propose deleting it in the PR body with the evidence. One line is enough; "nothing" is
