@@ -3,17 +3,20 @@ import { OutreachDraftStateSchema } from './OutreachSocial.schema'
 
 // A candidate who cannot send a text or robocall yet keeps the work instead of
 // losing it at the pay step, and a paid one keeps any of these to finish
-// later. Social and phone banking drafts carry their flow in `draftState`.
+// later. Social, phone banking and door knocking drafts carry their flow in
+// `draftState`.
 export const OUTREACH_DRAFT_TYPES = [
   'p2p',
   'robocall',
   'socialMedia',
   'nativePhoneBanking',
+  'nativeDoorKnocking',
 ] as const
 
 const FLOW_DRAFT_CHANNEL = {
   socialMedia: 'social',
   nativePhoneBanking: 'phoneBanking',
+  nativeDoorKnocking: 'doorKnocking',
 } as const
 
 // Multipart carries every field as a string (a p2p draft sends its image on
@@ -49,7 +52,7 @@ export const CreateOutreachDraftRequestSchema = z
     // history row. Display only: a draft holds the list, not its members, and
     // the send recounts at schedule time.
     plannedRecipientCount: z.coerce.number().int().nonnegative().optional(),
-    // Where a social or phone banking draft's flow stood.
+    // Where a social, phone banking or door knocking draft's flow stood.
     draftState: OutreachDraftStateSchema.optional(),
   })
   .superRefine((data, ctx) => {
@@ -75,7 +78,7 @@ export const CreateOutreachDraftRequestSchema = z
         ctx.addIssue({
           path: ['draftState'],
           code: z.ZodIssueCode.custom,
-          message: 'draftState is only accepted on a social or call draft',
+          message: 'draftState is only accepted on a flow draft',
         })
       }
     } else if (

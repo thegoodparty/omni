@@ -23,6 +23,10 @@ import {
 } from 'app/dashboard/outreach/components/OutreachComposeDeepLink'
 import { clientRequest } from 'gpApi/typed-request'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
+import {
+  doorKnockingDraftHref,
+  trackDoorKnockingDraftResumed,
+} from 'app/dashboard/outreach/v2/doorKnockingDraft'
 import type { OutreachType } from 'gpApi/types/outreach.types'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
@@ -65,7 +69,7 @@ import {
 import { useWinSmsPreviewEditFlag } from 'app/shared/experiments/winSmsPreviewEditFlag'
 import { getOutreachHistoryCopy } from './outreachHistoryCopy'
 import { useSnackbar } from 'helpers/useSnackbar'
-import { emailDraftHref } from './email/emailFlow.util'
+import { emailDraftHref, emailDuplicateHref } from './email/emailFlow.util'
 import type { AudiencePreselect } from './audiencePreselect'
 import { DRAFT_FOOTER_LABELS } from './listDetails/footerMode'
 import { flowSourceFromCompose } from 'app/dashboard/outreach/util/composeOutreachHref.util'
@@ -315,6 +319,12 @@ const OutreachHubContent = ({
       router.push(emailDraftHref(row.id))
       return
     }
+    // So is door knocking's: its map page reads the draft and reopens it.
+    if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) {
+      trackDoorKnockingDraftResumed(row, false)
+      router.push(doorKnockingDraftHref(row.id))
+      return
+    }
     if (
       row.outreachType === 'socialMedia' ||
       row.outreachType === 'nativePhoneBanking'
@@ -339,12 +349,24 @@ const OutreachHubContent = ({
     if (!channel || channelDraft(channel)) return null
     return channel
   }
-  const canDuplicate = (row: HistoryRow) => duplicateChannel(row) !== null
+  const canDuplicate = (row: HistoryRow) =>
+    isEmailRow(row)
+      ? emailReady && emailEnabled
+      : duplicateChannel(row) !== null
   const handleDuplicate = (row: HistoryRow) => {
+    // Email's flow is its own page, which reads the send to copy by id.
+    if (isEmailRow(row)) {
+      if (!canDuplicate(row)) return
+      setDetailsRow(null)
+      setDrawerAction(null)
+      router.push(emailDuplicateHref(row.id))
+      return
+    }
     const channel = duplicateChannel(row)
     if (!channel || openingChannelRef.current) return
     openingChannelRef.current = true
     setDetailsRow(null)
+    setDrawerAction(null)
     const failed = () => {
       openingChannelRef.current = false
       errorSnackbar("Couldn't duplicate this outreach. Please try again.")
@@ -618,6 +640,7 @@ const OutreachHubContent = ({
     router.replace('/dashboard/outreach', { scroll: false })
     const row = outreaches?.find((o) => o.id === initialOutreachId)
     if (row) {
+      setDrawerAction(null)
       setDetailsRow(row)
     }
   }, [listSettled, initialOutreachId, outreaches, router])

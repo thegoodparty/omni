@@ -51,7 +51,50 @@ const DraftEmailFlow = ({
   return <EmailFlow open onClose={onClose} draft={draft} />
 }
 
-export const EmailFlowPage = ({ draftId }: { draftId?: number }) => {
+// A copy of any send the flow can edit. One it can't, or an id that doesn't
+// load, goes back to the outreach page.
+const DuplicateEmailFlow = ({
+  id,
+  onClose,
+}: {
+  id: number
+  onClose: () => void
+}) => {
+  const router = useRouter()
+  const { data, isError } = useEmailSend(false, id)
+  const letterFlag = useEmailPhotoLetterEditorFlag(false, false)
+  const [source, setSource] = useState<EmailSend | null>(null)
+  useEffect(() => {
+    if (source) return
+    if (isError) {
+      router.replace(OUTREACH_PATH)
+      return
+    }
+    // A letter waits for the flag that says whether the flow can edit it.
+    if (!data || !letterFlag.ready) return
+    if (!editsInFlow(data, letterFlag.enabled)) {
+      router.replace(OUTREACH_PATH)
+      return
+    }
+    setSource(data)
+  }, [data, source, isError, letterFlag.ready, letterFlag.enabled, router])
+  if (!source) {
+    return (
+      <div className="flex h-screen items-center justify-center">
+        <Spinner />
+      </div>
+    )
+  }
+  return <EmailFlow open onClose={onClose} duplicateOf={source} />
+}
+
+export const EmailFlowPage = ({
+  draftId,
+  duplicateId,
+}: {
+  draftId?: number
+  duplicateId?: number
+}) => {
   const router = useRouter()
   const close = () => router.push(OUTREACH_PATH)
   return (
@@ -59,10 +102,12 @@ export const EmailFlowPage = ({ draftId }: { draftId?: number }) => {
       flagKey={WIN_EMAIL_OUTREACH_FLAG_KEY}
       redirectTo={OUTREACH_PATH}
     >
-      {draftId === undefined ? (
-        <EmailFlow open onClose={close} />
-      ) : (
+      {draftId !== undefined ? (
         <DraftEmailFlow id={draftId} onClose={close} />
+      ) : duplicateId !== undefined ? (
+        <DuplicateEmailFlow id={duplicateId} onClose={close} />
+      ) : (
+        <EmailFlow open onClose={close} />
       )}
     </FeatureFlagGuard>
   )

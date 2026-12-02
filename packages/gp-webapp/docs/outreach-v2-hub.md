@@ -127,6 +127,30 @@ is gone reopens on choosing one. Their drawer CTA reads "Finish post" or
 and their People and Results cells read a dash. A Serve one deletes through
 `DELETE /v1/outreach/serve/drafts/:id`.
 
+A draft is named after its purpose. A "Write my own" (or door knocking's
+"Something else") draft has no purpose to name, so until the candidate types a
+name it carries the generic one plus the day it was started ("Social post,
+Dec 2"), the day taken from the draft's `createdAt` once it is reopened.
+
+**Door knocking drafts** (`nativeDoorKnocking`, `draftState.channel:
+'doorKnocking'`) save the same way from `CreateListFlow` (`savesDrafts`: Win
+Pro or Team, every Serve office; never a chat card's walk, a civic panel walk
+or turfs joining a campaign). The first save lands on leaving the goal step,
+every later step saves again, and Exit saves with "Draft saved". The snapshot
+holds the step, purpose, question or event details, the picked list or the
+pills, precincts and voted pills, talking points, the campaign name and each
+drawn turf (corners, colour, name, canvasser), plus an accepted
+recommendation's precincts and support status and whether the who step was on
+its filter builder, so a reopened draft shows the same audience. Nothing is
+minted or bought: no list, no turf, no route. A draft row's drawer reads "Finish outreach",
+its pill Draft, its People and Results cells a dash, it has no turf badge,
+and none of the door-knocking sections (turfs, results, progress) render for
+it. Finish outreach links to `/dashboard/door-knocking?draftId=<id>`
+(`v2/doorKnockingDraft.ts`, from the hub and the Serve page alike); the page
+reads the draft, puts back the pills and turfs, and opens the flow on its
+step. Create outreach sends `sourceDraftOutreachId` on the anchor turf's
+create, which deletes the draft in that transaction.
+
 **A `draft` row opens the details drawer like every other row, and the
 drawer is where it is finished or discarded** (design: the drawer's `verify`
 footer). `OutreachDetailsDrawer` takes the hub's `membership`, so the row's

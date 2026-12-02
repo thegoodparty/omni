@@ -1,3 +1,4 @@
+import { WIN_EMAIL_SURFACE } from './emailSurface'
 import {
   afterEach,
   beforeAll,
@@ -997,6 +998,44 @@ describe('EmailFlow reopening a draft', () => {
       goal: 'Introduce myself to voters',
       content,
       date,
+      voterFileFilterId: 1,
+    })
+  })
+
+  it('copies a send into a new draft on the audience step, with no id or date', async () => {
+    const saves = mockApi()
+    const user = userEvent.setup()
+    render(
+      <EmailFlow
+        open
+        onClose={vi.fn()}
+        duplicateOf={{ ...fullDraft(tomorrowAt3(), 1), status: 'sent' }}
+      />,
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 3,
+        name: WIN_EMAIL_SURFACE.audience.picker.pickerTitle,
+      }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Continue/ }))
+    await screen.findByRole('heading', {
+      level: 3,
+      name: 'What do you want to say?',
+    })
+    expect(screen.getByDisplayValue('Meet me Saturday')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Continue/ }))
+    await screen.findByRole('heading', {
+      level: 3,
+      name: 'How should it look?',
+    })
+    await user.click(screen.getByRole('button', { name: /^Continue/ }))
+
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0]).toEqual({
+      goal: 'Introduce myself to voters',
+      content,
       voterFileFilterId: 1,
     })
   })

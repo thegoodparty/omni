@@ -95,11 +95,13 @@ export const draftLabelFor = (
   row: HistoryRow,
   membership: MembershipState | null,
 ): string | null => {
-  // A social post or call list has nothing to clear: it is saved by a paid
-  // campaign or an office, and finishing it costs nothing.
+  // A social post, call list or door knocking campaign has nothing to clear:
+  // it is saved by a paid campaign or an office, and finishing it costs
+  // nothing.
   if (
     row.outreachType === 'socialMedia' ||
-    row.outreachType === 'nativePhoneBanking'
+    row.outreachType === 'nativePhoneBanking' ||
+    row.outreachType === 'nativeDoorKnocking'
   ) {
     return DRAFT_LABELS.ready
   }

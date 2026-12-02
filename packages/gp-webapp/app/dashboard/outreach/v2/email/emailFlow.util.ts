@@ -45,6 +45,9 @@ export const emailStepOrder = (
 export const emailDraftHref = (id: number): string =>
   `/dashboard/outreach/email?draft=${id}`
 
+export const emailDuplicateHref = (id: number): string =>
+  `/dashboard/outreach/email?duplicate=${id}`
+
 // A photo_letter draft reopens only where the letter editor is on: the
 // original editor can't read back its signature and second photo, and every
 // save replaces the whole draft, so opening one there would erase them.

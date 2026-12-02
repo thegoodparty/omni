@@ -48,8 +48,12 @@ it('labels a Serve email draft Draft with no membership', () => {
 describe('getHistoryStatusLabel — draft rows read the next step from membership', () => {
   const draftP2pRow = p2pRow({ status: 'draft', phoneListId: null })
 
-  it('labels a saved social post or call list Draft, on Win and Serve', () => {
-    for (const outreachType of ['socialMedia', 'nativePhoneBanking']) {
+  it('labels a saved social post, call list or walk Draft, on Win and Serve', () => {
+    for (const outreachType of [
+      'socialMedia',
+      'nativePhoneBanking',
+      'nativeDoorKnocking',
+    ]) {
       const row = { ...draftP2pRow, outreachType } as HistoryRow
       expect(getHistoryStatusLabel(row, membership({ tier: 'pro' }))).toBe(
         'Draft',

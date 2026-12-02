@@ -103,7 +103,12 @@ every hop is checked before it is requested: its URL (http or https, no
 private or loopback IP literal, no `localhost`), and the address its
 hostname resolves to, by `ssrfSafeLookup` when the connection opens.
 `fetchPage` reads HTML and text; a PDF, a Word file or a page that needs
-JavaScript comes back as a failure value. It also returns the page's own
+JavaScript comes back as a failure value. An agent that must read a PDF builds
+its own tool for it: `find_existing_ordinances` has `readCodePdf`, which parses
+on a `worker_threads` thread inside a three-at-once process limit, because the
+byte cost of a code PDF is not what a run's conversation was sized for
+([ADR](../../../../docs/adr/2026-12-02-a-pdf-read-is-throttled-per-process.md)).
+It also returns the page's own
 `published` date, read from `article:published_time` and its kin, then
 `<time datetime>`, then JSON-LD — an agent that has to put a source inside a
 window dates it from the page, never from a search snippet. Failures are
