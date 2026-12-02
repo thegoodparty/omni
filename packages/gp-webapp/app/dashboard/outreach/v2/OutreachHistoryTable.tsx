@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Badge,
@@ -34,7 +34,13 @@ import {
 } from '@styleguide'
 import {
   ArchiveIcon,
+  ArrowRightIcon,
+  CircleCheckIcon,
+  CircleSlashIcon,
   CopyIcon,
+  PencilIcon,
+  PhoneIcon,
+  Trash2Icon,
   MoreHorizontalIcon,
   SlidersHorizontalIcon,
 } from '@styleguide/components/ui/icons'
@@ -63,6 +69,7 @@ import { OUTREACH_RESULTS_COPY } from './outreachResultsCopy'
 import { campaignResultsQueryOptions } from 'app/dashboard/door-knocking/native/turfQueries'
 import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import { useEmailSend } from './email/emailApi'
+import type { RowFooterAction } from './listDetails/rowFooterActions'
 
 const PAGE_SIZE = 10
 
@@ -96,10 +103,23 @@ interface OutreachHistoryTableProps {
 }
 
 export interface OutreachRowActions {
+  // The row's drawer footer actions, offered here too (rowFooterActions.ts).
+  footerActions: (row: HistoryRow) => RowFooterAction[]
+  onFooterAction: (row: HistoryRow, action: RowFooterAction) => void
   canDuplicate: (row: HistoryRow) => boolean
   onDuplicate: (row: HistoryRow) => void
   canArchive: (row: HistoryRow) => boolean
   onArchive: (row: HistoryRow) => void
+}
+
+const FOOTER_ACTION_ICONS: Record<RowFooterAction['kind'], ReactNode> = {
+  resume: <ArrowRightIcon />,
+  continueCalling: <PhoneIcon />,
+  editMessage: <PencilIcon />,
+  cancelSend: <CircleSlashIcon />,
+  markDone: <CircleCheckIcon />,
+  deleteDraft: <Trash2Icon />,
+  deleteList: <Trash2Icon />,
 }
 
 // The same More actions menu the voter list cards ship (ListCard.tsx). The
@@ -113,7 +133,26 @@ const RowActionsMenu = ({
 }) => {
   const duplicate = actions.canDuplicate(row)
   const archive = actions.canArchive(row)
-  if (!duplicate && !archive) return null
+  const footer = actions.footerActions(row)
+  if (!duplicate && !archive && footer.length === 0) return null
+  // The row's way forward leads, as it does in the drawer's footer, and a
+  // destructive act comes last.
+  const footerItem = (action: RowFooterAction) => (
+    <DropdownMenuItem
+      key={action.kind}
+      variant={
+        'destructive' in action && action.destructive
+          ? 'destructive'
+          : undefined
+      }
+      onClick={() => actions.onFooterAction(row, action)}
+    >
+      {FOOTER_ACTION_ICONS[action.kind]}
+      {action.label}
+    </DropdownMenuItem>
+  )
+  const isDestructive = (action: RowFooterAction) =>
+    'destructive' in action && Boolean(action.destructive)
   return (
     <span
       className="inline-flex"
@@ -136,6 +175,7 @@ const RowActionsMenu = ({
           <TooltipContent>More actions</TooltipContent>
         </Tooltip>
         <DropdownMenuContent align="end">
+          {footer.filter((a) => !isDestructive(a)).map(footerItem)}
           {duplicate && (
             <DropdownMenuItem onClick={() => actions.onDuplicate(row)}>
               <CopyIcon />
@@ -148,6 +188,7 @@ const RowActionsMenu = ({
               {row.archivedAt ? 'Restore from archive' : 'Move to archive'}
             </DropdownMenuItem>
           )}
+          {footer.filter(isDestructive).map(footerItem)}
         </DropdownMenuContent>
       </DropdownMenu>
     </span>

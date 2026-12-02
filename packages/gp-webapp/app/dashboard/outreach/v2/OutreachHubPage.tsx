@@ -47,6 +47,7 @@ import { PhoneBankingFlow } from './phone-banking/PhoneBankingFlow'
 import { SmsFlow } from './sms/SmsFlow'
 import {
   fetchOutreachDetail,
+  outreachDetailQueryKey,
   outreachDetailQueryPrefix,
   useSeedOutreachDetail,
 } from './useOutreachDetail'
@@ -56,6 +57,12 @@ import {
   type HistoryRow,
 } from './historyStatus.util'
 import { duplicateName } from './duplicateOutreach'
+import {
+  rowFooterActions,
+  type DrawerAction,
+  type RowFooterAction,
+} from './listDetails/rowFooterActions'
+import { useWinSmsPreviewEditFlag } from 'app/shared/experiments/winSmsPreviewEditFlag'
 import { getOutreachHistoryCopy } from './outreachHistoryCopy'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { emailDraftHref } from './email/emailFlow.util'
@@ -122,6 +129,8 @@ const OutreachHubContent = ({
   const { state: membership } = useMembershipState()
   const historyRows = useMemo(() => outreaches ?? [], [outreaches])
   const [detailsRow, setDetailsRow] = useState<HistoryRow | null>(null)
+  // The footer action a row's menu opened the drawer on, if any.
+  const [drawerAction, setDrawerAction] = useState<DrawerAction | null>(null)
   const [socialFlowOpen, setSocialFlowOpen] = useState(false)
   const [robocallFlowOpen, setRobocallFlowOpen] = useState(false)
   const [phoneBankingFlowOpen, setPhoneBankingFlowOpen] = useState(false)
@@ -263,6 +272,7 @@ const OutreachHubContent = ({
   // Pro" / "Start verification" / "Enter your PIN"), through the same
   // openChannel the tile and the deep link use.
   const handleRowClick = (row: HistoryRow) => {
+    setDrawerAction(null)
     setDetailsRow(row)
   }
   // Social and phone banking drafts are a paid campaign's, kept several to a
@@ -376,6 +386,42 @@ const OutreachHubContent = ({
       setDuplicateRobocall(detail)
       setRobocallFlowOpen(true)
     }, failed)
+  }
+
+  // A row's drawer footer actions, from its menu. One that leaves the page
+  // (a draft's way forward, Continue calling) runs straight away; one with a
+  // confirm or a sheet opens the drawer with it already up, so the drawer's
+  // own dialog, rules and errors handle it.
+  const { enabled: editMessageOn } = useWinSmsPreviewEditFlag(false)
+  const footerActions = (row: HistoryRow) =>
+    rowFooterActions({
+      row,
+      statusLabel: getHistoryStatusLabel(row, membership),
+      editMessageOn,
+      peopleCalled: queryClient.getQueryData<OutreachDetail>(
+        outreachDetailQueryKey(row.id),
+      )?.phoneBanking?.peopleCalled,
+    })
+  const handleFooterAction = (row: HistoryRow, action: RowFooterAction) => {
+    if (action.kind === 'resume') {
+      handleResumeDraft(row)
+      return
+    }
+    if (action.kind === 'continueCalling') {
+      fetchOutreachDetail(row.id).then(
+        (detail) => {
+          const listId = detail.phoneBanking?.listId
+          if (!listId) return
+          router.push(
+            `/dashboard/outreach/phone-banking/${listId}?outreachId=${row.id}`,
+          )
+        },
+        () => errorSnackbar("Couldn't open this list. Please try again."),
+      )
+      return
+    }
+    setDrawerAction(action.kind)
+    setDetailsRow(row)
   }
 
   // Archive and restore straight from a row. Door knocking archives a whole
@@ -698,6 +744,8 @@ const OutreachHubContent = ({
         onRowClick={handleRowClick}
         membership={membership}
         rowActions={{
+          footerActions,
+          onFooterAction: handleFooterAction,
           canDuplicate,
           onDuplicate: handleDuplicate,
           canArchive,
@@ -707,8 +755,12 @@ const OutreachHubContent = ({
       <OutreachDetailsDrawer
         row={detailsRow}
         onOpenChange={(open) => {
-          if (!open) setDetailsRow(null)
+          if (!open) {
+            setDetailsRow(null)
+            setDrawerAction(null)
+          }
         }}
+        initialAction={drawerAction}
         membership={membership}
         onResumeDraft={handleResumeDraft}
         onDraftDeleted={refetchOutreaches}

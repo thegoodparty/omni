@@ -41,6 +41,16 @@ archives a Done or Canceled row (and restores an archived one) through `PATCH
 /v1/outreach/:id/archive`; door knocking keeps archive in its drawer, since a
 campaign archives through its own routes.
 
+The row menu also carries the row's drawer footer actions, in the drawer's
+words (`listDetails/rowFooterActions.ts`, which the drawer's own footer reads
+its resume channel, cancel copy and lifecycle from too): a draft's way forward
+and Delete, Update card and resend, Edit message and Cancel text or robocall,
+Continue calling (or Call this list), a phone banking list's Delete, and Mark
+outreach done. The ones that leave the page run from the hub; the ones with a
+confirm or sheet open the drawer with it up (`OutreachDetailsDrawer`'s
+`initialAction`), which waits for the detail or turfs that action needs and
+opens nothing when the row no longer allows it.
+
 ## Results
 
 Every channel's results use one card and one vocabulary:
