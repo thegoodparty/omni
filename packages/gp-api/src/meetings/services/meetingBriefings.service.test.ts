@@ -13,6 +13,7 @@ import { ExperimentRunsService } from '@/agentExperiments/services/experimentRun
 import { CommunityIssueDispatchService } from '@/communityIssues/services/communityIssueDispatch.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
+import { DashboardCardsService } from '@/dashboardCards/services/dashboardCards.service'
 import { BriefingItemLinksService } from './briefingItemLinks.service'
 // Imported after useTestService: analytics.service sits on a circular import
 // chain (analytics -> users -> campaigns -> analytics) and must not be the
@@ -1364,6 +1365,66 @@ describe('MeetingBriefingsService Agenda Created event', () => {
     await briefings.onExperimentRunCompleted(briefingRun)
 
     expect(textReminders()).toEqual([true, true, false])
+  })
+
+  it('finishes the briefing and keeps the yes when the reminder cannot be claimed', async () => {
+    const trackSpy = vi
+      .spyOn(service.app.get(AnalyticsService), 'track')
+      .mockResolvedValue({ event: 'stub', userId: 'stub' })
+    const { eo, briefingRun } = await createBriefingReadyRun(
+      `eo-briefing-text-reminder-claim-fails-${Date.now()}`,
+    )
+    await service.client.put(`/v1/elected-office/${eo.id}`, {
+      briefingTextReminder: true,
+    })
+    const briefings = service.app.get(MeetingBriefingsService)
+    const cardSync = vi.spyOn(
+      service.app.get(DashboardCardsService),
+      'syncFromBriefing',
+    )
+    const textReminders = () =>
+      trackSpy.mock.calls
+        .filter(([, event]) => event === 'Briefing Assistant - Agenda Created')
+        .map(([, , properties]) => properties?.textReminder)
+
+    vi.spyOn(service.prisma.electedOffice, 'updateMany').mockRejectedValueOnce(
+      new Error('database is away'),
+    )
+    await expect(
+      briefings.onExperimentRunCompleted(briefingRun),
+    ).resolves.toBeUndefined()
+    expect(textReminders()).toEqual([false])
+    expect(cardSync).toHaveBeenCalledTimes(1)
+
+    await briefings.onExperimentRunCompleted(briefingRun)
+    expect(textReminders()).toEqual([false, true])
+  })
+
+  it('finishes the briefing when the yes cannot be given back', async () => {
+    vi.spyOn(service.app.get(AnalyticsService), 'track').mockRejectedValueOnce(
+      new Error('Segment is down'),
+    )
+    const { eo, briefingRun } = await createBriefingReadyRun(
+      `eo-briefing-text-reminder-release-fails-${Date.now()}`,
+    )
+    await service.client.put(`/v1/elected-office/${eo.id}`, {
+      briefingTextReminder: true,
+    })
+    const cardSync = vi.spyOn(
+      service.app.get(DashboardCardsService),
+      'syncFromBriefing',
+    )
+    // The claim goes through; the write that gives the yes back does not.
+    vi.spyOn(service.prisma.electedOffice, 'updateMany')
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(new Error('database is away'))
+
+    await expect(
+      service.app
+        .get(MeetingBriefingsService)
+        .onExperimentRunCompleted(briefingRun),
+    ).resolves.toBeUndefined()
+    expect(cardSync).toHaveBeenCalledTimes(1)
   })
 
   it('carries no text reminder after the official took the yes back', async () => {

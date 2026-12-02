@@ -1856,26 +1856,48 @@ export class MeetingBriefingsService extends createPrismaBase(
   // True once per office: on the first briefing-ready event after its holder
   // asked for a text. HubSpot sends the text off that event, so the yes must
   // not ride on a second one. One conditional write claims it, so two
-  // briefings finishing together cannot both carry it.
+  // briefings finishing together cannot both carry it. The reminder rides on
+  // an analytics call and is best-effort like it: this runs after the
+  // briefing row is written and before its syncs, and the queue consumer does
+  // not retry a throw. A failed claim leaves the yes unspent for the next
+  // briefing-ready event.
   private async claimTextReminder(electedOfficeId: string): Promise<boolean> {
-    const { count } = await this.client.electedOffice.updateMany({
-      where: {
-        id: electedOfficeId,
-        briefingTextReminderAt: { not: null },
-        briefingTextReminderSentAt: null,
-      },
-      data: { briefingTextReminderSentAt: new Date() },
-    })
-    return count === 1
+    try {
+      const { count } = await this.client.electedOffice.updateMany({
+        where: {
+          id: electedOfficeId,
+          briefingTextReminderAt: { not: null },
+          briefingTextReminderSentAt: null,
+        },
+        data: { briefingTextReminderSentAt: new Date() },
+      })
+      return count === 1
+    } catch (err) {
+      this.logger.error(
+        { err, electedOfficeId },
+        'text reminder claim failed; sending the event without it',
+      )
+      return false
+    }
   }
 
   // The event that carried the yes was not sent, so the yes is still owed:
   // the next briefing-ready event may claim it again.
   private async releaseTextReminder(electedOfficeId: string): Promise<void> {
-    await this.client.electedOffice.updateMany({
-      where: { id: electedOfficeId, briefingTextReminderSentAt: { not: null } },
-      data: { briefingTextReminderSentAt: null },
-    })
+    try {
+      await this.client.electedOffice.updateMany({
+        where: {
+          id: electedOfficeId,
+          briefingTextReminderSentAt: { not: null },
+        },
+        data: { briefingTextReminderSentAt: null },
+      })
+    } catch (err) {
+      this.logger.error(
+        { err, electedOfficeId },
+        'text reminder release failed; the yes stays spent with no text sent',
+      )
+    }
   }
 
   private async trackAgendaPickedUp({

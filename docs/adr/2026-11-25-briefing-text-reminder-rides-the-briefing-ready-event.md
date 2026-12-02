@@ -30,7 +30,9 @@ workflow sends the text when it is true. gp-api makes it true on one event per
 office, the first after the yes, by stamping `briefingTextReminderSentAt` in a
 conditional write. If that event fails to send, the stamp is cleared, so the
 next briefing-ready event carries the yes: an event HubSpot never received
-has not spent it.
+has not spent it. Both writes are best-effort, like the analytics call they
+ride on: a failed stamp sends the event without the yes and leaves it unspent,
+and neither failure stops the work that follows the briefing row.
 
 ## Context
 
