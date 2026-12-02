@@ -61,6 +61,7 @@ interface PageParams {
     question?: string
     area?: string
     launchSource?: string
+    draftId?: string
   }>
 }
 
@@ -88,6 +89,7 @@ export default async function Page({
       question,
       area,
       launchSource,
+      draftId,
     },
     campaign,
   ] = await Promise.all([searchParams, fetchUserCampaign()])
@@ -159,6 +161,9 @@ export default async function Page({
     prefillArea: parseWalkableAreaParam(area),
     // The agent surface that sent the official here, for the Outreach events.
     launchSource: LAUNCH_SOURCES.find((value) => value === launchSource),
+    // A saved draft's row in outreach history ("Finish outreach"). The page
+    // reads the draft and opens the create flow where it was left.
+    resumeDraftId: parsePositiveListId(draftId),
   }
 
   return <NativeDoorKnockingPage {...childProps} />

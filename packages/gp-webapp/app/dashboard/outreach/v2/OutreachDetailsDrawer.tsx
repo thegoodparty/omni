@@ -210,7 +210,7 @@ const DRAFT_DELETE_NOUN: Record<ResumeChannel, string> = {
   sms: 'text',
   robocall: 'robocall',
   email: 'email',
-  door: 'list',
+  door: 'outreach',
   'phone-bank': 'call list',
   social: 'post',
 }
@@ -323,7 +323,11 @@ export const OutreachDetailsDrawer = ({
   )
   const isSocial = row?.outreachType === OUTREACH_TYPES.socialMedia
   const isPhoneBanking = row?.outreachType === OUTREACH_TYPES.nativePhoneBanking
-  const isDoorKnocking = row?.outreachType === OUTREACH_TYPES.nativeDoorKnocking
+  // A walk, never a saved draft: a draft has no turfs, results or progress,
+  // so every door-knocking section below stays off it.
+  const isDoorKnocking =
+    row?.outreachType === OUTREACH_TYPES.nativeDoorKnocking &&
+    row.status !== 'draft'
   const isPoll = row?.outreachType === 'poll'
   // A robocall the send chain could not deliver — the spine reads `failed`.
   const isFailedRobocall =
@@ -399,7 +403,10 @@ export const OutreachDetailsDrawer = ({
         ? clientRequest('DELETE /v1/outreach/serve/email/:id', {
             id: String(rowId),
           })
-        : isServe && (channel === 'social' || channel === 'phone-bank')
+        : isServe &&
+            (channel === 'social' ||
+              channel === 'phone-bank' ||
+              channel === 'door')
           ? clientRequest('DELETE /v1/outreach/serve/drafts/:id', {
               id: String(rowId),
             })
@@ -889,8 +896,8 @@ export const OutreachDetailsDrawer = ({
   // A saved draft (milestone 2) has one destructive act and one way forward,
   // and the way forward is named for what still stands between the row and
   // a send — the same word its status pill reads (design: the drawer's
-  // `verify` footer). Text, robocall, email, social and phone banking save
-  // one.
+  // `verify` footer). Text, robocall, email, social, phone banking and door
+  // knocking save one.
   const draftChannel: ResumeChannel = resumeChannelOf(row)
   const draftLabel = row?.status === 'draft' ? statusLabel : null
   const draftAction =

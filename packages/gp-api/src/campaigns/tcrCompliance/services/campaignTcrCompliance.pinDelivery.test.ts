@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing'
+import { ModuleRef } from '@nestjs/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PinoLogger } from 'nestjs-pino'
 import { PrismaService } from '@/prisma/prisma.service'
@@ -86,6 +87,7 @@ describe('CampaignTcrComplianceService - applyCvDetection', () => {
         },
         { provide: PinoLogger, useValue: mockLogger },
         { provide: CvPreSubmissionValidationService, useValue: {} },
+        { provide: ModuleRef, useValue: { get: vi.fn() } },
         CampaignTcrComplianceService,
       ],
     }).compile()

@@ -32,6 +32,9 @@ describe('rowFooterActions', () => {
     expect(
       actions({ outreachType: 'robocall', status: 'draft' }, 'Draft'),
     ).toEqual(['resume: Schedule robocall', 'deleteDraft: Delete'])
+    expect(
+      actions({ outreachType: 'nativeDoorKnocking', status: 'draft' }, 'Draft'),
+    ).toEqual(['resume: Finish outreach', 'deleteDraft: Delete'])
   })
 
   it('offers only Delete on a draft nothing can move on', () => {
@@ -90,6 +93,9 @@ describe('rowFooterActions', () => {
     ])
     expect(actions(live, 'In progress', { peopleCalled: 3 })).toEqual([
       'continueCalling: Continue calling',
+    ])
+    expect(actions(live, 'In progress')).toEqual([
+      'continueCalling: Call this list',
     ])
     expect(
       actions(

@@ -1,5 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common'
 import { AgentExperimentsModule } from '@/agentExperiments/agentExperiments.module'
+import { AgentsModule } from '@/agents/agents.module'
 import { LlmModule } from '@/llm/llm.module'
 import { OrganizationsModule } from '@/organizations/organizations.module'
 import { AwsModule } from '@/vendors/aws/aws.module'
@@ -18,6 +19,7 @@ import { OrdinanceQualityLoopService } from './services/ordinanceQualityLoop.ser
 @Module({
   imports: [
     AgentExperimentsModule,
+    AgentsModule,
     AwsModule,
     LlmModule,
     OrganizationsModule,

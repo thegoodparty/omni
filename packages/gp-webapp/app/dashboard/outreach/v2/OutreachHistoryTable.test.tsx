@@ -1029,6 +1029,60 @@ describe('OutreachHistoryTable — unified history', () => {
     expect(screen.queryByText('No archived outreach.')).not.toBeInTheDocument()
   })
 
+  it('goes back to active once the last archived row is restored', async () => {
+    const archived: HistoryRow = {
+      id: 34,
+      date: '2026-07-01',
+      outreachType: 'robocall',
+      name: 'Archived robocall',
+      status: 'completed',
+      archivedAt: '2026-08-10T00:00:00Z',
+    }
+    const { rerender } = render(
+      <OutreachHistoryTable rows={[archived]} onRowClick={vi.fn()} />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    expect(
+      screen.getByRole('button', { name: 'Back to active' }),
+    ).toBeInTheDocument()
+
+    rerender(
+      <OutreachHistoryTable
+        rows={[{ ...archived, archivedAt: null }]}
+        onRowClick={vi.fn()}
+      />,
+    )
+
+    expect(
+      await screen.findByRole('button', { name: 'Archive' }),
+    ).toHaveAttribute('aria-pressed', 'false')
+    expect(
+      within(desktopTable()).getByText('Archived robocall'),
+    ).toBeInTheDocument()
+  })
+
+  it('stays on an archive that was already empty', async () => {
+    render(
+      <OutreachHistoryTable
+        rows={[
+          {
+            id: 35,
+            date: '2026-07-01',
+            outreachType: 'robocall',
+            name: 'Active robocall',
+            status: 'completed',
+          },
+        ]}
+        onRowClick={vi.fn()}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Archive' }))
+
+    expect(
+      screen.getByRole('button', { name: 'Back to active' }),
+    ).toBeInTheDocument()
+  })
+
   it('an all-archived history points at the Archive toggle, not the filters', () => {
     const rows: HistoryRow[] = [
       {

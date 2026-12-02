@@ -35,6 +35,11 @@ import {
   hasRenderableName,
   isGenericComplianceContent,
 } from '../util/genericContent.util'
+import {
+  applyContactFallbacks,
+  assertReadyToPublish,
+  PUBLISHABLE_DOMAIN_STATUSES,
+} from '../util/publishGates.util'
 
 const VERCEL_PROJECT_DOMAIN_KIND = 'project_domain'
 const VERCEL_DNS_RECORD_KIND = 'dns_record'
@@ -202,6 +207,59 @@ export class WebsitesService extends createPrismaBase(MODELS.Website) {
         data: { content: patched },
       })
     }
+  }
+
+  // The compliance_setup agent's publish path: the same gate the wizard's
+  // PUT /websites/mine applies (publishable domain, contact fallbacks,
+  // assertReadyToPublish), so the agent cannot publish a site the candidate
+  // flow would refuse. Content itself is expected to be publishable already —
+  // ensureCompliancePublishableWebsite runs at kickoff.
+  async publishForCompliance(user: User, campaignId: number) {
+    const website = await this.model.findUniqueOrThrow({
+      where: { campaignId },
+      select: {
+        id: true,
+        content: true,
+        status: true,
+        hasEverBeenPublished: true,
+        vanityPath: true,
+        domain: { select: { name: true, status: true } },
+      },
+    })
+
+    if (website.status === WebsiteStatus.published) {
+      return { ...website, publishedNow: false, firstPublish: false }
+    }
+
+    // Publish transition only, as in the controller: a Domain row sits at
+    // `pending` for the duration of the async registrar purchase, and gating
+    // the edit on it would 400 a publish the moment the order is placed.
+    const { domain } = website
+    if (domain && !PUBLISHABLE_DOMAIN_STATUSES.includes(domain.status)) {
+      throw new BadRequestException(
+        `Cannot publish: attached domain is in status "${domain.status}". ` +
+          'Domain must reach status `submitted` or later before publish.',
+      )
+    }
+
+    const updatedContent: PrismaJson.WebsiteContent = {
+      ...(website.content ?? {}),
+    }
+    applyContactFallbacks(updatedContent)
+    assertReadyToPublish(updatedContent, user)
+
+    const firstPublish = !website.hasEverBeenPublished
+    const updated = await this.update({
+      where: { campaignId },
+      data: {
+        content: updatedContent,
+        status: WebsiteStatus.published,
+        ...(firstPublish && { hasEverBeenPublished: true }),
+      },
+      select: { id: true, status: true, vanityPath: true },
+    })
+
+    return { ...website, ...updated, publishedNow: true, firstPublish }
   }
 
   // The candidate's issues live on the website content (shared with the

@@ -209,9 +209,9 @@ export const RESUME_COPY: Record<
     cta: 'Schedule email',
   },
   door: {
-    nextNoun: 'build your walk list',
-    nextLine: 'Build the route, then save your walk list and start knocking.',
-    cta: 'Continue',
+    nextNoun: 'finish your outreach',
+    nextLine: 'Draw your turfs, then create your outreach.',
+    cta: 'Finish outreach',
   },
   'phone-bank': {
     nextNoun: 'download your call list',

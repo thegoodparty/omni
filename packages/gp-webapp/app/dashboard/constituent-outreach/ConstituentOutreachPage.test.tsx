@@ -967,3 +967,240 @@ describe('ConstituentOutreachPage — email rows', () => {
     await waitFor(() => expect(deleted).toBe('31'))
   })
 })
+
+describe('ConstituentOutreachPage — the row menu', () => {
+  const openRowMenu = async (name: string) => {
+    await user.click(
+      within(desktopTable()).getByRole('button', {
+        name: `More actions for ${name}`,
+      }),
+    )
+  }
+  const rows = (row: HistoryRow) => {
+    api.mock('GET /v1/outreach/serve', { status: 200, data: [row] })
+    return [row]
+  }
+
+  it('archives a done row', async () => {
+    let archiveBody: unknown
+    api.mock('PATCH /v1/outreach/:id/archive', ({ params, body }) => {
+      archiveBody = body
+      expect(params.id).toBe('77')
+      return {
+        status: 200,
+        data: { id: 77, archivedAt: new Date('2026-08-30T00:00:00Z') },
+      }
+    })
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 77,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'socialMedia',
+          name: 'Introduction posts',
+          status: 'completed',
+        })}
+      />,
+    )
+
+    await openRowMenu('Introduction posts')
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Move to archive' }),
+    )
+
+    await waitFor(() => expect(archiveBody).toEqual({ archived: true }))
+  })
+
+  it('duplicates a phone banking list with its script and a Duplicate name', async () => {
+    mockPhoneBankingAudience()
+    api.mock('GET /v1/outreach/serve/:id', {
+      status: 200,
+      data: {
+        ...savedDetail,
+        id: 88,
+        outreachType: 'nativePhoneBanking' as const,
+        name: 'Introduction calls',
+        status: 'in_progress' as const,
+        script: 'Hi, this is the mayor calling.',
+        social: undefined,
+      },
+    })
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 88,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'nativePhoneBanking',
+          name: 'Introduction calls',
+          status: 'in_progress',
+        })}
+      />,
+    )
+
+    await openRowMenu('Introduction calls')
+    await user.click(await screen.findByRole('menuitem', { name: 'Duplicate' }))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Downtown constituents'))
+    await user.click(
+      await screen.findByRole('button', { name: /Continue \(10\)/ }),
+    )
+    await screen.findAllByText('Write your call script')
+
+    expect(scriptText()).toBe('Hi, this is the mayor calling.')
+    expect(screen.getByLabelText('Name')).toHaveValue(
+      'Duplicate - Introduction calls',
+    )
+  })
+
+  it('offers no Duplicate on a text while texting is off', async () => {
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 91,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'text',
+          name: 'Road work update',
+          status: 'completed',
+        })}
+      />,
+    )
+
+    await openRowMenu('Road work update')
+    expect(
+      await screen.findByRole('menuitem', { name: 'Move to archive' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('duplicates a text into the text flow while texting is on', async () => {
+    serveSmsFlag.enabled = true
+    try {
+      mockPhoneBankingAudience()
+      api.mock('GET /v1/contacts/list-detail', {
+        status: 200,
+        data: {
+          demographics: { people: 40, avgAge: null, avgIncome: null },
+          reachability: {
+            sms: 30,
+            robocall: null,
+            phoneBanking: 10,
+            doorKnocking: null,
+            email: 0,
+            polls: null,
+          },
+          outreachHistory: [],
+        },
+      })
+      api.mock('GET /v1/outreach/serve/:id', {
+        status: 200,
+        data: {
+          ...savedDetail,
+          id: 91,
+          outreachType: 'text' as const,
+          name: 'Road work update',
+          script: null,
+          message: 'Main St is closed Monday.\nReply STOP to opt out',
+          voterFileFilterId: 3,
+          social: undefined,
+        },
+      })
+      render(
+        <ConstituentOutreachPage
+          outreaches={rows({
+            id: 91,
+            createdAt: '2026-08-30T00:00:00Z',
+            outreachType: 'text',
+            name: 'Road work update',
+            status: 'completed',
+          })}
+        />,
+      )
+
+      await openRowMenu('Road work update')
+      await user.click(
+        await screen.findByRole('menuitem', { name: 'Duplicate' }),
+      )
+
+      expect(
+        (await screen.findAllByText('Who do you want to reach?')).length,
+      ).toBeGreaterThan(0)
+      await user.click(await screen.findByRole('button', { name: /^Continue/ }))
+      expect(
+        await screen.findByText(/Main St is closed Monday\./),
+      ).toBeInTheDocument()
+    } finally {
+      serveSmsFlag.enabled = false
+    }
+  })
+
+  it('does not bring a dismissed confirm back on the next row opened', async () => {
+    mockPhoneBankingAudience()
+    const draftRow = (id: number, name: string): HistoryRow => ({
+      id,
+      createdAt: '2026-08-30T00:00:00Z',
+      outreachType: 'nativePhoneBanking',
+      name,
+      status: 'draft',
+    })
+    api.mock('GET /v1/outreach/serve/:id', ({ params }) => ({
+      status: 200,
+      data: {
+        ...savedDetail,
+        id: Number(params.id),
+        outreachType: 'nativePhoneBanking' as const,
+        name: params.id === '81' ? 'Ward 1 calls' : 'Ward 2 calls',
+        status: 'draft' as const,
+        script: 'Hi, this is the mayor calling.',
+        social: undefined,
+      },
+    }))
+    const first = draftRow(81, 'Ward 1 calls')
+    const second = draftRow(82, 'Ward 2 calls')
+    api.mock('GET /v1/outreach/serve', { status: 200, data: [first, second] })
+    render(<ConstituentOutreachPage outreaches={[first, second]} />)
+
+    await openRowMenu('Ward 1 calls')
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    await screen.findByText('Delete this draft?')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Duplicate' }))
+    await screen.findAllByText('Who do you want to reach?')
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+    const discard = screen.queryByRole('button', { name: /Discard/ })
+    if (discard) await user.click(discard)
+    await waitFor(() =>
+      expect(screen.queryByText('Who do you want to reach?')).toBeNull(),
+    )
+
+    await user.click(within(desktopTable()).getByText('Ward 2 calls'))
+    await screen.findByRole('button', { name: 'More actions' })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(screen.queryByText('Delete this draft?')).toBeNull()
+  })
+
+  it("opens the drawer's delete confirm from a draft's menu", async () => {
+    api.mock('GET /v1/outreach/serve/:id', {
+      status: 200,
+      data: { ...savedDetail, status: 'draft' as const },
+    })
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 77,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'socialMedia',
+          name: 'Introduction posts',
+          status: 'draft',
+        })}
+      />,
+    )
+
+    await openRowMenu('Introduction posts')
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+
+    expect(await screen.findByText('Delete this draft?')).toBeInTheDocument()
+  })
+})

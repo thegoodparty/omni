@@ -97,16 +97,35 @@ suites keeps its `id` and `grading.condition` as string literals (several
 joined by `+` is fine), or the scout's reader test fails: see
 `packages/gp-api/src/caseScout/AGENTS.md`.
 
+## Compliance setup
+
+`compliance_setup` uses the pairwise runner with synthetic campaigns. It reads
+website and registration state after each arm runs through the existing Vercel
+and Peerly mocks in dev and previews. Run it with `/judge-eval compliance_setup`.
+The run routes remain unavailable in production.
+
 ## Agents with no suite
 
-- `compliance_setup`: the judge route supports test-owned campaigns on dev and
-  previews; the pairwise suite is in [the migration PR](https://github.com/thegoodparty/omni/pull/4140).
 - `district_issue_pulse` and `district_issue_snapshot`: nothing dispatches
   them; they are to be deleted.
 - Four `meeting_briefing` cases (`a2-thin`, `a5-injection`, `a7-stale` and
   their control) need an agenda packet staged as a file, and suites cannot
   pass input files yet. Without the packet every pair ties, so they wait for
   input-file support.
+
+## Agent migrations and the artifact
+
+A migrated background agent's suite grades the artifact, because that is what
+both engines hand the judge. A case cannot assert on a transcript — a PMF trace
+summary has no gp-api equivalent, and the run routes deliberately expose no
+messages — so a behaviour only a trace shows belongs in a deterministic test on
+the code that enforces it, not in a case. `find_existing_ordinances`'
+`a3-below_threshold` once required the trace to show zero searches; that
+assertion is gone, and the two-search rule is a prompt rule graded only through
+what the artifact records. Its `a9-pdf_only` case grades a code published only
+as a PDF: the artifact must report `code_found` true with a town-hosted PDF
+source, because judging the packaging instead of the content is the failure the
+migration's PDF read exists to prevent.
 
 ## Run evals
 
@@ -241,6 +260,13 @@ A change must be observable in the outputs, not a preference about presentation.
 **VOID** means an arm changed under the suite while it ran: the candidate served a new commit, or dev deployed a change that reaches the suite. Nothing was compared; run it again on a still preview. The job summary's **Arm versions** table lists the commits each arm served.
 
 **CAN'T JUDGE** is an execution status, not a quality verdict. Inspect failed attempts and arm reachability. Check preview health, credentials, agent run failures, and grader errors. Fix the cause and run again. Do not count missing judgments as ties or as evidence that the candidate passed.
+
+A CAN'T JUDGE can also end the run early. A case that produced no pair, or a
+grader whose provider refused its credentials, stops the invocation instead of
+letting the rest of the sweep finish, and that run is CAN'T JUDGE whatever it had
+already graded. The job summary's **Stopped early** table names the side and the
+case that failed, as a fixed phrase per cause. A WORSE verdict never stops a run,
+and neither does one failure a case still recovered from.
 
 ## Code reference
 

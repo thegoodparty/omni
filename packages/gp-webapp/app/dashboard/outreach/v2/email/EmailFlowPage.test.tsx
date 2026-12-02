@@ -106,6 +106,53 @@ describe('EmailFlowPage with a draft id', () => {
   })
 })
 
+describe('EmailFlowPage with a send to duplicate', () => {
+  beforeEach(() => {
+    router.replace?.mockClear()
+    router.push?.mockClear()
+  })
+
+  it('opens a sent email as a new copy in the flow', async () => {
+    mockSend('completed')
+    render(<EmailFlowPage duplicateId={12} />)
+
+    expect(
+      (await screen.findAllByText('Who do you want to reach?')).length,
+    ).toBeGreaterThan(0)
+    expect(router.replace).not.toHaveBeenCalled()
+  })
+
+  it('sends a photo_letter send back to the outreach page', async () => {
+    mockSend('completed', 'photo_letter')
+    render(<EmailFlowPage duplicateId={12} />)
+
+    await waitFor(() =>
+      expect(router.replace).toHaveBeenCalledWith('/dashboard/outreach'),
+    )
+  })
+
+  it('sends a send that fails to load back to the outreach page', async () => {
+    api.mock('GET /v1/outreach/email/:id', {
+      status: 404,
+      data: { message: 'Not found' },
+    })
+    render(<EmailFlowPage duplicateId={12} />)
+
+    await waitFor(() =>
+      expect(router.replace).toHaveBeenCalledWith('/dashboard/outreach'),
+    )
+  })
+
+  it('reopens the draft when both a draft and a copy are asked for', async () => {
+    mockSend('draft')
+    render(<EmailFlowPage draftId={12} duplicateId={12} />)
+
+    expect(
+      await screen.findByText(/Choose a (voter|constituent) list/),
+    ).toBeInTheDocument()
+  })
+})
+
 describe('EmailStatusPage', () => {
   beforeEach(() => router.push?.mockClear())
 

@@ -31,6 +31,7 @@ Agents live with their product: `trending_issues` is
 `src/communityIssues/topCommunityIssuesAgent/`, `meeting_schedule` is
 `src/meetings/meetingScheduleAgent/`, `campaign_tracker_tasks` is
 `src/campaigns/campaignTracker/campaignTrackerTasksAgent/`,
+`compliance_setup` is `src/campaigns/tcrCompliance/complianceSetupAgent/`,
 `opposition_research` is `src/campaignStrategy/oppositionResearch/`, and
 `opportunities_and_challenges` is
 `src/campaignStrategy/opportunitiesAndChallengesAgent/`.
@@ -77,8 +78,14 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   complete), so make it an upsert. It also runs BEFORE the run is marked
   complete, so a re-chain it triggers still sees its own row as `running`: an
   in-flight dedup has to exclude `run.runId`.
-- `onFailure` is optional and runs only when the run ends `failed` — the last
-  attempt threw and it was not a deploy shutdown — after the row says so. An
+- An agent can return a `completion` directive to mark an accepted output as a
+  product failure or start a delayed successor. The runner marks the predecessor
+  superseded and queues the successor in one transaction. The successor starts
+  a new conversation from its input and reads product state again. This is for
+  waits on external state, not multiple stages within one agent run.
+- `onFailure` is optional and runs only when the run ends `failed` after a
+  completion decision or an exhausted attempt, after the row says so. A deploy
+  shutdown does not invoke it. An
   agent whose product chains off its completion needs it, or a failed link
   leaves the next one waiting on a run that never lands. It gets
   `{ runId, input, error }`, and a hook that throws is logged without changing
@@ -103,7 +110,12 @@ every hop is checked before it is requested: its URL (http or https, no
 private or loopback IP literal, no `localhost`), and the address its
 hostname resolves to, by `ssrfSafeLookup` when the connection opens.
 `fetchPage` reads HTML and text; a PDF, a Word file or a page that needs
-JavaScript comes back as a failure value. It also returns the page's own
+JavaScript comes back as a failure value. An agent that must read a PDF builds
+its own tool for it: `find_existing_ordinances` has `readCodePdf`, which parses
+on a `worker_threads` thread inside a three-at-once process limit, because the
+byte cost of a code PDF is not what a run's conversation was sized for
+([ADR](../../../../docs/adr/2026-12-02-a-pdf-read-is-throttled-per-process.md)).
+It also returns the page's own
 `published` date, read from `article:published_time` and its kin, then
 `<time datetime>`, then JSON-LD — an agent that has to put a source inside a
 window dates it from the page, never from a search snippet. Failures are
@@ -428,7 +440,8 @@ GET  /v1/agents/runs/:runId             -> { status, artifact, error }
   the test-user guard that only `POST` bypasses, so a parked judge run can only
   cycle the sweep until `MAX_RESUME_ATTEMPTS` fails it. The error says so.
 - **`compliance_setup`** can be started by test users for an organization they
-  own. Dev and previews use the existing Vercel and Peerly mocks.
+  own. Its pairwise suite uses a synthetic campaign per arm and the existing
+  Vercel and Peerly mocks in dev and previews.
 - **A suite writes one input, in the manifest's snake_case shape**, which is
   the shape every agent has. The route converts the keys to gp-api's
   camelCase when it dispatches to gp-api and fills `today` when the definition

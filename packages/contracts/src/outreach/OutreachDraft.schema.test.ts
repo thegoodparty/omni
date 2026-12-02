@@ -112,3 +112,50 @@ describe('CreateOutreachDraftRequestSchema flow drafts', () => {
     expect(result.success).toBe(false)
   })
 })
+
+describe('CreateOutreachDraftRequestSchema door knocking drafts', () => {
+  const doorKnockingState = {
+    channel: 'doorKnocking',
+    stage: 'draw',
+    purpose: 'introduce_myself',
+    savedListId: null,
+    audiencePicked: true,
+    filters: { age18to25: true },
+    precincts: [],
+    votedStatus: [],
+    talkingPoints: '',
+    pointsEdited: false,
+    instructions: '',
+    name: 'Saturday walk',
+    turfs: [
+      {
+        name: 'Elm St',
+        color: '#22aa55',
+        assigneeId: null,
+        polygon: [
+          [-87.66, 41.89],
+          [-87.64, 41.89],
+          [-87.65, 41.91],
+        ],
+      },
+    ],
+  }
+
+  it('takes a door knocking draft with its turfs and no list', () => {
+    const parsed = CreateOutreachDraftRequestSchema.parse({
+      outreachType: 'nativeDoorKnocking',
+      name: 'Saturday walk',
+      draftState: doorKnockingState,
+    })
+    expect(parsed.draftState).toMatchObject({ channel: 'doorKnocking' })
+  })
+
+  it('refuses a door knocking state on a phone banking draft', () => {
+    const result = CreateOutreachDraftRequestSchema.safeParse({
+      outreachType: 'nativePhoneBanking',
+      name: 'Calls',
+      draftState: doorKnockingState,
+    })
+    expect(result.success).toBe(false)
+  })
+})
