@@ -146,8 +146,11 @@ const ConstituentOutreachContent = () => {
   // draft since the list loaded just refreshes the list. Not gated on the
   // flag: a draft only exists if the office was let in, and its Schedule
   // email button must not do nothing.
-  // Social and phone banking drafts reopen in their flows, which save them
-  // again as the official goes.
+  // Text, social and phone banking drafts reopen in their flows, which save
+  // them again as the official goes.
+  const [smsResumeDraft, setSmsResumeDraft] = useState<OutreachDetail | null>(
+    null,
+  )
   const [socialResumeDraft, setSocialResumeDraft] =
     useState<OutreachDetail | null>(null)
   const [phoneBankingResumeDraft, setPhoneBankingResumeDraft] =
@@ -160,6 +163,7 @@ const ConstituentOutreachContent = () => {
         return
       }
       seedOutreachDetail(detail)
+      const text = detail.outreachType === 'text'
       const social = detail.outreachType === 'socialMedia'
       trackEvent(EVENTS.Outreach.Draft.Resumed, {
         ...outreachEventProps({
@@ -168,9 +172,14 @@ const ConstituentOutreachContent = () => {
           outreachCampaignId: detail.id,
           ...(detail.name ? { campaignName: detail.name } : {}),
         }),
-        channel: social ? 'social' : 'phone-bank',
+        channel: text ? 'sms' : social ? 'social' : 'phone-bank',
         source: 'row',
       })
+      if (text) {
+        setSmsResumeDraft(detail)
+        setSmsFlowOpen(true)
+        return
+      }
       if (social) {
         setSocialResumeDraft(detail)
         setSocialFlowOpen(true)
@@ -188,6 +197,11 @@ const ConstituentOutreachContent = () => {
       row.outreachType === OUTREACH_TYPES.nativePhoneBanking
     ) {
       await resumeFlowDraft(row)
+      return
+    }
+    // A text draft only exists if the office was let into texting.
+    if (row.outreachType === 'text') {
+      if (smsMounted) await resumeFlowDraft(row)
       return
     }
     // Door knocking's map page reads the draft and reopens it.
@@ -429,10 +443,15 @@ const ConstituentOutreachContent = () => {
       {smsMounted && (
         <SmsFlow
           open={smsFlowOpen}
-          onClose={() => setSmsFlowOpen(false)}
+          onClose={() => {
+            setSmsFlowOpen(false)
+            setSmsResumeDraft(null)
+          }}
           onScheduled={refetchOutreaches}
+          resumeDraft={smsResumeDraft}
+          onDraftSaved={refetchOutreaches}
           surface={SERVE_SMS_SURFACE}
-          source="outreach_page"
+          source={smsResumeDraft ? 'draft' : 'outreach_page'}
         />
       )}
       {emailMounted && (

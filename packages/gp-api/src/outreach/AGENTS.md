@@ -158,6 +158,18 @@ Finishing sends `sourceDraftOutreachId` on the anchor turf's create
 (`POST /door-knocking/turfs`, `/door-knocking/serve/turfs`), which deletes the
 draft in that transaction; a joining turf may not carry one.
 
+An elected official's text (`text`) is saved on the same Serve route,
+multipart with its image, behind `serve-sms-outreach` (404 off), and refused
+on the Win route. It keeps the send's own columns (`message`, `imageUrl`,
+`voterFileFilterId`, `plannedSendAt`, `plannedRecipientCount`), never
+`textCount` or `scheduledLocalDate`; the API uploads the image under
+`serve-text/<org>/draft/`. `POST /outreach/serve/sms` takes
+`sourceDraftOutreachId` (refused beside a proposal key, report back or
+`roundTwoSize`, and never on the follow-up row), and the Serve purchase
+handler deletes that draft once the send is enqueued, or on a redelivery
+that finds it already claimed
+(`docs/adr/2026-12-02-serve-text-draft-is-columns-with-a-server-uploaded-image.md`).
+
 A robocall that reached checkout from a draft and was left unpaid goes back
 to being one (`OutreachRobocallReturnToDraftService`): `POST
 /outreach/robocall/:outreachId/return-to-draft` when the candidate leaves the
