@@ -10,9 +10,10 @@ import { ElectedOffice, User } from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { isPreparedOffice } from '../util/electedOffice.util'
 
-const CONTACT_OBJECT_TYPE = '0-1'
-const COMPANY_OBJECT_TYPE = '0-2'
-// Exported for the one-off Office Holder backfill, which reads HubSpot by it.
+// Exported for the one-off Office Holder backfill, which reads the record and
+// its links by them.
+export const CONTACT_OBJECT_TYPE = '0-1'
+export const COMPANY_OBJECT_TYPE = '0-2'
 export const OFFICE_HOLDER_ID_PROPERTY = 'gp_api_elected_office_id'
 
 export type OfficeHolderConfig = {

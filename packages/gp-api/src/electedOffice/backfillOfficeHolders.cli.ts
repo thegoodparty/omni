@@ -39,7 +39,6 @@ import { NestFactory } from '@nestjs/core'
 import type { BatchReadInputSimplePublicObjectId } from '@hubspot/api-client/lib/codegen/crm/objects/models/BatchReadInputSimplePublicObjectId'
 import pMap from 'p-map'
 import { HubspotService } from '@/crm/hubspot.service'
-import { ElectionsModule } from '@/elections/elections.module'
 import type { ElectedOfficeWinSource } from '@/generated/prisma'
 import { Prisma } from '@/generated/prisma'
 import { loggerModule } from '@/observability/logging/logger-module'
@@ -48,6 +47,8 @@ import { PrismaModule } from '@/prisma/prisma.module'
 import { PrismaService } from '@/prisma/prisma.service'
 import { isTestUser } from '@/users/util/users.util'
 import {
+  COMPANY_OBJECT_TYPE,
+  CONTACT_OBJECT_TYPE,
   CrmOfficeHolderService,
   getOfficeHolderConfig,
   OFFICE_HOLDER_ID_PROPERTY,
@@ -68,6 +69,31 @@ const SYNC_ENV_VARS = [
   'HUBSPOT_OFFICE_HOLDER_CONTACT_ASSOCIATION_TYPE_ID',
   'HUBSPOT_OFFICE_HOLDER_COMPANY_ASSOCIATION_TYPE_ID',
 ]
+
+/**
+ * The value `deploy/index.ts` sets `OTEL_SERVICE_ENVIRONMENT` to for the prod
+ * stack. Dev and previews write to the same HubSpot portal as prod, so the four
+ * sync settings below cannot tell a prod run from a dev one; this marker can,
+ * because it is the deploy's own per-environment value.
+ */
+const PROD_SERVICE_ENVIRONMENT = 'prod'
+
+/**
+ * Refuses anything that is not the prod deployment. Checked before the sync
+ * config, because a dev task has the prod portal's token: a dev run would
+ * satisfy the four settings if they were ever set there and write to prod.
+ */
+const requireProdEnvironment = (env: NodeJS.ProcessEnv = process.env): void => {
+  const environment = env.OTEL_SERVICE_ENVIRONMENT
+  if (environment === PROD_SERVICE_ENVIRONMENT) return
+  throw new Error(
+    'This backfill writes to the HubSpot portal prod uses, so it refuses to ' +
+      `run outside the prod deployment. OTEL_SERVICE_ENVIRONMENT is ` +
+      `"${environment ?? ''}", and it must be ` +
+      `"${PROD_SERVICE_ENVIRONMENT}" (the value deploy/index.ts sets for the ` +
+      'prod stack). Nothing was read and nothing was written.',
+  )
+}
 
 /**
  * The sync skips silently when it is off or unconfigured, so a run in the
@@ -185,9 +211,21 @@ const chunk = <T>(items: T[], size: number): T[][] => {
 
 // ── HubSpot reads ───────────────────────────────────────────────────────────
 
+/**
+ * One error out of a batch read. `context` is where HubSpot names the ids the
+ * error is about: for an `OBJECT_NOT_FOUND` it is `{ ids: [...] }` listing every
+ * id in the batch with no record, which is what makes a partial answer safe to
+ * read. Kept whole rather than reduced to `message` for exactly that reason.
+ */
+type OfficeHolderBatchError = {
+  category: string
+  message: string
+  context?: { ids?: string[] }
+}
+
 type OfficeHolderBatchReadResult = {
-  results: { properties: Record<string, string | null> }[]
-  errors?: { category: string; message: string }[]
+  results: { id: string; properties: Record<string, string | null> }[]
+  errors?: OfficeHolderBatchError[]
 }
 
 /** One HubSpot batch read of Office Holder records, by the office id property. */
@@ -214,37 +252,89 @@ const createHubspotBatchReader =
     // A partly rejected batch comes back as a 207 with an `errors` body, which
     // the SDK resolves rather than throws.
     return 'errors' in response && response.errors?.length
-      ? {
-          results: response.results,
-          errors: response.errors.map(({ category, message }) => ({
-            category,
-            message,
-          })),
-        }
+      ? { results: response.results, errors: response.errors.map(toBatchError) }
       : { results: response.results }
   }
 
 /**
- * Which of these offices already have an Office Holder record.
- *
- * Two answers mean "this office has no record": the batch simply omits it (a
- * 200), or the batch reports it as `OBJECT_NOT_FOUND` (a 207). HubSpot does the
- * second when the ids are given as `idProperty` values, and a whole batch of
- * them can come back as a 404, which `read` throws. All three are the ordinary
- * case here, since a missing record is what this script is looking for.
- *
- * Any other error in the batch is refused rather than read as "none of these
- * exist": HubSpot's upsert matches on this same property, so an office this
- * read could not see would have the data platform's seat fields overwritten by
- * the write that follows. A 404 naming a different problem is refused for the
- * same reason.
+ * The Contact and Company each record is linked to. v4 associations read in one
+ * batch per target type, the same API the sync writes them with. A record can
+ * legitimately have no link, so a missing entry is not an error here; the
+ * caller decides which absences were expected.
  */
-const findExistingOfficeHolderIds = async (
+const createAssociationReader =
+  (hubspot: HubspotService, objectTypeId: string): OfficeHolderLinks =>
+  async (records) => {
+    const linked = new Map<string, Set<string>>()
+    const inputs = records.map(({ officeHolderId }) => ({ id: officeHolderId }))
+
+    for (const toObjectType of [CONTACT_OBJECT_TYPE, COMPANY_OBJECT_TYPE]) {
+      const { results } =
+        await hubspot.client.crm.associations.v4.batchApi.getPage(
+          objectTypeId,
+          toObjectType,
+          { inputs },
+        )
+      for (const result of results) {
+        const officeHolderId = result._from.id
+        const targets = linked.get(officeHolderId) ?? new Set<string>()
+        for (const { toObjectId } of result.to) targets.add(toObjectId)
+        linked.set(officeHolderId, targets)
+      }
+    }
+
+    // Keyed by office id, which is what the report talks about.
+    const byOfficeId = new Map<string, Set<string>>()
+    for (const { officeId, officeHolderId } of records) {
+      byOfficeId.set(officeId, linked.get(officeHolderId) ?? new Set())
+    }
+    return byOfficeId
+  }
+
+// The SDK types `context` as `{ [key: string]: string[] }` already, but the
+// body of a thrown 404 arrives untyped, so one narrowing serves both.
+const toBatchError = (error: unknown): OfficeHolderBatchError => {
+  const shaped =
+    typeof error === 'object' && error !== null ? error : ({} as object)
+  const category =
+    'category' in shaped && typeof shaped.category === 'string'
+      ? shaped.category
+      : ''
+  const message =
+    'message' in shaped && typeof shaped.message === 'string'
+      ? shaped.message
+      : ''
+  const context = 'context' in shaped ? shaped.context : undefined
+  const ids =
+    typeof context === 'object' &&
+    context !== null &&
+    'ids' in context &&
+    Array.isArray(context.ids)
+      ? context.ids.filter((id): id is string => typeof id === 'string')
+      : undefined
+  return { category, message, ...(ids ? { context: { ids } } : {}) }
+}
+
+/**
+ * Which of these offices have an Office Holder record. Fail-closed: an office
+ * counts as missing only when HubSpot said so about that specific id.
+ *
+ * Every requested id must be accounted for, either by appearing in `results` or
+ * by being named in an `OBJECT_NOT_FOUND` error's `context.ids`. Anything else
+ * (an id HubSpot never mentioned, an error naming no ids, a category that is
+ * not a not-found) aborts the run before a single write, because the write that
+ * follows sends the seat fields and the data platform owns those.
+ *
+ * HubSpot also answers a batch whose ids are all missing as a 404 whose body is
+ * one `OBJECT_NOT_FOUND` error naming those ids, which the SDK throws; that body
+ * goes through the same accounting.
+ */
+const findExistingOfficeHolders = async (
   read: OfficeHolderBatchReader,
   objectTypeId: string,
   officeIds: string[],
-): Promise<Set<string>> => {
-  const existing = new Set<string>()
+): Promise<Map<string, string>> => {
+  const existing = new Map<string, string>()
   if (officeIds.length === 0) return existing
 
   for (const batch of chunk(officeIds, BATCH_READ_SIZE)) {
@@ -257,31 +347,64 @@ const findExistingOfficeHolderIds = async (
         idProperty: OFFICE_HOLDER_ID_PROPERTY,
       })
     } catch (error) {
-      // A batch of nothing but missing ids answers 404, which the SDK throws.
-      // A different 404 is a problem with the request, not an absence.
-      if (isNotFound(error)) continue
-      throw error
+      if (!isNotFound(error)) throw error
+      page = { results: [], errors: notFoundErrorsFrom(error) }
     }
-    const { results, errors } = page
-    const failed = errors?.filter(
-      ({ category }) => category !== OBJECT_NOT_FOUND,
-    )
-    if (failed?.length) {
-      throw new Error(
-        `HubSpot's Office Holder batch read reported ${failed.length} ` +
-          `error(s): ${failed.map(({ message }) => message).join('; ')}. ` +
-          'Nothing was written, because an office this read could not see ' +
-          "would be overwritten with the app's seat fields.",
-      )
-    }
-    const requested = new Set(batch)
-    for (const { properties } of results) {
-      const officeId = properties[OFFICE_HOLDER_ID_PROPERTY]
-      if (officeId && requested.has(officeId)) existing.add(officeId)
-    }
+    accountForBatch(batch, page, existing)
   }
 
   return existing
+}
+
+/**
+ * Folds one batch's answer into `existing`, throwing if any id in the batch is
+ * neither found nor reported missing.
+ */
+const accountForBatch = (
+  batch: string[],
+  page: OfficeHolderBatchReadResult,
+  existing: Map<string, string>,
+): void => {
+  const requested = new Set(batch)
+  const accountedFor = new Set<string>()
+
+  for (const { id, properties } of page.results) {
+    const officeId = properties[OFFICE_HOLDER_ID_PROPERTY]
+    if (!officeId || !requested.has(officeId)) continue
+    existing.set(officeId, id)
+    accountedFor.add(officeId)
+  }
+
+  const unexpected: OfficeHolderBatchError[] = []
+  for (const error of page.errors ?? []) {
+    if (error.category !== OBJECT_NOT_FOUND) {
+      unexpected.push(error)
+      continue
+    }
+    for (const id of error.context?.ids ?? []) {
+      if (requested.has(id)) accountedFor.add(id)
+    }
+  }
+  if (unexpected.length > 0) {
+    throw new Error(
+      `HubSpot's Office Holder batch read reported ${unexpected.length} ` +
+        `error(s) that are not a missing record: ` +
+        `${unexpected.map(({ message }) => message).join('; ')}. ` +
+        'Nothing was written, because an office this read could not see ' +
+        "would be overwritten with the app's seat fields.",
+    )
+  }
+
+  const unaccounted = batch.filter((id) => !accountedFor.has(id))
+  if (unaccounted.length > 0) {
+    throw new Error(
+      `HubSpot's Office Holder batch read accounted for ` +
+        `${batch.length - unaccounted.length} of ${batch.length} ids, and said ` +
+        `nothing about the rest: ${unaccounted.join(', ')}. Nothing was ` +
+        'written, because an id this read could not classify would be ' +
+        "written with the app's seat fields.",
+    )
+  }
 }
 
 const isNotFound = (error: unknown): boolean =>
@@ -295,6 +418,26 @@ const isNotFound = (error: unknown): boolean =>
   'category' in error.body &&
   error.body.category === OBJECT_NOT_FOUND
 
+/**
+ * The errors out of a thrown 404. The SDK hands a 4xx body back as the parsed
+ * object, which is the same `StandardError` HubSpot puts in a 207, but it does
+ * so through an untyped path, so this reads it as one and falls back to a single
+ * context-less error rather than guessing at ids.
+ */
+const notFoundErrorsFrom = (error: unknown): OfficeHolderBatchError[] => {
+  const body =
+    typeof error === 'object' && error !== null && 'body' in error
+      ? error.body
+      : undefined
+  const errors =
+    typeof body === 'object' && body !== null && 'errors' in body
+      ? body.errors
+      : undefined
+  return Array.isArray(errors) && errors.length > 0
+    ? errors.map(toBatchError)
+    : [toBatchError(body)]
+}
+
 // ── Candidates ──────────────────────────────────────────────────────────────
 
 type CandidateOffice = {
@@ -303,6 +446,10 @@ type CandidateOffice = {
   testModeCreatedAt: Date | null
   winSource: ElectedOfficeWinSource | null
   onboardingCompletedAt: Date | null
+  /** The Contact the sync links to, when the user has one stored. */
+  contactHubspotId: string | null
+  /** The Company of the campaign that won the office, when it has one. */
+  companyHubspotId: string | null
 }
 
 type CandidateSource = (ids: string[] | null) => Promise<CandidateOffice[]>
@@ -319,7 +466,8 @@ const createCandidateSource =
         id: true,
         winSource: true,
         onboardingCompletedAt: true,
-        user: { select: { email: true } },
+        user: { select: { email: true, metaData: true } },
+        campaign: { select: { data: true } },
         organization: { select: { testModeCreatedAt: true } },
       },
       orderBy: { id: Prisma.SortOrder.asc },
@@ -330,8 +478,22 @@ const createCandidateSource =
       testModeCreatedAt: office.organization.testModeCreatedAt,
       winSource: office.winSource,
       onboardingCompletedAt: office.onboardingCompletedAt,
+      contactHubspotId: hubspotIdOf(office.user?.metaData),
+      companyHubspotId: hubspotIdOf(office.campaign?.data),
     }))
   }
+
+/**
+ * `metaData.hubspotId` on a user and `data.hubspotId` on a campaign are the same
+ * field name in two JSON columns, and both are untyped at this point.
+ */
+const hubspotIdOf = (json: unknown): string | null => {
+  const id =
+    typeof json === 'object' && json !== null && 'hubspotId' in json
+      ? json.hubspotId
+      : undefined
+  return typeof id === 'string' && id.length > 0 ? id : null
+}
 
 /**
  * The sync's own skips, in the order it applies them, through the predicates it
@@ -367,10 +529,26 @@ const createSeatFieldSync =
   (officeId: string): Promise<void> =>
     service.syncElectedOffice(officeId, { sendSeatFields: true })
 
+/**
+ * The associations on these Office Holder records, keyed by office id. The sync
+ * links each record to a Contact and a Company and swallows a failure there
+ * (it logs and carries on), so a record can exist with no link and read as
+ * created. Returns null for an office whose links could not be read.
+ */
+type OfficeHolderLinks = (
+  records: { officeId: string; officeHolderId: string }[],
+) => Promise<Map<string, Set<string>>>
+
 interface BackfillDeps {
-  existingOfficeHolderIds(officeIds: string[]): Promise<Set<string>>
+  existingOfficeHolders(officeIds: string[]): Promise<Map<string, string>>
   candidates: CandidateSource
   sync(officeId: string): Promise<void>
+  links: OfficeHolderLinks
+}
+
+interface LinkProblem {
+  officeId: string
+  missing: string[]
 }
 
 interface SyncFailure {
@@ -389,17 +567,27 @@ interface BackfillReport {
   toCreate: string[]
   cappedByLimit: string[]
   attempted: string[]
+  foundOnRecheck: string[]
+  notAttempted: string[]
   unverified: boolean
   created: string[]
   stillMissing: string[]
   skippedBySync: { officeId: string; reason: string }[]
   unexplained: string[]
+  linksUnreadable: boolean
+  linkProblems: LinkProblem[]
   failures: SyncFailure[]
 }
 
 /**
  * Counts first, then writes, so the dry run prints the population an apply
  * would act on and the write loop is simply not entered.
+ *
+ * The counts come from one read over every candidate. The writes then read
+ * again, one batch at a time, immediately before writing that batch, because the
+ * app's own sync can create a record between the count and the write and the
+ * write would overwrite its seat fields. An office the re-read finds is dropped
+ * from the write and reported as `foundOnRecheck`.
  *
  * `--limit` orders the offices the sync would create first, so a small first
  * batch is a batch of real creates, and a skip never removes an office from the
@@ -411,8 +599,8 @@ const runBackfill = async (
 ): Promise<BackfillReport> => {
   const candidates = await deps.candidates(options.ids)
   const candidateIds = candidates.map(({ id }) => id)
-  const existing = await deps.existingOfficeHolderIds(candidateIds)
-  const missing = candidates.filter(({ id }) => !existing.has(id))
+  const existing = await deps.existingOfficeHolders(candidateIds)
+  const missing = candidates.filter(({ id }) => !existing.get(id))
   const skipReasonOf = new Map(
     missing.flatMap((office) => {
       const reason = syncSkipReason(office)
@@ -438,7 +626,7 @@ const runBackfill = async (
       ? requested.filter((id) => !matchedRequestedIds.includes(id))
       : [],
     candidates: candidateIds,
-    alreadyHasRecord: candidateIds.filter((id) => existing.has(id)),
+    alreadyHasRecord: candidateIds.filter((id) => existing.get(id)),
     missing: missing.map(({ id }) => id),
     wouldSkip: [...skipReasonOf].map(([officeId, reason]) => ({
       officeId,
@@ -447,50 +635,106 @@ const runBackfill = async (
     toCreate,
     cappedByLimit: ordered.slice(toCreate.length),
     attempted: [],
+    foundOnRecheck: [],
+    notAttempted: [],
     unverified: false,
     created: [],
     stillMissing: [],
     skippedBySync: [],
     unexplained: [],
+    linksUnreadable: false,
+    linkProblems: [],
     failures: [],
   }
   if (!options.apply || toCreate.length === 0) return report
 
+  const officeById = new Map(candidates.map((office) => [office.id, office]))
+  const attempted: string[] = []
+  const foundOnRecheck: string[] = []
+  const notAttempted: string[] = []
   const failures: SyncFailure[] = []
-  await pMap(
+
+  for (const [batchIndex, batch] of chunk(
     toCreate,
-    async (officeId) => {
-      try {
-        await deps.sync(officeId)
-      } catch (error) {
+    BATCH_READ_SIZE,
+  ).entries()) {
+    // Read this batch now, not at count time: an office the app's own sync
+    // wrote in between must not have its seat fields overwritten here.
+    const present = await deps
+      .existingOfficeHolders(batch)
+      .catch((error: unknown) => {
         failures.push({
-          officeId,
+          officeId: '(recheck read)',
           error: error instanceof Error ? error.message : String(error),
         })
-      }
-    },
-    { concurrency: CONCURRENCY },
-  )
+        return null
+      })
+    if (present === null) {
+      // Nothing from here on is written: writing without the read that makes
+      // the seat fields safe is the one thing this script will not do.
+      notAttempted.push(
+        ...chunk(toCreate, BATCH_READ_SIZE).slice(batchIndex).flat(),
+      )
+      break
+    }
+    foundOnRecheck.push(...batch.filter((id) => present.get(id)))
+    const targets = batch.filter((id) => !present.get(id))
+    attempted.push(...targets)
+
+    await pMap(
+      targets,
+      async (officeId) => {
+        try {
+          await deps.sync(officeId)
+        } catch (error) {
+          failures.push({
+            officeId,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        }
+      },
+      { concurrency: CONCURRENCY },
+    )
+  }
+
+  if (attempted.length === 0) {
+    return { ...report, foundOnRecheck, notAttempted, failures }
+  }
 
   // syncElectedOffice never throws, so a write that did not land is only
   // visible by reading the attempted ids back. A read that fails here must not
   // cost the report: the writes are already committed, so the run says it could
   // not verify rather than throwing away what it knows about them.
-  let created: Set<string> | null = null
+  let created: Map<string, string> | null = null
   try {
-    created = await deps.existingOfficeHolderIds(toCreate)
+    created = await deps.existingOfficeHolders(attempted)
   } catch (error) {
     failures.push({
       officeId: '(verify read)',
       error: error instanceof Error ? error.message : String(error),
     })
   }
-  const stillMissing = created ? toCreate.filter((id) => !created.has(id)) : []
+  if (notAttempted.length > 0) {
+    failures.push({
+      officeId: '(not attempted)',
+      error:
+        `${notAttempted.length} office(s) were left unwritten after a ` +
+        'failed recheck read',
+    })
+  }
+  const stillMissing = created ? attempted.filter((id) => !created.get(id)) : []
+  const { linksUnreadable, linkProblems } = created
+    ? await checkLinks(deps, officeById, attempted, created)
+    : { linksUnreadable: false, linkProblems: [] }
   return {
     ...report,
-    attempted: toCreate,
+    attempted,
+    foundOnRecheck,
+    notAttempted,
     unverified: created === null,
-    created: created ? toCreate.filter((id) => created.has(id)) : [],
+    linksUnreadable,
+    linkProblems,
+    created: created ? attempted.filter((id) => created.get(id)) : [],
     stillMissing,
     skippedBySync: stillMissing.flatMap((id) => {
       const reason = skipReasonOf.get(id)
@@ -499,6 +743,48 @@ const runBackfill = async (
     unexplained: stillMissing.filter((id) => !skipReasonOf.has(id)),
     failures,
   }
+}
+
+/**
+ * Which of the created records are missing a link the sync should have made.
+ *
+ * The sync links each record to the user's Contact and to the Company of the
+ * winning campaign, and catches a failure on either (service, after the upsert).
+ * So a record that exists can still be unlinked, and the create count alone
+ * would report it as finished. Only a link that had a target to begin with is
+ * checked: a user with no stored HubSpot id, or an office with no campaign
+ * Company, is expected to be one link short.
+ */
+const checkLinks = async (
+  deps: BackfillDeps,
+  officeById: Map<string, CandidateOffice>,
+  attempted: string[],
+  created: Map<string, string>,
+): Promise<{ linksUnreadable: boolean; linkProblems: LinkProblem[] }> => {
+  const records = attempted.flatMap((officeId) => {
+    const officeHolderId = created.get(officeId)
+    return officeHolderId ? [{ officeId, officeHolderId }] : []
+  })
+  if (records.length === 0) return { linksUnreadable: false, linkProblems: [] }
+
+  const present = await deps.links(records).catch(() => null)
+  if (present === null) return { linksUnreadable: true, linkProblems: [] }
+
+  const linkProblems = records.flatMap(({ officeId }) => {
+    const office = officeById.get(officeId)
+    const linked = present.get(officeId)
+    if (!office || !linked) return []
+    const missing = [
+      ...(office.contactHubspotId && !linked.has(office.contactHubspotId)
+        ? ['Contact']
+        : []),
+      ...(office.companyHubspotId && !linked.has(office.companyHubspotId)
+        ? ['Company']
+        : []),
+    ]
+    return missing.length > 0 ? [{ officeId, missing }] : []
+  })
+  return { linksUnreadable: false, linkProblems }
 }
 
 // ── Output ──────────────────────────────────────────────────────────────────
@@ -593,6 +879,42 @@ const formatReport = (report: BackfillReport, apply: boolean): string[] => {
         lines.push(`    ${officeId}: ${error}`)
       }
     }
+    if (report.foundOnRecheck.length > 0) {
+      lines.push(
+        `  found on the read before writing, so left alone ` +
+          `(${report.foundOnRecheck.length}):`,
+      )
+      for (const id of report.foundOnRecheck) lines.push(`    ${id}`)
+    }
+    if (report.notAttempted.length > 0) {
+      lines.push(
+        `  NOT ATTEMPTED after a failed read (${report.notAttempted.length}):`,
+      )
+      for (const id of report.notAttempted) lines.push(`    ${id}`)
+      lines.push(
+        '    Nothing was written for these. Re-run without --apply to see ' +
+          'them again, then --apply.',
+      )
+    }
+    if (report.linksUnreadable) {
+      lines.push(
+        '  links: could not be read, so a created record may be missing its ' +
+          'Contact or Company link and still be counted above',
+      )
+    }
+    if (report.linkProblems.length > 0) {
+      lines.push(
+        `  created but missing a link (${report.linkProblems.length}):`,
+      )
+      for (const { officeId, missing } of report.linkProblems) {
+        lines.push(`    ${officeId}: no ${missing.join(' or ')} link`)
+      }
+      lines.push(
+        '    The sync logs a link failure and carries on, so these need the ' +
+          'office written again (or the link made by hand) before the data ' +
+          'platform sees a complete record.',
+      )
+    }
     if (report.cappedByLimit.length > 0) {
       lines.push(
         `  left for a later run by --limit: ${report.cappedByLimit.length}`,
@@ -618,17 +940,30 @@ const formatReport = (report: BackfillReport, apply: boolean): string[] => {
   return lines
 }
 
-// AppModule is deliberately not used: it registers every scheduled job and the
-// SQS consumer. Only what the sync reaches is imported, and the HubSpot client
-// is provided directly rather than through CrmModule, whose controller pulls a
-// graph this script has no use for.
-@Module({
-  imports: [loggerModule, PrismaModule, ElectionsModule],
-  providers: [HubspotService, CrmOfficeHolderService, OrganizationsService],
-})
-class OfficeHolderBackfillModule {}
+/**
+ * AppModule is deliberately not used: it registers every scheduled job and the
+ * SQS consumer. Only what the sync reaches is imported, and the HubSpot client
+ * is provided directly rather than through CrmModule, whose controller pulls a
+ * graph this script has no use for.
+ *
+ * `ElectionsModule` is imported here rather than at the top of the file, and
+ * that is deliberate. Its graph throws at import time on a missing vendor key
+ * (`MAILGUN_API_KEY` today), and a static import would hand a non-prod run that
+ * error instead of the prod-environment refusal this script exists to give it.
+ * `OrganizationsService` needs it for the office context read.
+ */
+const createModule = async () => {
+  const { ElectionsModule } = await import('../elections/elections.module.js')
+  @Module({
+    imports: [loggerModule, PrismaModule, ElectionsModule],
+    providers: [HubspotService, CrmOfficeHolderService, OrganizationsService],
+  })
+  class OfficeHolderBackfillModule {}
+  return OfficeHolderBackfillModule
+}
 
 const main = async (): Promise<void> => {
+  requireProdEnvironment()
   const args = parseArgs(process.argv.slice(2))
   const config = requireOfficeHolderSyncConfig()
   // Set before Nest boots: PrismaService reads it when it constructs.
@@ -638,22 +973,25 @@ const main = async (): Promise<void> => {
       `${args.apply ? 'APPLY' : 'DRY RUN'}.`,
   )
 
-  const app = await NestFactory.createApplicationContext(
-    OfficeHolderBackfillModule,
-    { logger: ['error', 'warn'] },
-  )
+  const app = await NestFactory.createApplicationContext(await createModule(), {
+    logger: ['error', 'warn'],
+  })
 
   try {
     const report = await runBackfill(
       {
-        existingOfficeHolderIds: (ids) =>
-          findExistingOfficeHolderIds(
+        existingOfficeHolders: (ids) =>
+          findExistingOfficeHolders(
             createHubspotBatchReader(app.get(HubspotService)),
             config.objectTypeId,
             ids,
           ),
         candidates: createCandidateSource(app.get(PrismaService)),
         sync: createSeatFieldSync(app.get(CrmOfficeHolderService)),
+        links: createAssociationReader(
+          app.get(HubspotService),
+          config.objectTypeId,
+        ),
       },
       args,
     )
@@ -662,7 +1000,10 @@ const main = async (): Promise<void> => {
     if (
       report.failures.length > 0 ||
       report.unexplained.length > 0 ||
-      report.unverified
+      report.unverified ||
+      report.linksUnreadable ||
+      report.linkProblems.length > 0 ||
+      report.notAttempted.length > 0
     ) {
       process.exitCode = 1
     }
@@ -671,8 +1012,6 @@ const main = async (): Promise<void> => {
   }
 }
 
-// Only when invoked directly: under vitest this file is imported for its
-// exports and must not boot a Nest app or reach for credentials.
 if (require.main === module) {
   main().catch((error: unknown) => {
     console.error(
