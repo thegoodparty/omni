@@ -62,7 +62,7 @@ the design, the quality report card is the only quality surface, so the
 `OrdinanceCodeRecord` holds either engine's provenance: a nullable `agentRunId`
 beside the nullable `experimentRunId`, and nullable `artifactBucket`/`artifactKey`
 because a gp-api run keeps its output on the `AgentRun` row and publishes nothing
-to S3 (`docs/adr/2026-12-01-ordinance-agent-runs-on-gp-api.md`).
+to S3 (`docs/adr/2026-12-02-ordinance-agent-runs-on-gp-api.md`).
 
 - **Readers ask the record which engine wrote it.** `readArtifactToc` reads the
   TOC from S3 when the record has coordinates and from `AgentRun.artifact`
@@ -70,7 +70,7 @@ to S3 (`docs/adr/2026-12-01-ordinance-agent-runs-on-gp-api.md`).
 - **The gates read both tables.** `onElectedOfficeCreated`, the refresh job's
   in-flight check and `selectOrgsNeedingRun` all query `AgentRun` **and**
   `ExperimentRun` by org and agent name, which is what
-  [ADR-2026-11-25](../../../docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md)
+  [ADR-2026-11-25](../../../../docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md)
   requires: a one-table gate finds nothing after a revert and dispatches a
   duplicate paid run.
 - **The agent is the instruction with this engine's runtime.** Input in the first
@@ -90,6 +90,19 @@ to S3 (`docs/adr/2026-12-01-ordinance-agent-runs-on-gp-api.md`).
   a 50 MB cap and parses the text layer on a `worker_threads` thread, because
   pdfjs disables its own worker on Node. A scan with no text layer is `no_text`,
   never OCR'd.
+- **Three parses at once per process, and that is a memory bound, not an agent
+  cap.** `agentRun`'s fleet-wide 100 counts runs to hold token flow against
+  provider rate limits, on the assumption that a running run costs memory only
+  for its conversation. A PDF read costs more than that: across 1002 real code
+  PDFs the largest is 38 MB (p99 16.7 MB), and one read of it peaked near 281 MB
+  of RSS. So `readCodePdf` queues through `p-limit(3)`, transfers the buffer to
+  the worker instead of copying it, and gives the worker a 512 MB heap ceiling
+  so a pathological file fails its own read rather than the task. The test in
+  `pdfText.concurrency.test.ts` holds the limiter to that number, and
+  `pdfText.util.test.ts` fails if the limit times the measured worst read stops
+  fitting the task's budget. Revisit with
+  [ADR-2026-11-19](../../../../docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md)
+  if code PDFs start arriving far larger or a task still OOMs.
 - **The guards did not move.** The advisory lock, the same-run replay no-op, the
   older-run-wins guard (across both engines' links), never-regress and the
   `verifiedAt` clamp live in `persistRecord`, reached from either engine.

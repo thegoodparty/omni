@@ -34,7 +34,7 @@ health probe waits. A scan with no text layer is a failure value, never OCR.
 `OrdinanceCodeRecord` keeps holding either engine's provenance — the nullable
 `agentRunId` beside the nullable `experimentRunId` and the nullable S3 pointer
 pair that landed in the compatibility release one deploy ahead
-(`2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md`). This PR carries no
+(2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md). This PR carries no
 schema. The dispatch gates and the refresh selection read **both** run tables by
 org and agent name, which is what makes the rollback in
 `2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md` safe: a one-table

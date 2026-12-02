@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads'
+import pLimit from 'p-limit'
 
 // The text layer of a PDF, parsed on a thread of its own.
 //
@@ -61,13 +62,47 @@ run().then(
 )
 `
 
-// A copy, because a transfer would detach the caller's buffer and a view is
-// not transferable. `slice` of a Buffer's ArrayBuffer is always an ArrayBuffer.
-const copyOf = (bytes: Uint8Array): ArrayBuffer => {
+// The buffer handed to the worker by transfer, so the bytes move instead of
+// being copied. The caller must not read `bytes` afterwards, which holds for an
+// HTTP body read once. A view into a larger buffer is copied, because
+// transferring it would detach a buffer its owner still holds.
+const transferableOf = (bytes: Uint8Array): ArrayBuffer => {
+  const whole =
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength &&
+    bytes.buffer instanceof ArrayBuffer
+  if (whole) return bytes.buffer
   const copy = new ArrayBuffer(bytes.byteLength)
   new Uint8Array(copy).set(bytes)
   return copy
 }
+
+// Heap ceiling for one parse. Node's default is the task's whole heap, so a
+// pathological file would take the task down instead of failing its own read.
+export const PDF_PARSE_HEAP_MB = 512
+
+// How many PDFs this process parses at once. This is NOT a second agent cap:
+// `agentRun`'s fleet-wide 100 counts runs to hold token flow against provider
+// rate limits, and it assumes a running run costs memory only for its
+// conversation (docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md).
+// A read here holds the document's bytes plus the parse, which that assumption
+// did not size for: the largest real code PDF found is 38 MB and one read of it
+// peaked near 281 MB. So this bounds memory per read, not agent capacity, and
+// three at once is ~850 MB on a 4 GB task that also serves live traffic.
+// Revisit with the ADR if code PDFs start arriving far larger, or if a task
+// still OOMs.
+export const MAX_CONCURRENT_PARSES = 3
+
+// What one read of the largest real code PDF measured: 38 MB fetched, and RSS
+// rising ~281 MB once the transfer and the parse are done. The limit is only
+// safe in company with this number, so the two are checked together.
+export const WORST_READ_BYTES = 300 * 1024 * 1024
+
+// The task's whole memory (deploy/components/service.ts), less what the 100
+// `agentRun` conversations and live API traffic already use on it.
+export const TASK_PDF_BUDGET_BYTES = 1024 * 1024 * 1024
+
+const parseLimit = pLimit(MAX_CONCURRENT_PARSES)
 
 type WorkerMessage =
   | { ok: true; value: PdfTextResult }
@@ -84,14 +119,30 @@ export const readPdfText = (
     return Promise.resolve({ ok: false, reason: 'timeout', message: 'aborted' })
   }
 
+  // A queued caller can be cancelled while it waits, so the signal is checked
+  // again inside the slot, before a worker is started for it.
+  return parseLimit(() => parseInWorker(bytes, options))
+}
+
+const parseInWorker = (
+  bytes: Uint8Array,
+  options: {
+    deadlineMs?: number
+    signal?: AbortSignal
+  },
+): Promise<PdfTextOutcome> => {
+  if (options.signal?.aborted) {
+    return Promise.resolve({ ok: false, reason: 'timeout', message: 'aborted' })
+  }
+
+  const buffer = transferableOf(bytes)
   const worker = new Worker(WORKER_SOURCE, {
     eval: true,
     // The API preloads its telemetry SDK; a short-lived parser must not.
     execArgv: [],
-    workerData: {
-      bytes: copyOf(bytes),
-      maxPages: MAX_PAGES_PER_PARSE,
-    },
+    resourceLimits: { maxOldGenerationSizeMb: PDF_PARSE_HEAP_MB },
+    workerData: { bytes: buffer, maxPages: MAX_PAGES_PER_PARSE },
+    transferList: [buffer],
   })
 
   let settled = false
