@@ -109,6 +109,18 @@ describe('ScaleToWinCampaignService', () => {
     expect(http.post).not.toHaveBeenCalled()
   })
 
+  it('rejects a contact field name Scale to Win would refuse', async () => {
+    await expect(
+      service.copy(TEMPLATE_ID, {
+        name: 'Panel wave',
+        script: 'Hi',
+        sendingPhoneNumber: '+16122388359',
+        contactFields: ['first-name'],
+      }),
+    ).rejects.toBeInstanceOf(z.ZodError)
+    expect(http.post).not.toHaveBeenCalled()
+  })
+
   it('surfaces a copy 4xx with its Scale to Win code', async () => {
     http.post.mockReturnValue(
       throwError(() =>
@@ -162,8 +174,26 @@ describe('ScaleToWinCampaignService', () => {
     http.post.mockReturnValue(
       of(
         ok({
-          messages: [{ status: 'SENT', providerErrorCode: null }],
-          errors: [],
+          messages: [
+            {
+              id: 'm-1',
+              campaignScriptVariantId: 'v1',
+              contactPhoneNumber: '+15555550100',
+              text: 'Hi Preview',
+              segments: 1,
+              type: 'SMS',
+              deliveryReportAt: null,
+              status: null,
+              providerErrorCode: null,
+            },
+          ],
+          errors: [
+            {
+              phoneNumber: '+15555550100',
+              scriptVariantId: 'v2',
+              error: 'Rejected by provider',
+            },
+          ],
         }),
       ),
     )
@@ -180,8 +210,14 @@ describe('ScaleToWinCampaignService', () => {
       sampleContactData: { first_name: 'Preview' },
     })
     expect(preview).toEqual({
-      messages: [{ status: 'SENT', providerErrorCode: null }],
-      errors: [],
+      messages: [{ status: null, providerErrorCode: null }],
+      errors: [
+        {
+          phoneNumber: '+15555550100',
+          scriptVariantId: 'v2',
+          error: 'Rejected by provider',
+        },
+      ],
     })
   })
 

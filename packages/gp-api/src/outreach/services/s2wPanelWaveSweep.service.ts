@@ -73,9 +73,9 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
     ) {
       return
     }
-    // Dev reaches Scale to Win only through the vendor mock. Dev put back in
-    // live mode (the VENDOR_MODE rollback lever) would call the real host, so
-    // the sweep stays off there.
+    // Dev reaches the S2W sandbox through LIVE_VENDORS while VENDOR_MODE
+    // stays mock. Dev put back in live mode (the VENDOR_MODE rollback lever)
+    // turns every vendor live, so the sweep stays off there.
     if (!VENDOR_CRONS_ENABLED) return
 
     const rows = await this.model.findMany({
