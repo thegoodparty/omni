@@ -169,6 +169,54 @@ describe('Serve text drafts', () => {
     ).toMatchObject({ name: 'Renamed', imageUrl: IMAGE_URL })
   })
 
+  it('swaps in a new image and deletes the one it replaced', async () => {
+    const created = await postDraft(textForm())
+    const newUrl = `https://${ASSET_DOMAIN}/serve-text/office/draft/new.png`
+    uploadFile.mockResolvedValueOnce(newUrl)
+    const form = textForm({ name: 'Renamed' })
+
+    const res = await service.client.put(
+      `/v1/outreach/serve/drafts/${created.data.id}`,
+      form,
+      { headers: { 'x-organization-slug': slug, ...form.getHeaders() } },
+    )
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(
+      await service.prisma.outreach.findUniqueOrThrow({
+        where: { id: created.data.id },
+      }),
+    ).toMatchObject({ imageUrl: newUrl })
+    expect(deleteObject).toHaveBeenCalledWith(
+      ASSET_DOMAIN,
+      'serve-text/office/draft/image.png',
+    )
+  })
+
+  it('deletes the new upload when the draft can no longer be saved', async () => {
+    const created = await postDraft(textForm())
+    await service.prisma.outreach.update({
+      where: { id: created.data.id },
+      data: { status: OutreachStatus.pending_payment },
+    })
+    const newUrl = `https://${ASSET_DOMAIN}/serve-text/office/draft/new.png`
+    uploadFile.mockResolvedValueOnce(newUrl)
+    deleteObject.mockClear()
+    const form = textForm()
+
+    const res = await service.client.put(
+      `/v1/outreach/serve/drafts/${created.data.id}`,
+      form,
+      { headers: { 'x-organization-slug': slug, ...form.getHeaders() } },
+    )
+
+    expect(res.status).toBe(HttpStatus.CONFLICT)
+    expect(deleteObject).toHaveBeenCalledWith(
+      ASSET_DOMAIN,
+      expect.stringMatching(new RegExp(`^serve-text/${slug}/draft/`)),
+    )
+  })
+
   it('is behind the Serve texting rollout', async () => {
     isFeatureEnabled.mockResolvedValue(false)
 
@@ -179,9 +227,21 @@ describe('Serve text drafts', () => {
   })
 
   it('is refused on the campaign drafts route', async () => {
+    await service.prisma.campaign.create({
+      data: {
+        organizationSlug: slug,
+        userId: service.user.id,
+        slug,
+        isPro: true,
+        details: {},
+        data: {},
+      },
+    })
+
     const res = await postDraft(textForm(), '/v1/outreach/drafts')
 
-    expect(res.status).not.toBe(HttpStatus.CREATED)
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(JSON.stringify(res.data)).toContain('Texting drafts here are p2p')
     expect(
       await service.prisma.outreach.count({
         where: { outreachType: OutreachType.text, status: 'draft' },
