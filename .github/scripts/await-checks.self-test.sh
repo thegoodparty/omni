@@ -222,6 +222,50 @@ run_gate "$k" EVENT=push AWAIT_CANCEL_CMD="$k/cancel.sh" AWAIT_CANCEL_SETTLE_SEC
 check 1 'a red tip cancels nothing and reports the read fault' \
   'Could not read checks' 'Superseded'
 
+# The red paths of the superseded rule, which only a push can reach. Both send
+# display text into the failure message, so they also pin that the names handed
+# to superseded_state stay bare: an entry with a space in it splits into words
+# that match no workflow, and the rule then answers "wait" for the whole hour.
+l="$work/l"
+fixture_runs_all "$l" '{"workflow_runs":[]}'
+fixture_check_runs "$l"
+all_green_check_runs "$l"
+for wf in $REQUIRED; do
+  [ "$wf" = gp-api.yml ] && continue
+  printf '{"workflow_runs":[{"status":"completed","conclusion":"failure"}]}\n' |
+    fixture_runs "$l" "$wf"
+done
+fixture_body "$l" main "{\"sha\":\"$tip\"}"
+fixture_body "$l" "compare/$sha/$tip" '{"status":"ahead"}'
+fixture_tip_green "$l" success
+cancel_stub "$l"
+run_gate "$l" EVENT=push AWAIT_CANCEL_CMD="$l/cancel.sh" AWAIT_CANCEL_SETTLE_SECONDS=0
+check 1 'a red listing whose tip passed cancels as superseded' \
+  'the failed checks passed there' 'Dev checks failed'
+if [ -s "$l/cancelled" ]; then
+  echo "ok   cancel invoked: $(cat "$l/cancelled")"
+else
+  echo "FAIL cancel was never invoked"
+  failures=$((failures + 1))
+fi
+
+m="$work/m"
+fixture_runs_all "$m" '{"workflow_runs":[]}'
+fixture_check_runs "$m" "Validate (gp-api)" completed failure
+fixture_body "$m" main "{\"sha\":\"$tip\"}"
+fixture_body "$m" "compare/$sha/$tip" '{"status":"ahead"}'
+fixture_tip_green "$m" success
+cancel_stub "$m"
+run_gate "$m" EVENT=push AWAIT_CANCEL_CMD="$m/cancel.sh" AWAIT_CANCEL_SETTLE_SECONDS=0
+check 1 'a red check run whose tip passed cancels as superseded' \
+  'the failed checks passed there' 'Dev checks failed'
+if [ -s "$m/cancelled" ]; then
+  echo "ok   cancel invoked: $(cat "$m/cancelled")"
+else
+  echo "FAIL cancel was never invoked"
+  failures=$((failures + 1))
+fi
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)"
   exit 1

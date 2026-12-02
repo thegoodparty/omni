@@ -176,7 +176,12 @@ check_run_state() { # $1 check-runs TSV, $2 workflow
 # Cancelling is safe because no deploy has started yet.
 #
 # Prints "no", "wait", or "yes <tip sha>".
-superseded_state() { # entries are workflow names, an optional "(...)" suffix is ignored
+#
+# Every argument is a bare workflow name. It is called unquoted, so a caller
+# that passed display text here would split it into names that match no
+# workflow and always answer "wait" - which is why the loop keeps the names
+# apart from the messages it prints.
+superseded_state() {
   [ "$EVENT" = "push" ] || { echo no; return; }
   local tip status wf summary
   tip="$(api_body main "repos/$REPO/commits/main" | jq -r '.sha // ""' 2>/dev/null || true)"
@@ -216,7 +221,8 @@ cancel_superseded() { # $1 tip sha, $2 what was wrong here
 declare -A blind_passes=()
 while :; do
   pending=0
-  failed=""
+  failed=""      # "<wf>(<why>)", for the failure text
+  failed_wfs=""  # the same workflows, bare, for the superseded check
   blind=""       # "<wf> (<why the listing said nothing>)", for the failure text
   blind_wfs=""   # the same workflows, bare, for the superseded check
   blind_count=0
@@ -248,6 +254,7 @@ while :; do
         pending=$((pending+1))
       elif [ "$succeeded" -eq 0 ]; then
         failed="$failed $wf($seen)"
+        failed_wfs="$failed_wfs $wf"
       fi
       continue
     fi
@@ -277,6 +284,7 @@ while :; do
         # does not become less real because the listing cannot see it.
         blind_passes[$wf]=0
         failed="$failed $wf(check runs: failure)"
+        failed_wfs="$failed_wfs $wf"
         ;;
       *)
         # absent (nothing registered yet) or the second source is unreadable
@@ -292,7 +300,7 @@ while :; do
 
   if [ -n "$failed" ]; then
     # shellcheck disable=SC2086
-    state=$(superseded_state $failed)
+    state=$(superseded_state $failed_wfs)
     case "$state" in
       yes\ *)
         cancel_superseded "${state#yes }" "the failed checks"
