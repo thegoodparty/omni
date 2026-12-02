@@ -153,6 +153,47 @@ describe('POST /draft (AI draft)', () => {
     )
   })
 
+  it.each([
+    { mode: 'Win', path: '/v1/outreach/email/draft', headers: winHeaders },
+    {
+      mode: 'Serve',
+      path: '/v1/outreach/serve/email/draft',
+      headers: serveHeaders,
+    },
+  ])(
+    'polishes a $mode draft with no subject yet and writes one',
+    async ({ path, headers }) => {
+      const res = await post(
+        path,
+        draftRequest({
+          layout: 'photo_letter',
+          currentDraft: { ...aiDraftReply, subject: '', body2: null },
+        }),
+        headers(),
+      )
+      expect(res.status).toBe(HttpStatus.CREATED)
+      expect(res.data.subject).toBe('Join us Thursday')
+      expect(res.data.content.subject).toBe('Join us Thursday')
+      const [call] = jsonCompletion.mock.calls[0] ?? []
+      expect(String(call.messages[1].content)).toContain(
+        'The subject is empty. Write one',
+      )
+      expect(
+        call.schema.safeParse({ ...aiDraftReply, subject: '', body2: null })
+          .success,
+      ).toBe(false)
+    },
+  )
+
+  it('leaves a written subject to the light edit', async () => {
+    await post(
+      '/v1/outreach/email/draft',
+      draftRequest({ currentDraft: aiDraftReply }),
+      winHeaders(),
+    )
+    expect(promptsOf()).not.toContain('The subject is empty')
+  })
+
   it('asks for a button only for a clear online action', async () => {
     await post('/v1/outreach/email/draft', draftRequest(), winHeaders())
     const system = String(jsonCompletion.mock.calls[0]?.[0].messages[0].content)
