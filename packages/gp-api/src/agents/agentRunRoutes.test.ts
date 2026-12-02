@@ -242,6 +242,32 @@ describe('compliance_setup', () => {
     ).rejects.toThrow(/Clerk id/)
     expect(await service.prisma.experimentRun.count()).toBe(0)
   })
+
+  it("starts gp-api's own agent from the same input", async () => {
+    await asTestOwner()
+    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
+
+    const res = await startRun('compliance_setup', COMPLIANCE_INPUT)
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const run = await service.prisma.agentRun.findUniqueOrThrow({
+      where: { id: res.data.runId },
+    })
+    expect(run.agentName).toBe('compliance_setup')
+    expect(run.organizationSlug).toBe(ORG_SLUG)
+    expect(run.status).toBe(AgentRunStatus.queued)
+    expect(run.input).toEqual({
+      organizationSlug: ORG_SLUG,
+      campaignId: 1,
+      tcrComplianceId: 'ckkj2l38s0000xtn9xmfz8bbm',
+      candidateLastName: 'Smith',
+      electionDate: '2027-11-02',
+      domainBudgetCapUsd: 10,
+      resumeAttempts: 0,
+    })
+    expect(await service.prisma.experimentRun.count()).toBe(0)
+    expect(sqsMock.commandCalls(SendMessageCommand)).toHaveLength(0)
+  })
 })
 
 describe('on gp-api', () => {

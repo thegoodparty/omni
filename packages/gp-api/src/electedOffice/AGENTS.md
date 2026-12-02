@@ -4,16 +4,15 @@ An elected official's seat in Serve. Each `ElectedOffice` owns an
 `eo-<id>` organization (`organizationSlug`); deleting that org cascades the
 office and everything either of them owns.
 
-| File                                  | What                                                                                          |
-| ------------------------------------- | --------------------------------------------------------------------------------------------- |
+| File                                  | What                                                                                           |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `services/electedOffice.service.ts`   | `create` (idempotent per user and per campaign, non-overlapping terms) and `update`            |
-| `services/winOffice.service.ts`       | Dormant offices for wins, offices prepared ahead of a result, the daily sweep                 |
+| `services/winOffice.service.ts`       | Dormant offices for wins, offices prepared ahead of a result, the daily sweep                  |
 | `util/winOffice.util.ts`              | `campaignWinState`: what a campaign's result says and which source said it; `canPrepareOffice` |
 | `util/electedOffice.util.ts`          | `isPreparedOffice`: the one predicate for "prepared, so invisible"                             |
-| `services/winTerm.service.ts`         | A winner's term from their BallotReady office-holder record                                   |
-| `services/crmOfficeHolder.service.ts` | HubSpot Office Holder sync on every office write                                              |
-| `electedOffice.controller.ts`         | `/v1/elected-office`; `PUT /:id` with `onboardingCompletedAt` is the pledge                   |
-| `backfillOfficeHolders.cli.ts`        | One-off: Office Holders for the offices that predate the HubSpot sync. Prod only              |
+| `services/winTerm.service.ts`         | A winner's term from their BallotReady office-holder record                                    |
+| `services/crmOfficeHolder.service.ts` | HubSpot Office Holder sync on every office write                                               |
+| `electedOffice.controller.ts`         | `/v1/elected-office`; `PUT /:id` with `onboardingCompletedAt` is the pledge                    |
 
 ## Dormant until the pledge
 

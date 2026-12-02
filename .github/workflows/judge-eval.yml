@@ -256,6 +256,10 @@ jobs:
           JUDGE_REQUIRE_PAIRWISE: 'true'
           JUDGE_RESULTS_FILE: ${{ runner.temp }}/judge-eval-results.json
           JUDGE_TABLE_FILE: ${{ runner.temp }}/judge-eval-verdicts.md
+          # Where a suite file leaves the reason it stopped the invocation, so a
+          # file still queued in the same Vitest run starts nothing. Outside the
+          # workspace, so it is not mistaken for a result to upload.
+          JUDGE_STOP_FILE: ${{ runner.temp }}/judge-stopped.json
         run: |
           set -euo pipefail
           mapfile -t pairwise < <(git grep -l 'definePairwiseAgentEvalSuite' -- 'packages/gp-api/src/*.eval.ts')

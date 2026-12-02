@@ -163,6 +163,8 @@ const ConstituentOutreachContent = () => {
   // A saved email draft reopens in its own EmailFlow, keyed by id, since the
   // flow reads its draft once on mount.
   const [emailDraft, setEmailDraft] = useState<EmailDraft | null>(null)
+  // A send copied into a new draft, read once by its own EmailFlow.
+  const [emailCopy, setEmailCopy] = useState<EmailDraft | null>(null)
   const { errorSnackbar } = useSnackbar()
   // A draft read before the letter flag resolves waits for it: deciding on
   // `enabled` alone would refuse a letter draft the editor can open.
@@ -426,7 +428,8 @@ const ConstituentOutreachContent = () => {
   const openingDuplicateRef = useRef(false)
   const canDuplicate = (row: HistoryRow) =>
     row.outreachType === OUTREACH_TYPES.nativePhoneBanking ||
-    (smsMounted && row.outreachType === OUTREACH_TYPES.text)
+    (smsMounted && row.outreachType === OUTREACH_TYPES.text) ||
+    (emailMounted && isEmailRow(row))
   const handleDuplicate = (row: HistoryRow) => {
     if (!canDuplicate(row) || openingDuplicateRef.current) return
     openingDuplicateRef.current = true
@@ -434,6 +437,19 @@ const ConstituentOutreachContent = () => {
     const failed = () => {
       openingDuplicateRef.current = false
       errorSnackbar("Couldn't duplicate this outreach. Please try again.")
+    }
+    if (isEmailRow(row)) {
+      clientRequest('GET /v1/outreach/serve/email/:id', {
+        id: String(row.id),
+      }).then(({ data }) => {
+        openingDuplicateRef.current = false
+        if (!editsInFlow(data, emailLetterFlag.enabled)) {
+          errorSnackbar("This email can't be copied here yet.")
+          return
+        }
+        setEmailCopy(data)
+      }, failed)
+      return
     }
     fetchServeOutreachDetail(row.id).then((detail) => {
       seedOutreachDetail(detail)
@@ -613,6 +629,18 @@ const ConstituentOutreachContent = () => {
             void refetchOutreaches()
           }}
           surface={SERVE_EMAIL_SURFACE}
+        />
+      )}
+      {emailCopy && (
+        <EmailFlow
+          key={`copy-${emailCopy.id}`}
+          open
+          onClose={() => {
+            setEmailCopy(null)
+            void refetchOutreaches()
+          }}
+          surface={SERVE_EMAIL_SURFACE}
+          duplicateOf={emailCopy}
         />
       )}
       {emailDraft && (

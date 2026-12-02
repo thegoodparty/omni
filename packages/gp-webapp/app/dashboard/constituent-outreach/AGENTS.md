@@ -73,8 +73,12 @@ byte-identical when they're omitted):
   `PATCH /v1/outreach/:id/archive` is already `organizationSlug`-scoped.
 - **The row menu is Win's** (`rowActions` + the drawer's `initialAction`
   and `onDuplicate`, `outreach/AGENTS.md` § Duplicate and the row menu),
-  wired here with Serve's detail route. Duplicate covers phone banking, and
-  texts only while the SMS flow is mounted; robocall is not a Serve channel.
+  wired here with Serve's detail route. Duplicate covers phone banking,
+  texts only while the SMS flow is mounted, and emails only while the email
+  flow is: an email copy reads `GET /v1/outreach/serve/email/:id` and mounts
+  its own `EmailFlow` with `duplicateOf`, refusing with a snackbar, as the
+  draft resume does, a `photo_letter` send while Serve's letter editor flag
+  is off. Robocall is not a Serve channel.
   Footer actions read `getHistoryStatusLabel(row, null, true)`, and a draft's
   way forward goes through `resumeDraftRow`, as the drawer's does.
 

@@ -579,6 +579,52 @@ describe('readVerdict', () => {
     expect(verdict.label).toBe('WORSE')
   })
 
+  it('keeps a verdict when nothing was stopped', () => {
+    const verdict = readVerdict({
+      cases: [readCaseVerdict({ caseId: 'a1', readings: [none, none, none] })],
+      notJudged: 0,
+    })
+    expect(verdict.label).toBe('NO DIFFERENCE FOUND')
+    expect(verdict.stopped).toBeUndefined()
+  })
+
+  it.each(['WORSE', 'BETTER', 'NO DIFFERENCE FOUND'] as const)(
+    "is CAN'T JUDGE and not %s when the run stopped",
+    (label) => {
+      const stopped = {
+        side: 'grader' as const,
+        caseId: 'a2',
+        reason: "the grader's provider refused its credentials (401)",
+      }
+      const readings =
+        label === 'WORSE'
+          ? rechecked({
+              first: [worse(), worse(), worse()],
+              second: [worse(), worse(), worse()],
+            })
+          : label === 'BETTER'
+            ? readCaseVerdict({
+                caseId: 'a1',
+                readings: [
+                  reading(1, [change('specificity', 'better')]),
+                  reading(2, [change('specificity', 'better')]),
+                  none,
+                ],
+              })
+            : readCaseVerdict({ caseId: 'a1', readings: [none, none, none] })
+      const verdict = readVerdict({
+        cases: [readings],
+        notJudged: 0,
+        stopped,
+      })
+      expect(verdict.label).toBe("CAN'T JUDGE")
+      expect(verdict.stopped).toEqual(stopped)
+      // What it managed to grade is still reported: the evidence is not thrown
+      // away, it just no longer decides anything.
+      expect(verdict.judged).toBe(readings.judged)
+    },
+  )
+
   it('names the case and criterion in the confirmed evidence', () => {
     const verdict = readVerdict({
       cases: [
