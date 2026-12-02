@@ -57,6 +57,8 @@ export const rowFooterActions = ({
   // The Win text preview and edit flag, which gates Edit message.
   editMessageOn: boolean
   // A phone banking list's calls so far, when its detail is already read.
+  // Unread, the list reads as Call this list, the drawer's word for a list
+  // nobody has called yet.
   peopleCalled?: number
 }): RowFooterAction[] => {
   if (row.archivedAt) return []
@@ -102,7 +104,7 @@ export const rowFooterActions = ({
       return [
         {
           kind: 'continueCalling',
-          label: continueLabel('phoneBanking', peopleCalled ?? 1),
+          label: continueLabel('phoneBanking', peopleCalled ?? 0),
         },
       ]
     }
