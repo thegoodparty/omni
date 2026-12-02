@@ -607,6 +607,10 @@ export {
 } from './campaigns/Organization.schema'
 export { cityFromDistrictName, cityNameCase } from './campaigns/DistrictCity'
 export { isStateCode } from './campaigns/StateCode'
+export {
+  CampaignVoterContactsSchema,
+  type CampaignVoterContacts,
+} from './campaigns/CampaignVoterContacts.schema'
 export { campaignWasEverPro } from './campaigns/CampaignEverPro'
 export { PLAN_PRICING } from './payments/PlanPricing.const'
 export { planEndsAt, planLastDay } from './payments/PlanEndsAt'
@@ -1220,7 +1224,9 @@ export * from './ordinances/redline'
 export { P2P_SCRIPT_MAX_LENGTH } from './outreach/OutreachScript.const'
 export * from './outreach/PanelRepliesUploaded.schema'
 export {
+  EMAIL_CLASSIC_THEMES,
   EMAIL_LAYOUTS,
+  EMAIL_LETTER_THEMES,
   EMAIL_THEMES,
   EmailLayoutKeySchema,
   EmailThemeKeySchema,
@@ -1240,6 +1246,10 @@ export {
   EMAIL_MERGE_TAGS,
   EMAIL_PARAGRAPH_MAX_LENGTH,
   EMAIL_PREVIEW_TEXT_MAX_LENGTH,
+  EMAIL_PROFILE_URL_HOSTS,
+  isEmailProfileUrl,
+  EMAIL_SIGNATURE_NAME_MAX_LENGTH,
+  EMAIL_SIGNATURE_OFFICE_MAX_LENGTH,
   EmailBlockDraftSchema,
   EmailBlockSchema,
   type EmailBlock,
@@ -1247,6 +1257,7 @@ export {
   type EmailBlockType,
 } from './outreach/EmailBlock.schema'
 export {
+  EMAIL_CLASSIC_LAYOUT_PRESETS,
   EMAIL_LAYOUT_PRESETS,
   EmailLayoutPresetKeySchema,
   checkEmailBlocks,
@@ -1351,6 +1362,12 @@ export {
   type ServeSocialSaveRequest,
   OutreachSocialDetailSchema,
   type OutreachSocialDetail,
+  SocialDraftStateSchema,
+  type SocialDraftState,
+  PhoneBankingDraftStateSchema,
+  type PhoneBankingDraftState,
+  OutreachDraftStateSchema,
+  type OutreachDraftState,
   OutreachDetailSchema,
   type OutreachDetail,
 } from './outreach/OutreachSocial.schema'
@@ -1447,6 +1464,8 @@ export {
   type RobocallPromoApplyRequest,
   RobocallPromoStateResponseSchema,
   type RobocallPromoStateResponse,
+  RobocallReturnToDraftResponseSchema,
+  type RobocallReturnToDraftResponse,
 } from './outreach/RobocallPurchase.schema'
 export {
   ROBOCALL_FREE_OFFER_VARIANT,
@@ -1472,6 +1491,8 @@ export {
   OUTREACH_DRAFT_TYPES,
   CreateOutreachDraftRequestSchema,
   type CreateOutreachDraftRequest,
+  UpdateOutreachDraftRequestSchema,
+  type UpdateOutreachDraftRequest,
   OutreachDraftConflictSchema,
   type OutreachDraftConflict,
 } from './outreach/OutreachDraft.schema'

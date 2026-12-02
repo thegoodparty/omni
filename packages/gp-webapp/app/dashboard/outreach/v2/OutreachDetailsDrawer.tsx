@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
@@ -20,6 +20,11 @@ import {
   AlertDialogTitle,
   Button,
   Card,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
   Overline,
   PhoneMessagePreview,
   Progress,
@@ -42,6 +47,8 @@ import {
   Loader2Icon,
   RadioIcon,
   CircleSlashIcon,
+  CopyIcon,
+  MoreHorizontalIcon,
   ReceiptIcon,
   ShieldCheckIcon,
   Trash2Icon,
@@ -50,6 +57,10 @@ import {
 } from '@styleguide/components/ui/icons'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
+import {
+  outreachChannel,
+  outreachEventProps,
+} from 'app/dashboard/outreach/util/outreachAnalytics'
 import { useWinSmsPreviewEditFlag } from 'app/shared/experiments/winSmsPreviewEditFlag'
 import { SmsTestSendForm } from './sms/SmsTestSendForm'
 import { useIssueCaptureFlag } from 'app/shared/experiments/issueCaptureFlag'
@@ -114,11 +125,18 @@ import {
   DRAFT_FOOTER_LABELS,
   continueLabel,
   draftFooterAction,
+  CANCEL_COPY,
+  lifecycleOf,
   listDetailsFooterMode,
-  type ListDetailsLifecycle,
 } from './listDetails/footerMode'
 import { FollowUpOutstandingSection } from './FollowUpOutstandingSection'
 import { ListDetailsFooter } from './listDetails/ListDetailsFooter'
+import {
+  EDIT_MESSAGE_LABEL,
+  UPDATE_CARD_LABEL,
+  resumeChannelOf,
+  type DrawerAction,
+} from './listDetails/rowFooterActions'
 import { ListDetailsSheetShell } from './listDetails/ListDetailsSheetShell'
 import { DoorKnockingResults } from './DoorKnockingResults'
 import { CampaignTurfList } from './CampaignTurfList'
@@ -188,24 +206,14 @@ const answerRows = (
         },
       ]
 
-// The status the candidate is reading, mapped onto the canvas's three
-// lifecycle positions. Derived from the displayed label rather than from
-// `status` so the footer can never contradict the badge two inches above it —
-// a p2p row with a live Peerly job reads "Done" while its spine status is
-// still `paid`, and offering it a scheduled campaign's actions would be
-// answering a question about a different row. The statuses with no canvas
-// position (Draft, In review, Denied, Pending payment) map to null, which is
-// the footer's `none`: those are states this drawer has nothing to offer in.
-const lifecycleOf = (
-  statusLabel: string | null,
-): ListDetailsLifecycle | null =>
-  statusLabel === 'Done'
-    ? 'done'
-    : statusLabel === 'In progress' || statusLabel === 'Sending'
-      ? 'in_progress'
-      : statusLabel === 'Scheduled'
-        ? 'scheduled'
-        : null
+const DRAFT_DELETE_NOUN: Record<ResumeChannel, string> = {
+  sms: 'text',
+  robocall: 'robocall',
+  email: 'email',
+  door: 'list',
+  'phone-bank': 'call list',
+  social: 'post',
+}
 
 interface OutreachDetailsDrawerProps {
   row: HistoryRow | null
@@ -225,6 +233,12 @@ interface OutreachDetailsDrawerProps {
   onResumeDraft?: (row: HistoryRow) => void
   // History refetch once a draft is gone.
   onDraftDeleted?: () => Promise<void> | void
+  // A footer action the history row's menu picked: the drawer opens with its
+  // confirm or sheet already up, once it has what that action needs.
+  initialAction?: DrawerAction | null
+  // The header's More actions menu: copies this outreach into a new one.
+  // Absent when the row's channel can't be duplicated.
+  onDuplicate?: (row: HistoryRow) => void
   // Serve has no team-accounts surface: an elected official's org has no
   // campaign roles to assign a list to, so the assignees section is not
   // rendered there at all rather than relabelled.
@@ -297,6 +311,8 @@ export const OutreachDetailsDrawer = ({
   membership = null,
   onResumeDraft,
   onDraftDeleted,
+  onDuplicate,
+  initialAction = null,
   isServe = false,
   onCallFollowUpList,
 }: OutreachDetailsDrawerProps) => {
@@ -324,6 +340,14 @@ export const OutreachDetailsDrawer = ({
     detailFetcher,
   )
   const social = detailQuery.data?.social
+  // A social draft has no posts yet; its picked platforms are in its saved
+  // flow, so the drawer still shows how many.
+  const draftState = detailQuery.data?.draftState
+  const platformCount = social
+    ? social.assets.length
+    : draftState?.channel === 'social'
+      ? draftState.platforms.length
+      : null
   const phoneBanking = detailQuery.data?.phoneBanking
   const doorKnocking = detailQuery.data?.doorKnocking
   const isCompleted = row?.status === 'completed'
@@ -366,14 +390,37 @@ export const OutreachDetailsDrawer = ({
     }: {
       rowId: number
       channel: ResumeChannel
+      outreachType: string
+      name: string | null
+      listId: number | null
+      recipientCount: number | null
     }) =>
       isServe && channel === 'email'
         ? clientRequest('DELETE /v1/outreach/serve/email/:id', {
             id: String(rowId),
           })
-        : clientRequest('DELETE /v1/outreach/:id', { id: String(rowId) }),
-    onSuccess: async (_data, { rowId, channel }) => {
-      trackEvent(EVENTS.Outreach.Draft.Deleted, { channel })
+        : isServe && (channel === 'social' || channel === 'phone-bank')
+          ? clientRequest('DELETE /v1/outreach/serve/drafts/:id', {
+              id: String(rowId),
+            })
+          : clientRequest('DELETE /v1/outreach/:id', { id: String(rowId) }),
+    onSuccess: async (
+      _data,
+      { rowId, channel, outreachType, name, listId, recipientCount },
+    ) => {
+      // The shared outreach payload, so drafts count with the sends they
+      // become; `channel` stays for the charts built on it.
+      trackEvent(EVENTS.Outreach.Draft.Deleted, {
+        ...outreachEventProps({
+          channel: outreachChannel(outreachType),
+          isServe,
+          outreachCampaignId: rowId,
+          ...(name ? { campaignName: name } : {}),
+          ...(listId ? { listId } : {}),
+          ...(recipientCount ? { recipientCount } : {}),
+        }),
+        channel,
+      })
       setOutreaches(outreaches.filter((o) => o.id !== rowId))
       setDraftDeleteConfirmOpen(false)
       onOpenChange(false)
@@ -393,6 +440,7 @@ export const OutreachDetailsDrawer = ({
   const isCancelableRobocall =
     row?.outreachType === OUTREACH_TYPES.robocall && row?.status === 'pending'
   const isCancelable = isCancelableSms || isCancelableRobocall
+  const cancelCopy = CANCEL_COPY[isCancelableRobocall ? 'robocall' : 'text']
   // Exposure fires only where the treatment shows: a Win text still waiting
   // to go out. Serve and every other row just read the flag.
   const isEditableWinSms =
@@ -510,12 +558,11 @@ export const OutreachDetailsDrawer = ({
       onOpenChange(false)
       successSnackbar(
         data.refunded
-          ? 'Campaign canceled. Your refund will arrive in 5-10 business days.'
-          : 'Campaign canceled.',
+          ? `${cancelCopy.canceled} Your refund will arrive in 5-10 business days.`
+          : cancelCopy.canceled,
       )
     },
-    onError: () =>
-      errorSnackbar("Couldn't cancel this campaign. Please try again."),
+    onError: () => errorSnackbar(cancelCopy.error),
   })
 
   // Both of these are the same envelope's `archivedAt` for a walk: the block
@@ -651,6 +698,54 @@ export const OutreachDetailsDrawer = ({
   // sibling list — the campaign status rollup belongs to
   // `collapseDoorKnockingCampaigns`, and no surface guards that badge.
   const [markCampaignDoneOpen, setMarkCampaignDoneOpen] = useState(false)
+  // The history row's menu can open the drawer on one of its footer
+  // actions. Each waits for what its own button needs here (the detail, the
+  // campaign's turfs), then opens once per row; an action the row turns out
+  // not to allow (a text already queued, a walk with nothing left) leaves
+  // the drawer as it is.
+  const initialActionRowRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!row) {
+      initialActionRowRef.current = null
+      return
+    }
+    if (!initialAction || initialActionRowRef.current === row.id) return
+    const settle = (open: () => void, allowed: boolean) => {
+      initialActionRowRef.current = row.id
+      if (allowed) open()
+    }
+    const detailSettled = !detailQuery.isLoading
+    switch (initialAction) {
+      case 'cancelSend':
+        return settle(() => setCancelConfirmOpen(true), isCancelable)
+      case 'deleteDraft':
+        return settle(
+          () => setDraftDeleteConfirmOpen(true),
+          row.status === 'draft',
+        )
+      case 'editMessage':
+        if (!detailSettled) return
+        return settle(() => setEditOpen(true), canEditMessage)
+      case 'deleteList':
+        if (!detailSettled) return
+        return settle(() => setDeleteConfirmOpen(true), Boolean(phoneBanking))
+      case 'markDone':
+        if (campaignTurfsQuery.isLoading) return
+        return settle(
+          () => setMarkCampaignDoneOpen(true),
+          unfinished.length > 0,
+        )
+    }
+  }, [
+    row,
+    initialAction,
+    detailQuery.isLoading,
+    isCancelable,
+    canEditMessage,
+    phoneBanking,
+    campaignTurfsQuery.isLoading,
+    unfinished.length,
+  ])
   // A sibling row's confirm and its assignee menu are the child's, but their
   // clicks land outside this drawer exactly like the two below, so the
   // drawer has to know one is up.
@@ -700,7 +795,8 @@ export const OutreachDetailsDrawer = ({
       },
     })
 
-  const displayDate = row?.date ?? row?.createdAt
+  // A saved draft reads its planned day and list size, as its history row does.
+  const displayDate = row?.plannedSendAt ?? row?.date ?? row?.createdAt
   const voterFileFilter = (row as DetailRow | null)?.voterFileFilter
   const audienceLabels = formatAudienceLabels(voterFileFilter || {})
   // The canvas always shows an audience pill; our rows only have one when the
@@ -710,9 +806,11 @@ export const OutreachDetailsDrawer = ({
   // A robocall's people figure is the landline count its purchase priced,
   // on the satellite; texting's is the spine's text counts.
   const sent =
-    row?.outreachType === OUTREACH_TYPES.robocall
-      ? detailQuery.data?.robocall?.billableCount
-      : (row?.textCount ?? row?.billableTextCount)
+    row?.status === 'draft' && row.plannedRecipientCount
+      ? row.plannedRecipientCount
+      : row?.outreachType === OUTREACH_TYPES.robocall
+        ? detailQuery.data?.robocall?.billableCount
+        : (row?.textCount ?? row?.billableTextCount)
 
   // Prototype byline verbs ("Scheduled for {date}" / "Sent {date}"); our
   // extra legacy statuses (Draft, In review, …) have no prototype verb and
@@ -791,12 +889,9 @@ export const OutreachDetailsDrawer = ({
   // A saved draft (milestone 2) has one destructive act and one way forward,
   // and the way forward is named for what still stands between the row and
   // a send — the same word its status pill reads (design: the drawer's
-  // `verify` footer). Text, robocall and email save one.
-  const draftChannel: ResumeChannel = isEmailRow(row)
-    ? 'email'
-    : row?.outreachType === OUTREACH_TYPES.robocall
-      ? 'robocall'
-      : 'sms'
+  // `verify` footer). Text, robocall, email, social and phone banking save
+  // one.
+  const draftChannel: ResumeChannel = resumeChannelOf(row)
   const draftLabel = row?.status === 'draft' ? statusLabel : null
   const draftAction =
     draftLabel === null
@@ -889,7 +984,7 @@ export const OutreachDetailsDrawer = ({
           }}
         >
           <CreditCardIcon className="size-4" />
-          Update card and resend
+          {UPDATE_CARD_LABEL}
         </Button>
       </div>
     </div>
@@ -915,7 +1010,7 @@ export const OutreachDetailsDrawer = ({
               className="flex-1"
               onClick={() => setEditOpen(true)}
             >
-              Edit message
+              {EDIT_MESSAGE_LABEL}
             </Button>
           )}
           <Button
@@ -925,7 +1020,7 @@ export const OutreachDetailsDrawer = ({
             onClick={() => setCancelConfirmOpen(true)}
           >
             <CircleSlashIcon className="size-4" />
-            Cancel campaign
+            {cancelCopy.action}
           </Button>
         </div>
       </div>
@@ -989,6 +1084,41 @@ export const OutreachDetailsDrawer = ({
             event.preventDefault()
           }
         }}
+        headerActions={
+          row &&
+          onDuplicate && (
+            // Same anatomy as the voter list sheet's More actions menu
+            // (ListDetailSheet.tsx). While it is open the sheet is not
+            // dismissible, the same guard the turf menus use.
+            <DropdownMenu
+              onOpenChange={(open) => {
+                if (open) setTurfOverlay(true)
+                else setTimeout(() => setTurfOverlay(false), 0)
+              }}
+            >
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuTrigger asChild>
+                    <IconButton
+                      variant="ghost"
+                      size="medium"
+                      aria-label="More actions"
+                    >
+                      <MoreHorizontalIcon className="size-4" />
+                    </IconButton>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent>More actions</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => onDuplicate(row)}>
+                  <CopyIcon />
+                  Duplicate
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )
+        }
         header={
           row && (
             <div className="min-w-0">
@@ -1267,8 +1397,8 @@ export const OutreachDetailsDrawer = ({
                       icon={<FileTextIcon />}
                       label="Platforms"
                       value={
-                        social
-                          ? `${social.assets.length} platform${social.assets.length === 1 ? '' : 's'}`
+                        platformCount
+                          ? `${platformCount} platform${platformCount === 1 ? '' : 's'}`
                           : '—'
                       }
                     />
@@ -1381,7 +1511,8 @@ export const OutreachDetailsDrawer = ({
                 product cannot hand them. The turfs carry their own menu
                 (`TurfAssigneeMenu`), which writes to the same assignments
                 endpoint against the turf's own envelope. */}
-            {isPhoneBanking && !isServe && (
+            {/* A draft is not a list yet, so there is nothing to hand out. */}
+            {isPhoneBanking && !isServe && row.status !== 'draft' && (
               <OutreachAssigneesSection
                 outreachId={row.id}
                 outreachName={row.name || row.title || undefined}
@@ -1509,8 +1640,7 @@ export const OutreachDetailsDrawer = ({
             )}
             {isSocial && detailQuery.isError && (
               <p className="text-sm text-muted-foreground">
-                We couldn&apos;t load this campaign&apos;s posts. Close and try
-                again.
+                We couldn&apos;t load these posts. Close and try again.
               </p>
             )}
             {isEmailRow(row) && row.status !== 'draft' && (
@@ -1542,8 +1672,7 @@ export const OutreachDetailsDrawer = ({
             )}
             {isPhoneBanking && detailQuery.isError && (
               <p className="text-sm text-muted-foreground">
-                We couldn&apos;t load this campaign&apos;s call progress. Close
-                and try again.
+                We couldn&apos;t load the call progress. Close and try again.
               </p>
             )}
 
@@ -1728,7 +1857,7 @@ export const OutreachDetailsDrawer = ({
       <AlertDialog open={cancelConfirmOpen} onOpenChange={setCancelConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Cancel this campaign?</AlertDialogTitle>
+            <AlertDialogTitle>{cancelCopy.confirmTitle}</AlertDialogTitle>
             <AlertDialogDescription>
               {isCancelableRobocall
                 ? "Are you sure? This can't be undone. Your calls won't be placed, and you won't be charged."
@@ -1736,13 +1865,13 @@ export const OutreachDetailsDrawer = ({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep campaign</AlertDialogCancel>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               disabled={cancelMutation.isPending}
               onClick={() => row && cancelMutation.mutate(row.id)}
             >
-              Cancel campaign
+              {cancelCopy.action}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1756,7 +1885,7 @@ export const OutreachDetailsDrawer = ({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this draft?</AlertDialogTitle>
             <AlertDialogDescription>
-              This deletes the saved campaign. This can not be undone.
+              {`This deletes the saved ${DRAFT_DELETE_NOUN[draftChannel]}. This can't be undone.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1769,6 +1898,10 @@ export const OutreachDetailsDrawer = ({
                 deleteDraftMutation.mutate({
                   rowId: row.id,
                   channel: draftChannel,
+                  outreachType: row.outreachType ?? '',
+                  name: row.name ?? null,
+                  listId: row.voterFileFilterId ?? null,
+                  recipientCount: row.plannedRecipientCount ?? null,
                 })
               }
             >

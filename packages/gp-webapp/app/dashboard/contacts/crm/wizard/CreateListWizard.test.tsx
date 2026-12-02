@@ -263,7 +263,7 @@ describe('CreateListWizard — step navigation', () => {
     await user.click(screen.getByRole('button', { name: 'Back' }))
     await user.click(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Continue' }))
@@ -285,7 +285,7 @@ describe('CreateListWizard — step navigation', () => {
     expect(stepper).toHaveAttribute('aria-valuemin', '0')
     expect(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     ).toBeInTheDocument()
     expect(
@@ -309,7 +309,7 @@ describe('CreateListWizard — step navigation', () => {
     expect(stepper).toHaveAttribute('aria-valuenow', '1')
     expect(stepper).toHaveAttribute('aria-valuemax', '3')
     expect(
-      screen.queryByRole('radio', { name: /previous campaign activity/i }),
+      screen.queryByRole('radio', { name: /past outreach/i }),
     ).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Back' }),
@@ -468,7 +468,7 @@ describe('CreateListWizard — step navigation', () => {
 
     await user.click(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Continue' }))
@@ -705,7 +705,7 @@ describe('CreateListWizard — activity branch payload assembly', () => {
 
     await user.click(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Continue' }))
@@ -743,7 +743,7 @@ describe('CreateListWizard — activity branch payload assembly', () => {
 
     await user.click(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Continue' }))
@@ -1378,7 +1378,7 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
 
     await user.click(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Continue' }))
@@ -1438,7 +1438,7 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
 
     await user.click(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Continue' }))

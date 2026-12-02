@@ -13,14 +13,16 @@ import type {
   SocialAssetPlatform,
   SocialDraftRequest,
   SocialGenerateRequest,
+  SocialDraftState,
   SocialPurpose,
   SocialSaveRequest,
   SocialTone,
 } from '@goodparty_org/contracts'
 import { excludedSocialPlatformsForPurpose } from '@goodparty_org/contracts'
-import { Button } from '@styleguide'
+import { Alert, AlertDescription, Button, toast } from '@styleguide'
 import { CheckCircleIcon } from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
+import { createFlowDraft, updateFlowDraft } from 'helpers/createOutreachDraft'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
   outreachEventProps,
@@ -37,6 +39,7 @@ import {
   SERVE_SOCIAL_PURPOSES,
   serveSocialPurposeNameSuggestion,
 } from '../serveSocialPurposes'
+import { DRAFT_AUTOSAVE_COPY, useDraftAutosave } from '../gate/useDraftAutosave'
 import { PurposeStep } from './PurposeStep'
 import { ComposeStep } from './ComposeStep'
 import { PlatformsStep } from './PlatformsStep'
@@ -77,6 +80,8 @@ interface SocialFlowSaveInput extends ProposalLink {
   // Win only: the campaign-plan task the flow was opened from, which the
   // task list marks done once the post is saved.
   trackerTaskId?: string
+  // The saved draft this post was finished from, removed by the same save.
+  sourceDraftOutreachId?: number
 }
 
 // A caller-supplied surface parametrizes purpose cards, the name-suggestion
@@ -134,6 +139,7 @@ const WIN_SOCIAL_SURFACE: SocialFlowSurface = {
       assets,
       proposalKey,
       trackerTaskId,
+      sourceDraftOutreachId,
     }) => {
       // Named, not rest-spread: Win's save takes a Campaign Manager card's
       // key alone, never the rest of a Serve link.
@@ -143,6 +149,7 @@ const WIN_SOCIAL_SURFACE: SocialFlowSurface = {
         draftMessage,
         assets,
         trackerTaskId,
+        sourceDraftOutreachId,
         ...(proposalKey !== undefined && { proposalKey }),
       } as SocialSaveRequest)
       return data
@@ -195,7 +202,16 @@ export interface SocialFlowPrefill {
 interface SocialFlowProps {
   open: boolean
   onClose: () => void
-  onSaved: (detail: OutreachDetail) => void
+  // `replacedDraftId` is the saved draft the post was finished from, which
+  // the save removed.
+  onSaved: (detail: OutreachDetail, replacedDraftId: number | null) => void
+  // A paid candidate or an official: the post saves as a draft as they go,
+  // and Exit keeps it. Off, Exit with changes asks to discard them.
+  savesDrafts?: boolean
+  // The saved draft the flow reopens on.
+  resumeDraft?: OutreachDetail | null
+  // Exit saved the draft: the caller refreshes its history.
+  onDraftSaved?: () => Promise<void> | void
   surface?: SocialFlowSurface
   prefill?: SocialFlowPrefill
   // The tracker task this flow was launched from, carried onto the completion
@@ -236,18 +252,25 @@ const SuccessScreen = ({
   </div>
 )
 
-// Flow state is flat client state owned here (phase 1 TDD): no server
-// drafts — nothing persists until Save, and reopening starts fresh.
+// Flow state is flat client state owned here. With `savesDrafts` it is
+// also kept as a draft from the compose step on, and reopens from one.
 export const SocialFlow = ({
   open,
   onClose,
   onSaved,
+  savesDrafts = false,
+  resumeDraft = null,
+  onDraftSaved,
   surface = WIN_SOCIAL_SURFACE,
   prefill,
   tracker,
   source,
   launchSource,
 }: SocialFlowProps) => {
+  // A draft reopened from history carries its campaign-plan task, which the
+  // hub does not hand back as `tracker`.
+  const trackerTaskId =
+    tracker?.trackerTaskId ?? resumeDraft?.trackerTaskId ?? null
   const [stepId, setStepId] = useState<StepId>('purpose')
   const [purpose, setPurpose] = useState<SocialFlowPurpose | null>(null)
   const [tone, setTone] = useState<SocialTone>('warm')
@@ -272,6 +295,9 @@ export const SocialFlow = ({
   const [name, setName] = useState('')
   const [nameEdited, setNameEdited] = useState(false)
   const [saved, setSaved] = useState(false)
+  // The step a reopened draft lands on: where the flow stood at its last
+  // save. Read when the save runs, so it is a ref.
+  const draftStepRef = useRef<SocialDraftState['step']>('compose')
 
   // Guards against an out-of-order response (or one from a closed flow)
   // clobbering a newer draft.
@@ -313,9 +339,10 @@ export const SocialFlow = ({
         purpose: purpose as SocialFlowPurpose,
         draftMessage: draft.trim(),
         assets: assets as SocialAsset[],
-        ...(tracker && !surface.isServe
-          ? { trackerTaskId: tracker.trackerTaskId }
-          : {}),
+        ...(trackerTaskId && !surface.isServe ? { trackerTaskId } : {}),
+        ...(autosave.draftId !== null && {
+          sourceDraftOutreachId: autosave.draftId,
+        }),
         ...prefill?.proposalLink,
       }),
     onSuccess: (detail) => {
@@ -354,9 +381,67 @@ export const SocialFlow = ({
         }),
         platformCount: assets?.length ?? 0,
       })
-      onSaved(detail)
+      onSaved(detail, autosave.draftId)
     },
   })
+
+  const draftState = (): SocialDraftState | null =>
+    purpose && draft.trim().length > 0
+      ? {
+          channel: 'social',
+          step: draftStepRef.current,
+          purpose,
+          tone,
+          message: draft,
+          ownWords,
+          platforms,
+        }
+      : null
+  const draftName = () =>
+    name.trim() || (purpose ? surface.nameSuggestion(purpose) : '')
+  const draftPayload = (state: SocialDraftState) => ({
+    outreachType: 'socialMedia' as const,
+    name: draftName(),
+    draftState: state,
+    ...(trackerTaskId && !surface.isServe ? { trackerTaskId } : {}),
+  })
+
+  // A chat card's post carries its proposal link, which a draft cannot
+  // keep, so it is not saved as one.
+  const autosavesDraft = savesDrafts && !saved && !prefill?.proposalLink
+  const autosave = useDraftAutosave({
+    enabled: autosavesDraft,
+    open,
+    initialDraft: resumeDraft,
+    create: () => {
+      const state = draftState()
+      return state
+        ? createFlowDraft(surface.isServe, draftPayload(state))
+        : Promise.resolve(null)
+    },
+    update: (id) => {
+      const state = draftState()
+      return state
+        ? updateFlowDraft(surface.isServe, id, draftPayload(state))
+        : Promise.resolve(null)
+    },
+    onCreated: (created) =>
+      trackEvent(
+        EVENTS.Outreach.Draft.Saved,
+        outreachEventProps({
+          channel: 'socialMedia',
+          isServe: surface.isServe,
+          campaignName: created.name ?? draftName(),
+          outreachCampaignId: created.id,
+          ...(tracker ? { tracker } : {}),
+          launchSource,
+          ...(purpose ? { purpose } : {}),
+        }),
+      ),
+  })
+  const holdsDraft =
+    autosavesDraft &&
+    (autosave.draftId !== null || autosave.saving || draftState() !== null)
 
   const { mutate: generate, reset: resetGenerate } = generateMutation
   const { reset: resetSave } = saveMutation
@@ -384,6 +469,28 @@ export const SocialFlow = ({
     resetDraftMutation()
     resetGenerate()
     resetSave()
+    const resumed =
+      resumeDraft?.draftState?.channel === 'social'
+        ? resumeDraft.draftState
+        : null
+    draftStepRef.current = resumed?.step ?? 'compose'
+    if (resumed) {
+      const resumedPurpose = resumed.purpose as SocialFlowPurpose
+      const excluded = surface.excludedPlatforms(resumedPurpose)
+      setPurpose(resumedPurpose)
+      setTone(resumed.tone)
+      setDraft(resumed.message)
+      setOwnWords(resumed.ownWords)
+      setPlatforms(
+        resumed.platforms.length > 0
+          ? resumed.platforms
+          : ALL_SOCIAL_PLATFORM_IDS.filter((p) => !excluded.includes(p)),
+      )
+      setName(resumeDraft?.name ?? '')
+      setNameEdited(Boolean(resumeDraft?.name))
+      setStepId(resumed.step)
+      return
+    }
     if (prefill?.draftText) {
       const matchedPurpose = surface.purposes.find(
         (p) => p.id === prefill.purpose,
@@ -405,7 +512,15 @@ export const SocialFlow = ({
         setStepId('compose')
       }
     }
-  }, [open, resetDraftMutation, resetGenerate, resetSave, prefill, surface])
+  }, [
+    open,
+    resetDraftMutation,
+    resetGenerate,
+    resetSave,
+    prefill,
+    surface,
+    resumeDraft,
+  ])
 
   // Entering the share step (including Back-and-return after edits, which
   // clear `assets`) kicks off the one generate call.
@@ -560,6 +675,8 @@ export const SocialFlow = ({
   const handleNext = () => {
     if (stepId === 'compose') {
       setStepId('platforms')
+      draftStepRef.current = 'platforms'
+      void autosave.save()
       return
     }
     if (stepId === 'platforms') {
@@ -570,16 +687,32 @@ export const SocialFlow = ({
         setName(surface.nameSuggestion(purpose))
       }
       setStepId('share')
+      draftStepRef.current = 'share'
+      void autosave.save()
     }
   }
+
+  // Exit keeps the draft: it saves what is on screen, then closes. A save
+  // that fails keeps the flow open, saying so above the buttons.
+  const closeFlow = holdsDraft
+    ? async () => {
+        draftStepRef.current = stepId === 'purpose' ? 'compose' : stepId
+        if (!(await autosave.save())) return
+        toast(DRAFT_AUTOSAVE_COPY.saved)
+        await Promise.resolve(onDraftSaved?.()).catch(() => undefined)
+        onClose()
+      }
+    : onClose
 
   const handleBack = () => {
     const previous = STEP_ORDER[stepIndex - 1]
     if (previous) setStepId(previous)
   }
 
+  // A saved draft is the opposite of unsaved work: closing loses nothing.
   const dirty =
     !saved &&
+    !holdsDraft &&
     (purpose !== null ||
       draft.trim().length > 0 ||
       platforms.length !== ALL_SOCIAL_PLATFORM_IDS.length)
@@ -603,6 +736,7 @@ export const SocialFlow = ({
               label: 'Save',
               onClick: () => saveMutation.mutate(),
               disabled:
+                autosave.saving ||
                 generateMutation.isPending ||
                 generateMutation.isError ||
                 assets === null ||
@@ -615,7 +749,7 @@ export const SocialFlow = ({
   return (
     <OutreachFlowShell
       open={open}
-      onClose={onClose}
+      onClose={closeFlow}
       title={saved ? 'Done' : STEP_TITLES[stepId]}
       headerBadge={<ChannelBadge type={OUTREACH_TYPES.socialMedia} />}
       channel="social"
@@ -681,9 +815,14 @@ export const SocialFlow = ({
           }}
         />
       )}
+      {autosave.failed && !saved && (
+        <Alert variant="destructive" className="mt-4">
+          <AlertDescription>{DRAFT_AUTOSAVE_COPY.failed}</AlertDescription>
+        </Alert>
+      )}
       {saveMutation.isError && !saved && (
         <p className="mt-4 text-sm text-destructive">
-          We couldn&apos;t save this campaign. Try again.
+          We couldn&apos;t save this post. Try again.
         </p>
       )}
     </OutreachFlowShell>

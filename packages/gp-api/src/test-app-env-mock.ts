@@ -1,5 +1,6 @@
 import { afterAll, afterEach, vi } from 'vitest'
 import { resetAppEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
+import type { MockedVendor } from '@/shared/util/appEnvironment.util'
 
 // One mock for every shared-modules test file, so a file that needs a different deploy env
 // sets appEnvOverrides instead of calling vi.mock, which would move it to the
@@ -20,6 +21,12 @@ vi.mock('@/shared/util/appEnvironment.util', async (importOriginal) => {
     get VENDOR_CRONS_ENABLED() {
       return appEnvOverrides.VENDOR_CRONS_ENABLED ?? actual.VENDOR_CRONS_ENABLED
     },
+    get LIVE_VENDORS() {
+      return appEnvOverrides.LIVE_VENDORS ?? actual.LIVE_VENDORS
+    },
+    isVendorLive: (vendor: MockedVendor) =>
+      (appEnvOverrides.VENDOR_MODE ?? actual.VENDOR_MODE) === 'live' ||
+      (appEnvOverrides.LIVE_VENDORS ?? actual.LIVE_VENDORS).has(vendor),
     get APP_ROOT() {
       return appEnvOverrides.APP_ROOT ?? actual.APP_ROOT
     },
@@ -43,6 +50,26 @@ vi.mock(
         return (
           appEnvOverrides.MAX_RESOLVED_ID_SET_SIZE ??
           actual.MAX_RESOLVED_ID_SET_SIZE
+        )
+      },
+    }
+  },
+)
+
+vi.mock(
+  '@/emailOutreach/senderProfileTimeout.const',
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import('@/emailOutreach/senderProfileTimeout.const')
+      >()
+    const { appEnvOverrides } =
+      await import('@/shared/test-utils/appEnvOverrides.js')
+    return {
+      get SENDER_PROFILE_TIMEOUT_MS() {
+        return (
+          appEnvOverrides.SENDER_PROFILE_TIMEOUT_MS ??
+          actual.SENDER_PROFILE_TIMEOUT_MS
         )
       },
     }

@@ -197,6 +197,12 @@ const phaseOf = (
 // generations) by its calendar week. Each weekly regen lands as its own week;
 // if two generations ever fall in the same calendar week (a same-week re-run),
 // keep the latest. The week containing today is flagged so the UI opens there.
+// Default rows aren't generational, and a task the candidate moved stays on
+// her plan after a newer weekly generation replaces the rest of its set.
+const keepsOwnPlace = (
+  row: Pick<CampaignTrackerTask, 'isDefaultTask' | 'rescheduledAt'>,
+): boolean => row.isDefaultTask || !!row.rescheduledAt
+
 const buildActiveWeeks = (
   tasks: CampaignTrackerTask[],
   today: Date,
@@ -226,7 +232,7 @@ const buildActiveWeeks = (
         .filter((r) => !r.isDefaultTask)
         .reduce((max, r) => Math.max(max, r.week), -Infinity)
       const tasksForWeek = rows
-        .filter((r) => r.isDefaultTask || r.week === latestGen)
+        .filter((r) => keepsOwnPlace(r) || r.week === latestGen)
         .map((row) => toRenderTask(row, today))
         .sort(compareTasks)
       const next = tasksForWeek.find(canBeNext)
@@ -269,7 +275,7 @@ export const buildTrackerStrategy = (
   const visibleTasks =
     latestGen === null
       ? tasks
-      : tasks.filter((t) => t.isDefaultTask || t.week === latestGen)
+      : tasks.filter((t) => keepsOwnPlace(t) || t.week === latestGen)
 
   // The campaign's timeline: windows counted back from the election and
   // forward from the day the plan started (contracts' CampaignTimeline).

@@ -37,7 +37,7 @@ export const ONBOARDING_STEPS: NonEmptyArray<OnboardingStepConfig> = [
     id: 'office-selection',
     title: 'What office are you running for?',
     description:
-      "We'll use this to pull local voter data and shape your plan around your race.",
+      "We'll use this to pull local voter data and shape your plan around your campaign.",
     whyThisMatters:
       "We use this to find the district you're running in, pull registered voter data, historical voter turnout, partisan data, and local issues to build your campaign plan.",
     isValid: ({ answers }) =>

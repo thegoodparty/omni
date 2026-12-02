@@ -983,7 +983,7 @@ describe('CampaignTrackerTasksService Slack query scoping', () => {
       .where
   }
 
-  it('gates default rows to text/robocall outreach and scopes dynamic rows to the latest generation', async () => {
+  it('gates default rows to text/robocall outreach and scopes dynamic rows to the latest generation, plus any the candidate moved', async () => {
     const where = await runProUpgrade('2026-11-03')
     expect(where.OR).toEqual([
       {
@@ -991,6 +991,7 @@ describe('CampaignTrackerTasksService Slack query scoping', () => {
         flowType: { in: [CampaignTaskType.text, CampaignTaskType.robocall] },
       },
       { isDefaultTask: false, week: 3 },
+      { isDefaultTask: false, rescheduledAt: { not: null } },
     ])
   })
 

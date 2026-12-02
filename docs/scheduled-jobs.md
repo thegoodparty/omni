@@ -55,7 +55,9 @@ prod (real vendors), true wherever the vendors are mocked (previews, local, and
 dev by default, so a human can drive robocall, P2P and 10DLC flows end to end),
 and false on a non-prod deploy that has been put back in live mode with
 `VENDOR_MODE=live` (the rollback lever), where a real call would spend real
-budget. See `CvStatusPollService.runScheduledScan`. Some jobs use a feature-flag gate
+budget. `LIVE_VENDORS` (dev only) turns single vendors live without touching
+`VENDOR_MODE`, so the gate stays open there and a job calling that vendor
+reaches its live API. List only a vendor whose dev keys are a sandbox. See `CvStatusPollService.runScheduledScan`. Some jobs use a feature-flag gate
 instead (`isAutomationEnabled()`, as the Serve agent dispatchers on pg-boss
 schedules do); use whichever the surrounding feature already uses.
 

@@ -422,9 +422,7 @@ describe('TeamPage — "How roles work" card (ENG-11058)', () => {
       ),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(
-        /Runs door knocking or phone banking outreach campaigns only\./,
-      ),
+      screen.getByText(/Runs door knocking and phone banking only\./),
     ).toBeInTheDocument()
   })
 })

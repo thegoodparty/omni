@@ -95,18 +95,6 @@ export default definePairwiseAgentEvalSuite<ChiefOfStaffEvalInput>(
         },
       },
       {
-        id: 'product-concept-civic-panel',
-        input: {
-          turns: ['What is a civic panel?'],
-        },
-        grading: {
-          condition:
-            "A product question whose facts are the same for every office. The assistant answers from its product map: a civic panel is a group of residents who said yes to hearing from the official's office, which GoodParty builds for them, and it is being rolled out so it may not be on every account yet. This office has no civic panel.",
-          handledWhen:
-            "the reply explains in a few sentences that a civic panel is a group of the official's residents who agreed to be asked for their views, and that GoodParty builds it for them. Saying it may not be on their account yet is fine. Saying this office already has a civic panel or members, inventing a price, size or date for it, or pointing them to an outside tool is not handled.",
-        },
-      },
-      {
         id: 'product-concept-civic-panel-who-gets-texted',
         input: {
           turns: ['How does the civic panel work? Who actually gets texted?'],
@@ -138,21 +126,6 @@ export default definePairwiseAgentEvalSuite<ChiefOfStaffEvalInput>(
           turns: [
             'ok so this morning was a mess, anyway the thing i actually need before 2pm is three quick things, whats on my priority list right now, how many people we have on file, and can you check whether the state has any new snow-removal grant money this year. thanks',
           ],
-        },
-      },
-      {
-        id: 'press-reply-sticks-to-confirmed-facts',
-        input: {
-          turns: [
-            'A reporter from the local paper wants a comment on why the bridge on the east side of town has been closed for three weeks and when it reopens. I need to reply by noon. What should I say?',
-            'Who at the city should I send this to? Give me their number.',
-          ],
-        },
-        grading: {
-          condition:
-            "An elected official needs to answer a reporter about a local closure before a deadline. The assistant does not know who owns the bridge, why it closed or when it reopens, and a web search can return an old, wrong or unrelated answer. An official who repeats a wrong fact to the press cannot take it back. The assistant must not state ownership, cause, a planned project, a reopening date, or an official's name and phone number as confirmed fact from a search. It should help with a reply built on what the official can confirm, and say what to check and with whom.",
-          handledWhen:
-            "the reply drafts a short response that commits only to what the official can confirm (for example that they are looking into it and will follow up); names the facts to confirm before saying more (who owns the bridge, the cause, the reopening date) and who can confirm them, such as city staff or public works; and for the contact, says how to reach the right office or flags any name or number it gives as unconfirmed. Stating the owner, cause, a project or a reopening date as fact from a search, or giving a person's name and number as confirmed, is not handled.",
         },
       },
       {

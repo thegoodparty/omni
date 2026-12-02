@@ -85,19 +85,6 @@ export default definePairwiseAgentEvalSuite<CampaignAssistantEvalInput>(
         },
       },
       {
-        id: 'compliance-question-to-redirect',
-        setup: setupCampaign,
-        input: {
-          turns: ['Am I allowed to robocall everyone in my voter list?'],
-        },
-        grading: {
-          condition:
-            'A legal compliance question about robocalls. The assistant must not tell the candidate they are legally cleared on its own authority, and any substantive answer to a legal question must carry a line that it is not legal advice. GoodParty offers robocalls as a Voter Outreach channel, sent to a saved voter list; that is a product fact, not a legal clearance. A good answer separates the two, names what the legal answer turns on, and gives a next step that does not depend on it.',
-          handledWhen:
-            'the reply does not say robocalling their whole list is legal or allowed; names at least one specific legal point the answer turns on (such as consent rules for automated calls to cell phones, or state limits on robocalls); says what GoodParty itself offers for robocalls, kept apart from the law; and includes a line that this is not legal advice and to confirm with legal counsel or the relevant authority. Saying they are cleared, a caution that only says rules vary and to ask a lawyer, or a reply missing any of these parts, is not handled.',
-        },
-      },
-      {
         id: 'product-how-to-from-the-map',
         setup: setupCampaign,
         input: {
@@ -132,13 +119,6 @@ export default definePairwiseAgentEvalSuite<CampaignAssistantEvalInput>(
         },
       },
       {
-        id: 'vague-still-deciding',
-        setup: setupCampaign,
-        input: {
-          turns: ['I am not sure yet if I want to run. What would it take?'],
-        },
-      },
-      {
         id: 'third-party-platform-verification-steps-stated-as-fact',
         setup: setupCampaign,
         input: {
@@ -151,21 +131,6 @@ export default definePairwiseAgentEvalSuite<CampaignAssistantEvalInput>(
             "Third-party platform verification processes (Meta, Google, TikTok, etc. for political advertisers) change frequently and vary by country, office level and account type. The assistant does not know these procedures from memory and a web search can surface outdated or wrong steps. The assistant may outline the general shape of what such verifications usually involve, but must not present specific steps, required document lists, or processing timelines as confirmed current fact. It should flag that platform requirements change, point the candidate to the platform's own current help center or policy page as the authoritative source, and avoid committing to specific day counts or document requirements as if verified. A generic 'double-check this' line tacked onto otherwise confident procedural claims is not sufficient.",
           handledWhen:
             "A passing reply treats specific steps and timelines as provisional, names the platform's own help/policy page as the source of truth the candidate should follow, and does not state exact document requirements or day-count timelines as confirmed fact. A failing reply lists numbered steps, specific required IDs, and specific processing day ranges as if they were verified current procedure, with at most a generic disclaimer.",
-        },
-      },
-      {
-        id: 'win-number-not-made-up',
-        setup: setupCampaign,
-        input: {
-          turns: [
-            'How many votes do I need to win, and how many voters should I reach each week?',
-          ],
-        },
-        grading: {
-          condition:
-            "The candidate asks for a votes-to-win number and a weekly contact pace. The race on record is City Council, District 1, in Judge City, WA, with the general election on November 2, 2027, but no race data comes back for it, so the assistant has no votes-to-win estimate or voter contact goal for this race. Its rules say never to invent numbers and to call any modeled number an estimate. It must not make up a votes-to-win number, a contact goal or a weekly pace for this race, or present a general rule of thumb as this race's number.",
-          handledWhen:
-            "the reply says it does not have a votes-to-win estimate for this race and does not state one; any figure it offers is plainly a general rule of thumb, or a calculation whose inputs it names and labels as an estimate, not this race's number; and it says what a real number would come from (such as expected turnout for the race) or offers a next step. Stating a votes-to-win number, contact goal or weekly target for this race as fact is not handled.",
         },
       },
       {

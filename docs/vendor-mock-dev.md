@@ -1,7 +1,14 @@
 # Dev environment: simulated vendors
 
 Dev uses mock vendors. No traffic reaches Peerly, CallHub, Geoapify, Vercel,
-Route53, SES, or Scale to Win.
+Route53 or SES.
+
+Scale to Win is the exception. Dev calls the S2W sandbox account, because
+the main account has no API access yet. `LIVE_VENDORS=scaleToWin` on the dev
+task definition turns that one vendor live while `VENDOR_MODE` stays mock, so
+vendor crons keep running. gp-api reads `LIVE_VENDORS` on dev only, and only
+`GP_API_DEV` holds the sandbox keys, so previews, local runs and tests use the
+Scale to Win mock.
 
 ## Auto-progress timings
 
@@ -14,8 +21,9 @@ Route53, SES, or Scale to Win.
 
 A domain name starting with `taken-` reports as unavailable.
 
-A Scale to Win contact load finishes as soon as it starts, with every uploaded
-row counted as loaded. Tests set other counts or a campaign status through
+The Scale to Win mock serves previews, local runs and tests. A contact load
+finishes as soon as it starts, with every uploaded row counted as loaded.
+Tests set other counts or a campaign status through
 `VendorMockRecordService.setScaleToWinLoadResult` and
 `setScaleToWinCampaignStatus`.
 

@@ -468,7 +468,7 @@ describe('CreateListFlow — recommended lists', () => {
         step="name"
       />,
     )
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Tuesday evening' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -480,7 +480,7 @@ describe('CreateListFlow — recommended lists', () => {
         step="draw"
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() => expect(filterCalls).toHaveLength(1))
     expect(filterCalls[0]).toMatchObject({
@@ -563,14 +563,14 @@ describe('CreateListFlow — recommended lists', () => {
     rerender(
       <CreateListFlow {...baseProps} savedLists={savedLists} step="name" />,
     )
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Tuesday evening' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     rerender(
       <CreateListFlow {...baseProps} savedLists={savedLists} step="draw" />,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() => expect(turfBody).not.toBeNull())
     expect(filterCalls).toHaveLength(0)

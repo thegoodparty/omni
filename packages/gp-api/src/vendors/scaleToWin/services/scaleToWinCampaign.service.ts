@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import {
   CopyCampaignBodySchema,
+  JobStartedResponseSchema,
   PreviewMessagesBody,
   PreviewMessagesBodySchema,
   PreviewMessagesResponse,
@@ -9,7 +10,6 @@ import {
   ScaleToWinCampaignSchema,
   ScaleToWinJob,
   ScaleToWinJobSchema,
-  StartCampaignResponseSchema,
 } from '../schemas/scaleToWinCampaign.schema'
 import { ScaleToWinHttpService } from './scaleToWinHttp.service'
 
@@ -29,6 +29,10 @@ export type CopyCampaignInput = {
 @Injectable()
 export class ScaleToWinCampaignService {
   constructor(private readonly http: ScaleToWinHttpService) {}
+
+  get isConfigured(): boolean {
+    return this.http.isConfigured
+  }
 
   async copy(
     templateId: string,
@@ -82,7 +86,7 @@ export class ScaleToWinCampaignService {
   async start(id: string): Promise<void> {
     const endpoint = `${CAMPAIGN_ENDPOINT}/start`
     this.http.parse(
-      StartCampaignResponseSchema,
+      JobStartedResponseSchema,
       await this.http.post(
         this.http.subaccountPath(`${campaignPath(id)}/start`),
         endpoint,

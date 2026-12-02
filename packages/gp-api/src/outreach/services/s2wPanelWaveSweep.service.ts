@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common'
+import { formatInTimeZone } from 'date-fns-tz'
+import { z } from 'zod'
 import {
   OutreachHandoffApiStep,
   OutreachHandoffHandler,
@@ -6,10 +8,20 @@ import {
   Prisma,
 } from '@/generated/prisma'
 import { AnalyticsService } from '@/analytics/analytics.service'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { trackForOffice } from '@/priorities/util/priorityAnalytics.util'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { VENDOR_CRONS_ENABLED } from '@/shared/util/appEnvironment.util'
 import { getUserFullName } from '@/users/util/users.util'
+import { S3Service } from '@/vendors/aws/services/s3.service'
+import { resolveSendingNumber } from '@/vendors/scaleToWin/config/sendingNumbers.config'
+import {
+  expectedTextingHoursZone,
+  resolveTemplateCampaignId,
+} from '@/vendors/scaleToWin/config/templates.config'
+import { ScaleToWinCampaignStatus } from '@/vendors/scaleToWin/schemas/scaleToWinCampaign.schema'
+import { ScaleToWinCampaignService } from '@/vendors/scaleToWin/services/scaleToWinCampaign.service'
+import { ScaleToWinContactsService } from '@/vendors/scaleToWin/services/scaleToWinContacts.service'
 import { ScaleToWinApiError } from '@/vendors/scaleToWin/services/scaleToWinHttp.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { SlackService } from '@/vendors/slack/services/slack.service'
@@ -18,14 +30,40 @@ import {
   SlackMessageType,
 } from '@/vendors/slack/slackService.types'
 import { recordManagedPanelHandoffApiSteps } from '../observability/managedPanelHandoff.metrics'
+import { resolveBucket } from '../util/outreachTextCsvLocation.util'
+import { checkS2wLoadCounts } from '../util/s2wCountCheck.util'
+import { OutreachPanelRepliesService } from './outreachPanelReplies.service'
 
 // Dev and prod only, as the overdue sweep: every preview stack runs its own
 // copy of the schedule, and all of them at once would drive one vendor
 // account.
 const SWEEP_DEPLOY_ENVIRONMENTS = new Set(['dev', 'prod'])
 
+const HTTP_FORBIDDEN = 403
 const HTTP_TOO_MANY_REQUESTS = 429
 const HTTP_SERVER_ERROR_MIN = 500
+
+const CAMPAIGN_NAME_MAX_LENGTH = 255
+// Serve's only merge tag (contracts MergeTag.const.ts). Scale to Win scripts
+// are Liquid, so any other `{{` or a `{%` would render as something else.
+const SERVE_FIRST_NAME_TAG = '{{first_name}}'
+const US_PHONE_NUMBER = /^\+1\d{10}$/
+
+// loadSkips holds this between an interrupted load's one re-upload and the
+// count check, which overwrites it with the per-reason skip counts.
+const ReuploadMarkerSchema = z.object({ reuploads: z.number().int() })
+
+// The initial send has begun, whether a person clicked Send or gp-api called
+// send-full.
+const SEND_BEGUN_STATUSES = new Set<ScaleToWinCampaignStatus>([
+  'INITIAL_SEND_RUNNING',
+  'INITIAL_SEND_COMPLETE',
+])
+// Archived, or a send being canceled, before the watch saw it begin.
+const CANCELED_STATUSES = new Set<ScaleToWinCampaignStatus>([
+  'ARCHIVED',
+  'INITIAL_SEND_CANCELING',
+])
 
 export type ApiHandoffRow = OutreachTextHandoff
 
@@ -53,6 +91,15 @@ const isTransient = (err: Error): boolean =>
     err.vendorStatus === HTTP_TOO_MANY_REQUESTS ||
     err.vendorStatus >= HTTP_SERVER_ERROR_MIN)
 
+// Set by the pending step's transition, so a later step without it is a
+// bug, not a state to wait out.
+const requireCampaignId = (row: ApiHandoffRow): string => {
+  if (!row.apiCampaignId) {
+    throw new Error(`Hand-off ${row.id} has no Scale to Win campaign id`)
+  }
+  return row.apiCampaignId
+}
+
 @Injectable()
 export class S2wPanelWaveSweepService extends createPrismaBase(
   MODELS.OutreachTextHandoff,
@@ -60,6 +107,11 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
   constructor(
     private readonly slack: SlackService,
     private readonly analytics: AnalyticsService,
+    private readonly organizations: OrganizationsService,
+    private readonly s3: S3Service,
+    private readonly campaigns: ScaleToWinCampaignService,
+    private readonly contacts: ScaleToWinContactsService,
+    private readonly panelReplies: OutreachPanelRepliesService,
   ) {
     super()
   }
@@ -73,9 +125,9 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
     ) {
       return
     }
-    // Dev reaches Scale to Win only through the vendor mock. Dev put back in
-    // live mode (the VENDOR_MODE rollback lever) would call the real host, so
-    // the sweep stays off there.
+    // Dev reaches the S2W sandbox through LIVE_VENDORS while VENDOR_MODE
+    // stays mock. Dev put back in live mode (the VENDOR_MODE rollback lever)
+    // turns every vendor live, so the sweep stays off there.
     if (!VENDOR_CRONS_ENABLED) return
 
     const rows = await this.model.findMany({
@@ -85,14 +137,21 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
       },
       orderBy: [{ sendAt: Prisma.SortOrder.asc }, { id: Prisma.SortOrder.asc }],
     })
+    // A deploy with no keys would stop every row on the missing-key error,
+    // one Slack post each, so the whole run waits for the keys instead.
+    if (rows.length > 0 && !this.campaigns.isConfigured) {
+      this.logger.warn(
+        { rows: rows.length },
+        'Scale to Win sweep skipped: S2W_API_KEY_ID, S2W_API_KEY_SECRET ' +
+          'or S2W_SUBACCOUNT_ID is unset',
+      )
+      await this.recordStepCounts()
+      return
+    }
     const retry: string[] = []
     for (const row of rows) {
-      if (row.needsHumanAt) {
-        await this.watchNeedsHuman(row)
-        continue
-      }
       try {
-        await this.advance(row)
+        await (row.needsHumanAt ? this.watchNeedsHuman(row) : this.advance(row))
       } catch (err) {
         // The 60 a minute limit is shared by the whole account, so a throttle
         // ends the run. A 5xx or timeout may belong to this row alone, so the
@@ -172,6 +231,426 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
   ): Promise<boolean> {
     // Read before the claim: a failed read after it would leave the row
     // stopped with no notice and no retry able to send one.
+    const { official, wave, organizationSlug } = await this.readNotice(row)
+
+    const { count } = await this.model.updateMany({
+      where: { id: row.id, apiStep: row.apiStep, needsHumanAt: null },
+      data: { needsHumanAt: new Date(), needsHumanReason: reason },
+    })
+    if (count === 0) return false
+
+    this.logger.warn(
+      {
+        handoffId: row.id,
+        outreachId: row.outreachId,
+        step: row.apiStep,
+        reason,
+      },
+      'Scale to Win panel wave stopped for a person',
+    )
+
+    try {
+      await this.announceApiStop({
+        official,
+        outreachId: row.outreachId,
+        wave,
+        step: row.apiStep,
+        reason,
+        cause,
+        adminUrl,
+      })
+    } catch (err) {
+      this.logger.error(
+        { err, handoffId: row.id },
+        'Scale to Win stop notice failed',
+      )
+    }
+
+    if (organizationSlug) {
+      void trackForOffice(this.client, this.analytics, { organizationSlug }, [
+        [
+          EVENTS.Contacts.CivicPanelWaveErrored,
+          { wave, handoff: 'api', step: row.apiStep, errorCode },
+        ],
+      ])
+    }
+    return true
+  }
+
+  // Each step moves its row only through transition(), stop() or, once
+  // Scale to Win reports the send, recordSent(). Nothing calls start or
+  // send-full: a started send can't be canceled through the API, so a shadow
+  // row ends at checked and a person sends it in Scale to Win.
+
+  // pending to created: copy the zone's template with the wave's script and
+  // sending number. A crash between the copy and the write leaves a draft
+  // that texts no one; the next run copies again, and the `#<outreachId>` in
+  // the name lets a person archive the orphan.
+  buildCampaign: StepHandler = async (row) => {
+    const templateId = resolveTemplateCampaignId(row.timeZone)
+    if (!templateId) {
+      await this.stop(row, 'no_template_for_zone', {
+        cause: `No template campaign is configured for ${row.timeZone}`,
+      })
+      return
+    }
+    if (!row.recipientCsvKey || !row.recipientCount) {
+      await this.stop(row, 'recipient_csv_missing', {
+        cause: 'The hand-off has no recipient CSV or count',
+      })
+      return
+    }
+    const { outreach } = await this.model.findUniqueOrThrow({
+      where: { id: row.id },
+      select: {
+        outreach: {
+          select: {
+            message: true,
+            organizationSlug: true,
+            organization: {
+              select: {
+                owner: {
+                  select: { firstName: true, lastName: true, name: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    if (!outreach.message) {
+      await this.stop(row, 'message_missing', {
+        cause: 'The outreach has no message to send',
+      })
+      return
+    }
+    const { organizationSlug } = outreach
+    const district = organizationSlug
+      ? await this.organizations.getDistrictForOrgSlug(organizationSlug)
+      : null
+    const sendingPhoneNumber = resolveSendingNumber({
+      organizationSlug: organizationSlug ?? '',
+      state: district?.state ?? null,
+    })
+    const owner = outreach.organization?.owner
+    const official = (owner && getUserFullName(owner)) || 'Unknown'
+    const name = `{Serve-Civic Panel} Panel wave #${row.outreachId} - ${official}`
+
+    const campaign = await this.campaigns.copy(templateId, {
+      name: name.slice(0, CAMPAIGN_NAME_MAX_LENGTH),
+      script: outreach.message,
+      sendingPhoneNumber,
+    })
+    const moved = await this.transition(
+      row.id,
+      OutreachHandoffApiStep.pending,
+      OutreachHandoffApiStep.created,
+      { apiCampaignId: campaign.id, sendingPhoneNumber },
+    )
+    if (!moved) {
+      this.logger.warn(
+        { handoffId: row.id, outreachId: row.outreachId },
+        'Scale to Win copy made after another run moved the row; ' +
+          'archive the orphan draft',
+      )
+    }
+  }
+
+  // created to loading: check the copy kept the zone's texting hours and the
+  // exact script, then hand Scale to Win the recipient CSV.
+  loadContacts: StepHandler = async (row) => {
+    const campaignId = requireCampaignId(row)
+    const { message } = await this.client.outreach.findUniqueOrThrow({
+      where: { id: row.outreachId },
+      select: { message: true },
+    })
+    const campaign = await this.campaigns.get(campaignId)
+    const adminUrl = campaign.adminUrl ?? undefined
+
+    const expectedZone = expectedTextingHoursZone(row.timeZone)
+    if (!expectedZone || campaign.textingHoursTimezone !== expectedZone) {
+      const actual = campaign.textingHoursTimezone ?? 'the subaccount default'
+      await this.stop(row, 'hours_mismatch', {
+        cause: `Texting hours are in ${actual}, expected ${expectedZone ?? row.timeZone}`,
+        adminUrl,
+      })
+      return
+    }
+    const scripts = campaign.scriptVariants.map(({ script }) => script)
+    if (!message || scripts.length !== 1 || scripts[0] !== message) {
+      await this.stop(row, 'script_mismatch', {
+        cause: 'The campaign script is not the approved message',
+        adminUrl,
+      })
+      return
+    }
+    if (
+      message.replaceAll(SERVE_FIRST_NAME_TAG, '').includes('{{') ||
+      message.includes('{%')
+    ) {
+      await this.stop(row, 'script_unsupported_tag', {
+        cause: 'The message holds a Liquid tag other than {{first_name}}',
+        adminUrl,
+      })
+      return
+    }
+
+    // A run that uploaded and then failed before its write left a job
+    // behind (a second upload would 409 while it runs), so only a campaign
+    // with no load yet gets the CSV.
+    const job = await this.contacts.getLoadJob(campaignId)
+    if (job.status === 'NOT_RUNNING' && !(await this.uploadCsv(row))) {
+      await this.stop(row, 'recipient_csv_missing', {
+        cause: 'The recipient CSV is not in S3',
+        adminUrl,
+      })
+      return
+    }
+    await this.transition(
+      row.id,
+      OutreachHandoffApiStep.created,
+      OutreachHandoffApiStep.loading,
+    )
+  }
+
+  // loading to checked: wait out the load, check the counts exactly, try a
+  // preview, then post "built".
+  checkLoad: StepHandler = async (row) => {
+    const campaignId = requireCampaignId(row)
+    const job = await this.contacts.getLoadJob(campaignId)
+    switch (job.status) {
+      case 'NOT_RUNNING':
+      case 'RUNNING':
+        return
+      case 'FAILED':
+        await this.stop(row, 'load_failed', {
+          cause: 'Scale to Win failed to load the contacts',
+        })
+        return
+      case 'INTERRUPTED':
+        return this.retryInterruptedLoad(row)
+      case 'DONE':
+        break
+    }
+    if (!job.result) {
+      await this.stop(row, 'load_failed', {
+        cause: 'Scale to Win finished the load with no counts',
+      })
+      return
+    }
+    const recipientCount = row.recipientCount ?? 0
+    const check = checkS2wLoadCounts(job.result, recipientCount)
+    const campaign = await this.campaigns.get(campaignId)
+    const adminUrl = campaign.adminUrl ?? undefined
+    if (!check.ok) {
+      await this.stop(row, check.reason, {
+        cause: `Loaded ${check.loadedCount} of ${recipientCount}`,
+        adminUrl,
+      })
+      return
+    }
+
+    const preview = await this.sendPreview(campaignId)
+    if (preview === 'failed') {
+      await this.stop(row, 'preview_failed', {
+        cause: 'Scale to Win reported errors sending the preview',
+        adminUrl,
+      })
+      return
+    }
+    const moved = await this.transition(
+      row.id,
+      OutreachHandoffApiStep.loading,
+      OutreachHandoffApiStep.checked,
+      {
+        loadedCount: check.loadedCount,
+        loadSkips: check.skips,
+        previewSentAt: preview,
+      },
+    )
+    if (!moved) return
+    try {
+      await this.announceBuilt(row, {
+        loadedCount: check.loadedCount,
+        recipientCount,
+        previewSent: preview !== null,
+        adminUrl,
+      })
+    } catch (err) {
+      this.logger.error(
+        { err, handoffId: row.id },
+        'Scale to Win built notice failed',
+      )
+    }
+  }
+
+  // Nothing starts an auto row yet, so a person sends every checked row by
+  // hand and the sweep only watches for it.
+  afterCheck: StepHandler = (row) => this.watchSend(row)
+
+  checkStart: StepHandler = () => Promise.resolve()
+
+  sendAtSlot: StepHandler = (row) => this.watchSend(row)
+
+  // checked, ready or sending to sent: read the campaign until its initial
+  // send begins. Only reads. A campaign still a draft, ready, scheduled by a
+  // person in the UI, or evaluating a partial send is watched again next
+  // run; one never sent is flagged by the hand-off overdue sweep.
+  watchSend: StepHandler = async (row) => {
+    const campaign = await this.campaigns.get(requireCampaignId(row))
+    if (SEND_BEGUN_STATUSES.has(campaign.status)) {
+      await this.recordSent(row)
+      return
+    }
+    if (CANCELED_STATUSES.has(campaign.status)) {
+      await this.stop(row, 'campaign_canceled', {
+        cause: `The campaign is ${campaign.status} in Scale to Win`,
+        adminUrl: campaign.adminUrl ?? undefined,
+      })
+    }
+  }
+
+  // A person owns a stopped row, so this may only read Scale to Win (to
+  // record a send they finish by hand), never write to it. A campaign that
+  // can't be read (a person deleted it) is left to them: the stop already
+  // told them, and the row stays on the needs-human alarm.
+  watchNeedsHuman: StepHandler = async (row) => {
+    if (!row.apiCampaignId) return
+    try {
+      const campaign = await this.campaigns.get(row.apiCampaignId)
+      if (SEND_BEGUN_STATUSES.has(campaign.status)) {
+        await this.recordSent(row)
+      }
+    } catch (err) {
+      if (!(err instanceof ScaleToWinApiError) || isTransient(err)) throw err
+      this.logger.warn(
+        { err, handoffId: row.id, outreachId: row.outreachId },
+        'Scale to Win campaign of a stopped wave is unreadable',
+      )
+    }
+  }
+
+  // Any step to sent, a stopped row included: Scale to Win has sent it, so
+  // the only guard is the step the read was made at. The one run that moves
+  // the row dates the reply window and fires Wave Sent. A crash between the
+  // two leaves the window to the wave job, which dates a null window from the
+  // hand-off's sendAt, and to the replies upload, which dates it from the
+  // export.
+  private async recordSent(row: ApiHandoffRow): Promise<void> {
+    const sentAt = new Date()
+    const { count } = await this.model.updateMany({
+      where: { id: row.id, apiStep: row.apiStep },
+      data: { apiStep: OutreachHandoffApiStep.sent, sentAt },
+    })
+    if (count === 0) return
+    this.logger.info(
+      {
+        handoffId: row.id,
+        outreachId: row.outreachId,
+        step: row.apiStep,
+        stopped: row.needsHumanAt !== null,
+      },
+      'Scale to Win panel wave sent',
+    )
+    await this.panelReplies.openAgentReplyWindow(row.outreachId, sentAt)
+  }
+
+  // Scale to Win asks for a retry on an interrupted load. One re-upload; a
+  // second interrupt goes to a person.
+  private async retryInterruptedLoad(row: ApiHandoffRow): Promise<void> {
+    if (ReuploadMarkerSchema.safeParse(row.loadSkips).success) {
+      await this.stop(row, 'load_interrupted', {
+        cause: 'The contact load was interrupted twice',
+      })
+      return
+    }
+    if (!(await this.uploadCsv(row))) {
+      await this.stop(row, 'recipient_csv_missing', {
+        cause: 'The recipient CSV is not in S3',
+      })
+      return
+    }
+    this.logger.warn(
+      { handoffId: row.id, outreachId: row.outreachId },
+      'Scale to Win contact load interrupted, uploaded the CSV again',
+    )
+    await this.transition(
+      row.id,
+      OutreachHandoffApiStep.loading,
+      OutreachHandoffApiStep.loading,
+      { loadSkips: { reuploads: 1 } },
+    )
+  }
+
+  // Streams the CSV from S3 straight into the presigned PUT; gp-api never
+  // reads a row of it. False when the object is missing.
+  private async uploadCsv(row: ApiHandoffRow): Promise<boolean> {
+    const campaignId = requireCampaignId(row)
+    if (!row.recipientCsvKey || !row.recipientCount) return false
+    const object = await this.s3.getFileStreamWithLength(
+      resolveBucket(),
+      row.recipientCsvKey,
+    )
+    if (!object) return false
+    try {
+      const { signedPutUrl, token } = await this.contacts.presignedPut(
+        `outreach-${row.outreachId}.csv`,
+      )
+      await this.contacts.putCsv({
+        signedPutUrl,
+        body: object.body,
+        contentLength: object.contentLength,
+      })
+      await this.contacts.csvUpload(campaignId, {
+        uploadToken: token,
+        estimatedRowCount: row.recipientCount,
+      })
+    } finally {
+      object.body.destroy()
+    }
+    return true
+  }
+
+  // The preview's time; null when skipped (no preview phone configured, or
+  // the key lacks the campaigns:send scope); 'failed' when Scale to Win
+  // reported errors.
+  private async sendPreview(
+    campaignId: string,
+  ): Promise<Date | null | 'failed'> {
+    const phoneNumber = process.env.S2W_PREVIEW_PHONE
+    if (!phoneNumber || !US_PHONE_NUMBER.test(phoneNumber)) {
+      this.logger.warn(
+        { campaignId },
+        'Scale to Win preview skipped: S2W_PREVIEW_PHONE is unset or invalid',
+      )
+      return null
+    }
+    try {
+      const { errors } = await this.campaigns.previewMessages(campaignId, {
+        phoneNumber,
+        sampleContactData: { first_name: 'Preview' },
+      })
+      return errors.length > 0 ? 'failed' : new Date()
+    } catch (err) {
+      if (
+        err instanceof ScaleToWinApiError &&
+        err.vendorStatus === HTTP_FORBIDDEN
+      ) {
+        this.logger.info(
+          { campaignId },
+          'Scale to Win preview skipped: the key lacks campaigns:send',
+        )
+        return null
+      }
+      throw err
+    }
+  }
+
+  private async readNotice(row: ApiHandoffRow): Promise<{
+    official: string
+    wave: number | null
+    organizationSlug: string | null
+  }> {
     const { outreach } = await this.model.findUniqueOrThrow({
       where: { id: row.id },
       select: {
@@ -190,77 +669,13 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
         },
       },
     })
-
-    const { count } = await this.model.updateMany({
-      where: { id: row.id, apiStep: row.apiStep, needsHumanAt: null },
-      data: { needsHumanAt: new Date(), needsHumanReason: reason },
-    })
-    if (count === 0) return false
-
-    const wave = outreach.managedPanelWave?.wave ?? null
-    this.logger.warn(
-      {
-        handoffId: row.id,
-        outreachId: row.outreachId,
-        step: row.apiStep,
-        reason,
-      },
-      'Scale to Win panel wave stopped for a person',
-    )
-
     const owner = outreach.organization?.owner
-    try {
-      await this.announceApiStop({
-        official: (owner && getUserFullName(owner)) || 'Unknown',
-        outreachId: row.outreachId,
-        wave,
-        step: row.apiStep,
-        reason,
-        cause,
-        adminUrl,
-      })
-    } catch (err) {
-      this.logger.error(
-        { err, handoffId: row.id },
-        'Scale to Win stop notice failed',
-      )
+    return {
+      official: (owner && getUserFullName(owner)) || 'Unknown',
+      wave: outreach.managedPanelWave?.wave ?? null,
+      organizationSlug: outreach.organizationSlug,
     }
-
-    if (outreach.organizationSlug) {
-      void trackForOffice(
-        this.client,
-        this.analytics,
-        { organizationSlug: outreach.organizationSlug },
-        [
-          [
-            EVENTS.Contacts.CivicPanelWaveErrored,
-            { wave, handoff: 'api', step: row.apiStep, errorCode },
-          ],
-        ],
-      )
-    }
-    return true
   }
-
-  // Step bodies come in ENG-11748, ENG-11749 and ENG-11752. Each moves its
-  // row only through transition() or stop().
-  buildCampaign: StepHandler = () => Promise.resolve()
-
-  loadContacts: StepHandler = () => Promise.resolve()
-
-  checkLoad: StepHandler = () => Promise.resolve()
-
-  afterCheck: StepHandler = () => Promise.resolve()
-
-  checkStart: StepHandler = () => Promise.resolve()
-
-  sendAtSlot: StepHandler = () => Promise.resolve()
-
-  watchSend: StepHandler = () => Promise.resolve()
-
-  // A person owns a stopped row, so this may only read Scale to Win (to
-  // record a send they finish by hand), never write to it.
-  watchNeedsHuman: StepHandler = () => Promise.resolve()
 
   private runStep(row: ApiHandoffRow): Promise<void> {
     switch (row.apiStep) {
@@ -304,6 +719,60 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
       if (apiStep) counts[apiStep] = _count._all
     }
     recordManagedPanelHandoffApiSteps(counts)
+  }
+
+  private async announceBuilt(
+    row: ApiHandoffRow,
+    built: {
+      loadedCount: number
+      recipientCount: number
+      previewSent: boolean
+      adminUrl?: string
+    },
+  ): Promise<void> {
+    const { official, wave } = await this.readNotice(row)
+    const sendTime = formatInTimeZone(
+      row.sendAt,
+      row.timeZone,
+      'EEE MMM d, h:mm a zzz',
+    )
+    const lines = [
+      `• Official: ${official}`,
+      `• Outreach: ${row.outreachId}`,
+      `• Wave: ${wave ?? 'n/a'}`,
+      `• Send time: ${sendTime}`,
+      `• Loaded: ${built.loadedCount} of ${built.recipientCount}`,
+      `• Preview: ${built.previewSent ? 'sent' : 'skipped'}`,
+      ...(built.adminUrl ? [`• Campaign: ${built.adminUrl}`] : []),
+    ]
+    // Nothing starts or sends a wave yet, so an auto row is sent by hand
+    // too.
+    await this.slack.message(
+      {
+        blocks: [
+          {
+            type: SlackMessageType.HEADER,
+            text: {
+              type: SlackMessageType.PLAIN_TEXT,
+              text: 'Text wave built and checked',
+              emoji: true,
+            },
+          },
+          {
+            type: SlackMessageType.SECTION,
+            text: {
+              type: SlackMessageType.MRKDWN,
+              text:
+                'gp-api built this wave through the Scale to Win API and ' +
+                'its contact counts check out. Send it from Scale to Win ' +
+                'at the send time.\n' +
+                lines.join('\n'),
+            },
+          },
+        ],
+      },
+      SlackChannel.botTevynApi,
+    )
   }
 
   // A standalone post, not a thread reply: the hand-off post's `ts` is not

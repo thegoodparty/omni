@@ -178,7 +178,7 @@ const resolveRaceId = (details: Campaign['details']): string => {
 // falls back to it the same way). Missing dates are left to the callers' own
 // checks — only dates we can prove have passed are refused here.
 const ELECTION_PASSED_MESSAGE =
-  'Campaign election date has passed — update your race before generating a plan.'
+  'Your election date has passed. Update your campaign details before generating a plan.'
 
 const electionHasPassed = (details: Campaign['details']): boolean => {
   const parsed = CampaignDetailsSchema.safeParse(details)
