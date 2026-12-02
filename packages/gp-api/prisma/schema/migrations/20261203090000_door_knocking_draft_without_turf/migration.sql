@@ -1,7 +1,8 @@
 -- A saved door-knocking draft is the flow, not a walk: it has no turf until
 -- the candidate presses Create outreach, and finishing it deletes the draft.
 -- Every other nativeDoorKnocking envelope still points at exactly one turf.
--- NOT VALID then VALIDATE, so the check on existing rows takes no long lock.
+-- The new check only loosens the old one, so VALIDATE cannot fail. Prisma runs
+-- the file in one transaction, so outreach stays locked while VALIDATE scans it.
 ALTER TABLE "outreach" ADD CONSTRAINT "outreach_native_door_knocking_turf_or_draft_check"
     CHECK (
         "outreach_type" <> 'nativeDoorKnocking'::"OutreachType"
