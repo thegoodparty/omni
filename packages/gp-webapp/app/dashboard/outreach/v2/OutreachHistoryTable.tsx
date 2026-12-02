@@ -703,6 +703,22 @@ export const OutreachHistoryTable = ({
     setPage(1)
   }, [showArchive, channelFilter, statusFilter])
 
+  // Restoring the last archived row empties the archive, so the view goes
+  // back to the active rows rather than leaving an empty archive up. Opening
+  // an archive that was already empty stays put.
+  const archivedRowCount = rows.filter((row) => row.archivedAt).length
+  const prevArchivedRowCount = useRef(archivedRowCount)
+  useEffect(() => {
+    if (
+      showArchive &&
+      archivedRowCount === 0 &&
+      prevArchivedRowCount.current > 0
+    ) {
+      setShowArchive(false)
+    }
+    prevArchivedRowCount.current = archivedRowCount
+  }, [archivedRowCount, showArchive])
+
   const toggleChannel = (key: ChannelFilterKey, on: boolean) =>
     setChannelFilter((prev) => {
       const next = new Set(prev)
