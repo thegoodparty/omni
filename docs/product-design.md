@@ -440,7 +440,7 @@ note naming the screen copied, or an exception the team granted, with a note
 giving its end date.
 
 **Every component proposal, new or extending one, comes first in the design
-or PR description, and its link goes to #tmp-design-agent in Slack.** A PR
+or PR description, and its link goes to #design-system-changes in Slack.** A PR
 that changes styleguide components or tokens, or
 `docs/product-design-gaps.md`, is posted there automatically when it opens or
 is marked ready (`.github/workflows/design-system-proposal.yml`); a proposal

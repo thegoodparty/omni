@@ -788,7 +788,7 @@ record.
 - **Proposal:** keep these prompts; they're how the product asks for an
   upgrade or missing details. Bring them onto one look: either the
   styleguide `Dialog` and `Drawer` as they ship, or one prompt component
-  proposed in #tmp-design-agent. Don't remove any of them as part of this.
+  proposed in #design-system-changes. Don't remove any of them as part of this.
 - **Status:** open · ClickUp: —
 
 ### G-74 Reference screens break the rules they're cited for
@@ -979,7 +979,7 @@ record.
   `EmptyState` 16px, `DialogTitle` 18px, `AlertDialogTitle` and
   `DrawerTitle` 20px, the flow step title (24px) is nowhere in the
   styleguide. The rulebook's scale by role (§8) needs tokens or a `Heading`
-  component behind it; propose it in #tmp-design-agent.
+  component behind it; propose it in #design-system-changes.
 - **Status:** open · ClickUp: —
 
 ### G-67 File drop zones are built five ways
@@ -2528,7 +2528,7 @@ A list of proposals, not rules. Before proposing a component (section 7 of
 its entry; if it was rejected, don't propose it again. A new proposal gets the
 next free C-ID and status `proposed`.
 
-- **Status:** `proposed` until the team decides in #tmp-design-agent, then
+- **Status:** `proposed` until the team decides in #design-system-changes, then
   `approved`, `rejected: <why, in one line>` or `exception until <date>`.
 - **Exception:** a one-time allowance with an end date. Every open exception
   is tracked to zero.
@@ -3008,7 +3008,7 @@ next free C-ID and status `proposed`.
 - **Replaces today:** gp-admin's Radix-themes `PhoneMessagePreview`.
 - **Exists in DS?** No.
 - **Priority:** medium · **Status:** proposed; implementation approved by
-  Tomer for ENG-11639, team decision pending in #tmp-design-agent ·
+  Tomer for ENG-11639, team decision pending in #design-system-changes ·
   ClickUp: ENG-11641
 - **Owner:** developers (design reviews the component PR)
 
@@ -3032,7 +3032,7 @@ next free C-ID and status `proposed`.
   screen is next touched; the email editor uses it first.
 - **Exists in DS?** Partly (`ghost` exists only in `tertiary-dark`).
 - **Priority:** medium · **Status:** approved by Eugene 2026-11-25; Bryan and
-  Olly to confirm in #tmp-design-agent · ClickUp: —
+  Olly to confirm in #design-system-changes · ClickUp: —
 - **Owner:** design
 
 ### C-44 Button ghost in muted text
@@ -3054,7 +3054,7 @@ next free C-ID and status `proposed`.
   moves when its screen is next touched; the email editor uses it first.
 - **Exists in DS?** Partly (`ghost` exists only in `tertiary-dark`).
 - **Priority:** medium · **Status:** approved by Eugene 2026-12-01; Bryan and
-  Olly to confirm in #tmp-design-agent · ClickUp: —
+  Olly to confirm in #design-system-changes · ClickUp: —
 - **Owner:** design
 
 ### C-45 HeightTransition
@@ -3089,7 +3089,7 @@ next free C-ID and status `proposed`.
 - **Exists in DS?** No: Collapsible and Accordion animate only their own open
   and close.
 - **Priority:** medium · **Status:** approved by Eugene 2026-12-01; Bryan and
-  Olly to confirm in #tmp-design-agent · ClickUp: —
+  Olly to confirm in #design-system-changes · ClickUp: —
 - **Owner:** design
 
 ### C-46 Textarea and TokenField text styles

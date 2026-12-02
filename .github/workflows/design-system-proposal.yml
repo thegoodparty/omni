@@ -1,7 +1,7 @@
 name: Design system proposal
 
 # docs/product-design.md §7: every component, variant or token proposal is
-# decided by the team in #tmp-design-agent. This posts the PR there when it
+# decided by the team in #design-system-changes. This posts the PR there when it
 # is opened or marked ready for review, so nobody has to remember to.
 # A change to product-design-gaps.md posts only when it adds a gap or a
 # component (a new G- or C- heading); fixing or removing one decides nothing.
@@ -25,8 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SLACK_APP_BOT_TOKEN: ${{ secrets.SLACK_APP_BOT_TOKEN }}
-      # #tmp-design-agent. A channel ID is not a secret.
-      CHANNEL_ID: C0CDYB2C2MR
+      # #design-system-changes. A channel ID is not a secret.
+      CHANNEL_ID: C0CNUU8JXDY
       PR_TITLE: ${{ github.event.pull_request.title }}
       PR_URL: ${{ github.event.pull_request.html_url }}
       PR_AUTHOR: ${{ github.event.pull_request.user.login }}
@@ -65,12 +65,12 @@ jobs:
             echo "product-design-gaps.md changed, but no new gap or component: nothing to post."
             echo "post=false" >>"$GITHUB_OUTPUT"
           fi
-      - name: Post the PR to #tmp-design-agent
+      - name: Post the PR to #design-system-changes
         if: steps.proposes.outputs.post != 'false'
         run: |
           set -euo pipefail
           if [ -z "$SLACK_APP_BOT_TOKEN" ]; then
-            echo "::error::SLACK_APP_BOT_TOKEN unset: post the PR link in #tmp-design-agent by hand."
+            echo "::error::SLACK_APP_BOT_TOKEN unset: post the PR link in #design-system-changes by hand."
             exit 1
           fi
           # Slack reads &, < and > as markup, so the title and the excerpt escape them.
@@ -101,7 +101,7 @@ jobs:
             -H 'Content-type: application/json; charset=utf-8' \
             --data "$payload")
           if [ "$(jq -r '.ok' <<<"$resp")" != "true" ]; then
-            echo "::error::Slack rejected the post ($(jq -r '.error' <<<"$resp")): post the PR link in #tmp-design-agent by hand. not_in_channel means the app needs /invite there."
+            echo "::error::Slack rejected the post ($(jq -r '.error' <<<"$resp")): post the PR link in #design-system-changes by hand. not_in_channel means the app needs /invite there."
             exit 1
           fi
-          echo "Posted to #tmp-design-agent."
+          echo "Posted to #design-system-changes."
