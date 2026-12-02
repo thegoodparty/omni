@@ -95,6 +95,14 @@ const ConstituentOutreachContent = () => {
   const searchParams = useSearchParams()
   const [outreaches, setOutreaches] = useOutreach()
   const [detailsRow, setDetailsRow] = useState<HistoryRow | null>(null)
+  // The footer action a row's menu opened the drawer on. Any other way into
+  // or out of the drawer clears it, so a dismissed confirm never comes back
+  // on the next row opened.
+  const [drawerAction, setDrawerAction] = useState<DrawerAction | null>(null)
+  const showDetails = (row: HistoryRow | null) => {
+    setDrawerAction(null)
+    setDetailsRow(row)
+  }
   const [socialFlowOpen, setSocialFlowOpen] = useState(false)
   const [socialPrefill, setSocialPrefill] = useState<SocialFlowPrefill | null>(
     null,
@@ -367,14 +375,16 @@ const ConstituentOutreachContent = () => {
     if (!row) return
     outreachDeepLinkRef.current = outreachIdParam
     router.replace('/dashboard/constituent-outreach', { scroll: false })
-    if (isDrawerRow(row)) setDetailsRow(row)
+    if (isDrawerRow(row)) {
+      setDrawerAction(null)
+      setDetailsRow(row)
+    }
   }, [outreachIdParam, outreaches, router])
 
   // The row menu, as on Win's hub: Duplicate, archive and the drawer's own
   // footer actions. Robocall is not a Serve channel, and texting only offers
   // Duplicate while its flag lets the official in.
   const queryClient = useQueryClient()
-  const [drawerAction, setDrawerAction] = useState<DrawerAction | null>(null)
   const [duplicateText, setDuplicateText] = useState<OutreachDetail | null>(
     null,
   )
@@ -392,7 +402,7 @@ const ConstituentOutreachContent = () => {
   const handleDuplicate = (row: HistoryRow) => {
     if (!canDuplicate(row) || openingDuplicateRef.current) return
     openingDuplicateRef.current = true
-    setDetailsRow(null)
+    showDetails(null)
     const failed = () => {
       openingDuplicateRef.current = false
       errorSnackbar("Couldn't duplicate this outreach. Please try again.")
@@ -596,7 +606,7 @@ const ConstituentOutreachContent = () => {
       )}
       <OutreachHistoryTable
         rows={outreaches ?? []}
-        onRowClick={setDetailsRow}
+        onRowClick={showDetails}
         rowClickable={isDrawerRow}
         detailFetcher={fetchServeOutreachDetail}
         isServe
@@ -612,10 +622,7 @@ const ConstituentOutreachContent = () => {
       <OutreachDetailsDrawer
         row={detailsRow}
         onOpenChange={(open) => {
-          if (!open) {
-            setDetailsRow(null)
-            setDrawerAction(null)
-          }
+          if (!open) showDetails(null)
         }}
         initialAction={drawerAction}
         onDuplicate={
@@ -628,7 +635,7 @@ const ConstituentOutreachContent = () => {
         onCallFollowUpList={(listId) => {
           // Close the drawer first: the flow is a full-screen sheet, and two
           // stacked sheets is the thing the CRM's own drawers avoid.
-          setDetailsRow(null)
+          showDetails(null)
           setFollowUpListId(listId)
           setPhoneBankingFlowOpen(true)
         }}

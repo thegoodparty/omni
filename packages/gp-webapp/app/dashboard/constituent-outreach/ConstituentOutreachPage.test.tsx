@@ -1114,6 +1114,52 @@ describe('ConstituentOutreachPage — the row menu', () => {
     }
   })
 
+  it('does not bring a dismissed confirm back on the next row opened', async () => {
+    mockPhoneBankingAudience()
+    const draftRow = (id: number, name: string): HistoryRow => ({
+      id,
+      createdAt: '2026-08-30T00:00:00Z',
+      outreachType: 'nativePhoneBanking',
+      name,
+      status: 'draft',
+    })
+    api.mock('GET /v1/outreach/serve/:id', ({ params }) => ({
+      status: 200,
+      data: {
+        ...savedDetail,
+        id: Number(params.id),
+        outreachType: 'nativePhoneBanking' as const,
+        name: params.id === '81' ? 'Ward 1 calls' : 'Ward 2 calls',
+        status: 'draft' as const,
+        script: 'Hi, this is the mayor calling.',
+        social: undefined,
+      },
+    }))
+    const first = draftRow(81, 'Ward 1 calls')
+    const second = draftRow(82, 'Ward 2 calls')
+    api.mock('GET /v1/outreach/serve', { status: 200, data: [first, second] })
+    render(<ConstituentOutreachPage outreaches={[first, second]} />)
+
+    await openRowMenu('Ward 1 calls')
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    await screen.findByText('Delete this draft?')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Duplicate' }))
+    await screen.findAllByText('Who do you want to reach?')
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+    const discard = screen.queryByRole('button', { name: /Discard/ })
+    if (discard) await user.click(discard)
+    await waitFor(() =>
+      expect(screen.queryByText('Who do you want to reach?')).toBeNull(),
+    )
+
+    await user.click(within(desktopTable()).getByText('Ward 2 calls'))
+    await screen.findByRole('button', { name: 'More actions' })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(screen.queryByText('Delete this draft?')).toBeNull()
+  })
+
   it("opens the drawer's delete confirm from a draft's menu", async () => {
     api.mock('GET /v1/outreach/serve/:id', {
       status: 200,
