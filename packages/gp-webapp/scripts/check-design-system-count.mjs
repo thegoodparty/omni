@@ -27,7 +27,7 @@
 //   - restyledComponents: raise it only to copy an earlier screen's restyled
 //     solution for the same job (section 7, step 1), with a note naming the
 //     screen you copied, or for an exception the team granted in
-//     #tmp-design-agent, with a note giving its end date. Raise it by the
+//     #design-system-changes, with a note giving its end date. Raise it by the
 //     number you add, and propose the component fix as section 7 says.
 //   - List every restyled component with `--list-restyled`.
 //

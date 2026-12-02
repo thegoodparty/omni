@@ -661,7 +661,7 @@ def main():
                     problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: the {m["kind"]} marker "{m["text"]}" has no row '
                                     f'in #{x}-mutations quoting it')
             # A proposal goes through docs/product-design.md section 7: an existing C-xx entry in
-            # docs/product-design-gaps.md, or a question for #tmp-design-agent under Decisions needed.
+            # docs/product-design-gaps.md, or a question for #design-system-changes under Decisions needed.
             asked = ' '.join(visible_text(element_html(html, 'questions') or '').split()).lower()
             gaps_doc = (repo_root() / 'docs' / 'product-design-gaps.md').read_text(encoding='utf-8')
             for m in markers:
@@ -678,7 +678,7 @@ def main():
                             problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: {cid} is not in docs/product-design-gaps.md')
                 elif what.lower() not in asked:
                     problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: the proposal "{what}" is not under Decisions '
-                                    f'(#questions); a new component goes to #tmp-design-agent first (docs/product-design.md section 7)')
+                                    f'(#questions); a new component goes to #design-system-changes first (docs/product-design.md section 7)')
             # A shipped control whose words change (data-changed) quotes the task clause that
             # asks for it, as coverage.md or Decisions needed has it (learned.md rule 52).
             coverage = index.resolve().parent.parent / 'notes' / 'coverage.md'
