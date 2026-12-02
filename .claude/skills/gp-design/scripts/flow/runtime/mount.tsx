@@ -129,6 +129,10 @@ const Option = ({
   const build = document.querySelector(`#${oid} .build-shape`)
     ? `?view=build${one ? '' : `&option=${x}`}`
     : null
+  // Set at publish, once the overview has its own link.
+  const overview =
+    document.querySelector<HTMLElement>('main[data-overview]')?.dataset
+      .overview ?? null
   return (
     <ProductContext.Provider value={product}>
       {nodes.head
@@ -161,6 +165,18 @@ const Option = ({
                 >
                   <a href={build} target="_blank" rel="noopener">
                     Show how it&apos;s built
+                  </a>
+                </Button>
+              ) : null}
+              {overview ? (
+                <Button
+                  id={`${x}-overview`}
+                  variant="outline"
+                  size="small"
+                  asChild
+                >
+                  <a href={overview} target="_blank" rel="noopener">
+                    Overview
                   </a>
                 </Button>
               ) : null}

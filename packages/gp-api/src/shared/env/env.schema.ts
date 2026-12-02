@@ -316,6 +316,9 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   S2W_API_KEY_ID: { tier: 'optional' },
   S2W_API_KEY_SECRET: { tier: 'optional' },
   S2W_SUBACCOUNT_ID: { tier: 'optional' },
+  // The staff phone a built panel wave's preview text goes to. Not secret.
+  // Unset skips the preview.
+  S2W_PREVIEW_PHONE: { tier: 'optional' },
 
   ENABLE_DOMAIN_PURCHASE: { tier: 'optional', default: 'false' },
 

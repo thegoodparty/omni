@@ -339,7 +339,14 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    showing by default. Render at the step 7 widths, confirm the build
    shapes are hidden on the page, then open each `?view=build` tab and
    screenshot it. Any later edit to an option means rerunning this step.
-10. **Publish** with the `artifacts` skill (`.claude/skills/artifacts/SKILL.md`):
+10. **Publish** the overview first: `<work>/screens/overview.html` (step 7's
+    `shoot.mjs` writes it) as a Claude artifact, with its images
+    (`screens/overview/*.jpg`) as the artifact's files: every path as a row of
+    desktop steps over the same steps on a phone, then every state, for
+    someone who wants to see the whole design without clicking. Put its link
+    on the page's `<main>` as `data-overview="<link>"`, so the frame head gets
+    an Overview button beside Desktop preview. Then publish the page
+    with the `artifacts` skill (`.claude/skills/artifacts/SKILL.md`):
     `.claude/skills/artifacts/scripts/publish.sh <work>/page <feature>-options`, for
     example `import-contacts-options`.
     Pass `--update` when you republish. Publishing needs `npx vercel login`
@@ -350,11 +357,6 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
     `vercel login` and no `VERCEL_TOKEN`, step 0 of `SKILL.md` already asked
     the person: publish `index.html` as a Claude artifact instead, or hand
     back its local path when the session has no Artifact tool.
-    Then publish `<work>/screens/overview.html` (step 7's `shoot.mjs` writes
-    it) as a Claude artifact, with its images (`screens/overview/*.jpg`) as
-    the artifact's files: every path as a row of desktop steps over the same
-    steps on a phone, then every state, for someone who wants to see the
-    whole design without clicking.
     Then open the published page, `?view=desktop` and `?view=build`, at 1280
     and 375: the views show only the flow or the build shape, with the whole
     bottom bar in view. The artifact host adds a bar to every page, so a page
