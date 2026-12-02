@@ -90,6 +90,24 @@ export class ContactsMadeResolutionService extends createPrismaBase(
     return new Set(rows.map((row) => row.personId))
   }
 
+  // Every interaction row the org has across the four channels: the total of
+  // what personIdsByContactCount buckets per person.
+  async countContactsMade(organizationSlug: string): Promise<number> {
+    const [row] = await this.client.$queryRaw<{ count: number }[]>(Prisma.sql`
+      SELECT (
+        (SELECT COUNT(*) FROM contact_interaction_text
+          WHERE organization_slug = ${organizationSlug})
+        + (SELECT COUNT(*) FROM contact_interaction_robocall
+          WHERE organization_slug = ${organizationSlug})
+        + (SELECT COUNT(*) FROM contact_interaction_door_knock
+          WHERE organization_slug = ${organizationSlug})
+        + (SELECT COUNT(*) FROM contact_interaction_phone_banking
+          WHERE organization_slug = ${organizationSlug})
+      )::int AS count
+    `)
+    return row?.count ?? 0
+  }
+
   // Everyone the org reached on any channel since `since`: the rest window
   // a "not contacted recently" filter leaves out. Same four tables as the
   // count above, each on its (organization_slug, person_id, occurred_at)

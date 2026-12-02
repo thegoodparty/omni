@@ -9,6 +9,7 @@ import {
 import { clientRequest } from 'gpApi/typed-request'
 import type { CampaignTrackerTask } from 'gpApi/api-endpoints'
 import { CAMPAIGN_QUERY_KEY } from '@shared/hooks/CampaignProvider'
+import { VOTER_CONTACTS_QUERY_KEY } from 'app/dashboard/campaign-manager/LikelyVotersMeter'
 import {
   trackerTaskPutOffDate,
   type TrackerTaskSkipReason,
@@ -183,6 +184,7 @@ export function useToggleTrackerTaskComplete() {
       // refetch then.
       if ((type && quantity) || !completed) {
         queryClient.invalidateQueries({ queryKey: CAMPAIGN_QUERY_KEY })
+        queryClient.invalidateQueries({ queryKey: VOTER_CONTACTS_QUERY_KEY })
       }
     },
   })
