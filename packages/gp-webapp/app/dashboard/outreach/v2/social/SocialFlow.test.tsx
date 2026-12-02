@@ -237,6 +237,61 @@ describe('SocialFlow', () => {
     )
   })
 
+  it('copies a post into a new one with its message, platforms and a Duplicate name', async () => {
+    const generateCalls = mockGenerate()
+    const saveCalls: Record<string, unknown>[] = []
+    api.mock('POST /v1/outreach/social', ({ body }) => {
+      saveCalls.push(body)
+      return { status: 200, data: { ...savedDetail, id: 78 } }
+    })
+    const onSaved = vi.fn()
+    render(
+      <SocialFlow
+        source="duplicate"
+        open
+        onClose={vi.fn()}
+        onSaved={onSaved}
+        duplicateOf={{
+          ...savedDetail,
+          social: {
+            purpose: 'introduce_myself',
+            draftMessage: 'Meet me at the library Saturday.',
+            assets: [assetFor('facebook'), assetFor('instagram')],
+          },
+        }}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(draftText()).toBe('Meet me at the library Saturday.'),
+    )
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    await waitFor(() => expect(generateCalls).toHaveLength(1))
+    expect(generateCalls[0]?.draftMessage).toBe(
+      'Meet me at the library Saturday.',
+    )
+    expect(generateCalls[0]?.platforms).toEqual(['facebook', 'instagram'])
+    expect(screen.getByLabelText('Name')).toHaveValue(
+      'Duplicate - Introduce myself',
+    )
+    await screen.findByText('Adapted for facebook')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(saveCalls).toHaveLength(1))
+    expect(saveCalls[0]).toMatchObject({
+      name: 'Duplicate - Introduce myself',
+      purpose: 'introduce_myself',
+      draftMessage: 'Meet me at the library Saturday.',
+    })
+    expect(saveCalls[0]).not.toHaveProperty('sourceDraftOutreachId')
+    expect(onSaved).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 78 }),
+      null,
+    )
+  })
+
   it('reports the picked purpose on the created and completed campaign', async () => {
     vi.mocked(trackEvent).mockClear()
     mockDraft()
