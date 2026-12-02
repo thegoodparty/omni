@@ -94,7 +94,7 @@ export const whyNotCounted = ({
       return `the ${arm} changed mid-run: ${commitsServed.map(short).join(' → ')}`
   }
   if (armsAgree === 'differs')
-    return 'the base and candidate serve different code this suite reaches'
+    return 'the base and candidate served different code for this suite'
   if (armsAgree === 'unknown')
     return 'could not compare the base and candidate commits'
   return undefined
