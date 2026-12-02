@@ -1,0 +1,74 @@
+---
+title: A PDF read is throttled per process, and that bound is not the agent cap
+status: active
+decided_by: [swain]
+date: 2026-12-02
+code: ['#4179']
+scope:
+  - packages/gp-api/src/ordinances/findExistingOrdinancesAgent/**
+---
+
+# A PDF read is throttled per process, and that bound is not the agent cap
+
+## Decision
+
+`readCodePdf` runs at most three fetch-and-parse operations at once in a
+process, through one `p-limit(3)` the whole module shares. The fetch is inside
+that slot, not just the parse, because the body is most of the memory a read
+holds. The buffer is transferred to the worker rather than copied, and the
+worker gets a 512 MB heap ceiling so a pathological file fails its own read
+instead of the task.
+
+This is a **memory bound per read**, not an agent concurrency limit, and it does
+not revisit
+[`2026-11-19-the-agent-run-cap-is-the-cap-per-task.md`](2026-11-19-the-agent-run-cap-is-the-cap-per-task.md).
+`agentRun`'s fleet-wide 100 stays the only limit on how many runs go at once,
+because that number counts token flow against provider rate limits.
+
+The two numbers are checked together in `pdfText.util.test.ts`: the limit times
+the measured worst read has to fit the task's PDF budget, so raising one without
+the other fails a test rather than a task.
+
+## Context
+
+That ADR sized 100 slots per task on an explicit assumption: "A run is 20 to 50
+minutes of waiting on a model provider, so nobody in the middle of the path is
+scarce ... A loop holds its conversation in memory." The 4096 MB task was chosen
+for conversation memory, and its own "Revisit if" names the failure this
+decision answers: *a task OOMs under agent load*.
+
+A PDF read is a different kind of tenant. Measured across the 1002 code PDFs the
+PMF Engine captured for this agent: median 0.7 MB, p90 5.3 MB, p99 16.7 MB,
+largest 38 MB. One read of the largest (816 pages) produced only 764k characters
+of text, but peaked near 281 MB of RSS, because the cost is the buffer and
+pdfjs's page tree, not the text. Three at once is about 850 MB on a task that
+also serves live API traffic and up to 100 conversations.
+
+An OOM here is expensive in a way the cap does not price: it kills the task's
+live traffic and every job the task holds, not one run.
+
+## Alternatives rejected
+
+- **Revisit the one-queue design and give each agent its own queue.** The real
+  control the current design cannot express, and the reason this is worth
+  recording: the fleet-wide cap is the wrong instrument for a per-run memory
+  problem, so the fix belongs where the memory is spent. Re-opening the queue
+  decision to bound one tool would trade a local, measured bound for a new set
+  of per-agent numbers. `2026-11-19` still stands on its own reasoning.
+- **Lower the byte cap to something a task can hold cheaply.** The size data
+  rules this out: 3% of real code PDFs exceed 10 MB and 2% exceed 15 MB, so a
+  cap that low refuses real municipal codes. The reading quality loss is
+  permanent; the memory peak is transient.
+- **Parse off the API process** (a low-concurrency job plus S3, using the
+  existing `OcrModule`). The right shape for heavy documents, but no agent tool
+  can wait on a job's result today. That is a new broker, outside this change.
+  Revisit if code PDFs start arriving far larger.
+- **Cap the tool at one read at a time.** Slower for no safety gain: three
+  fits the budget with room, and the worst case for a queued fourth is a 60
+  second wait behind parses already bounded by their own deadline.
+
+## Revisit if
+
+A task OOMs anyway, code PDFs start arriving routinely past 38 MB, or a second
+agent needs to read documents — at which point the parse belongs with both of
+them, and possibly off-process.
