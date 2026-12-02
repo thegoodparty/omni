@@ -78,6 +78,7 @@ jobs:
   guard:
     name: Analytics Guard
     needs: runbooks-tests
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -200,3 +201,9 @@ jobs:
                echo "::warning::Analytics guard would block this PR (shadow mode)." ;;
             *) echo "::error::Analytics guard could not run (see the job summary)."; exit 1 ;;
           esac
+
+      - name: Check Runbooks Test Result
+        if: ${{ !cancelled() && needs.runbooks-tests.result != 'success' }}
+        run: |
+          echo '::error::The Runbooks Tests job did not pass.'
+          exit 1
