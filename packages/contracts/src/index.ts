@@ -1366,6 +1366,8 @@ export {
   type SocialDraftState,
   PhoneBankingDraftStateSchema,
   type PhoneBankingDraftState,
+  DoorKnockingDraftStateSchema,
+  type DoorKnockingDraftState,
   OutreachDraftStateSchema,
   type OutreachDraftState,
   OutreachDetailSchema,

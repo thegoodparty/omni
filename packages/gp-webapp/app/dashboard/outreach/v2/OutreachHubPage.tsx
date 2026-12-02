@@ -23,6 +23,10 @@ import {
 } from 'app/dashboard/outreach/components/OutreachComposeDeepLink'
 import { clientRequest } from 'gpApi/typed-request'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
+import {
+  doorKnockingDraftHref,
+  trackDoorKnockingDraftResumed,
+} from 'app/dashboard/outreach/v2/doorKnockingDraft'
 import type { OutreachType } from 'gpApi/types/outreach.types'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
@@ -315,6 +319,12 @@ const OutreachHubContent = ({
       router.push(emailDraftHref(row.id))
       return
     }
+    // So is door knocking's: its map page reads the draft and reopens it.
+    if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) {
+      trackDoorKnockingDraftResumed(row, false)
+      router.push(doorKnockingDraftHref(row.id))
+      return
+    }
     if (
       row.outreachType === 'socialMedia' ||
       row.outreachType === 'nativePhoneBanking'
@@ -345,6 +355,7 @@ const OutreachHubContent = ({
     if (!channel || openingChannelRef.current) return
     openingChannelRef.current = true
     setDetailsRow(null)
+    setDrawerAction(null)
     const failed = () => {
       openingChannelRef.current = false
       errorSnackbar("Couldn't duplicate this outreach. Please try again.")
@@ -618,6 +629,7 @@ const OutreachHubContent = ({
     router.replace('/dashboard/outreach', { scroll: false })
     const row = outreaches?.find((o) => o.id === initialOutreachId)
     if (row) {
+      setDrawerAction(null)
       setDetailsRow(row)
     }
   }, [listSettled, initialOutreachId, outreaches, router])

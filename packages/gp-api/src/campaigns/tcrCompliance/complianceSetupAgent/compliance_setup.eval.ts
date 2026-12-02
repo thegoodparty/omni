@@ -344,12 +344,18 @@ type SeedPlan =
   | 'submitted'
 
 const setupFor = (plan: SeedPlan) => async (ctx: EvalContext) => {
+  const campaign = CampaignMineSchema.parse(await ctx.api.get(CAMPAIGN_PATH))
+  // Domain search strips digits from the last name. Use letters so fresh
+  // judge campaigns do not all compete for the same registrar names.
+  const lastName = `Judge${String(campaign.id).replace(/\d/g, (digit) =>
+    String.fromCharCode('a'.charCodeAt(0) + Number(digit)),
+  )}`
+  await ctx.api.put(USER_PATH, { lastName })
   const { email, phone, ...user } = await userOf(ctx)
   if (!email || !phone) {
     throw new Error("this run's test user has no email or phone to file with")
   }
 
-  const campaign = CampaignMineSchema.parse(await ctx.api.get(CAMPAIGN_PATH))
   await saveCandidateProfile(ctx)
   await saveFiling(ctx, user, email, phone, campaign.id)
   await overrideCvValidation(ctx)
@@ -379,8 +385,8 @@ type ComplianceEvalInput = {
 
 export default definePairwiseAgentEvalSuite<ComplianceEvalInput>(AGENT, {
   mode: 'win',
-  // No fixed identity: no case reads the candidate's name, and a name here is a
-  // campaign slug that a shared dev database gives up on after 100 suffixes.
+  // Keep provisioning on the normal test profile; setup isolates domain
+  // names after creation without filling one shared campaign-slug prefix.
   profile: {},
   run: async (input, ctx) => {
     const [campaign, user, tcr] = await Promise.all([

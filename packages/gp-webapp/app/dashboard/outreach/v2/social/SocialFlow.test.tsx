@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { format } from 'date-fns'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Editor } from '@tiptap/react'
@@ -1377,6 +1378,27 @@ describe('SocialFlow saved drafts', () => {
         outreachCampaignId: 91,
       }),
     )
+  })
+
+  it('names a write-my-own draft with the day it was started', async () => {
+    mockDraft()
+    const creates: unknown[] = []
+    api.mock('POST /v1/outreach/drafts', ({ body }) => {
+      creates.push(body)
+      return { status: 200, data: draftRow() }
+    })
+    api.mock('PUT /v1/outreach/drafts/:id', { status: 200, data: draftRow() })
+    openDraftingFlow()
+
+    await user.click(screen.getByText('Write my own message'))
+    await screen.findAllByText('What do you want to say?')
+    typeDraft('My own words')
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    await waitFor(() => expect(creates).toHaveLength(1))
+    expect(creates[0]).toMatchObject({
+      name: `Social post, ${format(new Date(), 'MMM d')}`,
+    })
   })
 
   it('stays open and says so when the Exit save fails', async () => {

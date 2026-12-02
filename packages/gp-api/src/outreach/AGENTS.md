@@ -146,6 +146,18 @@ create (`POST /phone-banking/lists`, `/phone-banking/serve/lists`), which
 deletes that draft (same type, same scope, still `draft`) inside the create's
 transaction.
 
+Door knocking (`nativeDoorKnocking`) drafts ride the same routes with
+`draftState.channel: 'doorKnocking'`: the flow's answers and its drawn turfs,
+with no turf, route or list behind them. The DB CHECK lets a `draft` envelope
+go without `doorKnockingTurfId` and refuses any other
+(`outreach_native_door_knocking_turf_or_draft_check`,
+`docs/adr/2026-12-03-door-knocking-draft-envelope-has-no-turf.md`). Every
+door-knocking read keys on the turf, so a draft is never on the rail, in a
+campaign read or a lifecycle write, and it can never be a campaign anchor.
+Finishing sends `sourceDraftOutreachId` on the anchor turf's create
+(`POST /door-knocking/turfs`, `/door-knocking/serve/turfs`), which deletes the
+draft in that transaction; a joining turf may not carry one.
+
 A robocall that reached checkout from a draft and was left unpaid goes back
 to being one (`OutreachRobocallReturnToDraftService`): `POST
 /outreach/robocall/:outreachId/return-to-draft` when the candidate leaves the
