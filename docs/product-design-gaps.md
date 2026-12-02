@@ -3165,6 +3165,25 @@ next free C-ID and status `proposed`.
 - **Priority:** medium · **Status:** proposed · ClickUp: —
 - **Owner:** design
 
+### C-51 PhoneFrame
+
+- **Solves:** an email (or any screen) shown "on a phone" with no phone
+  around it, while the only phone in the styleguide is welded to the
+  messages app inside `PhoneMessagePreview`.
+- **Job:** `PhoneFrame`: the prototype's light schematic phone (thin outline,
+  status bar, 375 by 812), its content scrolling inside the screen, with
+  optional `header` and `footer` slots pinned around it. The screen is muted
+  grey by default, so white content stays a separate layer from the frame on
+  a white page; a caller's tint (the email's) replaces it.
+- **Replaces today:** the letter editor's Phone tab, which showed the email
+  at 375px with no frame. A later candidate: `PhoneMessagePreview` could draw
+  its messages app inside it (its contact bar as `header`, the composer as
+  `footer`), so the product has one phone; left as it is for now, since that
+  changes the text preview's look.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** proposed · ClickUp: —
+- **Owner:** design
+
 ## Existing DS components to adopt
 
 These exist in the styleguide but aren't used where they should be. Adopt

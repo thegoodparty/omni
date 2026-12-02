@@ -1,11 +1,4 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -57,6 +50,7 @@ import {
   TooltipTrigger,
   type TokenFieldRef,
   type TokenSpec,
+  PhoneFrame,
 } from '@styleguide'
 import {
   ClockIcon,
@@ -207,11 +201,10 @@ const FadeIn = ({
 
 // Whether the email is drawn at desktop width. The Phone tab draws it at 375px
 // on a desktop screen, and there it keeps a phone's field borders.
-const LetterWideContext = createContext(true)
-
-// A part of the email typed in place: a light field border at rest, empty or
-// filled, so it reads as something to type in; on desktop a darker border and
-// a pencil on hover, and the field's focus ring while typing.
+// A part of the email typed in place: a light field border at rest on a phone,
+// empty or filled, so it reads as something to type in; on a desktop screen no
+// border at rest in either tab, a darker border and a pencil on hover, and the
+// field's focus ring while typing.
 const InlineEdit = ({
   className,
   children,
@@ -219,26 +212,21 @@ const InlineEdit = ({
   className?: string
   children: ReactNode
 }) => {
-  const wide = useContext(LetterWideContext)
   return (
     <div className="group/edit relative">
       <div
         className={cn(
           seamlessFieldHost,
-          'relative rounded-md border border-border bg-background px-2 py-1 focus-within:bg-transparent has-[[aria-invalid=true]]:border-destructive',
-          wide &&
-            'lg:border-transparent lg:hover:border-components-input-border lg:has-[[aria-invalid=true]]:border-destructive',
+          'relative rounded-md border border-border bg-background px-2 py-1 focus-within:bg-transparent has-[[aria-invalid=true]]:border-destructive lg:border-transparent lg:hover:border-components-input-border lg:has-[[aria-invalid=true]]:border-destructive',
           className,
         )}
       >
         {children}
       </div>
-      {wide && (
-        <PencilIcon
-          aria-hidden
-          className="pointer-events-none absolute top-2 -right-6 hidden size-4 text-muted-foreground opacity-0 group-focus-within/edit:invisible group-hover/edit:opacity-100 lg:block"
-        />
-      )}
+      <PencilIcon
+        aria-hidden
+        className="pointer-events-none absolute top-2 -right-6 hidden size-4 text-muted-foreground opacity-0 group-focus-within/edit:invisible group-hover/edit:opacity-100 lg:block"
+      />
     </div>
   )
 }
@@ -830,7 +818,12 @@ export const EmailLetterWriteStep = ({
         }}
       >
         <InlineEdit>
-          <div className={cn(tools, 'pb-2')} data-testid="email-letter-tags">
+          {/* Pulled into the field's padding so both tags fit on one line at a
+              phone's width. */}
+          <div
+            className={cn(tools, '-mx-2 flex-nowrap pb-2')}
+            data-testid="email-letter-tags"
+          >
             {TOKENS.map((token) => (
               <Tooltip key={token.id}>
                 <TooltipTrigger asChild>
@@ -1190,7 +1183,7 @@ export const EmailLetterWriteStep = ({
     const pad = wide ? 'px-12' : 'px-6'
     const gap = wide ? 'gap-8' : 'gap-6'
     return (
-      <LetterWideContext.Provider value={wide}>
+      <>
         <div className="wrap-anywhere">
           <div
             className="w-full overflow-hidden rounded-2xl bg-background"
@@ -1225,7 +1218,7 @@ export const EmailLetterWriteStep = ({
           </div>
           {footer(wide)}
         </div>
-      </LetterWideContext.Provider>
+      </>
     )
   }
 
@@ -1390,9 +1383,11 @@ export const EmailLetterWriteStep = ({
             )}
             <TabsContent value="desktop">{email(true)}</TabsContent>
             <TabsContent value="phone">
-              {/* The email at a phone's width; there is no phone frame for an
-                  email in the styleguide yet. */}
-              <div className="mx-auto w-full max-w-[375px]">{email(false)}</div>
+              {/* The tint runs from the status bar down; 12px of it at the
+                  sides and top, 24px under the footer. */}
+              <PhoneFrame style={{ backgroundColor: theme.bg }}>
+                <div className="px-3 pt-3 pb-6">{email(false)}</div>
+              </PhoneFrame>
             </TabsContent>
           </Tabs>
         </div>
