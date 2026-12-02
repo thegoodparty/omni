@@ -391,6 +391,114 @@ cancel_stub "$s"
 run_gate "$s" EVENT=push AWAIT_CANCEL_CMD="$s/cancel.sh" AWAIT_CANCEL_SETTLE_SECONDS=0
 check 1 'an unreadable file list cancels nothing' 'Could not read checks' 'Superseded'
 
+# The live path. Every case above replays answers through AWAIT_FIXTURES, which
+# returns before any of the parsing production depends on, so a broken
+# `gh api --include` read would keep this suite green while every release train
+# failed. These cases put a stub `gh` on PATH that prints what the real one
+# prints - a status line, CRLF headers, a blank line, then the body, and a
+# non-zero exit on a non-2xx - and no fixtures at all.
+stub_bin="$work/bin"
+stub_data="$work/live"
+mkdir -p "$stub_bin" "$stub_data"
+cat >"$stub_bin/gh" <<'STUB'
+#!/usr/bin/env bash
+# Fake `gh api`: answers from $GH_STUB_DIR by path, in gh's --include shape.
+dir="$GH_STUB_DIR"
+include=0 filter="" path=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    api) ;;
+    --include) include=1 ;;
+    --paginate) ;;
+    --jq) shift; filter="$1" ;;
+    -*) ;;
+    *) path="$1" ;;
+  esac
+  shift
+done
+status=200
+case "$path" in
+  *"/actions/workflows/"*)
+    body="$(cat "$dir/runs.json")"
+    status="${GH_STUB_RUNS_STATUS:-200}"
+    ;;
+  *"/check-runs"*)
+    body="$(cat "$dir/check-runs.json")"
+    status="${GH_STUB_CHECKS_STATUS:-200}"
+    ;;
+  */commits/main) body='{"sha":"'"$GH_STUB_TIP"'"}' ;;
+  */compare/*) body='{"status":"ahead"}' ;;
+  */commits/*) body="$(cat "$dir/files.json")" ;;
+  *) status=404; body='{"message":"Not Found"}' ;;
+esac
+if [ "$status" != 200 ]; then
+  printf 'HTTP/1.1 %s Error\r\nContent-Type: application/json\r\n\r\n' "$status"
+  printf '%s\n' "$body"
+  exit 1
+fi
+if [ -n "$filter" ]; then
+  printf '%s' "$body" | jq -r "$filter"
+  exit 0
+fi
+if [ "$include" = 1 ]; then
+  printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n\r\n'
+  printf '%s\n' "$body"
+else
+  printf '%s\n' "$body"
+fi
+STUB
+chmod +x "$stub_bin/gh"
+printf '{"workflow_runs":[]}\n' >"$stub_data/runs.json"
+{
+  printf '{"check_runs":['
+  sep=""
+  for name in "${CHECK_NAMES[@]}"; do
+    printf '%s{"name":"%s","status":"completed","conclusion":"success"}' "$sep" "$name"
+    sep=","
+  done
+  printf ']}\n'
+} >"$stub_data/check-runs.json"
+printf '{"files":[{"filename":"packages/gp-api/src/main.ts"}]}\n' >"$stub_data/files.json"
+
+# run_gate_live <stub data dir> [env assignments...]: the gate with no fixtures.
+run_gate_live() {
+  local dir="$1"
+  shift
+  set +e
+  out="$(env -u AWAIT_FIXTURES PATH="$stub_bin:$PATH" GH_STUB_DIR="$dir" \
+    REPO=thegoodparty/omni SHA="$sha" EVENT=workflow_dispatch RUN_ID=1 \
+    AWAIT_DEADLINE_SECONDS=0 AWAIT_POLL_SECONDS=0 AWAIT_BLIND_PASSES=1 "$@" \
+    bash "$gate" 2>&1)"
+  code=$?
+  set -e
+}
+
+run_gate_live "$stub_data"
+check 0 'the live --include parse, a real status line and a paginated read' \
+  'All required dev checks are green'
+
+run_gate_live "$stub_data" GH_STUB_RUNS_STATUS=502
+check 0 'a live 502 on the listing is read as its status, then falls back' \
+  'listing answered http 502' 'Could not read checks'
+
+# The body split is only observable when the listing answers with runs that
+# decide the verdict: here it says every workflow passed while the check runs
+# say gp-api failed, so green can only come from reading the listing's body out
+# of the header block.
+live_runs="$work/live-runs"
+mkdir -p "$live_runs"
+printf '{"workflow_runs":[{"status":"completed","conclusion":"success"}]}\n' >"$live_runs/runs.json"
+printf '{"check_runs":[{"name":"Validate (gp-api)","status":"completed","conclusion":"failure"}]}\n' \
+  >"$live_runs/check-runs.json"
+printf '{"files":[]}\n' >"$live_runs/files.json"
+run_gate_live "$live_runs"
+check 0 'the live listing body is read out of the header block' \
+  'All required dev checks are green' 'Dev checks failed'
+
+run_gate_live "$stub_data" GH_STUB_CHECKS_STATUS=403
+check 1 'a live 403 on the check runs is named' 'check runs answered http 403' \
+  'did not settle them'
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)"
   exit 1
