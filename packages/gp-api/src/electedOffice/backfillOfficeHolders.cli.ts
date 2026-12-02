@@ -58,6 +58,9 @@ import { isPreparedOffice } from './util/electedOffice.util'
 
 // HubSpot's batch endpoints take 100 inputs.
 const BATCH_READ_SIZE = 100
+// The v4 associations batch API takes up to 1,000; the full run is about 1,900
+// records, so this is read in chunks rather than one call that would 400.
+const ASSOCIATION_BATCH_SIZE = 500
 // The same pacing as the winOfficeSync queue, for HubSpot's rate limit.
 const CONCURRENCY = 3
 const PREVIEW_IDS = 10
@@ -257,29 +260,34 @@ const createHubspotBatchReader =
   }
 
 /**
- * The Contact and Company each record is linked to. v4 associations read in one
- * batch per target type, the same API the sync writes them with. A record can
- * legitimately have no link, so a missing entry is not an error here; the
- * caller decides which absences were expected.
+ * The Contact and Company each record is linked to. v4 associations read in
+ * batches per target type, the same API the sync writes them with. A record can
+ * legitimately have no link, so a missing entry is not an error here; the caller
+ * decides which absences were expected.
  */
 const createAssociationReader =
   (hubspot: HubspotService, objectTypeId: string): OfficeHolderLinks =>
   async (records) => {
     const linked = new Map<string, Set<string>>()
-    const inputs = records.map(({ officeHolderId }) => ({ id: officeHolderId }))
 
     for (const toObjectType of [CONTACT_OBJECT_TYPE, COMPANY_OBJECT_TYPE]) {
-      const { results } =
-        await hubspot.client.crm.associations.v4.batchApi.getPage(
-          objectTypeId,
-          toObjectType,
-          { inputs },
-        )
-      for (const result of results) {
-        const officeHolderId = result._from.id
-        const targets = linked.get(officeHolderId) ?? new Set<string>()
-        for (const { toObjectId } of result.to) targets.add(toObjectId)
-        linked.set(officeHolderId, targets)
+      for (const batch of chunk(records, ASSOCIATION_BATCH_SIZE)) {
+        const { results } =
+          await hubspot.client.crm.associations.v4.batchApi.getPage(
+            objectTypeId,
+            toObjectType,
+            {
+              inputs: batch.map(({ officeHolderId }) => ({
+                id: officeHolderId,
+              })),
+            },
+          )
+        for (const result of results) {
+          const officeHolderId = result._from.id
+          const targets = linked.get(officeHolderId) ?? new Set<string>()
+          for (const { toObjectId } of result.to) targets.add(toObjectId)
+          linked.set(officeHolderId, targets)
+        }
       }
     }
 
