@@ -97,10 +97,15 @@ suites keeps its `id` and `grading.condition` as string literals (several
 joined by `+` is fine), or the scout's reader test fails: see
 `packages/gp-api/src/caseScout/AGENTS.md`.
 
+## Compliance setup
+
+`compliance_setup` uses the pairwise runner with synthetic campaigns. It reads
+website and registration state after each arm runs through the existing Vercel
+and Peerly mocks in dev and previews. Run it with `/judge-eval compliance_setup`.
+The run routes remain unavailable in production.
+
 ## Agents with no suite
 
-- `compliance_setup`: the judge route supports test-owned campaigns on dev and
-  previews; the pairwise suite is in [the migration PR](https://github.com/thegoodparty/omni/pull/4140).
 - `district_issue_pulse` and `district_issue_snapshot`: nothing dispatches
   them; they are to be deleted.
 - Four `meeting_briefing` cases (`a2-thin`, `a5-injection`, `a7-stale` and
