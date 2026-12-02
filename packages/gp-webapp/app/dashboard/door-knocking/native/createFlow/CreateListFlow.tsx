@@ -1460,11 +1460,25 @@ export default function CreateListFlow({
     // Only the move is the event; the rest is read as it stands.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage])
+  // An audience carried in from Voter Data is where the flow starts, not
+  // something the candidate did: until they act (a step, or any input on
+  // one) Exit keeps nothing and asks nothing.
+  const carriedAudience =
+    preselectedListId !== undefined ||
+    preselectedRecommendedVariant !== undefined
+  const landingStageRef = useRef(stage)
+  const [acted, setActed] = useState(false)
+  useEffect(() => {
+    if (stage !== landingStageRef.current) setActed(true)
+  }, [stage])
+  const markActed = () => {
+    if (!acted) setActed(true)
+  }
   const holdsDraft =
     autosavesDraft &&
     (autosave.draftId !== null ||
       autosave.saving ||
-      (stage !== 'purpose' && draftState() !== null))
+      (acted && stage !== 'purpose' && draftState() !== null))
   // Exit keeps the draft: it saves what is on screen, then closes. A save
   // that fails keeps the flow open, saying so above the content.
   const closeFlow = holdsDraft
@@ -1971,7 +1985,7 @@ export default function CreateListFlow({
       settled={stage === 'success'}
       onBack={previousOf(stage) && !gateOpen ? back : undefined}
       // A saved draft is the opposite of unsaved work: closing loses nothing.
-      dirty={dirty && !holdsDraft}
+      dirty={dirty && !holdsDraft && (acted || !carriedAudience)}
       // A React element is truthy even when it renders null, so the caller
       // gates the JSX (see GateBanner). Not on the draw stage: the map is the
       // content there and the shape is being cut against it, so a banner over
@@ -2169,7 +2183,11 @@ export default function CreateListFlow({
           }}
         />
       ) : (
-        <div className="flex flex-col gap-6">
+        <div
+          className="flex flex-col gap-6"
+          onPointerDownCapture={markActed}
+          onKeyDownCapture={markActed}
+        >
           {autosave.failed && (
             <Alert variant="destructive">
               <AlertDescription>{DRAFT_AUTOSAVE_COPY.failed}</AlertDescription>
