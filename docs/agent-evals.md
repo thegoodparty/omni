@@ -99,8 +99,8 @@ joined by `+` is fine), or the scout's reader test fails: see
 
 ## Agents with no suite
 
-- `compliance_setup`: it buys domains and submits to Peerly, so a judge run
-  would spend real money. The run route refuses it by name.
+- `compliance_setup`: the judge route supports test-owned campaigns on dev and
+  previews; the pairwise suite is in [the migration PR](https://github.com/thegoodparty/omni/pull/4140).
 - `district_issue_pulse` and `district_issue_snapshot`: nothing dispatches
   them; they are to be deleted.
 - Four `meeting_briefing` cases (`a2-thin`, `a5-injection`, `a7-stale` and
