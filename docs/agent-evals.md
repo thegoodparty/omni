@@ -189,6 +189,14 @@ stays green whatever the verdict.
 
 A PR runs its own copy of the guard and can change it, as with every CI workflow.
 
+A `codeMap.ts` row is a bound, not a hint: a changed file it covers can reach
+those suites and no others. Its test fails when a pairwise suite has no row of
+its own. The rows for agent tools and cross-agent imports, and the list of
+preview build inputs in `reach.ts`, are kept by hand: a new importer, or a new
+`COPY` in gp-api's Dockerfile, needs its entry there. `.github/workflows/judge.yml`
+runs the judge's unit tests and the guard's script fixtures on any PR that
+touches them.
+
 ## The case stability check
 
 A new case joins a suite only once it reads NO DIFFERENCE FOUND on identical
@@ -215,16 +223,16 @@ it also applies the guard's base check (`planForBaseSkew`) to the two commits:
 if they differ in the suite's directory or a code map row that reaches it, the
 case stops as unchecked before spending.
 
-| A run is   | When                                                                                                                                                    |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Counted    | NO DIFFERENCE FOUND, WORSE or BETTER, each arm served one commit, and those commits agree for the suite                                                 |
-| Not counted | CAN'T JUDGE, VOID, no verdict, the case never ran, or an arm changed mid-run (a dev deploy). Run again, up to 5 extra runs a case                      |
+| A run is    | When                                                                                                                              |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Counted     | NO DIFFERENCE FOUND, WORSE or BETTER, each arm served one commit, and those commits agree for the suite                           |
+| Not counted | CAN'T JUDGE, VOID, no verdict, the case never ran, or an arm changed mid-run (a dev deploy). Run again, up to 5 extra runs a case |
 
-| Verdict   | Means                                                                                                   |
-| --------- | ------------------------------------------------------------------------------------------------------- |
-| stable    | 10 counted runs, all NO DIFFERENCE FOUND with no possible regression                                    |
-| flaky     | Any counted run read WORSE or BETTER, or had a possible regression. The case stops at the first one     |
-| unchecked | Fewer than 10 counted runs after the extra allowance, or the check stopped (arms differ, unknown case id) |
+| Verdict   | Means                                                                                                       |
+| --------- | ----------------------------------------------------------------------------------------------------------- |
+| stable    | 10 counted runs, all NO DIFFERENCE FOUND with no possible regression                                        |
+| flaky     | Any counted run read WORSE or BETTER, or had a possible regression. The case stops at the first one         |
+| unchecked | Fewer than 10 counted runs after the extra allowance, or the check stopped (arms differ, unknown case id)   |
 
 It exits non-zero unless every case is stable. `--out` (default: a new
 directory under the OS temp dir) holds `summary.md`, `summary.json`, and per
@@ -252,14 +260,6 @@ gh run download <run> -p 'case-stability-*'
 ```
 
 It is not a required check, and the guard still does nothing on these PRs.
-
-A `codeMap.ts` row is a bound, not a hint: a changed file it covers can reach
-those suites and no others. Its test fails when a pairwise suite has no row of
-its own. The rows for agent tools and cross-agent imports, and the list of
-preview build inputs in `reach.ts`, are kept by hand: a new importer, or a new
-`COPY` in gp-api's Dockerfile, needs its entry there. `.github/workflows/judge.yml`
-runs the judge's unit tests and the guard's script fixtures on any PR that
-touches them.
 
 ## Get results as an agent
 
