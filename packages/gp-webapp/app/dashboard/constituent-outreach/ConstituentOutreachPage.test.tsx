@@ -948,6 +948,71 @@ describe('ConstituentOutreachPage — email rows', () => {
     ).toBeGreaterThan(0)
   })
 
+  const openEmailMenu = async () => {
+    await user.click(
+      within(desktopTable()).getByRole('button', {
+        name: 'More actions for Ward 2 update',
+      }),
+    )
+  }
+
+  it('offers no Duplicate on an email while email is off', async () => {
+    render(<ConstituentOutreachPage outreaches={emailRow('completed')} />)
+
+    await openEmailMenu()
+    expect(
+      await screen.findByRole('menuitem', { name: 'Move to archive' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('duplicates a sent email into a new email, leaving the original alone', async () => {
+    serveEmailFlag.enabled = true
+    try {
+      api.mock('GET /v1/outreach/serve/email/:id', {
+        status: 200,
+        data: emailSend('completed'),
+      })
+      api.mock('GET /v1/outreach/serve/email/sender', {
+        status: 200,
+        data: {
+          localPart: 'dana.ruiz',
+          address: 'dana.ruiz@outreachmail.goodparty.org',
+          displayName: 'Dana Ruiz',
+          forwardToEmail: 'dana@example.com',
+          pendingForwardToEmail: null,
+          warmingStep: 0,
+          availableCap: 1000,
+        },
+      })
+      api.mock('GET /v1/voters/voter-file/filters', { status: 200, data: [] })
+      let originalWrites = 0
+      api.mock('POST /v1/outreach/serve/email', ({ body }) => {
+        if ((body as { id?: number }).id === 31) originalWrites += 1
+        return { status: 200, data: { ...emailSend('draft'), id: 77 } }
+      })
+      render(<ConstituentOutreachPage outreaches={emailRow('completed')} />)
+
+      await openEmailMenu()
+      await user.click(
+        await screen.findByRole('menuitem', { name: 'Duplicate' }),
+      )
+
+      // The copy keeps the goal, so it opens on who to reach.
+      expect(
+        (await screen.findAllByText('Who do you want to reach?')).length,
+      ).toBeGreaterThan(0)
+      expect(
+        await screen.findByText('Everyone with an email'),
+      ).toBeInTheDocument()
+      expect(originalWrites).toBe(0)
+    } finally {
+      serveEmailFlag.enabled = false
+    }
+  })
+
   it('deletes a draft email through the serve email route', async () => {
     let deleted: string | undefined
     api.mock('DELETE /v1/outreach/serve/email/:id', ({ params }) => {

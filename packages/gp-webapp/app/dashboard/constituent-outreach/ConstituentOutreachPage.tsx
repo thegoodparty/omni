@@ -160,6 +160,9 @@ const ConstituentOutreachContent = () => {
   // A saved email draft reopens in its own EmailFlow, keyed by id, since the
   // flow reads its draft once on mount.
   const [emailDraft, setEmailDraft] = useState<EmailDraft | null>(null)
+  // A send copied into a new draft: its goal, list and email, never its id
+  // or send time.
+  const [emailDuplicate, setEmailDuplicate] = useState<EmailDraft | null>(null)
   const { errorSnackbar } = useSnackbar()
   // An email draft reopens in its own flow. A row that stopped being a
   // draft since the list loaded just refreshes the list. Not gated on the
@@ -392,8 +395,8 @@ const ConstituentOutreachContent = () => {
   }, [outreachIdParam, outreaches, router])
 
   // The row menu, as on Win's hub: Duplicate, archive and the drawer's own
-  // footer actions. Robocall is not a Serve channel, and texting only offers
-  // Duplicate while its flag lets the official in.
+  // footer actions. Robocall is not a Serve channel, and texting and email
+  // only offer Duplicate while their flags let the official in.
   const queryClient = useQueryClient()
   const [duplicateText, setDuplicateText] = useState<OutreachDetail | null>(
     null,
@@ -408,7 +411,8 @@ const ConstituentOutreachContent = () => {
   const openingDuplicateRef = useRef(false)
   const canDuplicate = (row: HistoryRow) =>
     row.outreachType === OUTREACH_TYPES.nativePhoneBanking ||
-    (smsMounted && row.outreachType === OUTREACH_TYPES.text)
+    (smsMounted && row.outreachType === OUTREACH_TYPES.text) ||
+    (emailMounted && isEmailRow(row))
   const handleDuplicate = (row: HistoryRow) => {
     if (!canDuplicate(row) || openingDuplicateRef.current) return
     openingDuplicateRef.current = true
@@ -416,6 +420,21 @@ const ConstituentOutreachContent = () => {
     const failed = () => {
       openingDuplicateRef.current = false
       errorSnackbar("Couldn't duplicate this outreach. Please try again.")
+    }
+    if (isEmailRow(row)) {
+      clientRequest('GET /v1/outreach/serve/email/:id', {
+        id: String(row.id),
+      }).then(({ data }) => {
+        openingDuplicateRef.current = false
+        // A photo letter is not edited in this flow, so it can't be copied
+        // into one either.
+        if (!editsInFlow(data)) {
+          errorSnackbar("This email can't be duplicated here yet.")
+          return
+        }
+        setEmailDuplicate(data)
+      }, failed)
+      return
     }
     fetchServeOutreachDetail(row.id).then((detail) => {
       seedOutreachDetail(detail)
@@ -595,6 +614,18 @@ const ConstituentOutreachContent = () => {
             void refetchOutreaches()
           }}
           surface={SERVE_EMAIL_SURFACE}
+        />
+      )}
+      {emailDuplicate && (
+        <EmailFlow
+          key={`duplicate-${emailDuplicate.id}`}
+          open
+          onClose={() => {
+            setEmailDuplicate(null)
+            void refetchOutreaches()
+          }}
+          surface={SERVE_EMAIL_SURFACE}
+          duplicateOf={emailDuplicate}
         />
       )}
       {emailDraft && (

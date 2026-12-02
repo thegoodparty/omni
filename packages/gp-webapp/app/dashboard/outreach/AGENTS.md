@@ -41,8 +41,10 @@ no Duplicate for it, since gp-api keeps one draft per channel. An email row
 `/dashboard/outreach/email?duplicate=<id>` reads the send and mounts
 `EmailFlow` with `duplicateOf` (`v2/email/AGENTS.md`). The Serve hub
 (`constituent-outreach/`) wires the same menu: Duplicate on phone banking,
-and on texts while `serve-sms-outreach` mounts the text flow. Social and door
-knocking don't offer it yet. The row menu also
+on texts while `serve-sms-outreach` mounts the text flow, and on emails while
+`serve-email-outreach` mounts the email flow, which it opens in place with
+`duplicateOf` (a `photo_letter` send says it can't be duplicated here yet).
+Social and door knocking don't offer it yet. The row menu also
 archives a Done or Canceled row (and restores an archived one) through `PATCH
 /v1/outreach/:id/archive`; door knocking keeps archive in its drawer, since a
 campaign archives through its own routes.
