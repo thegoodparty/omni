@@ -79,6 +79,14 @@ Another consumer of the same committed sem data is pre-merge, not scheduled:
 to block a PR that drops a call site of an OKR-watched event or leaves a dead `EVENTS` key, run
 by a local hook and the `Analytics guard` CI check on every PR. See `books/monitor-analytics-event-health.md`.
 
+To inspect event changes locally, run `npx tsx scripts/analytics-event-diff.ts <base> <head>`
+from the repo root. Use the PR merge base for `<base>`. The TypeScript detector reports
+registry edits, direct call changes and changed counts of other static `EVENTS` references
+by file. It does not resolve aliased or destructured event references, computed event
+names, values produced outside a call, or changes to which routes render a component.
+It does not replace the merge gate.
+Replay historical changes with `npx vitest run scripts/analytics-event-diff.test.ts --maxWorkers=4`.
+
 `scripts/python/event_reach.py` (DATA-2531) maps where a webapp event can fire, shared by
 that guard (a `surface_moved` warning) and by the weekly `scripts/python/surface_drift.py`
 detector, which flags an event whose label no longer matches where the code reaches and
