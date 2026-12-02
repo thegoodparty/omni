@@ -3,7 +3,7 @@ title: A judge run that cannot judge stops the invocation
 status: active
 decided_by: [swain]
 date: 2026-12-02
-code: ['#0000']
+code: ['#4214']
 scope:
   - packages/judge/src/stop.ts
   - packages/judge/src/pairwise.ts
