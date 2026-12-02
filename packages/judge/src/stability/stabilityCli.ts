@@ -241,10 +241,12 @@ const main = async (): Promise<number> => {
     mkdirSync(dir, { recursive: true })
     const runs: StabilityRun[] = []
     let stopped: string | undefined
-    // `-t` matches the full name, `<suite> > <case id>`, so anchoring both
-    // ends picks this case alone; a second case with the same id would run
-    // too, so that is refused before anything is spent. Ids and stems are
-    // checked to `[A-Za-z0-9_-]`, so neither needs escaping in a pattern.
+    // Vitest matches `-t` against a test's fullTestName, its describe and
+    // test names joined by ` > ` (createTaskName), so anchoring
+    // `^<suite> > <case id>$` picks this case alone. A second case with the
+    // same id would run too, so that is refused before anything is spent.
+    // Ids and stems are checked to `[A-Za-z0-9_-]`, so neither needs
+    // escaping in a pattern.
     const named = source.match(new RegExp(`\\bid:\\s*(['"])${caseId}\\1`, 'g'))
     if (named?.length !== 1)
       stopped = `${evalFile} names this case id ${named?.length ?? 0} times, not once`

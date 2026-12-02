@@ -185,7 +185,7 @@ jobs:
           STABILITY_EXPECTED: ${{ needs.plan.outputs.cases }}
           STABILITY_ARTIFACTS_DIR: /tmp/case-stability-artifacts
           STABILITY_OUT: /tmp
-          STABILITY_MISSING_REASON: ${{ needs.plan.outputs.ready == 'true' && '' || 'the preview never served this PR head, so nothing ran' }}
+          STABILITY_MISSING_REASON: ${{ needs.plan.outputs.ready != 'true' && 'the preview never served this PR head, so nothing ran' || '' }}
         working-directory: packages/judge
         run: |
           npx tsx src/stability/stabilityReportCli.ts
