@@ -272,7 +272,7 @@ const createAssociationReader =
 
     for (const toObjectType of [CONTACT_OBJECT_TYPE, COMPANY_OBJECT_TYPE]) {
       for (const batch of chunk(records, ASSOCIATION_BATCH_SIZE)) {
-        const { results } =
+        const response =
           await hubspot.client.crm.associations.v4.batchApi.getPage(
             objectTypeId,
             toObjectType,
@@ -282,7 +282,16 @@ const createAssociationReader =
               })),
             },
           )
-        for (const result of results) {
+        // A 207 with errors is not "these records have no links": the batch
+        // was not answered, so nothing here can be read as an absence.
+        if ('errors' in response && response.errors?.length) {
+          throw new Error(
+            `HubSpot's association read reported ` +
+              `${response.errors.length} error(s) for ${toObjectType}: ` +
+              `${response.errors.map(({ message }) => message).join('; ')}`,
+          )
+        }
+        for (const result of response.results) {
           // Both ids are typed `string` but the SDK's serializer passes a
           // primitive through unchanged, and HubSpot documents `toObjectId` as
           // a JSON number, so a numeric id would miss a `Set.has('123')` and
@@ -506,6 +515,9 @@ const hubspotIdOf = (json: unknown): string | null => {
     typeof json === 'object' && json !== null && 'hubspotId' in json
       ? json.hubspotId
       : undefined
+  // A JSON number is what the column can hold, and the sync passes the value
+  // straight through to `associate`, so it is a real link target either way.
+  if (typeof id === 'number') return Number.isFinite(id) ? String(id) : null
   return typeof id === 'string' && id.length > 0 ? id : null
 }
 
@@ -845,10 +857,17 @@ const formatReport = (report: BackfillReport, apply: boolean): string[] => {
     `  already has an Office Holder (skipped, never written): ` +
       `${report.alreadyHasRecord.length}`,
   )
+  // The stop rule compares this line, which counts every office with no
+  // record, against the data platform's figure, which was measured the same
+  // way: skips included.
   lines.push(`  no Office Holder: ${report.missing.length}`)
   lines.push(
     `    of those, the sync's own rules will skip ${report.wouldSkip.length}` +
       formatReasons(report.wouldSkip),
+  )
+  lines.push(
+    `  would create (sync skips excluded, so this is the real write count): ` +
+      `${report.missing.length - report.wouldSkip.length}`,
   )
 
   if (apply) {
@@ -924,9 +943,11 @@ const formatReport = (report: BackfillReport, apply: boolean): string[] => {
         lines.push(`    ${officeId}: no ${missing.join(' or ')} link`)
       }
       lines.push(
-        '    The sync logs a link failure and carries on, so these need the ' +
-          'office written again (or the link made by hand) before the data ' +
-          'platform sees a complete record.',
+        '    The sync logs a link failure and carries on, and a re-run of this ' +
+          'script does NOT fix it: every office with a record is skipped, so ' +
+          'the sync never reaches the link. Post these ids in the thread. The ' +
+          'link is repaired by an ordinary app write on that office (it ' +
+          're-runs the sync, associations included) or by hand in HubSpot.',
       )
     }
     if (report.cappedByLimit.length > 0) {
@@ -935,7 +956,10 @@ const formatReport = (report: BackfillReport, apply: boolean): string[] => {
       )
     }
   } else {
-    lines.push(`  would create: ${report.toCreate.length}`)
+    lines.push(
+      `  this run would write: ${report.toCreate.length}` +
+        (report.cappedByLimit.length > 0 ? ' (capped by --limit)' : ''),
+    )
     for (const id of report.toCreate.slice(0, PREVIEW_IDS)) {
       lines.push(`    ${id}`)
     }
