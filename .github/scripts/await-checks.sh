@@ -140,8 +140,10 @@ check_name() {
 # checks: read) otherwise looks exactly like "nothing registered yet".
 check_runs() { # $1 sha
   local out http body tsv
-  # The status comes from api_call in both modes, so the parse is the shipped
-  # one whether the answer is replayed or live.
+  # The status comes from api_call in both modes, so a replayed fault reaches
+  # the same branch a live one does. The header parse inside api_call itself is
+  # exercised by the self-test's live cases, which stub `gh` instead of setting
+  # AWAIT_FIXTURES.
   out="$(api_call "check-runs/$1" "repos/$REPO/commits/$1/check-runs?per_page=1&filter=all")"
   http="${out%%$'\n'*}"
   case "$http" in
