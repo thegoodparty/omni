@@ -28,7 +28,9 @@ on the event it already fires when a briefing is ready,
 `Briefing Assistant - Agenda Created`, as the boolean `textReminder`. A HubSpot
 workflow sends the text when it is true. gp-api makes it true on one event per
 office, the first after the yes, by stamping `briefingTextReminderSentAt` in a
-conditional write.
+conditional write. If that event fails to send, the stamp is cleared, so the
+next briefing-ready event carries the yes: an event HubSpot never received
+has not spent it.
 
 ## Context
 

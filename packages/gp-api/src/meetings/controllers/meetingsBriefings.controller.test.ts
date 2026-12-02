@@ -1525,6 +1525,29 @@ describe('the first meeting an official states', () => {
     )
   })
 
+  it('keeps it on the list through its own evening, when UTC is already on the next day', async () => {
+    const orgSlug = 'eo-first-meeting-evening'
+    await seedOfficeWithSchedule(orgSlug)
+    await stateFirstMeeting(orgSlug, '2027-01-14', '21:00')
+    // Thursday 6:30 pm on the schedule's Mountain clock, before it starts.
+    // In UTC it is already Friday.
+    vi.setSystemTime(new Date('2027-01-15T01:30:00Z'))
+
+    const { meetings } = await listFor(orgSlug)
+
+    expect(meetings.slice(0, 2)).toEqual([
+      expect.objectContaining({
+        meetingDate: '2027-01-14',
+        meetingTime: '21:00',
+        source: 'official',
+      }),
+      expect.objectContaining({
+        meetingDate: '2027-01-21',
+        source: 'schedule',
+      }),
+    ])
+  })
+
   it('stops shaping the list once its day has passed', async () => {
     const orgSlug = 'eo-first-meeting-past'
     const office = await seedOfficeWithSchedule(orgSlug)

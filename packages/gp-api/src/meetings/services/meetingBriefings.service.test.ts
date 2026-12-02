@@ -1341,6 +1341,31 @@ describe('MeetingBriefingsService Agenda Created event', () => {
     )
   })
 
+  it('gives the yes back when the event that carried it could not be sent', async () => {
+    const trackSpy = vi
+      .spyOn(service.app.get(AnalyticsService), 'track')
+      .mockRejectedValueOnce(new Error('Segment is down'))
+      .mockResolvedValue({ event: 'stub', userId: 'stub' })
+    const { eo, briefingRun } = await createBriefingReadyRun(
+      `eo-briefing-text-reminder-lost-${Date.now()}`,
+    )
+    await service.client.put(`/v1/elected-office/${eo.id}`, {
+      briefingTextReminder: true,
+    })
+    const briefings = service.app.get(MeetingBriefingsService)
+    const textReminders = () =>
+      trackSpy.mock.calls
+        .filter(([, event]) => event === 'Briefing Assistant - Agenda Created')
+        .map(([, , properties]) => properties?.textReminder)
+
+    // The first event fails on its way out, so HubSpot never saw the yes.
+    await briefings.onExperimentRunCompleted(briefingRun)
+    await briefings.onExperimentRunCompleted(briefingRun)
+    await briefings.onExperimentRunCompleted(briefingRun)
+
+    expect(textReminders()).toEqual([true, true, false])
+  })
+
   it('carries no text reminder after the official took the yes back', async () => {
     const trackSpy = vi
       .spyOn(service.app.get(AnalyticsService), 'track')

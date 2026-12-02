@@ -1869,6 +1869,15 @@ export class MeetingBriefingsService extends createPrismaBase(
     return count === 1
   }
 
+  // The event that carried the yes was not sent, so the yes is still owed:
+  // the next briefing-ready event may claim it again.
+  private async releaseTextReminder(electedOfficeId: string): Promise<void> {
+    await this.client.electedOffice.updateMany({
+      where: { id: electedOfficeId, briefingTextReminderSentAt: { not: null } },
+      data: { briefingTextReminderSentAt: null },
+    })
+  }
+
   private async trackAgendaPickedUp({
     userId,
     electedOfficeId,
@@ -1926,9 +1935,10 @@ export class MeetingBriefingsService extends createPrismaBase(
       )
     } catch (err) {
       this.logger.error(
-        { err, userId },
+        { err, userId, textReminder },
         '[SEGMENT] Failed to track Briefing Assistant - Agenda Created',
       )
+      if (textReminder) await this.releaseTextReminder(electedOfficeId)
     }
   }
 

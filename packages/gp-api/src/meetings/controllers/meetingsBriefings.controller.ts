@@ -18,7 +18,7 @@ import { ZodValidationPipe } from 'nestjs-zod'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import { ElectedOffice, User } from '../../generated/prisma'
 import { addMonths, subDays } from 'date-fns'
-import { formatInTimeZone } from 'date-fns-tz'
+import { formatInTimeZone, toZonedTime } from 'date-fns-tz'
 import { ReqElectedOffice } from '@/electedOffice/decorators/ReqElectedOffice.decorator'
 import { UseElectedOffice } from '@/electedOffice/decorators/UseElectedOffice.decorator'
 import { ReqUser } from '@/authentication/decorators/ReqUser.decorator'
@@ -57,6 +57,7 @@ import { BriefingSeedService } from '../services/briefingSeed.service'
 import { MeetingBriefingsService } from '../services/meetingBriefings.service'
 import { StatedFirstMeetingService } from '../services/statedFirstMeeting.service'
 import { UserAgendaUploadService } from '../services/userAgendaUpload.service'
+import { dayInZone } from '../util/meetingWindow.util'
 import {
   type MeetingListItem,
   type MeetingsListResponse,
@@ -73,6 +74,12 @@ const DEFAULT_STATED_MEETING_MINUTES = 120
 
 const stringOrEmpty = (value: string | undefined): string =>
   typeof value === 'string' ? value : ''
+
+// A PMF Engine schedule is read as it was written, so its zone may not be
+// one. The list reads its days in UTC then, rather than failing.
+const isTimeZone = (value: string | undefined): value is string =>
+  typeof value === 'string' &&
+  !Number.isNaN(toZonedTime(new Date(0), value).getTime())
 
 // The JSONB cache, when it is a plain object. `null`, an absent column and a
 // non-object all read as "no cache", which sends the caller to the S3 fallback.
@@ -106,13 +113,27 @@ export class MeetingsBriefingsController {
       formatInTimeZone(subDays(now, 60), 'UTC', 'yyyy-MM-dd'),
     )
     const windowTo = addMonths(now, 3)
-    const today = formatInTimeZone(now, 'UTC', 'yyyy-MM-dd')
 
     // The official's own first meeting shapes the list until its day passes:
     // it stands in for the schedule's meeting that day, and the schedule's
     // earlier ones are not theirs.
     const statedMeeting = await this.statedFirstMeetings.forOffice(
       electedOffice.id,
+    )
+    // "Today" is the day on the meeting's own clock, the same day the
+    // dispatch gate reads (meetingWindow.util.ts). In UTC a Thursday evening
+    // meeting in the US is already yesterday's, so it would leave the list
+    // hours before it starts while the gate still briefs it.
+    const meetingTimezone =
+      knownSchedule || statedMeeting
+        ? await this.meetingBriefings.meetingTimezone(
+            electedOffice.organizationSlug,
+            schedule,
+          )
+        : undefined
+    const today = dayInZone(
+      now,
+      isTimeZone(meetingTimezone) ? meetingTimezone : 'UTC',
     )
     const stated =
       statedMeeting && statedMeeting.meetingDate >= today ? statedMeeting : null
@@ -175,10 +196,7 @@ export class MeetingsBriefingsController {
         location: '',
         ...fromSchedule,
         ...stated,
-        meetingTimezone: await this.meetingBriefings.meetingTimezone(
-          electedOffice.organizationSlug,
-          schedule,
-        ),
+        meetingTimezone: meetingTimezone ?? '',
         hasBriefing: false,
         userAgendaStatus: null,
         userAgendaReason: null,
