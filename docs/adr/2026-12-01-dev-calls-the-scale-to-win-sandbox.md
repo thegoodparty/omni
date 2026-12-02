@@ -3,7 +3,7 @@ title: Dev calls the Scale to Win sandbox; prod holds no S2W keys yet
 status: active
 decided_by: [tomer-tgp]
 date: 2026-12-01
-code: ['#PR']
+code: ['#4186']
 scope:
   - packages/gp-api/src/shared/util/appEnvironment.util.ts
   - packages/gp-api/deploy/index.ts
