@@ -69,7 +69,7 @@ import {
 import { useWinSmsPreviewEditFlag } from 'app/shared/experiments/winSmsPreviewEditFlag'
 import { getOutreachHistoryCopy } from './outreachHistoryCopy'
 import { useSnackbar } from 'helpers/useSnackbar'
-import { emailDraftHref } from './email/emailFlow.util'
+import { emailDraftHref, emailDuplicateHref } from './email/emailFlow.util'
 import type { AudiencePreselect } from './audiencePreselect'
 import { DRAFT_FOOTER_LABELS } from './listDetails/footerMode'
 import { flowSourceFromCompose } from 'app/dashboard/outreach/util/composeOutreachHref.util'
@@ -349,8 +349,19 @@ const OutreachHubContent = ({
     if (!channel || channelDraft(channel)) return null
     return channel
   }
-  const canDuplicate = (row: HistoryRow) => duplicateChannel(row) !== null
+  const canDuplicate = (row: HistoryRow) =>
+    isEmailRow(row)
+      ? emailReady && emailEnabled
+      : duplicateChannel(row) !== null
   const handleDuplicate = (row: HistoryRow) => {
+    // Email's flow is its own page, which reads the send to copy by id.
+    if (isEmailRow(row)) {
+      if (!canDuplicate(row)) return
+      setDetailsRow(null)
+      setDrawerAction(null)
+      router.push(emailDuplicateHref(row.id))
+      return
+    }
     const channel = duplicateChannel(row)
     if (!channel || openingChannelRef.current) return
     openingChannelRef.current = true

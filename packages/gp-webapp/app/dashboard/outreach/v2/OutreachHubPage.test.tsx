@@ -24,6 +24,14 @@ const desktopTable = () => screen.getAllByRole('table')[0] as HTMLElement
 // grid and the send flows are exercised by their own test files, and
 // mounting them for real here would need a campaign/elected-office/flag
 // fixture apparatus this file has no use for.
+// `win-email-outreach`, off (and unresolved, as with no flag client) unless
+// a test turns it on.
+const emailFlag = vi.hoisted(() => ({ ready: false, enabled: false }))
+vi.mock('app/shared/experiments/winEmailOutreachFlag', () => ({
+  WIN_EMAIL_OUTREACH_FLAG_KEY: 'win-email-outreach',
+  useWinEmailOutreachFlag: () => emailFlag,
+}))
+
 vi.mock('app/dashboard/shared/DashboardLayout', () => ({
   __esModule: true,
   default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -814,6 +822,55 @@ describe('OutreachHubPage — duplicating and archiving from a row', () => {
       }),
     )
   }
+
+  it('copies an email on its own page while the email flag is on', async () => {
+    const emailType: string = 'email'
+    const sentEmail = {
+      ...doneText,
+      id: 61,
+      outreachType: emailType,
+      name: 'Meet me Saturday',
+    } as HistoryRow
+    api.mock('GET /v1/outreach', { status: 200, data: [sentEmail] })
+    emailFlag.ready = true
+    emailFlag.enabled = true
+    router.push?.mockClear()
+    try {
+      renderHub([sentEmail])
+      await openRowMenu('Meet me Saturday')
+      await userEvent.click(
+        await screen.findByRole('menuitem', { name: 'Duplicate' }),
+      )
+
+      expect(router.push).toHaveBeenCalledWith(
+        '/dashboard/outreach/email?duplicate=61',
+      )
+      expect(mockFetchOutreachDetail).not.toHaveBeenCalled()
+    } finally {
+      emailFlag.ready = false
+      emailFlag.enabled = false
+    }
+  })
+
+  it('offers no Duplicate on an email while the email flag is off', async () => {
+    const emailType: string = 'email'
+    const sentEmail = {
+      ...doneText,
+      id: 62,
+      outreachType: emailType,
+      name: 'Road work update',
+    } as HistoryRow
+    api.mock('GET /v1/outreach', { status: 200, data: [sentEmail] })
+    renderHub([sentEmail])
+
+    await openRowMenu('Road work update')
+    expect(
+      await screen.findByRole('menuitem', { name: 'Move to archive' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
 
   it('opens the text flow on a copy of the row, sourced as a duplicate', async () => {
     api.mock('GET /v1/outreach', { status: 200, data: [doneText] })
