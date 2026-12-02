@@ -412,7 +412,8 @@ const ConstituentOutreachContent = () => {
   // would open the flow twice.
   const openingDuplicateRef = useRef(false)
   const canDuplicate = (row: HistoryRow) =>
-    row.outreachType === OUTREACH_TYPES.socialMedia ||
+    (row.outreachType === OUTREACH_TYPES.socialMedia &&
+      row.status !== 'draft') ||
     row.outreachType === OUTREACH_TYPES.nativePhoneBanking ||
     (smsMounted && row.outreachType === OUTREACH_TYPES.text) ||
     (emailMounted && isEmailRow(row))

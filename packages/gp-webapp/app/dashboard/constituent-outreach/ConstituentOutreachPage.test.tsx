@@ -1139,6 +1139,26 @@ describe('ConstituentOutreachPage — the row menu', () => {
     )
   })
 
+  it('offers no Duplicate on a social draft, which has no post to copy', async () => {
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 78,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'socialMedia',
+          name: 'Draft posts',
+          status: 'draft',
+        })}
+      />,
+    )
+
+    await openRowMenu('Draft posts')
+    expect(await screen.findAllByRole('menuitem')).not.toHaveLength(0)
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('offers no Duplicate on a text while texting is off', async () => {
     render(
       <ConstituentOutreachPage

@@ -355,7 +355,8 @@ const OutreachHubContent = ({
   const canDuplicate = (row: HistoryRow) =>
     isEmailRow(row)
       ? emailReady && emailEnabled
-      : row.outreachType === OUTREACH_TYPES.socialMedia ||
+      : (row.outreachType === OUTREACH_TYPES.socialMedia &&
+          row.status !== 'draft') ||
         duplicateChannel(row) !== null
   const handleDuplicate = (row: HistoryRow) => {
     // Email's flow is its own page, which reads the send to copy by id.

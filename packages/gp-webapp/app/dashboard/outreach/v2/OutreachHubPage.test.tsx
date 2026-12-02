@@ -903,6 +903,24 @@ describe('OutreachHubPage — duplicating and archiving from a row', () => {
     expect(flow).toHaveAttribute('data-source', 'duplicate')
   })
 
+  it('offers no Duplicate on a social draft, which has no post to copy', async () => {
+    const draftPost: HistoryRow = {
+      ...doneText,
+      id: 72,
+      outreachType: 'socialMedia',
+      name: 'Draft posts',
+      status: 'draft',
+    }
+    api.mock('GET /v1/outreach', { status: 200, data: [draftPost] })
+    renderHub([draftPost])
+
+    await openRowMenu('Draft posts')
+    expect(await screen.findAllByRole('menuitem')).not.toHaveLength(0)
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('opens the text flow on a copy of the row, sourced as a duplicate', async () => {
     api.mock('GET /v1/outreach', { status: 200, data: [doneText] })
     mockFetchOutreachDetail.mockResolvedValue({ id: 7, name: doneText.name })
