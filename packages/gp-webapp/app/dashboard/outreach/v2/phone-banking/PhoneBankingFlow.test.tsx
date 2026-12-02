@@ -1470,6 +1470,35 @@ describe('PhoneBankingFlow', () => {
     expect(screen.getByText('Supporters')).toBeInTheDocument()
   })
 
+  // A duplicate opens on `custom` with the copied script: going back to the
+  // purpose and picking that same card again must keep the words.
+  it('keeps a handed-over script when its purpose is picked again', async () => {
+    mockDraft()
+    mockSavedLists([{ id: 7, name: 'Supporters' }])
+    mockListDetail(5)
+    render(
+      <PhoneBankingFlow
+        source="duplicate"
+        open
+        onClose={vi.fn()}
+        preselectedListId={7}
+        initialScript="Hi, this is Jane calling about the library."
+      />,
+    )
+
+    expect(
+      (await screen.findAllByText('Write your call script')).length,
+    ).toBeGreaterThan(0)
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await screen.findAllByText('Who do you want to reach?')
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await user.click(await screen.findByText('Write my own script'))
+    await pickSavedListAndContinue('Supporters')
+
+    await screen.findByRole('textbox', { name: 'Call script' })
+    expect(scriptText()).toBe('Hi, this is Jane calling about the library.')
+  })
+
   it('lands on the who step when the script is handed over without a list', async () => {
     mockDraft()
     mockSavedLists([{ id: 7, name: 'Supporters' }])

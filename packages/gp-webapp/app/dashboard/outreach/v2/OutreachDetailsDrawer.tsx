@@ -20,6 +20,11 @@ import {
   AlertDialogTitle,
   Button,
   Card,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
   Overline,
   PhoneMessagePreview,
   Progress,
@@ -42,6 +47,8 @@ import {
   Loader2Icon,
   RadioIcon,
   CircleSlashIcon,
+  CopyIcon,
+  MoreHorizontalIcon,
   ReceiptIcon,
   ShieldCheckIcon,
   Trash2Icon,
@@ -253,6 +260,9 @@ interface OutreachDetailsDrawerProps {
   onResumeDraft?: (row: HistoryRow) => void
   // History refetch once a draft is gone.
   onDraftDeleted?: () => Promise<void> | void
+  // The header's More actions menu: copies this outreach into a new one.
+  // Absent when the row's channel can't be duplicated.
+  onDuplicate?: (row: HistoryRow) => void
   // Serve has no team-accounts surface: an elected official's org has no
   // campaign roles to assign a list to, so the assignees section is not
   // rendered there at all rather than relabelled.
@@ -325,6 +335,7 @@ export const OutreachDetailsDrawer = ({
   membership = null,
   onResumeDraft,
   onDraftDeleted,
+  onDuplicate,
   isServe = false,
   onCallFollowUpList,
 }: OutreachDetailsDrawerProps) => {
@@ -1056,6 +1067,41 @@ export const OutreachDetailsDrawer = ({
             event.preventDefault()
           }
         }}
+        headerActions={
+          row &&
+          onDuplicate && (
+            // Same anatomy as the voter list sheet's More actions menu
+            // (ListDetailSheet.tsx). While it is open the sheet is not
+            // dismissible, the same guard the turf menus use.
+            <DropdownMenu
+              onOpenChange={(open) => {
+                if (open) setTurfOverlay(true)
+                else setTimeout(() => setTurfOverlay(false), 0)
+              }}
+            >
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuTrigger asChild>
+                    <IconButton
+                      variant="ghost"
+                      size="medium"
+                      aria-label="More actions"
+                    >
+                      <MoreHorizontalIcon className="size-4" />
+                    </IconButton>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent>More actions</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => onDuplicate(row)}>
+                  <CopyIcon />
+                  Duplicate
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )
+        }
         header={
           row && (
             <div className="min-w-0">

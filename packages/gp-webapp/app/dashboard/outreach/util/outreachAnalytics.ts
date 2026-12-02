@@ -74,6 +74,8 @@ export type OutreachFlowSource =
   | 'navigation'
   | 'door_knocking_page'
   | 'deep_link'
+  // Copied from a row in the outreach history (its Duplicate action).
+  | 'duplicate'
 
 // Which agent surface launched the outreach, when one did: a priority card
 // that answered Get answers, any other priority card, or a card in the

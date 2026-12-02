@@ -20,6 +20,27 @@ list, and the check that enforces it: **`docs/product-vocabulary.md`**.
 
 **Email** lives in `v2/email/` (see its `AGENTS.md`) and is reached at `/dashboard/outreach/email` behind `win-email-outreach`; the hub's Email tile navigates there. An email draft's drawer footer reads Schedule email, and the hub's `handleResumeDraft` sends it to `/dashboard/outreach/email?draft=<id>` rather than through `DRAFT_CHANNELS`, which mounts text and robocall in place. Email rows carry `outreachType: 'email'`, which the hand-rolled `OutreachType` does not list, so they are matched with `isEmailRow`. In the history an email reads Scheduled while paid and waiting, Sending while it goes out, then Done (`historyStatus.util.ts`); the Results column reads "N clicked (X% CTR)" off the send's `deliveryCounts`, clicks over sent (a dash until it starts); the channel filter offers Email once an email row is listed; a non-draft email row's drawer shows `EmailDrawerSections` (its delivery Statistics and the email).
 
+## Duplicate and the row menu
+
+Every history row ends in a More actions menu (`OutreachHistoryTable`'s
+`rowActions`), and the details drawer has the same menu beside its close
+(`ListDetailsSheetShell`'s `headerActions`). Duplicate copies a text, robocall
+or phone banking list into a new one of the same kind: the hub reads the row's
+detail (and, for phone banking, its call list for the script) and opens the
+channel's flow seeded from it. `SmsFlow` and `RobocallFlow` take
+`duplicateOf`, which seeds the list, the name (`duplicateName`: "Duplicate -
+{name}") and the message or script, opens on the audience step on the `custom`
+purpose, and never touches the original row: no `draftOutreachId`, no
+autosave of it, no date. A copy saves its own draft the way a new outreach
+does, from the message on. Phone banking rides its existing `initialScript`,
+`initialName` and `preselectedListId` seeds. Each opens with flow source
+`duplicate`. A free campaign that already holds a draft of that channel gets
+no Duplicate for it, since gp-api keeps one draft per channel. Email, social,
+door knocking and the Serve surfaces don't offer it yet. The row menu also
+archives a Done or Canceled row (and restores an archived one) through `PATCH
+/v1/outreach/:id/archive`; door knocking keeps archive in its drawer, since a
+campaign archives through its own routes.
+
 ## Results
 
 Every channel's results use one card and one vocabulary:

@@ -7,6 +7,11 @@ import {
   Button,
   Card,
   CheckboxLabel,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
   Pagination,
   PaginationContent,
   PaginationItem,
@@ -22,10 +27,15 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
   cn,
 } from '@styleguide'
 import {
   ArchiveIcon,
+  CopyIcon,
+  MoreHorizontalIcon,
   SlidersHorizontalIcon,
 } from '@styleguide/components/ui/icons'
 import { shortOutreachDate } from './outreachDate.util'
@@ -80,6 +90,68 @@ interface OutreachHistoryTableProps {
   // Serve names this "outreach", never "campaign" or "supporters": the
   // strings live in `outreachHistoryCopy.ts`, keyed by this flag.
   isServe?: boolean
+  // The row's More actions menu. A caller with none passed gets no menu
+  // column, and a row with no action it can take gets no menu button.
+  rowActions?: OutreachRowActions
+}
+
+export interface OutreachRowActions {
+  canDuplicate: (row: HistoryRow) => boolean
+  onDuplicate: (row: HistoryRow) => void
+  canArchive: (row: HistoryRow) => boolean
+  onArchive: (row: HistoryRow) => void
+}
+
+// The same More actions menu the voter list cards ship (ListCard.tsx). The
+// row itself opens the drawer, so presses here stop at the menu.
+const RowActionsMenu = ({
+  row,
+  actions,
+}: {
+  row: HistoryRow
+  actions: OutreachRowActions
+}) => {
+  const duplicate = actions.canDuplicate(row)
+  const archive = actions.canArchive(row)
+  if (!duplicate && !archive) return null
+  return (
+    <span
+      className="inline-flex"
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <DropdownMenu>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>
+              <IconButton
+                variant="ghost"
+                size="small"
+                aria-label={`More actions for ${row.name || row.title || 'this outreach'}`}
+              >
+                <MoreHorizontalIcon className="size-4" />
+              </IconButton>
+            </DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent>More actions</TooltipContent>
+        </Tooltip>
+        <DropdownMenuContent align="end">
+          {duplicate && (
+            <DropdownMenuItem onClick={() => actions.onDuplicate(row)}>
+              <CopyIcon />
+              Duplicate
+            </DropdownMenuItem>
+          )}
+          {archive && (
+            <DropdownMenuItem onClick={() => actions.onArchive(row)}>
+              <ArchiveIcon />
+              {row.archivedAt ? 'Restore from archive' : 'Move to archive'}
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>
+  )
 }
 
 // Social rows carry no send counts on the list payload — the platform count
@@ -502,6 +574,7 @@ export const OutreachHistoryTable = ({
   detailFetcher = fetchOutreachDetail,
   membership = null,
   isServe = false,
+  rowActions,
 }: OutreachHistoryTableProps) => {
   const { smsCutoffDate } = useSmsCompliance()
   const emptyValue = useEmptyValue()
@@ -720,13 +793,18 @@ export const OutreachHistoryTable = ({
               <TableHead className="text-right whitespace-nowrap">
                 Status
               </TableHead>
+              {rowActions && (
+                <TableHead className="w-0">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              )}
             </TableRow>
           </TableHeader>
           <TableBody>
             {visible.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={6}
+                  colSpan={rowActions ? 7 : 6}
                   className="!h-24 text-center text-sm text-muted-foreground"
                 >
                   {emptyMessage}
@@ -788,6 +866,11 @@ export const OutreachHistoryTable = ({
                         textingClosedReason={textingClosedReason}
                       />
                     </TableCell>
+                    {rowActions && (
+                      <TableCell className="!pl-0 text-right">
+                        <RowActionsMenu row={row} actions={rowActions} />
+                      </TableCell>
+                    )}
                   </TableRow>
                 )
               })
@@ -828,10 +911,15 @@ export const OutreachHistoryTable = ({
                     <span>{rowDisplayDate(row) ?? emptyValue}</span>
                     <ChannelBadge type={row.outreachType} />
                   </div>
-                  <HistoryStatusText
-                    label={displayStatusLabel(row)}
-                    textingClosedReason={textingClosedReason}
-                  />
+                  <div className="flex items-center gap-1">
+                    <HistoryStatusText
+                      label={displayStatusLabel(row)}
+                      textingClosedReason={textingClosedReason}
+                    />
+                    {rowActions && (
+                      <RowActionsMenu row={row} actions={rowActions} />
+                    )}
+                  </div>
                 </div>
                 <span className="flex items-center gap-2 text-base font-medium text-foreground">
                   <span className="min-w-0 truncate">

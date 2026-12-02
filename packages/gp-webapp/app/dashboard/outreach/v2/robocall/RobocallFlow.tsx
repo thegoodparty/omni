@@ -30,6 +30,7 @@ import {
 } from 'helpers/createOutreachDraft'
 import { DRAFT_AUTOSAVE_COPY, useDraftAutosave } from '../gate/useDraftAutosave'
 import { ChannelBadge } from '../channelMeta'
+import { duplicateName } from '../duplicateOutreach'
 import { OutreachFlowShell, type FlowShellCta } from '../OutreachFlowShell'
 import {
   OUTREACH_OPTIONS,
@@ -169,6 +170,10 @@ interface RobocallFlowProps {
   // A saved draft the candidate is picking back up (milestone 2). The flow
   // opens on it instead of asking the questions it already answered.
   resumeDraft?: OutreachDetail | null
+  // An outreach the candidate is copying: its list, name, script and callback
+  // number seed a new call. It never writes to the original row, and the
+  // send date and the recording are not carried over.
+  duplicateOf?: OutreachDetail | null
   // Fired once a draft is written or discarded, so the hub's history reflects
   // it; the same refetch a settled payment does.
   onDraftSaved?: () => Promise<void>
@@ -193,6 +198,7 @@ export const RobocallFlow = ({
   preselectedListId,
   preselectedRecommendedVariant,
   resumeDraft = null,
+  duplicateOf = null,
   onDraftSaved,
   resumeStartsOnWizard = false,
   resumeCta,
@@ -300,7 +306,7 @@ export const RobocallFlow = ({
   // count and the landline pricing the pay step re-derives.
   const resumedListId = resumed
     ? (savedDraft?.voterFileFilterId ?? undefined)
-    : undefined
+    : (duplicateOf?.voterFileFilterId ?? undefined)
 
   const { offer: freeOffer } = useRobocallFreeOffer()
   const queryClient = useQueryClient()
@@ -697,13 +703,19 @@ export const RobocallFlow = ({
     // A resumed draft answered purpose, audience and compose when it was
     // built, so it opens on the one thing still missing.
     setStepId(
-      resumeDraft ? 'schedule' : carriedPurpose ? 'audience' : 'purpose',
+      resumeDraft
+        ? 'schedule'
+        : duplicateOf || carriedPurpose
+          ? 'audience'
+          : 'purpose',
     )
     // `custom` is the purpose that never AI-drafts, so the saved script is
     // what stands rather than something a draft immediately overwrites — a
     // robocall row does not persist which purpose wrote it.
-    setPurpose(resumeDraft ? 'custom' : carriedPurpose)
-    setCampaignName(resumeDraft?.name ?? '')
+    setPurpose(resumeDraft || duplicateOf ? 'custom' : carriedPurpose)
+    setCampaignName(
+      resumeDraft?.name ?? (duplicateOf ? duplicateName(duplicateOf.name) : ''),
+    )
     lastAutoName.current = ''
     offerAutoAdvanced.current = false
     // A paid draft reopens on the day and time it was planned for.
@@ -716,12 +728,13 @@ export const RobocallFlow = ({
     setTime(planned ? formatInTimeZone(planned, timeZone, 'HH:mm') : '')
     setNow(new Date())
     setTone('warm')
-    setScript(resumeDraft?.script ?? '')
-    setLockSource(resumeDraft?.script ?? '')
-    setOwnWords(Boolean(resumeDraft?.script))
-    setCallbackNumber(resumeDraft?.robocall?.callbackNumber ?? null)
+    const seed = resumeDraft ?? duplicateOf
+    setScript(seed?.script ?? '')
+    setLockSource(seed?.script ?? '')
+    setOwnWords(Boolean(seed?.script))
+    setCallbackNumber(seed?.robocall?.callbackNumber ?? null)
     disclosureInputs.current.callbackNumber =
-      resumeDraft?.robocall?.callbackNumber ?? null
+      seed?.robocall?.callbackNumber ?? null
     setPayOutcome(null)
     resetRent()
     resetCompliance()
@@ -738,6 +751,7 @@ export const RobocallFlow = ({
     resetCompliance,
     preselectedRecommendedVariant,
     resumeDraft,
+    duplicateOf,
     timeZone,
   ])
 
