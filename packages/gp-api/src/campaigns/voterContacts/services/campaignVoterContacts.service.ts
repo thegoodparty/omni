@@ -40,10 +40,13 @@ export class CampaignVoterContactsService extends createPrismaBase(
       }),
     ])
     const goals = campaign.data?.reportedVoterGoals ?? {}
-    const recorded = RECORDED_CONTACT_KEYS.reduce(
-      (sum, key) => sum + Math.max(0, goals[key] ?? 0),
-      0,
-    )
+    // Counts recorded before today's validation can be fractional (or worse),
+    // and the response schema requires whole numbers, so one bad entry would
+    // fail the read and hide the meter for that campaign.
+    const recorded = RECORDED_CONTACT_KEYS.reduce((sum, key) => {
+      const value = Number(goals[key] ?? 0)
+      return Number.isFinite(value) ? sum + Math.max(0, Math.floor(value)) : sum
+    }, 0)
     const sent = interactions + emailsDelivered
     return { sent, recorded, total: sent + recorded }
   }

@@ -136,6 +136,17 @@ describe('GET /v1/campaigns/mine/voter-contacts', () => {
     expect(res.data).toEqual({ sent: 8, recorded: 15, total: 23 })
   })
 
+  it('rounds old fractional recorded counts down and ignores negatives', async () => {
+    const campaign = await seedCampaign({
+      reportedVoterGoals: { doorKnocking: 10.7, text: 4.5, calls: -3 },
+    })
+
+    const res = await getVoterContacts(campaign.slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual({ sent: 0, recorded: 14, total: 14 })
+  })
+
   it("leaves out another organization's contacts", async () => {
     const campaign = await seedCampaign()
     const other = await seedCampaign()
