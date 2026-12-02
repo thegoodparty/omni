@@ -216,7 +216,7 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
   return (
     <Card className="mb-4 gap-3 px-6 py-6">
       <div className="flex items-center gap-1">
-        <h2 className="text-sm font-semibold">Likely voters</h2>
+        <h2 className="text-sm font-semibold">Likely votes</h2>
         <Tooltip>
           <TooltipTrigger asChild>
             <IconButton
@@ -241,7 +241,7 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
         ) : (
           <Skeleton
             className="inline-block h-7 w-10 align-bottom"
-            aria-label="Loading likely voters"
+            aria-label="Loading likely votes"
           />
         )}
         <span className="text-sm text-muted-foreground">
@@ -251,7 +251,7 @@ export default function LikelyVotersMeter(): React.JSX.Element | null {
       </div>
       <Progress
         value={(likelyVoters / winNumber) * 100}
-        aria-label="Likely voters"
+        aria-label="Likely votes"
       />
       <HowWeCount
         open={helpOpen}

@@ -434,8 +434,9 @@ GET  /v1/agents/runs/:runId             -> { status, artifact, error }
   because a judge run is never resumed: the resume loop re-dispatches through
   the test-user guard that only `POST` bypasses, so a parked judge run can only
   cycle the sweep until `MAX_RESUME_ATTEMPTS` fails it. The error says so.
-- **`compliance_setup` uses the existing Vercel and Peerly vendor mocks**
-  on dev and previews. Its pairwise suite uses a synthetic campaign per arm.
+- **`compliance_setup`** can be started by test users for an organization they
+  own. Its pairwise suite uses a synthetic campaign per arm and the existing
+  Vercel and Peerly mocks in dev and previews.
 - **A suite writes one input, in the manifest's snake_case shape**, which is
   the shape every agent has. The route converts the keys to gp-api's
   camelCase when it dispatches to gp-api and fills `today` when the definition
