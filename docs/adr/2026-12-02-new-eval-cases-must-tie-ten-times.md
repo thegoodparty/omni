@@ -3,7 +3,7 @@ title: A new eval case must tie ten times before it joins a suite
 status: active
 decided_by: [dealvz]
 date: 2026-12-02
-code: []
+code: ['#4207']
 scope:
   - packages/judge/src/stability/**
   - .github/workflows/judge-case-stability.yml
