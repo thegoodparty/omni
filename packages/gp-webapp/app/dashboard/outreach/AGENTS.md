@@ -35,8 +35,10 @@ autosave of it, no date. A copy saves its own draft the way a new outreach
 does, from the message on. Phone banking rides its existing `initialScript`,
 `initialName` and `preselectedListId` seeds. Each opens with flow source
 `duplicate`. A free campaign that already holds a draft of that channel gets
-no Duplicate for it, since gp-api keeps one draft per channel. Email, social,
-door knocking and the Serve surfaces don't offer it yet. The row menu also
+no Duplicate for it, since gp-api keeps one draft per channel. The Serve hub
+(`constituent-outreach/`) wires the same menu: Duplicate on phone banking,
+and on texts while `serve-sms-outreach` mounts the text flow. Email, social
+and door knocking don't offer it yet. The row menu also
 archives a Done or Canceled row (and restores an archived one) through `PATCH
 /v1/outreach/:id/archive`; door knocking keeps archive in its drawer, since a
 campaign archives through its own routes.

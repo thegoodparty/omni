@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
   ComposeHandoffPayloadSchema,
@@ -33,12 +34,22 @@ import {
 } from 'app/dashboard/outreach/v2/sms/SmsFlow'
 import {
   fetchServeOutreachDetail,
+  outreachDetailQueryKey,
+  outreachDetailQueryPrefix,
   useSeedOutreachDetail,
 } from 'app/dashboard/outreach/v2/useOutreachDetail'
 import {
+  getHistoryStatusLabel,
   isEmailRow,
   type HistoryRow,
 } from 'app/dashboard/outreach/v2/historyStatus.util'
+import { duplicateName } from 'app/dashboard/outreach/v2/duplicateOutreach'
+import {
+  rowFooterActions,
+  type DrawerAction,
+  type RowFooterAction,
+} from 'app/dashboard/outreach/v2/listDetails/rowFooterActions'
+import { getOutreachHistoryCopy } from 'app/dashboard/outreach/v2/outreachHistoryCopy'
 import { useServeSmsFlag } from '@shared/experiments/serveSmsFlag'
 import { useServeSelfServePollsFlag } from '@shared/experiments/serveSelfServePollsFlag'
 import { useServeEmailOutreachFlag } from '@shared/experiments/serveEmailOutreachFlag'
@@ -359,6 +370,122 @@ const ConstituentOutreachContent = () => {
     if (isDrawerRow(row)) setDetailsRow(row)
   }, [outreachIdParam, outreaches, router])
 
+  // The row menu, as on Win's hub: Duplicate, archive and the drawer's own
+  // footer actions. Robocall is not a Serve channel, and texting only offers
+  // Duplicate while its flag lets the official in.
+  const queryClient = useQueryClient()
+  const [drawerAction, setDrawerAction] = useState<DrawerAction | null>(null)
+  const [duplicateText, setDuplicateText] = useState<OutreachDetail | null>(
+    null,
+  )
+  const [duplicatePhoneBanking, setDuplicatePhoneBanking] = useState<{
+    name: string
+    script: string
+    listId?: number
+  } | null>(null)
+  // Nothing on screen says a detail read is running, so a second press
+  // would open the flow twice.
+  const openingDuplicateRef = useRef(false)
+  const canDuplicate = (row: HistoryRow) =>
+    row.outreachType === OUTREACH_TYPES.nativePhoneBanking ||
+    (smsMounted && row.outreachType === OUTREACH_TYPES.text)
+  const handleDuplicate = (row: HistoryRow) => {
+    if (!canDuplicate(row) || openingDuplicateRef.current) return
+    openingDuplicateRef.current = true
+    setDetailsRow(null)
+    const failed = () => {
+      openingDuplicateRef.current = false
+      errorSnackbar("Couldn't duplicate this outreach. Please try again.")
+    }
+    fetchServeOutreachDetail(row.id).then((detail) => {
+      seedOutreachDetail(detail)
+      if (row.outreachType === OUTREACH_TYPES.text) {
+        openingDuplicateRef.current = false
+        setDuplicateText(detail)
+        setSmsFlowOpen(true)
+        return
+      }
+      const openPhoneBanking = (script: string) => {
+        openingDuplicateRef.current = false
+        setDuplicatePhoneBanking({
+          name: duplicateName(detail.name),
+          script,
+          listId: detail.voterFileFilterId ?? undefined,
+        })
+        setPhoneBankingFlowOpen(true)
+      }
+      const listId = detail.phoneBankingListId ?? detail.phoneBanking?.listId
+      // A saved draft has no call list yet; its script is on the row.
+      if (!listId) {
+        openPhoneBanking(detail.script ?? '')
+        return
+      }
+      clientRequest('GET /v1/phone-banking/lists/:id', {
+        id: String(listId),
+      }).then(({ data }) => openPhoneBanking(data.script ?? ''), failed)
+    }, failed)
+  }
+
+  const footerActions = (row: HistoryRow) =>
+    rowFooterActions({
+      row,
+      statusLabel: getHistoryStatusLabel(row, null, true),
+      editMessageOn: false,
+      peopleCalled: queryClient.getQueryData<OutreachDetail>(
+        outreachDetailQueryKey(row.id),
+      )?.phoneBanking?.peopleCalled,
+    })
+  const handleFooterAction = (row: HistoryRow, action: RowFooterAction) => {
+    if (action.kind === 'resume') {
+      void resumeDraftRow(row)
+      return
+    }
+    if (action.kind === 'continueCalling') {
+      fetchServeOutreachDetail(row.id).then(
+        (detail) => {
+          const listId = detail.phoneBanking?.listId
+          if (!listId) return
+          router.push(
+            `/dashboard/outreach/phone-banking/${listId}?outreachId=${row.id}`,
+          )
+        },
+        () => errorSnackbar("Couldn't open this list. Please try again."),
+      )
+      return
+    }
+    setDrawerAction(action.kind)
+    setDetailsRow(row)
+  }
+
+  // Door knocking archives a whole campaign through its own routes, so it
+  // stays in the drawer.
+  const copy = getOutreachHistoryCopy(true)
+  const canArchive = (row: HistoryRow) => {
+    if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) return false
+    if (row.archivedAt) return true
+    const label = getHistoryStatusLabel(row, null, true)
+    return label === 'Done' || label === 'Canceled'
+  }
+  const handleArchive = (row: HistoryRow) => {
+    const archived = !row.archivedAt
+    clientRequest('PATCH /v1/outreach/:id/archive', {
+      id: String(row.id),
+      archived,
+    }).then(
+      ({ data }) => {
+        setOutreaches((current) =>
+          current.map((o) =>
+            o.id === row.id ? { ...o, archivedAt: data.archivedAt } : o,
+          ),
+        )
+        void queryClient.invalidateQueries({
+          queryKey: outreachDetailQueryPrefix,
+        })
+      },
+      () => errorSnackbar(archived ? copy.archiveError : copy.restoreError),
+    )
+  }
+
   return (
     <div className="mx-auto w-full max-w-7xl p-4 lg:p-6">
       <ServeChannelCards
@@ -401,14 +528,23 @@ const ConstituentOutreachContent = () => {
           // flow rather than silently reusing the follow-up audience.
           setFollowUpListId(undefined)
           setPhoneBankingResumeDraft(null)
+          setDuplicatePhoneBanking(null)
         }}
         onSaved={handlePhoneBankingSaved}
         savesDrafts
         resumeDraft={phoneBankingResumeDraft}
         onDraftSaved={refetchOutreaches}
         surface={SERVE_PHONE_BANKING_SURFACE}
-        preselectedListId={followUpListId}
-        source={phoneBankingResumeDraft ? 'draft' : 'outreach_page'}
+        initialScript={duplicatePhoneBanking?.script}
+        initialName={duplicatePhoneBanking?.name}
+        preselectedListId={duplicatePhoneBanking?.listId ?? followUpListId}
+        source={
+          duplicatePhoneBanking
+            ? 'duplicate'
+            : phoneBankingResumeDraft
+              ? 'draft'
+              : 'outreach_page'
+        }
       />
       {/* Mounted only behind the flag, not merely rendered closed: with the
           flag off there is no flow in the tree at all, so no Serve SMS
@@ -419,10 +555,14 @@ const ConstituentOutreachContent = () => {
       {smsMounted && (
         <SmsFlow
           open={smsFlowOpen}
-          onClose={() => setSmsFlowOpen(false)}
+          onClose={() => {
+            setSmsFlowOpen(false)
+            setDuplicateText(null)
+          }}
           onScheduled={refetchOutreaches}
           surface={SERVE_SMS_SURFACE}
-          source="outreach_page"
+          duplicateOf={duplicateText}
+          source={duplicateText ? 'duplicate' : 'outreach_page'}
         />
       )}
       {emailMounted && (
@@ -460,12 +600,27 @@ const ConstituentOutreachContent = () => {
         rowClickable={isDrawerRow}
         detailFetcher={fetchServeOutreachDetail}
         isServe
+        rowActions={{
+          footerActions,
+          onFooterAction: handleFooterAction,
+          canDuplicate,
+          onDuplicate: handleDuplicate,
+          canArchive,
+          onArchive: handleArchive,
+        }}
       />
       <OutreachDetailsDrawer
         row={detailsRow}
         onOpenChange={(open) => {
-          if (!open) setDetailsRow(null)
+          if (!open) {
+            setDetailsRow(null)
+            setDrawerAction(null)
+          }
         }}
+        initialAction={drawerAction}
+        onDuplicate={
+          detailsRow && canDuplicate(detailsRow) ? handleDuplicate : undefined
+        }
         detailFetcher={fetchServeOutreachDetail}
         isServe
         onResumeDraft={(row) => void resumeDraftRow(row)}
