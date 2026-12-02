@@ -799,10 +799,9 @@ export const EmailLetterWriteStep = ({
         </div>
       )
     const recordingHere = isRecording && dictationSlot.current === slot
-    // The tools show while the text has focus, as the SMS compose bar does,
-    // and stay while there is an AI change to undo or the mic is on.
-    const pinned = Boolean(undoTo) || recordingHere
-    const toolsOpen = !drafting && (pinned || toolsFor === slot)
+    // The tools show while the text has focus, as in the prototype, and stay
+    // while the mic is on.
+    const toolsOpen = !drafting && (recordingHere || toolsFor === slot)
     const tools = cn(
       'flex-wrap items-center gap-1',
       toolsOpen ? 'flex' : 'hidden',
