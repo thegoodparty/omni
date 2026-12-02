@@ -1,0 +1,313 @@
+#!/usr/bin/env bash
+# The checks gate: did this commit pass every required per-service check?
+# Called by the "Wait for dev checks to go green" step of release.yml's
+# await-checks job, at the commit being released.
+#
+# Two answers about a shipped commit are possible: its checks ran and are
+# green, or a check ran and is red. "I could not read the checks" is not a
+# third answer, and the gate used to treat it as one. The per-SHA run listing
+# can answer HTTP 200 with zero runs while the runs exist and are green -
+# GitHub's 2026-12-02 Actions incident left the per-commit index incomplete for
+# four workflows for over an hour while the commit's check runs listed all six
+# as passed (ENG-11831) - and an HTTP error looks the same to a read that
+# throws its status away. Counting "invisible" as "not finished yet" burned the
+# one-hour deadline and failed the train for a commit whose checks had all been
+# green 47 minutes earlier.
+#
+# So the gate reads two sources and is explicit about which one it trusts:
+#   - the workflow's push runs for this SHA are the primary read (with the
+#     "every run for this SHA" rule below);
+#   - when that read answers zero runs, or does not answer at all, the commit's
+#     check runs are the tiebreaker. Only a green verdict there is acted on,
+#     after BLIND_PASSES consecutive passes, and the warning names both answers;
+#   - a workflow neither source can see stays pending, and at the deadline the
+#     gate fails with "could not read checks", which names a platform read fault
+#     instead of reporting it as a red commit.
+#
+# Env: REPO, SHA, EVENT, RUN_ID, GH_TOKEN.
+# Self-test (await-checks.self-test.sh) only: AWAIT_FIXTURES replays recorded
+# API answers from a directory instead of calling GitHub;
+# AWAIT_DEADLINE_SECONDS, AWAIT_POLL_SECONDS and AWAIT_BLIND_PASSES shrink the
+# timers so every case finishes in milliseconds.
+set -euo pipefail
+
+# Per-service check workflows whose green-ness gates a deploy. None is
+# path-filtered, so each has a run for THIS SHA. gp-ai builds its images here;
+# gp-api builds inside the train's dev stage. contracts/styleguide are omitted
+# deliberately - both are transitively covered (a service build fails if either
+# does).
+REQUIRED="gp-api.yml gp-webapp.yml gp-admin.yml candidate-sites.yml gp-ai.yml"
+DEADLINE_SECONDS="${AWAIT_DEADLINE_SECONDS:-3600}"
+POLL_SECONDS="${AWAIT_POLL_SECONDS:-30}"
+BLIND_PASSES="${AWAIT_BLIND_PASSES:-3}"
+DEADLINE=$(( $(date +%s) + DEADLINE_SECONDS ))
+
+# One GET. Prints the HTTP status on the first line and the body after it; the
+# body is empty when GitHub did not answer 2xx, which is the whole point of
+# keeping the status: a 502 and a valid zero-run answer are different facts.
+api_call() { # $1 fixture key, $2 API path
+  local raw http
+  if [ -n "${AWAIT_FIXTURES:-}" ]; then
+    http="$(cat "$AWAIT_FIXTURES/$1.status" 2>/dev/null)" || http=0
+    case "${http:-0}" in
+      2??)
+        printf '%s\n' "$http"
+        if [ -f "$AWAIT_FIXTURES/$1.body" ]; then cat "$AWAIT_FIXTURES/$1.body"; fi
+        ;;
+      *) printf '%s\n' "${http:-0}" ;;
+    esac
+    return 0
+  fi
+  raw="$(gh api --include "$2" 2>/dev/null)" || true
+  http="$(printf '%s\n' "$raw" | awk 'NR==1 {print $2+0}')"
+  case "${http:-0}" in
+    2??)
+      printf '%s\n' "$http"
+      printf '%s\n' "$raw" | awk 'body {print} /^\r?$/ {body=1}'
+      ;;
+    *) printf '%s\n' "${http:-0}" ;;
+  esac
+}
+
+# "<total> <succeeded> <running> <conclusions>" for one workflow at one SHA, or
+# "error <http status>" when the listing could not be read.
+runs_summary() { # $1 sha, $2 workflow
+  local out http body
+  out="$(api_call "runs/$1/$2" "repos/$REPO/actions/workflows/$2/runs?head_sha=$1&event=push&per_page=20")"
+  http="${out%%$'\n'*}"
+  body="${out#*$'\n'}"
+  case "$http" in
+    2??) ;;
+    *)
+      printf '%s\n' "error $http"
+      return 0
+      ;;
+  esac
+  printf '%s' "$body" | jq -r '"\(.workflow_runs|length) \([.workflow_runs[]|select(.conclusion=="success")]|length) \([.workflow_runs[]|select(.status!="completed")]|length) \([.workflow_runs[]|.conclusion // .status]|join(","))"' 2>/dev/null ||
+    printf '%s\n' "error $http"
+}
+
+# The job whose check run names this workflow, used to read the second source.
+# A workflow is green when its run passed; this name is how the same fact is
+# found in the commit's check runs when its runs cannot be listed.
+check_name() {
+  case "$1" in
+    gp-api.yml) echo "Validate (gp-api)" ;;
+    gp-webapp.yml) echo "Validate (gp-webapp)" ;;
+    gp-admin.yml) echo "Validate (gp-admin)" ;;
+    candidate-sites.yml) echo "Validate (candidate-sites)" ;;
+    gp-ai.yml) echo "Validate (gp-ai)" ;;
+    *) echo "" ;;
+  esac
+}
+
+# Every check run on the SHA as "name<TAB>status<TAB>conclusion" lines, or
+# nothing when they cannot be read. Paginated: a release commit carries its own
+# train's checks as well as the per-service ones.
+check_runs() { # $1 sha
+  if [ -n "${AWAIT_FIXTURES:-}" ]; then
+    if [ -f "$AWAIT_FIXTURES/check-runs/$1.tsv" ]; then
+      cat "$AWAIT_FIXTURES/check-runs/$1.tsv"
+    fi
+    return 0
+  fi
+  gh api --paginate "repos/$REPO/commits/$1/check-runs?per_page=100&filter=all" \
+    --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv' 2>/dev/null || true
+}
+
+# What the SHA's check runs say about one workflow: green, pending, red, or
+# absent (nothing conclusive yet). Same precedence as the run listing: green if
+# any run of it succeeded, pending while any is still going, red only when one
+# concluded a real negative. A completed check run that is neither (skipped,
+# neutral) is not a verdict about the commit, so it stays pending.
+check_run_state() { # $1 check-runs TSV, $2 workflow
+  local name
+  name="$(check_name "$2")"
+  if [ -z "$name" ]; then
+    echo absent
+    return 0
+  fi
+  printf '%s\n' "$1" | awk -F'\t' -v n="$name" '
+    $1 != n { next }
+    {
+      if ($2 == "completed" && $3 == "success") ok++
+      else if ($2 != "completed") running++
+      else if ($3 == "failure" || $3 == "cancelled" || $3 == "timed_out" ||
+               $3 == "action_required" || $3 == "startup_failure") bad++
+    }
+    END {
+      if (ok) print "green"
+      else if (running) print "pending"
+      else if (bad) print "red"
+      else print "absent"
+    }'
+}
+
+# A red check on a commit that main has already moved past is not worth a red
+# train when the newer commit fixed it. Such a run cancels itself, which reads
+# as batching rather than a failure. The rule is per workflow: wait until the
+# newer commit's run of it finishes, cancel only if every one passed there, and
+# fail if any failed there too. Deciding earlier would rely on the newer commit
+# getting its own train to report a failure, which a path-filtered or superseded
+# push would not. Only push runs qualify: a dispatch names its SHA on purpose.
+#
+# The same rule is what lets a blind gate finish instead of failing: a workflow
+# neither source can see is not a red check, and once main has moved past this
+# SHA and passed that workflow there, this run has nothing left to decide.
+#
+# Cancelling is safe because no deploy has started yet.
+#
+# Prints "no", "wait", or "yes <tip sha>".
+superseded_state() { # entries are workflow names, an optional "(...)" suffix is ignored
+  [ "$EVENT" = "push" ] || { echo no; return; }
+  local tip status wf summary
+  tip=$(gh api "repos/$REPO/commits/main" --jq .sha 2>/dev/null) || { echo no; return; }
+  { [ -n "$tip" ] && [ "$tip" != "$SHA" ]; } || { echo no; return; }
+  status=$(gh api "repos/$REPO/compare/$SHA...$tip" --jq .status 2>/dev/null) || { echo no; return; }
+  [ "$status" = "ahead" ] || { echo no; return; }
+  for entry in "$@"; do
+    wf="${entry%%(*}"
+    summary=$(runs_summary "$tip" "$wf")
+    # shellcheck disable=SC2086
+    set -- $summary
+    [ "$1" != "error" ] || { echo wait; return; }
+    if [ "$1" -eq 0 ] || [ "$3" -gt 0 ]; then
+      echo wait; return
+    fi
+    if [ "$2" -eq 0 ]; then
+      echo no; return
+    fi
+  done
+  echo "yes $tip"
+}
+
+cancel_superseded() { # $1 tip sha, $2 what was wrong here
+  echo "::notice::Superseded: main is at ${1:0:10}, past $SHA, and $2 passed there. Cancelling this run instead of failing it."
+  # Cancellation lands within seconds. If it never does, fail as before.
+  if gh run cancel "$RUN_ID" -R "$REPO"; then
+    sleep 120
+  fi
+  echo "::error::Could not cancel superseded run $RUN_ID."
+  exit 1
+}
+
+declare -A blind_passes=()
+while :; do
+  pending=0
+  failed=""
+  blind=""       # "<wf> (<why the listing said nothing>)", for the failure text
+  blind_wfs=""   # the same workflows, bare, for the superseded check
+  blind_count=0
+  check_tsv=""
+  check_read=0
+  for wf in $REQUIRED; do
+    summary="$(runs_summary "$SHA" "$wf")"
+    # Unquoted on purpose - the four space-separated fields are the point. None
+    # can itself contain a space: three are counts and the fourth is a
+    # comma-joined list of run conclusions.
+    # shellcheck disable=SC2086
+    set -- $summary
+    total="$1"; succeeded="${2:-0}"; running="${3:-0}"; seen="${4:-none}"
+    if [ "$total" = "error" ]; then
+      reason="listing answered http $succeeded"
+    elif [ "$total" -eq 0 ]; then
+      reason="listing answered 0 runs"
+    else
+      # The primary read answered with runs, so it decides: green if ANY of
+      # them succeeded, pending while any is still going, and a real failure
+      # only when every run concluded and none succeeded. Every run for this
+      # SHA, not just the newest one: a single push can register more than one
+      # run of the same workflow - on f7e2abb0 each required workflow got two,
+      # created in the same second, one cancelled and one green - and reading
+      # only workflow_runs[0] made that a coin flip that hard-failed commits
+      # whose checks had in fact passed.
+      blind_passes[$wf]=0
+      if [ "$running" -gt 0 ]; then
+        pending=$((pending+1))
+      elif [ "$succeeded" -eq 0 ]; then
+        failed="$failed $wf($seen)"
+      fi
+      continue
+    fi
+
+    # Neither an error nor a zero-run answer is a statement about the commit,
+    # so ask the second source before counting this workflow as unfinished.
+    if [ "$check_read" -eq 0 ]; then
+      check_tsv="$(check_runs "$SHA")"
+      check_read=1
+    fi
+    case "$(check_run_state "$check_tsv" "$wf")" in
+      green)
+        blind_passes[$wf]=$(( ${blind_passes[$wf]:-0} + 1 ))
+        if [ "${blind_passes[$wf]}" -ge "$BLIND_PASSES" ]; then
+          echo "::warning::$wf: the $reason for $SHA, but the commit's check runs report $(check_name "$wf") concluded success. Counting it green from the check runs."
+        else
+          # Green there, but not yet for long enough to act on: still pending,
+          # and still a workflow the listing cannot see.
+          pending=$((pending+1))
+          blind="$blind $wf ($reason, its check runs say success)"
+          blind_wfs="$blind_wfs $wf"
+          blind_count=$((blind_count+1))
+        fi
+        ;;
+      red)
+        # A concluded failure in the check runs is a real red check, and it
+        # does not become less real because the listing cannot see it.
+        blind_passes[$wf]=0
+        failed="$failed $wf(check runs: failure)"
+        ;;
+      *)
+        # absent (nothing registered yet) or the second source is unreadable
+        # too: keep waiting, and let the deadline say which it was.
+        blind_passes[$wf]=0
+        pending=$((pending+1))
+        blind="$blind $wf ($reason)"
+        blind_wfs="$blind_wfs $wf"
+        blind_count=$((blind_count+1))
+        ;;
+    esac
+  done
+
+  if [ -n "$failed" ]; then
+    # shellcheck disable=SC2086
+    state=$(superseded_state $failed)
+    case "$state" in
+      yes\ *)
+        cancel_superseded "${state#yes }" "the failed checks"
+        ;;
+      wait)
+        if [ "$(date +%s)" -lt "$DEADLINE" ]; then
+          echo "Checks failed for $SHA:$failed. main has moved past it, so waiting for the newer commit's checks before deciding..."
+          sleep "$POLL_SECONDS"
+          continue
+        fi
+        ;;
+    esac
+    echo "::error::Dev checks failed for $SHA:$failed. Not deploying."
+    exit 1
+  fi
+  if [ "$pending" -eq 0 ]; then
+    echo "All required dev checks are green for $SHA."
+    exit 0
+  fi
+  if [ "$blind_count" -gt 0 ] && [ "$pending" -eq "$blind_count" ]; then
+    # Nothing here is genuinely running: every pending workflow is one neither
+    # source can see, which no amount of waiting will change. If main has moved
+    # past this SHA and passed them there, cancelling is how the train batches.
+    # shellcheck disable=SC2086
+    state=$(superseded_state $blind_wfs)
+    case "$state" in
+      yes\ *) cancel_superseded "${state#yes }" "the checks this run cannot read" ;;
+    esac
+  fi
+  if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+    if [ -n "$blind" ]; then
+      echo "::error::Could not read checks for$blind on $SHA: the per-SHA run listing could not confirm them and the commit's check runs did not settle them within ${DEADLINE_SECONDS}s. This is a GitHub read fault, not a red check - read the checks by hand before failing the commit."
+    else
+      echo "::error::Timed out waiting for dev checks on $SHA ($pending still pending)."
+    fi
+    exit 1
+  fi
+  echo "Waiting: $pending required workflow(s) not yet complete for $SHA..."
+  sleep "$POLL_SECONDS"
+done
