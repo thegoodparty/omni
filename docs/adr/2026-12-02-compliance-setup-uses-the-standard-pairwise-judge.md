@@ -3,7 +3,7 @@ title: Compliance setup uses the standard pairwise judge
 status: active
 decided_by: [swain]
 date: 2026-12-02
-code: []
+code: ['#4201']
 scope:
   - packages/gp-api/src/agents/agentRunRoutes.service.ts
   - packages/gp-api/src/campaigns/tcrCompliance/complianceSetupAgent/**
