@@ -74,7 +74,9 @@ describe('renderEmailTemplate', () => {
       /<td[^>]*class="em-(bg|card) em-page"[^>]*padding:24px 12px/,
     )
     expect(html).toMatch(
-      /<td[^>]*class="em-card em-pad"[^>]*padding:24px 32px 32px/,
+      layout === 'photo_letter'
+        ? /<td[^>]*class="em-bg em-pad"[^>]*padding:48px 48px 8px/
+        : /<td[^>]*class="em-card em-pad"[^>]*padding:24px 32px 32px/,
     )
     expect(html).not.toMatch(/class="[^"]*em-pad[^"]*"[^>]*height="1"/)
   })
@@ -245,6 +247,16 @@ describe('renderEmailTemplate', () => {
   describe('photo_letter', () => {
     const example = EMAIL_CONTENT_EXAMPLES.photo_letter.win
     const colors = EMAIL_THEMES.teal.colors
+
+    it('rounds the card and puts the footer on the tint, with no divider', async () => {
+      const { html } = await renderEmailTemplate(example, WIN)
+      expect(html).toContain('margin:0 auto;border-radius:16px')
+      expect(html).not.toContain('class="em-divider"')
+      const card = html.indexOf('class="em-card"')
+      const footer = html.indexOf('class="em-bg em-pad"')
+      expect(footer).toBeGreaterThan(card)
+      expect(html.slice(footer)).toContain('Paid for by Wells for Mayor')
+    })
 
     it('renders the fixed letter', async () => {
       expect(await renderEmailTemplate(example, WIN)).toMatchSnapshot()
