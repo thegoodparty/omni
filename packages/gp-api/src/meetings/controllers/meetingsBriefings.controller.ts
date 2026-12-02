@@ -64,6 +64,8 @@ import {
   type StatedFirstMeeting,
   StatedFirstMeetingSchema,
 } from '@goodparty_org/contracts'
+import { isJsonObject } from '@/shared/util/objects.util'
+import type { Prisma } from '../../generated/prisma'
 
 // A stated first meeting with no schedule to take a length from. Serve
 // onboarding's own fallback is the same two hours.
@@ -71,6 +73,12 @@ const DEFAULT_STATED_MEETING_MINUTES = 120
 
 const stringOrEmpty = (value: string | undefined): string =>
   typeof value === 'string' ? value : ''
+
+// The JSONB cache, when it is a plain object. `null`, an absent column and a
+// non-object all read as "no cache", which sends the caller to the S3 fallback.
+const jsonObjectOrNull = (
+  value: Prisma.JsonValue | undefined,
+): Record<string, unknown> | null => (isJsonObject(value) ? value : null)
 
 @Controller('meetings')
 export class MeetingsBriefingsController {
@@ -317,6 +325,16 @@ export class MeetingsBriefingsController {
       }
     }
 
+    // The row is the read: a gp-api run keeps its artifact in the JSONB column
+    // and writes no object, and every row written since carries it. The S3
+    // fallback is for a PMF Engine row from before this column had one, and
+    // for a row whose cache was never filled.
+    const cached = jsonObjectOrNull(row.artifact)
+    if (cached !== null) return { ...cached, briefing_id: row.id }
+
+    if (row.artifactBucket === null || row.artifactKey === null) {
+      throw new NotFoundException()
+    }
     const raw = await this.s3.getFile(row.artifactBucket, row.artifactKey)
     if (!raw) throw new NotFoundException()
 

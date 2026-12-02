@@ -29,7 +29,7 @@ export const MEMBERSHIP_COPY = {
     // between the words rather than leading them: "Join [PRO] for $10/mo".
     joinLead: 'Join',
     joinTail: 'for $10/mo',
-    // Flag on: one generic label for Pro and Team races, with an arrow.
+    // Flag on: one generic label, with an arrow.
     upgrade: 'Upgrade',
     needsVerification: 'Verification needed',
     inReview: 'Verification in review',

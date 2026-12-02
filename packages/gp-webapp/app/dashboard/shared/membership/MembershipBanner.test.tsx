@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
 import { CampaignContext } from '@shared/hooks/CampaignProvider'
 import type { Campaign } from 'helpers/types'
-import { PLAN_PRICING } from '@goodparty_org/contracts'
 import { router } from 'helpers/test-utils/router-mocking'
 import { trackEvent, EVENTS } from 'helpers/analyticsHelper'
 import { CAMPAIGN_VERIFICATION_PATH } from 'app/dashboard/campaign-verification/campaignVerificationPath'
@@ -352,7 +351,7 @@ describe('MembershipBanner plan copy', () => {
         value={[
           {
             raceTargetMetrics: {
-              registeredVoters: PLAN_PRICING.teamRecommendVoterThreshold + 1,
+              registeredVoters: 10_001,
             },
           } as unknown as Campaign,
         ]}
@@ -400,19 +399,20 @@ describe('MembershipBanner plan copy', () => {
     expect(router.push).not.toHaveBeenCalled()
   })
 
-  it('pitches Team under a TEAM badge in a large race and opens the plan page on Team', async () => {
+  it('pitches Pro in a large race and opens the plan page on Pro', async () => {
     const user = userEvent.setup()
     mockPlanFlag.enabled = true
     setupLarge()
 
-    expect(screen.getByRole('img', { name: 'TEAM' })).toBeInTheDocument()
+    expect(screen.getByLabelText('PRO')).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'TEAM' })).toBeNull()
     expect(
-      screen.getByText('Unlock voter data and outreach for $399 a race.'),
+      screen.getByText('Unlock voter data and outreach for $299 a race.'),
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole('button'))
 
-    expect(router.push).toHaveBeenCalledWith('/dashboard/plans?highlight=team')
+    expect(router.push).toHaveBeenCalledWith('/dashboard/plans')
     expect(screen.queryByText(/^pitch:/)).toBeNull()
   })
 })

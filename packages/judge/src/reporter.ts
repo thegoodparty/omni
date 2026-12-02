@@ -1,6 +1,7 @@
 import { appendFileSync, writeFileSync } from 'node:fs'
 import type { Reporter, TestCase, TestModule } from 'vitest/node'
 import type { suiteVerdictAnnotation } from './annotation'
+import type { ArmsSeen } from './armVersion'
 import type { HandledValue, MaterialChange, OrientedChange } from './grade'
 import type { NotJudgedAttempt } from './pairwise'
 import type { SuiteVerdict } from './stats'
@@ -36,6 +37,22 @@ const escapeCell = (value: string) =>
 const shorten = (value: string, limit = 300) =>
   value.length > limit ? `${value.slice(0, limit)}…` : value
 
+type SuiteMeta = {
+  pairwiseVerdict?: ReturnType<typeof suiteVerdictAnnotation>
+  pairwiseNotJudged?: ReturnType<typeof suiteVerdictAnnotation>
+  pairwiseArms?: ArmsSeen
+  pairwiseVoid?: boolean
+}
+
+export const VOID_LABEL = 'VOID'
+
+const NO_ARMS: ArmsSeen = { base: [], candidate: [] }
+
+const shortCommits = (commits: readonly string[]): string =>
+  commits.length > 0
+    ? commits.map((commit) => escapeCell(commit.slice(0, 7))).join(' → ')
+    : 'not read'
+
 export const renderPairwiseVerdicts = (
   modules: ReadonlyArray<TestModule>,
 ): string => {
@@ -43,12 +60,12 @@ export const renderPairwiseVerdicts = (
   const changeRows: string[] = []
   const caseRows: string[] = []
   const notJudgedRows: string[] = []
+  const armRows: string[] = []
+  let anyVoid = false
   for (const module of modules) {
     for (const suite of module.children.allSuites()) {
-      const { pairwiseVerdict, pairwiseNotJudged } = suite.meta() as {
-        pairwiseVerdict?: ReturnType<typeof suiteVerdictAnnotation>
-        pairwiseNotJudged?: ReturnType<typeof suiteVerdictAnnotation>
-      }
+      const { pairwiseVerdict, pairwiseNotJudged, pairwiseArms, pairwiseVoid } =
+        suite.meta() as SuiteMeta
       if (pairwiseNotJudged) {
         let attempts: NotJudgedAttempt[] = []
         try {
@@ -78,7 +95,17 @@ export const renderPairwiseVerdicts = (
       }
       if (!pairwiseVerdict) continue
       const verdict = JSON.parse(pairwiseVerdict.message) as SuiteVerdict
-      const { label, confirmed, cases, judged, notJudged } = verdict
+      const { confirmed, cases, judged, notJudged } = verdict
+      const label = pairwiseVoid ? VOID_LABEL : verdict.label
+      if (pairwiseVoid) anyVoid = true
+      const arms = pairwiseArms ?? NO_ARMS
+      armRows.push(
+        [
+          escapeCell(suite.fullName),
+          shortCommits(arms.base),
+          shortCommits(arms.candidate),
+        ].join(' | '),
+      )
       const regressions = confirmed.filter(
         ({ direction }) => direction === 'worse',
       ).length
@@ -152,6 +179,20 @@ export const renderPairwiseVerdicts = (
     '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
     ...rows.sort().map((row) => `| ${row} |`),
     '',
+    ...(anyVoid
+      ? [
+          'VOID: the candidate arm changed while the suite ran, so its pairs compare more than one candidate.',
+          '',
+        ]
+      : []),
+    '### Arm versions',
+    '',
+    'The commit each arm served, in the order seen.',
+    '',
+    '| Suite | Base | Candidate |',
+    '| --- | --- | --- |',
+    ...armRows.sort().map((row) => `| ${row} |`),
+    '',
     ...(changeRows.length
       ? [
           '### Confirmed changes',
@@ -214,6 +255,9 @@ export type PairwiseCaseResult = {
 
 export type PairwiseSuiteResult = {
   suite: string
+  // The verdict's label, or VOID when the runner voided the suite.
+  label: string
+  arms: ArmsSeen
   verdict: SuiteVerdict
   cases: PairwiseCaseResult[]
   notJudged: NotJudgedAttempt[]
@@ -282,10 +326,8 @@ export const collectPairwiseResults = (
   const results: PairwiseSuiteResult[] = []
   for (const module of modules)
     for (const suite of module.children.allSuites()) {
-      const { pairwiseVerdict, pairwiseNotJudged } = suite.meta() as {
-        pairwiseVerdict?: ReturnType<typeof suiteVerdictAnnotation>
-        pairwiseNotJudged?: ReturnType<typeof suiteVerdictAnnotation>
-      }
+      const { pairwiseVerdict, pairwiseNotJudged, pairwiseArms, pairwiseVoid } =
+        suite.meta() as SuiteMeta
       if (!pairwiseVerdict) continue
       const verdict = parseJson(pairwiseVerdict.message) as
         | SuiteVerdict
@@ -293,6 +335,8 @@ export const collectPairwiseResults = (
       if (!verdict) continue
       results.push({
         suite: suite.fullName,
+        label: pairwiseVoid ? VOID_LABEL : verdict.label,
+        arms: pairwiseArms ?? NO_ARMS,
         verdict,
         cases: [...suite.children.allTests()].map((test) => ({
           case: test.name,
@@ -312,11 +356,12 @@ export default class PairwiseReporter implements Reporter {
     const results = collectPairwiseResults(modules)
     const verdictsFile = process.env.JUDGE_VERDICTS_FILE
     if (verdictsFile) {
-      // The guard reads only `{ suite, label }`; nothing about the evidence
-      // belongs in a file whose one consumer is a switch.
-      const verdicts = results.map(({ suite, verdict }) => ({
+      // The guard reads only the label and the arm commits; nothing about the
+      // evidence belongs in a file whose one consumer is a switch.
+      const verdicts = results.map(({ suite, label, arms }) => ({
         suite,
-        label: verdict.label,
+        label,
+        arms,
       }))
       writeFileSync(verdictsFile, JSON.stringify(verdicts))
     }

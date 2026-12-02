@@ -45,13 +45,11 @@ export const PlanCards = ({
   )
   const highlightedName =
     PLAN_COLUMNS.find((c) => c.plan === highlighted)?.name ?? ''
-  const recommendedName =
-    PLAN_COLUMNS.find((c) => c.plan === recommended)?.name ?? ''
   return (
     <div className="flex flex-col gap-4">
       {recommended && (
         <p className="text-sm text-muted-foreground">
-          {PLANS_COPY.recommend(recommendedName)}
+          {PLANS_COPY.recommend(recommended)}
         </p>
       )}
       {columns.map((column) => (

@@ -233,6 +233,18 @@ exact line to restore (`standardsFailureCopy` in `SmsComposeStep.tsx`), with an
 the line back where the flow writes it (`addOptOutBack` and siblings in
 `smsCompose.util.ts`).
 
+On a Win new text (not Serve, the managed invite or the edit sheet) the
+compose card's bottom bar adds Bold, Italic and Add emoji on the left
+(`v2/sms/SmsFormatBar.tsx`, on when `SmsFlow` passes `formatting`). Bold and
+italic write the selected words as Unicode sans-serif lookalike letters
+(`smsTextStyle.util.ts`; pressing again takes the style off), through the
+TokenField's `transformSelection`. They refuse the name, the disclaimer, the
+opt-out (contracts' `deriveSmsProtectedParts`) and every link
+(`findSmsLinks`). Contracts' `toPlainSmsText` folds styled letters back to
+plain before every standards rule, so a styled restricted word is still
+caught; a styled link fails `invalid_url`. Emoji opens a fixed set in a
+Popover, or a Drawer on a phone.
+
 The compose step's `N chars` counter turns yellow past contracts'
 `SMS_LONG_MESSAGE_LENGTH` (1,000), with a line asking for a shorter text,
 and red past `SMS_COMPOSED_MAX_LENGTH` (2,000), where Continue stops.

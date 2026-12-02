@@ -1,8 +1,7 @@
 """Build the analytics-event explorer's data file: everything the page renders, in one JSON.
 
 Joins, all in one pass:
-  - event_state_assembler.assemble() — the same rows the event-state sheet gets, so the
-    page and the sheet cannot disagree, and no Google credential is involved
+  - event_state_assembler.assemble()
   - accepted rows of event_anchors.json (where_it_fires / url, where Govern has none)
   - monitored_events.yaml behaviors + derived coverage (the questions layer)
   - area rollup derived from the event display-name prefix
@@ -79,13 +78,6 @@ _WIN_REPORT = {
 # event display name -> the columns and reports that consume it. No column entries
 # until the data dictionary names its source events (DATA-2473).
 USED_BY: dict[str, list[dict]] = {name: [_WIN_REPORT] for name in REPORT_CONSUMERS}
-
-# The Analytics Questions ClickUp form. It takes a measurement question ("can we tell
-# whether users do X"), not an instrumentation request, which is why the page has no
-# "request an event" exit: nobody arrives wanting an event. A filed question enters the
-# registry through question_intake.py and comes back as a tracked question on this page.
-REQUEST_FORM_URL = "https://goodparty.clickup.com/90132012119/v/fm/2ky4jq2q-134133"
-
 
 def _cell(value):
     """The sheet stringified everything on the way out; the assembler hands back real
@@ -202,8 +194,7 @@ def build_events(rows: list[dict], anchors: dict, series: dict,
 
 
 def build_questions(by_type: dict[str, dict]) -> list[dict]:
-    """One entry per behavior, keeping the human surface labels and the caveat that
-    the sheet's questions tab drops. The headline is the readable half of that caveat;
+    """One entry per behavior, keeping the human surface labels and the caveat. The headline is the readable half of that caveat;
     the prose stays, one click down, for whoever has to write the query."""
     behaviors = brg.load_validated_behaviors(aeh.WATCHLIST)
     out = []
@@ -303,7 +294,6 @@ def main() -> int:
         "generated_at": date.today().isoformat(),
         "source": "assembled event state + accepted anchors + question registry",
         "series_weeks": weeks,
-        "request_form_url": REQUEST_FORM_URL,
         "events": events,
         "questions": questions,
         "areas": areas,

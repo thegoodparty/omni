@@ -1,15 +1,29 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { z } from 'zod'
+import { classifyBaseChange, type BaseChange } from './baseDrift'
+import { gitChangedPathsBetween } from './baseSkewCli'
+import { CODE_MAP } from './codeMap'
 import { resolveGuardVerdict, type SuiteVerdictRow } from './guardVerdict'
+import { suiteDirectoriesFrom } from './reach'
 
 const EnvSchema = z.object({
-  GUARD_SUITES: z.string().min(1),
+  GUARD_SUITES: z.string().default(''),
   GUARD_VERDICTS_FILE: z.string().min(1),
+  GUARD_EVAL_FILES_FILE: z.string().min(1),
   GUARD_PREVIEW_READY: z.string().optional(),
   GITHUB_OUTPUT: z.string().min(1),
 })
 
-const RowsSchema = z.array(z.object({ suite: z.string(), label: z.string() }))
+const RowsSchema = z.array(
+  z.object({
+    suite: z.string(),
+    label: z.string(),
+    arms: z.object({
+      base: z.array(z.string()),
+      candidate: z.array(z.string()),
+    }),
+  }),
+)
 
 const writeOutput = (path: string, key: string, value: string): void => {
   const delimiter = `ghadelim_${Math.random().toString(36).slice(2)}`
@@ -25,10 +39,28 @@ const readRows = (path: string): SuiteVerdictRow[] | undefined => {
 export const main = (): void => {
   const env = EnvSchema.parse(process.env)
   const requested = env.GUARD_SUITES.split(',').filter((s) => s.length > 0)
+  const rows = readRows(env.GUARD_VERDICTS_FILE)
+  const evalFiles = existsSync(env.GUARD_EVAL_FILES_FILE)
+    ? readFileSync(env.GUARD_EVAL_FILES_FILE, 'utf8')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+    : []
+  const ctx = {
+    suiteDirectories: suiteDirectoriesFrom(evalFiles),
+    codeMap: CODE_MAP,
+  }
+  const baseChanges = new Map<string, BaseChange>(
+    (rows ?? []).map((row) => [
+      row.suite,
+      classifyBaseChange(row.suite, row.arms.base, gitChangedPathsBetween, ctx),
+    ]),
+  )
   const verdict = resolveGuardVerdict(
     requested,
-    readRows(env.GUARD_VERDICTS_FILE),
+    rows,
     env.GUARD_PREVIEW_READY !== 'false',
+    baseChanges,
   )
 
   writeOutput(env.GITHUB_OUTPUT, 'outcome', verdict.outcome)

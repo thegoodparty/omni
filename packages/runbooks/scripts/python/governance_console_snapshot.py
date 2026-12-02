@@ -2,13 +2,14 @@
 
 Joins, all in one pass:
   - the health report (gitignored, present in the workspace during the cron run):
-    status counts, the flagged set, watchlist proposals, alignment findings
+    status counts, the flagged set, watchlist proposals, alignment findings and
+    product-label findings
   - instrumentation_gaps.json (committed): the gap queue and its dispositions
   - the explorer snapshot (committed): the area rollup, so the two pages cannot disagree
   - amplitude_event_provenance.csv (committed): call-site counts and retirement dates,
     joined onto flagged evidence and event cards
   - surface_drift.json (committed, optional until the first detector run): open and
-    high-confidence relabel proposals, as the fifth queue
+    high-confidence relabel proposals, as the surface queue
 
 Runs in the analytics-governance workflow after the health step, which is what lets it
 read a report that is never committed, and by hand:
@@ -52,15 +53,11 @@ PROPOSAL_RANK = 50
 ALIGNMENT_RANK = 40
 
 # Each queue's verbs, in its own vocabulary, as {value: label}. These are the reviewer's
-# words, not the storage format, and Queue A is where that distinction bites:
-# `apply_seed_dispositions` validates against {new, open, accepted, dismissed} and
-# SKIPS anything else with only a stderr warning. So `accept` -> `accepted`,
-# `dismiss` -> `dismissed`, `defer` -> `open` has to happen on the way back in, and a
-# handoff applied without it loses every Queue A ruling quietly. The mapping lives in
-# the triage skill's Queue A table, which is the one place that writes this file.
+# words, not the storage format. Queue A's (accept/dismiss/defer) are read as the stored
+# accepted/dismissed/open by `apply_seed_dispositions` itself. Every verb here must be
+# named in its triage queue file; test_governance_console_snapshot enforces it.
 FLAG_VERBS = {
     "govern": "Fix in Govern",
-    "dismiss": "Dismiss cause",
     "ticket": "Ticket it",
     "investigate": "Look into it",
 }
@@ -88,6 +85,15 @@ ALIGNMENT_VERBS = {
 
 SURFACE_VERBS = {"accept": "Relabel it", "dismiss": "Label is right", "defer": "Defer"}
 SURFACE_RANK = 45
+
+# Queue E. A missing label and a conflicting one are different repairs, so each row is
+# offered only its own: `label` for a missing tag, `fix` for a conflict. These are the
+# triage skill's Queue E verbs, so a handoff needs no translation on the way back in.
+# No `defer`: Queue E has no stored "open" state, and a row left unruled simply comes
+# back next run.
+LABEL_VERBS = {"label": "Label it", "fix": "Fix the label", "dismiss": "Dismiss"}
+LABEL_RANK = 48
+LABEL_KIND_VERB = {"no_product_label": "label", "product_label_conflict": "fix"}
 DRIFT = PY / "instrumentation_data" / "surface_drift.json"
 
 # What each verb actually DOES, in plain words, for the review panel and the button
@@ -118,23 +124,11 @@ VERB_EFFECTS = {
         "govern:correction": (
             "Correct this event's declaration in Amplitude Govern. Nothing is retired."
         ),
-        "dismiss": (
-            "Stop the digest ever raising this cause again. There is no expiry and "
-            "nothing revisits it."
-        ),
         "ticket": (
             "File it in the Data backlog. The digest keeps raising it until the cause "
-            "clears or is dismissed."
+            "clears."
         ),
         "investigate": "Leave it open, on the record that you are looking into it.",
-        # Variants for a ruling on events picked out of a cause. Silencing works per
-        # cause only: there is no per-event record yet, so a subset cannot be quieted
-        # without quieting the whole cause, and these sentences must not promise it.
-        "dismiss:event": (
-            "Note these as fine for this review only. Nothing is silenced: they are "
-            "raised again next run, and leave this cause on their own once it stops "
-            "applying to them."
-        ),
         "ticket:event": (
             "File these in the Data backlog. They are raised again next run."
         ),
@@ -190,6 +184,20 @@ VERB_EFFECTS = {
         ),
         "defer": "Leave it for a later run. It comes back next time.",
     },
+    "labels": {
+        "label": (
+            "Write the event's product tag (Win, Serve or shared) to Amplitude Govern, so "
+            "every page and report files it under the right product."
+        ),
+        "fix": (
+            "Correct the event's product tag in Amplitude Govern, or its name if the tag "
+            "is the part that is right."
+        ),
+        "dismiss": (
+            "Record that this event's label is fine as it is. Permanent: it stops being "
+            "raised, and it also stops being proposed for the watchlist."
+        ),
+    },
 }
 
 EVIDENCE_COLS = (
@@ -232,11 +240,6 @@ FLAG_RECOMMENDATIONS = {
         "genuinely retired event, and a declaration that is simply wrong. Check when "
         "each one last fired before writing anything.",
     ),
-    "counter_blind_spot": (
-        "ticket",
-        "This is our own search failing to find code that is there, not a problem with "
-        "the product. It is fixed in our tooling, and it cannot be dismissed.",
-    ),
     "okr_anchor_dormant": (
         "investigate",
         "A number the company steers by is wrong right now. It clears when the event "
@@ -258,7 +261,16 @@ def recommend_flag(cause: str) -> tuple[str, str]:
     have no recommendation: they are 112 of today's 174 flags and every one of them
     turns on product knowledge the monitor does not have.
     """
-    base = cause.partition("@")[0]
+    base, _, qualifier = cause.partition("@")
+    # An undated removal also catches an event still firing because our search missed
+    # its code (DATA-2721), so it gets a look before anyone retires it.
+    if base == "call_site_removed" and qualifier == "unknown":
+        return (
+            "investigate",
+            "We could not tell when the code that sent these was deleted, and some may "
+            "still be firing. Check when each last fired and search the code before "
+            "retiring them.",
+        )
     return FLAG_RECOMMENDATIONS.get(base, ("", ""))
 
 
@@ -343,37 +355,16 @@ def _caveat(measured, means, wrong=None, check=None, names="", reference=GOTCHAS
 CAUSE_CAVEATS = {
     "call_site_removed": _caveat(
         "We search the code for every place that sends each event, and record when one "
-        "was deleted. Nothing in the code sends these any more, and they have stopped "
-        "appearing in Amplitude.",
+        "was deleted. Nothing in the code sends these any more.",
         "The event's name is still declared, but the code that sent it is gone. These "
         "are candidates to retire.",
-        "Both of the ways this used to mislead are now fixed. A 30-day window that "
-        "straddles the deletion date no longer reads as traffic after it, and an event "
-        "whose location in the code we cannot work out is recorded as unknown rather "
-        "than as zero. What is left is that this group can be too small: an event we "
-        "cannot find in the code never reaches it at all.",
+        "Some may still be firing: old app versions keep sending an event for a while "
+        "after its code goes. When we could not work out when the code was deleted, "
+        "the group says unknown rather than a date. This group can also be too small: "
+        "an event we cannot find in the code never reaches it at all.",
         "Trust the events listed here. Do not read an event's absence from this group "
         "as evidence that its code survives.",
-        "call_site_count, call_site_retired_date, "
-        "call_site_removal_straddles_window (DATA-2427)",
-    ),
-    "counter_blind_spot": _caveat(
-        "We search the code for every place that sends each event. We found none for "
-        "these, and yet Amplitude shows them firing normally, some of them thousands "
-        "of times a month.",
-        "An event cannot fire if nothing in the code sends it. So our search is wrong, "
-        "not the event. These events are alive, and this is a fault in our tooling "
-        "rather than a problem with the product.",
-        "A second, quite different situation lands here looking identical: an event "
-        "whose code really was deleted, but where we could not work out when. The "
-        "common case of that was fixed on 2026-09-29, but the fix only reaches an "
-        "event at the next weekly history walk, so one deleted shortly before then "
-        "can still sit here until it runs.",
-        "Look at the other events grouped with this one. If they were deleted in the "
-        "same change and carry a removal date while this one does not, its code was "
-        "probably deleted too and the date is still to come.",
-        f"call_site_count, count_call_sites, call_site_retired_date (DATA-2577). "
-        f"Full triage in {HEALTH_BOOK} section 'Rank 0'",
+        "call_site_count, call_site_retired_date (DATA-2721)",
     ),
     "orphaned_firing": _caveat(
         "Someone marked these events 'not in use' in Amplitude Govern, and Amplitude "
@@ -527,6 +518,19 @@ QUEUE_CAVEATS = {
         "Open the removal commit and the page-path numbers in the evidence. A low "
         "coverage figure means most fires could not be placed on a page.",
         "event_reach.py, surface_drift.py, surface_drift.json",
+    ),
+    "labels": _caveat(
+        "We read the product tag each event carries in Amplitude, and compare it with the "
+        "product its name places it in. We list new, firing events that carry no tag "
+        "and that no naming rule places, and any event, of any age, whose tags disagree.",
+        "Either nobody said which product this event belongs to, so filtering by Win or "
+        "Serve misses it, or two signals name different products.",
+        "Only events first seen in the last 90 days are checked for a missing tag, so an "
+        "older event with no tag is not listed.",
+        "For a disagreement, check which product the screen that sends the event belongs "
+        "to before choosing which side to correct.",
+        "label_findings, govern_product, product_label_conflict (DATA-2685)",
+        reference=HEALTH_BOOK,
     ),
 }
 
@@ -781,9 +785,9 @@ def build_flag_queue(report: Mapping, code: Mapping | None = None) -> list[dict]
     grouping the digest prints, so the page and the digest cannot disagree about what a
     cause contains or what it is called.
 
-    Unlike the digest this keeps the counter-blind-spot rows and the dormant tail in the
-    same list. The digest splits them out because it is a push stream with a headline
-    number to protect; the console is a pull surface where the whole state is the point.
+    Unlike the digest this keeps the dormant tail in the same list. The digest splits it
+    out because it is a push stream with a headline number to protect; the console is a
+    pull surface where the whole state is the point.
     """
     code = code or {}
     run_date = report.get("run_date")
@@ -792,17 +796,14 @@ def build_flag_queue(report: Mapping, code: Mapping | None = None) -> list[dict]
     for record in records:
         by_cause.setdefault(aeh.cause_key(record), []).append(record)
 
-    dismissed = report.get("dismissed_causes") or {}
     items = []
     for group in aeh.cluster_flagged(records):
         cause = group["cause"]
-        reason = dismissed.get(cause)
         verdict, why = recommend_flag(cause)
-        dismissable = cause.partition("@")[0] not in aeh.UNDISMISSABLE_CAUSES
         evidence = _sorted_evidence(
             [_flag_evidence(record, code, run_date) for record in by_cause.get(cause, [])]
         )
-        verbs = _verbs(FLAG_VERBS, dismissable)
+        verbs = dict(FLAG_VERBS)
         if cause.partition("@")[0] in UNWATCHABLE_CAUSES and any(
             r.get("on_watchlist") and not r.get("okr") and not r.get("okr_base")
             for r in by_cause.get(cause, [])
@@ -823,8 +824,8 @@ def build_flag_queue(report: Mapping, code: Mapping | None = None) -> list[dict]
             "okr_break": sorted(
                 r["event_type"] for r in by_cause.get(cause, []) if dt.is_okr_break(r)
             ),
-            "dismissable": dismissable,
-            "dismissed": {"reason": reason} if reason is not None else None,
+            "dismissable": False,
+            "dismissed": None,
             "elevated_note": _elevated_note(
                 by_cause.get(cause, []), group["elevated"]
             ),
@@ -868,7 +869,7 @@ def build_changes(report: Mapping, previous: Mapping | None) -> dict:
     return aeh.diff_flagged(list(report.get("flagged") or []), prior_flagged(previous))
 
 
-# --- the other three queues ---------------------------------------------------
+# --- the other queues ---------------------------------------------------
 
 
 def _gap_item(gap: Mapping) -> dict:
@@ -1017,6 +1018,45 @@ def build_surface_queue(drift: Mapping) -> list[dict]:
     return out
 
 
+def build_label_queue(report: Mapping) -> list[dict]:
+    """Queue E: events with a missing or conflicting product label.
+
+    Read from the health report's ``label_findings``, the same list the digest's Labels
+    section and the triage skill's Queue E print, so the three cannot disagree. The
+    monitor has already dropped dismissed events and put conflicts first.
+    """
+    out = []
+    for f in report.get("label_findings") or []:
+        verb = LABEL_KIND_VERB.get(f.get("kind"), "")
+        conflict = f.get("kind") == "product_label_conflict"
+        out.append({
+            "id": f["event_type"],
+            "queue": "labels",
+            "events": [f["event_type"]],
+            "verbs": {v: LABEL_VERBS[v] for v in (verb, "dismiss") if v},
+            "caveat": QUEUE_CAVEATS["labels"],
+            "recommended": verb,
+            "recommendation_reason": (
+                "Two signals name different products for this event. Correct whichever "
+                "one is wrong."
+                if conflict else
+                "A new event that is firing, and nothing says which product it belongs to."
+            ),
+            "label": f"{f['event_type']}: "
+                     + ("product labels disagree" if conflict else "no product label"),
+            "rank": LABEL_RANK,
+            "count": 1,
+            "dismissable": True,
+            "dismissed": None,
+            "evidence": [{
+                "finding": "labels disagree" if conflict else "no label",
+                "family": f.get("family"),
+                "first_seen_date": f.get("first_seen_date"),
+            }],
+        })
+    return out
+
+
 # --- the whole snapshot -------------------------------------------------------
 
 
@@ -1059,6 +1099,7 @@ def build_snapshot(
         {"queue": "proposals", "items": build_proposal_queue(report)},
         {"queue": "alignment", "items": build_alignment_queue(report)},
         {"queue": "surface", "items": build_surface_queue(drift or {})},
+        {"queue": "labels", "items": build_label_queue(report)},
     ]
     overview = build_overview(report, explorer)
     overview["totals"]["open_decisions"] = sum(len(q["items"]) for q in queues)

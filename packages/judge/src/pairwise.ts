@@ -10,6 +10,7 @@ import {
   type Annotate,
 } from './annotation'
 import { createArmContext, probeArm, type ArmName, type ArmUser } from './arm'
+import { createArmWatch, type ArmWatch } from './armVersion'
 import { vitestGlobals, type VitestGlobals } from './expectedResult'
 import { createGrader, DEFAULT_DIMENSIONS, type GradedPair } from './grade'
 import { resolveJudgeModel } from './model'
@@ -31,6 +32,7 @@ const runArm = async <Input>(
   baseUrl: string,
   attempt: number,
   annotate: Annotate,
+  watch: ArmWatch,
 ) => {
   const started = Date.now()
   let setupMs = 0
@@ -40,6 +42,9 @@ const runArm = async <Input>(
   let error: string | undefined
   const runs: Pick<AgentRunResult, 'runId' | 'status' | 'engine'>[] = []
   try {
+    await watch.observe(arm)
+    if (watch.candidateMoved())
+      throw new Error('the candidate arm changed mid-run')
     const context = await createArmContext({
       arm,
       baseUrl,
@@ -134,6 +139,7 @@ export const registerPairwiseSuite = <Input>(
 
   vitest.describe(suite.name, () => {
     let grader: ReturnType<typeof createGrader>
+    let watch: ArmWatch | undefined
     const cases: CaseTally[] = []
     const notJudged: NotJudgedAttempt[] = []
     let attempted = 0
@@ -151,6 +157,8 @@ export const registerPairwiseSuite = <Input>(
         throw new Error(
           redactSecrets(failures.map((arm) => arm.detail).join('\n')),
         )
+      watch = createArmWatch({ base: urls.base, candidate: urls.candidate })
+      await watch.start()
     }, 90_000)
 
     for (const theCase of suite.cases) {
@@ -171,7 +179,15 @@ export const registerPairwiseSuite = <Input>(
               const attempt = index + 1
               const [base, candidate] = await Promise.all(
                 ARMS.map((arm) =>
-                  runArm(suite, theCase, arm, urls[arm]!, attempt, annotate),
+                  runArm(
+                    suite,
+                    theCase,
+                    arm,
+                    urls[arm]!,
+                    attempt,
+                    annotate,
+                    watch!,
+                  ),
                 ),
               )
               for (const [side, arm] of [
@@ -266,7 +282,11 @@ export const registerPairwiseSuite = <Input>(
       )
     }
 
-    vitest.afterAll(({}, task) => {
+    vitest.afterAll(async ({}, task) => {
+      const armWatch = watch
+      if (armWatch !== undefined)
+        await Promise.all(ARMS.map((arm) => armWatch.observe(arm)))
+      const voided = armWatch?.candidateMoved() ?? false
       const verdict = readVerdict({
         cases,
         notJudged:
@@ -280,12 +300,17 @@ export const registerPairwiseSuite = <Input>(
           type: 'pairwise-not-judged',
           message: redactedJson(notJudged),
         },
+        pairwiseArms: armWatch?.seen() ?? { base: [], candidate: [] },
+        pairwiseVoid: voided,
       })
       if (!attempted) return
+      // A candidate that changed mid-run means the pairs compare more than
+      // one candidate, so no label read from them stands.
+      if (voided) throw new Error(`${suite.name}: VOID`)
       if (verdict.label === 'WORSE' || verdict.label === "CAN'T JUDGE") {
         throw new Error(`${suite.name}: ${verdict.label}`)
       }
-    })
+    }, 90_000)
   })
 }
 

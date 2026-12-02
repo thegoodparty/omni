@@ -41,8 +41,8 @@ on submit would provision a domain + website for an unpaid candidate. The fix:
   post-payment resubmission) and the SMS compliance window is not closed (see
   "SMS compliance cutoff" below). For a pre-payment submit it creates the row and **defers**.
 - **The payment webhook** (`payments/services/paymentEventsService.ts` →
-  `handleSubscriptionCheckoutCompleted`) calls
-  **`enqueueAgenticKickoffIfNeeded(campaignId)`** on `checkout.session.completed`, after
+  `invoicePaidHandler`) calls
+  **`enqueueAgenticKickoffIfNeeded(campaignId)`** through `onBecamePro`, after
   flipping `isPro`. That's where a pre-payment record's agent finally launches. It's
   best-effort there (a failure must not fail the webhook; the sweep recovers).
 
@@ -881,7 +881,7 @@ Verify recovery worked by reading back `getProfile().profile.campaign_verify_tok
 ## Related
 
 - `packages/gp-webapp/app/dashboard/pro-upgrade/CLAUDE.md` — the wizard that feeds these endpoints.
-- `src/payments/CLAUDE.md` — the `checkout.session.completed` webhook that triggers deferred dispatch.
+- `src/payments/CLAUDE.md` — the paid-invoice webhook that triggers deferred dispatch.
 - `src/jobs/AGENTS.md` — the pg-boss jobs and schedules that run the kickoff, the
   sweeps, the CV scans, the nightly report and the vendor escalation.
 - `src/agentExperiments/CLAUDE.md` — `dispatchRun` and the experiment-run lifecycle.

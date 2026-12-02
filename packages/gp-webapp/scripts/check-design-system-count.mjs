@@ -47,7 +47,7 @@ const BASELINES = {
   // draws neither, and restyling one would hide the same gap in the other
   // count. Both are listed in the PR as component proposals.
   rawElements: 137,
-  hexClasses: 25,
+  hexClasses: 24,
   lucideImporters: 62,
   // 2026-11-11: initial baseline, measured on main.
   // +1: ImportedInFilter's Select all link copies VoterFileStep's group
@@ -57,6 +57,8 @@ const BASELINES = {
   // (section 7, step 1). Both draw the same gate, so the Dialog fix covers
   // both. ENG-11762 counted +2 against its base; on main it is three
   // components (DialogContent, DialogTitle, DialogDescription).
+  // SidebarInset's bg-muted in DashboardLayout is the layout's page surface
+  // (docs/product-design.md section 9).
   restyledComponents: 477,
 }
 

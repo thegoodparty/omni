@@ -44,9 +44,14 @@ const confetti = vi.hoisted(() => ({
 vi.mock('./confetti', () => ({ createConfetti: () => confetti }))
 
 // The Priorities step waits up to 20 seconds for its cards to be rated and
-// asks again every 2. The same rules run here on a shorter clock.
+// asks again every 2. The same rules run here on a shorter clock. The limit
+// is long by default, so a slow machine cannot run it out under a test that
+// is about waiting, and short only in the tests about the limit itself.
+const focusClock = vi.hoisted(() => ({ limitMs: 60_000 }))
 vi.mock('./focusTiming', () => ({
-  FOCUS_WAIT_LIMIT_MS: 400,
+  get FOCUS_WAIT_LIMIT_MS() {
+    return focusClock.limitMs
+  },
   FOCUS_POLL_MS: 50,
   FOCUS_POLL_LIMIT_MS: 120_000,
 }))
@@ -400,6 +405,7 @@ const reduceMotion = (): void => {
 const realMatchMedia = window.matchMedia
 
 beforeEach(() => {
+  focusClock.limitMs = 60_000
   signedIn.firstName = 'Anna'
   trackEventMock.mockClear()
   Object.values(confetti).forEach((mock) => mock.mockClear())
@@ -1211,6 +1217,7 @@ describe('the warm welcome', () => {
     })
 
     it('shows the cards without facts once the wait has run its limit, and claims nothing', async () => {
+      focusClock.limitMs = 300
       reduceMotion()
       const user = userEvent.setup()
       const calls = mockLoad({
@@ -1248,6 +1255,7 @@ describe('the warm welcome', () => {
     })
 
     it('adds facts that land late to the cards, and leaves the verdict they are reading alone', async () => {
+      focusClock.limitMs = 300
       reduceMotion()
       const user = userEvent.setup()
       const calls = mockLoad({

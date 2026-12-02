@@ -25,6 +25,7 @@ import { CaseScoutMessagesService } from './caseScoutMessages.service'
 import {
   CaseScoutModelService,
   ScoreParseError,
+  type CostMeter,
 } from './caseScoutModel.service'
 
 // A parse failure is retried once in the same attempt, as Samuel's digest
@@ -78,7 +79,13 @@ export class CaseScoutScoreService {
       0,
     )
     if (spent > spendCapUsd()) {
-      return { runId, sessionId, status: ScoreStatus.spendCapped, costUsd: 0 }
+      return {
+        runId,
+        sessionId,
+        status: ScoreStatus.spendCapped,
+        costUsd: 0,
+        measuredCostUsd: 0,
+      }
     }
 
     const messages = await this.messages.readByIds(session.messageIds)
@@ -89,6 +96,7 @@ export class CaseScoutScoreService {
         status: ScoreStatus.failed,
         error: `session ${sessionId}: its messages are no longer readable`,
         costUsd: 0,
+        measuredCostUsd: 0,
       }
     }
     const transcript = renderSessionTranscript({
@@ -99,6 +107,10 @@ export class CaseScoutScoreService {
       messages,
     })
 
+    let measured = 0
+    const meter: CostMeter = (costUsd) => {
+      measured += costUsd
+    }
     let lastParseError: ScoreParseError | undefined
     for (let attempt = 0; attempt < SCORE_PARSE_ATTEMPTS; attempt++) {
       try {
@@ -106,9 +118,10 @@ export class CaseScoutScoreService {
           session.scope,
           transcript,
           job.signal,
+          meter,
         )
         if (response.requests.length > 0) {
-          return this.scored(runId, sessionId, response)
+          return this.scored(runId, sessionId, response, measured)
         }
         lastParseError = new ScoreParseError('scoring response had no requests')
       } catch (err) {
@@ -127,6 +140,7 @@ export class CaseScoutScoreService {
               status: ScoreStatus.failed,
               error: `session ${sessionId}: scoring call failed`,
               costUsd: ESTIMATED_COST_PER_CALL_USD,
+              measuredCostUsd: measured,
             })
             await this.queueDraftWhenAllScored(manifest)
           }
@@ -143,6 +157,7 @@ export class CaseScoutScoreService {
         `session ${sessionId}: scoring response could not be parsed after ` +
         `retry (${lastParseError?.message ?? 'unknown'})`,
       costUsd: ESTIMATED_COST_PER_CALL_USD,
+      measuredCostUsd: measured,
     }
   }
 
@@ -150,6 +165,7 @@ export class CaseScoutScoreService {
     runId: string,
     sessionId: string,
     response: ScoreResponse,
+    measuredCostUsd: number,
   ): SessionScore {
     const requests = response.requests.map((request) => ({
       requestOrdinal: request.request_ordinal,
@@ -178,6 +194,7 @@ export class CaseScoutScoreService {
       severity: Math.max(...requests.map((request) => request.severity)),
       requests,
       costUsd: ESTIMATED_COST_PER_CALL_USD,
+      measuredCostUsd,
     }
   }
 

@@ -40,7 +40,6 @@ const PLAN = {
   onSubscription: false,
   planEndsAt: null,
   creditCents: 0,
-  recommendTeam: false,
 } as const
 
 const mockUsePathname = vi.mocked(usePathname)

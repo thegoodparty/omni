@@ -385,7 +385,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   // How long that read may take before the welcome goes on without the map.
   RESIDENT_VOICES_TIMEOUT_MS: { tier: 'optional', default: '4000' },
 
-  STRIPE_PRO_INVOICE_ONLY: { tier: 'optional', default: 'false' },
   CAMPAIGN_TRACKER_AUTOMATION_ENABLED: { tier: 'optional' },
   MEETINGS_AUTOMATION_ENABLED: { tier: 'optional' },
   // Experiment ids that run on gp-api's own agents (src/agents) instead of

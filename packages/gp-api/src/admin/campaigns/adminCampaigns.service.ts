@@ -5,6 +5,8 @@ import {
   Injectable,
 } from '@nestjs/common'
 import {
+  AdminCampaignPayment,
+  AdminCampaignPayments,
   AdminExtendPlan,
   AdminPlanRefundEligibility,
   AdminRefundPlanResponse,
@@ -12,7 +14,8 @@ import {
   CampaignPlanState,
   planEndsAt,
 } from '@goodparty_org/contracts'
-import { differenceInDays, isAfter } from 'date-fns'
+import { differenceInDays, fromUnixTime, isAfter } from 'date-fns'
+import Stripe from 'stripe'
 import { AdminUpdateCampaignSchema } from './schemas/adminUpdateCampaign.schema'
 import {
   Campaign,
@@ -34,6 +37,34 @@ import { OrganizationsService } from '@/organizations/services/organizations.ser
 import { StripeService } from 'src/vendors/stripe/services/stripe.service'
 
 const DELETE_CAMPAIGN_TX_TIMEOUT_MS = 60_000
+// Up to 300 payments a read. A campaign with more is shown its newest.
+const CAMPAIGN_PAYMENT_PAGES = 3
+
+const toAdminPayment = (intent: Stripe.PaymentIntent): AdminCampaignPayment => {
+  const { metadata } = intent
+  const payerUserId = Number(metadata.userId)
+  return {
+    id: intent.id,
+    createdAt: fromUnixTime(intent.created).toISOString(),
+    description:
+      intent.description ??
+      metadata.purchaseType ??
+      metadata.channel ??
+      metadata.kind ??
+      null,
+    amountCents: intent.amount,
+    amountReceivedCents: intent.amount_received,
+    currency: intent.currency,
+    status: intent.status,
+    payerUserId:
+      Number.isInteger(payerUserId) && payerUserId > 0 ? payerUserId : null,
+    customerId:
+      typeof intent.customer === 'string'
+        ? intent.customer
+        : (intent.customer?.id ?? null),
+    livemode: intent.livemode,
+  }
+}
 
 const toPlanState = (campaign: Campaign): CampaignPlanState => ({
   plan: campaign.plan,
@@ -224,6 +255,32 @@ export class AdminCampaignsService {
       reason: 'admin_refund',
     })
     return { refundedCents, eligibility }
+  }
+
+  // Only payments made since checkout, holds and fresh charges started
+  // stamping campaignId on the PaymentIntent carry it, so older ones and Pro
+  // subscription invoices are not listed.
+  async listPayments(id: number): Promise<AdminCampaignPayments> {
+    await this.campaigns.findUniqueOrThrow({ where: { id } })
+    let found: { intents: Stripe.PaymentIntent[]; hasMore: boolean }
+    try {
+      found = await this.stripe.searchPaymentIntentsByCampaign(
+        id,
+        CAMPAIGN_PAYMENT_PAGES,
+      )
+    } catch (err) {
+      this.logger.error(
+        { err, campaignId: id },
+        'Failed to search the campaign payments',
+      )
+      throw new BadGatewayException('Failed to read the campaign payments')
+    }
+    return {
+      payments: found.intents
+        .sort((a, b) => b.created - a.created)
+        .map(toAdminPayment),
+      hasMore: found.hasMore,
+    }
   }
 
   async getRefundEligibility(id: number): Promise<AdminPlanRefundEligibility> {

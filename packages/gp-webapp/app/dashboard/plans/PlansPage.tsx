@@ -23,15 +23,9 @@ const PlansPage = ({
   highlightTeam,
   backTo,
 }: PlansPageProps): React.JSX.Element => {
-  const {
-    plan: currentPlan,
-    heldPlan,
-    onSubscription,
-    recommendTeam,
-  } = usePlan()
-  const highlighted: PlanKey =
-    highlightTeam || (currentPlan === 'free' && recommendTeam) ? 'team' : 'pro'
-  // Only a Free campaign is told which plan fits its race.
+  const { plan: currentPlan, heldPlan, onSubscription } = usePlan()
+  const highlighted: PlanKey = highlightTeam ? 'team' : 'pro'
+  // Only a Free campaign is told which plan we recommend.
   const recommended: PlanKey | null =
     currentPlan === 'free' ? highlighted : null
   const offerFor = (plan: PlanKey): { href: string | null } | null => {

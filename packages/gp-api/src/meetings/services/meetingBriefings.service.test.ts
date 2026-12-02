@@ -1,4 +1,5 @@
 import {
+  AgentRunStatus,
   ExperimentRun,
   ExperimentRunStatus,
   MeetingResourceLocationType,
@@ -689,6 +690,93 @@ describe('MeetingBriefingsService.onExperimentRunCompleted', () => {
     expect(row?.experimentRunId).toBe(briefingRun.runId)
     expect(row?.artifact?.meeting_name).toBe('City Council')
     expect(row?.artifact?.location).toBe('Council Chambers')
+  })
+
+  it('replaces a native row on PMF completion, clearing the AgentRun it named', async () => {
+    // The rollback path: a row a gp-api run wrote, then a PMF run lands on the
+    // same (office, date) after the engine line is reverted. The row is the
+    // slot, so it keeps its id; its pointers and provenance become the PMF
+    // run's, and the run that produced neither must not still be named.
+    const orgSlug = `eo-native-then-pmf-${Date.now()}`
+    await service.prisma.organization.create({
+      data: { slug: orgSlug, ownerId: service.user.id },
+    })
+    const eo = await service.prisma.electedOffice.create({
+      data: {
+        onboardingCompletedAt: new Date(),
+        organizationSlug: orgSlug,
+        userId: service.user.id,
+      },
+    })
+    const nativeRun = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'meeting_briefing',
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'a-shape-hash',
+        input: { organizationSlug: orgSlug, meetingDate: '2026-06-08' },
+        artifact: {
+          briefing_status: 'briefing_ready',
+          meeting_date: '2026-06-08',
+          meeting_time: '19:00',
+          meeting_timezone: 'America/Chicago',
+          meeting_name: 'City Council',
+          location: 'Council Chambers',
+        },
+      },
+    })
+    const nativeRow = await service.prisma.meetingBriefing.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date('2026-06-08'),
+        meetingTime: '19:00',
+        meetingTimezone: 'America/Chicago',
+        agentRunId: nativeRun.id,
+        artifactBucket: null,
+        artifactKey: null,
+        artifact: {
+          briefing_status: 'briefing_ready',
+          meeting_date: '2026-06-08',
+        },
+      },
+    })
+    const pmfRun = await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: orgSlug,
+        experimentType: 'meeting_briefing',
+        status: ExperimentRunStatus.COMPLETED,
+        artifactBucket: 'briefing-bucket',
+        artifactKey: 'briefing.json',
+        params: { elected_office_id: eo.id },
+      },
+    })
+    mockS3({
+      'briefing.json': JSON.stringify({
+        briefing_status: 'briefing_ready',
+        meeting_date: '2026-06-08',
+        meeting_time: '19:00',
+        meeting_timezone: 'America/Chicago',
+        meeting_name: 'City Council',
+        location: 'Council Chambers',
+      }),
+    })
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onExperimentRunCompleted(pmfRun)
+
+    const rows = await service.prisma.meetingBriefing.findMany({
+      where: { electedOfficeId: eo.id },
+    })
+    expect(rows).toHaveLength(1)
+    const row = rows[0]!
+    expect(row.id).toBe(nativeRow.id)
+    // Exactly one provenance: the run that wrote what the row holds.
+    expect(row.experimentRunId).toBe(pmfRun.runId)
+    expect(row.agentRunId).toBeNull()
+    expect(row.artifactBucket).toBe('briefing-bucket')
+    expect(row.artifactKey).toBe('briefing.json')
   })
 
   it('does not write a row when meeting_time is missing or malformed', async () => {

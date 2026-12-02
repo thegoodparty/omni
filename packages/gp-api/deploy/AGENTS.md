@@ -32,6 +32,8 @@ Pulumi (TypeScript) infrastructure-as-code, the production Dockerfile, and the `
 | `components/preview-shared-alb.ts`          | Shared preview ALB (`gp-api-previews`) + `*.preview.goodparty.org`; created by the dev stack                                                                                                                             |
 | `components/databricks-federation.ts`       | Databricks Lakehouse Federation's path into Aurora (allowlisted internet-facing NLB, RDS Proxy); dev and prod stacks only                                                                                                |
 | `databricks/federation/`                    | Runbook for the Unity Catalog federation path (NLB, RDS Proxy)                                                                                                                                                           |
+| `components/databricks-replication.ts` | The Lakeflow Connect CDC pipeline's path into Aurora (allowlisted internet-facing NLB straight to the writer, IP-sync Lambda); dev stack only for now |
+| `databricks/lakeflow/` | `create-gp-api-cdc-slot.sh`, the human-run script that creates the replication slot |
 
 ## Patterns
 
@@ -61,6 +63,24 @@ A cluster parameter group `gp-api-db-cdc` (`cdcParameterGroup`) turns on logical
 - **`aurora.logical_replication_backup` and `aurora.logical_replication_globaldb` only move in the same request as the enhanced flag.** Both are 1 when enhanced replication is off and must be 0 to turn it on. AWS rejects changing either on its own, so a future change to enhanced replication sets all three together.
 - **Enhanced logical replication stays off on purpose.** Turning it on makes Aurora write every column to WAL on every UPDATE and DELETE, the same cost as `REPLICA IDENTITY FULL`, which is expensive on `campaign`, `website` and `user`. Only Aurora zero-ETL needs it.
 - **`max_slot_wal_keep_size` is the safety cap.** If a slot's WAL exceeds it, Aurora invalidates the slot and the pipeline needs a full refresh. The size is per environment, so re-check the prod value against the measured WAL rate before prod joins.
+
+### Postgres objects (migration `add_databricks_lakeflow_replication`)
+
+The role, the grants and the publication come from a Prisma migration, so they exist in every environment, including previews, CI and local. None of it needs `wal_level = logical`, and it creates no replication slot.
+
+- **The role `databricks_lakeflow`** is created `NOLOGIN` if missing; the migration never changes `LOGIN` or the password. A DB admin sets both by hand, per environment (dev's role already has `LOGIN`). It is in `rds_replication` where that role exists, has at most 10 connections, and holds plain `SELECT` on every table in `public`, plus default privileges so a future table is readable without a migration.
+- **The publication `databricks_lakeflow`** is `FOR TABLES IN SCHEMA public` with `publish_via_partition_root`, so it covers every current and future table in `public` by itself. `pgboss` is outside `public` and stays out. Nothing in Postgres maintains it: no event trigger, no sync function, no table list. Dev's older publication, which published every table in the database, is dropped and recreated, unless a replication slot exists in the database, in which case the migration fails instead.
+- **Secrets are excluded on the Databricks side, not here.** The publication and the grants carry every column, so the secret columns travel in the WAL stream and the snapshot; the pipeline's `exclude_columns` (in gp-terraform-dataplatform) is what keeps them out of the `raw` tables. That is a deliberate trade: `exclude_columns` alone needs no event trigger on every `ALTER TABLE` in the database. Adding a secret column means adding it to that Terraform local and running a full refresh of the table in the same update. `scripts/check-databricks-lakeflow.sql` flags a new column whose name looks like a secret so the decision is not missed.
+- **Every table in `public` needs a primary key.** A published table with no replica identity rejects `UPDATE` and `DELETE`, which would break gp-api's writes. `scripts/check-databricks-lakeflow.sql` runs in the `Checks` job after the migrations are deployed to a scratch database, and fails on a table with no key, a publication that is not the schema publication on `public`, a table of `public` that is missing from it, anything published from another schema, and a column named like a secret (`password`, `token`, `secret`, `api_key`, `credential`, `private`, `ssn`) that is neither excluded in Terraform nor in its reviewed list.
+- **A new column on a published table is copied by a full refresh in Databricks**, which for the big prod tables (`peerly_phone_list_recipient`, `contact_interaction_text`) costs source reads and serverless time. Batch such changes where you can.
+
+### Replication NLB (`components/databricks-replication.ts`)
+
+RDS Proxy cannot carry replication, so the federation NLB cannot be reused. The CDC pipeline on Databricks serverless compute reaches Aurora through its own internet-facing NLB `gp-api-db-<env>-replication`: open on 5432 only to Databricks' published us-west-2 ranges (shared with federation), cross-zone on because the writer sits in one zone, forwarding straight to the writer's IP. Dev only for now; prod joins in Phase 6. The stack output `databricksReplicationHost` is the host the Unity Catalog connection uses.
+
+- **Only the IP-sync Lambda registers targets.** It resolves the cluster writer endpoint every 5 minutes and once per deploy, registers a new address before it removes the old one, and Pulumi never registers a target, so a deploy cannot put back an address Aurora has moved off. After a writer replacement the pipeline loses its connection for up to 5 minutes and then resumes from the same slot.
+- **The RDS security group's ingress from the NLB is inline** in `index.ts`, like federation's. A standalone ingress rule would be deleted by the next update of the group.
+- **The slot is not Pulumi's.** `databricks/lakeflow/create-gp-api-cdc-slot.sh <dev|prod>` creates it, run by a human in the same sitting as the Terraform change that creates the pipeline, because a slot keeps WAL from the moment it exists. It refuses unless `wal_level` is `logical`, enhanced logical replication is `off` and the publication exists, and it exits 0 if the slot is already there.
 
 Runbook, architecture and recovery steps will live in `databricks/lakeflow/README.md`, which lands with the pipeline in a later PR.
 

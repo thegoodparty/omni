@@ -257,7 +257,10 @@ const mockDraft = () => {
     calls.push(body)
     return {
       status: 200,
-      data: { draft: `AI body (${body.tone}) for ${body.purpose}` },
+      data: {
+        draft: `AI body (${body.tone}) for ${body.purpose}`,
+        template: 'story',
+      },
     }
   })
   return calls
@@ -609,6 +612,7 @@ describe('SmsFlow', () => {
       expect.objectContaining({
         messageSource: 'ai',
         usedImproveWithAi: false,
+        draftTemplate: 'story',
       }),
     )
     expect(completeFreePurchase).toHaveBeenCalledWith(
@@ -1013,6 +1017,8 @@ describe('SmsFlow', () => {
       expect(calls).toHaveLength(1)
       expect(calls[0]).toMatchObject({
         purpose: 'event_invite',
+        // The picked list, so gp-api writes the draft for it.
+        listId: expect.any(Number),
         event: {
           date: '2026-09-12',
           time: '18:30',
@@ -1175,11 +1181,17 @@ describe('SmsFlow', () => {
         calls.push(body)
         return {
           status: 200,
-          data: {
-            draft: body.currentDraft
-              ? body.currentDraft.replace('Vote soon.', 'Please vote soon!')
-              : `AI body (${body.tone}) for ${body.purpose}`,
-          },
+          data: body.currentDraft
+            ? {
+                draft: body.currentDraft.replace(
+                  'Vote soon.',
+                  'Please vote soon!',
+                ),
+              }
+            : {
+                draft: `AI body (${body.tone}) for ${body.purpose}`,
+                template: 'question',
+              },
         }
       })
       return calls
@@ -1220,6 +1232,18 @@ describe('SmsFlow', () => {
       await waitFor(() =>
         expect(editor.getText({ blockSeparator: '\n' })).toBe(COMPOSED_DRAFT),
       )
+    })
+
+    it('keeps the draft template when the tone changes', async () => {
+      const calls = mockDraftAndImprove()
+      const { box } = await reachCompose()
+      expect(calls[0]?.template).toBeUndefined()
+
+      await user.click(screen.getByRole('radio', { name: 'Direct' }))
+
+      await waitFor(() => expect(calls).toHaveLength(2))
+      expect(calls[1]).toMatchObject({ tone: 'direct', template: 'question' })
+      await waitFor(() => expect(box).toHaveTextContent(/AI body \(direct\)/))
     })
 
     it('offers Regenerate on an untouched draft and Improve once edited', async () => {

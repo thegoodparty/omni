@@ -8,7 +8,7 @@ import { ChannelBadge } from '../channelMeta'
 import { RESUME_COPY } from '../gate/gateCopy'
 import { EmailStatus } from './EmailStatus'
 import { useEmailSend } from './emailApi'
-import { emailDraftHref } from './emailFlow.util'
+import { editsInFlow, emailDraftHref } from './emailFlow.util'
 import { WIN_EMAIL_SURFACE } from './emailSurface'
 
 const OUTREACH_PATH = '/dashboard/outreach'
@@ -19,7 +19,7 @@ export const EmailStatusPage = ({ id }: { id: number }) => {
   const { data: send } = useEmailSend(false, id)
   // A draft's way forward is back into the flow, where it was left.
   const cta =
-    send?.status === 'draft'
+    send?.status === 'draft' && editsInFlow(send)
       ? {
           label: RESUME_COPY.email.cta,
           onClick: () => router.push(emailDraftHref(id)),

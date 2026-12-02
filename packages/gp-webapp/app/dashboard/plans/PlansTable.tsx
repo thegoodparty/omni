@@ -16,7 +16,6 @@ import {
   PLAN_FEATURES,
   PLANS_COPY,
   planIncludes,
-  PLAN_COLUMNS,
   type PlanKey,
 } from './plansCopy'
 
@@ -26,7 +25,7 @@ interface PlansTableProps {
   heldPlan: PlanKey
   onSubscription?: boolean
   highlighted: PlanKey
-  // The plan to caption "Best for your race"; null for a campaign that is not on Free.
+  // The plan to caption "Recommended"; null for a campaign that is not on Free.
   recommended: PlanKey | null
   offerFor: (plan: PlanKey) => { href: string | null } | null
 }
@@ -54,10 +53,7 @@ export const PlansTable = ({
                 </span>
                 {recommended && (
                   <span className="text-sm font-normal text-muted-foreground">
-                    {PLANS_COPY.recommend(
-                      PLAN_COLUMNS.find((c) => c.plan === recommended)?.name ??
-                        '',
-                    )}
+                    {PLANS_COPY.recommend(recommended)}
                   </span>
                 )}
               </div>
@@ -72,7 +68,7 @@ export const PlansTable = ({
                   <PlanName plan={column.plan} name={column.name} />
                   <span className="text-sm font-normal text-muted-foreground">
                     {column.plan === recommended
-                      ? PLANS_COPY.bestForRace
+                      ? PLANS_COPY.recommended
                       : column.caption}
                   </span>
                   {/* The design has no price line: paid prices sit in the button label and Free is $0 by being the plan you start on. */}

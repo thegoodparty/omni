@@ -1101,7 +1101,8 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
     }
   }
 
-  // The vendor refuses a shortened link or a restricted word outright, and
+  // The vendor refuses a shortened link or a restricted word outright (and
+  // cannot deliver an invalid URL), and
   // the template update is a destructive overwrite — so an edit carrying one
   // fails at the vendor with the vendor's wording, after we have already
   // started writing to a live job. Refuse it here instead. Only these rules
@@ -1113,6 +1114,12 @@ export class OutreachSmsAdminService extends createPrismaBase(MODELS.Outreach) {
       throw new BadRequestException(
         'Links must not use a shortener like bit.ly — paste the full web ' +
           'address instead',
+      )
+    }
+    if (failures.includes('invalid_url')) {
+      throw new BadRequestException(
+        'Invalid URL: remove any punctuation right after the link and use ' +
+          'the full web address',
       )
     }
     if (failures.includes('restricted_word')) {
