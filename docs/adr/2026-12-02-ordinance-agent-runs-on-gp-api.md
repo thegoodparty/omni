@@ -2,8 +2,8 @@
 title: Ordinance sourcing runs on gp-api's agent engine, and its record reads either engine
 status: active
 decided_by: [swain]
-date: 2026-12-01
-code: []
+date: 2026-12-02
+code: ['#4179']
 scope:
   - packages/gp-api/src/ordinances/**
   - packages/gp-api/deploy/agentsOnGpApi.ts
@@ -30,6 +30,9 @@ parses the text layer on a `worker_threads` thread. The thread is not
 architecture: pdfjs disables its own worker on Node, so a main-thread parse of a
 thousand-page code holds the event loop for seconds while the load balancer's
 health probe waits. A scan with no text layer is a failure value, never OCR.
+How many of those reads a process may run at once, and why that is a memory
+bound rather than an agent cap, is
+[`2026-12-02-a-pdf-read-is-throttled-per-process.md`](2026-12-02-a-pdf-read-is-throttled-per-process.md).
 
 `OrdinanceCodeRecord` keeps holding either engine's provenance — the nullable
 `agentRunId` beside the nullable `experimentRunId` and the nullable S3 pointer
