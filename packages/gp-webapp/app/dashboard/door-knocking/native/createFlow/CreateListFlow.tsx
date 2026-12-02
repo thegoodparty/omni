@@ -494,7 +494,7 @@ export default function CreateListFlow({
   onSelectedListChange,
   siblingTurfs,
   campaignOutreachId,
-  trackerTaskId,
+  trackerTaskId: trackerTaskIdProp,
   joinSaveRequest = 0,
   onJoinSaveStateChange,
   proposalLink,
@@ -558,6 +558,9 @@ export default function CreateListFlow({
     resumeDraft?.draftState?.channel === 'doorKnocking'
       ? resumeDraft.draftState
       : null
+  // "Finish outreach" links carry no task, so a reopened draft keeps its own.
+  const trackerTaskId =
+    trackerTaskIdProp ?? resumeDraft?.trackerTaskId ?? undefined
   const [name, setName] = useState(resumed?.name ?? '')
   // The two pre-draw stages the orchestrator cannot see: its `filters` step is
   // this flow's purpose → who phase, and which of the two is on screen is

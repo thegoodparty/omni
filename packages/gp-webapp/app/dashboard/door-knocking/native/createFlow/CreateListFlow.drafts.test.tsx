@@ -337,6 +337,36 @@ describe('CreateListFlow drafts', () => {
     ).not.toBeInTheDocument()
   })
 
+  it("keeps a reopened draft's tracker task on save and on the campaign", async () => {
+    const updates: unknown[] = []
+    api.mock('PUT /v1/outreach/drafts/:id', ({ body }) => {
+      updates.push(body)
+      return { status: 200, data: createdDraft }
+    })
+    const turfs: unknown[] = []
+    api.mock('POST /v1/door-knocking/turfs', ({ body }) => {
+      turfs.push(body)
+      return { status: 200, data: savedTurf }
+    })
+    const state = draftState({ stage: 'draw' })
+    render(
+      <CreateListFlow
+        {...baseProps}
+        step="draw"
+        savesDrafts
+        resumeDraft={{ ...draftDetail(state), trackerTaskId: 'task-7' }}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
+
+    await waitFor(() => expect(turfs).toHaveLength(1))
+    expect(turfs[0]).toMatchObject({ trackerTaskId: 'task-7' })
+    for (const body of updates) {
+      expect(body).toMatchObject({ trackerTaskId: 'task-7' })
+    }
+  })
+
   it('finishes the draft with the anchor turf it creates', async () => {
     const turfs: unknown[] = []
     api.mock('POST /v1/door-knocking/turfs', ({ body }) => {
