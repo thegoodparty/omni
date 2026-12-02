@@ -355,6 +355,7 @@ const OutreachHubContent = ({
     if (!channel || openingChannelRef.current) return
     openingChannelRef.current = true
     setDetailsRow(null)
+    setDrawerAction(null)
     const failed = () => {
       openingChannelRef.current = false
       errorSnackbar("Couldn't duplicate this outreach. Please try again.")
@@ -628,6 +629,7 @@ const OutreachHubContent = ({
     router.replace('/dashboard/outreach', { scroll: false })
     const row = outreaches?.find((o) => o.id === initialOutreachId)
     if (row) {
+      setDrawerAction(null)
       setDetailsRow(row)
     }
   }, [listSettled, initialOutreachId, outreaches, router])

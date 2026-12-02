@@ -71,6 +71,12 @@ byte-identical when they're omitted):
   card-copy-vs-campaign-name gotcha in `outreach/AGENTS.md`).
 - **Archive/restore is Win's endpoint unchanged** —
   `PATCH /v1/outreach/:id/archive` is already `organizationSlug`-scoped.
+- **The row menu is Win's** (`rowActions` + the drawer's `initialAction`
+  and `onDuplicate`, `outreach/AGENTS.md` § Duplicate and the row menu),
+  wired here with Serve's detail route. Duplicate covers phone banking, and
+  texts only while the SMS flow is mounted; robocall is not a Serve channel.
+  Footer actions read `getHistoryStatusLabel(row, null, true)`, and a draft's
+  way forward goes through `resumeDraftRow`, as the drawer's does.
 
 ## The delta — Win vs Serve
 

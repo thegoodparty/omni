@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
   ComposeHandoffPayloadSchema,
@@ -37,12 +38,22 @@ import {
 } from 'app/dashboard/outreach/v2/sms/SmsFlow'
 import {
   fetchServeOutreachDetail,
+  outreachDetailQueryKey,
+  outreachDetailQueryPrefix,
   useSeedOutreachDetail,
 } from 'app/dashboard/outreach/v2/useOutreachDetail'
 import {
+  getHistoryStatusLabel,
   isEmailRow,
   type HistoryRow,
 } from 'app/dashboard/outreach/v2/historyStatus.util'
+import { duplicateName } from 'app/dashboard/outreach/v2/duplicateOutreach'
+import {
+  rowFooterActions,
+  type DrawerAction,
+  type RowFooterAction,
+} from 'app/dashboard/outreach/v2/listDetails/rowFooterActions'
+import { getOutreachHistoryCopy } from 'app/dashboard/outreach/v2/outreachHistoryCopy'
 import { useServeSmsFlag } from '@shared/experiments/serveSmsFlag'
 import { useServeSelfServePollsFlag } from '@shared/experiments/serveSelfServePollsFlag'
 import { useServeEmailOutreachFlag } from '@shared/experiments/serveEmailOutreachFlag'
@@ -88,6 +99,14 @@ const ConstituentOutreachContent = () => {
   const searchParams = useSearchParams()
   const [outreaches, setOutreaches] = useOutreach()
   const [detailsRow, setDetailsRow] = useState<HistoryRow | null>(null)
+  // The footer action a row's menu opened the drawer on. Any other way into
+  // or out of the drawer clears it, so a dismissed confirm never comes back
+  // on the next row opened.
+  const [drawerAction, setDrawerAction] = useState<DrawerAction | null>(null)
+  const showDetails = (row: HistoryRow | null) => {
+    setDrawerAction(null)
+    setDetailsRow(row)
+  }
   const [socialFlowOpen, setSocialFlowOpen] = useState(false)
   const [socialPrefill, setSocialPrefill] = useState<SocialFlowPrefill | null>(
     null,
@@ -366,8 +385,128 @@ const ConstituentOutreachContent = () => {
     if (!row) return
     outreachDeepLinkRef.current = outreachIdParam
     router.replace('/dashboard/constituent-outreach', { scroll: false })
-    if (isDrawerRow(row)) setDetailsRow(row)
+    if (isDrawerRow(row)) {
+      setDrawerAction(null)
+      setDetailsRow(row)
+    }
   }, [outreachIdParam, outreaches, router])
+
+  // The row menu, as on Win's hub: Duplicate, archive and the drawer's own
+  // footer actions. Robocall is not a Serve channel, and texting only offers
+  // Duplicate while its flag lets the official in.
+  const queryClient = useQueryClient()
+  const [duplicateText, setDuplicateText] = useState<OutreachDetail | null>(
+    null,
+  )
+  const [duplicatePhoneBanking, setDuplicatePhoneBanking] = useState<{
+    name: string
+    script: string
+    listId?: number
+  } | null>(null)
+  // Nothing on screen says a detail read is running, so a second press
+  // would open the flow twice.
+  const openingDuplicateRef = useRef(false)
+  const canDuplicate = (row: HistoryRow) =>
+    row.outreachType === OUTREACH_TYPES.nativePhoneBanking ||
+    (smsMounted && row.outreachType === OUTREACH_TYPES.text)
+  const handleDuplicate = (row: HistoryRow) => {
+    if (!canDuplicate(row) || openingDuplicateRef.current) return
+    openingDuplicateRef.current = true
+    showDetails(null)
+    const failed = () => {
+      openingDuplicateRef.current = false
+      errorSnackbar("Couldn't duplicate this outreach. Please try again.")
+    }
+    fetchServeOutreachDetail(row.id).then((detail) => {
+      seedOutreachDetail(detail)
+      if (row.outreachType === OUTREACH_TYPES.text) {
+        openingDuplicateRef.current = false
+        // A Serve text keeps its composed send on `message`; `script` is
+        // Win's column and stays empty here.
+        setDuplicateText({ ...detail, script: detail.message ?? detail.script })
+        setSmsFlowOpen(true)
+        return
+      }
+      const openPhoneBanking = (script: string) => {
+        openingDuplicateRef.current = false
+        setDuplicatePhoneBanking({
+          name: duplicateName(detail.name),
+          script,
+          listId: detail.voterFileFilterId ?? undefined,
+        })
+        setPhoneBankingFlowOpen(true)
+      }
+      const listId = detail.phoneBankingListId ?? detail.phoneBanking?.listId
+      // A saved draft has no call list yet; its script is on the row.
+      if (!listId) {
+        openPhoneBanking(detail.script ?? '')
+        return
+      }
+      clientRequest('GET /v1/phone-banking/lists/:id', {
+        id: String(listId),
+      }).then(({ data }) => openPhoneBanking(data.script ?? ''), failed)
+    }, failed)
+  }
+
+  const footerActions = (row: HistoryRow) =>
+    rowFooterActions({
+      row,
+      statusLabel: getHistoryStatusLabel(row, null, true),
+      editMessageOn: false,
+      peopleCalled: queryClient.getQueryData<OutreachDetail>(
+        outreachDetailQueryKey(row.id),
+      )?.phoneBanking?.peopleCalled,
+    })
+  const handleFooterAction = (row: HistoryRow, action: RowFooterAction) => {
+    if (action.kind === 'resume') {
+      void resumeDraftRow(row)
+      return
+    }
+    if (action.kind === 'continueCalling') {
+      fetchServeOutreachDetail(row.id).then(
+        (detail) => {
+          const listId = detail.phoneBanking?.listId
+          if (!listId) return
+          router.push(
+            `/dashboard/outreach/phone-banking/${listId}?outreachId=${row.id}`,
+          )
+        },
+        () => errorSnackbar("Couldn't open this list. Please try again."),
+      )
+      return
+    }
+    setDrawerAction(action.kind)
+    setDetailsRow(row)
+  }
+
+  // Door knocking archives a whole campaign through its own routes, so it
+  // stays in the drawer.
+  const copy = getOutreachHistoryCopy(true)
+  const canArchive = (row: HistoryRow) => {
+    if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) return false
+    if (row.archivedAt) return true
+    const label = getHistoryStatusLabel(row, null, true)
+    return label === 'Done' || label === 'Canceled'
+  }
+  const handleArchive = (row: HistoryRow) => {
+    const archived = !row.archivedAt
+    clientRequest('PATCH /v1/outreach/:id/archive', {
+      id: String(row.id),
+      archived,
+    }).then(
+      ({ data }) => {
+        setOutreaches((current) =>
+          current.map((o) =>
+            o.id === row.id ? { ...o, archivedAt: data.archivedAt } : o,
+          ),
+        )
+        void queryClient.invalidateQueries({
+          queryKey: outreachDetailQueryPrefix,
+        })
+      },
+      () => errorSnackbar(archived ? copy.archiveError : copy.restoreError),
+    )
+  }
 
   return (
     <div className="mx-auto w-full max-w-7xl p-4 lg:p-6">
@@ -411,14 +550,23 @@ const ConstituentOutreachContent = () => {
           // flow rather than silently reusing the follow-up audience.
           setFollowUpListId(undefined)
           setPhoneBankingResumeDraft(null)
+          setDuplicatePhoneBanking(null)
         }}
         onSaved={handlePhoneBankingSaved}
         savesDrafts
         resumeDraft={phoneBankingResumeDraft}
         onDraftSaved={refetchOutreaches}
         surface={SERVE_PHONE_BANKING_SURFACE}
-        preselectedListId={followUpListId}
-        source={phoneBankingResumeDraft ? 'draft' : 'outreach_page'}
+        initialScript={duplicatePhoneBanking?.script}
+        initialName={duplicatePhoneBanking?.name}
+        preselectedListId={duplicatePhoneBanking?.listId ?? followUpListId}
+        source={
+          duplicatePhoneBanking
+            ? 'duplicate'
+            : phoneBankingResumeDraft
+              ? 'draft'
+              : 'outreach_page'
+        }
       />
       {/* Mounted only behind the flag, not merely rendered closed: with the
           flag off there is no flow in the tree at all, so no Serve SMS
@@ -429,10 +577,14 @@ const ConstituentOutreachContent = () => {
       {smsMounted && (
         <SmsFlow
           open={smsFlowOpen}
-          onClose={() => setSmsFlowOpen(false)}
+          onClose={() => {
+            setSmsFlowOpen(false)
+            setDuplicateText(null)
+          }}
           onScheduled={refetchOutreaches}
           surface={SERVE_SMS_SURFACE}
-          source="outreach_page"
+          duplicateOf={duplicateText}
+          source={duplicateText ? 'duplicate' : 'outreach_page'}
         />
       )}
       {emailMounted && (
@@ -466,16 +618,28 @@ const ConstituentOutreachContent = () => {
       )}
       <OutreachHistoryTable
         rows={outreaches ?? []}
-        onRowClick={setDetailsRow}
+        onRowClick={showDetails}
         rowClickable={isDrawerRow}
         detailFetcher={fetchServeOutreachDetail}
         isServe
+        rowActions={{
+          footerActions,
+          onFooterAction: handleFooterAction,
+          canDuplicate,
+          onDuplicate: handleDuplicate,
+          canArchive,
+          onArchive: handleArchive,
+        }}
       />
       <OutreachDetailsDrawer
         row={detailsRow}
         onOpenChange={(open) => {
-          if (!open) setDetailsRow(null)
+          if (!open) showDetails(null)
         }}
+        initialAction={drawerAction}
+        onDuplicate={
+          detailsRow && canDuplicate(detailsRow) ? handleDuplicate : undefined
+        }
         detailFetcher={fetchServeOutreachDetail}
         isServe
         onResumeDraft={(row) => void resumeDraftRow(row)}
@@ -483,7 +647,7 @@ const ConstituentOutreachContent = () => {
         onCallFollowUpList={(listId) => {
           // Close the drawer first: the flow is a full-screen sheet, and two
           // stacked sheets is the thing the CRM's own drawers avoid.
-          setDetailsRow(null)
+          showDetails(null)
           setFollowUpListId(listId)
           setPhoneBankingFlowOpen(true)
         }}
