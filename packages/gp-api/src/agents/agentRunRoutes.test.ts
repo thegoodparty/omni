@@ -8,8 +8,9 @@ import { mockClient } from 'aws-sdk-client-mock'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentRunStatus, ExperimentRunStatus } from '@/generated/prisma'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
+import { AgentRunRoutesService } from '@/agents/agentRunRoutes.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
-import { useTestService } from '@/test-service'
+import { TEST_CLERK_ID, useTestService } from '@/test-service'
 
 // The judge's run routes: one door into any background agent, on whichever
 // engine runs it. Every test drives them over HTTP, as the judge does.
@@ -118,23 +119,78 @@ describe('membership', () => {
   })
 })
 
+// `compliance_setup` buys a domain and submits to Peerly, so it is startable
+// only where a deploy mocks both: these routes 404 on prod and qa, and dev and
+// previews set VENDOR_MODE=mock. One input drives both arms, in the snake_case
+// shape every agent has. It carries the compliance record id only gp-api's
+// agent takes: the route projects the PMF arm down to its manifest's fields and
+// adds the two params that are the dispatch's own.
+const COMPLIANCE_INPUT = {
+  organization_slug: ORG_SLUG,
+  campaign_id: 1,
+  tcr_compliance_id: 'ckkj2l38s0000xtn9xmfz8bbm',
+  candidate_last_name: 'Smith',
+  election_date: '2027-11-02',
+}
+
 describe('compliance_setup', () => {
-  it('is refused by name: it makes real purchases', async () => {
-    const res = await startRun('compliance_setup', {
-      organization_slug: ORG_SLUG,
-      campaign_id: 1,
-      candidate_last_name: 'Smith',
-      clerk_user_id: 'user_x',
-      election_date: '2027-11-02',
-      trigger: 'initial',
+  const asTestOwner = () =>
+    service.prisma.user.update({
+      where: { id: service.user.id },
+      data: { email: 'judge-compliance@test.goodparty.org' },
     })
 
-    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
-    expect(
-      await service.prisma.experimentRun.count({
-        where: { experimentType: 'compliance_setup' },
-      }),
-    ).toBe(0)
+  it('does not dispatch compliance setup for a regular user', async () => {
+    const res = await startRun('compliance_setup', COMPLIANCE_INPUT)
+
+    expect(res.status).toBe(HttpStatus.FORBIDDEN)
+    expect(await service.prisma.agentRun.count()).toBe(0)
+    expect(await service.prisma.experimentRun.count()).toBe(0)
+  })
+
+  // The PMF Engine mints the run's actor token for the Clerk id in params, so
+  // the run's writes are made as the caller: never as an id the input names.
+  // A judge run is also always a first dispatch.
+  it('gives the PMF manifest its own fields, as its actor', async () => {
+    await asTestOwner()
+    const res = await startRun('compliance_setup', {
+      ...COMPLIANCE_INPUT,
+      clerk_user_id: 'user_someone_else',
+      trigger: 'recovery_resume',
+      domain_budget_cap_usd: 12,
+    })
+    expect(res.status).toBe(HttpStatus.CREATED)
+
+    const run = await service.prisma.experimentRun.findUniqueOrThrow({
+      where: { runId: res.data.runId },
+    })
+    expect(run.experimentType).toBe('compliance_setup')
+    expect(run.status).toBe(ExperimentRunStatus.QUEUED)
+    expect(run.params).toEqual({
+      campaign_id: 1,
+      candidate_last_name: 'Smith',
+      election_date: '2027-11-02',
+      domain_budget_cap_usd: 12,
+      clerk_user_id: TEST_CLERK_ID,
+      trigger: 'initial',
+    })
+    expect(await service.prisma.agentRun.count()).toBe(0)
+  })
+
+  it('refuses the PMF dispatch for a caller with no Clerk id', async () => {
+    // Reached as the service: the session guard cannot sign in a user whose row
+    // has no Clerk id, so there is no request that takes this shape.
+    const user = await asTestOwner()
+
+    await expect(
+      service.app
+        .get(AgentRunRoutesService)
+        .start('compliance_setup', COMPLIANCE_INPUT, {
+          ...user,
+          clerkId: null,
+        }),
+    ).rejects.toThrow(/Clerk id/)
+    expect(await service.prisma.experimentRun.count()).toBe(0)
   })
 })
 
