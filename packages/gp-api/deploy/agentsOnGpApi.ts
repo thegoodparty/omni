@@ -16,6 +16,7 @@
 export const PREVIEW_AGENTS_ON_GP_API = [
   'campaign_tracker_tasks',
   'compliance_setup',
+  'find_existing_ordinances',
   'meeting_schedule',
   'opportunities_and_challenges',
   'opposition_research',
@@ -37,6 +38,7 @@ export const agentsOnGpApi = (
       'meeting_schedule',
       'campaign_tracker_tasks',
       'compliance_setup',
+      'find_existing_ordinances',
       'opportunities_and_challenges',
       'opposition_research',
       'race_opponent_actions',
@@ -49,6 +51,7 @@ export const agentsOnGpApi = (
     'meeting_schedule',
     'campaign_tracker_tasks',
     'compliance_setup',
+    'find_existing_ordinances',
     'opportunities_and_challenges',
     'opposition_research',
     'race_opponent_actions',
