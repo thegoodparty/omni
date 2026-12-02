@@ -3,7 +3,7 @@ title: An office's text draft keeps the send's own columns and an image the API 
 status: active
 decided_by: [agent]
 date: 2026-12-02
-code: ['#PR']
+code: ['#4211']
 scope:
   - packages/gp-api/src/outreach/outreachServeDraft.controller.ts
   - packages/gp-api/src/outreach/services/outreachDraft.service.ts
