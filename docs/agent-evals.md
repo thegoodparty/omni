@@ -189,6 +189,66 @@ stays green whatever the verdict.
 
 A PR runs its own copy of the guard and can change it, as with every CI workflow.
 
+## The case stability check
+
+A new case joins a suite only once it reads NO DIFFERENCE FOUND on identical
+code 10 times, like a flaky end-to-end test kept out until it holds still. A
+case that reads WORSE or BETTER with nothing changed raises false alarms on
+every PR the guard judges. Decision record:
+`docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`.
+
+**Locally.** From the repo root, with the pairwise environment set (two arm
+URLs, `CLERK_SECRET_KEY`, `JUDGE_MODEL` and its key). Both arms should serve the
+same code: dev against a case PR's preview, or dev against itself. It spends a
+full case run per run, so up to 15 per case:
+
+```sh
+npm run eval:stability -w packages/judge -- chief_of_staff <case id> [<case id>...] [--runs 10] [--out <dir>]
+```
+
+Each case runs on its own, one run after another, through `npm run eval` with
+`-t '^<suite> > <case id>$'` and a fresh `JUDGE_VERDICTS_FILE` and
+`JUDGE_RESULTS_FILE`. Before each run it reads both arms' `/v1/version` and
+applies the guard's base check (`planForBaseSkew`) to the two commits: if they
+differ in the suite's directory or a code map row that reaches it, the case
+stops as unchecked before spending. A case PR changes only `*.eval.ts`, which
+reaches no suite, so any path that does is code the arms really run differently.
+
+| A run is   | When                                                                                                                                                    |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Counted    | NO DIFFERENCE FOUND, WORSE or BETTER, each arm served one commit, and those commits agree for the suite                                                 |
+| Not counted | CAN'T JUDGE, VOID, no verdict, the case never ran, or an arm changed mid-run. Run again, up to 5 extra runs a case                                     |
+
+| Verdict   | Means                                                                                                   |
+| --------- | ------------------------------------------------------------------------------------------------------- |
+| stable    | 10 counted runs, all NO DIFFERENCE FOUND with no possible regression                                    |
+| flaky     | Any counted run read WORSE or BETTER, or had a possible regression. The case stops at the first one     |
+| unchecked | Fewer than 10 counted runs after the extra allowance, or the check stopped (arms differ, unknown case id) |
+
+It exits non-zero unless every case is stable. `--out` (default: a new
+directory under the OS temp dir) holds `summary.md`, `summary.json`, and per
+run `run-NN.verdicts.json`, `run-NN.results.json` (both grading orders'
+reasoning) and `run-NN.log` (the replies, from the default reporter). The logic
+is `packages/judge/src/stability/`.
+
+**In CI.** `.github/workflows/judge-case-stability.yml` runs on same-repository
+PRs from a `case-scout/` branch, drafts included, and skips every other PR. It
+lists the cases the PR adds at its head against the merge base
+(`.github/scripts/judge-added-cases.ts`, which reuses the case scout's suite
+reader), waits for the preview to serve a merge of the head (gp-api builds a
+case-only PR's preview from `github.sha`, the merge of the head onto main), then
+runs one job per case, one at a time, against dev and the preview. The
+"Case stability" job upserts one PR comment (marker `<!-- case-stability -->`)
+with the summary and its JSON in a fenced block, writes the job summary, and
+fails unless every new case is stable. Each case job uploads its out directory
+as a `case-stability-<n>` artifact:
+
+```sh
+gh run download <run> -p 'case-stability-*'
+```
+
+It is not a required check, and the guard still does nothing on these PRs.
+
 A `codeMap.ts` row is a bound, not a hint: a changed file it covers can reach
 those suites and no others. Its test fails when a pairwise suite has no row of
 its own. The rows for agent tools and cross-agent imports, and the list of
