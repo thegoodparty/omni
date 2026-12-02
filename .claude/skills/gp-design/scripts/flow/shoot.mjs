@@ -621,7 +621,14 @@ const controlJobs = keys
             r.left + r.width / 2,
             r.top + r.height / 2,
           )
-          if (!top || e.contains(top) || top.contains(e)) return null
+          // A visually hidden input's own label sits on top of it by design.
+          if (
+            !top ||
+            e.contains(top) ||
+            top.contains(e) ||
+            [...(e.labels ?? [])].some((l) => l === top || l.contains(top))
+          )
+            return null
           return (
             top.getAttribute('aria-label') ||
             top.closest('[data-source]')?.getAttribute('data-source') ||
