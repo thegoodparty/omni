@@ -118,3 +118,39 @@ export const AUTOMATIC_NOTE = 'This is sending automatically. No action needed.'
 // with no outcomes data to show, the slot stays empty.
 export const SHOW_RESULTS_LABEL = 'Show results'
 export const SHOW_POST_LABEL = 'Show post'
+
+// The status the candidate is reading, mapped onto the canvas's three
+// lifecycle positions. Derived from the displayed label rather than from
+// `status` so the footer can never contradict the badge two inches above it —
+// a p2p row with a live Peerly job reads "Done" while its spine status is
+// still `paid`, and offering it a scheduled campaign's actions would be
+// answering a question about a different row. The statuses with no canvas
+// position (Draft, In review, Denied, Pending payment) map to null, which is
+// the footer's `none`: those are states this drawer has nothing to offer in.
+export const lifecycleOf = (
+  statusLabel: string | null,
+): ListDetailsLifecycle | null =>
+  statusLabel === 'Done'
+    ? 'done'
+    : statusLabel === 'In progress' || statusLabel === 'Sending'
+      ? 'in_progress'
+      : statusLabel === 'Scheduled'
+        ? 'scheduled'
+        : null
+
+// The words for cancelling a paid send before it goes out, on the drawer's
+// footer and the history row's menu alike.
+export const CANCEL_COPY = {
+  text: {
+    action: 'Cancel text',
+    confirmTitle: 'Cancel this text?',
+    canceled: 'Text canceled.',
+    error: "Couldn't cancel this text. Please try again.",
+  },
+  robocall: {
+    action: 'Cancel robocall',
+    confirmTitle: 'Cancel this robocall?',
+    canceled: 'Robocall canceled.',
+    error: "Couldn't cancel this robocall. Please try again.",
+  },
+}

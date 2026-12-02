@@ -132,13 +132,15 @@ vi.mock('./OutreachDetailsDrawer', () => ({
     row,
     onResumeDraft,
     onDuplicate,
+    initialAction,
   }: {
     row: HistoryRow | null
     onResumeDraft?: (row: HistoryRow) => void
     onDuplicate?: (row: HistoryRow) => void
+    initialAction?: string | null
   }) =>
     row ? (
-      <div data-testid="details-drawer">
+      <div data-testid="details-drawer" data-action={initialAction ?? ''}>
         {row.name}
         <button type="button" onClick={() => onResumeDraft?.(row)}>
           resume draft
@@ -1015,5 +1017,117 @@ describe('OutreachHubPage — duplicating and archiving from a row', () => {
     expect(
       screen.queryByRole('menuitem', { name: 'Move to archive' }),
     ).not.toBeInTheDocument()
+  })
+})
+
+describe('OutreachHubPage — drawer footer actions in the row menu', () => {
+  beforeEach(() => {
+    mockUseMembershipState.mockReturnValue({
+      ready: true,
+      state: membership({ tier: 'free', texting: 'needs_verification' }),
+      tcrCompliance: null,
+    })
+    mockFetchOutreachDetail.mockReset()
+    router.push?.mockClear()
+  })
+
+  const openRowMenu = async (name: string) => {
+    const row = within(desktopTable()).getByText(name).closest('tr')
+    await userEvent.click(
+      within(row as HTMLElement).getByRole('button', {
+        name: /^More actions for /,
+      }),
+    )
+  }
+
+  it("offers a draft's way forward first and Delete last", async () => {
+    api.mock('GET /v1/outreach', { status: 200, data: [draftRow] })
+    renderHub([draftRow])
+
+    await openRowMenu('Draft blast')
+    const items = await screen.findAllByRole('menuitem')
+
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Upgrade to Pro',
+      'Delete',
+    ])
+  })
+
+  it("resumes a draft from its menu, as the drawer's footer does", async () => {
+    api.mock('GET /v1/outreach', { status: 200, data: [draftRow] })
+    mockFetchOutreachDetail.mockResolvedValue({ id: 99, name: 'Draft blast' })
+    renderHub([draftRow])
+
+    await openRowMenu('Draft blast')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Upgrade to Pro' }),
+    )
+
+    expect(await screen.findByTestId('sms-flow')).toHaveTextContent(
+      'resuming 99',
+    )
+    expect(screen.queryByTestId('details-drawer')).not.toBeInTheDocument()
+  })
+
+  it("opens the drawer on a draft's delete confirm", async () => {
+    api.mock('GET /v1/outreach', { status: 200, data: [draftRow] })
+    renderHub([draftRow])
+
+    await openRowMenu('Draft blast')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Delete' }),
+    )
+
+    expect(await screen.findByTestId('details-drawer')).toHaveAttribute(
+      'data-action',
+      'deleteDraft',
+    )
+  })
+
+  it('opens a row normally after a menu action, with no action preselected', async () => {
+    api.mock('GET /v1/outreach', { status: 200, data: [draftRow] })
+    renderHub([draftRow])
+
+    await openRowMenu('Draft blast')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Delete' }),
+    )
+    await screen.findByTestId('details-drawer')
+    await userEvent.click(within(desktopTable()).getByText('Draft blast'))
+
+    expect(screen.getByTestId('details-drawer')).toHaveAttribute(
+      'data-action',
+      '',
+    )
+  })
+
+  it('goes straight to the call list from a live phone banking row', async () => {
+    const liveList: HistoryRow = {
+      id: 8,
+      createdAt: '2026-08-02T00:00:00Z',
+      outreachType: 'nativePhoneBanking',
+      name: 'Ward 2 calls',
+      status: 'in_progress',
+    }
+    api.mock('GET /v1/outreach', { status: 200, data: [liveList] })
+    mockFetchOutreachDetail.mockResolvedValue({
+      id: 8,
+      name: 'Ward 2 calls',
+      phoneBanking: { listId: 31 },
+    })
+    renderHub([liveList])
+
+    await openRowMenu('Ward 2 calls')
+    await userEvent.click(
+      await screen.findByRole('menuitem', {
+        name: /Continue calling|Call this list/,
+      }),
+    )
+
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith(
+        '/dashboard/outreach/phone-banking/31?outreachId=8',
+      ),
+    )
   })
 })
