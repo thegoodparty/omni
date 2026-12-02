@@ -411,7 +411,9 @@ const ConstituentOutreachContent = () => {
       seedOutreachDetail(detail)
       if (row.outreachType === OUTREACH_TYPES.text) {
         openingDuplicateRef.current = false
-        setDuplicateText(detail)
+        // A Serve text keeps its composed send on `message`; `script` is
+        // Win's column and stays empty here.
+        setDuplicateText({ ...detail, script: detail.message ?? detail.script })
         setSmsFlowOpen(true)
         return
       }

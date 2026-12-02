@@ -1078,6 +1078,21 @@ describe('ConstituentOutreachPage — the row menu', () => {
     serveSmsFlag.enabled = true
     try {
       mockPhoneBankingAudience()
+      api.mock('GET /v1/contacts/list-detail', {
+        status: 200,
+        data: {
+          demographics: { people: 40, avgAge: null, avgIncome: null },
+          reachability: {
+            sms: 30,
+            robocall: null,
+            phoneBanking: 10,
+            doorKnocking: null,
+            email: 0,
+            polls: null,
+          },
+          outreachHistory: [],
+        },
+      })
       api.mock('GET /v1/outreach/serve/:id', {
         status: 200,
         data: {
@@ -1085,7 +1100,9 @@ describe('ConstituentOutreachPage — the row menu', () => {
           id: 91,
           outreachType: 'text' as const,
           name: 'Road work update',
-          script: 'Main St is closed Monday.',
+          script: null,
+          message: 'Main St is closed Monday.\nReply STOP to opt out',
+          voterFileFilterId: 3,
           social: undefined,
         },
       })
@@ -1109,6 +1126,10 @@ describe('ConstituentOutreachPage — the row menu', () => {
       expect(
         (await screen.findAllByText('Who do you want to reach?')).length,
       ).toBeGreaterThan(0)
+      await user.click(await screen.findByRole('button', { name: /^Continue/ }))
+      expect(
+        await screen.findByText(/Main St is closed Monday\./),
+      ).toBeInTheDocument()
     } finally {
       serveSmsFlag.enabled = false
     }
