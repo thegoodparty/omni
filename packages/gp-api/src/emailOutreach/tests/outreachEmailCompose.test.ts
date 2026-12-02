@@ -12,6 +12,7 @@ import { useTestService } from '@/test-service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { OutreachStatus } from '../../generated/prisma'
+import { EMPTY_SUBJECT_RULE } from '../services/outreachEmailGeneration.service'
 import { SesService } from '../services/ses.service'
 
 const service = useTestService({ jobs: true })
@@ -175,9 +176,7 @@ describe('POST /draft (AI draft)', () => {
       expect(res.data.subject).toBe('Join us Thursday')
       expect(res.data.content.subject).toBe('Join us Thursday')
       const [call] = jsonCompletion.mock.calls[0] ?? []
-      expect(String(call.messages[1].content)).toContain(
-        'The subject is empty. Write one',
-      )
+      expect(String(call.messages[1].content)).toContain(EMPTY_SUBJECT_RULE)
       expect(
         call.schema.safeParse({ ...aiDraftReply, subject: '', body2: null })
           .success,
@@ -191,7 +190,7 @@ describe('POST /draft (AI draft)', () => {
       draftRequest({ currentDraft: aiDraftReply }),
       winHeaders(),
     )
-    expect(promptsOf()).not.toContain('The subject is empty')
+    expect(promptsOf()).not.toContain(EMPTY_SUBJECT_RULE)
   })
 
   it('asks for a button only for a clear online action', async () => {
