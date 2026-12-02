@@ -898,7 +898,21 @@ export class PaymentEventsService {
       return
     }
 
-    await this.campaignsService.persistCampaignProCancellation(campaign)
+    const persisted =
+      await this.campaignsService.persistCampaignProCancellation(campaign)
+    if (!persisted) {
+      // The two reads above ran before the account deletion committed, so
+      // both saw the row; the write blocks on that deletion's row lock and
+      // then finds the campaign gone. Same fact as a missing user, one
+      // statement later: acknowledge it rather than 500 a webhook Stripe
+      // retries, and never call patchCampaignDetails, which throws too
+      // (ENG-11832).
+      this.logger.warn(
+        { subscriptionId, campaignId: campaign.id, userId: campaign.userId },
+        '[WEBHOOK] Canceled subscription belongs to a campaign that no longer exists — consistent with account deletion; nothing left to un-Pro',
+      )
+      return
+    }
     await this.campaignsService.patchCampaignDetails(campaign.id, {
       subscriptionCanceledAt: Date.now(),
     })
