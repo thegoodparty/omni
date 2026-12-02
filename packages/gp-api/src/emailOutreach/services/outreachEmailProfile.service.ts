@@ -47,6 +47,13 @@ export class OutreachEmailProfileService extends createPrismaBase(
     }
   }
 
+  // For reads that show the link before anything is saved, like the sender
+  // view: same rules as the signature, null instead of empty, never throws
+  // on an election-api outage.
+  async profileUrl(organizationSlug: string): Promise<string | null> {
+    return (await this.profileUrlFor(organizationSlug, false)) || null
+  }
+
   private async profileUrlFor(
     organizationSlug: string,
     requireResolved: boolean,

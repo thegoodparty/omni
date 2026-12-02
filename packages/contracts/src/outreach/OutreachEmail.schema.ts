@@ -131,6 +131,11 @@ export const EmailSenderSchema = z.object({
   // The warming cap less what the sender's unfinished sends reserved: the
   // most a new send can reach, as confirm will cap it.
   availableCap: z.number().int().nonnegative(),
+  // The organization owner's live public profile, the link gp-api puts in a
+  // photo_letter signature at save, so the editor can show it before then.
+  // Null while there is no live profile or the lookup fails. gp-api always
+  // sends it; optional only so clients built before it still type-check.
+  profileUrl: z.string().nullable().optional(),
 })
 export type EmailSender = z.infer<typeof EmailSenderSchema>
 
