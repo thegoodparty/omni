@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { HttpStatus } from '@nestjs/common'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   OfficeLevel,
   OutreachStatus,
@@ -356,6 +356,25 @@ describe('sender', () => {
           'getPersons',
         ).mockRejectedValue(new Error('election-api down'))
         const res = await service.client.get(path, { headers: headers() })
+        expect(res.status).toBe(HttpStatus.OK)
+        expect(res.data).toMatchObject({
+          localPart: expect.any(String),
+          profileUrl: null,
+        })
+      },
+    )
+
+    it.each(senderPaths)(
+      'is null on %s once the lookup outlasts its bound',
+      async (_mode, path, headers) => {
+        appEnvOverrides.SENDER_PROFILE_TIMEOUT_MS = 50
+        await publishProfile()
+        vi.spyOn(service.app.get(PersonsService), 'getPersons').mockReturnValue(
+          new Promise((resolve) => onTestFinished(() => resolve([]))),
+        )
+        const startedAt = Date.now()
+        const res = await service.client.get(path, { headers: headers() })
+        expect(Date.now() - startedAt).toBeLessThan(1500)
         expect(res.status).toBe(HttpStatus.OK)
         expect(res.data).toMatchObject({
           localPart: expect.any(String),
