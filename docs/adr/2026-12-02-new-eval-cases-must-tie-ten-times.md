@@ -26,7 +26,7 @@ WORSE, BETTER or possible regression makes the case flaky.
 The check is a script in `packages/judge/src/stability/`, runnable by an
 engineer with the pairwise environment, and a GitHub Actions workflow that
 runs it on the scout's `case-scout/` PRs with the secrets the guard already
-uses. Both arms are dev. The new case lives in the eval file the runner
+uses, except a dev batch's (`[dev]` in the title), which never merges. Both arms are dev. The new case lives in the eval file the runner
 executes from the PR's checkout, so neither arm needs the PR's code, and dev
 against itself is identical code by construction. A run in which dev deployed
 mid-run is not counted and runs again. The script still takes any two URLs;

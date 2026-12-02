@@ -10,8 +10,10 @@ name: Case stability
 # upserted PR comment, the job summary and the check, which fails when any
 # case is flaky or unchecked.
 #
-# Only same-repository PRs from a `case-scout/` branch run it, drafts included:
-# Delegate opens them as drafts. Every other PR skips every job. Not on
+# Only same-repository PRs from a `case-scout/` branch run it, drafts included.
+# A PR titled `[dev] ...` is a dev batch: Delegate opens it as a draft that
+# never merges, so checking it would only double the spend, and it is skipped
+# like any other PR. Every PR it does not run on skips every job. Not on
 # ready_for_review: the head is unchanged, so the verdict stands and a rerun
 # would only pay for every case again.
 #
@@ -31,7 +33,8 @@ concurrency:
   group: >-
     ${{ (vars.JUDGE_CASE_STABILITY_ENABLED != 'false'
     && github.event.pull_request.head.repo.full_name == github.repository
-    && startsWith(github.event.pull_request.head.ref, 'case-scout/'))
+    && startsWith(github.event.pull_request.head.ref, 'case-scout/')
+    && !startsWith(github.event.pull_request.title, '[dev]'))
     && format('judge-case-stability-pr-{0}', github.event.pull_request.number)
     || format('judge-case-stability-noop-{0}', github.run_id) }}
   cancel-in-progress: true
@@ -49,7 +52,8 @@ jobs:
       vars.JUDGE_CASE_STABILITY_ENABLED != 'false' &&
       github.event.action != 'closed' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.event.pull_request.head.ref, 'case-scout/')
+      startsWith(github.event.pull_request.head.ref, 'case-scout/') &&
+      !startsWith(github.event.pull_request.title, '[dev]')
     outputs:
       cases: ${{ steps.added.outputs.cases }}
     steps:
