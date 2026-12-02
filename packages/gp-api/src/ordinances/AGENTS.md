@@ -32,7 +32,7 @@ state bill back into ordinance style.
 | `services/ordinanceQualityLoop.types.ts` | Start input/result, trigger, Segment event props |
 | `services/ordinanceQualityReport.service.ts` | Six-check QC judge; returns `{ report, degradedCheckIds }`; exports `qualityReportInputHash` |
 | `services/ordinanceDraftRevision.service.ts` | Reviser (editor-not-author): fixes only flagged checks, strict output schema, ≥50%-length guard → `OrdinanceRevisionGuardError`, resolves `sourceIdsToAdd` against on-record sources only |
-| `findExistingOrdinancesAgent/` | `find_existing_ordinances` on gp-api's own engine: the definition, the prompt, the Municode lookup and `readCodePdf` |
+| `findExistingOrdinancesAgent/` | `find_existing_ordinances` on gp-api's own engine: the definition, the prompt and `readCodePdf` |
 | `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` (sourcing) for offices that finished Serve onboarding. Reads **both** engines' run tables and picks its engine from `runsOnGpApi` |
 | `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist municipal-code records from either engine's run; read a record's artifact (the TOC) from whichever store its provenance names |
 | `services/ordinanceExport.service.ts` | PDF/DOCX draft export |
@@ -79,6 +79,9 @@ to S3 (`docs/adr/2026-12-01-ordinance-agent-runs-on-gp-api.md`).
   be written here, so `code_capture` is always `{saved: false, files: []}`, the
   output schema refuses anything else, and `code_capture.note` carries the kit's
   value.
+- **No codifier has a usable API here.** `api.municode.com` answers every
+  request with Cloudflare's challenge, so Municode is reached through the same
+  search as every other host, by its indexed library pages.
 - **Two searches is a prompt rule, not a tool.** The shared `webSearch` is
   unchanged, so this agent gets the same result width as every other one.
 - **`readCodePdf` is the one added capability.** `fetchPage` refuses binary
