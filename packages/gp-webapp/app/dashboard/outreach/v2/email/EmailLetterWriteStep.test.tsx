@@ -60,7 +60,7 @@ const AI_DRAFT = {
   buttonLabel: null,
   content: {
     layout: 'photo_letter' as const,
-    theme: 'teal' as const,
+    theme: 'cyan' as const,
     subject: 'Meet your neighbor',
     blocks: [],
   },
@@ -116,7 +116,7 @@ beforeAll(() => {
 
 describe('EmailLetterWriteStep', () => {
   it('lays the email out in its fixed order, optional parts as Add buttons', () => {
-    render(<Harness />)
+    render(<Harness profileUrl="https://goodparty.org/people/dana-ortiz" />)
     const sheet = screen.getByTestId('email-letter-sheet')
     const text = sheet.textContent ?? ''
     const order = [
@@ -361,17 +361,17 @@ describe('EmailLetterWriteStep', () => {
     expect(latest.photoUrl).toBe('')
   })
 
-  it('starts on teal and changes color from the Color popover', async () => {
+  it('starts on cyan and changes color from the Color popover', async () => {
     const user = userEvent.setup()
     render(<Harness />)
-    expect(latest.theme).toBe('teal')
+    expect(latest.theme).toBe('cyan')
 
-    await user.click(screen.getByRole('button', { name: 'Color: Teal' }))
-    await user.click(await screen.findByRole('radio', { name: 'Cranberry' }))
+    await user.click(screen.getByRole('button', { name: 'Color: Cyan' }))
+    await user.click(await screen.findByRole('radio', { name: 'Lavender' }))
 
-    expect(latest.theme).toBe('cranberry')
+    expect(latest.theme).toBe('lavender')
     expect(
-      screen.getByRole('button', { name: 'Color: Cranberry' }),
+      screen.getByRole('button', { name: 'Color: Lavender' }),
     ).toBeInTheDocument()
   })
 
@@ -501,17 +501,14 @@ describe('EmailLetterWriteStep', () => {
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   })
 
-  it('leaves My public profile as text without a live profile', () => {
+  it('leaves My public profile out without a live profile', () => {
     render(<Harness />)
 
-    expect(screen.queryByRole('link', { name: 'My public profile' })).toBeNull()
-    expect(screen.getByTestId('email-letter-profile-link')).toHaveTextContent(
-      'My public profile',
-    )
+    expect(screen.queryByText('My public profile')).toBeNull()
   })
 
   it("starts the profile row on the signature fields' text edge", () => {
-    render(<Harness />)
+    render(<Harness profileUrl="https://goodparty.org/people/dana-ortiz" />)
 
     // The fields sit in a 1px border with 8px padding at every width, so the
     // row takes the same pair.

@@ -87,7 +87,7 @@ export const EmailFlow = ({
   duplicateOf,
 }: EmailFlowProps) => {
   const queryClient = useQueryClient()
-  useEmailSender(surface.isServe)
+  const { data: sender } = useEmailSender(surface.isServe)
   const [loaded] = useState(() => {
     if (draft) return loadEmailDraft(draft, surface)
     if (!duplicateOf) return null
@@ -619,7 +619,7 @@ export const EmailFlow = ({
             serverError={fieldError}
             onDraftingChange={setWriteDrafting}
             signatureDefaults={signatureDefaults}
-            profileUrl={profileUrl}
+            profileUrl={profileUrl || sender?.profileUrl || ''}
           />
         )}
         {step === 'write' && !letter && (

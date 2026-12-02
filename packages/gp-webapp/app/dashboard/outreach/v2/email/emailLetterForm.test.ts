@@ -49,8 +49,8 @@ describe('photo_letter form', () => {
   it('starts a new letter on the preset default color, cyan', () => {
     const state = initialLetterCompose()
     expect(state.layout).toBe('photo_letter')
-    expect(state.theme).toBe('teal')
-    expect(EMAIL_LAYOUT_PRESETS.photo_letter.defaultTheme).toBe('teal')
+    expect(state.theme).toBe('cyan')
+    expect(EMAIL_LAYOUT_PRESETS.photo_letter.defaultTheme).toBe('cyan')
   })
 
   it('builds the blocks in the fixed order, each text one paragraph', () => {

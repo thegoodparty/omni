@@ -3151,6 +3151,20 @@ next free C-ID and status `proposed`.
 - **Priority:** medium · **Status:** proposed · ClickUp: —
 - **Owner:** design
 
+### C-50 Skeleton shimmer
+
+- **Solves:** an AI draft whose skeleton lines only pulse faintly, so it
+  reads as stuck rather than being written.
+- **Job:** `Skeleton` `variant="shimmer"`: a light band sweeps across the
+  gray shape, the same motion and keyframes as `.text-shimmer`, for content
+  AI is writing now. The default pulse stays for content being fetched. No
+  motion with reduced motion.
+- **Replaces today:** nothing; the letter editor's drafting lines use it
+  first.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** proposed · ClickUp: —
+- **Owner:** design
+
 ## Existing DS components to adopt
 
 These exist in the styleguide but aren't used where they should be. Adopt

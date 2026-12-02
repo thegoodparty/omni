@@ -253,7 +253,7 @@ describe('EmailFlow and the photo_letter editor flag', () => {
     expect(saves[0]).toMatchObject({
       content: {
         layout: 'photo_letter',
-        theme: 'teal',
+        theme: 'cyan',
         subject: 'Hello',
         blocks: [{ type: 'paragraph', text: 'Hi there' }],
       },

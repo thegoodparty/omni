@@ -38,19 +38,24 @@ const WHITE = '#FFFFFF'
 // text stays neutral, and the page around the card is the color at 9% on
 // white (CSS color-mix, precomputed since email clients can't mix). The band
 // is that tint too, so short_cta's button never sits on its own color.
-// Tailwind palette colors from packages/styleguide/src/design-tokens.css, by
-// token name. Email clients don't read CSS variables, so an email needs the hex
+// Design-token colors from packages/styleguide/src/design-tokens.css, by
+// variable name (Tailwind palette and brand). Email clients don't read CSS variables, so an email needs the hex
 // itself; EmailTemplate.const.test.ts checks each one against its token.
 export const EMAIL_TAILWIND_COLORS = {
-  'zinc-100': '#F4F4F5',
-  'zinc-800': '#27272A',
-  'slate-700': '#334155',
-  'teal-700': '#0F766E',
-  'emerald-700': '#047857',
-  'orange-700': '#C2410C',
-  'rose-800': '#9F1239',
-  'violet-900': '#4C1D95',
-  'indigo-900': '#312E81',
+  'tw-zinc-100': '#F4F4F5',
+  'tw-zinc-800': '#27272A',
+  'tw-slate-700': '#334155',
+  'tw-teal-700': '#0F766E',
+  'tw-emerald-700': '#047857',
+  'tw-orange-700': '#C2410C',
+  'tw-rose-800': '#9F1239',
+  'tw-violet-900': '#4C1D95',
+  'tw-indigo-900': '#312E81',
+  'tw-pink-800': '#9D174D',
+  'tw-cyan-700': '#0E7490',
+  'goodparty-red-800': '#70091B',
+  'color-halo-green-700': '#257F68',
+  'color-lavender-900': '#441E9F',
 } as const
 
 // The page behind a letter: 9% of its color on white, the mix the earlier
@@ -199,38 +204,58 @@ export const EMAIL_THEMES = {
       divider: '#E0E6EC',
     },
   },
-  slate: letterTheme('Slate', '#334155', '#EDEEF0'),
-  burgundy: letterTheme('Burgundy', '#70091B', '#F2E9EA'),
-  pink: letterTheme('Pink', '#9D174D', '#F6EAEF'),
-  orange: letterTheme('Rust orange', '#C2410C', '#FAEEE9'),
-  indigo: letterTheme('Indigo', '#312E81', '#ECECF4'),
-  halo_green: letterTheme('Halo green', '#257F68', '#EBF3F1'),
-  cyan: letterTheme('Cyan', '#0E7490', '#E9F2F5'),
-  lavender: letterTheme('Lavender', '#441E9F', '#EEEBF6'),
+  slate: letterTheme('Slate', EMAIL_TAILWIND_COLORS['tw-slate-700'], '#EDEEF0'),
+  burgundy: letterTheme(
+    'Burgundy',
+    EMAIL_TAILWIND_COLORS['goodparty-red-800'],
+    '#F2E9EA',
+  ),
+  pink: letterTheme('Pink', EMAIL_TAILWIND_COLORS['tw-pink-800'], '#F6EAEF'),
+  orange: letterTheme(
+    'Rust orange',
+    EMAIL_TAILWIND_COLORS['tw-orange-700'],
+    '#FAEEE9',
+  ),
+  indigo: letterTheme(
+    'Indigo',
+    EMAIL_TAILWIND_COLORS['tw-indigo-900'],
+    '#ECECF4',
+  ),
+  halo_green: letterTheme(
+    'Halo green',
+    EMAIL_TAILWIND_COLORS['color-halo-green-700'],
+    '#EBF3F1',
+  ),
+  cyan: letterTheme('Cyan', EMAIL_TAILWIND_COLORS['tw-cyan-700'], '#E9F2F5'),
+  lavender: letterTheme(
+    'Lavender',
+    EMAIL_TAILWIND_COLORS['color-lavender-900'],
+    '#EEEBF6',
+  ),
   graphite: letterTheme(
     'Neutral',
-    EMAIL_TAILWIND_COLORS['zinc-800'],
-    EMAIL_TAILWIND_COLORS['zinc-100'],
+    EMAIL_TAILWIND_COLORS['tw-zinc-800'],
+    EMAIL_TAILWIND_COLORS['tw-zinc-100'],
   ),
   teal: letterTheme(
     'Teal',
-    EMAIL_TAILWIND_COLORS['teal-700'],
-    letterTint(EMAIL_TAILWIND_COLORS['teal-700']),
+    EMAIL_TAILWIND_COLORS['tw-teal-700'],
+    letterTint(EMAIL_TAILWIND_COLORS['tw-teal-700']),
   ),
   emerald: letterTheme(
     'Emerald',
-    EMAIL_TAILWIND_COLORS['emerald-700'],
-    letterTint(EMAIL_TAILWIND_COLORS['emerald-700']),
+    EMAIL_TAILWIND_COLORS['tw-emerald-700'],
+    letterTint(EMAIL_TAILWIND_COLORS['tw-emerald-700']),
   ),
   cranberry: letterTheme(
     'Cranberry',
-    EMAIL_TAILWIND_COLORS['rose-800'],
-    letterTint(EMAIL_TAILWIND_COLORS['rose-800']),
+    EMAIL_TAILWIND_COLORS['tw-rose-800'],
+    letterTint(EMAIL_TAILWIND_COLORS['tw-rose-800']),
   ),
   deep_purple: letterTheme(
     'Deep purple',
-    EMAIL_TAILWIND_COLORS['violet-900'],
-    letterTint(EMAIL_TAILWIND_COLORS['violet-900']),
+    EMAIL_TAILWIND_COLORS['tw-violet-900'],
+    letterTint(EMAIL_TAILWIND_COLORS['tw-violet-900']),
   ),
 } as const satisfies Record<string, { label: string; colors: EmailThemeColors }>
 
@@ -269,18 +294,20 @@ export const EMAIL_CLASSIC_THEMES = [
   'cream_and_forest',
 ] as const satisfies readonly EmailThemeKey[]
 
-// The template colors of the fixed photo_letter email, in picker order. Saved
-// emails may carry an earlier letter color (burgundy, pink, halo_green, cyan,
-// lavender); they still render, the picker just no longer offers them.
+// The template colors of the fixed photo_letter email, in picker order: the
+// palette picked 2026-11-25, each a design token and dark enough for mail
+// clients' dark modes. Saved emails may carry an earlier letter color
+// (graphite, teal, emerald, cranberry, deep_purple); they still render, the
+// picker just no longer offers them.
 export const EMAIL_LETTER_THEMES = [
-  'graphite',
   'slate',
-  'teal',
-  'emerald',
+  'burgundy',
+  'pink',
   'orange',
-  'cranberry',
-  'deep_purple',
   'indigo',
+  'halo_green',
+  'cyan',
+  'lavender',
 ] as const satisfies readonly EmailThemeKey[]
 
 export const EMAIL_LAYOUTS = {

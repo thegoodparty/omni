@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -198,6 +205,10 @@ const FadeIn = ({
   )
 }
 
+// Whether the email is drawn at desktop width. The Phone tab draws it at 375px
+// on a desktop screen, and there it keeps a phone's field borders.
+const LetterWideContext = createContext(true)
+
 // A part of the email typed in place: a light field border at rest, empty or
 // filled, so it reads as something to type in; on desktop a darker border and
 // a pencil on hover, and the field's focus ring while typing.
@@ -207,23 +218,30 @@ const InlineEdit = ({
 }: {
   className?: string
   children: ReactNode
-}) => (
-  <div className="group/edit relative">
-    <div
-      className={cn(
-        seamlessFieldHost,
-        'relative rounded-md border border-border bg-background px-2 py-1 focus-within:bg-transparent has-[[aria-invalid=true]]:border-destructive lg:border-transparent lg:hover:border-components-input-border lg:has-[[aria-invalid=true]]:border-destructive',
-        className,
+}) => {
+  const wide = useContext(LetterWideContext)
+  return (
+    <div className="group/edit relative">
+      <div
+        className={cn(
+          seamlessFieldHost,
+          'relative rounded-md border border-border bg-background px-2 py-1 focus-within:bg-transparent has-[[aria-invalid=true]]:border-destructive',
+          wide &&
+            'lg:border-transparent lg:hover:border-components-input-border lg:has-[[aria-invalid=true]]:border-destructive',
+          className,
+        )}
+      >
+        {children}
+      </div>
+      {wide && (
+        <PencilIcon
+          aria-hidden
+          className="pointer-events-none absolute top-2 -right-6 hidden size-4 text-muted-foreground opacity-0 group-focus-within/edit:invisible group-hover/edit:opacity-100 lg:block"
+        />
       )}
-    >
-      {children}
     </div>
-    <PencilIcon
-      aria-hidden
-      className="pointer-events-none absolute top-2 -right-6 hidden size-4 text-muted-foreground opacity-0 group-focus-within/edit:invisible group-hover/edit:opacity-100 lg:block"
-    />
-  </div>
-)
+  )
+}
 
 // An insert point for an optional part: a small muted Add button.
 const InsertButton = ({
@@ -577,7 +595,6 @@ export const EmailLetterWriteStep = ({
     (aiError.mode === 'auto' || aiError.mode === 'regenerate')
   const aiFields = toAiFields(value)
   const canImprove =
-    aiFields.subject !== '' &&
     aiFields.body !== '' &&
     aiFields.body.length + (aiFields.body2?.length ?? 0) <=
       EMAIL_BODY_MAX_LENGTH
@@ -725,7 +742,10 @@ export const EmailLetterWriteStep = ({
       return (
         <InlineEdit>
           <div aria-hidden className="flex items-center py-0.5">
-            <Skeleton className={cn('w-3/4', wide ? 'h-7' : 'h-6')} />
+            <Skeleton
+              variant="shimmer"
+              className={cn('w-3/4', wide ? 'h-7' : 'h-6')}
+            />
           </div>
         </InlineEdit>
       )
@@ -840,7 +860,11 @@ export const EmailLetterWriteStep = ({
                 ? ['w-full', 'w-1/2']
                 : ['w-full', 'w-full', 'w-2/3']
               ).map((width, i) => (
-                <Skeleton key={i} className={cn('h-5', width)} />
+                <Skeleton
+                  key={i}
+                  variant="shimmer"
+                  className={cn('h-5', width)}
+                />
               ))}
             </div>
           ) : (
@@ -1057,14 +1081,15 @@ export const EmailLetterWriteStep = ({
         />
       </InlineEdit>
       <FieldError message={errorFor('signature')} />
-      {/* gp-api sets the profile link; it is shown, never edited. The row
-          takes the fields' border and padding so the heart starts on the
-          name's text edge at every width. Drawn in the email's own type and
-          color, as the button is, so it is a plain link, not a styleguide
-          one. */}
-      <div className="flex items-center gap-1 border-x border-transparent px-2 pt-1">
-        <GoodPartyOrgLogo size="small" className="h-3 w-auto shrink-0" />
-        {profileUrl ? (
+      {/* gp-api sets the profile link; it is shown, never edited, and only
+          when the owner has a live public profile, since gp-api leaves the
+          row out of the email otherwise. The row takes the fields' border
+          and padding so the heart starts on the name's text edge at every
+          width. Drawn in the email's own type and color, as the button is,
+          so it is a plain link, not a styleguide one. */}
+      {profileUrl && (
+        <div className="flex items-center gap-1 border-x border-transparent px-2 pt-1">
+          <GoodPartyOrgLogo size="small" className="h-3 w-auto shrink-0" />
           <a
             href={profileUrl}
             target="_blank"
@@ -1075,16 +1100,8 @@ export const EmailLetterWriteStep = ({
           >
             My public profile
           </a>
-        ) : (
-          <span
-            className="text-xs underline"
-            style={{ color: theme.accent }}
-            data-testid="email-letter-profile-link"
-          >
-            My public profile
-          </span>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 
@@ -1103,7 +1120,7 @@ export const EmailLetterWriteStep = ({
           <InlineEdit className="group/subj flex items-start gap-1">
             {drafting ? (
               <div aria-hidden className="flex min-h-6 flex-1 items-start pt-1">
-                <Skeleton className="h-4 w-2/3" />
+                <Skeleton variant="shimmer" className="h-4 w-2/3" />
               </div>
             ) : (
               <div className="min-w-0 flex-1">
@@ -1174,40 +1191,42 @@ export const EmailLetterWriteStep = ({
     const pad = wide ? 'px-12' : 'px-6'
     const gap = wide ? 'gap-8' : 'gap-6'
     return (
-      <div className="wrap-anywhere">
-        <div
-          className="w-full overflow-hidden rounded-2xl bg-background"
-          data-testid="email-letter-sheet"
-        >
-          <HeightTransition>
-            <div className={cn(pad, 'py-4')} data-part="subject">
-              {subjectPart}
+      <LetterWideContext.Provider value={wide}>
+        <div className="wrap-anywhere">
+          <div
+            className="w-full overflow-hidden rounded-2xl bg-background"
+            data-testid="email-letter-sheet"
+          >
+            <HeightTransition>
+              <div className={cn(pad, 'py-4')} data-part="subject">
+                {subjectPart}
+              </div>
+            </HeightTransition>
+            <Separator />
+            <div className={cn(pad, wide ? 'pt-11 pb-12' : 'pt-5 pb-6')}>
+              <div
+                className={cn(
+                  'flex flex-col',
+                  gap,
+                  landed &&
+                    !drafting &&
+                    'animate-in duration-150 fade-in motion-reduce:animate-none',
+                )}
+              >
+                <HeightTransition>{photoPart(1, wide)}</HeightTransition>
+                <HeightTransition>{headlinePart(wide)}</HeightTransition>
+                <HeightTransition>{messagePart(1)}</HeightTransition>
+                <HeightTransition>{photoPart(2, wide)}</HeightTransition>
+                <HeightTransition>{messagePart(2)}</HeightTransition>
+                <HeightTransition>{buttonPart}</HeightTransition>
+              </div>
+              <div aria-hidden className={wide ? 'h-8' : 'h-6'} />
+              <HeightTransition>{signaturePart}</HeightTransition>
             </div>
-          </HeightTransition>
-          <Separator />
-          <div className={cn(pad, wide ? 'pt-11 pb-12' : 'pt-5 pb-6')}>
-            <div
-              className={cn(
-                'flex flex-col',
-                gap,
-                landed &&
-                  !drafting &&
-                  'animate-in duration-150 fade-in motion-reduce:animate-none',
-              )}
-            >
-              <HeightTransition>{photoPart(1, wide)}</HeightTransition>
-              <HeightTransition>{headlinePart(wide)}</HeightTransition>
-              <HeightTransition>{messagePart(1)}</HeightTransition>
-              <HeightTransition>{photoPart(2, wide)}</HeightTransition>
-              <HeightTransition>{messagePart(2)}</HeightTransition>
-              <HeightTransition>{buttonPart}</HeightTransition>
-            </div>
-            <div aria-hidden className={wide ? 'h-8' : 'h-6'} />
-            <HeightTransition>{signaturePart}</HeightTransition>
           </div>
+          {footer(wide)}
         </div>
-        {footer(wide)}
-      </div>
+      </LetterWideContext.Provider>
     )
   }
 

@@ -329,10 +329,10 @@ export const EmailReviewStep = ({
             </div>
             {/* The subject row the editor draws at the top of the sheet,
                 read-only. It continues gp-api's card, which starts 24px
-                into the frame and is 600px wide with 48px gutters (20px
-                once the frame is 620px or narrower), so the frame is pulled
-                up under it. */}
-            <div className="relative z-10 mx-auto mt-4 w-full max-w-[600px] bg-background @min-[621px]:rounded-t-2xl">
+                into the frame and is 600px wide with 48px gutters (24px in
+                from each side, with 20px gutters, once the frame is 620px or
+                narrower), so the frame is pulled up under it. */}
+            <div className="relative z-10 mx-6 mt-4 rounded-t-2xl bg-background @min-[621px]:mx-auto @min-[621px]:w-full @min-[621px]:max-w-[600px]">
               <div
                 className="flex items-start gap-2 px-5 py-4 @min-[621px]:px-12"
                 data-testid="email-review-subject"
@@ -345,6 +345,13 @@ export const EmailReviewStep = ({
                 </p>
               </div>
               <Separator />
+              {/* gp-api rounds the letter's card, so its top corners would
+                  show the tint under this row; this covers them with the
+                  card's own white padding. */}
+              <div
+                aria-hidden
+                className="absolute inset-x-0 top-full h-4 bg-background"
+              />
             </div>
             <div className="-mt-6">
               <EmailPreview

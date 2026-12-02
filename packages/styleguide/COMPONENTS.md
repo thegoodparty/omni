@@ -61,7 +61,7 @@ change the tag, then run `npm run docs:components -w packages/styleguide`.
 - **Separator** (`separator.tsx`): Use for a thin horizontal or vertical line between groups of content. To set a whole block apart, use Card, which has its own border.
 - **Sheet** (`sheet.tsx`): Use for a quick look at one item, like a contact, while the list behind it stays in view. For short input from the bottom, use Drawer.
 - **SidebarProvider** (`sidebar.tsx`): Use to build an app shell with a collapsible side nav beside the page content. Inside the dashboard, use DashboardLayout instead.
-- **Skeleton** (`skeleton.tsx`): Use for gray placeholder shapes that hold the layout while content loads. For a wait with no layout to preview, use Spinner.
+- **Skeleton** (`skeleton.tsx`): Use for gray placeholder shapes that hold the layout while content loads; `variant="shimmer"` while AI writes it. For a wait with no layout to preview, use Spinner.
 - **Slider** (`slider.tsx`): Use for picking a value or range by dragging along a scale, when a rough value is fine. For an exact number, use Input.
 - **SourceCitation** (`source-citation.tsx`): Use to cite the source behind a factual claim, as a small chip beside it that opens the source details. Every factual claim needs one.
 - **Spinner** (`spinner.tsx`): Use for any wait of unknown length, like a fetch or a page loading. For placeholders shaped like the content, use Skeleton; for known progress, Progress.
