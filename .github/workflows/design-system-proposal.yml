@@ -32,11 +32,17 @@ jobs:
       PR_AUTHOR: ${{ github.event.pull_request.user.login }}
       PR_BODY: ${{ github.event.pull_request.body }}
     steps:
+      # The PR's own commit, not the merge ref, which a PR with conflicts
+      # never gets. If this or the check fails, the post still goes out:
+      # only a check that ran and found nothing new skips it.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        continue-on-error: true
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
       - name: Check the PR proposes something
         id: proposes
+        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -60,7 +66,7 @@ jobs:
             echo "post=false" >>"$GITHUB_OUTPUT"
           fi
       - name: Post the PR to #tmp-design-agent
-        if: steps.proposes.outputs.post == 'true'
+        if: steps.proposes.outputs.post != 'false'
         run: |
           set -euo pipefail
           if [ -z "$SLACK_APP_BOT_TOKEN" ]; then
