@@ -137,6 +137,7 @@ describe('Serve text drafts', () => {
       organizationSlug: slug,
       outreachType: OutreachType.text,
       status: OutreachStatus.draft,
+      script: MESSAGE,
       message: MESSAGE,
       imageUrl: IMAGE_URL,
       voterFileFilterId: filterId,

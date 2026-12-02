@@ -160,7 +160,8 @@ draft in that transaction; a joining turf may not carry one.
 
 An elected official's text (`text`) is saved on the same Serve route,
 multipart with its image, behind `serve-sms-outreach` (404 off), and refused
-on the Win route. It keeps the send's own columns (`message`, `imageUrl`,
+on the Win route. It keeps the send's own columns (`message`, plus `script`
+that the flow reopens from, as a Win text draft does, `imageUrl`,
 `voterFileFilterId`, `plannedSendAt`, `plannedRecipientCount`), never
 `textCount` or `scheduledLocalDate`; the API uploads the image under
 `serve-text/<org>/draft/`. `POST /outreach/serve/sms` takes

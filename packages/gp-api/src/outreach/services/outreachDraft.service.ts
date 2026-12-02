@@ -303,6 +303,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
 
   private serveTextDraftFields(input: CreateOutreachDraftRequest): {
     name: string
+    script: string | null
     message: string | null
     voterFileFilterId: number | null
     plannedSendAt: Date | null
@@ -310,6 +311,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
   } {
     return {
       name: input.name,
+      script: input.script ?? null,
       message: input.script ?? null,
       voterFileFilterId: input.voterFileFilterId ?? null,
       plannedSendAt: input.plannedSendAt ?? null,
