@@ -71,8 +71,14 @@ describe('renderEmailTemplate', () => {
       '@media only screen and (max-width:620px){.em-pad{padding-left:20px !important;padding-right:20px !important}.em-page{padding-left:0 !important;padding-right:0 !important}}',
     )
     expect(html).toMatch(
-      /<td[^>]*class="em-(bg|card) em-page"[^>]*padding:24px 12px/,
+      layout === 'photo_letter'
+        ? /<td[^>]*class="em-bg em-page-letter"[^>]*padding:24px 12px/
+        : /<td[^>]*class="em-(bg|card) em-page"[^>]*padding:24px 12px/,
     )
+    if (layout === 'photo_letter')
+      expect(html).toContain(
+        '@media only screen and (max-width:620px){.em-page-letter{padding-left:24px !important;padding-right:24px !important}}',
+      )
     expect(html).toMatch(
       layout === 'photo_letter'
         ? /<td[^>]*class="em-bg em-pad"[^>]*padding:48px 48px 8px/

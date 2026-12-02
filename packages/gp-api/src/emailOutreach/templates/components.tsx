@@ -70,6 +70,11 @@ const darkModeCss = (colors: EmailThemeColors): string => {
 // On a phone the desktop gutters leave a column of about 270px, so padded
 // blocks narrow theirs and the card runs edge to edge. Clients that drop
 // media queries keep the desktop padding.
+// photo_letter on a phone: the rounded card stays inset on the tint instead
+// of running edge to edge. Added only for that layout, so the original
+// presets' head is unchanged.
+const LETTER_PAGE_CLASS = 'em-page-letter'
+const LETTER_MOBILE_CSS = `@media only screen and (max-width:620px){.${LETTER_PAGE_CLASS}{padding-left:24px !important;padding-right:24px !important}}`
 const MOBILE_CSS = `@media only screen and (max-width:620px){.${PAD_CLASS}{padding-left:20px !important;padding-right:20px !important}.${PAGE_CLASS}{padding-left:0 !important;padding-right:0 !important}}`
 
 type BlockProps = {
@@ -162,7 +167,11 @@ export const EmailShell = ({
         <meta name="color-scheme" content="light only" />
         <meta name="supported-color-schemes" content="light only" />
         <title>{subject}</title>
-        <style>{darkModeCss(colors) + MOBILE_CSS}</style>
+        <style>
+          {darkModeCss(colors) +
+            MOBILE_CSS +
+            (cardRadius ? LETTER_MOBILE_CSS : '')}
+        </style>
       </Head>
       {previewText ? <Preview>{previewText}</Preview> : null}
       <Body
@@ -179,7 +188,7 @@ export const EmailShell = ({
           background={page}
           className={pageClass}
           padding="24px 12px"
-          padClass={PAGE_CLASS}
+          padClass={cardRadius ? LETTER_PAGE_CLASS : PAGE_CLASS}
         >
           <table
             role="presentation"
