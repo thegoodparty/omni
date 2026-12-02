@@ -22,9 +22,6 @@ describe('GP_API_SECRET_KEYS', () => {
   it('gives previews every other dev key', () => {
     const notOnPreview = [
       'OTEL_EXPORTER_OTLP_HEADERS',
-      'S2W_API_KEY_ID',
-      'S2W_API_KEY_SECRET',
-      'S2W_SUBACCOUNT_ID',
       ...caseScoutWebhookKeys,
     ]
     expect(GP_API_SECRET_KEYS.preview).toEqual(
@@ -42,18 +39,5 @@ describe('GP_API_SECRET_KEYS', () => {
   it('keeps the Grafana Cloud token on dev and prod', () => {
     expect(GP_API_SECRET_KEYS.dev).toContain('OTEL_EXPORTER_OTLP_HEADERS')
     expect(GP_API_SECRET_KEYS.prod).toContain('OTEL_EXPORTER_OTLP_HEADERS')
-  })
-
-  it('declares the Scale to Win sandbox keys on dev only', () => {
-    const s2wKeys = [
-      'S2W_API_KEY_ID',
-      'S2W_API_KEY_SECRET',
-      'S2W_SUBACCOUNT_ID',
-    ]
-    for (const key of s2wKeys) {
-      expect(GP_API_SECRET_KEYS.dev).toContain(key)
-      expect(GP_API_SECRET_KEYS.prod).not.toContain(key)
-      expect(GP_API_SECRET_KEYS.preview).not.toContain(key)
-    }
   })
 })

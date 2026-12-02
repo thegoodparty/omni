@@ -7,8 +7,7 @@
 // PR stack otherwise exports its own copy of every series. They also leave out
 // the case scout's Delegate webhook URL and signing secret: a preview runs any
 // open pull request's code and never sends, so it must not hold the key that
-// signs a handoff. The Scale to Win keys are dev only: they belong to the
-// S2W sandbox account, and a preview runs any open pull request's code.
+// signs a handoff.
 const SHARED = [
   'AGENT_MCP_TOKEN_SECRET',
   'AI_CAMPAIGN_MANAGER_BASE',
@@ -109,9 +108,6 @@ const NOT_ON_PREVIEW: readonly string[] = [
   'CASE_SCOUT_DELEGATE_WEBHOOK_SECRET',
   'CASE_SCOUT_DELEGATE_WEBHOOK_URL',
   'OTEL_EXPORTER_OTLP_HEADERS',
-  'S2W_API_KEY_ID',
-  'S2W_API_KEY_SECRET',
-  'S2W_SUBACCOUNT_ID',
 ]
 
 const DEV = [
@@ -119,9 +115,6 @@ const DEV = [
   'CLERK_WEBHOOK_SECRET',
   'PEERLY_TEST_ENVIRONMENT',
   'ROBOCALL_TEST_OVERRIDE_NUMBER',
-  'S2W_API_KEY_ID',
-  'S2W_API_KEY_SECRET',
-  'S2W_SUBACCOUNT_ID',
 ]
 
 export const GP_API_SECRET_KEYS: Record<
