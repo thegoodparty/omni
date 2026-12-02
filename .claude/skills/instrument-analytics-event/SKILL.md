@@ -245,9 +245,9 @@ Naming and governance are adopted from the Analytics Event Tracking Guide (produ
 
 ## The analytics guard
 
-A hook runs `governance_guard.py` after every edit to code that sends events or to a
-webapp `page.tsx`, and the **Analytics guard** CI check runs it on every PR. It blocks two
-things and warns on the rest:
+The local hook runs `scripts/analytics-governance/governance-guard.ts` after edits to event code or a webapp `page.tsx`. The **Analytics Guard** runs for every PR.
+
+**Record intent for each changed event.** Ask the human who requested the change what it does and why, including additions and property changes. Write their reason in `intents:` in `packages/runbooks/scripts/python/monitored_events.yaml` in the same PR. Use `added` or `changed` for additions or ordinary edits. For a rename, link the old event to the new one with `successor:` and record why the new event is added. Never invent intent.
 
 - **An OKR event loses a call site.** The events an OKR counts are the watched legs in
   `packages/runbooks/scripts/python/instrumentation_data/sem/` (a committed copy of the
@@ -295,18 +295,7 @@ things and warns on the rest:
   (`packages/gp-webapp/e2e-tests/AGENTS.md`, "Assert the events a flow fires"). If no
   spec reaches the flow, say so in the PR body. Backend events are exempt: the E2E helper
   only sees browser `trackEvent` calls.
-- **A new choice is not recorded** (`choice_not_recorded`, a warning only, CI only). A
-  model judges each changed webapp file that adds something choice-shaped (a picker,
-  `onSelect`, an options list): is it a choice that changes what the product produces, and
-  does the chosen value reach a property on a fired event, frontend `trackEvent` or gp-api
-  `analytics.track`? Sort, filter, tabs and view toggles are not choices. Put the value on
-  the flow's Created/Completed event, as robocall does with `purpose`. The local hook does
-  not run this check; it needs the model key, which only CI has.
-
-Before finishing any change that touches events, run it yourself:
-`cd packages/runbooks/scripts/python && uv run governance_guard.py check --base $(git merge-base origin/main HEAD)`.
-Exit 2 means fix it now; the report says exactly what to add. Exit 1 means the guard
-itself could not run; nothing was checked, and CI will run it on the PR.
+Before finishing, run `npx --no-install tsx scripts/analytics-governance/governance-guard.ts check --base "$(git merge-base origin/main HEAD)"` from the repo root. Add `--head HEAD` to verify committed event changes against the ledger. Exit 2 means the report lists a blocking finding. Exit 1 means the guard could not run. CI blocks in either case.
 
 ## When a change removes an event
 

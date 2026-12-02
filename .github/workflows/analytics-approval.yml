@@ -1,0 +1,52 @@
+name: Analytics approval
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: analytics-approval-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  approval:
+    name: Analytics Approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      ANALYTICS_APPROVERS: ${{ vars.ANALYTICS_APPROVERS }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Check Analytics Approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "$BASE_SHA:scripts/analytics-governance/check-analytics-approval.ts"; then
+            if [ -n "$ANALYTICS_APPROVERS" ]; then
+              echo '::error::The base branch does not contain the analytics approval policy.'
+              exit 1
+            fi
+            echo 'Analytics approval is not configured on this base branch yet.'
+            exit 0
+          fi
+          git worktree add --detach "$RUNNER_TEMP/analytics-approval" "$BASE_SHA"
+          cd "$RUNNER_TEMP/analytics-approval"
+          npm ci --workspaces=false --ignore-scripts --no-audit
+          npm exec --no -- tsx scripts/analytics-governance/check-analytics-approval.ts

@@ -1,0 +1,532 @@
+[
+  {
+    "pr": 323,
+    "commit": "b2f1f6c21a0949156b851cf80326878d990a5950",
+    "expected": {
+      "webapp:definition": ["Serve Onboarding - Magic Link Activated"],
+      "api:definition": ["Serve Onboarding - Magic Link Sent"]
+    }
+  },
+  {
+    "pr": 349,
+    "commit": "0457c312a51f110b32f82d85c2b2103969f8e8a5",
+    "expected": {
+      "api:definition": ["Win Onboarding - Magic Link Sent"]
+    }
+  },
+  {
+    "pr": 732,
+    "commit": "b183ac893f162435cf12ebae003e9311a64d75ac",
+    "expected": {
+      "webapp:definition": [
+        "Account - Password Reset Completed",
+        "Account - Password Set Completed",
+        "Contacts - Column Edited",
+        "Dashboard - Campaign Plan: Community Events Displayed",
+        "Dashboard - Campaign Plan: Community Events Requested",
+        "Dashboard - Campaign Plan: Community Events Results Received",
+        "Dashboard - Candidate Dashboard Viewed",
+        "Navigation - Dashboard: Click Issues",
+        "Navigation - Dashboard: Click Website",
+        "Navigation Top - Avatar Dropdown: Click Settings",
+        "Onboarding - Ballot Status Completed",
+        "Onboarding - Candidate Affiliation Completed",
+        "Onboarding - Candidate Pledge Completed",
+        "Onboarding - Complete Step: Click Go to Dashboard",
+        "Onboarding - Know Your Voters Completed",
+        "Onboarding - Office Selection Completed",
+        "Onboarding - Party Selection Completed",
+        "Onboarding - Party Step: Click Submit",
+        "Onboarding - Path To Victory Completed",
+        "Onboarding - Path To Victory Errored",
+        "Onboarding - Path To Victory Updated",
+        "Onboarding - Pledge Completed",
+        "Onboarding - Pledge Step: Click Ask a Question",
+        "Onboarding - Pledge Step: Click Submit",
+        "Onboarding - Welcome Completed",
+        "Onboarding V2 - New Campaign Context Completed",
+        "Onboarding V2 - New Campaign Context Viewed",
+        "Onboarding V2 - Resources Completed",
+        "Onboarding V2 - Resources Viewed",
+        "Onboarding: Click Finish Later",
+        "Pro Upgrade - Committee Check Page: Click back",
+        "Pro Upgrade - Committee Check Page: Click next",
+        "Pro Upgrade - Committee Check Page: Hover \"Name of Campaign Committee\" help",
+        "Pro Upgrade - Committee Check Page: Hover \"Upload\" help",
+        "Pro Upgrade - Committee Check Page: Toggle EIN requirement",
+        "Pro Upgrade - Service Agreement Page: Click back",
+        "Pro Upgrade - Service Agreement Page: Click finish",
+        "Pro Upgrade - Splash Page: Click upgrade",
+        "Pro Upgrade - Splash Page: Exit",
+        "Pro Upgrade: Click Go to Stripe",
+        "Pro Upgrade: Confirm office",
+        "Pro Upgrade: Edit office",
+        "Pro Upgrade: Exit edit office",
+        "Pro Upgrade: Submit edit office",
+        "Profile - Fun Fact: Click Save",
+        "Profile - Policy Priorities: Click Save",
+        "Profile - Top Issues: Cancel Delete",
+        "Profile - Top Issues: Click Delete",
+        "Profile - Top Issues: Click Edit",
+        "Profile - Top Issues: Click Finish Entering Issues",
+        "Profile - Top Issues: Submit Delete",
+        "Profile - Top Issues: Submit Edit",
+        "Profile - Why Running: Click Save",
+        "Profile - Why Section: Click Save",
+        "Schedule Text Campaign: Submit",
+        "Set Password: Click Set Password",
+        "Settings - Account Settings: Click Send Email",
+        "Settings - Password: Click Save",
+        "Settings - Personal Info: Click Save",
+        "Sign In: Click Create Account",
+        "Sign In: Click Forgot Password"
+      ]
+    }
+  },
+  {
+    "pr": 745,
+    "commit": "81ba05a92681cbd35a4ed6e154c5073f35faaa3f",
+    "expected": {
+      "api:definition": [
+        "Community Issues - Dispatch Skipped",
+        "Community Issues - High Priority Trending Issue Created",
+        "Community Issues - Top Issue Priority Changed"
+      ]
+    }
+  },
+  {
+    "pr": 886,
+    "commit": "db838077bdd021d7b8bec774d2a60d66e84bd407",
+    "expected": {
+      "webapp:call-sites": [
+        "Custom Voter file created",
+        "Download Voter File Failure",
+        "Download Voter File Success",
+        "Download Voter File attempt",
+        "Pro user can not download voter file page"
+      ]
+    }
+  },
+  {
+    "pr": 1018,
+    "commit": "25c7e769de1c36e844ddc78789c0a060a9537b8b",
+    "expected": {
+      "webapp:definition": [
+        "Onboarding V2 - Campaign Story Completed",
+        "Onboarding V2 - Campaign Story Skipped",
+        "Onboarding V2 - Campaign Story Viewed"
+      ]
+    }
+  },
+  {
+    "pr": 1033,
+    "commit": "284a3d03b0656ca70ad1f1c94e08bce3c6b84c6a",
+    "expected": {
+      "webapp:definition": [
+        "AI Assistant - Chat History: Click delete",
+        "AI Assistant - Chat History: Click menu",
+        "AI Assistant - Chat: Click copy",
+        "AI Assistant - Chat: Click regenerate",
+        "AI Assistant - Chat: Click thumbs down",
+        "AI Assistant - Chat: Click thumbs up",
+        "AI Assistant: Ask a question",
+        "AI Assistant: Click new chat",
+        "AI Assistant: Click view chat history",
+        "Navigation - Dashboard: Click AI Assistant"
+      ],
+      "webapp:call-sites": ["campaign_assistant_chatbot_input"]
+    }
+  },
+  {
+    "pr": 1056,
+    "commit": "4bca2040bfe51061618c97d8d23d244c7599ab91",
+    "expected": {
+      "webapp:definition": [
+        "Briefing Assistant - Dictation Failed",
+        "Briefing Assistant - Dictation Started"
+      ]
+    }
+  },
+  {
+    "pr": 1427,
+    "commit": "b2b3a6814a5362d50e9906dd561f04ac45c3425c",
+    "expected": {
+      "webapp:definition": [
+        "Voter Data - Custom Voter File - Audience: Check Age",
+        "Voter Data - Custom Voter File - Audience: Check Audience",
+        "Voter Data - Custom Voter File - Audience: Check Gender",
+        "Voter Data - Custom Voter File - Audience: Check Political Party",
+        "Voter Data - Custom Voter File - Audience: Click Back",
+        "Voter Data - Custom Voter File: Click Create",
+        "Voter Data - Custom Voter File: Click Next",
+        "Voter Data - Custom Voter File: Exit modal",
+        "Voter Data - Custom Voter File: Select Channel",
+        "Voter Data - Custom Voter File: Select Purpose",
+        "Voter Data - File Detail - Learn & Take Action: Click Read More",
+        "Voter Data - File Detail - Learn & Take Action: Click Schedule",
+        "Voter Data - File Detail - Learn & Take Action: Click Write Script",
+        "Voter Data - File Detail - Recommended Partners: Click Read More",
+        "Voter Data - File Detail: Click Back",
+        "Voter Data - File Detail: Click Custom File Info Icon",
+        "Voter Data - File Detail: Click Download CSV",
+        "Voter Data - File Detail: Click View Audience Filters",
+        "Voter Data - Need Help: Exit modal",
+        "Voter Data - Need Help: Select Voter File type",
+        "Voter Data - Need Help: Submit",
+        "Voter Data: Click Create Custom Voter File",
+        "Voter Data: Click Detail View",
+        "Voter Data: Click Need Help"
+      ]
+    }
+  },
+  {
+    "pr": 1767,
+    "commit": "278df5131ce08e98ae932da63e1df8b6f1b47041",
+    "expected": {
+      "webapp:call-sites": ["schedule_campaign_image_too_large"]
+    }
+  },
+  {
+    "pr": 1783,
+    "commit": "f17be1d6bccd3b142ffc6009f0c8ab0055c1fcde",
+    "expected": {
+      "webapp:definition": [
+        "Door Knocking - Do Not Knock Set",
+        "Door Knocking - Route Built"
+      ]
+    }
+  },
+  {
+    "pr": 1788,
+    "commit": "066284562e36cdcaa7a925d6f9a6e76443269d7a",
+    "expected": {
+      "webapp:definition": [
+        "Content Builder - Editor: Click Copy",
+        "Content Builder - Editor: Click Delete",
+        "Content Builder - Editor: Click Regenerate",
+        "Content Builder - Editor: Click Rename",
+        "Content Builder - Editor: Click Translate",
+        "Content Builder - Editor: Open Kebab Menu",
+        "Content Builder - Editor: Open Version Picker",
+        "Content Builder - Editor: Select Version",
+        "Content Builder - Editor: Submit Regenerate",
+        "Content Builder - Editor: Submit Translate",
+        "Content Builder: Click Content",
+        "Content Builder: Click Continue Questions",
+        "Content Builder: Click Generate",
+        "Content Builder: Close Additional Inputs",
+        "Content Builder: Select Template",
+        "Content Builder: Submit Additional Inputs",
+        "Navigation - Dashboard: Click Content Builder"
+      ],
+      "webapp:call-sites": ["ai_content_generation_start"]
+    }
+  },
+  {
+    "pr": 1923,
+    "commit": "e882362394095c788b21ad77db9343892244760f",
+    "expected": {
+      "webapp:definition": ["Dashboard - Campaign Plan Viewed"]
+    }
+  },
+  {
+    "pr": 2045,
+    "commit": "7cd51443f305667381232729590439a8452881c1",
+    "expected": {
+      "webapp:definition": [
+        "Navigation - Dashboard: Click Door Knocking",
+        "Navigation - Dashboard: Click Voter Data"
+      ]
+    }
+  },
+  {
+    "pr": 2124,
+    "commit": "16ef2d2394250c06eaecc2aab802e6c2598d4403",
+    "expected": {
+      "webapp:definition": [
+        "Outreach - Door Knocking: Complete",
+        "Outreach - Phone Banking: Complete",
+        "Outreach - Social Media: Complete"
+      ]
+    }
+  },
+  {
+    "pr": 2215,
+    "commit": "44c3f7846b3bc5af5bf9e082064145e73c99bd26",
+    "expected": {
+      "webapp:definition": [
+        "Dashboard - Campaign Task Status Updated",
+        "Door Knocking - Door Logged",
+        "Door Knocking - List Created",
+        "Door Knocking - List Deleted",
+        "Door Knocking - List Edited",
+        "Door Knocking - Not A Voter Reason Set",
+        "Door Knocking - Route Build Failed",
+        "Door Knocking - Session Abandoned",
+        "Door Knocking - Session Completed",
+        "Door Knocking - Session Started",
+        "Outreach - Phone Banking: Call Logged",
+        "Outreach - Phone Banking: Contact Viewed",
+        "Voter Outreach - Campaign Completed",
+        "Voter Outreach - Phone Banking Call List Created",
+        "Voter Outreach - Phone Banking Call Sheet Downloaded"
+      ]
+    }
+  },
+  {
+    "pr": 2298,
+    "commit": "e7e61e746fb6f9e3484a00668e677ed93a16ad7b",
+    "expected": {
+      "api:definition": [
+        "Account - Password Reset Requested",
+        "Campaign Plan V2 - Community Events Generation Completed",
+        "Campaign Plan V2 - Community Events Generation Started"
+      ],
+      "webapp:definition": [
+        "Candidacy - Campaign Completed",
+        "Candidacy - Debrief Clicked",
+        "Dashboard - Campaign Plan Generation Completed",
+        "Dashboard - Campaign Plan Task CTA Clicked",
+        "Dashboard - Campaign Plan View Mode Toggled",
+        "Dashboard - Campaign Plan Week Navigated",
+        "Dashboard - Campaign Plan: Campaign Manager Clicked",
+        "Onboarding V2 - Campaign Manager Clicked",
+        "Onboarding V2 - Community Events Displayed",
+        "Onboarding V2 - Community Events Requested",
+        "Onboarding V2 - Community Events Results Received",
+        "Onboarding V2 - Media Displayed",
+        "Onboarding V2 - Media Requested",
+        "Onboarding V2 - Media Results Received",
+        "Onboarding V2 - Plan Downloaded",
+        "Onboarding V2 - Plan Shared",
+        "Onboarding V2 - Strategic Landscape Displayed",
+        "Onboarding V2 - Strategic Landscape Requested",
+        "Onboarding V2 - Strategic Landscape Results Received",
+        "Onboarding V2 - Voter Insights Completed",
+        "Onboarding V2 - Voter Insights Viewed",
+        "Outreach - Action Clicked",
+        "Schedule Text Campaign - Audience: Check Age",
+        "Schedule Text Campaign - Audience: Check Audience",
+        "Schedule Text Campaign - Audience: Check Gender",
+        "Schedule Text Campaign - Audience: Check Political Party",
+        "Schedule Text Campaign - Audience: Enter Audience Request",
+        "Schedule Text Campaign - Script: Click Add your own script",
+        "Schedule Text Campaign - Script: Click Generate a new script",
+        "Schedule Text Campaign - Script: Click Use a saved script",
+        "Schedule Text Campaign - Script: Select Saved Script",
+        "Schedule Text Campaign - Script: Submit added script",
+        "Schedule Text Campaign: Back",
+        "Schedule Text Campaign: Exit",
+        "Schedule Text Campaign: Next",
+        "Voter Outreach - Payment Started"
+      ]
+    }
+  },
+  {
+    "pr": 2304,
+    "commit": "502aee9f6b20267d21005924b5d35e3b8cbeb56c",
+    "expected": {
+      "webapp:definition": [
+        "Pro Upgrade - Interstitial Viewed",
+        "Pro Upgrade - Interstitial: Click join",
+        "Pro Upgrade - Interstitial: Click maybe later"
+      ]
+    }
+  },
+  {
+    "pr": 2321,
+    "commit": "fec96b82b333a819e643aebf98aadc0e5612238a",
+    "expected": {
+      "api:definition": [
+        "Account - Pro Subscription Ended",
+        "Account - Pro Subscription Past Due"
+      ]
+    },
+    "absent": ["Account - Pro Subscription Canceled"]
+  },
+  {
+    "pr": 2342,
+    "commit": "9b9ae6ba999029817aacdea6d2e6cb4ec9e4dcd8",
+    "expected": {
+      "webapp:definition": [
+        "Pro Upgrade - Membership Banner Viewed",
+        "Pro Upgrade - Membership Banner: Click",
+        "Pro Upgrade - Membership Chip Viewed",
+        "Pro Upgrade - Membership Chip: Click",
+        "Pro Upgrade - Pitch Viewed",
+        "Pro Upgrade - Pitch: Click continue without Pro",
+        "Pro Upgrade - Pitch: Click join"
+      ]
+    }
+  },
+  {
+    "pr": 2343,
+    "commit": "2210267e4fa43e925bf37a769ae567da7bbdf101",
+    "expected": {
+      "webapp:definition": ["Pro Upgrade - Committee Check Page: Click Upload "]
+    }
+  },
+  {
+    "pr": 2548,
+    "commit": "2941c004c5a4cc8e481a4b24f0b176030cda76ff",
+    "expected": {
+      "webapp:definition": [
+        "Issue Capture - Pending Memo Confirmed",
+        "Issue Capture - Tag Accepted",
+        "Issue Capture - Tag Dismissed"
+      ]
+    }
+  },
+  {
+    "pr": 2651,
+    "commit": "de1e8fce0995b9aa2687be62e9137657c000858a",
+    "expected": {
+      "api:definition": ["Onboarding - User Created"]
+    }
+  },
+  {
+    "pr": 2652,
+    "commit": "e88b83b53d5dbcfc9948d23b0b933b4e90b55aff",
+    "expected": {
+      "webapp:definition": [
+        "Candidate Website - Selected domain",
+        "Candidate Website - Started",
+        "Candidate Website - Started domain selection",
+        "Candidate Website - Unpublished",
+        "Contacts - Outreach Timeline Viewed",
+        "Navigation - Dashboard: Click Community",
+        "Profile - Running Against: Cancel Add New",
+        "Profile - Running Against: Cancel Edit",
+        "Profile - Running Against: Click Delete",
+        "Profile - Top Issues: Cancel Edit"
+      ]
+    }
+  },
+  {
+    "pr": 2861,
+    "commit": "0218c064b4a2379972048c95224f2058871b2476",
+    "expected": {
+      "webapp:definition": [
+        "Serve Onboarding - Know Your Constituents Completed",
+        "Serve Onboarding - Know Your Constituents Viewed"
+      ]
+    }
+  },
+  {
+    "pr": 2928,
+    "commit": "53d3876203697aa96db7a0961dd5607202927b26",
+    "expected": {
+      "webapp:definition": [
+        "Contacts - Assistant Message Sent",
+        "Ordinances - Draft Chat Message Sent",
+        "Priorities - Message Sent",
+        "Priorities - Under-Heard Group Targeted"
+      ]
+    }
+  },
+  {
+    "pr": 2953,
+    "commit": "783953cd1318cd52c52ff0d1e9418cb2926f3740",
+    "expected": {
+      "webapp:definition": [
+        "Pro Upgrade - EIN: Hover help",
+        "Pro Upgrade - Value Prop Viewed",
+        "Pro Upgrade - Value Prop: Click Get Pro",
+        "Pro Upgrade - Value Prop: Click Maybe later",
+        "Voter Outreach - 10DLC Compliance Started"
+      ]
+    }
+  },
+  {
+    "pr": 3012,
+    "commit": "2604d562c7d97e2fa8b4bbd0415664010d6dcb50",
+    "expected": {
+      "webapp:definition": ["Navigation - Dashboard: Click Polls"]
+    }
+  },
+  {
+    "pr": 3093,
+    "commit": "35242543e13b0ab43b793fd43ebd596f97dbaf90",
+    "expected": {
+      "webapp:definition": [
+        "Pro Upgrade - Banner Viewed",
+        "Pro Upgrade - Banner: Click Get Pro",
+        "Pro Upgrade - Texting Setup Banner Viewed",
+        "Pro Upgrade - Texting Setup Banner: Click Start"
+      ]
+    }
+  },
+  {
+    "pr": 3103,
+    "commit": "842882ff953ae06eb5aee79371b2aa499548e1c8",
+    "expected": {
+      "webapp:definition": ["Constituent Data - Activity List Created"]
+    }
+  },
+  {
+    "pr": 3183,
+    "commit": "48266d594ad9bccdb27b22e8398b60666033b04e",
+    "expected": {
+      "api:definition": [
+        "Civic Panel - Goal Reached",
+        "Civic Panel - Plan Created",
+        "Civic Panel - Plan Updated",
+        "Civic Panel - Step Completed",
+        "Civic Panel - Step Skipped",
+        "Civic Panel - Step Started"
+      ],
+      "webapp:definition": ["Civic Panel - Step Opened"]
+    }
+  },
+  {
+    "pr": 3261,
+    "commit": "0ecbdf66eb5724b309e4bd963370d84396769321",
+    "expected": {
+      "webapp:definition": [
+        "Chief Of Staff - Next Step Picked",
+        "Civic Panel - Managed Invite Explainer Completed",
+        "Civic Panel - Managed Invite Explainer Viewed",
+        "Civic Panel - Managed Invite Review Dismissed",
+        "Civic Panel - Managed Invite Review Viewed",
+        "Civic Panel - Managed Invite Submitted",
+        "Civic Panel - Managed Invite Viewed",
+        "Civic Panel - Panel Viewed"
+      ],
+      "api:definition": [
+        "Civic Panel - Managed Invite Approved",
+        "Civic Panel - Managed Panel Ready",
+        "Civic Panel - Managed Panel Status Changed",
+        "Civic Panel - Managed Wave Closed",
+        "Civic Panel - Managed Wave Sent",
+        "Civic Panel - Membership Changed"
+      ]
+    }
+  },
+  {
+    "pr": 3669,
+    "commit": "1bd63c3eb665061073287bee2f5fa5040e827d5c",
+    "expected": {
+      "api:definition": [
+        "Content Builder: Generation Completed",
+        "Content Builder: Generation Started"
+      ]
+    }
+  },
+  {
+    "pr": 3747,
+    "commit": "cad89dec299a1d03376675e8b7cd4a00b25cd4a1",
+    "expected": {
+      "api:definition": [
+        "AI Assistant - Response Completed",
+        "AI Assistant - Response Failed"
+      ]
+    }
+  },
+  {
+    "pr": 3817,
+    "commit": "ebe3f4990411ddba5828f87d36325b9d7a4c46f1",
+    "expected": {
+      "webapp:definition": ["Voter Outreach - SMS Message Updated"]
+    }
+  }
+]
