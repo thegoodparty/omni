@@ -775,7 +775,7 @@ def main():
     for target in re.findall(r'href="#([^"]+)"', page_only):
         if target not in ids:
             problems.append(f'link to missing id: #{target}')
-    if len(html) > 5 * 1024 * 1024:
+    if len(full_html) > 5 * 1024 * 1024:
         problems.append('page over 5 MB')
     problems += coverage_problems(index, html)
     problems += fixture_problems(markup)

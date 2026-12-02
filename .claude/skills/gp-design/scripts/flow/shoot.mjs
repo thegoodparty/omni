@@ -512,29 +512,30 @@ const popupJobs = keys
           // A data-go inside a menu is hidden until the menu opens, so the
           // screen-load click check above never reaches it.
           if (query) {
-            const items = await page.$$eval(
-              `${frameSel} :is([role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]) [data-go]`,
-              (els) =>
-                els.flatMap((e) =>
-                  e.getClientRects().length > 0
-                    ? [
-                        {
-                          go: e.getAttribute('data-go'),
-                          text: (e.textContent ?? '').trim().slice(0, 40),
-                        },
-                      ]
-                    : [],
-                ),
+            const menuGo = `${frameSel} :is([role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]) [data-go]`
+            const items = await page.$$eval(menuGo, (els) =>
+              els.flatMap((e, n) =>
+                e.getClientRects().length > 0
+                  ? [
+                      {
+                        n,
+                        go: e.getAttribute('data-go'),
+                        text: (e.textContent ?? '').trim().slice(0, 40),
+                      },
+                    ]
+                  : [],
+              ),
             )
             for (const item of items) {
               const again = await reach()
               try {
                 await (await again.page.$$(trigger))[i].click({ timeout: 3000 })
                 await again.page.waitForTimeout(300)
+                // By position inside the open menu: a control elsewhere on
+                // the screen can share its data-go.
                 await again.page
-                  .locator(`${frameSel} [data-go="${item.go}"]`)
-                  .filter({ visible: true })
-                  .first()
+                  .locator(menuGo)
+                  .nth(item.n)
                   .click({ timeout: 3000 })
                 await again.page.waitForTimeout(250)
                 const now = await again.page
