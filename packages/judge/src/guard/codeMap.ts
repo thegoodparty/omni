@@ -192,6 +192,7 @@ export const CODE_MAP: readonly CodeMapRow[] = [
     path: 'packages/gp-api/src/agents/tools/checkLink.ts',
     suites: [
       'campaign_tracker_tasks',
+      'find_existing_ordinances',
       'top_community_issues',
       'trending_issues',
     ],
