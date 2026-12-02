@@ -248,6 +248,9 @@ that in a flow:
    sibling makes the sub-step a full step (a crop as its own step) and the
    container table in `docs/product-design.md` §3 makes it a Drawer (a short,
    focused input), a changed step follows the table.
+   The same goes for a new menu: copying the voter lists' row menu, which
+   is a dropdown at every width, a new row menu is still a Drawer under
+   1024px, because §3 sets the container by width, not by the sibling.
 
 ## Mutations
 
@@ -407,6 +410,8 @@ frame, each in its own phone frame with its label above it.
 - Include the return trip when the feature does work in the background: what the
   user sees on the page they come back to (an alert, a status) and how they fix or
   undo the result.
+- A state that shows a request failing comes with the same request in
+  progress (the button busy, the row pending), since the user sees that first.
 - A state with an open overlay renders it open (`<Dialog open>`); it opens inside
   its own frame.
 - To show today's screen before the change, add it as a state labeled "Today:

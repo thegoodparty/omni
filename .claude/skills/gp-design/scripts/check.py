@@ -241,6 +241,7 @@ def element_at(html, m):
 
 INLINED = re.compile(r'/\*GP_(FLOW_CSS|FLOW_JS|BUILD_SHAPE)\*/.*?/\*GP_\1 end\*/', re.S)
 SCAFFOLD = re.compile(r'/\*\s*scaffold:start\b.*?\*/(.*?)/\*\s*scaffold:end\s*\*/', re.S)
+DESKTOP = re.compile(r'<!--gp-1280-->.*?<!--/gp-1280-->', re.S)
 TEMPLATE = re.compile(r'<template\b[^>]*\bdata-gp-snapshot="([^"]*)"[^>]*>(.*?)</template>', re.S)
 
 
@@ -494,7 +495,11 @@ def main():
         print(__doc__)
         sys.exit(2)
     index = Path(args[0])
-    html = index.read_text()
+    # The snapshots carry each screen at 1280 too, between <!--gp-1280--> comments.
+    # Only rule 49's "is it drawn" reads that copy (desktop-only chrome); every
+    # other scan reads the phone render alone, so ids and copy aren't doubled.
+    full_html = index.read_text()
+    html = DESKTOP.sub('', full_html)
     markup = strip_markup(html)
     text = visible_text(html, skip_quoted=True)
     attr_html = strip_markup(html)
@@ -684,7 +689,8 @@ def main():
                     problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: data-changed="{m["text"]}" quotes no clause in '
                                     f'notes/coverage.md or #questions: leave the shipped control as it is, or ask '
                                     f'under Decisions needed (learned.md rule 52)')
-        problems += page_problems(oid, section, html)
+        full_span = section_span(full_html, oid)
+        problems += page_problems(oid, full_html[full_span[0]:full_span[2]], full_html)
         # A change to a component other screens use reaches all of them: the What changes
         # row names its file, and the change is asked under Decisions needed.
         drops = visible_text(element_html(section, f'{x}-drops') or '')
@@ -769,7 +775,7 @@ def main():
     for target in re.findall(r'href="#([^"]+)"', page_only):
         if target not in ids:
             problems.append(f'link to missing id: #{target}')
-    if len(html) > 5 * 1024 * 1024:
+    if len(full_html) > 5 * 1024 * 1024:
         problems.append('page over 5 MB')
     problems += coverage_problems(index, html)
     problems += fixture_problems(markup)
