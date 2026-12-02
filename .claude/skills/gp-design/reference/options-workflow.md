@@ -115,9 +115,15 @@ from its source, never drawn as a gray block.
 Every person, place and sample value comes from
 `docs/design-memory/fixtures.md`, including the sample recipient a merge tag
 preview fills in. Never put real constituent, voter or CRM data on the page.
-When the fixtures lack something the design needs, use a plausible value,
-keep every date in the future, and add "add <what> to fixtures.md" under
-Decisions needed. "Gap:" is for components only.
+A value the product's code computes (a send date, a task's phase window, a
+phase that is locked) is computed from that code with the fixture's inputs,
+never picked to look right: cite the line in the Built from row. Every
+screen and state uses one "today": the one `fixtures.md` gives, or else one
+date you pick, written once on the page (How we read the task, Data), that
+every other date counts from. When the fixtures lack something the design
+needs and no code computes it, use a plausible value, keep every date after
+that today, and add "add <what> to fixtures.md" under Decisions needed.
+"Gap:" is for components only.
 
 ## Process
 
@@ -341,9 +347,13 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    screenshot it. Any later edit to an option means rerunning this step.
 10. **Publish** the overview first: `<work>/screens/overview.html` (step 7's
     `shoot.mjs` writes it) as a Claude artifact, with its images
-    (`screens/overview/*.jpg`) as the artifact's files: one flat canvas, every
-    path as a row of desktop steps over the same steps on a phone, then every
-    state in a row, for someone who wants to see the whole design without
+    (`screens/overview/*.jpg`) as the artifact's files. The Artifact tool
+    takes only files under the working directory or the session's
+    scratchpad, so when `<work>` is under neither (`/tmp`), first copy
+    `screens/overview.html` and `screens/overview/` into a folder in the
+    scratchpad, or keep `<work>` there from the start. It is one flat
+    canvas, every path as a row of desktop steps over the same steps on a
+    phone, then every state in a row, for someone who wants to see the whole design without
     clicking. It has no inner scroll, links or script; keep it that way. Put its link
     on the page's `<main>` as `data-overview="<link>"`, so the frame head gets
     an Overview button beside Desktop preview. Then publish the page
@@ -354,9 +364,9 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
     with a goodparty.org account that can assign `*.artifacts.goodparty.org`
     aliases. If `publish.sh` deploys but can't assign the alias, stop: don't
     share the raw deployment URL, tell the person their Vercel account needs
-    that access, and hand back the local `index.html` meanwhile. With no
-    `vercel login` and no `VERCEL_TOKEN`, step 0 of `SKILL.md` already asked
-    the person: publish `index.html` as a Claude artifact instead, or hand
+    that access, and hand back the local `index.html` meanwhile. When the
+    person asked not to use Vercel, or there is no `vercel login` and no
+    `VERCEL_TOKEN`, step 0 of `SKILL.md` already settled it: publish `index.html` as a Claude artifact instead, or hand
     back its local path when the session has no Artifact tool.
     Then open the published page, `?view=desktop` and `?view=build`, at 1280
     and 375: the views show only the flow or the build shape, with the whole

@@ -170,7 +170,12 @@ that in a flow:
    (a branch behind a flag, a dialog that starts closed, a staff-only banner).
    One row can name several. "Not drawn" is only for those: the page's own
    chrome (the sidebar, the title bar, the menu button, the chat dock) is
-   always drawn. `learned.md` rule 49.
+   always drawn. `learned.md` rule 49. A product component that passes no
+   data attributes on (`PlanBadge`, which only renders the styleguide's
+   `ProBadge`) can't carry its own cite: draw it inside a plain wrapper with
+   `data-draws="PlanBadge"` and a `data-source` on the line that renders
+   `<PlanBadge` (or under a cite whose file renders it). `check.py` then
+   counts it as drawn, and the lint fails when the cite doesn't render it.
 2. **Copy the structure and words.** Same shell (sidebar items and order from
    `DashboardMenu.tsx`), same title bar, same cards, same row layout, same sheet
    pattern, same labels word for word. Draw a dashboard page's shell with the
@@ -196,7 +201,15 @@ that in a flow:
    A shipped control keeps its words (`learned.md` rule 52): below a cite, the
    label of a menu item, tab, button or link must be in the cited file, the
    files it imports, or a file that renders it (a label passed as a prop).
-   When the label lives deeper, give the control its own `data-source`. When
+   When the label lives deeper, give the control its own `data-source`. A
+   label built from a value is read too: a const, an item of a `.map()` over
+   an array in the flow (`{task.action}`), or a prop a helper component is
+   given, and its words must sit in the product's template in the same
+   order (`Show in {3} days` matches `` `Show in ${n} days` ``); a number is
+   sample data. A label the product computes from data (a date, a name)
+   carries `data-label-source="<path>:<line>"` naming the line that builds
+   it; then only that line is checked. A label the lint can't read and that
+   has no such marker fails. When
    the task asks to change it, mark `data-changed="<the task clause>"`, quoted
    as `notes/coverage.md` or Decisions needed has it, and list the old and new
    words in `#<x>-drops`; `check.py` fails on a `data-changed` that quotes
@@ -234,7 +247,13 @@ that in a flow:
    in code, never type an order by hand. Before you call a
    screen "as shipped", list every conditional string and control in its source
    component (rendered under `&&` or a ternary) and say whether the fixture
-   state shows it. Anything the frame drops goes in `#<x>-drops`. A summary you
+   state shows it. The page's shell counts too: a chip, banner or badge the
+   layout renders only for some accounts (`MembershipChip` and
+   `MembershipBanner` in `packages/gp-webapp/app/dashboard/shared/membership/`)
+   is drawn or left out by reading its condition in code against the
+   fixture account's state, never by habit. Its Built from row says which,
+   with the condition and its file:line ("Not drawn: <condition> is false
+   for the fixture"). Anything the frame drops goes in `#<x>-drops`. A summary you
    copy keeps its real rows and numbers: no invented rows or numbers. "As
    shipped" covers control state too: which buttons are disabled until input,
    which option starts selected. A count the source computes ("Sources (2)")

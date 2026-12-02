@@ -38,7 +38,13 @@ doc, so a change there reaches the next design with no edit to this skill.
 The build runs node scripts on the repo's own packages, so check before
 anything else, from the repo root, and fix what is missing without asking:
 
-- **First, before anything else:** publishing works. `VERCEL_TOKEN` is set,
+- **First, before anything else:** where to publish. When the person said
+  where (publish as Claude artifacts, don't use Vercel, don't publish), do
+  that, whatever login this machine has: a cloud or headless session can
+  find an old `vercel login` that isn't theirs to use. Skip the Vercel check,
+  and say in the first lines of the hand-back where it published and that
+  the person asked for it. Otherwise, check that publishing works:
+  `VERCEL_TOKEN` is set,
   or `npx -y vercel@latest whoami --scope good-party` prints a user. A cloud
   session has neither unless the person added `VERCEL_TOKEN` to the cloud
   environment's variables. If neither works, ask the person right away, and
