@@ -72,7 +72,7 @@ it in one template. Every `build.py` must stay dependency-free because the repub
 routines run them with a bare interpreter, and `partials.py` fails a build that leaves a
 placeholder unfilled.
 
-Business questions live in the `behaviors:` block of `scripts/python/monitored_events.yaml`, edited by hand. The explorer renders them as its questions layer, and each behavior's instrument is watched by the health monitor.
+Business questions live in the `behaviors:` block of `scripts/python/monitored_events.yaml`, edited by hand, each with the user journey `stages:` it belongs to. The explorer groups them, and every live event, by those stages; the event half of the mapping is the rules file `scripts/python/journey_stages.yaml`. Each behavior's instrument is watched by the health monitor.
 
 Another consumer of the same committed sem data is pre-merge, not scheduled:
 `scripts/python/governance_guard.py` (DATA-2432) reads `scripts/python/instrumentation_data/sem/`
