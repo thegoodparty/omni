@@ -16,9 +16,11 @@ const RETRY_BASE_DELAY_MS = 1000
 const HTTP_TOO_MANY_REQUESTS = 429
 const HTTP_SERVER_ERROR_MIN = 500
 
+// The spec's error body is `{ message, code, issues? }`, all strings. Lenient
+// here so a 5xx with no body, which the spec allows, still maps to an error.
 const ErrorBodySchema = z.object({
   message: z.string().nullish(),
-  code: z.union([z.string(), z.number()]).nullish(),
+  code: z.string().nullish(),
 })
 
 const sleep = (ms: number): Promise<void> =>
@@ -160,7 +162,7 @@ export class ScaleToWinHttpService extends ScaleToWinBaseConfig {
       ? ErrorBodySchema.safeParse(error.response?.data)
       : undefined
     const body = parsed?.success ? parsed.data : undefined
-    const code = body?.code == null ? undefined : String(body.code)
+    const code = body?.code ?? undefined
     this.logger.error(
       {
         endpoint,

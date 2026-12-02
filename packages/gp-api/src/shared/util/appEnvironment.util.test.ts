@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 
 import {
   APP_ROOT,
+  LIVE_VENDORS,
   VENDOR_CRONS_ENABLED,
   VENDOR_MODE,
   resolveAppRoot,
+  resolveLiveVendors,
   resolveVendorCronsEnabled,
   resolveVendorMode,
   vendorBaseUrl,
@@ -128,6 +130,37 @@ describe('vendorBaseUrl', () => {
     const result = vendorBaseUrl('geoapify', LIVE)
     expect(result).toMatch(/\/v1\/vendor-mocks\/geoapify$/)
     expect(result).not.toBe(LIVE)
+  })
+})
+
+describe('resolveLiveVendors', () => {
+  it('reads the list on dev, trimming spaces and empty entries', () => {
+    expect(resolveLiveVendors('dev', ' scaleToWin, ,geoapify ')).toEqual(
+      new Set(['scaleToWin', 'geoapify']),
+    )
+  })
+
+  it.each([undefined, 'preview', 'prod'])(
+    'ignores the list when the environment is %s',
+    (environment) => {
+      expect(resolveLiveVendors(environment, 'scaleToWin').size).toBe(0)
+    },
+  )
+
+  it('is empty on dev with nothing set', () => {
+    expect(resolveLiveVendors('dev', undefined).size).toBe(0)
+  })
+
+  it('throws on a vendor it does not know, so a typo fails the boot', () => {
+    expect(() => resolveLiveVendors('dev', 'scaletowin')).toThrow(
+      'Unknown vendor in LIVE_VENDORS: scaletowin',
+    )
+  })
+})
+
+describe('LIVE_VENDORS (wired from env)', () => {
+  it('is empty in the test environment', () => {
+    expect(LIVE_VENDORS.size).toBe(0)
   })
 })
 

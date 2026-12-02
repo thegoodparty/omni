@@ -14,23 +14,33 @@ a pg-boss retry. Any other status stops the row for a person with reason
 
 | File                                     | Role                                                                   |
 | ---------------------------------------- | ---------------------------------------------------------------------- |
-| `scaleToWin.module.ts`                   | Exports the campaign and contacts services                             |
+| `scaleToWin.module.ts`                   | Exports the campaign, contacts and key services                        |
 | `config/scaleToWinBaseConfig.ts`         | Base URL, basic-auth keys and subaccount, each asserted at first use   |
 | `config/sendingNumbers.config.ts`        | Sending number per organization, then per state, then a toll-free one  |
 | `config/templates.config.ts`             | Template campaign per send-window zone, and each zone's IANA name      |
 | `services/scaleToWinHttp.service.ts`     | Basic auth, retry, `ScaleToWinApiError`, enforce-mode response parsing |
 | `services/scaleToWinCampaign.service.ts` | `copy`, `get`, `previewMessages`, `start`, `getStartJob`, `sendFull`   |
 | `services/scaleToWinContacts.service.ts` | `presignedPut`, `putCsv`, `csvUpload`, `getLoadJob`                    |
+| `services/scaleToWinKey.service.ts`      | `testKey` (`GET /test-key`: key id and scopes), `hasKeys`              |
 | `schemas/`                               | Request and response Zod schemas, plus the mock's stored state         |
 
 ## Gotchas
 
-- **Dev and preview never call Scale to Win.** `VENDOR_MODE` is mock outside
-  prod, so `baseUrl` points at the in-process mock and the client sends the
-  fixed mock credentials. `S2W_API_KEY_ID`, `S2W_API_KEY_SECRET` and
-  `S2W_SUBACCOUNT_ID` exist in prod only. A missing key throws on first use,
+- **Dev calls the S2W sandbox account; nothing else calls S2W yet.**
+  `LIVE_VENDORS=scaleToWin` on dev makes `isVendorLive('scaleToWin')` true
+  while `VENDOR_MODE` stays mock. Previews, local runs and tests use the
+  in-process mock and its fixed credentials. `S2W_API_KEY_ID`,
+  `S2W_API_KEY_SECRET` and `S2W_SUBACCOUNT_ID` exist in `GP_API_DEV` only,
+  until the main account has API access. A missing key throws on first use,
   never at boot. `isConfigured` says whether they would resolve; the sweep
-  checks it once a run and skips the run when they would not.
+  checks it once a run and skips the run when they would not. ADR: `docs/adr/2026-12-01-dev-calls-the-scale-to-win-sandbox.md`.
+- **Schemas follow the OpenAPI spec**
+  (`https://shared.app-api.scaletowin.com/api/v1-docs`). Response schemas
+  require only the fields we read and leave the rest nullish
+  (`src/vendors/README.md`). Request schemas carry the spec's limits, so a
+  bad body fails here, not as a 400.
+- **Preview and send need the `campaigns:send` scope**, which S2W grants on
+  request. The drift probe's `/test-key` check names any scope the key lacks.
 - **One rate limit, 60 requests a minute, shared by the whole account.**
   Never fan calls out in parallel. 429s are retried with backoff.
 - **5xx is retried on GETs only.** A POST that 5xxed may have copied a
@@ -58,5 +68,6 @@ a pg-boss retry. Any other status stops the row for a person with reason
 - **The preview needs `S2W_PREVIEW_PHONE`** (a +1 number) set per
   environment. Unset, the sweep skips the preview and says so in the
   "built" notice.
-- **The drift probe is skipped until `DRIFT_PROBE_S2W_CAMPAIGN_ID` is set.**
-  S2W has no sandbox, so the probe reads one template campaign in prod.
+- **The template GET probe is skipped until `DRIFT_PROBE_S2W_CAMPAIGN_ID` is
+  set.** The `/test-key` probe runs wherever S2W is live and the keys are set
+  (dev today) and posts failures to `#bot-dev`.

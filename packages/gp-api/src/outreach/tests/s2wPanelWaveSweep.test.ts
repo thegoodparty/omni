@@ -819,7 +819,13 @@ describe('s2wPanelWaveSweep build, load and check', () => {
     const row = await toLoading()
     vi.spyOn(campaigns, 'previewMessages').mockResolvedValue({
       messages: [],
-      errors: ['Carrier rejected the message'],
+      errors: [
+        {
+          phoneNumber: '+15555550100',
+          scriptVariantId: 'variant-1',
+          error: 'Carrier rejected the message',
+        },
+      ],
     })
 
     await sweep()

@@ -97,14 +97,20 @@ export const CURRENT_ENVIRONMENT = CURRENT_ENV as AppEnv
 // is the correct default.
 const SELF_BASE_URL = `http://${process.env.HOST ?? 'localhost'}:${process.env.PORT ?? '3000'}`
 
-export type MockedVendor =
-  | 'geoapify'
-  | 'callhub'
-  | 'peerly'
-  | 'vercel'
-  | 'route53'
-  | 'ses'
-  | 'scaleToWin'
+const MOCKED_VENDORS = [
+  'geoapify',
+  'callhub',
+  'peerly',
+  'vercel',
+  'route53',
+  'ses',
+  'scaleToWin',
+] as const
+
+export type MockedVendor = (typeof MOCKED_VENDORS)[number]
+
+const isMockedVendor = (name: string): name is MockedVendor =>
+  MOCKED_VENDORS.some((vendor) => vendor === name)
 
 // Pure so it can be unit-tested without module-reset gymnastics.
 // Prod is always live. Every other env defaults to mock; VENDOR_MODE=live
@@ -145,6 +151,40 @@ export const VENDOR_CRONS_ENABLED = resolveVendorCronsEnabled(
   VENDOR_MODE,
 )
 
+// Vendors a dev deploy calls for real while every other vendor stays mocked,
+// from the comma-separated LIVE_VENDORS (deploy/index.ts). Dev only: a
+// preview runs any open pull request's code and tests must never reach a
+// vendor, so the list is ignored everywhere else. VENDOR_MODE, and with it
+// VENDOR_CRONS_ENABLED, is unchanged by it. An unknown name fails boot
+// instead of quietly leaving that vendor mocked.
+//
+// Pure so it can be tested without module-reset gymnastics.
+export const resolveLiveVendors = (
+  otelServiceEnvironment: string | undefined,
+  liveVendorsEnv: string | undefined,
+): ReadonlySet<MockedVendor> => {
+  if (otelServiceEnvironment !== 'dev' || !liveVendorsEnv) return new Set()
+  const names = liveVendorsEnv
+    .split(',')
+    .map((name) => name.trim())
+    .filter((name) => name !== '')
+  const unknown = names.filter((name) => !isMockedVendor(name))
+  if (unknown.length > 0) {
+    throw new Error(`Unknown vendor in LIVE_VENDORS: ${unknown.join(', ')}`)
+  }
+  return new Set(names.filter(isMockedVendor))
+}
+
+export const LIVE_VENDORS = resolveLiveVendors(
+  OTEL_SERVICE_ENVIRONMENT,
+  process.env.LIVE_VENDORS,
+)
+
+// Whether calls to this vendor reach the real one here: everywhere in live
+// mode, plus each LIVE_VENDORS entry on dev.
+export const isVendorLive = (vendor: MockedVendor): boolean =>
+  VENDOR_MODE === 'live' || LIVE_VENDORS.has(vendor)
+
 // The organization rides in the mock's path, never in a live URL, so the mock
 // can keep one caller's fixture state (a seeded failure, its request records)
 // apart from every other test running against the same deploy.
@@ -153,7 +193,7 @@ export const vendorBaseUrl = (
   liveUrl: string,
   organizationSlug?: string,
 ): string =>
-  VENDOR_MODE !== 'mock'
+  isVendorLive(vendor)
     ? liveUrl
     : organizationSlug
       ? `${SELF_BASE_URL}/v1/vendor-mocks/${vendor}/org/` +
