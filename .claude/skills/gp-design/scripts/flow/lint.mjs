@@ -26,7 +26,12 @@
 // - no ScrollArea inside a DrawerBody or DrawerContent, which already scroll;
 // - below a cite, a menu item, tab, button or link keeps its shipped label: its words
 //   are in the cited file, a file it imports or a file that renders it, or the
-//   control carries data-changed="<the task clause>";
+//   control carries data-changed="<the task clause>". A label built from a value (a
+//   const, a .map() item, a helper's prop, a template) is resolved and must match the
+//   product's words in order; one the product computes carries
+//   data-label-source="<path>:<line>", and one that can't be read fails;
+// - data-draws="<Name>" on a plain wrapper credits a product component that passes no
+//   data attributes on (check.py's rule 49 walk); its cite must render <Name>;
 // - every literal data-go names a screen, and there is an entry screen.
 // On a three-option page, flow/shared.tsx holds the screens and parts every option
 // draws the same; an option imports them from './shared'. shared.tsx gets every rule
@@ -435,6 +440,230 @@ for (const [name, { node, init }] of topLevel)
   if (/^[A-Z]/.test(name) && ts.isFunctionLike(init))
     components.set(name, { node, uses: [] })
 
+// A label's possible strings. A part the lint can't resolve, and every run of digits
+// (sample data), is a HOLE: the words around it must sit in that order in the source.
+const HOLE = '\u0000'
+const UNKNOWN = '\u0001'
+const CAP = 40
+const nameOfFn = (fn) =>
+  ts.isFunctionDeclaration(fn) && fn.name
+    ? fn.name.text
+    : fn.parent &&
+        ts.isVariableDeclaration(fn.parent) &&
+        ts.isIdentifier(fn.parent.name)
+      ? fn.parent.name.text
+      : null
+// What an identifier is bound to where it is used: a const in an enclosing block, the
+// item of a .map() over an array, or a prop of a component this file uses as a tag.
+const bindingOf = (id) => {
+  for (let n = id.parent; n; n = n.parent) {
+    if (ts.isFunctionLike(n) && n.parameters) {
+      for (const [i, p] of n.parameters.entries()) {
+        const el = ts.isObjectBindingPattern(p.name)
+          ? p.name.elements.find(
+              (e) => ts.isIdentifier(e.name) && e.name.text === id.text,
+            )
+          : null
+        const prop = el
+          ? (el.propertyName?.getText(sf) ?? id.text)
+          : ts.isIdentifier(p.name) && p.name.text === id.text
+            ? ''
+            : null
+        if (prop === null) continue
+        const call = n.parent
+        if (
+          i === 0 &&
+          call &&
+          ts.isCallExpression(call) &&
+          ts.isPropertyAccessExpression(call.expression) &&
+          /^(?:map|flatMap|forEach|filter|find)$/.test(
+            call.expression.name.text,
+          )
+        )
+          return { items: call.expression.expression, prop }
+        const fn = nameOfFn(n)
+        if (i === 0 && prop && fn && /^[A-Z]/.test(fn)) return { tag: fn, prop }
+        return null
+      }
+    }
+    const stmts = ts.isBlock(n) || ts.isSourceFile(n) ? n.statements : null
+    for (const st of stmts ?? [])
+      if (ts.isVariableStatement(st))
+        for (const d of st.declarationList.declarations)
+          if (
+            ts.isIdentifier(d.name) &&
+            d.name.text === id.text &&
+            d.initializer
+          )
+            return { init: d.initializer }
+  }
+  return null
+}
+const arrayItems = (n, depth) => {
+  n = unwrap(n)
+  if (!n || depth > 6) return null
+  if (ts.isArrayLiteralExpression(n)) return [...n.elements]
+  if (ts.isIdentifier(n)) {
+    const b = bindingOf(n)
+    return b?.init ? arrayItems(b.init, depth + 1) : null
+  }
+  if (
+    ts.isCallExpression(n) &&
+    ts.isPropertyAccessExpression(n.expression) &&
+    /^(?:filter|slice|sort|toSorted|reverse|concat)$/.test(
+      n.expression.name.text,
+    )
+  )
+    return arrayItems(n.expression.expression, depth + 1)
+  return null
+}
+const propOf = (item, prop, depth) => {
+  item = unwrap(item)
+  if (ts.isIdentifier(item)) {
+    const b = bindingOf(item)
+    item = b?.init ? unwrap(b.init) : item
+  }
+  if (!ts.isObjectLiteralExpression(item)) return [UNKNOWN]
+  const p = item.properties.find(
+    (q) => ts.isPropertyAssignment(q) && propName(q) === prop,
+  )
+  return p ? labelValues(p.initializer, depth + 1) : [UNKNOWN]
+}
+const labelValues = (n, depth = 0) => {
+  n = unwrap(n)
+  if (!n || depth > 8) return [UNKNOWN]
+  if (
+    ts.isJsxElement(n) ||
+    ts.isJsxSelfClosingElement(n) ||
+    ts.isJsxFragment(n)
+  )
+    return ['']
+  if (ts.isStringLiteralLike(n) || ts.isNumericLiteral(n)) return [n.text]
+  const join = (lists) =>
+    lists.reduce(
+      (acc, l) => acc.flatMap((a) => l.map((b) => a + b)).slice(0, CAP),
+      [''],
+    )
+  if (ts.isTemplateExpression(n))
+    return join([
+      [n.head.text],
+      ...n.templateSpans.flatMap((s) => [
+        labelValues(s.expression, depth + 1),
+        [s.literal.text],
+      ]),
+    ])
+  if (ts.isConditionalExpression(n))
+    return [
+      ...labelValues(n.whenTrue, depth + 1),
+      ...labelValues(n.whenFalse, depth + 1),
+    ].slice(0, CAP)
+  if (ts.isBinaryExpression(n)) {
+    const op = n.operatorToken.kind
+    if (op === ts.SyntaxKind.PlusToken)
+      return join([
+        labelValues(n.left, depth + 1),
+        labelValues(n.right, depth + 1),
+      ])
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken)
+      return ['', ...labelValues(n.right, depth + 1)]
+    if (
+      op === ts.SyntaxKind.BarBarToken ||
+      op === ts.SyntaxKind.QuestionQuestionToken
+    )
+      return [
+        ...labelValues(n.left, depth + 1),
+        ...labelValues(n.right, depth + 1),
+      ].slice(0, CAP)
+  }
+  if (ts.isIdentifier(n)) {
+    const b = bindingOf(n)
+    if (b?.init)
+      return ts.isFunctionLike(b.init)
+        ? [UNKNOWN]
+        : labelValues(b.init, depth + 1)
+    if (b?.items) {
+      const items = arrayItems(b.items, 0)
+      if (!items) return [UNKNOWN]
+      return items
+        .flatMap((it) =>
+          b.prop ? propOf(it, b.prop, depth) : labelValues(it, depth + 1),
+        )
+        .slice(0, CAP)
+    }
+    if (b?.tag) {
+      const vals = []
+      const find = (m) => {
+        if (
+          (ts.isJsxOpeningElement(m) || ts.isJsxSelfClosingElement(m)) &&
+          m.tagName.getText(sf) === b.tag
+        ) {
+          const at = attrs(m)[b.prop]
+          vals.push(
+            ...(at
+              ? typeof at.value === 'string'
+                ? [at.value]
+                : at.value?.expr
+                  ? labelValues(at.value.expr, depth + 1)
+                  : [UNKNOWN]
+              : ['']),
+          )
+        }
+        ts.forEachChild(m, find)
+      }
+      find(sf)
+      return vals.length ? vals.slice(0, CAP) : [UNKNOWN]
+    }
+    return [UNKNOWN]
+  }
+  if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression)) {
+    const b = bindingOf(n.expression)
+    if (b?.items && !b.prop) {
+      const items = arrayItems(b.items, 0)
+      if (items)
+        return items
+          .flatMap((it) => propOf(it, n.name.text, depth))
+          .slice(0, CAP)
+    }
+  }
+  const vals = valuesOf(n)
+  return vals.length ? vals.slice(0, CAP) : [UNKNOWN]
+}
+// A control's label: its own text and the values of the expressions beside it,
+// whitespace collapsed, digits read as holes.
+const labelOf = (node) => {
+  const lists = node.children.map((c) =>
+    ts.isJsxText(c)
+      ? [c.text]
+      : ts.isJsxExpression(c)
+        ? c.expression
+          ? labelValues(c.expression)
+          : ['']
+        : [''],
+  )
+  const out = lists.reduce(
+    (acc, l) => acc.flatMap((x) => l.map((y) => x + y)).slice(0, CAP),
+    [''],
+  )
+  return [
+    ...new Set(
+      out
+        .map((t) =>
+          t
+            .replace(/\d+/g, HOLE)
+            .replace(/\s+/g, ' ')
+            .replace(
+              /[\u0000\u0001][\s\u0000\u0001]*\u0001[\s\u0000\u0001]*/g,
+              UNKNOWN,
+            )
+            .replace(/\u0000[\s\u0000]*\u0000/g, HOLE)
+            .trim(),
+        )
+        .filter(Boolean),
+    ),
+  ]
+}
+
+const plain0 = (name) => /^[a-z]/.test(name)
 const goTargets = []
 // Walk JSX with the chain of ancestors' attributes, so data-source and data-content cover a subtree.
 const walk = (node, ctx) => {
@@ -507,6 +736,34 @@ const walk = (node, ctx) => {
         )
       markers.push({ kind: 'source', text: ref, line: lineOf(open) })
     }
+    // A product component that renders no data attributes of its own (PlanBadge draws
+    // the styleguide's ProBadge) is credited by name on the wrapper around it, for
+    // check.py's rule 49 walk. The wrapper's cite, or the file above it, renders it.
+    const draws = str(a['data-draws'])
+    if (draws !== null) {
+      const own = source ?? mutationRef
+      const hay = own
+        ? sourceNear(own, 3, 9)
+        : next.source
+          ? sourceNear(next.source, 1e6, 1e6)
+          : ''
+      if (!plain0(name))
+        fail(
+          open,
+          `data-draws on <${name}>: put it on a plain element around the component, since a component may not pass it to the page`,
+        )
+      for (const comp of draws.split(/[\s,]+/).filter(Boolean))
+        if (!next.source)
+          fail(
+            open,
+            `data-draws="${comp}": needs a data-source on this element or one above it`,
+          )
+        else if (!hay.includes(`<${comp.toLowerCase()}`))
+          fail(
+            open,
+            `data-draws="${comp}": ${own ?? next.source} doesn't render <${comp}> ${own ? 'within 3 lines up and 8 down of the cite' : 'anywhere'}; cite the line that renders it`,
+          )
+    }
     // Below a cite, an element with no cite of its own is the product's only when the
     // cited file holds its classes (copied markup keeps them; its text is often sample
     // data standing in for a variable), or its text when it has no classes.
@@ -536,21 +793,60 @@ const walk = (node, ctx) => {
       !next.content &&
       styleguideNames.has(name) &&
       LABELED.test(name) &&
-      facts.text.length
+      ts.isJsxElement(node)
     ) {
-      const family = sourceFamily(next.source)
-      const missing = family
-        ? facts.text.flatMap((t) =>
-            (t.match(/[a-z]{3,}/gi) ?? []).filter(
-              (w) => !family.includes(w.toLowerCase()),
-            ),
-          )
-        : []
-      if (missing.length)
+      // A label the product computes (a date, a name, a count read from data) is
+      // fixture data, not shipped words: data-label-source names the line that
+      // builds it, and then only that line is checked.
+      const labelRef = str(a['data-label-source'])
+      const family = labelRef === null ? sourceFamily(next.source) : null
+      if (labelRef !== null && sourceLine(labelRef) === null)
         fail(
           open,
-          `<${name}> "${facts.text.join(' ')}" is not in ${next.source.split(':')[0]} or the copy it imports (${missing.join(', ')}): give it its own data-source on the line that draws it, since a shipped control keeps its words (learned.md rule 52). If the task asks for this change, mark data-changed="<the task clause>"`,
+          `data-label-source="${labelRef}" is not <repo path>:<line> of a real line`,
         )
+      else if (labelRef !== null && /^\s*import\b/.test(sourceLine(labelRef)))
+        fail(
+          open,
+          `data-label-source="${labelRef}" is an import line; cite the line that builds the label`,
+        )
+      else if (labelRef !== null && !sourceNear(labelRef, 0, 4).includes('{'))
+        fail(
+          open,
+          `data-label-source="${labelRef}": the cited line and the 3 after it build no value ({...}); cite the line that computes the label, or write the shipped words`,
+        )
+      for (const label of labelRef === null ? labelOf(node) : []) {
+        const parts = label.split(/[\u0000\u0001]/)
+        const words = parts.join(' ').match(/[a-z]{3,}/gi) ?? []
+        if (!words.length) {
+          if (label.includes(UNKNOWN))
+            fail(
+              open,
+              `<${name}>'s label is an expression the lint can't read from this flow file: write its words, map over a const array here, or mark data-label-source="<path>:<line>" naming the product line that builds it (reference/wireframe-build.md, "Existing screens" item 2)`,
+            )
+          continue
+        }
+        if (!family) continue
+        const missing =
+          parts.length === 1
+            ? words.filter((w) => !family.includes(w.toLowerCase()))
+            : new RegExp(
+                  parts
+                    .map((p) => p.trim())
+                    .filter(Boolean)
+                    .map((p) =>
+                      escapeRe(p.toLowerCase()).replace(/\s+/g, '\\s+'),
+                    )
+                    .join('[\\s\\S]{0,80}?'),
+                ).test(family)
+              ? []
+              : [label.replace(/[\u0000\u0001]/g, '…')]
+        if (missing.length)
+          fail(
+            open,
+            `<${name}> "${label.replace(/[\u0000\u0001]/g, '…')}" is not in ${next.source.split(':')[0]} or the copy it imports (${missing.join(', ')}): give it its own data-source on the line that draws it, since a shipped control keeps its words (learned.md rule 52). A label built from a value (a template, a prop) must match the product's template in order. If the task asks for this change, mark data-changed="<the task clause>"; if the product computes it (a date, a name), mark data-label-source="<path>:<line>"`,
+          )
+      }
     }
     for (const ref of contentSources ?? []) {
       if (ref === '<unresolved>')
