@@ -55,7 +55,7 @@ change the tag, then run `npm run docs:components -w packages/styleguide`.
 - **ProBadge** (`pro-badge.tsx`): Use to mark a feature or action as part of the paid Pro plan. For any other tag or count, use Badge.
 - **Progress** (`progress.tsx`): Use for a bar showing how far along a known task or set of steps is. For a wait of unknown length use Spinner; for loading content, Skeleton.
 - **RadioCardItem** (`radio-group.tsx`): Use for picking one of a few options shown as cards with a title and short description. Place inside a RadioGroup; for plain options, use RadioGroupItemLabel.
-- **RadioGroup** (`radio-group.tsx`): Use for picking one of up to about five visible options. For more options, use Combobox; never a Select for two or three.
+- **RadioGroup** (`radio-group.tsx`): Use for picking one of up to about five visible options, or one color from a row of swatches (RadioGroupItem variant="swatch"). For more options, use Combobox; never a Select for two or three.
 - **ScrollArea** (`scroll-area.tsx`): Use for a fixed-height box whose content scrolls on its own, like a long list in a panel. Pages and DrawerBody already scroll; don't wrap them.
 - **Select** (`select.tsx`): Use to pick one value from a short fixed list in a form. For five or fewer options, use RadioGroup or ToggleGroup; to search many, use Combobox.
 - **Separator** (`separator.tsx`): Use for a thin horizontal or vertical line between groups of content. To set a whole block apart, use Card, which has its own border.

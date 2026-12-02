@@ -42,6 +42,7 @@ import {
 import { useServeSmsFlag } from '@shared/experiments/serveSmsFlag'
 import { useServeSelfServePollsFlag } from '@shared/experiments/serveSelfServePollsFlag'
 import { useServeEmailOutreachFlag } from '@shared/experiments/serveEmailOutreachFlag'
+import { useEmailPhotoLetterEditorFlag } from '@shared/experiments/emailPhotoLetterEditorFlag'
 import { EmailFlow } from 'app/dashboard/outreach/v2/email/EmailFlow'
 import { editsInFlow } from 'app/dashboard/outreach/v2/email/emailFlow.util'
 import { SERVE_EMAIL_SURFACE } from 'app/dashboard/outreach/v2/email/emailSurface'
@@ -134,6 +135,8 @@ const ConstituentOutreachContent = () => {
   const { ready: emailFlagReady, enabled: emailFlagEnabled } =
     useServeEmailOutreachFlag()
   const emailMounted = emailFlagReady && emailFlagEnabled
+  // A letter draft reopens only where the letter editor is on.
+  const emailLetterFlag = useEmailPhotoLetterEditorFlag(true, false)
   // A saved email draft reopens in its own EmailFlow, keyed by id, since the
   // flow reads its draft once on mount.
   const [emailDraft, setEmailDraft] = useState<EmailDraft | null>(null)
@@ -191,7 +194,10 @@ const ConstituentOutreachContent = () => {
       const { data } = await clientRequest('GET /v1/outreach/serve/email/:id', {
         id: String(row.id),
       })
-      if (data.status === 'draft' && editsInFlow(data)) {
+      if (
+        data.status === 'draft' &&
+        editsInFlow(data, emailLetterFlag.enabled)
+      ) {
         setEmailDraft(data)
         return
       }

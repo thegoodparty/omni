@@ -11,6 +11,8 @@ export interface EmailSurface {
   customGoalId: string
   goal: { title: string; caption: string; customLabel: string }
   compose: { title: string; caption: string; buttonLinkHint: string }
+  // The photo_letter editor's own words.
+  letter: { caption: string; rolePlaceholder: string }
   look: { title: string; caption: string }
   audience: {
     picker: OutreachAudienceCopy
@@ -50,6 +52,10 @@ export const WIN_EMAIL_SURFACE: EmailSurface = {
     caption: 'Write it your way. Voters see it just like the preview.',
     buttonLinkHint: 'Add the link voters go to when they tap it.',
   },
+  letter: {
+    caption: 'Start from a draft, dictate your own, or improve with AI.',
+    rolePlaceholder: "What you're running for",
+  },
   look: {
     title: 'How should it look?',
     caption: 'Pick a layout and colors for your email.',
@@ -59,7 +65,7 @@ export const WIN_EMAIL_SURFACE: EmailSurface = {
       pickerTitle: 'Who do you want to reach?',
       pickerBody:
         'Only people you imported with an email address can get email.',
-      pickerBodyAction: 'Upload contacts',
+      pickerBodyAction: 'Import contacts',
       filtersTitle: 'Build a voter list',
       filtersBody: 'Pick filters to define who this list reaches.',
       nameTitle: 'Name your list',
@@ -125,6 +131,10 @@ export const SERVE_EMAIL_SURFACE: EmailSurface = {
     title: 'What do you want to say?',
     caption: 'Write it your way. Constituents see it just like the preview.',
     buttonLinkHint: 'Add the link constituents go to when they tap it.',
+  },
+  letter: {
+    caption: 'Start from a draft, dictate your own, or improve with AI.',
+    rolePlaceholder: 'Your office',
   },
   look: {
     title: 'How should it look?',

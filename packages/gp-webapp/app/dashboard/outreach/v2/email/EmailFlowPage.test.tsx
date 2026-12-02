@@ -15,6 +15,14 @@ vi.mock('@shared/organization-picker', () => ({
   useOrganization: () => ({ slug: 'test-org' }),
 }))
 
+const letterFlag = vi.hoisted(() => ({ on: false }))
+vi.mock('app/shared/experiments/emailPhotoLetterEditorFlag', () => ({
+  useEmailPhotoLetterEditorFlag: () => ({
+    ready: true,
+    enabled: letterFlag.on,
+  }),
+}))
+
 const send = (status: string, layout = 'personal_letter') => ({
   id: 12,
   status,
@@ -71,6 +79,7 @@ describe('EmailFlowPage with a draft id', () => {
   beforeEach(() => {
     router.replace?.mockClear()
     router.push?.mockClear()
+    letterFlag.on = false
   })
 
   it('reopens a draft in the flow', async () => {
@@ -83,7 +92,18 @@ describe('EmailFlowPage with a draft id', () => {
     expect(router.replace).not.toHaveBeenCalled()
   })
 
-  it('sends a photo_letter draft to its status page', async () => {
+  it('reopens a photo_letter draft in the letter editor where it is on', async () => {
+    letterFlag.on = true
+    mockSend('draft', 'photo_letter')
+    render(<EmailFlowPage draftId={12} />)
+
+    expect(
+      await screen.findByText(/Choose a (voter|constituent) list/),
+    ).toBeInTheDocument()
+    expect(router.replace).not.toHaveBeenCalled()
+  })
+
+  it('sends a photo_letter draft to its status page where the letter editor is off', async () => {
     mockSend('draft', 'photo_letter')
     render(<EmailFlowPage draftId={12} />)
 
@@ -107,7 +127,10 @@ describe('EmailFlowPage with a draft id', () => {
 })
 
 describe('EmailStatusPage', () => {
-  beforeEach(() => router.push?.mockClear())
+  beforeEach(() => {
+    router.push?.mockClear()
+    letterFlag.on = false
+  })
 
   it('takes a draft back into the flow', async () => {
     mockSend('draft')
@@ -123,7 +146,17 @@ describe('EmailStatusPage', () => {
     )
   })
 
-  it('keeps Done for a photo_letter draft', async () => {
+  it('takes a photo_letter draft back into the flow where the letter editor is on', async () => {
+    letterFlag.on = true
+    mockSend('draft', 'photo_letter')
+    render(<EmailStatusPage id={12} />)
+
+    expect(
+      await screen.findByRole('button', { name: 'Schedule email' }),
+    ).toBeVisible()
+  })
+
+  it('keeps Done for a photo_letter draft where the letter editor is off', async () => {
     mockSend('draft', 'photo_letter')
     render(<EmailStatusPage id={12} />)
 

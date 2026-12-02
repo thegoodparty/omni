@@ -5,7 +5,10 @@ import {
   EMAIL_PARAGRAPH_MAX_LENGTH,
   EmailContentDraftSchema,
   EmailContentSchema,
+  EMAIL_SIGNATURE_NAME_MAX_LENGTH,
+  EMAIL_SIGNATURE_OFFICE_MAX_LENGTH,
   type EmailAiDraftFields,
+  type EmailAiDraftResponse,
   type EmailBlockDraft,
   type EmailContentDraft,
   type EmailContentView,
@@ -30,13 +33,27 @@ export interface EmailComposeState {
   buttonUrl: string
   // Add a button pressed on the look step, before anything is typed into it.
   buttonAdded?: boolean
+  // The photo_letter's own parts. Left out of the original layouts' state.
+  message2?: string
+  photo2Url?: string
+  signatureName?: string
+  signatureOffice?: string
+  signatureImageUrl?: string
   // The writing as the last AI draft left it, so Regenerate knows whether it
   // would throw away the user's own edits. Kept in state so it survives
   // leaving compose and coming back.
   pristine?: string
 }
 
-export type ComposeField = 'subject' | 'title' | 'message' | 'photo' | 'button'
+export type ComposeField =
+  | 'subject'
+  | 'title'
+  | 'message'
+  | 'photo'
+  | 'button'
+  | 'message2'
+  | 'photo2'
+  | 'signature'
 
 export type ComposeIssues = Partial<Record<ComposeField, string>>
 
@@ -57,6 +74,23 @@ export const initialCompose = (): EmailComposeState => ({
   photoPosition: 'top',
   buttonLabel: '',
   buttonUrl: '',
+})
+
+export const LETTER_LAYOUT: EmailLayoutPresetKey = 'photo_letter'
+
+export const isLetter = (state: Pick<EmailComposeState, 'layout'>): boolean =>
+  state.layout === LETTER_LAYOUT
+
+// A new email in the photo_letter editor, on its default color.
+export const initialLetterCompose = (): EmailComposeState => ({
+  ...initialCompose(),
+  layout: LETTER_LAYOUT,
+  theme: EMAIL_LAYOUT_PRESETS[LETTER_LAYOUT].defaultTheme,
+  message2: '',
+  photo2Url: '',
+  signatureName: '',
+  signatureOffice: '',
+  signatureImageUrl: '',
 })
 
 // Spaces around the mark are optional: "##Why", " ## Why" and "## Why" all
@@ -97,6 +131,7 @@ export const messageToBlocks = (message: string): EmailBlockDraft[] => {
 // message, button. A photo moved to the bottom goes last in every layout.
 export const toContent = (state: EmailComposeState): EmailContentDraft => {
   const { layout } = state
+  if (isLetter(state)) return toLetterContent(state)
   const photo: EmailBlockDraft[] = state.photoUrl
     ? [{ type: 'image', url: state.photoUrl, alt: '' }]
     : []
@@ -117,6 +152,77 @@ export const toContent = (state: EmailComposeState): EmailContentDraft => {
   return { layout, theme: state.theme, subject: state.subject, blocks }
 }
 
+// The fixed photo_letter order: photo, headline, text, photo, text, button,
+// signature. Each text is one paragraph block (a blank line inside it still
+// splits paragraphs in the render), and the first text is always there, even
+// empty, so the second photo and text keep their slots when it is not written
+// yet. gp-api sets the profile link.
+const toLetterContent = (state: EmailComposeState): EmailContentDraft => {
+  const blocks: EmailBlockDraft[] = []
+  if (state.photoUrl)
+    blocks.push({ type: 'image', url: state.photoUrl, alt: '' })
+  if (state.title.trim()) {
+    blocks.push({ type: 'heading', text: state.title, level: 1 })
+  }
+  blocks.push({ type: 'paragraph', text: state.message.trim() })
+  if (state.photo2Url) {
+    blocks.push({ type: 'image', url: state.photo2Url, alt: '' })
+  }
+  const message2 = (state.message2 ?? '').trim()
+  if (message2) blocks.push({ type: 'paragraph', text: message2 })
+  if (state.buttonLabel.trim() || state.buttonUrl.trim()) {
+    blocks.push({
+      type: 'button',
+      label: state.buttonLabel,
+      url: state.buttonUrl,
+    })
+  }
+  const name = (state.signatureName ?? '').trim()
+  const office = (state.signatureOffice ?? '').trim()
+  const imageUrl = state.signatureImageUrl ?? ''
+  if (name || office || imageUrl) {
+    blocks.push({ type: 'signature', name, office, imageUrl, profileUrl: '' })
+  }
+  return {
+    layout: state.layout,
+    theme: state.theme,
+    subject: state.subject,
+    blocks,
+  }
+}
+
+// A photo_letter's blocks back into its form: a photo before the first text
+// is the top photo, one after it the second; the first text is the message,
+// the next one the second text.
+const fromLetterContent = (
+  content: EmailContentView | EmailContentDraft,
+): Omit<EmailComposeState, 'pristine'> => {
+  const state = initialLetterCompose()
+  let texts = 0
+  for (const block of content.blocks) {
+    if (block.type === 'image') {
+      if (texts === 0) state.photoUrl ||= block.url
+      else state.photo2Url ||= block.url
+    } else if (block.type === 'heading') {
+      if (!state.title) state.title = block.text
+    } else if (block.type === 'paragraph') {
+      if (texts === 0) state.message = block.text
+      else if (texts === 1) state.message2 = block.text
+      texts += 1
+    } else if (block.type === 'button') {
+      if (!state.buttonLabel && !state.buttonUrl) {
+        state.buttonLabel = block.label
+        state.buttonUrl = block.url
+      }
+    } else if (block.type === 'signature') {
+      state.signatureName = block.name
+      state.signatureOffice = block.office
+      state.signatureImageUrl = block.imageUrl
+    }
+  }
+  return { ...state, theme: content.theme, subject: content.subject }
+}
+
 // Saved or AI-drafted blocks back into the form. The first headline is the
 // title, paragraphs join with blank lines, a subheading becomes a `## ` line
 // and dividers are dropped. Keeps only the first photo and button.
@@ -124,6 +230,7 @@ export const fromContent = (
   content: EmailContentView | EmailContentDraft,
 ): Omit<EmailComposeState, 'pristine'> => {
   const { layout } = content
+  if (layout === LETTER_LAYOUT) return fromLetterContent(content)
   const parts: string[] = []
   let title: string | null = null
   let photo: { url: string; position: PhotoPosition } | null = null
@@ -165,13 +272,24 @@ export const hasNoWriting = (state: EmailComposeState): boolean =>
   !state.subject.trim() &&
   !state.title.trim() &&
   !state.message.trim() &&
+  !(state.message2 ?? '').trim() &&
   !state.buttonLabel.trim()
 
 export const isUntouched = (state: EmailComposeState): boolean =>
-  hasNoWriting(state) && !state.photoUrl && !state.buttonUrl.trim()
+  hasNoWriting(state) &&
+  !state.photoUrl &&
+  !state.buttonUrl.trim() &&
+  !state.photo2Url &&
+  !(state.signatureName ?? '').trim() &&
+  !(state.signatureOffice ?? '').trim() &&
+  !state.signatureImageUrl
 
 export const snapshot = (state: EmailComposeState): string =>
-  JSON.stringify([state.subject, state.title, state.message, state.buttonLabel])
+  JSON.stringify(
+    isLetter(state)
+      ? [state.subject, state.title, state.message, state.message2 ?? '']
+      : [state.subject, state.title, state.message, state.buttonLabel],
+  )
 
 // A layout pick keeps every field. The theme follows the layout unless the
 // user picked one.
@@ -206,13 +324,39 @@ export const fillFromAiDraft = (
   return { ...next, pristine: snapshot(next) }
 }
 
+// A photo_letter's AI draft fills the subject, the headline and both texts.
+// It never writes the button (it needs the sender's own link), and leaves
+// the photos and the signature as they are.
+export const fillLetterFromAiDraft = (
+  state: EmailComposeState,
+  draft: EmailAiDraftResponse,
+): EmailComposeState => {
+  const next: EmailComposeState = {
+    ...state,
+    subject: draft.subject,
+    title: draft.headline ?? state.title,
+    message: draft.body,
+    message2: draft.body2 ?? '',
+  }
+  return { ...next, pristine: snapshot(next) }
+}
+
 // What "Improve with AI" sends: the form as the draft endpoint's fields.
-export const toAiFields = (state: EmailComposeState): EmailAiDraftFields => ({
-  subject: state.subject.trim(),
-  headline: state.title.trim() || null,
-  body: state.message.trim(),
-  buttonLabel: state.buttonLabel.trim() || null,
-})
+export const toAiFields = (state: EmailComposeState): EmailAiDraftFields =>
+  isLetter(state)
+    ? {
+        subject: state.subject.trim(),
+        headline: state.title.trim() || null,
+        body: state.message.trim(),
+        body2: (state.message2 ?? '').trim() || null,
+        buttonLabel: null,
+      }
+    : {
+        subject: state.subject.trim(),
+        headline: state.title.trim() || null,
+        body: state.message.trim(),
+        buttonLabel: state.buttonLabel.trim() || null,
+      }
 
 // The improved text goes back into its fields. A suggested button label is
 // taken only where there is a button to label.
@@ -224,13 +368,46 @@ export const applyImprovedDraft = (
   subject: draft.subject,
   title: draft.headline || state.title,
   message: draft.body,
+  ...(isLetter(state) ? { message2: draft.body2 ?? state.message2 ?? '' } : {}),
+  // The photo_letter's button is the sender's own, so Improve leaves it.
   buttonLabel:
-    draft.buttonLabel && state.buttonLabel.trim()
+    !isLetter(state) && draft.buttonLabel && state.buttonLabel.trim()
       ? draft.buttonLabel
       : state.buttonLabel,
 })
 
 const EMPTY_MESSAGE = 'This can’t be empty'
+
+// In a photo_letter the same block type fills two fields: a photo or text
+// after the first text is the second one.
+const letterFieldAt = (
+  blocks: readonly EmailBlockDraft[],
+  index: number,
+): ComposeField => {
+  const block = blocks[index]
+  if (!block) return 'message'
+  const textsBefore = blocks
+    .slice(0, index)
+    .filter((b) => b.type === 'paragraph').length
+  switch (block.type) {
+    case 'image':
+      return textsBefore === 0 ? 'photo' : 'photo2'
+    case 'paragraph':
+      return textsBefore === 0 ? 'message' : 'message2'
+    case 'signature':
+      return 'signature'
+    default:
+      return fieldOf(block)
+  }
+}
+
+const fieldAt = (content: EmailContentDraft, index: number): ComposeField => {
+  if (content.layout === LETTER_LAYOUT) {
+    return letterFieldAt(content.blocks, index)
+  }
+  const block = content.blocks[index]
+  return block ? fieldOf(block) : 'message'
+}
 
 const fieldOf = (block: EmailBlockDraft): ComposeField => {
   switch (block.type) {
@@ -265,8 +442,11 @@ const tooLong = (block: EmailBlockDraft, key: unknown): string => {
         ? `Keep the button text under ${EMAIL_BLOCK_BUTTON_LABEL_MAX_LENGTH} characters.`
         : 'Use a shorter link.'
     case 'divider':
-    case 'signature':
       return 'Shorten your message.'
+    case 'signature':
+      return key === 'office'
+        ? `Keep your office under ${EMAIL_SIGNATURE_OFFICE_MAX_LENGTH} characters.`
+        : `Keep your name under ${EMAIL_SIGNATURE_NAME_MAX_LENGTH} characters.`
   }
 }
 
@@ -276,8 +456,11 @@ const missing = (block: EmailBlockDraft, key: unknown): string => {
       return 'Write the subheading after ##, or remove that line.'
     case 'paragraph':
     case 'divider':
-    case 'signature':
       return 'Write your message.'
+    case 'signature':
+      return key === 'imageUrl'
+        ? 'Upload your signature again.'
+        : 'Add your name to the signature.'
     case 'image':
       return 'Upload the photo again.'
     case 'button':
@@ -300,6 +483,9 @@ const blockMessage = (
     // wrong with it. A photo's link is ours, so the fix is a new upload.
     if (block.type === 'image') return 'Upload the photo again.'
     if (block.type === 'button' && !block.url.trim()) return missing(block, key)
+  }
+  if (block.type === 'signature' && key === 'imageUrl') {
+    return 'Upload your signature again.'
   }
   return withPeriod(message)
 }
@@ -344,9 +530,9 @@ const findIssues = (
       root === 'blocks' && typeof index === 'number'
         ? content.blocks[index]
         : undefined
-    if (block && key !== undefined) {
+    if (block && key !== undefined && typeof index === 'number') {
       return {
-        field: fieldOf(block),
+        field: fieldAt(content, index),
         message: blockMessage(block, key, issue.code, issue.message),
       }
     }
@@ -373,12 +559,14 @@ export const hasIssues = (issues: ComposeIssues): boolean =>
 // The fields on the write step. The button is set on the look step.
 const WRITE_FIELDS = ['subject', 'title', 'message', 'photo'] as const
 
-// What the write step shows and holds Next on.
+// What the write step shows and holds Next on. The photo_letter editor holds
+// every field, the button too.
 export const writeStepIssues = (
   state: EmailComposeState,
   final: boolean,
 ): ComposeIssues => {
   const issues = composeIssues(state, final)
+  if (isLetter(state)) return issues
   const picked: ComposeIssues = {}
   for (const field of WRITE_FIELDS) {
     if (issues[field]) picked[field] = issues[field]
@@ -396,7 +584,7 @@ export const hasButton = (state: EmailComposeState): boolean =>
 // What holds the look step's Next: an added button needs its text and an
 // https link. With no button, nothing on the step is required.
 export const lookStepIssue = (state: EmailComposeState): string | undefined => {
-  if (!hasButton(state)) return undefined
+  if (isLetter(state) || !hasButton(state)) return undefined
   const issue = composeIssues(state, true).button
   if (issue) return issue
   if (!state.buttonLabel.trim()) return 'Add the button text.'
@@ -419,13 +607,12 @@ export const serverFieldError = (
 ): ComposeFieldError | null => {
   const match = BLOCK_ERROR.exec(message)
   if (!match) return null
-  const block = toContent(state).blocks[Number(match[1]) - 1]
-  const field = block ? fieldOf(block) : 'message'
+  const field = fieldAt(toContent(state), Number(match[1]) - 1)
   return {
     field,
     message:
       composeIssues(state, true)[field] ??
-      (field === 'photo'
+      (field === 'photo' || field === 'photo2'
         ? 'Upload the photo again.'
         : withPeriod(match[2]!.trim())),
   }

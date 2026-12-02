@@ -1,0 +1,389 @@
+import { useState } from 'react'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { api } from 'helpers/test-utils/api-mocking'
+import { render } from 'helpers/test-utils/render'
+import { EmailLetterWriteStep } from './EmailLetterWriteStep'
+import {
+  initialLetterCompose,
+  toContent,
+  type EmailComposeState,
+} from './emailForm.util'
+import { SERVE_EMAIL_SURFACE, WIN_EMAIL_SURFACE } from './emailSurface'
+import { fitEmailImage, loadImage } from './emailLetterImage.util'
+import { uploadEmailImage } from './emailApi'
+
+vi.mock('app/dashboard/shared/dictation/useDictation', () => ({
+  useDictation: () => ({
+    status: 'idle',
+    error: null,
+    partialTranscript: '',
+    start: vi.fn(),
+    stop: vi.fn(),
+  }),
+}))
+
+vi.mock('react-advanced-cropper', () => ({
+  Cropper: () => <div data-testid="cropper" />,
+  SimpleLine: () => null,
+}))
+
+vi.mock('./emailLetterImage.util', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./emailLetterImage.util')>()),
+  loadImage: vi.fn(),
+  fitEmailImage: vi.fn(),
+}))
+
+vi.mock(
+  'app/dashboard/profile/texting-compliance/util/tcrCompliance.util',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('app/dashboard/profile/texting-compliance/util/tcrCompliance.util')
+    >()),
+    getTcrCompliance: vi.fn(async () => ({
+      committeeName: 'Friends of Renee Wells',
+    })),
+  }),
+)
+
+vi.mock('./emailApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./emailApi')>()),
+  uploadEmailImage: vi.fn(),
+}))
+
+const AI_DRAFT = {
+  subject: 'Meet your neighbor',
+  headline: 'Hello, Maplewood',
+  body: 'I am running for council.',
+  body2: 'Come say hello on Saturday.',
+  buttonLabel: null,
+  content: {
+    layout: 'photo_letter' as const,
+    theme: 'teal' as const,
+    subject: 'Meet your neighbor',
+    blocks: [],
+  },
+}
+
+const SENDER = {
+  localPart: 'renee.wells',
+  address: 'renee.wells@outreachmail.goodparty.org',
+  displayName: 'Renee Wells',
+  forwardToEmail: 'renee@example.com',
+  pendingForwardToEmail: null,
+  warmingStep: 0,
+  availableCap: 1000,
+}
+
+let latest: EmailComposeState = initialLetterCompose()
+const drafting: boolean[] = []
+
+const Harness = ({
+  start = initialLetterCompose(),
+  ownWords = true,
+  surface = WIN_EMAIL_SURFACE,
+}) => {
+  const [value, setValue] = useState(start)
+  latest = value
+  return (
+    <EmailLetterWriteStep
+      surface={surface}
+      value={value}
+      onChange={setValue}
+      showIssues={false}
+      goal="Introduce myself"
+      ownWords={ownWords}
+      onDraftingChange={(next) => drafting.push(next)}
+    />
+  )
+}
+
+beforeAll(() => {
+  Object.defineProperty(Range.prototype, 'getClientRects', {
+    configurable: true,
+    value: () => [],
+  })
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => new DOMRect(),
+  })
+})
+
+describe('EmailLetterWriteStep', () => {
+  it('lays the email out in its fixed order, optional parts as Add buttons', () => {
+    render(<Harness />)
+    const sheet = screen.getByTestId('email-letter-sheet')
+    const text = sheet.textContent ?? ''
+    const order = [
+      'Add photo',
+      'Add headline',
+      'Add paragraph',
+      'Add button',
+      'Add signature image',
+      'My public profile',
+    ].map((part) => text.indexOf(part))
+    expect(order.every((at) => at >= 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    expect(
+      within(sheet).getByRole('button', { name: 'Add photo, at the top' }),
+    ).toBeInTheDocument()
+    expect(
+      within(sheet).getByRole('button', {
+        name: 'Add photo, after the message',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(sheet).getByRole('textbox', { name: 'Message' }),
+    ).toBeInTheDocument()
+    expect(
+      within(sheet).queryByRole('textbox', { name: 'Second paragraph' }),
+    ).toBeNull()
+    expect(within(sheet).getByPlaceholderText('Your name')).toBeInTheDocument()
+    expect(
+      within(sheet).getByPlaceholderText("What you're running for"),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Click any part to edit.')).toBeInTheDocument()
+  })
+
+  it('opens the headline and second paragraph from their Add buttons and folds them back when left empty', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+
+    await user.click(screen.getByRole('button', { name: 'Add headline' }))
+    const headline = screen.getByRole('textbox', { name: 'Headline' })
+    expect(headline).toHaveFocus()
+    expect(headline).toHaveAttribute('placeholder', 'Headline')
+    await user.click(document.body)
+    expect(
+      await screen.findByRole('button', { name: 'Add headline' }),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Add headline' }))
+    await user.type(screen.getByRole('textbox', { name: 'Headline' }), 'Hi')
+    await user.click(document.body)
+    await waitFor(() => expect(latest.title).toBe('Hi'))
+    expect(screen.queryByRole('button', { name: 'Add headline' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Add paragraph' }))
+    await user.click(screen.getByRole('textbox', { name: 'Second paragraph' }))
+    await user.click(document.body)
+    expect(
+      await screen.findByRole('button', { name: 'Add paragraph' }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the message tools open while a press below is held, so it lands where it was aimed', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+    const tags = within(
+      screen.getByTestId('email-letter-message-1'),
+    ).getByTestId('email-letter-tags')
+    expect(tags).toHaveClass('hidden')
+
+    await user.click(screen.getByRole('textbox', { name: 'Message' }))
+    expect(tags).toHaveClass('flex')
+    expect(
+      screen.getByRole('button', { name: 'Add first name' }),
+    ).toHaveTextContent('First name')
+
+    // Pressing Add button blurs the message. Folding then would move Add
+    // button up under the finger before the click.
+    const addButton = screen.getByTestId('email-letter-add-button')
+    await user.pointer({ keys: '[MouseLeft>]', target: addButton })
+    expect(screen.getByRole('textbox', { name: 'Message' })).not.toHaveFocus()
+    await new Promise((done) => setTimeout(done, 400))
+    expect(tags).toHaveClass('flex')
+
+    await user.pointer({ keys: '[/MouseLeft]', target: addButton })
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    await waitFor(() => expect(tags).toHaveClass('hidden'))
+  })
+
+  it('shows the Win footer under the sheet with who paid for it', async () => {
+    api.mock('GET /v1/outreach/email/sender', { status: 200, data: SENDER })
+    render(<Harness />)
+    const footer = screen.getByTestId('email-letter-footer')
+    expect(
+      await within(footer).findByText('Paid for by Friends of Renee Wells'),
+    ).toBeInTheDocument()
+    expect(
+      await within(footer).findByText(
+        'You’re getting this email because you asked to hear from Renee Wells.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(footer).getByText('Unsubscribe')).toBeInTheDocument()
+  })
+
+  it('shows the Serve footer with no Paid for by line', async () => {
+    api.mock('GET /v1/outreach/serve/email/sender', {
+      status: 200,
+      data: SENDER,
+    })
+    render(<Harness surface={SERVE_EMAIL_SURFACE} />)
+    const footer = screen.getByTestId('email-letter-footer')
+    expect(
+      await within(footer).findByText(
+        'You’re getting this email because you asked to hear from Renee Wells.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(footer).queryByText(/Paid for by/)).toBeNull()
+    expect(screen.getByPlaceholderText('Your office')).toBeInTheDocument()
+  })
+
+  it('keeps the email shape with drafting lines while the first draft writes, then says it is ready', async () => {
+    let answer: () => void = () => undefined
+    api.mock('POST /v1/outreach/email/draft', async () => {
+      await new Promise<void>((resolve) => {
+        answer = resolve
+      })
+      return { status: 200, data: AI_DRAFT }
+    })
+    drafting.length = 0
+    render(<Harness ownWords={false} />)
+
+    expect(await screen.findByText('Drafting your email…')).toBeInTheDocument()
+    expect(screen.queryByText('Click any part to edit.')).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+    expect(
+      screen.getByRole('button', { name: 'Add photo, at the top' }),
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('email-letter-footer')).toBeInTheDocument()
+    expect(drafting).toContain(true)
+
+    answer()
+    expect(await screen.findByText('Your draft is ready.')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBeInTheDocument()
+    expect(drafting.at(-1)).toBe(false)
+  })
+
+  it('says a failed draft in a line and turns the draft button into Try again', async () => {
+    api.mock('POST /v1/outreach/email/draft', {
+      status: 502,
+      data: { message: 'nope' },
+    })
+    render(<Harness ownWords={false} />)
+
+    expect(
+      await screen.findByText(
+        "We couldn't draft your email. Try again, or write your own below.",
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Try again' }),
+    ).toBeInTheDocument()
+  })
+
+  it('saves a button from its dialog, needing both its words and a link, then removes it', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+
+    await user.click(screen.getByTestId('email-letter-add-button'))
+    const dialog = await screen.findByRole('dialog', { name: 'Button' })
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Save button' }),
+    )
+    expect(
+      within(dialog).getByText('Add the words on your button.'),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('Add the link this button opens.'),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole('button', { name: /Remove button/ }),
+    ).toBeNull()
+
+    await user.type(within(dialog).getByLabelText('Button text'), 'Volunteer')
+    await user.type(within(dialog).getByLabelText('Link'), 'https://ex.org')
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Save button' }),
+    )
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Button' })).toBeNull(),
+    )
+    expect(latest.buttonLabel).toBe('Volunteer')
+    expect(latest.buttonUrl).toBe('https://ex.org')
+    expect(screen.getByTestId('email-letter-button')).toHaveTextContent(
+      'Volunteer',
+    )
+
+    await user.click(screen.getByTestId('email-letter-button'))
+    const again = await screen.findByRole('dialog', { name: 'Button' })
+    await user.click(
+      within(again).getByRole('button', { name: /Remove button/ }),
+    )
+    expect(latest.buttonLabel).toBe('')
+    expect(latest.buttonUrl).toBe('')
+    expect(
+      await screen.findByRole('button', { name: 'Add button' }),
+    ).toBeInTheDocument()
+  })
+
+  it('opens a picked photo on the 3:2 crop and saves the uploaded cut', async () => {
+    const user = userEvent.setup()
+    const cut = new File(['cut'], 'street.jpeg', { type: 'image/jpeg' })
+    vi.mocked(loadImage).mockResolvedValue(new Image())
+    vi.mocked(fitEmailImage).mockResolvedValue(cut)
+    vi.mocked(uploadEmailImage).mockResolvedValue('https://cdn.ex/photo.jpeg')
+    render(<Harness />)
+
+    const file = new File(['img'], 'street.png', { type: 'image/png' })
+    await user.upload(screen.getByLabelText('Photo (optional)'), file)
+
+    const dialog = await screen.findByRole('dialog', { name: 'Crop photo' })
+    expect(
+      within(dialog).getByRole('tab', { name: 'Crop to 3:2' }),
+    ).toHaveAttribute('aria-selected', 'true')
+    expect(within(dialog).getByTestId('cropper')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        'Photos are cropped to 3:2 so they fit your email.',
+      ),
+    ).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(latest.photoUrl).toBe('https://cdn.ex/photo.jpeg'),
+    )
+    expect(uploadEmailImage).toHaveBeenCalledWith(false, cut, 'image/jpeg')
+    expect(
+      screen.getByRole('button', { name: 'Edit photo' }),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Edit photo' }))
+    const edit = await screen.findByRole('dialog', { name: 'Crop photo' })
+    await user.click(within(edit).getByRole('button', { name: /Remove photo/ }))
+    expect(latest.photoUrl).toBe('')
+  })
+
+  it('starts on teal and changes color from the Color popover', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+    expect(latest.theme).toBe('teal')
+
+    await user.click(screen.getByRole('button', { name: 'Color: Teal' }))
+    await user.click(await screen.findByRole('radio', { name: 'Cranberry' }))
+
+    expect(latest.theme).toBe('cranberry')
+    expect(
+      screen.getByRole('button', { name: 'Color: Cranberry' }),
+    ).toBeInTheDocument()
+  })
+
+  it('fills the subject, headline and both texts from the AI draft, never the button', async () => {
+    api.mock('POST /v1/outreach/email/draft', { status: 200, data: AI_DRAFT })
+    render(<Harness ownWords={false} />)
+
+    await waitFor(() => expect(latest.subject).toBe('Meet your neighbor'))
+    expect(latest.title).toBe('Hello, Maplewood')
+    expect(latest.message).toBe('I am running for council.')
+    expect(latest.message2).toBe('Come say hello on Saturday.')
+    expect(latest.buttonLabel).toBe('')
+    expect(toContent(latest).blocks.map((b) => b.type)).toEqual([
+      'heading',
+      'paragraph',
+      'paragraph',
+    ])
+  })
+})

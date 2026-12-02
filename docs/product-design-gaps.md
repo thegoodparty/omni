@@ -3092,6 +3092,65 @@ next free C-ID and status `proposed`.
   Olly to confirm in #tmp-design-agent · ClickUp: —
 - **Owner:** design
 
+### C-46 Textarea and TokenField text styles
+
+- **Solves:** text typed in place on what it edits (the email letter
+  editor's headline, message, subject and signature) sized through
+  `className` on a seamless field.
+- **Job:** `textStyle` on `Textarea` and `TokenField` sets that text's own
+  size, line height and weight at every width (the page decides wide or
+  narrow, not the viewport) and drops the field's fill so the surface shows:
+  `headingLarge` 24/32 semibold, `heading` 20/28 semibold, `body` 16/26,
+  `bodyStrong` 16/24 semibold, `small` 14/24, `smallStrong` 14/24 semibold.
+- **Replaces today:** the letter editor's `font-semibold` wrappers and the
+  prototype's `!text-2xl leading-8` overrides
+  (`dashboard/outreach/v2/email/EmailLetterWriteStep.tsx`).
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** proposed · ClickUp: —
+- **Owner:** design
+
+### C-47 RadioGroupItem swatch
+
+- **Solves:** a color picked from swatches, drawn as radios restyled
+  through `className` or as filter pills.
+- **Job:** `RadioGroupItem` `variant="swatch"` with the color as `swatch`:
+  a 24px dot in a 44px target, checked as a 2px primary ring with a white
+  gap, focus as the radio's own ring. The name goes in `aria-label`.
+- **Replaces today:** the letter editor's color popover
+  (`dashboard/outreach/v2/email/EmailLetterWriteStep.tsx`), which used
+  `FilterPill`s with a dot inside.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** proposed · ClickUp: —
+- **Owner:** design
+
+### C-48 IconButton ghost in muted text
+
+- **Solves:** the mic beside Improve with AI in `tertiary-dark` while the
+  tools next to it are muted (C-44).
+- **Job:** `IconButton` variant `ghostMuted`, the icon twin of `Button`
+  `ghostMuted`.
+- **Replaces today:** the `ghost` mics beside muted tools, such as
+  `dashboard/outreach/v2/email/EmailWriteStep.tsx:665` and
+  `dashboard/outreach/v2/sms/SmsComposeStep.tsx:691`; the letter editor uses
+  it first, and each other one moves when its screen is next touched.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** proposed · ClickUp: —
+- **Owner:** design
+
+### C-49 Button inline size
+
+- **Solves:** link buttons sized with `className="h-auto px-1"` (Undo, the
+  Review summary's value links, Change).
+- **Job:** `Button` `size="inline"`: small text, no fixed height and a 4px
+  inset, so a link at the end of a row ends on the same edge as a plain
+  value beside it.
+- **Replaces today:** `className="h-auto px-1"` in
+  `dashboard/outreach/v2/email/EmailReviewStep.tsx` (the original layouts'
+  Change link); the letter's Review and editor use it first.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** proposed · ClickUp: —
+- **Owner:** design
+
 ## Existing DS components to adopt
 
 These exist in the styleguide but aren't used where they should be. Adopt

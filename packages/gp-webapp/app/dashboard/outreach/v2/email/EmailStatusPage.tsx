@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation'
 import FeatureFlagGuard from 'app/shared/experiments/FeatureFlagGuard'
+import { useEmailPhotoLetterEditorFlag } from 'app/shared/experiments/emailPhotoLetterEditorFlag'
 import { WIN_EMAIL_OUTREACH_FLAG_KEY } from 'app/shared/experiments/winEmailOutreachFlag'
 import { OutreachFlowShell } from '../OutreachFlowShell'
 import { ChannelBadge } from '../channelMeta'
@@ -17,9 +18,10 @@ export const EmailStatusPage = ({ id }: { id: number }) => {
   const router = useRouter()
   const close = () => router.push(OUTREACH_PATH)
   const { data: send } = useEmailSend(false, id)
+  const letterFlag = useEmailPhotoLetterEditorFlag(false, false)
   // A draft's way forward is back into the flow, where it was left.
   const cta =
-    send?.status === 'draft' && editsInFlow(send)
+    send?.status === 'draft' && editsInFlow(send, letterFlag.enabled)
       ? {
           label: RESUME_COPY.email.cta,
           onClick: () => router.push(emailDraftHref(id)),

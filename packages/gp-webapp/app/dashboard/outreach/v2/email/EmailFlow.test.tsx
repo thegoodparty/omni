@@ -722,7 +722,7 @@ describe('EmailFlow', () => {
     ).toBeInTheDocument()
     // Import is off here, so nothing offers an upload.
     expect(
-      screen.queryByRole('button', { name: 'Upload contacts' }),
+      screen.queryByRole('button', { name: 'Import contacts' }),
     ).not.toBeInTheDocument()
     await pickList(user)
     expect(
@@ -1443,7 +1443,7 @@ const mockImport = (listed: () => ContactUpload[]) => {
 
 const uploadVolunteers = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(
-    await screen.findByRole('button', { name: 'Upload contacts' }),
+    await screen.findByRole('button', { name: 'Import contacts' }),
   )
   expect(
     await screen.findByRole('heading', { name: 'Which file has your people?' }),
@@ -1602,7 +1602,7 @@ describe('EmailFlow uploading contacts', () => {
 
     await user.click(screen.getByText('Introduce myself to voters'))
     await user.click(
-      await screen.findByRole('button', { name: 'Upload contacts' }),
+      await screen.findByRole('button', { name: 'Import contacts' }),
     )
     await screen.findByRole('heading', { name: 'Which file has your people?' })
     await user.click(screen.getByRole('button', { name: 'Back' }))

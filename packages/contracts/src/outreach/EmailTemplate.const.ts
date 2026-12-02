@@ -1,5 +1,10 @@
 import { z } from 'zod'
 
+// The postal address every email's footer carries. The editor draws the
+// footer too, so it lives here rather than only in gp-api's renderer.
+export const EMAIL_POSTAL_ADDRESS =
+  '916 Silver Spur Rd #310, Rolling Hills Estates, CA 90274'
+
 // Colors come from the designer's "E-mail colors" file, which maps the
 // GoodParty palette onto the same roles in every theme so any layout can take
 // any theme. A shipped theme key is never edited in place: sends store only

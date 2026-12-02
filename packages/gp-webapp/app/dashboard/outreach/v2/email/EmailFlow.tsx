@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { EmailDraft, EmailSend } from '@goodparty_org/contracts'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { useServeImportContactsFlag } from 'app/shared/experiments/serveImportContactsFlag'
+import { useEmailPhotoLetterEditorFlag } from 'app/shared/experiments/emailPhotoLetterEditorFlag'
 import { useContactUploads } from 'app/dashboard/contacts/crm/import/importContactsApi'
 import { getImportContactsCopy } from 'app/dashboard/contacts/crm/import/importContactsCopy'
 import { useImportContactsSteps } from 'app/dashboard/contacts/crm/import/useImportContactsSteps'
@@ -17,6 +18,7 @@ import { outreachEventProps } from '../../util/outreachAnalytics'
 import { useOutreachAudience } from '../audience/useOutreachAudience'
 import { EmailAudienceStep } from './EmailAudienceStep'
 import { EmailGoalStep } from './EmailGoalStep'
+import { EmailLetterWriteStep } from './EmailLetterWriteStep'
 import { EmailLookStep } from './EmailLookStep'
 import { EmailPayStep } from './EmailPayStep'
 import { EmailReviewStep } from './EmailReviewStep'
@@ -32,7 +34,7 @@ import {
 } from './emailApi'
 import {
   checkScheduleSlot,
-  EMAIL_STEP_ORDER as STEP_ORDER,
+  emailStepOrder,
   loadEmailDraft,
   SEND_NOW_SLOT,
   toDraftSave,
@@ -42,6 +44,9 @@ import {
   composeIssues,
   hasIssues,
   initialCompose,
+  initialLetterCompose,
+  isLetter,
+  isUntouched,
   lookStepIssue,
   serverFieldError,
   writeStepIssues,
@@ -87,6 +92,21 @@ export const EmailFlow = ({
     () => loaded?.compose ?? initialCompose(),
   )
   const [fieldError, setFieldError] = useState<ComposeFieldError | null>(null)
+  // A new email is a photo_letter where the product's flag is on. A saved
+  // draft keeps its own layout, so a photo_letter draft always opens in its
+  // editor and an older one in the original editor.
+  const letterFlag = useEmailPhotoLetterEditorFlag(surface.isServe)
+  useEffect(() => {
+    if (draft || !letterFlag.ready) return
+    setComposeState((prev) => {
+      if (!isUntouched(prev) || isLetter(prev) === letterFlag.enabled) {
+        return prev
+      }
+      return letterFlag.enabled ? initialLetterCompose() : initialCompose()
+    })
+  }, [draft, letterFlag.ready, letterFlag.enabled])
+  const letter = isLetter(compose)
+  const STEP_ORDER = emailStepOrder(compose)
   const setCompose = (
     next: EmailComposeState | ((prev: EmailComposeState) => EmailComposeState),
   ) => {
@@ -94,6 +114,11 @@ export const EmailFlow = ({
     setComposeState(next)
   }
   const [writeAttempted, setWriteAttempted] = useState(false)
+  // The letter editor holds Continue while its AI draft writes the email.
+  const [writeDrafting, setWriteDrafting] = useState(false)
+  // A letter's Review links back to a step; that step's Continue then
+  // returns to Review.
+  const [fromReview, setFromReview] = useState(false)
   const [writePresses, setWritePresses] = useState(0)
   const [lookAttempted, setLookAttempted] = useState(false)
   const [draftId, setDraftId] = useState<number | null>(draft?.id ?? null)
@@ -160,7 +185,7 @@ export const EmailFlow = ({
       !everyoneQuery.isFetching &&
       (everyoneQuery.isError || everyoneQuery.data?.everyone === null),
   }
-  // Upload contacts on the audience step opens the import's steps here, in
+  // Import contacts on the audience step opens the import's steps here, in
   // place of the audience; once the file is up the new import is the
   // audience and the flow goes on to writing while the import is matched.
   const { enabled: importOn } = useServeImportContactsFlag(false)
@@ -240,8 +265,14 @@ export const EmailFlow = ({
 
   const goTo = (next: EmailStep) => {
     setError(null)
+    if (next === 'review') setFromReview(false)
     setStep(next)
   }
+  const editFromReview = (next: EmailStep) => {
+    setFromReview(true)
+    goTo(next)
+  }
+  const backToReview = letter && fromReview
 
   // Confirm and the test send name the block they refuse; the fix is on
   // the form field that block came from, on the step that shows it.
@@ -250,7 +281,7 @@ export const EmailFlow = ({
     if (!parsed) return false
     setWriteAttempted(true)
     setLookAttempted(true)
-    goTo(parsed.field === 'button' ? 'look' : 'write')
+    goTo(parsed.field === 'button' && !letter ? 'look' : 'write')
     setFieldError(parsed)
     return true
   }
@@ -360,16 +391,32 @@ export const EmailFlow = ({
   }, [])
   const unsaved = draftId === null || savedKey !== currentKey
 
+  // Back to Review from a step it linked to: saved with the send time
+  // already picked, so the draft Review reads is whole.
+  const saveAndReview = async (list: number | null) => {
+    if (await save(schedule.ok ? schedule.iso : undefined, list)) {
+      goTo('review')
+    }
+  }
+
   const next = async () => {
     if (step === 'goal') return goTo('audience')
     // The draft needs its content, so the first save is on leaving the look
     // step, with the list picked before it, unless an upload in the flow
     // saved it already.
-    if (step === 'audience') return goTo('write')
+    if (step === 'audience') {
+      if (backToReview) return saveAndReview(listId)
+      return goTo('write')
+    }
     if (step === 'write') {
       setWriteAttempted(true)
       setWritePresses((n) => n + 1)
-      if (writeValid) goTo('look')
+      if (!writeValid) return
+      // The photo_letter editor holds the look step's parts too, so its
+      // Continue is the first save.
+      if (!letter) goTo('look')
+      else if (backToReview) await saveAndReview(listId)
+      else if (await save(undefined)) goTo('schedule')
       return
     }
     if (step === 'look') {
@@ -420,7 +467,9 @@ export const EmailFlow = ({
                 // A failure shows as createListError under the builder.
                 audience
                   .createList()
-                  .then(() => goTo('write'))
+                  .then((created) =>
+                    backToReview ? saveAndReview(created.id) : goTo('write'),
+                  )
                   .catch(() => undefined)
               },
               disabled: audience.builderName.trim().length === 0,
@@ -437,10 +486,11 @@ export const EmailFlow = ({
                   void audience.selectUniverse().then((id) => {
                     if (id === null) return
                     audience.onSelect(id)
-                    goTo('write')
+                    if (backToReview) void saveAndReview(id)
+                    else goTo('write')
                   })
                 },
-                loading: audience.universePending,
+                loading: audience.universePending || busy,
                 disabled:
                   audience.listsLoading ||
                   anyoneWithEmail !== true ||
@@ -459,8 +509,9 @@ export const EmailFlow = ({
                   !audience.reachableCount,
               },
     write: {
-      label: 'Continue',
+      label: backToReview ? 'Back to review' : 'Continue',
       onClick: () => void next(),
+      ...(letter ? { loading: busy, disabled: writeDrafting } : {}),
     },
     look: {
       label: 'Continue',
@@ -468,7 +519,7 @@ export const EmailFlow = ({
       loading: busy,
     },
     schedule: {
-      label: 'Continue',
+      label: backToReview ? 'Back to review' : 'Continue',
       onClick: () => void next(),
       loading: busy,
     },
@@ -478,6 +529,11 @@ export const EmailFlow = ({
       disabled: importStatus.importing,
     },
     pay: null,
+  }
+
+  const audienceCta = ctaByStep.audience
+  if (backToReview && audienceCta && audience.mode !== 'filters') {
+    ctaByStep.audience = { ...audienceCta, label: 'Back to review' }
   }
 
   const stepTitles: Record<EmailStep, string> = {
@@ -524,7 +580,19 @@ export const EmailFlow = ({
             onUploadContacts={importOn ? () => setUploading(true) : undefined}
           />
         )}
-        {step === 'write' && (
+        {step === 'write' && letter && (
+          <EmailLetterWriteStep
+            surface={surface}
+            value={compose}
+            onChange={setCompose}
+            showIssues={writeAttempted}
+            goal={goalText}
+            ownWords={goalId === surface.customGoalId}
+            serverError={fieldError}
+            onDraftingChange={setWriteDrafting}
+          />
+        )}
+        {step === 'write' && !letter && (
           <EmailWriteStep
             surface={surface}
             value={compose}
@@ -563,8 +631,16 @@ export const EmailFlow = ({
             compose={compose}
             draftId={draftId}
             sendLabel={sendLabel}
-            audienceName={audience.selectedList?.name ?? null}
+            audienceName={
+              letter
+                ? audience.selectedList &&
+                  audience.selectedList.id !== audience.universeListId
+                  ? audience.selectedList.name
+                  : surface.audience.picker.universeLabel
+                : (audience.selectedList?.name ?? null)
+            }
             onFixBlock={fixBlock}
+            onEdit={letter ? editFromReview : undefined}
           />
         )}
         {step === 'pay' && draftId !== null && (

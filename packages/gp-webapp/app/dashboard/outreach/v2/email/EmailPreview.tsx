@@ -33,6 +33,8 @@ interface EmailPreviewProps {
   content: EmailContentDraft
   // Shown in a strip above the email, where an inbox shows it.
   subject?: string
+  // On a panel already filled with the email's own tint: no frame of its own.
+  bare?: boolean
 }
 
 // The sent email, rendered by gp-api's template. The last good render stays
@@ -42,6 +44,7 @@ export const EmailPreview = ({
   serve,
   content,
   subject,
+  bare = false,
 }: EmailPreviewProps) => {
   const [html, setHtml] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -137,7 +140,11 @@ export const EmailPreview = ({
           sandbox="allow-same-origin"
           onLoad={fit}
           style={{ height }}
-          className="w-full rounded-lg border border-border bg-white"
+          className={
+            bare
+              ? 'block w-full'
+              : 'w-full rounded-lg border border-border bg-white'
+          }
         />
       )}
     </div>
