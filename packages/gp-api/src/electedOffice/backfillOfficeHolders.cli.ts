@@ -283,9 +283,15 @@ const createAssociationReader =
             },
           )
         for (const result of results) {
-          const officeHolderId = result._from.id
+          // Both ids are typed `string` but the SDK's serializer passes a
+          // primitive through unchanged, and HubSpot documents `toObjectId` as
+          // a JSON number, so a numeric id would miss a `Set.has('123')` and
+          // report every existing link as missing.
+          const officeHolderId = String(result._from.id)
           const targets = linked.get(officeHolderId) ?? new Set<string>()
-          for (const { toObjectId } of result.to) targets.add(toObjectId)
+          for (const { toObjectId } of result.to) {
+            targets.add(String(toObjectId))
+          }
           linked.set(officeHolderId, targets)
         }
       }
