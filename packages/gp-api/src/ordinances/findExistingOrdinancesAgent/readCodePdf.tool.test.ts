@@ -94,6 +94,44 @@ describe('readCodePdf', () => {
     expect(second).toMatchObject({ ok: true, offset: 10_000, truncated: false })
   })
 
+  it('fetches once when a run reads three candidates in parallel, and once per URL', async () => {
+    const body = await makePdf(['Chapter 1 General Provisions'])
+    get.mockImplementation(async (_ctx: unknown, url: string) => ({
+      ok: true as const,
+      via: 'http' as const,
+      status: 200,
+      contentType: 'application/pdf',
+      finalUrl: url,
+      body,
+    }))
+
+    await Promise.all([
+      readCodePdf.execute({ url: 'https://a.example/code.pdf' }, ctx('run-1')),
+      readCodePdf.execute({ url: 'https://a.example/code.pdf' }, ctx('run-1')),
+      readCodePdf.execute({ url: 'https://b.example/code.pdf' }, ctx('run-1')),
+    ])
+
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries a URL a read failed on, so a transient error is not cached', async () => {
+    get.mockResolvedValueOnce({ ok: false, reason: 'fetch_failed' })
+    pdfReply(await makePdf(['Chapter 1 General Provisions']))
+
+    const first = await readCodePdf.execute(
+      { url: 'https://town.example/code.pdf' },
+      ctx('run-1'),
+    )
+    const second = await readCodePdf.execute(
+      { url: 'https://town.example/code.pdf' },
+      ctx('run-1'),
+    )
+
+    expect(first).toEqual({ ok: false, reason: 'fetch_failed' })
+    expect(second).toMatchObject({ ok: true })
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
   it('asks the shared web client for the raised PDF cap', async () => {
     pdfReply(await makePdf(['Chapter 1 General Provisions']))
 

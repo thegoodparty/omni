@@ -43,9 +43,17 @@ type ReadFailure = { ok: false; reason: string }
 
 // The parsed text of each document this run has read, so paging through one
 // costs neither a second fetch nor a second parse. This is process state, so a
-// run gives its entry back when it ends (`releaseRun`) or a task that served
-// thousands of runs would hold every code it ever read.
-const documentsByRun = new Map<string, Map<string, ParsedDocument>>()
+// run gives its entry back when it ends (`releaseCodePdfCache`) or a task that
+// served thousands of runs would hold every code it ever read.
+//
+// The map is created on first use and kept, and an in-flight read is registered
+// before it awaits: the prompt asks for up to three candidates in parallel, and
+// a read that only inserted after its own fetch would let its siblings each
+// start a fresh map and re-fetch a document another had already begun.
+const documentsByRun = new Map<
+  string,
+  Map<string, Promise<ParsedDocument | ReadFailure>>
+>()
 
 export const releaseCodePdfCache = (runId: string): void => {
   documentsByRun.delete(runId)
@@ -86,13 +94,19 @@ export const readCodePdf = defineTool({
   input: readCodePdfInput,
   execute: async ({ url, offset = 0 }, ctx) => {
     const documents =
-      documentsByRun.get(ctx.runId) ?? new Map<string, ParsedDocument>()
-    const cached = documents.get(url)
-    const held = cached ?? (await fetchAndParse(url, ctx))
-    if (!held.ok) return held
-
+      documentsByRun.get(ctx.runId) ??
+      new Map<string, Promise<ParsedDocument | ReadFailure>>()
+    const started = documents.get(url) ?? fetchAndParse(url, ctx)
+    documents.set(url, started)
     documentsByRun.set(ctx.runId, documents)
-    documents.set(url, held)
+
+    const held = await started
+    // A failure is not cached against the URL: the next read of it is a fresh
+    // attempt, as a transient 429 or a busy parse has to be.
+    if (!held.ok) {
+      documents.delete(url)
+      return held
+    }
 
     // pdf-parse separates pages with a `-- n of m --` marker of its own, so a
     // scan with no text layer still yields those and nothing else.
