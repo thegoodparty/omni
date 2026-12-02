@@ -203,10 +203,14 @@ test.describe('staff test mode', () => {
       email: staffEmail(),
     })
 
-    const testModeRequests: string[] = []
+    // The item is hidden because gp-api's own access check refuses an
+    // impersonation, so the sheet never mounts and its state read is never
+    // sent. The access probe is expected — it is how the webapp learns the
+    // answer.
+    const stateReads: string[] = []
     page.on('request', (request) => {
-      if (request.url().includes('/v1/test-mode')) {
-        testModeRequests.push(request.url())
+      if (new URL(request.url()).pathname.endsWith('/v1/test-mode')) {
+        stateReads.push(request.url())
       }
     })
 
@@ -217,7 +221,7 @@ test.describe('staff test mode', () => {
     })
 
     await expect(page.getByRole('button', { name: 'Test mode' })).toHaveCount(0)
-    expect(testModeRequests).toEqual([])
+    expect(stateReads).toEqual([])
   })
 
   test('refuses to rewrite a real organization', async ({ page }) => {
