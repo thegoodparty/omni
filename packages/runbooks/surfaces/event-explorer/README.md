@@ -115,6 +115,27 @@ runtime it declares: `db`, `user` (scope `profile`), and `comments` (composer on
   no-ops. That is the graceful-absence path, and it is why a locally built page looks
   identical minus the feedback button and the panel.
 
+## Journey stages
+
+The questions and events are grouped by the user journey dashboard's stages:
+acquisition, activation, retention, revenue, referral, results. Picking a stage shows its
+questions and narrows the events table to it, headline events first. The Win and Serve
+filter applies on top.
+
+- **A question's stage is declared on it**, as `stages:` in `monitored_events.yaml`. The
+  registry rejects a question without one.
+- **An event's stage comes from rules**, in `scripts/python/journey_stages.yaml`: areas,
+  names and patterns per stage. So a new event in a mapped area lands in a stage on its
+  own. An event can sit in several stages; anything no stage claims falls into Retention.
+- **Headline events come from the semantic layer** where a governed metric exists
+  (activation, retention), so they move when the metric does. Other stages list theirs
+  by hand.
+- **Activation means contacting voters or constituents**, nothing else. Onboarding is
+  acquisition; building a list or reading the campaign plan is retention.
+- **Only live events are staged.** Retired events and automated ones (autocapture,
+  session and page events, backend jobs, failure signals, navigation clicks) sit in no
+  stage, but stay searchable and in the full table.
+
 ## Search
 
 People search in sentences and in their own spelling, so the index is not literal:
