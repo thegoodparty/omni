@@ -52,6 +52,11 @@ const check = async () => {
     markdown: null,
     summary: null,
   })
+  if (report.warns.some(({ rule }) => rule === 'surface_check_failed')) {
+    throw new Error(
+      'The surface check failed; could not determine which protected events changed.',
+    )
+  }
   const changedEvents = [
     ...(report.examined.changed_events ?? []),
     ...[...report.blocks, ...report.warns, ...report.cleared]
