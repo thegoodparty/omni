@@ -42,24 +42,32 @@ fixture_body() {
   printf '%s\n' "$3" >"$1/$2.body"
 }
 
-# fixture_check_runs <dir> <name> <status> <conclusion> ...: one TSV line per
-# triple. With no triples the file is present and empty, which is the
-# "nothing registered yet" answer.
+# fixture_check_runs <dir> <name> <status> <conclusion> ...: the commit's check
+# runs, as the same JSON body GitHub answers with. With no triples the list is
+# present and empty, which is the "nothing registered yet" answer.
 fixture_check_runs() {
-  local dir="$1"
+  local dir="$1" sep=""
   shift
   mkdir -p "$dir/check-runs"
-  : >"$dir/check-runs/$sha.tsv"
+  printf '200\n' >"$dir/check-runs/$sha.status"
+  printf '{"check_runs":[' >"$dir/check-runs/$sha.body"
   while [ "$#" -ge 3 ]; do
-    printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$dir/check-runs/$sha.tsv"
+    printf '%s{"name":"%s","status":"%s","conclusion":"%s"}' \
+      "$sep" "$1" "$2" "$3" >>"$dir/check-runs/$sha.body"
+    sep=","
     shift 3
   done
+  printf ']}\n' >>"$dir/check-runs/$sha.body"
 }
 
-all_green_check_runs() { # <dir>
-  local name
+all_green_check_runs() { # <dir>: add the six required checks, all passed
+  local name tmp
   for name in "${CHECK_NAMES[@]}"; do
-    printf '%s\tcompleted\tsuccess\n' "$name" >>"$1/check-runs/$sha.tsv"
+    tmp="$1/check-runs/.$sha.tmp"
+    jq --arg n "$name" \
+      '.check_runs += [{name: $n, status: "completed", conclusion: "success"}]' \
+      "$1/check-runs/$sha.body" >"$tmp"
+    mv "$tmp" "$1/check-runs/$sha.body"
   done
 }
 
@@ -327,7 +335,8 @@ fixture_runs_all "$p" '{"workflow_runs":[]}'
 fixture_check_runs "$p"
 all_green_check_runs "$p"
 mkdir -p "$p/pass-2/check-runs"
-: >"$p/pass-2/check-runs/$sha.tsv"
+cp "$p/check-runs/$sha.status" "$p/pass-2/check-runs/$sha.status"
+printf '{"check_runs":[]}\n' >"$p/pass-2/check-runs/$sha.body"
 run_gate "$p" AWAIT_BLIND_PASSES=3 AWAIT_DEADLINE_SECONDS=20
 check 0 'a pass with no answer resets the count, then three passes green it' \
   'All required dev checks are green'
@@ -367,6 +376,20 @@ else
   echo "FAIL cancel was never invoked"
   failures=$((failures + 1))
 fi
+
+# The guard's own fallback: if the tip's file list cannot be read, the gate
+# cannot know the tip releases anything, so it must not cancel.
+s="$work/s"
+fixture_runs_all "$s" '{"workflow_runs":[]}'
+fixture_check_runs "$s"
+fixture_body "$s" main "{\"sha\":\"$tip\"}"
+fixture_body "$s" "compare/$sha/$tip" '{"status":"ahead"}'
+fixture_tip_green "$s" success
+tip_files "$s" packages/gp-api/src/main.ts
+printf '500\n' >"$s/files/$tip.status"
+cancel_stub "$s"
+run_gate "$s" EVENT=push AWAIT_CANCEL_CMD="$s/cancel.sh" AWAIT_CANCEL_SETTLE_SECONDS=0
+check 1 'an unreadable file list cancels nothing' 'Could not read checks' 'Superseded'
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)"

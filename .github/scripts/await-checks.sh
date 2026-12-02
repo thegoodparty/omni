@@ -131,35 +131,19 @@ check_name() {
   esac
 }
 
-# Every check run on the SHA, as a read status on the first line ("ok", or
-# "http 403") and then "name<TAB>status<TAB>conclusion" lines. Paginated: a
-# release commit carries its own train's checks as well as the per-service ones.
-# The status is carried in the answer because this runs in a command
-# substitution, where a variable set here would not reach the caller - and a
-# non-2xx one must, since a permission fault (the job token needs
+# Every check run on the SHA, as a read status on the first line ("ok", "http
+# 403", "read failed") and then "name<TAB>status<TAB>conclusion" lines.
+# Paginated: a release commit carries its own train's checks as well as the
+# per-service ones. The status is carried in the answer because this runs in a
+# command substitution, where a variable set here would not reach the caller -
+# and a non-2xx one must, since a permission fault (the job token needs
 # checks: read) otherwise looks exactly like "nothing registered yet".
 check_runs() { # $1 sha
-  local probe http dir
-  if [ -n "${AWAIT_FIXTURES:-}" ]; then
-    dir="$(fixture_root)"
-    if [ -f "$dir/check-runs/$1.status" ]; then
-      http="$(cat "$dir/check-runs/$1.status")"
-      case "$http" in
-        2??) ;;
-        *)
-          printf '%s\n' "http $http"
-          return 0
-          ;;
-      esac
-    fi
-    printf 'ok\n'
-    if [ -f "$dir/check-runs/$1.tsv" ]; then
-      cat "$dir/check-runs/$1.tsv"
-    fi
-    return 0
-  fi
-  probe="$(api_call "check-runs/$1" "repos/$REPO/commits/$1/check-runs?per_page=1&filter=all")"
-  http="${probe%%$'\n'*}"
+  local out http body tsv
+  # The status comes from api_call in both modes, so the parse is the shipped
+  # one whether the answer is replayed or live.
+  out="$(api_call "check-runs/$1" "repos/$REPO/commits/$1/check-runs?per_page=1&filter=all")"
+  http="${out%%$'\n'*}"
   case "$http" in
     2??) ;;
     *)
@@ -167,16 +151,19 @@ check_runs() { # $1 sha
       return 0
       ;;
   esac
-  printf 'ok\n'
-  local tsv
-  if tsv="$(gh api --paginate "repos/$REPO/commits/$1/check-runs?per_page=100&filter=all" \
+  body="${out#*$'\n'}"
+  if [ -n "${AWAIT_FIXTURES:-}" ]; then
+    # The recorded answer is the whole list; there is no second page to fetch.
+    tsv="$(printf '%s\n' "$body" | jq -r '.check_runs[]? | [.name, .status, (.conclusion // "")] | @tsv' 2>/dev/null || true)"
+  elif tsv="$(gh api --paginate "repos/$REPO/commits/$1/check-runs?per_page=100&filter=all" \
     --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv' 2>/dev/null)"; then
-    printf '%s\n' "$tsv"
+    :
   else
-    # A read that broke partway cannot answer for the whole commit, and the
-    # first line above already said ok.
+    # A read that broke partway cannot answer for the whole commit.
     printf '%s\n' 'read failed'
+    return 0
   fi
+  printf 'ok\n%s\n' "$tsv"
 }
 
 # What the SHA's check runs say about one workflow: green, pending, red, or
