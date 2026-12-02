@@ -12,7 +12,12 @@ export interface EmailSurface {
   goal: { title: string; caption: string; customLabel: string }
   compose: { title: string; caption: string; buttonLinkHint: string }
   // The photo_letter editor's own words.
-  letter: { caption: string; rolePlaceholder: string }
+  letter: {
+    caption: string
+    rolePlaceholder: string
+    // The signature's second line, from the organization's position.
+    signatureRole: (position: string) => string
+  }
   look: { title: string; caption: string }
   audience: {
     picker: OutreachAudienceCopy
@@ -55,6 +60,7 @@ export const WIN_EMAIL_SURFACE: EmailSurface = {
   letter: {
     caption: 'Start from a draft, dictate your own, or improve with AI.',
     rolePlaceholder: "What you're running for",
+    signatureRole: (position) => `Candidate for ${position}`,
   },
   look: {
     title: 'How should it look?',
@@ -135,6 +141,7 @@ export const SERVE_EMAIL_SURFACE: EmailSurface = {
   letter: {
     caption: 'Start from a draft, dictate your own, or improve with AI.',
     rolePlaceholder: 'Your office',
+    signatureRole: (position) => position,
   },
   look: {
     title: 'How should it look?',

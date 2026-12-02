@@ -91,6 +91,7 @@ import {
   isUntouched,
   snapshot,
   toAiFields,
+  withSignatureDefaults,
   writeStepIssues,
   type ComposeField,
   type ComposeFieldError,
@@ -312,7 +313,15 @@ interface EmailLetterWriteStepProps {
   // Whether a draft or Regenerate is writing the email, so the flow can hold
   // Continue until it lands.
   onDraftingChange?: (drafting: boolean) => void
+  // The name and office the signature starts with: the owner's name and the
+  // organization's position, in the surface's words.
+  signatureDefaults?: { name: string; office: string }
+  // The owner's live public profile, once a save has told us; empty until
+  // then and when there is none.
+  profileUrl?: string
 }
+
+const NO_SIGNATURE_DEFAULTS = { name: '', office: '' }
 
 // The photo_letter editor: the email itself is the form, in its fixed order
 // (photo, headline, text, photo, text, button, signature). Text is typed in
@@ -326,6 +335,8 @@ export const EmailLetterWriteStep = ({
   ownWords = false,
   serverError = null,
   onDraftingChange,
+  signatureDefaults = NO_SIGNATURE_DEFAULTS,
+  profileUrl = '',
 }: EmailLetterWriteStepProps) => {
   const isMobile = useIsMobile()
   const [device, setDevice] = useState<Device>('desktop')
@@ -510,18 +521,41 @@ export const EmailLetterWriteStep = ({
             : "We couldn't draft your email. Try again, or write your own below.",
       })
     } finally {
-      if (mounted.current) setAiMode(null)
+      if (mounted.current) {
+        setAiMode(null)
+        if (mode === 'auto') setSignatureReady(true)
+      }
     }
   }
 
+  // The signature's name and office start from the owner's, once the first
+  // AI draft has had its turn (a signature it returns comes first), and
+  // only into an empty field: each is filled at most once, so one the
+  // author cleared stays clear.
+  const [signatureReady, setSignatureReady] = useState(false)
   const autoDraftedRef = useRef(false)
   useEffect(() => {
-    if (autoDraftedRef.current || !goal || ownWords) return
+    if (autoDraftedRef.current) return
     autoDraftedRef.current = true
-    if (!isUntouched(value)) return
+    if (!goal || ownWords || !isUntouched(value)) {
+      setSignatureReady(true)
+      return
+    }
     void runDraft('auto')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  const signatureFilled = useRef({ name: false, office: false })
+  useEffect(() => {
+    if (!signatureReady) return
+    const filled = signatureFilled.current
+    const name = filled.name ? '' : signatureDefaults.name
+    const office = filled.office ? '' : signatureDefaults.office
+    if (!name && !office) return
+    if (name) filled.name = true
+    if (office) filled.office = true
+    onChange((prev) => withSignatureDefaults(prev, { name, office }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signatureReady, signatureDefaults.name, signatureDefaults.office])
 
   const issues = writeStepIssues(value, showIssues)
   const errorFor = (field: ComposeField): string | undefined =>
@@ -1023,16 +1057,33 @@ export const EmailLetterWriteStep = ({
         />
       </InlineEdit>
       <FieldError message={errorFor('signature')} />
-      {/* gp-api sets the profile link; it is shown, never edited. */}
-      <div className="flex items-center gap-1 pt-1">
+      {/* gp-api sets the profile link; it is shown, never edited. The row
+          takes the fields' border and padding so the heart starts on the
+          name's text edge at every width. Drawn in the email's own type and
+          color, as the button is, so it is a plain link, not a styleguide
+          one. */}
+      <div className="flex items-center gap-1 border-x border-transparent px-2 pt-1">
         <GoodPartyOrgLogo size="small" className="h-3 w-auto shrink-0" />
-        <span
-          className="text-xs underline"
-          style={{ color: theme.accent }}
-          data-testid="email-letter-profile-link"
-        >
-          My public profile
-        </span>
+        {profileUrl ? (
+          <a
+            href={profileUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs underline"
+            style={{ color: theme.accent }}
+            data-testid="email-letter-profile-link"
+          >
+            My public profile
+          </a>
+        ) : (
+          <span
+            className="text-xs underline"
+            style={{ color: theme.accent }}
+            data-testid="email-letter-profile-link"
+          >
+            My public profile
+          </span>
+        )}
       </div>
     </div>
   )

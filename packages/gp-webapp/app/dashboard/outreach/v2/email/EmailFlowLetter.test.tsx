@@ -8,8 +8,19 @@ import { EmailFlow } from './EmailFlow'
 import { initialCompose, toContent } from './emailForm.util'
 import { SERVE_EMAIL_SURFACE } from './emailSurface'
 
+// The owner and the organization's position, empty unless a test sets them.
+const owner = vi.hoisted(() => ({
+  user: null as { firstName: string; lastName: string } | null,
+  positionName: null as string | null,
+}))
 vi.mock('@shared/organization-picker', () => ({
-  useOrganization: () => ({ slug: 'test-org' }),
+  useOrganization: () => ({
+    slug: 'test-org',
+    positionName: owner.positionName,
+  }),
+}))
+vi.mock('@shared/hooks/useUser', () => ({
+  useUser: () => [owner.user, vi.fn(), true],
 }))
 
 vi.mock('app/shared/experiments/serveImportContactsFlag', () => ({
@@ -164,6 +175,48 @@ describe('EmailFlow and the photo_letter editor flag', () => {
   afterEach(() => {
     letterFlag.on = false
     letterFlag.calls = []
+    owner.user = null
+    owner.positionName = null
+  })
+
+  it("starts a Win letter's signature from the candidate and the race", async () => {
+    letterFlag.on = true
+    owner.user = { firstName: 'Renee', lastName: 'Wells' }
+    owner.positionName = 'City Council'
+    mockApi('/v1/outreach/email')
+    const user = userEvent.setup()
+    render(<EmailFlow open onClose={vi.fn()} />)
+
+    await toWrite(user, 'Introduce myself to voters')
+
+    expect(
+      await screen.findByRole('textbox', {
+        name: 'Your name in the signature',
+      }),
+    ).toHaveValue('Renee Wells')
+    expect(
+      screen.getByRole('textbox', { name: 'Your office in the signature' }),
+    ).toHaveValue('Candidate for City Council')
+  })
+
+  it("starts a Serve letter's signature from the official and the office", async () => {
+    letterFlag.on = true
+    owner.user = { firstName: 'Renee', lastName: 'Wells' }
+    owner.positionName = 'Mayor'
+    mockApi('/v1/outreach/serve/email')
+    const user = userEvent.setup()
+    render(<EmailFlow open onClose={vi.fn()} surface={SERVE_EMAIL_SURFACE} />)
+
+    await toWrite(user, 'Introduce myself to constituents')
+
+    expect(
+      await screen.findByRole('textbox', {
+        name: 'Your name in the signature',
+      }),
+    ).toHaveValue('Renee Wells')
+    expect(
+      screen.getByRole('textbox', { name: 'Your office in the signature' }),
+    ).toHaveValue('Mayor')
   })
 
   it('keeps the original editor and look step with the flag off', async () => {
@@ -378,5 +431,104 @@ describe('EmailFlow reopening a photo_letter draft', () => {
     expect(screen.getByTestId('email-review-subject')).toHaveTextContent(
       'SubjectMeet me Saturday',
     )
+  })
+
+  const letterDraft = (listId: number) => ({
+    ...draft,
+    id: 42,
+    date: tomorrowAt3(),
+    voterFileFilterId: listId,
+    content: toContent({
+      ...initialCompose(),
+      layout: 'photo_letter',
+      theme: 'teal',
+      subject: 'Meet me Saturday',
+      message: 'Hi there',
+    }),
+  })
+
+  it('links the signature to the profile gp-api put on the saved draft', async () => {
+    letterFlag.on = true
+    mockApi('/v1/outreach/email')
+    const content = toContent({
+      ...initialCompose(),
+      layout: 'photo_letter',
+      theme: 'teal',
+      subject: 'Meet me Saturday',
+      message: 'Hi there',
+      signatureName: 'Renee Wells',
+    })
+    const user = userEvent.setup()
+    render(
+      <EmailFlow
+        open
+        onClose={vi.fn()}
+        draft={{
+          ...letterDraft(1),
+          content: {
+            ...content,
+            blocks: content.blocks.map((block) =>
+              block.type === 'signature'
+                ? {
+                    ...block,
+                    profileUrl: 'https://goodparty.org/people/renee-wells',
+                  }
+                : block,
+            ),
+          },
+        }}
+      />,
+    )
+
+    await screen.findByRole('heading', { level: 3, name: 'Ready to send?' })
+    await user.click(screen.getByRole('button', { name: 'Edit email' }))
+
+    expect(
+      await screen.findByRole('link', { name: 'My public profile' }),
+    ).toHaveAttribute('href', 'https://goodparty.org/people/renee-wells')
+  })
+
+  it('names no audience on Review until the saved lists load', async () => {
+    letterFlag.on = true
+    mockApi('/v1/outreach/email')
+    let loadLists: () => void = () => undefined
+    api.mock(
+      'GET /v1/voters/voter-file/filters',
+      () =>
+        new Promise((resolve) => {
+          loadLists = () => resolve({ status: 200, data: [RENTERS] })
+        }),
+    )
+    render(<EmailFlow open onClose={vi.fn()} draft={letterDraft(1)} />)
+
+    await screen.findByRole('heading', { level: 3, name: 'Ready to send?' })
+    expect(screen.queryByText('Everyone with an email')).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: /^Change audience/ }),
+    ).toBeNull()
+
+    loadLists()
+    expect(
+      await screen.findByRole('button', {
+        name: 'Change audience: Renters in 98103',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Everyone with an email')).toBeNull()
+  })
+
+  it('names the whole list Everyone with an email on Review', async () => {
+    letterFlag.on = true
+    mockApi('/v1/outreach/email')
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [RENTERS, { id: 2, name: 'All voters' }],
+    })
+    render(<EmailFlow open onClose={vi.fn()} draft={letterDraft(2)} />)
+
+    expect(
+      await screen.findByRole('button', {
+        name: 'Change audience: Everyone with an email',
+      }),
+    ).toBeInTheDocument()
   })
 })

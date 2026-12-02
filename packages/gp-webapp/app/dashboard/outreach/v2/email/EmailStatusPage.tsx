@@ -19,14 +19,23 @@ export const EmailStatusPage = ({ id }: { id: number }) => {
   const close = () => router.push(OUTREACH_PATH)
   const { data: send } = useEmailSend(false, id)
   const letterFlag = useEmailPhotoLetterEditorFlag(false, false)
-  // A draft's way forward is back into the flow, where it was left.
+  const draft = send?.status === 'draft' ? send : null
+  // A draft's way forward is back into the flow, where it was left. A letter
+  // draft waits for the flag that says whether the flow can open it.
   const cta =
-    send?.status === 'draft' && editsInFlow(send, letterFlag.enabled)
+    draft && !letterFlag.ready && !editsInFlow(draft, false)
       ? {
           label: RESUME_COPY.email.cta,
-          onClick: () => router.push(emailDraftHref(id)),
+          onClick: () => undefined,
+          disabled: true,
+          loading: true,
         }
-      : { label: 'Done', onClick: close }
+      : draft && editsInFlow(draft, letterFlag.enabled)
+        ? {
+            label: RESUME_COPY.email.cta,
+            onClick: () => router.push(emailDraftHref(id)),
+          }
+        : { label: 'Done', onClick: close }
   return (
     <FeatureFlagGuard
       flagKey={WIN_EMAIL_OUTREACH_FLAG_KEY}

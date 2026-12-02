@@ -15,10 +15,10 @@ vi.mock('@shared/organization-picker', () => ({
   useOrganization: () => ({ slug: 'test-org' }),
 }))
 
-const letterFlag = vi.hoisted(() => ({ on: false }))
+const letterFlag = vi.hoisted(() => ({ on: false, ready: true }))
 vi.mock('app/shared/experiments/emailPhotoLetterEditorFlag', () => ({
   useEmailPhotoLetterEditorFlag: () => ({
-    ready: true,
+    ready: letterFlag.ready,
     enabled: letterFlag.on,
   }),
 }))
@@ -80,6 +80,7 @@ describe('EmailFlowPage with a draft id', () => {
     router.replace?.mockClear()
     router.push?.mockClear()
     letterFlag.on = false
+    letterFlag.ready = true
   })
 
   it('reopens a draft in the flow', async () => {
@@ -130,6 +131,7 @@ describe('EmailStatusPage', () => {
   beforeEach(() => {
     router.push?.mockClear()
     letterFlag.on = false
+    letterFlag.ready = true
   })
 
   it('takes a draft back into the flow', async () => {
@@ -162,6 +164,37 @@ describe('EmailStatusPage', () => {
 
     expect(await screen.findByRole('button', { name: 'Done' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Schedule email' })).toBeNull()
+  })
+
+  it('holds a photo_letter draft until the letter flag resolves', async () => {
+    letterFlag.on = true
+    letterFlag.ready = false
+    mockSend('draft', 'photo_letter')
+    const { rerender } = render(<EmailStatusPage id={12} />)
+
+    const button = await screen.findByRole('button', {
+      name: /Schedule email/,
+    })
+    expect(button).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
+
+    letterFlag.ready = true
+    rerender(<EmailStatusPage id={12} />)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Schedule email' }))
+    expect(router.push).toHaveBeenCalledWith(
+      '/dashboard/outreach/email?draft=12',
+    )
+  })
+
+  it('does not hold an original draft on the letter flag', async () => {
+    letterFlag.ready = false
+    mockSend('draft')
+    render(<EmailStatusPage id={12} />)
+
+    expect(
+      await screen.findByRole('button', { name: 'Schedule email' }),
+    ).toBeEnabled()
   })
 
   it('keeps Done for an email that is not a draft', async () => {

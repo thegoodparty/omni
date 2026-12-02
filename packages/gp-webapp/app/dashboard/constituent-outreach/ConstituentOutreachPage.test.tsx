@@ -105,6 +105,12 @@ vi.mock('@shared/experiments/serveEmailOutreachFlag', () => ({
   useServeEmailOutreachFlag: () => serveEmailFlag,
 }))
 
+// `serve-email-photo-letter-editor`, resolved off unless a test changes it.
+const emailLetterFlag = vi.hoisted(() => ({ ready: true, enabled: false }))
+vi.mock('@shared/experiments/emailPhotoLetterEditorFlag', () => ({
+  useEmailPhotoLetterEditorFlag: () => ({ ...emailLetterFlag }),
+}))
+
 // `serve-citizen-panels`, off unless a test turns it on.
 const panelsFlag = vi.hoisted(() => ({ ready: true, enabled: false }))
 vi.mock('@shared/experiments/serveCitizenPanelsFlag', () => ({
@@ -846,7 +852,12 @@ describe('ConstituentOutreachPage — a chat card send', () => {
 })
 
 describe('ConstituentOutreachPage — email rows', () => {
-  const emailSend = (status: string) => ({
+  afterEach(() => {
+    emailLetterFlag.ready = true
+    emailLetterFlag.enabled = false
+  })
+
+  const emailSend = (status: string, layout = 'personal_letter') => ({
     id: 31,
     status,
     goal: 'Share an update',
@@ -863,7 +874,7 @@ describe('ConstituentOutreachPage — email rows', () => {
     voterFileFilterId: null,
     recipientCount: 0,
     content: {
-      layout: 'personal_letter' as const,
+      layout: layout as 'personal_letter',
       theme: 'classic_blue' as const,
       subject: 'Ward 2 update',
       blocks: [{ type: 'paragraph' as const, text: 'Hi there' }],
@@ -945,6 +956,46 @@ describe('ConstituentOutreachPage — email rows', () => {
     ).toBeInTheDocument()
     expect(
       screen.getAllByText('Who do you want to reach?').length,
+    ).toBeGreaterThan(0)
+  })
+
+  it('holds a letter draft until the letter flag resolves, then opens it', async () => {
+    emailLetterFlag.ready = false
+    emailLetterFlag.enabled = true
+    let reads = 0
+    api.mock('GET /v1/outreach/serve/email/:id', () => {
+      reads += 1
+      return { status: 200, data: emailSend('draft', 'photo_letter') }
+    })
+    api.mock('GET /v1/outreach/serve/email/sender', {
+      status: 200,
+      data: {
+        localPart: 'dana.ruiz',
+        address: 'dana.ruiz@outreachmail.goodparty.org',
+        displayName: 'Dana Ruiz',
+        forwardToEmail: 'dana@example.com',
+        pendingForwardToEmail: null,
+        warmingStep: 0,
+        availableCap: 1000,
+      },
+    })
+    api.mock('GET /v1/voters/voter-file/filters', { status: 200, data: [] })
+    const outreaches = emailRow('draft')
+    const { rerender } = render(
+      <ConstituentOutreachPage outreaches={outreaches} />,
+    )
+
+    const drawer = await openRow()
+    await user.click(
+      within(drawer).getByRole('button', { name: 'Schedule email' }),
+    )
+    await waitFor(() => expect(reads).toBeGreaterThan(0))
+    expect(screen.queryByText('Who do you want to reach?')).toBeNull()
+
+    emailLetterFlag.ready = true
+    rerender(<ConstituentOutreachPage outreaches={outreaches} />)
+    expect(
+      (await screen.findAllByText('Who do you want to reach?')).length,
     ).toBeGreaterThan(0)
   })
 

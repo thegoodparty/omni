@@ -83,6 +83,8 @@ const Harness = ({
   start = initialLetterCompose(),
   ownWords = true,
   surface = WIN_EMAIL_SURFACE,
+  signatureDefaults = { name: '', office: '' },
+  profileUrl = '',
 }) => {
   const [value, setValue] = useState(start)
   latest = value
@@ -95,6 +97,8 @@ const Harness = ({
       goal="Introduce myself"
       ownWords={ownWords}
       onDraftingChange={(next) => drafting.push(next)}
+      signatureDefaults={signatureDefaults}
+      profileUrl={profileUrl}
     />
   )
 }
@@ -385,5 +389,141 @@ describe('EmailLetterWriteStep', () => {
       'paragraph',
       'paragraph',
     ])
+  })
+
+  it('starts the signature from the owner on Write my own message', async () => {
+    render(
+      <Harness
+        signatureDefaults={{
+          name: 'Dana Ortiz',
+          office: 'Candidate for City Council',
+        }}
+      />,
+    )
+
+    expect(await screen.findByDisplayValue('Dana Ortiz')).toHaveAccessibleName(
+      'Your name in the signature',
+    )
+    expect(
+      screen.getByDisplayValue('Candidate for City Council'),
+    ).toBeInTheDocument()
+  })
+
+  it("starts a Serve signature from the official's name and office", async () => {
+    render(
+      <Harness
+        surface={SERVE_EMAIL_SURFACE}
+        signatureDefaults={{ name: 'Dana Ortiz', office: 'Mayor' }}
+      />,
+    )
+
+    await waitFor(() => expect(latest.signatureName).toBe('Dana Ortiz'))
+    expect(latest.signatureOffice).toBe('Mayor')
+  })
+
+  it('never replaces a signature already written', async () => {
+    render(
+      <Harness
+        start={{
+          ...initialLetterCompose(),
+          signatureName: 'Dana R. Ortiz',
+          signatureOffice: '',
+        }}
+        signatureDefaults={{
+          name: 'Dana Ortiz',
+          office: 'Candidate for City Council',
+        }}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(latest.signatureOffice).toBe('Candidate for City Council'),
+    )
+    expect(latest.signatureName).toBe('Dana R. Ortiz')
+  })
+
+  it('fills the signature once, so a cleared one stays clear', async () => {
+    const user = userEvent.setup()
+    render(<Harness signatureDefaults={{ name: 'Dana Ortiz', office: '' }} />)
+
+    const name = await screen.findByDisplayValue('Dana Ortiz')
+    await user.clear(name)
+    await user.tab()
+
+    expect(latest.signatureName).toBe('')
+  })
+
+  it("takes the AI draft's signature over the owner's, after the draft lands", async () => {
+    api.mock('POST /v1/outreach/email/draft', {
+      status: 200,
+      data: {
+        ...AI_DRAFT,
+        content: {
+          ...AI_DRAFT.content,
+          blocks: [
+            {
+              type: 'signature' as const,
+              name: 'Dana M. Ortiz',
+              office: '',
+              imageUrl: '',
+              profileUrl: '',
+            },
+          ],
+        },
+      },
+    })
+    render(
+      <Harness
+        ownWords={false}
+        signatureDefaults={{
+          name: 'Dana Ortiz',
+          office: 'Candidate for City Council',
+        }}
+      />,
+    )
+
+    await waitFor(() => expect(latest.subject).toBe('Meet your neighbor'))
+    await waitFor(() =>
+      expect(latest.signatureOffice).toBe('Candidate for City Council'),
+    )
+    expect(latest.signatureName).toBe('Dana M. Ortiz')
+  })
+
+  it('links My public profile to the live profile in a new tab', () => {
+    render(<Harness profileUrl="https://goodparty.org/people/dana-ortiz" />)
+
+    const link = screen.getByRole('link', { name: 'My public profile' })
+    expect(link).toHaveAttribute(
+      'href',
+      'https://goodparty.org/people/dana-ortiz',
+    )
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  })
+
+  it('leaves My public profile as text without a live profile', () => {
+    render(<Harness />)
+
+    expect(screen.queryByRole('link', { name: 'My public profile' })).toBeNull()
+    expect(screen.getByTestId('email-letter-profile-link')).toHaveTextContent(
+      'My public profile',
+    )
+  })
+
+  it("starts the profile row on the signature fields' text edge", () => {
+    render(<Harness />)
+
+    // The fields sit in a 1px border with 8px padding at every width, so the
+    // row takes the same pair.
+    const row = screen.getByTestId('email-letter-profile-link').parentElement
+    const field = screen.getByRole('textbox', {
+      name: 'Your name in the signature',
+    }).parentElement
+    for (const cls of ['px-2', 'border']) {
+      expect(field?.className.split(' ')).toContain(cls)
+    }
+    expect(row?.className.split(' ')).toEqual(
+      expect.arrayContaining(['px-2', 'border-x', 'border-transparent']),
+    )
   })
 })

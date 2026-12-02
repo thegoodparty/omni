@@ -7,6 +7,9 @@ import type { EmailDraft, EmailSend } from '@goodparty_org/contracts'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { useServeImportContactsFlag } from 'app/shared/experiments/serveImportContactsFlag'
 import { useEmailPhotoLetterEditorFlag } from 'app/shared/experiments/emailPhotoLetterEditorFlag'
+import { useUser } from '@shared/hooks/useUser'
+import { usePositionName } from '@shared/hooks/usePositionName'
+import { getUserFullName } from '@shared/utils/getUserFullName'
 import { useContactUploads } from 'app/dashboard/contacts/crm/import/importContactsApi'
 import { getImportContactsCopy } from 'app/dashboard/contacts/crm/import/importContactsCopy'
 import { useImportContactsSteps } from 'app/dashboard/contacts/crm/import/useImportContactsSteps'
@@ -49,6 +52,7 @@ import {
   isUntouched,
   lookStepIssue,
   serverFieldError,
+  signatureProfileUrl,
   writeStepIssues,
   type ComposeFieldError,
   type EmailComposeState,
@@ -84,6 +88,17 @@ export const EmailFlow = ({
     draft ? loadEmailDraft(draft, surface) : null,
   )
   const [step, setStep] = useState<EmailStep>(loaded?.step ?? 'goal')
+  const [user] = useUser()
+  const positionName = usePositionName()
+  const signatureDefaults = {
+    name: getUserFullName(user),
+    office: positionName ? surface.letter.signatureRole(positionName) : '',
+  }
+  // gp-api fills the signature's profile link on every save, so the editor
+  // only knows it once a save has answered.
+  const [profileUrl, setProfileUrl] = useState(() =>
+    draft ? signatureProfileUrl(draft.content) : '',
+  )
   const [paid, setPaid] = useState(false)
   const [confirmTried, setConfirmTried] = useState(false)
   const [goalId, setGoalId] = useState<string | null>(loaded?.goalId ?? null)
@@ -199,8 +214,10 @@ export const EmailFlow = ({
       setUploading(false)
       // Saved now, with nothing written yet, so leaving at any point after
       // this keeps the draft. A failed save leaves the first save to the
-      // look step, as without an import.
+      // look step, as without an import. Started from Review, it saves with
+      // the send time and goes back there, as the audience's Continue does.
       const saveAndWrite = async (list: number) => {
+        if (backToReview) return saveAndReview(list)
         await save(undefined, list)
         goTo('write')
       }
@@ -210,7 +227,10 @@ export const EmailFlow = ({
         .selectImport({ id: created.id, name: created.name })
         .then(async (id) => {
           if (id === null) {
-            await save(undefined, listId)
+            await save(
+              backToReview && schedule.ok ? schedule.iso : undefined,
+              listId,
+            )
             setError(
               "We couldn't add your import to this email. Pick it under Your imports to try again.",
             )
@@ -340,6 +360,7 @@ export const EmailFlow = ({
         toDraftSave(goalText, compose, draftId, date, list),
       )
       setDraftId(draft.id)
+      setProfileUrl(signatureProfileUrl(draft.content))
       if (!createdTracked.current) {
         createdTracked.current = true
         trackCreated(draft.id, list)
@@ -590,6 +611,8 @@ export const EmailFlow = ({
             ownWords={goalId === surface.customGoalId}
             serverError={fieldError}
             onDraftingChange={setWriteDrafting}
+            signatureDefaults={signatureDefaults}
+            profileUrl={profileUrl}
           />
         )}
         {step === 'write' && !letter && (
@@ -632,11 +655,10 @@ export const EmailFlow = ({
             draftId={draftId}
             sendLabel={sendLabel}
             audienceName={
-              letter
-                ? audience.selectedList &&
-                  audience.selectedList.id !== audience.universeListId
-                  ? audience.selectedList.name
-                  : surface.audience.picker.universeLabel
+              letter &&
+              audience.selectedList !== null &&
+              audience.selectedList.id === audience.universeListId
+                ? surface.audience.picker.universeLabel
                 : (audience.selectedList?.name ?? null)
             }
             onFixBlock={fixBlock}

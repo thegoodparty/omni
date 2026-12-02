@@ -141,6 +141,25 @@ const ConstituentOutreachContent = () => {
   // flow reads its draft once on mount.
   const [emailDraft, setEmailDraft] = useState<EmailDraft | null>(null)
   const { errorSnackbar } = useSnackbar()
+  // A draft read before the letter flag resolves waits for it: deciding on
+  // `enabled` alone would refuse a letter draft the editor can open.
+  const [pendingEmailDraft, setPendingEmailDraft] = useState<EmailDraft | null>(
+    null,
+  )
+  useEffect(() => {
+    if (!pendingEmailDraft || !emailLetterFlag.ready) return
+    setPendingEmailDraft(null)
+    if (editsInFlow(pendingEmailDraft, emailLetterFlag.enabled)) {
+      setEmailDraft(pendingEmailDraft)
+      return
+    }
+    errorSnackbar("This draft can't be opened here yet.")
+  }, [
+    pendingEmailDraft,
+    emailLetterFlag.ready,
+    emailLetterFlag.enabled,
+    errorSnackbar,
+  ])
   // An email draft reopens in its own flow. A row that stopped being a
   // draft since the list loaded just refreshes the list. Not gated on the
   // flag: a draft only exists if the office was let in, and its Schedule
@@ -194,15 +213,8 @@ const ConstituentOutreachContent = () => {
       const { data } = await clientRequest('GET /v1/outreach/serve/email/:id', {
         id: String(row.id),
       })
-      if (
-        data.status === 'draft' &&
-        editsInFlow(data, emailLetterFlag.enabled)
-      ) {
-        setEmailDraft(data)
-        return
-      }
       if (data.status === 'draft') {
-        errorSnackbar("This draft can't be opened here yet.")
+        setPendingEmailDraft(data)
         return
       }
       void refetchOutreaches()

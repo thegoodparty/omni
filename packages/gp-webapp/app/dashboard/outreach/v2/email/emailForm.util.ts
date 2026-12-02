@@ -324,20 +324,49 @@ export const fillFromAiDraft = (
   return { ...next, pristine: snapshot(next) }
 }
 
+const signatureOf = (content: EmailContentView) => {
+  for (const block of content.blocks) {
+    if (block.type === 'signature') return block
+  }
+  return null
+}
+
+// The live public profile gp-api put on a saved signature, or empty.
+export const signatureProfileUrl = (content: EmailContentView): string =>
+  signatureOf(content)?.profileUrl ?? ''
+
+// Fills only an empty name or office, so nothing typed is replaced.
+export const withSignatureDefaults = (
+  state: EmailComposeState,
+  defaults: { name: string; office: string },
+): EmailComposeState => ({
+  ...state,
+  signatureName: (state.signatureName ?? '').trim()
+    ? state.signatureName
+    : defaults.name || state.signatureName,
+  signatureOffice: (state.signatureOffice ?? '').trim()
+    ? state.signatureOffice
+    : defaults.office || state.signatureOffice,
+})
+
 // A photo_letter's AI draft fills the subject, the headline and both texts.
-// It never writes the button (it needs the sender's own link), and leaves
-// the photos and the signature as they are.
+// It never writes the button (it needs the sender's own link) and leaves the
+// photos as they are; a signature it returns fills only an empty name or
+// office.
 export const fillLetterFromAiDraft = (
   state: EmailComposeState,
   draft: EmailAiDraftResponse,
 ): EmailComposeState => {
-  const next: EmailComposeState = {
-    ...state,
-    subject: draft.subject,
-    title: draft.headline ?? state.title,
-    message: draft.body,
-    message2: draft.body2 ?? '',
-  }
+  const next: EmailComposeState = withSignatureDefaults(
+    {
+      ...state,
+      subject: draft.subject,
+      title: draft.headline ?? state.title,
+      message: draft.body,
+      message2: draft.body2 ?? '',
+    },
+    signatureOf(draft.content) ?? { name: '', office: '' },
+  )
   return { ...next, pristine: snapshot(next) }
 }
 
