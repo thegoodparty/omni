@@ -647,5 +647,10 @@ test('the Priorities rating lands, and its two facts show on the cards', async (
     foldHeights: JSON.stringify(fold.filter((_, at) => at % 6 === 0)),
     outcome: 'rated',
   })
+
+  await page.setViewportSize({ width: 375, height: 812 })
+  await expect(cardFacts(page)).toHaveCount(3)
+  await focusCards(page).first().scrollIntoViewIfNeeded()
+  await takePicture(page, 'rating', 'priorities-rated-phone')
   expect(pageErrors.errors).toEqual([])
 })
