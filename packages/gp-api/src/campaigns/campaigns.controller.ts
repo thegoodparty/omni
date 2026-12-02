@@ -498,6 +498,7 @@ export class CampaignsController {
         ? { resetStaleElectionResults: true, resultChangeSkipsReset: true }
         : { resetStaleElectionResults: resetElectionResults },
     )
+    if (!updated) throw new NotFoundException('Campaign not found after update')
     if (
       scalarFields.didWin !== undefined ||
       details?.wonGeneral !== undefined ||
