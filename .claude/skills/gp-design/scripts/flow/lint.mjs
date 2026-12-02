@@ -798,7 +798,8 @@ const walk = (node, ctx) => {
       // A label the product computes (a date, a name, a count read from data) is
       // fixture data, not shipped words: data-label-source names the line that
       // builds it, and then only that line is checked.
-      const labelRef = str(a['data-label-source'])
+      // Read like data-source: a literal, or a const or template in this file.
+      const labelRef = refsOf(a['data-label-source'])?.[0] ?? null
       const family = labelRef === null ? sourceFamily(next.source) : null
       if (labelRef !== null && sourceLine(labelRef) === null)
         fail(
@@ -810,10 +811,13 @@ const walk = (node, ctx) => {
           open,
           `data-label-source="${labelRef}" is an import line; cite the line that builds the label`,
         )
-      else if (labelRef !== null && !sourceNear(labelRef, 0, 4).includes('{'))
+      // The cited line itself must compute something: a JSX expression, a
+      // template or a call (format(...), toLocaleDateString(...)). Lines after
+      // it don't count, or an unrelated brace nearby would pass any cite.
+      else if (labelRef !== null && !/[{(]/.test(sourceLine(labelRef)))
         fail(
           open,
-          `data-label-source="${labelRef}": the cited line and the 3 after it build no value ({...}); cite the line that computes the label, or write the shipped words`,
+          `data-label-source="${labelRef}": the cited line computes no value ({...}, a template or a call); cite the line that computes the label, or write the shipped words`,
         )
       for (const label of labelRef === null ? labelOf(node) : []) {
         const parts = label.split(/[\u0000\u0001]/)
