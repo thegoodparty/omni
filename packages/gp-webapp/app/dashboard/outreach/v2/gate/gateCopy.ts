@@ -58,8 +58,9 @@ export const PRO_COPY: Record<
 }
 
 // Voter data (the CRM) is walled like a channel but sends nothing, so it has
-// a pitch panel and no noun, resume step or verification card.
-export type PitchChannel = GateChannel | 'voter-data' | 'general'
+// a pitch panel and no noun, resume step or verification card. Opponent
+// research (Know Your Opponent) is walled the same way.
+export type PitchChannel = GateChannel | 'voter-data' | 'general' | 'opponent'
 
 export const VOTER_DATA_PRO_COPY: {
   headline: string
@@ -75,6 +76,35 @@ export const VOTER_DATA_PRO_COPY: {
 
 export const voterDataGateTitle = (planName: string): string =>
   `Join ${planName} to unlock voter data`
+
+// Know Your Opponent's free preview. The two rows claim only what the Pro
+// report renders today (race-opponent/AGENTS.md): change one when the report
+// changes, or the pitch sells a section the report no longer has.
+export const OPPONENT_PRO_COPY: {
+  headline: string
+  bullets: [string, string, string]
+} = {
+  headline: 'Unlock opponent research with Pro',
+  bullets: [
+    '$10 per month, cancel anytime',
+    'A sourced brief on every opponent in your race',
+    'Know who to spend against and who to ignore',
+  ],
+}
+
+// What opened the opponent gate. The title repeats the button, as the
+// outreach explainer titles do; the pitch card is the same for all three.
+export type OpponentGateTrigger = 'brief' | 'standout' | 'research'
+
+export const opponentGateTitle = (
+  trigger: OpponentGateTrigger,
+  planName: string,
+): string =>
+  trigger === 'brief'
+    ? `Join ${planName} to read their brief`
+    : trigger === 'standout'
+      ? `Join ${planName} to see ways to stand out`
+      : `Join ${planName} to research your race`
 
 // The session-count auto-popup (ProUpgradePrompt) stands in front of no
 // feature, so it sells Pro as a whole: voter data and every channel.

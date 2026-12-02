@@ -376,8 +376,8 @@ export const getDashboardMenuItems = (
     menuItems.splice(afterCampaignManager, 0, CAMPAIGN_STORY_MENU_ITEM)
   }
 
-  // Visible to non-Pro users too: the page renders a locked upgrade view
-  // rather than the feature — the content is gated on isPro at the route.
+  // Visible to non-Pro users too: the page shows who filed for the seat, with
+  // the research gated on isPro at the route.
   menuItems.push(KNOW_YOUR_OPPONENT_MENU_ITEM)
 
   // Public Profile for Win candidates (campaign-category twin of the

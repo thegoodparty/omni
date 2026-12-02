@@ -7,6 +7,7 @@ import { format, isAfter } from 'date-fns'
 import { z } from 'zod'
 import {
   RaceOpponent,
+  RaceFieldResponse,
   RaceOpponentCollectionStatus,
   RaceOpponentFieldAnalysis,
   RaceOpponentFieldAnalysisSchema,
@@ -33,6 +34,7 @@ import { RaceContextService } from '@/campaignStrategy/services/raceContext.serv
 import { CampaignStrategyService } from '@/campaignStrategy/services/campaignStrategy.service'
 import { sectionRunIsInFlight } from '@/campaignStrategy/services/sectionRun'
 import { DistrictResolverService } from '@/chats/briefing-chats/services/districtResolver.service'
+import { CandidaciesService } from '@/electionDb/candidacies/candidacies.service'
 import {
   OPPOSITION_RESEARCH,
   RACE_OPPONENT_ACTIONS,
@@ -95,6 +97,12 @@ const THREAT_TIER_RANK: Record<RaceOpponentThreatTier | 'none', number> = {
   none: 3,
 }
 
+const normalizeName = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z]+/g, ' ')
+    .trim()
+
 @Injectable()
 export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
   constructor(
@@ -103,8 +111,48 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
     private readonly raceContextService: RaceContextService,
     private readonly campaignStrategy: CampaignStrategyService,
     private readonly districtResolver: DistrictResolverService,
+    private readonly candidacies: CandidaciesService,
   ) {
     super()
+  }
+
+  // The free preview's read: who else filed for the campaign's seat. Not Pro
+  // gated, since it is public filing data and runs no research. The
+  // candidate's own candidacy is matched by the person id gp-api stores on
+  // the user, or, until that is set, by name.
+  async getField(campaign: CampaignWith<'user'>): Promise<RaceFieldResponse> {
+    const details = CampaignDetailsSchema.safeParse(campaign.details)
+    const raceId = details.success ? (details.data.raceId ?? '').trim() : ''
+    if (raceId.length === 0) return { candidates: [] }
+
+    const rows = await this.candidacies.findFieldByBrHashId(raceId)
+    const user = campaign.user
+    const personId = user?.personId ?? null
+    const ownName = normalizeName(
+      [user?.firstName, user?.lastName].filter(Boolean).join(' ') ||
+        (user?.name ?? ''),
+    )
+    const isOwn = (row: (typeof rows)[number]): boolean =>
+      personId !== null
+        ? row.gpCandidateId === personId || row.personId === personId
+        : ownName.length > 0 &&
+          normalizeName(`${row.firstName} ${row.lastName}`) === ownName
+
+    return {
+      candidates: rows
+        .filter((row) => !isOwn(row))
+        .map((row) => ({
+          name: `${row.firstName} ${row.lastName}`.trim(),
+          party: row.party,
+          isIncumbent: row.isIncumbent,
+        }))
+        .filter((candidate) => candidate.name.length > 0)
+        .sort(
+          (a, b) =>
+            Number(b.isIncumbent === true) - Number(a.isIncumbent === true) ||
+            a.name.localeCompare(b.name),
+        ),
+    }
   }
 
   // The ownership guard (@UseCampaign) already scopes the campaign to the

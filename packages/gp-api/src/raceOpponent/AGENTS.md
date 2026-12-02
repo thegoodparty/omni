@@ -13,14 +13,14 @@ This module contains **two distinct pipelines** that share a controller and the
 `assertAccess` gate but otherwise do not interact. Conflating them is the most
 common mistake.
 
-| | **Relaxed path** (P2/P3/P4) | **Strict engine** (P1) |
-|---|---|---|
-| Experiments | `race_opponent_collection` → `race_opponent_summary` → `race_opponent_actions` | `self_research` → `opponent_research` |
-| What it produces | `RaceOpponent` (raw collected text) + `RaceOpponentSummary` (threat tier, why-it-matters, issue contrasts) | `RaceOpponentResearch` → sourced `RaceOpponentFinding` → `RaceOpponentContrast` |
-| Sourcing bar | relaxed — structures already-collected text | **sourced-or-silent**: every finding/contrast carries a `source_url` + extract, grounded by the QA gate |
-| What renders it | the live `/dashboard/race-opponent` page (list, threat tiers, issue contrasts) | `OpponentResearch` / contrasts UI (self-research front door, fair-line review) |
-| Routes | `collect`, `opponents/manual`, `get` | `self-research/*`, `opponents/identify·research·profile·activity`, `contrasts/*` |
-| Self-research gate | **no** (manual entry is the candidate's own input) — except `collect`, which is the functional trigger and IS gated | **yes** — hard 403 until the candidate's self-research pass completes |
+|                    | **Relaxed path** (P2/P3/P4)                                                                                         | **Strict engine** (P1)                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Experiments        | `race_opponent_collection` → `race_opponent_summary` → `race_opponent_actions`                                      | `self_research` → `opponent_research`                                                                   |
+| What it produces   | `RaceOpponent` (raw collected text) + `RaceOpponentSummary` (threat tier, why-it-matters, issue contrasts)          | `RaceOpponentResearch` → sourced `RaceOpponentFinding` → `RaceOpponentContrast`                         |
+| Sourcing bar       | relaxed — structures already-collected text                                                                         | **sourced-or-silent**: every finding/contrast carries a `source_url` + extract, grounded by the QA gate |
+| What renders it    | the live `/dashboard/race-opponent` page (list, threat tiers, issue contrasts)                                      | `OpponentResearch` / contrasts UI (self-research front door, fair-line review)                          |
+| Routes             | `collect`, `opponents/manual`, `get`, `field` (free)                                                                | `self-research/*`, `opponents/identify·research·profile·activity`, `contrasts/*`                        |
+| Self-research gate | **no** (manual entry is the candidate's own input) — except `collect`, which is the functional trigger and IS gated | **yes** — hard 403 until the candidate's self-research pass completes                                   |
 
 The page the candidate actually sees today renders the **relaxed** path. The strict
 engine is the sourced contrast system; it stays the untouched "v1" engine. When you
@@ -28,29 +28,36 @@ change "opponent research", be explicit about which one.
 
 ## Key files
 
-| File | Role |
-|------|------|
-| `raceOpponent.controller.ts` | All routes (`campaigns/mine/race-opponent`). HTTP only; gating + service dispatch. Heavily commented — the routes are the spec. |
-| `raceOpponent.constants.ts` | Experiment-type strings, `MAX_*_ATTEMPTS` caps, `CONTRAST_ALLOWED_CATEGORIES`, `CONTRAST_INFLATION_TERMS`, `DATASET_SOURCE_SCHEMES` |
-| `services/raceOpponent.service.ts` | **Relaxed path** + the module's `assertAccess` (Pro). `collect` / `collectManual` / `get`; dispatches the chain and reads the summary |
-| `services/raceOpponentRun.ts` | One chain link's newest run and its in-flight check, read from BOTH engine tables (dispatch is the only switch-picked path), and the one status vocabulary both map onto |
-| `services/raceOpponentPersist.service.ts` | The chain's writes, shared by both engines' completion paths |
-| `services/opponentResearch.service.ts` | **Strict engine** dispatch: `identify` / `start` / `profile`; builds `candidate_platform` from `Website.content.about` (NOT CampaignStory — see ENG-10607) |
-| `services/selfResearch.service.ts` | Strict engine front door: `start` / `status` / `report` of the candidate's own pass |
-| `services/selfResearchGate.service.ts` | The hard 403 gate (PRD Requirement B). `assertSelfResearchComplete` |
-| `services/contrastEngine.service.ts` | Pairs findings with the candidate's positions into contrasts; category allowlist enforced |
-| `services/contrastTone.service.ts` | Deterministic inflation-term strip; a draft that still reads near-the-line routes to fair-line review |
-| `services/contrastReviewVerdict.service.ts` | Reviewer (Campaign Success, admin-only) applies the fair-line verdict |
-| `services/contrastRouting.service.ts` | Route an approved contrast into **Website issues** (legacy: Campaign Story) or a draft texting Outreach — DRAFT only, never sends |
-| `services/contrastEdit.service.ts` | Candidate edits draft contrast text before routing |
-| `services/raceOpponentActivity.service.ts` | "What's new" finding stream; advances `lastViewedAt` |
-| `services/opponentResearchSchedule.service.ts` | `opponentResearchRefreshDaily` pg-boss schedule (Pro campaigns), one `opponentResearchRedispatch` job per row; dispatches `opponent_research` |
-| `services/*Persist.service.ts` | Persist helpers exported for reuse (`RaceOpponentPersistService`, `RaceOpponentResearchPersistService`) |
+| File                                           | Role                                                                                                                                                                     |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `raceOpponent.controller.ts`                   | All routes (`campaigns/mine/race-opponent`). HTTP only; gating + service dispatch. Heavily commented — the routes are the spec.                                          |
+| `raceOpponent.constants.ts`                    | Experiment-type strings, `MAX_*_ATTEMPTS` caps, `CONTRAST_ALLOWED_CATEGORIES`, `CONTRAST_INFLATION_TERMS`, `DATASET_SOURCE_SCHEMES`                                      |
+| `services/raceOpponent.service.ts`             | **Relaxed path** + the module's `assertAccess` (Pro). `collect` / `collectManual` / `get`; dispatches the chain and reads the summary                                    |
+| `services/raceOpponentRun.ts`                  | One chain link's newest run and its in-flight check, read from BOTH engine tables (dispatch is the only switch-picked path), and the one status vocabulary both map onto |
+| `services/raceOpponentPersist.service.ts`      | The chain's writes, shared by both engines' completion paths                                                                                                             |
+| `services/opponentResearch.service.ts`         | **Strict engine** dispatch: `identify` / `start` / `profile`; builds `candidate_platform` from `Website.content.about` (NOT CampaignStory — see ENG-10607)               |
+| `services/selfResearch.service.ts`             | Strict engine front door: `start` / `status` / `report` of the candidate's own pass                                                                                      |
+| `services/selfResearchGate.service.ts`         | The hard 403 gate (PRD Requirement B). `assertSelfResearchComplete`                                                                                                      |
+| `services/contrastEngine.service.ts`           | Pairs findings with the candidate's positions into contrasts; category allowlist enforced                                                                                |
+| `services/contrastTone.service.ts`             | Deterministic inflation-term strip; a draft that still reads near-the-line routes to fair-line review                                                                    |
+| `services/contrastReviewVerdict.service.ts`    | Reviewer (Campaign Success, admin-only) applies the fair-line verdict                                                                                                    |
+| `services/contrastRouting.service.ts`          | Route an approved contrast into **Website issues** (legacy: Campaign Story) or a draft texting Outreach — DRAFT only, never sends                                        |
+| `services/contrastEdit.service.ts`             | Candidate edits draft contrast text before routing                                                                                                                       |
+| `services/raceOpponentActivity.service.ts`     | "What's new" finding stream; advances `lastViewedAt`                                                                                                                     |
+| `services/opponentResearchSchedule.service.ts` | `opponentResearchRefreshDaily` pg-boss schedule (Pro campaigns), one `opponentResearchRedispatch` job per row; dispatches `opponent_research`                            |
+| `services/*Persist.service.ts`                 | Persist helpers exported for reuse (`RaceOpponentPersistService`, `RaceOpponentResearchPersistService`)                                                                  |
 
 ## Routes + gating
 
 Every route is owner-scoped (`@UseCampaign`) and gated by **`assertAccess`**
-(Pro). On top of that:
+(Pro), except `GET field`: the free preview's list of who else filed for the
+seat. It reads the race's candidacies from the election database
+(`CandidaciesService.findFieldByBrHashId`, keyed by `details.raceId`) and
+returns name, party and incumbency only (`RaceFieldResponseSchema`), never
+contact columns, and dispatches nothing. It leaves out the candidate's own
+candidacy by `User.personId` (matched to `gpCandidateId` or `personId`), and by
+name while `personId` is null. No race, or no race match, is an empty list. On
+top of that:
 
 - `collect`, `opponents/identify·research·profile·activity`,
   `contrasts/generate·route·edit` also call
@@ -127,7 +134,7 @@ is evidence that did not reach the summary.
 **The chain's readers are two-way, not switch-picked.** `raceOpponentRun.ts`'s
 `latestChainRun` and `findInFlightChainRun` query `AgentRun` and `ExperimentRun`
 both and take the newer one, instead of choosing a table from `runsOnGpApi`. The
-switch still decides where a *new* run is dispatched; it never decides where a
+switch still decides where a _new_ run is dispatched; it never decides where a
 reader looks. This is the rollback promise
 (`docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md`):
 reverting this migration's `deploy/agentsOnGpApi.ts` lines only restores the PMF
@@ -164,10 +171,10 @@ self|opponent) · `RaceOpponentFinding` (sourced, `source_url` required) ·
   `CampaignStory`** (ENG-10524/10607 moved candidate issues to the Website store). Don't
   reintroduce a `campaignStory.issues` read.
 - **`routeToStory` writes to Website issues** and sets `routedWebsiteId`. `routedStoryId`
-  + `campaign_story.issues` are **legacy columns kept for rolling-deploy safety**
-  (ENG-10603 was expand-only); the destructive drop is a deferred follow-up
-  (ClickUp `86aj9z8g4`) that ships only after the expand reaches prod. Don't `select`
-  `campaign_story.issues` as a research input.
+  - `campaign_story.issues` are **legacy columns kept for rolling-deploy safety**
+    (ENG-10603 was expand-only); the destructive drop is a deferred follow-up
+    (ClickUp `86aj9z8g4`) that ships only after the expand reaches prod. Don't `select`
+    `campaign_story.issues` as a research input.
 - **The daily refresh cron dispatches `opponent_research`, not
   `race_opponent_collection`** — they are different experiments and never double-fire the
   relaxed collection.

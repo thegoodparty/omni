@@ -82,8 +82,8 @@ export const EVENTS = {
   // Know Your Opponent (Win). Browser-observed views and activation moments the
   // candidate drives directly: OpponentProfileViewed fires when the sourced
   // opponent Handbook renders, OpponentActivityViewed when the "what's new"
-  // activity stream renders, UpgradeViewed when a non-Pro candidate lands on the
-  // locked upgrade pitch, OpponentsManuallyAdded when the manual-entry form is
+  // activity stream renders, UpgradeViewed when a non-Pro candidate's free preview
+  // settles, OpponentsManuallyAdded when the manual-entry form is
   // submitted, and ResearchStarted when a research run starts (manual submit or
   // the auto-fired collection that follows discovery). StandoutActionsViewed
   // fires when the "N ways to stand out" cards render on the brief, and

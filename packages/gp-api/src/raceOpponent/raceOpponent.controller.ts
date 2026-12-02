@@ -26,6 +26,8 @@ import {
   ListContrastsResponseSchema,
   OpponentProfileResponse,
   OpponentProfileResponseSchema,
+  RaceFieldResponse,
+  RaceFieldResponseSchema,
   RaceOpponentReportResponse,
   RaceOpponentReportResponseSchema,
   RaceOpponentResearchStatusResponse,
@@ -133,6 +135,18 @@ export class RaceOpponentController {
     @ReqCampaign() campaign: CampaignWith<'user'>,
   ): Promise<RaceOpponentResponse> {
     return this.raceOpponent.get(campaign)
+  }
+
+  // The free preview's list of who else filed for the seat. The one read on
+  // this controller with no Pro gate: it is public filing data (name, party,
+  // incumbency), not research, and dispatches nothing.
+  @Get('field')
+  @ResponseSchema(RaceFieldResponseSchema)
+  @UseCampaign({ include: { user: true } })
+  async field(
+    @ReqCampaign() campaign: CampaignWith<'user'>,
+  ): Promise<RaceFieldResponse> {
+    return this.raceOpponent.getField(campaign)
   }
 
   @Post('self-research')

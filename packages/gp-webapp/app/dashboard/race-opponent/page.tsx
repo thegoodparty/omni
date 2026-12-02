@@ -5,7 +5,7 @@ import candidateAccess from '../shared/candidateAccess'
 import DashboardLayout from '../shared/DashboardLayout'
 import { NAV_LABELS } from '../shared/navLabels'
 import RaceOpponentList from './components/RaceOpponentList'
-import OpponentProLockedView from './components/OpponentProLockedView'
+import OpponentFreePreview from './components/OpponentFreePreview'
 import type { RaceOpponentResponse } from 'gpApi/api-endpoints'
 
 const EMPTY_RACE_OPPONENT: RaceOpponentResponse = {
@@ -58,8 +58,8 @@ export default async function Page(): Promise<React.JSX.Element> {
   await candidateAccess()
 
   const campaign = await fetchUserCampaign()
-  // Non-Pro candidates land on an in-context upgrade pitch instead of being
-  // redirected to /dashboard/pro-upgrade.
+  // A free campaign sees who filed for its seat, with the research behind the
+  // Pro gate. The preview reads the filings in the browser.
   if (!campaign?.isPro) {
     return (
       <DashboardLayout
@@ -71,8 +71,8 @@ export default async function Page(): Promise<React.JSX.Element> {
         // This replaced the feature-local PageHeader bar.
         navHeader={{ icon: 'flag', label: NAV_LABELS.knowYourOpponent }}
       >
-        <div className="flex-1 px-4 py-6 lg:px-8">
-          <OpponentProLockedView />
+        <div className="flex-1 px-4 pt-8 pb-32 lg:px-8">
+          <OpponentFreePreview />
         </div>
       </DashboardLayout>
     )
@@ -110,7 +110,7 @@ export default async function Page(): Promise<React.JSX.Element> {
       // bar tracks that itself.
       navHeader={{ icon: 'flag', label: NAV_LABELS.knowYourOpponent }}
     >
-      <div className="flex-1 px-4 py-6 lg:px-8">
+      <div className="flex-1 px-4 pt-8 pb-32 lg:px-8">
         <RaceOpponentList
           initialData={initialData}
           raceContext={raceContext}

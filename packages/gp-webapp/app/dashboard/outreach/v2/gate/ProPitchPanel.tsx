@@ -13,6 +13,7 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   DoorOpenIcon,
+  FlagIcon,
   HeadsetIcon,
   InfoIcon,
   MessageSquareIcon,
@@ -29,6 +30,7 @@ import { useContextualPlanPitch } from 'app/dashboard/shared/plan/usePlanPitch'
 import {
   GENERAL_PRO_COPY,
   GENERAL_PRO_COPY_SMS_CLOSED,
+  OPPONENT_PRO_COPY,
   PITCH_PANEL_COPY,
   PLAN_BONUS_PILL,
   PRO_COPY,
@@ -48,6 +50,7 @@ const CHANNEL_ICON: Record<
   'phone-bank': HeadsetIcon,
   'voter-data': UsersIcon,
   general: UsersIcon,
+  opponent: FlagIcon,
 }
 
 // Each channel's tint: the design's `CHANNEL_TINT`, a brand-palette 200 step
@@ -97,6 +100,14 @@ const CHANNEL_TINT: Record<
     circle: 'bg-brand-midnight-200',
     check: 'bg-brand-midnight-200/55',
   },
+  // Opponent research has no tint of its own yet, so it borrows voter
+  // data's, as general does.
+  opponent: {
+    border: 'border-brand-midnight-200',
+    header: 'bg-brand-midnight-200/45',
+    circle: 'bg-brand-midnight-200',
+    check: 'bg-brand-midnight-200/55',
+  },
 }
 
 interface ProPitchPanelProps {
@@ -125,11 +136,13 @@ export const ProPitchPanel = ({
     ? PRO_COPY_SMS_CLOSED
     : channel === 'voter-data'
       ? VOTER_DATA_PRO_COPY
-      : channel === 'general'
-        ? smsClosed
-          ? GENERAL_PRO_COPY_SMS_CLOSED
-          : GENERAL_PRO_COPY
-        : PRO_COPY[channel]
+      : channel === 'opponent'
+        ? OPPONENT_PRO_COPY
+        : channel === 'general'
+          ? smsClosed
+            ? GENERAL_PRO_COPY_SMS_CLOSED
+            : GENERAL_PRO_COPY
+          : PRO_COPY[channel]
   const pitch = planPitch.enabled
     ? withPlanPriceBullet(baseCopy, planPitch)
     : baseCopy

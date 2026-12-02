@@ -26,6 +26,7 @@ const build = (prisma: Record<string, unknown>) => {
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
   )
   Object.defineProperty(service, '_prisma', { value: prisma, writable: true })
   Object.defineProperty(service, 'logger', {
@@ -49,6 +50,7 @@ const buildWith = (
     raceContext as never,
     {} as never,
     districtResolver as never,
+    {} as never,
   )
   Object.defineProperty(service, '_prisma', { value: prisma, writable: true })
   Object.defineProperty(service, 'logger', {
@@ -222,6 +224,7 @@ describe('race opponent chain engine switch', () => {
       { dispatchRun } as never,
       { run } as never,
       { getRaceContext: vi.fn().mockResolvedValue({}) } as never,
+      {} as never,
       {} as never,
       {} as never,
     )
