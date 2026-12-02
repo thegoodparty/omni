@@ -38,6 +38,13 @@ export class ScaleToWinBaseConfig {
     return { username: S2W_API_KEY_ID, password: S2W_API_KEY_SECRET }
   }
 
+  // Whether credentials and subaccount would resolve, without throwing. The
+  // sweep checks this once a run, so a deploy with no keys skips the run
+  // instead of stopping every row on the missing-key error.
+  get isConfigured(): boolean {
+    return !isVendorLive('scaleToWin') || this.hasKeys
+  }
+
   get subaccountId(): string {
     if (!isVendorLive('scaleToWin')) return S2W_MOCK_SUBACCOUNT_ID
     const { S2W_SUBACCOUNT_ID } = process.env

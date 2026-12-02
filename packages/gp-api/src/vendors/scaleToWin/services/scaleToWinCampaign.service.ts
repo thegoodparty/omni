@@ -30,6 +30,10 @@ export type CopyCampaignInput = {
 export class ScaleToWinCampaignService {
   constructor(private readonly http: ScaleToWinHttpService) {}
 
+  get isConfigured(): boolean {
+    return this.http.isConfigured
+  }
+
   async copy(
     templateId: string,
     input: CopyCampaignInput,

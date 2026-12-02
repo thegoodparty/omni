@@ -1,4 +1,5 @@
 import { HttpStatus } from '@nestjs/common'
+import { addHours } from 'date-fns'
 import { Readable } from 'stream'
 import {
   afterEach,
@@ -19,6 +20,7 @@ import {
   VendorMockVendor,
 } from '@/generated/prisma'
 import {
+  appEnvOverrides,
   disableVendorCrons,
   useAppEnvOverrides,
 } from '@/shared/test-utils/appEnvOverrides'
@@ -27,6 +29,7 @@ import { VendorMockRecordService } from '@/vendorMocks/vendorMockRecord.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import * as templatesConfig from '@/vendors/scaleToWin/config/templates.config'
 import { ScaleToWinBaseConfig } from '@/vendors/scaleToWin/config/scaleToWinBaseConfig'
+import type { ScaleToWinCampaignStatus } from '@/vendors/scaleToWin/schemas/scaleToWinCampaign.schema'
 import { ScaleToWinCampaignService } from '@/vendors/scaleToWin/services/scaleToWinCampaign.service'
 import { ScaleToWinContactsService } from '@/vendors/scaleToWin/services/scaleToWinContacts.service'
 import { ScaleToWinApiError } from '@/vendors/scaleToWin/services/scaleToWinHttp.service'
@@ -116,6 +119,42 @@ const erroredEvents = () =>
   track.mock.calls.filter(
     ([, event]) => event === EVENTS.Contacts.CivicPanelWaveErrored,
   )
+
+const waveSentEvents = () =>
+  track.mock.calls.filter(
+    ([, event]) => event === EVENTS.Contacts.CivicPanelWaveSent,
+  )
+
+// The real client, pointed at the test app's own Scale to Win mock: the test
+// app listens on a random port while vendorBaseUrl points at localhost:3000,
+// so the origin is the one thing substituted.
+const useMockOrigin = () => {
+  const origin = String(service.client.defaults.baseURL)
+  vi.spyOn(ScaleToWinBaseConfig.prototype, 'baseUrl', 'get').mockReturnValue(
+    `${origin}/v1/vendor-mocks/scaleToWin`,
+  )
+  return origin
+}
+
+const managedWave = async (outreachId: number) => {
+  const enrollment = await service.prisma.managedCivicPanel.create({
+    data: {
+      organizationSlug: slug,
+      inviteMessage: 'Join my civic panel.',
+      consentVersion: 'v1',
+      approvedAt: new Date(),
+      goalMembers: 3,
+    },
+  })
+  const wave = await service.prisma.managedPanelWave.create({
+    data: { enrollmentId: enrollment.id, wave: 2, sentAt: new Date() },
+  })
+  await service.prisma.outreach.update({
+    where: { id: outreachId },
+    data: { managedPanelWaveId: wave.id },
+  })
+  return wave
+}
 
 describe('S2wPanelWaveSweepService.transition', () => {
   it('lets one of two concurrent moves from the same step win', async () => {
@@ -304,6 +343,7 @@ describe('s2wPanelWaveSweep', () => {
   })
 
   it('only watches a needs-human row and writes nothing to Scale to Win', async () => {
+    useMockOrigin()
     const copied = await service.client.post(
       `${MOCK_CAMPAIGNS}/7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f/copy`,
       {
@@ -410,6 +450,33 @@ describe('s2wPanelWaveSweep', () => {
 
     expect(step).not.toHaveBeenCalled()
   })
+
+  it('skips the whole run, stopping no row, when the keys are unset', async () => {
+    appEnvOverrides.VENDOR_MODE = 'live'
+    vi.stubEnv('S2W_API_KEY_ID', '')
+    vi.stubEnv('S2W_API_KEY_SECRET', '')
+    vi.stubEnv('S2W_SUBACCOUNT_ID', '')
+    const pending = await handoff()
+    const stopped = await handoff({
+      apiStep: OutreachHandoffApiStep.checked,
+      apiCampaignId: 'campaign-1',
+      needsHumanAt: new Date(),
+      needsHumanReason: 'hours_mismatch',
+    })
+    const build = vi.spyOn(sweeper(), 'buildCampaign')
+    const watch = vi.spyOn(sweeper(), 'watchNeedsHuman')
+    const gauge = vi.spyOn(handoffMetrics, 'recordManagedPanelHandoffApiSteps')
+
+    await service.jobs.runSchedule('s2wPanelWaveSweep')
+
+    expect(build).not.toHaveBeenCalled()
+    expect(watch).not.toHaveBeenCalled()
+    expect(await reload(pending.id)).toEqual(pending)
+    expect(await reload(stopped.id)).toEqual(stopped)
+    expect(slackMessage).not.toHaveBeenCalled()
+    expect(erroredEvents()).toHaveLength(0)
+    expect(gauge).toHaveBeenCalled()
+  })
 })
 
 describe('s2wPanelWaveSweep build, load and check', () => {
@@ -440,13 +507,7 @@ describe('s2wPanelWaveSweep build, load and check', () => {
     vi.stubEnv('S2W_PREVIEW_PHONE', '+15555550199')
     records = service.app.get(VendorMockRecordService)
     campaigns = service.app.get(ScaleToWinCampaignService)
-    // The real client, pointed at the test app's own Scale to Win mock: the
-    // test app listens on a random port while vendorBaseUrl points at
-    // localhost:3000, so the origin is the one thing substituted.
-    const origin = String(service.client.defaults.baseURL)
-    vi.spyOn(ScaleToWinBaseConfig.prototype, 'baseUrl', 'get').mockReturnValue(
-      `${origin}/v1/vendor-mocks/scaleToWin`,
-    )
+    const origin = useMockOrigin()
     const contacts = service.app.get(ScaleToWinContactsService)
     const presignedPut = contacts.presignedPut.bind(contacts)
     vi.spyOn(contacts, 'presignedPut').mockImplementation(async (fileName) => {
@@ -784,5 +845,174 @@ describe('s2wPanelWaveSweep build, load and check', () => {
 
     const after = await stoppedWith(row.id, 'recipient_csv_missing')
     expect(after.apiStep).toBe(OutreachHandoffApiStep.created)
+  })
+
+  describe('watching the send', () => {
+    // Runs the pending, created and loading steps, leaving the row checked.
+    const toChecked = async () => {
+      const loading = await toLoading()
+      await sweep()
+      const checked = await reload(loading.id)
+      expect(checked.apiStep).toBe(OutreachHandoffApiStep.checked)
+      return checked
+    }
+
+    const setStatus = (
+      row: { apiCampaignId: string | null },
+      status: ScaleToWinCampaignStatus,
+    ) => records.setScaleToWinCampaignStatus(campaignIdOf(row), status)
+
+    it('records a send a person started, dates the window and fires Wave Sent once', async () => {
+      const start = vi.spyOn(campaigns, 'start')
+      const sendFull = vi.spyOn(campaigns, 'sendFull')
+      const row = await toChecked()
+      const wave = await managedWave(row.outreachId)
+      await setStatus(row, 'INITIAL_SEND_RUNNING')
+      const before = new Date()
+
+      await sweep()
+
+      const sent = await reload(row.id)
+      expect(sent.apiStep).toBe(OutreachHandoffApiStep.sent)
+      expect(sent.needsHumanAt).toBeNull()
+      if (!sent.sentAt) throw new Error('The row has no sentAt')
+      expect(sent.sentAt >= before).toBe(true)
+      const after = await service.prisma.managedPanelWave.findUniqueOrThrow({
+        where: { id: wave.id },
+      })
+      expect(after.replyWindowEndsAt).toEqual(addHours(sent.sentAt, 48))
+      expect(after.sentAt).toEqual(wave.sentAt)
+      await vi.waitFor(() => expect(waveSentEvents()).toHaveLength(1))
+      expect(waveSentEvents()[0]?.[2]).toMatchObject({
+        organizationSlug: slug,
+        wave: 2,
+        handoff: 'api',
+        loadedCount: RECIPIENTS,
+        removedCount: 0,
+      })
+
+      await setStatus(row, 'INITIAL_SEND_COMPLETE')
+      await sweep()
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(waveSentEvents()).toHaveLength(1)
+      expect(await campaignRoutes(campaignIdOf(row))).toEqual([
+        'copy',
+        'csv-upload',
+        'preview-messages',
+      ])
+      expect(start).not.toHaveBeenCalled()
+      expect(sendFull).not.toHaveBeenCalled()
+    })
+
+    it('fires one Wave Sent from two concurrent runs', async () => {
+      const row = await toChecked()
+      await managedWave(row.outreachId)
+      await setStatus(row, 'INITIAL_SEND_COMPLETE')
+
+      await Promise.all([sweeper().sweep(), sweeper().sweep()])
+
+      expect((await reload(row.id)).apiStep).toBe(OutreachHandoffApiStep.sent)
+      await vi.waitFor(() => expect(waveSentEvents()).toHaveLength(1))
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(waveSentEvents()).toHaveLength(1)
+    })
+
+    it.each(['DRAFT', 'INITIAL_SEND_SCHEDULED'] as const)(
+      'keeps watching a %s campaign',
+      async (status) => {
+        const row = await toChecked()
+        await setStatus(row, status)
+
+        await sweep()
+
+        const after = await reload(row.id)
+        expect(after.apiStep).toBe(OutreachHandoffApiStep.checked)
+        expect(after.needsHumanAt).toBeNull()
+        expect(after.sentAt).toBeNull()
+      },
+    )
+
+    it.each(['ARCHIVED', 'INITIAL_SEND_CANCELING'] as const)(
+      'stops a %s campaign as canceled',
+      async (status) => {
+        const row = await toChecked()
+        await setStatus(row, status)
+
+        await sweep()
+
+        const after = await stoppedWith(row.id, 'campaign_canceled')
+        expect(after.apiStep).toBe(OutreachHandoffApiStep.checked)
+        expect(after.sentAt).toBeNull()
+        expect(lastSlackText()).toContain('Reason: campaign_canceled')
+      },
+    )
+
+    it('records a stopped wave a person sent by hand, writing nothing to Scale to Win', async () => {
+      const row = await toLoading()
+      await records.setScaleToWinLoadResult(campaignIdOf(row), {
+        ...NO_SKIPS,
+        nContacts: RECIPIENTS - 2,
+        nInvalid: 1,
+      })
+      await sweep()
+      const stopped = await stoppedWith(row.id, 'count_mismatch')
+      const routes = await campaignRoutes(campaignIdOf(row))
+      await managedWave(row.outreachId)
+      await setStatus(row, 'INITIAL_SEND_RUNNING')
+
+      await sweep()
+
+      const after = await reload(row.id)
+      expect(after.apiStep).toBe(OutreachHandoffApiStep.sent)
+      expect(after.sentAt).not.toBeNull()
+      expect(after.needsHumanAt).toEqual(stopped.needsHumanAt)
+      expect(await campaignRoutes(campaignIdOf(row))).toEqual(routes)
+      await vi.waitFor(() => expect(waveSentEvents()).toHaveLength(1))
+      expect(waveSentEvents()[0]?.[2]).toMatchObject({
+        handoff: 'api',
+        loadedCount: null,
+        removedCount: null,
+      })
+    })
+
+    it('leaves a stopped wave to the person when its campaign is gone', async () => {
+      const row = await handoff({
+        apiStep: OutreachHandoffApiStep.checked,
+        apiCampaignId: '5d0c1b2a-3e4f-4a5b-8c6d-7e8f9a0b1c2d',
+        needsHumanAt: new Date(),
+        needsHumanReason: 'hours_mismatch',
+      })
+
+      const { deadLetters } = await service.jobs.runSchedule(
+        's2wPanelWaveSweep',
+        { allowDeadLetters: true },
+      )
+
+      expect(deadLetters).toEqual([])
+      expect(await reload(row.id)).toEqual(row)
+      expect(slackMessage).not.toHaveBeenCalled()
+    })
+
+    it('leaves a stopped wave alone while its campaign is unsent', async () => {
+      const row = await toChecked()
+      await sweeper().stop(row, 'hours_mismatch')
+
+      await sweep()
+
+      const after = await reload(row.id)
+      expect(after.apiStep).toBe(OutreachHandoffApiStep.checked)
+      expect(after.sentAt).toBeNull()
+    })
+
+    it('records the send of a wave with no managed panel without Wave Sent', async () => {
+      const row = await toChecked()
+      await setStatus(row, 'INITIAL_SEND_RUNNING')
+
+      await sweep()
+
+      expect((await reload(row.id)).apiStep).toBe(OutreachHandoffApiStep.sent)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(waveSentEvents()).toHaveLength(0)
+    })
   })
 })

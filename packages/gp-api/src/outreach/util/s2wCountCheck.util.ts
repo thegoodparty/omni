@@ -1,17 +1,20 @@
+import { z } from 'zod'
 import { ScaleToWinLoadResult } from '@/vendors/scaleToWin/schemas/scaleToWinContacts.schema'
 
 // The most of a wave's list Scale to Win may drop (invalid, duplicate,
 // opted out, landline, ...) before a person has to look. Tuned in ENG-11751.
 export const S2W_MAX_SKIPPED_SHARE = 0.25
 
-export type S2wLoadSkips = {
-  nInvalid: number
-  nDuplicates: number
-  nOptOuts: number
-  nNotSubscribed: number
-  nLandlines: number
-  nFilteredOut: number
-}
+export const S2wLoadSkipsSchema = z.object({
+  nInvalid: z.number().int(),
+  nDuplicates: z.number().int(),
+  nOptOuts: z.number().int(),
+  nNotSubscribed: z.number().int(),
+  nLandlines: z.number().int(),
+  nFilteredOut: z.number().int(),
+})
+
+export type S2wLoadSkips = z.infer<typeof S2wLoadSkipsSchema>
 
 export type S2wCountCheckFailure =
   | 'count_over'

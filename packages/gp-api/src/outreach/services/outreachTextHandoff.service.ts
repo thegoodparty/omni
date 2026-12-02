@@ -48,13 +48,16 @@ export class OutreachTextHandoffService extends createPrismaBase(
   }
 
   /**
-   * Flags to a person every agent row with no replies well past its reply
-   * window, and counts the rows that need one. Returns the outreach ids flagged.
+   * Flags to a person every agent or api row with no replies well past its
+   * reply window, and counts the rows that need one. Returns the outreach ids
+   * flagged.
    */
   async markOverdue(now: Date): Promise<number[]> {
     const due = await this.model.findMany({
       where: {
-        handler: OutreachHandoffHandler.agent,
+        handler: {
+          in: [OutreachHandoffHandler.agent, OutreachHandoffHandler.api],
+        },
         status: OutreachHandoffStatus.queued,
         needsHumanAt: null,
         sendAt: { lte: subHours(now, OVERDUE_AFTER_SEND_HOURS) },

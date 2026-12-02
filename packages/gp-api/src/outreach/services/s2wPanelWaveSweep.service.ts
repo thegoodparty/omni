@@ -19,6 +19,7 @@ import {
   expectedTextingHoursZone,
   resolveTemplateCampaignId,
 } from '@/vendors/scaleToWin/config/templates.config'
+import { ScaleToWinCampaignStatus } from '@/vendors/scaleToWin/schemas/scaleToWinCampaign.schema'
 import { ScaleToWinCampaignService } from '@/vendors/scaleToWin/services/scaleToWinCampaign.service'
 import { ScaleToWinContactsService } from '@/vendors/scaleToWin/services/scaleToWinContacts.service'
 import { ScaleToWinApiError } from '@/vendors/scaleToWin/services/scaleToWinHttp.service'
@@ -31,6 +32,7 @@ import {
 import { recordManagedPanelHandoffApiSteps } from '../observability/managedPanelHandoff.metrics'
 import { resolveBucket } from '../util/outreachTextCsvLocation.util'
 import { checkS2wLoadCounts } from '../util/s2wCountCheck.util'
+import { OutreachPanelRepliesService } from './outreachPanelReplies.service'
 
 // Dev and prod only, as the overdue sweep: every preview stack runs its own
 // copy of the schedule, and all of them at once would drive one vendor
@@ -50,6 +52,18 @@ const US_PHONE_NUMBER = /^\+1\d{10}$/
 // loadSkips holds this between an interrupted load's one re-upload and the
 // count check, which overwrites it with the per-reason skip counts.
 const ReuploadMarkerSchema = z.object({ reuploads: z.number().int() })
+
+// The initial send has begun, whether a person clicked Send or gp-api called
+// send-full.
+const SEND_BEGUN_STATUSES = new Set<ScaleToWinCampaignStatus>([
+  'INITIAL_SEND_RUNNING',
+  'INITIAL_SEND_COMPLETE',
+])
+// Archived, or a send being canceled, before the watch saw it begin.
+const CANCELED_STATUSES = new Set<ScaleToWinCampaignStatus>([
+  'ARCHIVED',
+  'INITIAL_SEND_CANCELING',
+])
 
 export type ApiHandoffRow = OutreachTextHandoff
 
@@ -97,6 +111,7 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
     private readonly s3: S3Service,
     private readonly campaigns: ScaleToWinCampaignService,
     private readonly contacts: ScaleToWinContactsService,
+    private readonly panelReplies: OutreachPanelRepliesService,
   ) {
     super()
   }
@@ -122,14 +137,21 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
       },
       orderBy: [{ sendAt: Prisma.SortOrder.asc }, { id: Prisma.SortOrder.asc }],
     })
+    // A deploy with no keys would stop every row on the missing-key error,
+    // one Slack post each, so the whole run waits for the keys instead.
+    if (rows.length > 0 && !this.campaigns.isConfigured) {
+      this.logger.warn(
+        { rows: rows.length },
+        'Scale to Win sweep skipped: S2W_API_KEY_ID, S2W_API_KEY_SECRET ' +
+          'or S2W_SUBACCOUNT_ID is unset',
+      )
+      await this.recordStepCounts()
+      return
+    }
     const retry: string[] = []
     for (const row of rows) {
-      if (row.needsHumanAt) {
-        await this.watchNeedsHuman(row)
-        continue
-      }
       try {
-        await this.advance(row)
+        await (row.needsHumanAt ? this.watchNeedsHuman(row) : this.advance(row))
       } catch (err) {
         // The 60 a minute limit is shared by the whole account, so a throttle
         // ends the run. A 5xx or timeout may belong to this row alone, so the
@@ -255,10 +277,10 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
     return true
   }
 
-  // Each step moves its row only through transition() or stop(). Nothing
-  // from pending to checked calls start or send-full: a started send can't
-  // be canceled through the API, so a shadow row ends at checked and a
-  // person sends it in Scale to Win.
+  // Each step moves its row only through transition(), stop() or, once
+  // Scale to Win reports the send, recordSent(). Nothing calls start or
+  // send-full: a started send can't be canceled through the API, so a shadow
+  // row ends at checked and a person sends it in Scale to Win.
 
   // pending to created: copy the zone's template with the wave's script and
   // sending number. A crash between the copy and the write leaves a draft
@@ -462,17 +484,76 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
     }
   }
 
-  afterCheck: StepHandler = () => Promise.resolve()
+  // Nothing starts an auto row yet, so a person sends every checked row by
+  // hand and the sweep only watches for it.
+  afterCheck: StepHandler = (row) => this.watchSend(row)
 
   checkStart: StepHandler = () => Promise.resolve()
 
-  sendAtSlot: StepHandler = () => Promise.resolve()
+  sendAtSlot: StepHandler = (row) => this.watchSend(row)
 
-  watchSend: StepHandler = () => Promise.resolve()
+  // checked, ready or sending to sent: read the campaign until its initial
+  // send begins. Only reads. A campaign still a draft, ready, scheduled by a
+  // person in the UI, or evaluating a partial send is watched again next
+  // run; one never sent is flagged by the hand-off overdue sweep.
+  watchSend: StepHandler = async (row) => {
+    const campaign = await this.campaigns.get(requireCampaignId(row))
+    if (SEND_BEGUN_STATUSES.has(campaign.status)) {
+      await this.recordSent(row)
+      return
+    }
+    if (CANCELED_STATUSES.has(campaign.status)) {
+      await this.stop(row, 'campaign_canceled', {
+        cause: `The campaign is ${campaign.status} in Scale to Win`,
+        adminUrl: campaign.adminUrl ?? undefined,
+      })
+    }
+  }
 
   // A person owns a stopped row, so this may only read Scale to Win (to
-  // record a send they finish by hand), never write to it.
-  watchNeedsHuman: StepHandler = () => Promise.resolve()
+  // record a send they finish by hand), never write to it. A campaign that
+  // can't be read (a person deleted it) is left to them: the stop already
+  // told them, and the row stays on the needs-human alarm.
+  watchNeedsHuman: StepHandler = async (row) => {
+    if (!row.apiCampaignId) return
+    try {
+      const campaign = await this.campaigns.get(row.apiCampaignId)
+      if (SEND_BEGUN_STATUSES.has(campaign.status)) {
+        await this.recordSent(row)
+      }
+    } catch (err) {
+      if (!(err instanceof ScaleToWinApiError) || isTransient(err)) throw err
+      this.logger.warn(
+        { err, handoffId: row.id, outreachId: row.outreachId },
+        'Scale to Win campaign of a stopped wave is unreadable',
+      )
+    }
+  }
+
+  // Any step to sent, a stopped row included: Scale to Win has sent it, so
+  // the only guard is the step the read was made at. The one run that moves
+  // the row dates the reply window and fires Wave Sent. A crash between the
+  // two leaves the window to the wave job, which dates a null window from the
+  // hand-off's sendAt, and to the replies upload, which dates it from the
+  // export.
+  private async recordSent(row: ApiHandoffRow): Promise<void> {
+    const sentAt = new Date()
+    const { count } = await this.model.updateMany({
+      where: { id: row.id, apiStep: row.apiStep },
+      data: { apiStep: OutreachHandoffApiStep.sent, sentAt },
+    })
+    if (count === 0) return
+    this.logger.info(
+      {
+        handoffId: row.id,
+        outreachId: row.outreachId,
+        step: row.apiStep,
+        stopped: row.needsHumanAt !== null,
+      },
+      'Scale to Win panel wave sent',
+    )
+    await this.panelReplies.openAgentReplyWindow(row.outreachId, sentAt)
+  }
 
   // Scale to Win asks for a retry on an interrupted load. One re-upload; a
   // second interrupt goes to a person.
@@ -664,8 +745,8 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
       `• Preview: ${built.previewSent ? 'sent' : 'skipped'}`,
       ...(built.adminUrl ? [`• Campaign: ${built.adminUrl}`] : []),
     ]
-    // Nothing starts or sends a wave yet (ENG-11749), so an auto row is sent
-    // by hand too.
+    // Nothing starts or sends a wave yet, so an auto row is sent by hand
+    // too.
     await this.slack.message(
       {
         blocks: [

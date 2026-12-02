@@ -32,7 +32,8 @@ a pg-boss retry. Any other status stops the row for a person with reason
   in-process mock and its fixed credentials. `S2W_API_KEY_ID`,
   `S2W_API_KEY_SECRET` and `S2W_SUBACCOUNT_ID` exist in `GP_API_DEV` only,
   until the main account has API access. A missing key throws on first use,
-  never at boot. ADR: `docs/adr/2026-12-01-dev-calls-the-scale-to-win-sandbox.md`.
+  never at boot. `isConfigured` says whether they would resolve; the sweep
+  checks it once a run and skips the run when they would not. ADR: `docs/adr/2026-12-01-dev-calls-the-scale-to-win-sandbox.md`.
 - **Schemas follow the OpenAPI spec**
   (`https://shared.app-api.scaletowin.com/api/v1-docs`). Response schemas
   require only the fields we read and leave the rest nullish
