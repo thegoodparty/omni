@@ -1,0 +1,5 @@
+/.github/CODEOWNERS @thegoodparty/gp-contrib
+/.github/workflows/analytics-approval.yml @thegoodparty/gp-contrib
+/.github/workflows/analytics-guard.yml @thegoodparty/gp-contrib
+/scripts/analytics-event-diff.ts @thegoodparty/gp-contrib
+/scripts/analytics-governance/ @thegoodparty/gp-contrib

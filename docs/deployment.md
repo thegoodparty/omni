@@ -464,28 +464,31 @@ locks, and a retry on top of a half-applied run is not idempotent (see
 
 ### Analytics guard
 
-`.github/workflows/analytics-guard.yml` runs `governance_guard.py` (DATA-2432) on every
-PR, with no path filter, and posts or updates one PR comment naming the exact fix. The
-workflow's top-level `env:` sets `GOVERNANCE_GUARD_MODE` (`block` | `warn` | `off`),
-whether a blocking finding fails the check or only warns, and `GOVERNANCE_GUARD_ALERT`,
-who gets cc'd in the comment when the guard itself errors. Changing either is a one-line
-PR; that PR runs against its own edited workflow, so the guard never blocks the change
-that turns it down. The job never fails a
-PR for a mechanical reason: a failed uv setup or `uv sync` makes the guard report that it
-could not run and skips the runbooks suite with a warning, a comment-posting failure only
-warns, and `off` prints a warning and checks nothing. The full report (or the error)
-always goes to the job summary too, because the comment is capped at 60,000 characters.
-The guard step also passes `--judge-choices` and `ANTHROPIC_PRODUCT_ANALYTICS_API_KEY`
-(as `ANTHROPIC_API_KEY`) for the model-judged choice check (`choice_judge.py`), which only
-ever warns. Without the key (fork and Dependabot PRs) it says in the comment footer that it
-was skipped, rather than reading as clean.
-OKR legs come from the vendored sem copy at the PR's merge base, not the PR's own copy. A
-stacked PR whose base branch was deleted (because the PR under it merged) is compared
-against the base commit GitHub recorded on the PR, fetched by SHA, instead of erroring out
-unchecked. The
-runbooks suite (only when `packages/runbooks` changed) runs in the same job; its guard
-replay tests fail, rather than skip, when the Actions checkout is missing the history
-they replay against, since a skipped acceptance test would otherwise read as a pass.
+`.github/workflows/analytics-guard.yml` runs the deterministic TypeScript guard for
+all PRs. It requires a new human-confirmed `intents:` entry for each detected event
+change and retains the existing OKR and dead-listing protections. It checks the PR's
+Git objects using the base branch's guard. A guard error fails the check; a comment
+failure does not. The job summary always includes the result.
+
+`GOVERNANCE_GUARD_MODE` controls blocking (`block` | `warn` | `off`). The scheduled
+Python monitoring workflow and its report builders are independent of the merge check.
+`Analytics Governance Tests` runs the TypeScript fixtures and historical replays when
+the gate changes. `Runbooks Tests` still runs Python tests on runbooks changes.
+
+### Analytics approval
+
+`Analytics Approval` reruns when a PR changes or a review is submitted or dismissed.
+The TypeScript evaluator and the list of active key-metric events come from the base
+branch. Only a changed protected event needs a designated Product or Analytics reviewer
+to approve the current head. The PR author cannot satisfy this check.
+
+Before requiring `Analytics Approval` on `main`, enable **Require review from Code Owners**
+in the `main` ruleset. `.github/CODEOWNERS` protects both merge workflows and their
+TypeScript code. Without this rule a PR could edit its workflow to report success.
+This ownership rule does not require code-owner review on ordinary event edits.
+Set `ANALYTICS_APPROVERS` to the comma-separated GitHub logins of the designated reviewers.
+Verify the check passes after an eligible approval and fails again after dismissal or a
+new commit, then add `Analytics Approval` to the required checks.
 
 ### Dependency caching
 

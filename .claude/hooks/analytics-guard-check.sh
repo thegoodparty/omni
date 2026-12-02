@@ -9,15 +9,11 @@
 set -uo pipefail
 
 payload="$(cat)"
-file_path="$(printf '%s' "$payload" | python3 -c '
-import json, sys
-try:
-    d = json.load(sys.stdin)
-except Exception:
-    print(""); sys.exit(0)
-i = d.get("tool_input") or {}
-r = d.get("tool_response") or {}
-print(i.get("file_path") or (r.get("filePath") if isinstance(r, dict) else "") or "")
+file_path="$(printf '%s' "$payload" | node -e '
+try {
+  const data = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+  console.log(data.tool_input?.file_path || data.tool_response?.filePath || "")
+} catch {}
 ' 2>/dev/null)"
 [ -n "$file_path" ] || exit 0
 # The root comes from the edited file, not from this script: settings are shared across
@@ -28,13 +24,12 @@ file_dir="$(cd "$(dirname "$file_path")" 2>/dev/null && pwd -P)" || exit 0
 file_path="$file_dir/$(basename "$file_path")"
 REPO_ROOT="$(git -C "$file_dir" rev-parse --show-toplevel 2>/dev/null)"
 [ -n "$REPO_ROOT" ] || exit 0
-PY_DIR="$REPO_ROOT/packages/runbooks/scripts/python"
+GUARD="$REPO_ROOT/scripts/analytics-governance/governance-guard.ts"
 rel="${file_path#"$REPO_ROOT"/}"
 
 emit_context() {
-  python3 -c '
-import json, sys
-print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": sys.argv[1]}}))' "$1"
+  node -e '
+console.log(JSON.stringify({hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: process.argv[1]}}))' "$1"
 }
 
 case "$rel" in
@@ -54,7 +49,7 @@ case "$rel" in
   *) exit 0 ;;
 esac
 
-# uv and argparse exit 2 as well, so a 2 is only a block when the guard's own json says so.
+# A 2 is only a block when the guard's own JSON says so.
 json_out="$(mktemp)"
 trap 'rm -f "$json_out"' EXIT
 export ANALYTICS_GUARD_JSON="$json_out"
@@ -63,7 +58,7 @@ if [ -n "${ANALYTICS_GUARD_CMD:-}" ]; then
   output="$(cd "$REPO_ROOT" && bash -c "$ANALYTICS_GUARD_CMD" 2>&1)"
   status=$?
 else
-  [ -d "$PY_DIR" ] || exit 0
+  [ -f "$GUARD" ] || exit 0
   base="$(git -C "$REPO_ROOT" merge-base origin/main HEAD 2>/dev/null)"
   if [ -z "$base" ]; then
     emit_context "The analytics guard could not run (no merge base with origin/main). The Analytics guard CI check will run on the PR."
@@ -83,18 +78,17 @@ else
   # quoted empty array as unbound under `set -u`, and even the `:-` fallback only
   # suppresses that error when unquoted. `limit` only ever holds bare words (no
   # spaces/globs), so skipping the quoting here is safe.
-  output="$(cd "$PY_DIR" && ${limit[@]:-} uv run --quiet governance_guard.py check \
+  output="$(cd "$REPO_ROOT" && ${limit[@]:-} npx --no-install tsx "$GUARD" check \
     --base "$base" --repo "$REPO_ROOT" --json "$json_out" 2>&1)"
   status=$?
 fi
 
 if [ "$status" = "2" ]; then
-  verdict="$(python3 -c '
-import json, sys
-try:
-    print(json.load(open(sys.argv[1])).get("status", ""))
-except Exception:
-    print("")' "$json_out" 2>/dev/null)"
+  verdict="$(node -e '
+try {
+  console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).status || "")
+} catch {}
+' "$json_out" 2>/dev/null)"
   [ "$verdict" = "block" ] || status=1
 fi
 
