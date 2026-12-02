@@ -1,5 +1,6 @@
 'use client'
 
+import { shortOutreachDate } from '../outreachDate.util'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import type {
@@ -397,8 +398,21 @@ export const SocialFlow = ({
           platforms,
         }
       : null
-  const draftName = () =>
-    name.trim() || (purpose ? surface.nameSuggestion(purpose) : '')
+  // "Write my own" names nothing, so its drafts carry the day they were
+  // started to tell them apart.
+  const draftDayRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!open) draftDayRef.current = null
+  }, [open])
+  const draftName = () => {
+    if (name.trim()) return name.trim()
+    if (!purpose) return ''
+    if (purpose !== 'custom') return surface.nameSuggestion(purpose)
+    draftDayRef.current ??= shortOutreachDate(
+      resumeDraft?.createdAt ?? new Date(),
+    )
+    return `${surface.nameSuggestion(purpose)}, ${draftDayRef.current}`
+  }
   const draftPayload = (state: SocialDraftState) => ({
     outreachType: 'socialMedia' as const,
     name: draftName(),

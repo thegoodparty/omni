@@ -1,5 +1,6 @@
 'use client'
 
+import { shortOutreachDate } from 'app/dashboard/outreach/v2/outreachDate.util'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FetchError } from 'ofetch'
@@ -1387,10 +1388,23 @@ export default function CreateListFlow({
           })),
         }
       : null
-  const draftName = () =>
-    name.trim() ||
-    (purpose ? purposeNameSuggestion(purpose) : '') ||
-    DRAFT_FALLBACK_NAME
+  // "Something else" names nothing, so its drafts carry the day they were
+  // started to tell them apart.
+  const draftDayRef = useRef<string | null>(null)
+  const draftName = () => {
+    // The name step fills in the bare suggestion, which is not a name the
+    // candidate gave it.
+    if (name.trim() && (purpose !== 'custom' || nameTouched.current)) {
+      return name.trim()
+    }
+    const suggestion =
+      (purpose ? purposeNameSuggestion(purpose) : '') || DRAFT_FALLBACK_NAME
+    if (purpose !== 'custom') return suggestion
+    draftDayRef.current ??= shortOutreachDate(
+      resumeDraft?.createdAt ?? new Date(),
+    )
+    return `${suggestion}, ${draftDayRef.current}`
+  }
   const draftPayload = (state: DoorKnockingDraftState) => ({
     outreachType: 'nativeDoorKnocking' as const,
     name: draftName(),

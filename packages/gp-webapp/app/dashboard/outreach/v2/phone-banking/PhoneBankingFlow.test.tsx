@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { format } from 'date-fns'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Editor } from '@tiptap/react'
@@ -1975,6 +1976,41 @@ describe('PhoneBankingFlow saved drafts', () => {
       sheetCount: 2,
     },
     ...overrides,
+  })
+
+  it('names a write-my-own draft with the day it was started', async () => {
+    mockDraft()
+    mockSavedLists([{ id: 3, name: 'Likely Dems' }])
+    mockListDetail(10)
+    const creates: unknown[] = []
+    api.mock('POST /v1/outreach/drafts', ({ body }) => {
+      creates.push(body)
+      return { status: 200, data: draftDetail() }
+    })
+    api.mock('PUT /v1/outreach/drafts/:id', ({ body }) => {
+      creates.push(body)
+      return { status: 200, data: draftDetail() }
+    })
+    const onClose = vi.fn()
+    render(
+      <PhoneBankingFlow
+        source="outreach_page"
+        open
+        onClose={onClose}
+        savesDrafts
+      />,
+    )
+    await user.click(screen.getByText('Write my own script'))
+    await pickSavedListAndContinue('Likely Dems')
+    await screen.findAllByText('Write your call script')
+    typeScript('My own script')
+
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(creates.at(-1)).toMatchObject({
+      name: `Phone banking calls, ${format(new Date(), 'MMM d')}`,
+    })
   })
 
   it('saves a draft leaving the script step and removes it on create', async () => {

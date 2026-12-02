@@ -289,6 +289,33 @@ describe('CreateListFlow drafts', () => {
     })
   })
 
+  it('names a something-else draft with the day it was started', async () => {
+    const updates: unknown[] = []
+    api.mock('PUT /v1/outreach/drafts/:id', ({ body }) => {
+      updates.push(body)
+      return { status: 200, data: createdDraft }
+    })
+    const onClose = vi.fn()
+    const state = draftState({ purpose: 'custom', name: '' })
+    render(
+      <CreateListFlow
+        {...baseProps}
+        step="name"
+        savesDrafts
+        onClose={onClose}
+        resumeDraft={{
+          ...draftDetail(state),
+          createdAt: new Date('2026-08-11T15:00:00'),
+        }}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(updates[0]).toMatchObject({ name: 'Door knocking list, Aug 11' })
+  })
+
   it('finishes the draft with the anchor turf it creates', async () => {
     const turfs: unknown[] = []
     api.mock('POST /v1/door-knocking/turfs', ({ body }) => {
