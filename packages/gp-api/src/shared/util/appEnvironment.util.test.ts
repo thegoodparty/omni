@@ -5,10 +5,12 @@ import {
   LIVE_VENDORS,
   VENDOR_CRONS_ENABLED,
   VENDOR_MODE,
+  assertVendorModeBoot,
   resolveAppRoot,
   resolveLiveVendors,
   resolveVendorCronsEnabled,
   resolveVendorMode,
+  type MockedVendor,
   vendorBaseUrl,
 } from './appEnvironment.util'
 
@@ -100,7 +102,7 @@ describe('resolveVendorMode', () => {
     expect(resolveVendorMode('prod', undefined)).toBe('live')
   })
 
-  it('VENDOR_MODE=live on dev returns live (rollback lever)', () => {
+  it('VENDOR_MODE=live on dev returns live (local live mode)', () => {
     expect(resolveVendorMode('dev', 'live')).toBe('live')
   })
 
@@ -182,5 +184,135 @@ describe('VENDOR_CRONS_ENABLED (wired from env)', () => {
   // .env.test is non-prod and mock, so the gate is open in tests.
   it('is true in the test environment', () => {
     expect(VENDOR_CRONS_ENABLED).toBe(true)
+  })
+})
+
+describe('assertVendorModeBoot', () => {
+  const noLiveVendors = new Set<MockedVendor>()
+
+  it('passes for a deployed dev or preview that mocks every vendor', () => {
+    expect(() =>
+      assertVendorModeBoot({
+        isDeployed: true,
+        otelServiceEnvironment: 'dev',
+        vendorMode: 'mock',
+        liveVendors: new Set<MockedVendor>(['scaleToWin']),
+      }),
+    ).not.toThrow()
+    expect(() =>
+      assertVendorModeBoot({
+        isDeployed: true,
+        otelServiceEnvironment: 'preview',
+        vendorMode: 'mock',
+        liveVendors: noLiveVendors,
+      }),
+    ).not.toThrow()
+  })
+
+  it('rejects VENDOR_MODE=live on a dev deploy', () => {
+    expect(() =>
+      assertVendorModeBoot({
+        isDeployed: true,
+        otelServiceEnvironment: 'dev',
+        vendorMode: 'live',
+        liveVendors: noLiveVendors,
+      }),
+    ).toThrow('VENDOR_MODE=live is not permitted on a dev deploy')
+  })
+
+  it('rejects VENDOR_MODE=live on a preview deploy', () => {
+    expect(() =>
+      assertVendorModeBoot({
+        isDeployed: true,
+        otelServiceEnvironment: 'preview',
+        vendorMode: 'live',
+        liveVendors: noLiveVendors,
+      }),
+    ).toThrow('VENDOR_MODE=live is not permitted on a preview deploy')
+  })
+
+  it.each(['peerly', 'vercel', 'route53'] as const)(
+    'rejects LIVE_VENDORS naming %s on dev',
+    (vendor) => {
+      expect(() =>
+        assertVendorModeBoot({
+          isDeployed: true,
+          otelServiceEnvironment: 'dev',
+          vendorMode: 'mock',
+          liveVendors: new Set<MockedVendor>([vendor]),
+        }),
+      ).toThrow(`LIVE_VENDORS may not name ${vendor} on a dev deploy`)
+    },
+  )
+
+  it('rejects LIVE_VENDORS naming a blocked vendor on preview', () => {
+    expect(() =>
+      assertVendorModeBoot({
+        isDeployed: true,
+        otelServiceEnvironment: 'preview',
+        vendorMode: 'mock',
+        liveVendors: new Set<MockedVendor>(['peerly']),
+      }),
+    ).toThrow('LIVE_VENDORS may not name peerly on a preview deploy')
+  })
+
+  it('leaves the Scale to Win sandbox and other vendors live on dev', () => {
+    expect(() =>
+      assertVendorModeBoot({
+        isDeployed: true,
+        otelServiceEnvironment: 'dev',
+        vendorMode: 'mock',
+        liveVendors: new Set<MockedVendor>([
+          'scaleToWin',
+          'geoapify',
+          'callhub',
+          'ses',
+        ]),
+      }),
+    ).not.toThrow()
+  })
+
+  it('leaves prod alone', () => {
+    expect(() =>
+      assertVendorModeBoot({
+        isDeployed: true,
+        otelServiceEnvironment: 'prod',
+        vendorMode: 'live',
+        liveVendors: new Set<MockedVendor>(['peerly', 'vercel', 'route53']),
+      }),
+    ).not.toThrow()
+  })
+
+  it('leaves a deploy with no known non-prod environment alone', () => {
+    expect(() =>
+      assertVendorModeBoot({
+        isDeployed: true,
+        otelServiceEnvironment: undefined,
+        vendorMode: 'live',
+        liveVendors: noLiveVendors,
+      }),
+    ).not.toThrow()
+    expect(() =>
+      assertVendorModeBoot({
+        isDeployed: true,
+        otelServiceEnvironment: 'test',
+        vendorMode: 'live',
+        liveVendors: noLiveVendors,
+      }),
+    ).not.toThrow()
+  })
+
+  it('leaves a local process alone, so a script can drive live vendors', () => {
+    // scripts/email-dev-e2e.ts boots an app context with these values against
+    // real dev SES; it never goes through main.ts, but a local server with the
+    // same env must also start.
+    expect(() =>
+      assertVendorModeBoot({
+        isDeployed: false,
+        otelServiceEnvironment: 'dev',
+        vendorMode: 'live',
+        liveVendors: noLiveVendors,
+      }),
+    ).not.toThrow()
   })
 })

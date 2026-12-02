@@ -53,9 +53,11 @@ if (!VENDOR_CRONS_ENABLED) {
 `VENDOR_CRONS_ENABLED = IS_PROD_DEPLOY || VENDOR_MODE === 'mock'`. It is true on
 prod (real vendors), true wherever the vendors are mocked (previews, local, and
 dev by default, so a human can drive robocall, P2P and 10DLC flows end to end),
-and false on a non-prod deploy that has been put back in live mode with
-`VENDOR_MODE=live` (the rollback lever), where a real call would spend real
-budget. `LIVE_VENDORS` (dev only) turns single vendors live without touching
+and false wherever `VENDOR_MODE=live` puts the vendors live, where a real call
+would spend real budget. A Docker-built dev or preview refuses to boot in that
+mode (`assertVendorModeBoot` in the same file), so today only a local process
+that sets `OTEL_SERVICE_ENVIRONMENT=dev VENDOR_MODE=live` reaches that branch.
+`LIVE_VENDORS` (dev only) turns single vendors live without touching
 `VENDOR_MODE`, so the gate stays open there and a job calling that vendor
 reaches its live API. List only a vendor whose dev keys are a sandbox. See `CvStatusPollService.runScheduledScan`. Some jobs use a feature-flag gate
 instead (`isAutomationEnabled()`, as the Serve agent dispatchers on pg-boss

@@ -3391,6 +3391,54 @@ describe('RobocallFlow', () => {
       expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
     })
 
+    it('opens a duplicate on the audience step seeded from the original, and never writes to it', async () => {
+      gateRef.set(PRO_GATE)
+      mockSavedLists()
+      mockListDetail(80)
+      const writes: string[] = []
+      api.mock('POST /v1/outreach/drafts', ({ body }) => {
+        writes.push(`create ${JSON.stringify(body)}`)
+        return { status: 200, data: draftDetail({ id: 77 }) }
+      })
+      api.mock('PUT /v1/outreach/drafts/:id', ({ params }) => {
+        writes.push(`update ${params.id}`)
+        return { status: 200, data: draftDetail({ id: Number(params.id) }) }
+      })
+
+      render(
+        <RobocallFlow
+          source="duplicate"
+          open
+          onClose={vi.fn()}
+          duplicateOf={draftDetail({ status: 'completed' })}
+        />,
+      )
+
+      expect(
+        (await screen.findAllByText('Who do you want to reach?')).length,
+      ).toBeGreaterThan(0)
+      expect(await screen.findByText('Renters in 98103')).toBeInTheDocument()
+      await user.click(
+        await screen.findByRole('button', { name: /Continue \(80\)/ }),
+      )
+
+      expect(
+        await screen.findByDisplayValue(
+          'Duplicate - Renters in 98103 robocall',
+        ),
+      ).toBeInTheDocument()
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByText('mock-pick-future'))
+      await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+      await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      await screen.findByText(/Read the script below into your microphone/)
+      expect(screen.getAllByText(/Hi, this is Alex/).length).toBeGreaterThan(0)
+      expect(screen.queryByText(/Getting your callback number/)).toBeNull()
+      expect(writes.filter((w) => w.includes('88'))).toEqual([])
+    })
+
     it('opens a cleared draft at the schedule step and converts it', async () => {
       gateRef.set(PRO_GATE)
       mockSavedLists()

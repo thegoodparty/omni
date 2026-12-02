@@ -154,6 +154,7 @@ import { SmsPreviewStep } from './SmsPreviewStep'
 import { SmsTestSendForm } from './SmsTestSendForm'
 import { SmsComposeStep, type SmsRequiredPart } from './SmsComposeStep'
 import { SmsReviewStep } from './SmsReviewStep'
+import { duplicateName } from '../duplicateOutreach'
 import { PHONE_LIST_BUILD_POLL_LIMIT } from './smsPhoneListPollLimit'
 import {
   MANAGED_PANEL_COPY,
@@ -472,6 +473,10 @@ interface SmsFlowProps {
   // A saved draft the candidate is picking back up (milestone 2). The flow
   // opens on it instead of asking the questions it already answered.
   resumeDraft?: OutreachDetail | null
+  // An outreach the candidate is copying: its list, name and message seed a
+  // new text. Unlike a resume it never writes to the original row, and its
+  // send date is not carried over.
+  duplicateOf?: OutreachDetail | null
   // Fired once a draft is written or discarded, so the hub's history reflects
   // it; the same refetch a completed send does.
   onDraftSaved?: () => Promise<void>
@@ -763,6 +768,7 @@ export const SmsFlow = ({
   openProGate = false,
   preselectedRecommendedVariant,
   resumeDraft = null,
+  duplicateOf = null,
   onDraftSaved,
   resumeStartsOnWizard = false,
   resumeCta,
@@ -1069,6 +1075,21 @@ export const SmsFlow = ({
       setResumeImageLoading(false)
     }
   }, [open, resumeImageUrl])
+  // A copy carries its original's image as a new upload: the original keeps
+  // its own, and the copy's draft saves this one like any picked image.
+  const duplicateImageUrl = duplicateOf?.imageUrl ?? null
+  useEffect(() => {
+    if (!open || !duplicateImageUrl) return
+    let cancelled = false
+    void profilePhotoFile(duplicateImageUrl).then((file) => {
+      if (cancelled || !file) return
+      setImage((current) => current ?? file)
+      setUploadedImage((current) => current ?? file)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [open, duplicateImageUrl])
   // The draft is first written once the message is written: leaving compose
   // (or its preview) saves it.
   // Null between opens, so a reopened draft's landing step is never read as
@@ -1149,7 +1170,7 @@ export const SmsFlow = ({
   // count and its Peerly phone list.
   const resumedListId = resumed
     ? (savedDraft?.voterFileFilterId ?? undefined)
-    : undefined
+    : (duplicateOf?.voterFileFilterId ?? undefined)
 
   const audience = useOutreachAudience({
     open,
@@ -1257,17 +1278,22 @@ export const SmsFlow = ({
     setStepId(
       resumeDraft
         ? 'schedule'
-        : landing === 'purpose'
-          ? 'purpose'
-          : !initialScript && isEventInvite(carriedPurpose)
-            ? 'details'
-            : landing === 'message'
-              ? 'compose'
-              : 'audience',
+        : duplicateOf
+          ? 'audience'
+          : landing === 'purpose'
+            ? 'purpose'
+            : !initialScript && isEventInvite(carriedPurpose)
+              ? 'details'
+              : landing === 'message'
+                ? 'compose'
+                : 'audience',
     )
     // A card that names its purpose as well as its words (a report back)
     // keeps that purpose, so the flow treats the send as the purpose's own.
-    setPurpose(initialPurpose ?? (initialScript ? 'custom' : carriedPurpose))
+    setPurpose(
+      initialPurpose ??
+        (initialScript || duplicateOf ? 'custom' : carriedPurpose),
+    )
     resetEventDetails()
     confirmedEventRef.current = null
     setTone('warm')
@@ -1275,14 +1301,14 @@ export const SmsFlow = ({
     // back to it edits the saved words.
     const seeded = initialScript
       ? surface.composeMessage(initialScript, null)
-      : (resumeDraft?.script ?? '').replace(/\r\n/g, '\n')
+      : ((resumeDraft ?? duplicateOf)?.script ?? '').replace(/\r\n/g, '\n')
     const seededShown = loadMessage(seeded)
     setSeededMessage(initialScript ? seededShown : null)
     setAiDraft(null)
     setAiDraftTemplate(null)
     usedImproveRef.current = false
     seedUncheckedRef.current = initialScript || null
-    setOwnWords(Boolean(initialScript || resumeDraft?.script))
+    setOwnWords(Boolean(initialScript || (resumeDraft ?? duplicateOf)?.script))
     setUndoText(null)
     setToneDrafts({})
     toneTemplatesRef.current = {}
@@ -1294,8 +1320,9 @@ export const SmsFlow = ({
     setStopPolling(false)
     setPhoneList(null)
     setPhoneListBuildFailed(false)
-    setName(resumeDraft?.name ?? '')
-    setNameEdited(Boolean(resumeDraft?.name))
+    const copiedName = duplicateOf ? duplicateName(duplicateOf.name) : null
+    setName(resumeDraft?.name ?? copiedName ?? '')
+    setNameEdited(Boolean(resumeDraft?.name ?? copiedName))
     lastAutoName.current = ''
     lastDatePart.current = ''
     // A paid draft reopens on the day and time it was planned for.
@@ -1337,6 +1364,7 @@ export const SmsFlow = ({
     initialSendDate,
     preselectedRecommendedVariant,
     resumeDraft,
+    duplicateOf,
     surface,
     landing,
     carriedPurpose,
@@ -1356,6 +1384,7 @@ export const SmsFlow = ({
     if (
       !open ||
       resumeDraft ||
+      duplicateOf ||
       !profilePhotoUrl ||
       profilePhotoAppliedRef.current === imageResetCount
     ) {
@@ -1375,7 +1404,7 @@ export const SmsFlow = ({
       if (!settled) profilePhotoAppliedRef.current = null
       settled = true
     }
-  }, [open, resumeDraft, profilePhotoUrl, imageResetCount])
+  }, [open, resumeDraft, duplicateOf, profilePhotoUrl, imageResetCount])
 
   // Object URL lifecycle for the image preview.
   useEffect(() => {
@@ -1742,6 +1771,13 @@ export const SmsFlow = ({
   }
 
   const handleSelectPurpose = (selected: SmsFlowPurpose) => {
+    // Picking the purpose already chosen keeps the message: a duplicate or a
+    // resumed draft opens on `custom` with its words, and Back then that
+    // same card must not wipe them. Robocall's handler does the same.
+    if (selected === purpose && message.trim()) {
+      setStepId(isEventInvite(selected) ? 'details' : 'audience')
+      return
+    }
     setPurpose(selected)
     setTone('warm')
     setUndoText(null)

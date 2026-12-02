@@ -13,6 +13,7 @@ office and everything either of them owns.
 | `services/winTerm.service.ts`         | A winner's term from their BallotReady office-holder record                                   |
 | `services/crmOfficeHolder.service.ts` | HubSpot Office Holder sync on every office write                                              |
 | `electedOffice.controller.ts`         | `/v1/elected-office`; `PUT /:id` with `onboardingCompletedAt` is the pledge                   |
+| `backfillOfficeHolders.cli.ts`        | One-off: Office Holders for the offices that predate the HubSpot sync. Prod only              |
 
 ## Dormant until the pledge
 

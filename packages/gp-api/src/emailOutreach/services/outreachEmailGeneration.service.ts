@@ -59,6 +59,12 @@ const LETTER_IMPROVE_RULE =
   'body2 is the second text of the same email. Polish it the same way, ' +
   'keep it consistent with body, and keep a null body2 null.'
 
+// Improve may get a draft with no subject yet, but the answer always
+// carries one.
+export const EMPTY_SUBJECT_RULE =
+  'The subject is empty. Write one: a plain, specific line under 60 ' +
+  'characters that fits the email.'
+
 @Injectable()
 export class OutreachEmailGenerationService {
   constructor(
@@ -171,6 +177,7 @@ export class OutreachEmailGenerationService {
               '"""',
               JSON.stringify(input.currentDraft),
               '"""',
+              ...(input.currentDraft.subject ? [] : [EMPTY_SUBJECT_RULE]),
               'Polish the email.',
             ].join('\n'),
           },

@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
@@ -20,6 +20,11 @@ import {
   AlertDialogTitle,
   Button,
   Card,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
   Overline,
   PhoneMessagePreview,
   Progress,
@@ -42,6 +47,8 @@ import {
   Loader2Icon,
   RadioIcon,
   CircleSlashIcon,
+  CopyIcon,
+  MoreHorizontalIcon,
   ReceiptIcon,
   ShieldCheckIcon,
   Trash2Icon,
@@ -118,11 +125,18 @@ import {
   DRAFT_FOOTER_LABELS,
   continueLabel,
   draftFooterAction,
+  CANCEL_COPY,
+  lifecycleOf,
   listDetailsFooterMode,
-  type ListDetailsLifecycle,
 } from './listDetails/footerMode'
 import { FollowUpOutstandingSection } from './FollowUpOutstandingSection'
 import { ListDetailsFooter } from './listDetails/ListDetailsFooter'
+import {
+  EDIT_MESSAGE_LABEL,
+  UPDATE_CARD_LABEL,
+  resumeChannelOf,
+  type DrawerAction,
+} from './listDetails/rowFooterActions'
 import { ListDetailsSheetShell } from './listDetails/ListDetailsSheetShell'
 import { DoorKnockingResults } from './DoorKnockingResults'
 import { CampaignTurfList } from './CampaignTurfList'
@@ -192,21 +206,6 @@ const answerRows = (
         },
       ]
 
-const CANCEL_COPY = {
-  text: {
-    action: 'Cancel text',
-    confirmTitle: 'Cancel this text?',
-    canceled: 'Text canceled.',
-    error: "Couldn't cancel this text. Please try again.",
-  },
-  robocall: {
-    action: 'Cancel robocall',
-    confirmTitle: 'Cancel this robocall?',
-    canceled: 'Robocall canceled.',
-    error: "Couldn't cancel this robocall. Please try again.",
-  },
-}
-
 const DRAFT_DELETE_NOUN: Record<ResumeChannel, string> = {
   sms: 'text',
   robocall: 'robocall',
@@ -215,25 +214,6 @@ const DRAFT_DELETE_NOUN: Record<ResumeChannel, string> = {
   'phone-bank': 'call list',
   social: 'post',
 }
-
-// The status the candidate is reading, mapped onto the canvas's three
-// lifecycle positions. Derived from the displayed label rather than from
-// `status` so the footer can never contradict the badge two inches above it —
-// a p2p row with a live Peerly job reads "Done" while its spine status is
-// still `paid`, and offering it a scheduled campaign's actions would be
-// answering a question about a different row. The statuses with no canvas
-// position (Draft, In review, Denied, Pending payment) map to null, which is
-// the footer's `none`: those are states this drawer has nothing to offer in.
-const lifecycleOf = (
-  statusLabel: string | null,
-): ListDetailsLifecycle | null =>
-  statusLabel === 'Done'
-    ? 'done'
-    : statusLabel === 'In progress' || statusLabel === 'Sending'
-      ? 'in_progress'
-      : statusLabel === 'Scheduled'
-        ? 'scheduled'
-        : null
 
 interface OutreachDetailsDrawerProps {
   row: HistoryRow | null
@@ -253,6 +233,12 @@ interface OutreachDetailsDrawerProps {
   onResumeDraft?: (row: HistoryRow) => void
   // History refetch once a draft is gone.
   onDraftDeleted?: () => Promise<void> | void
+  // A footer action the history row's menu picked: the drawer opens with its
+  // confirm or sheet already up, once it has what that action needs.
+  initialAction?: DrawerAction | null
+  // The header's More actions menu: copies this outreach into a new one.
+  // Absent when the row's channel can't be duplicated.
+  onDuplicate?: (row: HistoryRow) => void
   // Serve has no team-accounts surface: an elected official's org has no
   // campaign roles to assign a list to, so the assignees section is not
   // rendered there at all rather than relabelled.
@@ -325,6 +311,8 @@ export const OutreachDetailsDrawer = ({
   membership = null,
   onResumeDraft,
   onDraftDeleted,
+  onDuplicate,
+  initialAction = null,
   isServe = false,
   onCallFollowUpList,
 }: OutreachDetailsDrawerProps) => {
@@ -710,6 +698,54 @@ export const OutreachDetailsDrawer = ({
   // sibling list — the campaign status rollup belongs to
   // `collapseDoorKnockingCampaigns`, and no surface guards that badge.
   const [markCampaignDoneOpen, setMarkCampaignDoneOpen] = useState(false)
+  // The history row's menu can open the drawer on one of its footer
+  // actions. Each waits for what its own button needs here (the detail, the
+  // campaign's turfs), then opens once per row; an action the row turns out
+  // not to allow (a text already queued, a walk with nothing left) leaves
+  // the drawer as it is.
+  const initialActionRowRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!row) {
+      initialActionRowRef.current = null
+      return
+    }
+    if (!initialAction || initialActionRowRef.current === row.id) return
+    const settle = (open: () => void, allowed: boolean) => {
+      initialActionRowRef.current = row.id
+      if (allowed) open()
+    }
+    const detailSettled = !detailQuery.isLoading
+    switch (initialAction) {
+      case 'cancelSend':
+        return settle(() => setCancelConfirmOpen(true), isCancelable)
+      case 'deleteDraft':
+        return settle(
+          () => setDraftDeleteConfirmOpen(true),
+          row.status === 'draft',
+        )
+      case 'editMessage':
+        if (!detailSettled) return
+        return settle(() => setEditOpen(true), canEditMessage)
+      case 'deleteList':
+        if (!detailSettled) return
+        return settle(() => setDeleteConfirmOpen(true), Boolean(phoneBanking))
+      case 'markDone':
+        if (campaignTurfsQuery.isLoading) return
+        return settle(
+          () => setMarkCampaignDoneOpen(true),
+          unfinished.length > 0,
+        )
+    }
+  }, [
+    row,
+    initialAction,
+    detailQuery.isLoading,
+    isCancelable,
+    canEditMessage,
+    phoneBanking,
+    campaignTurfsQuery.isLoading,
+    unfinished.length,
+  ])
   // A sibling row's confirm and its assignee menu are the child's, but their
   // clicks land outside this drawer exactly like the two below, so the
   // drawer has to know one is up.
@@ -855,15 +891,7 @@ export const OutreachDetailsDrawer = ({
   // a send — the same word its status pill reads (design: the drawer's
   // `verify` footer). Text, robocall, email, social and phone banking save
   // one.
-  const draftChannel: ResumeChannel = isEmailRow(row)
-    ? 'email'
-    : row?.outreachType === OUTREACH_TYPES.robocall
-      ? 'robocall'
-      : row?.outreachType === OUTREACH_TYPES.socialMedia
-        ? 'social'
-        : row?.outreachType === OUTREACH_TYPES.nativePhoneBanking
-          ? 'phone-bank'
-          : 'sms'
+  const draftChannel: ResumeChannel = resumeChannelOf(row)
   const draftLabel = row?.status === 'draft' ? statusLabel : null
   const draftAction =
     draftLabel === null
@@ -956,7 +984,7 @@ export const OutreachDetailsDrawer = ({
           }}
         >
           <CreditCardIcon className="size-4" />
-          Update card and resend
+          {UPDATE_CARD_LABEL}
         </Button>
       </div>
     </div>
@@ -982,7 +1010,7 @@ export const OutreachDetailsDrawer = ({
               className="flex-1"
               onClick={() => setEditOpen(true)}
             >
-              Edit message
+              {EDIT_MESSAGE_LABEL}
             </Button>
           )}
           <Button
@@ -1056,6 +1084,41 @@ export const OutreachDetailsDrawer = ({
             event.preventDefault()
           }
         }}
+        headerActions={
+          row &&
+          onDuplicate && (
+            // Same anatomy as the voter list sheet's More actions menu
+            // (ListDetailSheet.tsx). While it is open the sheet is not
+            // dismissible, the same guard the turf menus use.
+            <DropdownMenu
+              onOpenChange={(open) => {
+                if (open) setTurfOverlay(true)
+                else setTimeout(() => setTurfOverlay(false), 0)
+              }}
+            >
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuTrigger asChild>
+                    <IconButton
+                      variant="ghost"
+                      size="medium"
+                      aria-label="More actions"
+                    >
+                      <MoreHorizontalIcon className="size-4" />
+                    </IconButton>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent>More actions</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => onDuplicate(row)}>
+                  <CopyIcon />
+                  Duplicate
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )
+        }
         header={
           row && (
             <div className="min-w-0">

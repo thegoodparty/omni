@@ -423,11 +423,13 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   // Routes vendor HTTP clients at in-process mocks instead of live APIs.
   // Accepted values: 'live' | 'mock'. Default logic lives in
   // appEnvironment.util.ts — absent (local/test), 'preview', or 'dev' →
-  // mock; 'prod' → always live (never overridable). VENDOR_MODE=live on
-  // dev is the rollback lever (see docs/vendor-mock-dev.md).
+  // mock; 'prod' → always live (never overridable). A Docker-built dev or
+  // preview refuses 'live' at startup (assertVendorModeBoot), so only a
+  // local process sets it (see docs/vendor-mock-dev.md).
   VENDOR_MODE: { tier: 'optional' },
   // Comma list of vendors that call their live API while VENDOR_MODE is
   // mock. Read on dev only, so a preview or test never reaches a vendor.
+  // peerly, vercel and route53 are refused at startup on a Docker-built dev.
   LIVE_VENDORS: { tier: 'optional' },
   // One known approved Peerly identity id for the nightly vendor drift probe's
   // get_usecases call (vendors/vendorDriftProbe.service.ts). An id, not a
