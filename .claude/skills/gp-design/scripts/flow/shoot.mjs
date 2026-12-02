@@ -805,9 +805,10 @@ await pool([
   ...controlJobs,
   ...pathJobs,
 ])
-// overview.html, the hand-back's second link: each path as a row of desktop steps
-// over the same steps on a phone, so a step and the one after it sit side by side,
-// then every state. Its images are JPEG copies, small enough to publish as files.
+// overview.html, the hand-back's second link: one flat canvas, each path as a row
+// of desktop steps over the same steps on a phone, so a step and the one after it
+// sit side by side, then every state in one row. No inner scroll, links or script:
+// the page is as wide as its longest row and scrolls as a whole. Its images are JPEG copies, small enough to publish as files.
 if (!only) {
   mkdirSync(path.join(out, 'overview'), { recursive: true })
   const conv = await browser.newContext({ deviceScaleFactor: 1 })
@@ -853,7 +854,7 @@ if (!only) {
   const figure = async (png, caption, cls) => {
     const src = await jpeg(png)
     return src
-      ? `<figure class="${cls}"><a href="${src}"><img src="${src}" alt="${esc(caption)}" loading="lazy"></a><figcaption>${esc(caption)}</figcaption></figure>`
+      ? `<figure class="${cls}"><img src="${src}" alt="${esc(caption)}" loading="lazy"><figcaption>${esc(caption)}</figcaption></figure>`
       : ''
   }
   const sections = []
@@ -911,7 +912,7 @@ if (!only) {
           ),
         )
       sections.push(
-        `<section><h2>${esc(prefix(oid))}Other states</h2><div class="row wrap">${figs.join('')}</div></section>`,
+        `<section><h2>${esc(prefix(oid))}Other states</h2><div class="row states">${figs.join('')}</div></section>`,
       )
     }
   }
@@ -923,12 +924,12 @@ if (!only) {
 :root{--bg:#fff;--fg:#111;--muted:#666;--line:#ddd}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111;--fg:#eee;--muted:#999;--line:#333}}
 :root[data-theme="dark"]{--bg:#111;--fg:#eee;--muted:#999;--line:#333}
-body{margin:0;padding:24px 16px;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
+body{margin:0;padding:24px 16px;width:max-content;min-width:100%;box-sizing:border-box;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
 h1{font-size:20px;margin:0 0 24px}h2{font-size:16px;margin:32px 0 8px}h3{font-size:13px;color:var(--muted);margin:16px 0 8px;font-weight:500}
-.row{display:flex;gap:16px;overflow-x:auto;padding-bottom:8px}.row.wrap{flex-wrap:wrap}
+.row{display:flex;gap:16px}
 figure{margin:0;flex:none}figure img{display:block;border:1px solid var(--line);border-radius:8px}
 figure{width:400px}figure.desktop img{width:400px}figure.phone img{width:200px;margin:0 auto}
-.wrap figure.phone{width:200px}
+.states figure{width:200px}
 figcaption{margin-top:6px;font-size:12px;color:var(--muted);text-align:center}
 </style></head><body><h1>${esc(title)}: every screen</h1>${sections.join('')}</body></html>\n`,
   )

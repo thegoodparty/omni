@@ -341,9 +341,10 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    screenshot it. Any later edit to an option means rerunning this step.
 10. **Publish** the overview first: `<work>/screens/overview.html` (step 7's
     `shoot.mjs` writes it) as a Claude artifact, with its images
-    (`screens/overview/*.jpg`) as the artifact's files: every path as a row of
-    desktop steps over the same steps on a phone, then every state, for
-    someone who wants to see the whole design without clicking. Put its link
+    (`screens/overview/*.jpg`) as the artifact's files: one flat canvas, every
+    path as a row of desktop steps over the same steps on a phone, then every
+    state in a row, for someone who wants to see the whole design without
+    clicking. It has no inner scroll, links or script; keep it that way. Put its link
     on the page's `<main>` as `data-overview="<link>"`, so the frame head gets
     an Overview button beside Desktop preview. Then publish the page
     with the `artifacts` skill (`.claude/skills/artifacts/SKILL.md`):
