@@ -187,6 +187,18 @@ fixture_tip_green() { # <dir> <conclusion>
       >"$1/runs/$tip/$wf.body"
   done
 }
+tip_files() { # <dir> <filename>...: what the newer commit touched
+  local sep="" f
+  mkdir -p "$1/files"
+  printf '200\n' >"$1/files/$tip.status"
+  printf '{"files":[' >"$1/files/$tip.body"
+  for f in "${@:2}"; do
+    printf '%s{"filename":"%s"}' "$sep" "$f" >>"$1/files/$tip.body"
+    sep=","
+  done
+  printf ']}\n' >>"$1/files/$tip.body"
+}
+
 cancel_stub() { # <dir>: a `gh run cancel` that records the call and exits 0
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >"%s/cancelled"\n' "$1" >"$1/cancel.sh"
   chmod +x "$1/cancel.sh"
@@ -198,6 +210,7 @@ fixture_check_runs "$i"
 fixture_body "$i" main "{\"sha\":\"$tip\"}"
 fixture_body "$i" "compare/$sha/$tip" '{"status":"ahead"}'
 fixture_tip_green "$i" success
+tip_files "$i" packages/gp-api/src/routes/x.ts
 cancel_stub "$i"
 run_gate "$i" EVENT=push AWAIT_CANCEL_CMD="$i/cancel.sh" AWAIT_CANCEL_SETTLE_SECONDS=0
 check 1 'a blind gate whose tip passed the checks cancels as superseded' \
@@ -217,6 +230,7 @@ fixture_check_runs "$k"
 fixture_body "$k" main "{\"sha\":\"$tip\"}"
 fixture_body "$k" "compare/$sha/$tip" '{"status":"ahead"}'
 fixture_tip_green "$k" failure
+tip_files "$k" packages/gp-api/src/routes/x.ts
 cancel_stub "$k"
 run_gate "$k" EVENT=push AWAIT_CANCEL_CMD="$k/cancel.sh" AWAIT_CANCEL_SETTLE_SECONDS=0
 check 1 'a red tip cancels nothing and reports the read fault' \
@@ -238,6 +252,7 @@ done
 fixture_body "$l" main "{\"sha\":\"$tip\"}"
 fixture_body "$l" "compare/$sha/$tip" '{"status":"ahead"}'
 fixture_tip_green "$l" success
+tip_files "$l" packages/gp-webapp/src/app.tsx
 cancel_stub "$l"
 run_gate "$l" EVENT=push AWAIT_CANCEL_CMD="$l/cancel.sh" AWAIT_CANCEL_SETTLE_SECONDS=0
 check 1 'a red listing whose tip passed cancels as superseded' \
@@ -255,6 +270,7 @@ fixture_check_runs "$m" "Validate (gp-api)" completed failure
 fixture_body "$m" main "{\"sha\":\"$tip\"}"
 fixture_body "$m" "compare/$sha/$tip" '{"status":"ahead"}'
 fixture_tip_green "$m" success
+tip_files "$m" packages/gp-webapp/src/app.tsx
 cancel_stub "$m"
 run_gate "$m" EVENT=push AWAIT_CANCEL_CMD="$m/cancel.sh" AWAIT_CANCEL_SETTLE_SECONDS=0
 check 1 'a red check run whose tip passed cancels as superseded' \
@@ -316,6 +332,41 @@ run_gate "$p" AWAIT_BLIND_PASSES=3 AWAIT_DEADLINE_SECONDS=20
 check 0 'a pass with no answer resets the count, then three passes green it' \
   'All required dev checks are green'
 check_waits 4 'the gap pass and the three after it waited'
+
+# A newer commit that starts no train cannot batch this one: release.yml ignores
+# docs/** and root *.md, so a docs-only tip deploys nothing and a cancel here
+# would leave the commit unreleased with nothing to release it. Falling through
+# to the read fault alerts instead. The mixed case shows the guard is about
+# whether the tip releases, not about it being documentation.
+q="$work/q"
+fixture_runs_all "$q" '{"workflow_runs":[]}'
+fixture_check_runs "$q"
+fixture_body "$q" main "{\"sha\":\"$tip\"}"
+fixture_body "$q" "compare/$sha/$tip" '{"status":"ahead"}'
+fixture_tip_green "$q" success
+tip_files "$q" docs/runbooks/release.md CHANGELOG.md
+cancel_stub "$q"
+run_gate "$q" EVENT=push AWAIT_CANCEL_CMD="$q/cancel.sh" AWAIT_CANCEL_SETTLE_SECONDS=0
+check 1 'a docs-only tip starts no train, so it cancels nothing' \
+  'Could not read checks' 'Superseded'
+
+r="$work/r"
+fixture_runs_all "$r" '{"workflow_runs":[]}'
+fixture_check_runs "$r"
+fixture_body "$r" main "{\"sha\":\"$tip\"}"
+fixture_body "$r" "compare/$sha/$tip" '{"status":"ahead"}'
+fixture_tip_green "$r" success
+tip_files "$r" docs/runbooks/release.md packages/gp-api/src/main.ts
+cancel_stub "$r"
+run_gate "$r" EVENT=push AWAIT_CANCEL_CMD="$r/cancel.sh" AWAIT_CANCEL_SETTLE_SECONDS=0
+check 1 'a tip that also touches code starts a train, so it cancels' \
+  'the checks this run cannot read passed there' 'Could not read checks'
+if [ -s "$r/cancelled" ]; then
+  echo "ok   cancel invoked: $(cat "$r/cancelled")"
+else
+  echo "FAIL cancel was never invoked"
+  failures=$((failures + 1))
+fi
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)"

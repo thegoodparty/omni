@@ -167,9 +167,15 @@ check_runs() { # $1 sha
       ;;
   esac
   printf 'ok\n'
-  gh api --paginate "repos/$REPO/commits/$1/check-runs?per_page=100&filter=all" \
-    --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv' 2>/dev/null ||
+  local tsv
+  if tsv="$(gh api --paginate "repos/$REPO/commits/$1/check-runs?per_page=100&filter=all" \
+    --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv' 2>/dev/null)"; then
+    printf '%s\n' "$tsv"
+  else
+    # A read that broke partway cannot answer for the whole commit, and the
+    # first line above already said ok.
     printf '%s\n' 'read failed'
+  fi
 }
 
 # What the SHA's check runs say about one workflow: green, pending, red, or
@@ -229,6 +235,25 @@ superseded_state() {
   { [ -n "$tip" ] && [ "$tip" != "$SHA" ]; } || { echo no; return; }
   status="$(api_body "compare/$SHA/$tip" "repos/$REPO/compare/$SHA...$tip" | jq -r '.status // ""' 2>/dev/null || true)"
   [ "$status" = "ahead" ] || { echo no; return; }
+  # A cancel only batches if the newer commit starts its OWN train. release.yml
+  # ignores docs/** and root *.md, so a docs-only tip runs no deploy and leaves
+  # the commit this run would have released with nothing to release it. So the
+  # tip has to touch something outside that list; if its files cannot be read,
+  # do not cancel - a read fault that fails the train is the safer answer.
+  local files f train=0
+  files="$(api_body "files/$tip" "repos/$REPO/commits/$tip" | jq -r '.files[]?.filename' 2>/dev/null || true)"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case "$f" in
+      docs/*) continue ;;
+    esac
+    case "$f" in
+      */*) train=1; break ;; # not at the root, so *.md does not ignore it
+      *.md) continue ;;      # a root markdown file is ignored too
+      *) train=1; break ;;
+    esac
+  done <<<"$files"
+  [ "$train" = 1 ] || { echo no; return; }
   for entry in "$@"; do
     wf="${entry%%(*}"
     summary=$(runs_summary "$tip" "$wf")
