@@ -10,7 +10,9 @@ import {
 } from 'helpers/createP2pPhoneList'
 import { createOutreach } from 'helpers/createOutreach'
 import type { TcrCompliance } from 'helpers/types'
+import type { OutreachDetail } from '@goodparty_org/contracts'
 import { SERVE_SMS_SURFACE, SmsFlow } from './SmsFlow'
+import { serveSmsScheduledAt } from './ServeSmsScheduleStep'
 import {
   SMS_GREETING_PREVIEW,
   SERVE_SMS_SAMPLE_FIRST_NAME,
@@ -33,7 +35,10 @@ beforeEach(() => {
 // The gate has its own tests; here the flow's own path is under test, so the
 // hook is the shared ungated stand-in.
 // A paid flow saves its draft as it goes; these tests are about the send.
-import { createOutreachDraft } from 'helpers/createOutreachDraft'
+import {
+  createOutreachDraft,
+  updateOutreachDraft,
+} from 'helpers/createOutreachDraft'
 vi.mock('helpers/createOutreachDraft', () => ({
   createOutreachDraft: vi.fn(async () => ({
     draft: { id: 77 },
@@ -383,6 +388,32 @@ describe('SmsFlow serve send path', () => {
       vi.mocked(createOutreachDraft).mock.calls[0]?.[0],
     ).not.toHaveProperty('trackerTaskId')
     expect(bodies[0]).toMatchObject({ sourceDraftOutreachId: 77 })
+  })
+
+  it("keeps a reopened draft's send at the office's fixed hour", async () => {
+    vi.mocked(updateOutreachDraft).mockClear()
+    const planned = serveSmsScheduledAt(new Date(2026, 8, 4))
+    openServeFlow({
+      resumeDraft: {
+        id: 77,
+        outreachType: 'text',
+        status: 'draft',
+        name: 'Northside residents',
+        script:
+          'Hi {{first_name}}, the park opens Saturday. Reply STOP to opt out.',
+        voterFileFilterId: 41,
+        plannedSendAt: planned,
+      } as unknown as OutreachDetail,
+    })
+    await screen.findByRole('button', { name: /^Friday, September 4(?!\d)/ })
+
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(updateOutreachDraft).toHaveBeenCalled())
+    const saved = vi.mocked(updateOutreachDraft).mock.calls.at(-1)?.[1] as {
+      plannedSendAt?: Date
+    }
+    expect(saved.plannedSendAt?.getTime()).toBe(planned.getTime())
   })
 
   // A report back card opens on its own purpose with its message written.

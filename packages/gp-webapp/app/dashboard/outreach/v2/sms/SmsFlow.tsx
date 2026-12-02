@@ -1585,7 +1585,9 @@ export const SmsFlow = ({
   // are. Serve stamps its fixed hour onto the day itself (browser-local).
   const scheduledAt = useMemo(() => {
     if (!date) return null
-    if (fixedMorningSchedule) return date
+    // A reopened draft's day comes back at midnight; Serve always sends at
+    // its fixed hour.
+    if (fixedMorningSchedule) return serveSmsScheduledAt(date)
     const slot = TIME_OPTIONS.find((t) => t.id === timeSlot)
     const timeStr = timeSlot === 'custom' ? customTime : slot?.time
     if (!timeStr || !/^\d{2}:\d{2}$/.test(timeStr)) return null

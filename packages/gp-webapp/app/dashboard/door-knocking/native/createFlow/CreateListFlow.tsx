@@ -1135,7 +1135,11 @@ export default function CreateListFlow({
   // stage inside the `filters` phase is this component's business alone; a
   // stage that IS a page step reports it, and the surface above turns a
   // return to `filters` into the address panel's reset.
+  // Only a step the candidate takes counts as acting: a carried-in audience
+  // moves the flow on its own as it lands, and that is not their doing.
+  const [acted, setActed] = useState(false)
   const goToStage = (next: CreateFlowStage) => {
+    setActed(true)
     const nextStep = stageStep(next)
     if (nextStep === 'filters') setPreDrawStage(next as PreDrawStage)
     if (nextStep !== step) onStepChange(nextStep)
@@ -1455,7 +1459,7 @@ export default function CreateListFlow({
   useEffect(() => {
     if (savedAtStageRef.current === stage) return
     savedAtStageRef.current = stage
-    if (!autosavesDraft || stage === 'purpose') return
+    if (!autosavesDraft || stage === 'purpose' || !acted) return
     void autosave.save()
     // Only the move is the event; the rest is read as it stands.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1466,11 +1470,6 @@ export default function CreateListFlow({
   const carriedAudience =
     preselectedListId !== undefined ||
     preselectedRecommendedVariant !== undefined
-  const landingStageRef = useRef(stage)
-  const [acted, setActed] = useState(false)
-  useEffect(() => {
-    if (stage !== landingStageRef.current) setActed(true)
-  }, [stage])
   const markActed = () => {
     if (!acted) setActed(true)
   }
