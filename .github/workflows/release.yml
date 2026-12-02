@@ -64,9 +64,14 @@ jobs:
     name: Await checks
     runs-on: ubuntu-latest
     # actions: write lets a superseded run cancel itself (see the wait step).
+    # checks: read is what the gate's second source needs: a job-level block
+    # replaces the workflow's, so without it GET /commits/{sha}/check-runs
+    # answers 403 and the fallback reads as empty. release-retry.yml grants the
+    # same for the same read.
     permissions:
       contents: read
       actions: write
+      checks: read
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
       force: ${{ steps.force.outputs.force }}
