@@ -109,6 +109,16 @@ export class ScaleToWinMockController {
     this.assertMockMode()
     this.assertAuth(auth)
     const input = parseBody(CopyCampaignBodySchema, body)
+    // Scale to Win copies the source's texting hours. A template a test
+    // seeded is copied the same way; an unknown one copies none.
+    const template = await this.vendorMockRecord.findOne(
+      VendorMockVendor.scale_to_win,
+      SCALE_TO_WIN_MOCK_KIND.campaign,
+      templateId,
+    )
+    const hours = template
+      ? ScaleToWinMockCampaignStateSchema.parse(template.state)
+      : null
     const id = randomUUID()
     const state: ScaleToWinMockCampaignState = {
       name: input.name,
@@ -116,9 +126,9 @@ export class ScaleToWinMockController {
       scriptVariants: input.scriptVariants,
       sendingPhoneNumber: input.sendingPhoneNumber,
       contactFields: input.contactFields,
-      textingHoursTimezone: null,
-      textingHoursStart: null,
-      textingHoursEnd: null,
+      textingHoursTimezone: hours?.textingHoursTimezone ?? null,
+      textingHoursStart: hours?.textingHoursStart ?? null,
+      textingHoursEnd: hours?.textingHoursEnd ?? null,
       startedAt: null,
       loadJob: null,
       scriptedLoadResult: null,
@@ -156,6 +166,13 @@ export class ScaleToWinMockController {
     this.assertAuth(auth)
     parseBody(PreviewMessagesBodySchema, body)
     await this.loadCampaign(id)
+    await this.vendorMockRecord.patchState(
+      VendorMockVendor.scale_to_win,
+      SCALE_TO_WIN_MOCK_KIND.campaign,
+      id,
+      {},
+      { route: 'preview-messages' },
+    )
     return {
       messages: [{ status: 'SENT', providerErrorCode: null }],
       errors: [],
