@@ -47,7 +47,7 @@ describe('LikelyVotersMeter', () => {
       screen.getByText('/ 1,873 votes needed to win', { exact: false }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('progressbar', { name: 'Likely voters' }),
+      screen.getByRole('progressbar', { name: 'Likely votes' }),
     ).toBeInTheDocument()
   })
 
@@ -119,7 +119,7 @@ describe('LikelyVotersMeter', () => {
     const { container } = render(<LikelyVotersMeter />)
 
     expect(
-      await screen.findByLabelText('Loading likely voters'),
+      await screen.findByLabelText('Loading likely votes'),
     ).toBeInTheDocument()
     // A block placeholder inside a <p> fails hydration on the server render.
     expect(container.querySelector('p div')).toBeNull()

@@ -21,6 +21,8 @@ const RECORDED_CONTACT_KEYS = [
   'phoneBanking',
 ] as const satisfies readonly (keyof VoterGoals)[]
 
+const MAX_COUNT = Number.MAX_SAFE_INTEGER
+
 @Injectable()
 export class CampaignVoterContactsService extends createPrismaBase(
   MODELS.OutreachEmailRecipient,
@@ -40,11 +42,20 @@ export class CampaignVoterContactsService extends createPrismaBase(
       }),
     ])
     const goals = campaign.data?.reportedVoterGoals ?? {}
-    const recorded = RECORDED_CONTACT_KEYS.reduce(
-      (sum, key) => sum + Math.max(0, goals[key] ?? 0),
-      0,
-    )
+    // Counts recorded before today's validation can be fractional, huge or
+    // not numbers at all, and the response schema requires safe integers, so
+    // one bad entry would fail the read and hide the meter for that campaign.
+    const recorded = RECORDED_CONTACT_KEYS.reduce((sum, key) => {
+      const value = goals[key]
+      return typeof value === 'number' && Number.isFinite(value)
+        ? Math.min(MAX_COUNT, sum + Math.max(0, Math.floor(value)))
+        : sum
+    }, 0)
     const sent = interactions + emailsDelivered
-    return { sent, recorded, total: sent + recorded }
+    return {
+      sent,
+      recorded,
+      total: Math.min(MAX_COUNT, sent + recorded),
+    }
   }
 }
