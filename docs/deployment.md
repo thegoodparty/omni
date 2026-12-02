@@ -269,8 +269,11 @@ The stages:
    four workflows whose checks had all passed, and the gate failed the train an
    hour later). A workflow neither source can see is not a red commit: at the
    deadline the run fails with "could not read checks", which is a GitHub read
-   fault and not a verdict about the commit. The rules and their fixture test
-   are `.github/scripts/await-checks.sh` and `await-checks.self-test.sh`.
+   fault and not a verdict about the commit. The second source needs
+   `checks: read` on the `await-checks` job: a job-level `permissions:` block
+   replaces the workflow's, so an omission there answers 403 and the fallback
+   reads as empty. The rules and their fixture test are
+   `.github/scripts/await-checks.sh` and `await-checks.self-test.sh`.
 
 2. **Dev stage.** Deploys every service to dev at the SHA (backends build +
    push the SHA-tagged image then Pulumi/Terraform apply; frontends deploy to

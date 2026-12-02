@@ -266,6 +266,57 @@ else
   failures=$((failures + 1))
 fi
 
+# The permission fault: if the job token cannot read check runs, the second
+# source answers 403 for every pass, and the gate must say so rather than blame
+# the commit's age. The job's permissions block grants checks: read for exactly
+# this read (release.yml).
+n="$work/n"
+fixture_runs_all "$n" '{"workflow_runs":[]}'
+mkdir -p "$n/check-runs"
+printf '403\n' >"$n/check-runs/$sha.status"
+run_gate "$n"
+check 1 'an unreadable check-runs read is named, not reported as pending' \
+  "check runs answered http 403" 'did not settle them'
+
+# The consecutive-pass rule needs a second poll to exist at all, so this case
+# gives the loop a real deadline and counts the waits: two waits then green is
+# the third pass, and the production default of 3 is exercised as shipped.
+waiting_count() { grep -c '^Waiting:' <<<"$out" || true; }
+check_waits() { # <want> <label>
+  local got
+  got="$(waiting_count)"
+  if [ "$got" = "$1" ]; then
+    echo "ok   waits=$got  $2"
+  else
+    echo "FAIL waits=$got (want $1)  $2"
+    printf '%s\n' "$out" | sed 's/^/     | /'
+    failures=$((failures + 1))
+  fi
+}
+
+o="$work/o"
+fixture_runs_all "$o" '{"workflow_runs":[]}'
+fixture_check_runs "$o"
+all_green_check_runs "$o"
+run_gate "$o" AWAIT_BLIND_PASSES=3 AWAIT_DEADLINE_SECONDS=20
+check 0 'three blind passes, then green on the third poll' 'All required dev checks are green'
+check_waits 2 'the first two passes waited, the third did not'
+
+# The passes must be consecutive. Poll 2 answers nothing while poll 1 and polls
+# 3+ say green, so the count has to restart there: three green passes after the
+# gap means green on poll 5. A missing reset would green it on poll 4 instead,
+# which is what the wait count distinguishes.
+p="$work/p"
+fixture_runs_all "$p" '{"workflow_runs":[]}'
+fixture_check_runs "$p"
+all_green_check_runs "$p"
+mkdir -p "$p/pass-2/check-runs"
+: >"$p/pass-2/check-runs/$sha.tsv"
+run_gate "$p" AWAIT_BLIND_PASSES=3 AWAIT_DEADLINE_SECONDS=20
+check 0 'a pass with no answer resets the count, then three passes green it' \
+  'All required dev checks are green'
+check_waits 4 'the gap pass and the three after it waited'
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)"
   exit 1

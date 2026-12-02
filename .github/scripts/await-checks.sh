@@ -26,8 +26,9 @@
 #
 # Env: REPO, SHA, EVENT, RUN_ID, GH_TOKEN.
 # Self-test (await-checks.self-test.sh) only: AWAIT_FIXTURES replays recorded
-# API answers from a directory instead of calling GitHub; AWAIT_CANCEL_CMD
-# replaces `gh run cancel`; AWAIT_DEADLINE_SECONDS, AWAIT_POLL_SECONDS,
+# API answers from a directory instead of calling GitHub, and a pass-<n>
+# subdirectory answers for poll pass <n> alone; AWAIT_CANCEL_CMD replaces
+# `gh run cancel`; AWAIT_DEADLINE_SECONDS, AWAIT_POLL_SECONDS,
 # AWAIT_BLIND_PASSES and AWAIT_CANCEL_SETTLE_SECONDS shrink the timers so every
 # case finishes in milliseconds.
 set -euo pipefail
@@ -45,17 +46,30 @@ CANCEL_CMD="${AWAIT_CANCEL_CMD:-gh run cancel}"
 CANCEL_SETTLE_SECONDS="${AWAIT_CANCEL_SETTLE_SECONDS:-120}"
 DEADLINE=$(( $(date +%s) + DEADLINE_SECONDS ))
 
+# Which poll pass this is, and where its fixtures live. The pass number is what
+# makes "consecutive" testable: a source that answers differently on a later
+# pass is replayed by a pass-<n> directory, and nothing else reads this.
+PASS=0
+fixture_root() {
+  if [ -n "${AWAIT_FIXTURES:-}" ] && [ -d "$AWAIT_FIXTURES/pass-$PASS" ]; then
+    printf '%s\n' "$AWAIT_FIXTURES/pass-$PASS"
+  else
+    printf '%s\n' "${AWAIT_FIXTURES:-}"
+  fi
+}
+
 # One GET. Prints the HTTP status on the first line and the body after it; the
 # body is empty when GitHub did not answer 2xx, which is the whole point of
 # keeping the status: a 502 and a valid zero-run answer are different facts.
 api_call() { # $1 fixture key, $2 API path
-  local raw http
+  local raw http dir
   if [ -n "${AWAIT_FIXTURES:-}" ]; then
-    http="$(cat "$AWAIT_FIXTURES/$1.status" 2>/dev/null)" || http=0
+    dir="$(fixture_root)"
+    http="$(cat "$dir/$1.status" 2>/dev/null)" || http=0
     case "${http:-0}" in
       2??)
         printf '%s\n' "$http"
-        if [ -f "$AWAIT_FIXTURES/$1.body" ]; then cat "$AWAIT_FIXTURES/$1.body"; fi
+        if [ -f "$dir/$1.body" ]; then cat "$dir/$1.body"; fi
         ;;
       *) printf '%s\n' "${http:-0}" ;;
     esac
@@ -117,18 +131,46 @@ check_name() {
   esac
 }
 
-# Every check run on the SHA as "name<TAB>status<TAB>conclusion" lines, or
-# nothing when they cannot be read. Paginated: a release commit carries its own
-# train's checks as well as the per-service ones.
+# Every check run on the SHA, as a read status on the first line ("ok", or
+# "http 403") and then "name<TAB>status<TAB>conclusion" lines. Paginated: a
+# release commit carries its own train's checks as well as the per-service ones.
+# The status is carried in the answer because this runs in a command
+# substitution, where a variable set here would not reach the caller - and a
+# non-2xx one must, since a permission fault (the job token needs
+# checks: read) otherwise looks exactly like "nothing registered yet".
 check_runs() { # $1 sha
+  local probe http dir
   if [ -n "${AWAIT_FIXTURES:-}" ]; then
-    if [ -f "$AWAIT_FIXTURES/check-runs/$1.tsv" ]; then
-      cat "$AWAIT_FIXTURES/check-runs/$1.tsv"
+    dir="$(fixture_root)"
+    if [ -f "$dir/check-runs/$1.status" ]; then
+      http="$(cat "$dir/check-runs/$1.status")"
+      case "$http" in
+        2??) ;;
+        *)
+          printf '%s\n' "http $http"
+          return 0
+          ;;
+      esac
+    fi
+    printf 'ok\n'
+    if [ -f "$dir/check-runs/$1.tsv" ]; then
+      cat "$dir/check-runs/$1.tsv"
     fi
     return 0
   fi
+  probe="$(api_call "check-runs/$1" "repos/$REPO/commits/$1/check-runs?per_page=1&filter=all")"
+  http="${probe%%$'\n'*}"
+  case "$http" in
+    2??) ;;
+    *)
+      printf '%s\n' "http $http"
+      return 0
+      ;;
+  esac
+  printf 'ok\n'
   gh api --paginate "repos/$REPO/commits/$1/check-runs?per_page=100&filter=all" \
-    --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv' 2>/dev/null || true
+    --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv' 2>/dev/null ||
+    printf '%s\n' 'read failed'
 }
 
 # What the SHA's check runs say about one workflow: green, pending, red, or
@@ -220,6 +262,7 @@ cancel_superseded() { # $1 tip sha, $2 what was wrong here
 
 declare -A blind_passes=()
 while :; do
+  PASS=$((PASS+1))
   pending=0
   failed=""      # "<wf>(<why>)", for the failure text
   failed_wfs=""  # the same workflows, bare, for the superseded check
@@ -228,6 +271,7 @@ while :; do
   blind_count=0
   check_tsv=""
   check_read=0
+  check_fault="" # how the check-runs read failed, when it did
   for wf in $REQUIRED; do
     summary="$(runs_summary "$SHA" "$wf")"
     # Unquoted on purpose - the four space-separated fields are the point. None
@@ -262,8 +306,12 @@ while :; do
     # Neither an error nor a zero-run answer is a statement about the commit,
     # so ask the second source before counting this workflow as unfinished.
     if [ "$check_read" -eq 0 ]; then
-      check_tsv="$(check_runs "$SHA")"
+      check_out="$(check_runs "$SHA")"
       check_read=1
+      case "${check_out%%$'\n'*}" in
+        ok) check_tsv="${check_out#*$'\n'}" ;;
+        *) check_fault="check runs answered ${check_out%%$'\n'*}" ;;
+      esac
     fi
     case "$(check_run_state "$check_tsv" "$wf")" in
       green)
@@ -332,7 +380,11 @@ while :; do
   fi
   if [ "$(date +%s)" -ge "$DEADLINE" ]; then
     if [ -n "$blind" ]; then
-      echo "::error::Could not read checks for$blind on $SHA: the per-SHA run listing could not confirm them and the commit's check runs did not settle them within ${DEADLINE_SECONDS}s. This is a GitHub read fault, not a red check - read the checks by hand before failing the commit."
+      if [ -n "$check_fault" ]; then
+        echo "::error::Could not read checks for$blind on $SHA: the per-SHA run listing could not confirm them, and the $check_fault. This is a GitHub read fault, not a red check - read the checks by hand before failing the commit."
+      else
+        echo "::error::Could not read checks for$blind on $SHA: the per-SHA run listing could not confirm them and the commit's check runs did not settle them within ${DEADLINE_SECONDS}s. This is a GitHub read fault, not a red check - read the checks by hand before failing the commit."
+      fi
     else
       echo "::error::Timed out waiting for dev checks on $SHA ($pending still pending)."
     fi
