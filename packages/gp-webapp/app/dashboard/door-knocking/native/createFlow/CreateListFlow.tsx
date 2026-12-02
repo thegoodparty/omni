@@ -1467,9 +1467,12 @@ export default function CreateListFlow({
   // An audience carried in from Voter Data is where the flow starts, not
   // something the candidate did: until they act (a step, or any input on
   // one) Exit keeps nothing and asks nothing.
-  const carriedAudience =
+  // Read once at open: the page drops the carried id and variant the moment
+  // they are applied.
+  const [carriedAudience] = useState(
     preselectedListId !== undefined ||
-    preselectedRecommendedVariant !== undefined
+      preselectedRecommendedVariant !== undefined,
+  )
   const markActed = () => {
     if (!acted) setActed(true)
   }

@@ -317,6 +317,48 @@ describe('CreateListFlow — a recommendation carried in on ?recommended=', () =
     expect(screen.queryByText('Discard changes?')).not.toBeInTheDocument()
   })
 
+  it('keeps nothing once the page has spent the carried variant', async () => {
+    const drafts: unknown[] = []
+    api.mock('GET /v1/campaigns/mine/recommended-lists', ({ query }) => ({
+      status: 200,
+      data: query.variant === 'introNeverIded' ? [RECOMMENDATION] : [],
+    }))
+    api.mock('POST /v1/outreach/drafts', ({ body }) => {
+      drafts.push(body)
+      return {
+        status: 200,
+        data: {
+          id: 62,
+          name: 'Door knocking',
+          status: 'draft',
+        } as OutreachDetail,
+      }
+    })
+    const onClose = vi.fn()
+    const props = {
+      savesDrafts: true,
+      onClose,
+      preselectedRecommendedVariant: 'introNeverIded' as const,
+    }
+    const { rerender } = renderCarried(props)
+    await screen.findByTestId('recommended-list-card')
+    // The page drops the variant once it is applied.
+    rerender(
+      <CreateListFlow
+        {...baseProps}
+        step="filters"
+        {...props}
+        preselectedRecommendedVariant={undefined}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(drafts).toHaveLength(0)
+    expect(screen.queryByText('Discard changes?')).not.toBeInTheDocument()
+  })
+
   // `existingFilterId` names a saved list the picker has to hold before it
   // can be selected, and the picker's rows arrive from their own query. Apply
   // too early and the recommendation is built as a new list instead of
