@@ -1,4 +1,5 @@
 import type { afterAll, beforeAll } from 'vitest'
+import { writeFileSync } from 'node:fs'
 import {
   annotateWith,
   suiteVerdictAnnotation,
@@ -12,6 +13,14 @@ import { vitestGlobals, type VitestGlobals } from './expectedResult'
 import { createGrader, DEFAULT_DIMENSIONS, type GradedPair } from './grade'
 import { resolveJudgeModel } from './model'
 import { noisyCriteria } from './noiseList'
+import {
+  noPairsStop,
+  readStop,
+  readStopFile,
+  stopMessage,
+  stopRun,
+  suiteStopped,
+} from './stop'
 import {
   ATTEMPTS_PER_PASS,
   readCaseVerdict,
@@ -146,6 +155,41 @@ export const registerPairwiseSuite = <Input>(
   env = process.env,
 ) => {
   const urls = { base: env.JUDGE_BASE_URL, candidate: env.JUDGE_CANDIDATE_URL }
+  // A worker in this invocation already stopped it and left its reason behind.
+  // Vitest's pool starts suite files as workers free up, so this is where a
+  // queued file is kept from starting at all: no arm run, no test user, no
+  // grading call. The suite still FAILS rather than skipping, because the
+  // harness failing is a failure of this file too, and the run's exit code is
+  // what the job reads.
+  const inherited = env.JUDGE_STOP_FILE
+    ? readStopFile(env.JUDGE_STOP_FILE)
+    : undefined
+  if (inherited !== undefined) {
+    stopRun(inherited)
+    vitest.describe(suite.name, () => {
+      vitest.beforeAll(async () => {
+        throw new Error(stopMessage(suite.name, inherited))
+      }, 90_000)
+      for (const theCase of suite.cases)
+        vitest.it.concurrent(theCase.id, async () => {
+          throw new Error(stopMessage(suite.name, inherited))
+        })
+      vitest.afterAll(async ({}, task) => {
+        Object.assign(task.meta, {
+          pairwiseVerdict: suiteVerdictAnnotation(
+            readVerdict({ cases: [], notJudged: 0, stopped: inherited }),
+          ),
+          pairwiseArms: { base: [], candidate: [] },
+          pairwiseVoid: false,
+          pairwiseStopped: {
+            type: 'pairwise-stopped',
+            message: JSON.stringify(inherited),
+          },
+        })
+      })
+    })
+    return
+  }
   const missing = [
     !urls.base && 'JUDGE_BASE_URL',
     !urls.candidate && 'JUDGE_CANDIDATE_URL',
@@ -166,12 +210,18 @@ export const registerPairwiseSuite = <Input>(
     const cases: CaseTally[] = []
     const notJudged: NotJudgedAttempt[] = []
     let attempted = 0
+    let graded = 0
     let rechecks = 0
     vitest.beforeAll(async () => {
       if (!urls.base || !urls.candidate) throw new Error(message)
       if (!env.JUDGE_MODEL) throw new Error('JUDGE_MODEL is not set')
       if (!env.CLERK_SECRET_KEY) throw new Error('CLERK_SECRET_KEY is not set')
       grader = createGrader({ model: resolveJudgeModel(env.JUDGE_MODEL) })
+      // A reason from a previous suite in this process means a stop was
+      // recorded without a file to write it to; this suite starts nothing.
+      const alreadyStopped = suiteStopped()
+      if (alreadyStopped !== undefined)
+        throw new Error(stopMessage(suite.name, alreadyStopped))
       const reachability = await Promise.all([
         probeArm(urls.base),
         probeArm(urls.candidate),
@@ -189,6 +239,16 @@ export const registerPairwiseSuite = <Input>(
         async (context) => {
           const annotate = annotateWith(context)
           const armWatch = watch!
+          // A case that arrives after the run stopped schedules nothing: no
+          // test user, no agent run, no grading call. Its test fails, because
+          // the harness failing is a failure here too, not a quiet skip.
+          const arrivedStopped = suiteStopped()
+          if (arrivedStopped !== undefined) {
+            attempted += ATTEMPTS_PER_PASS
+            const message = stopMessage(suite.name, arrivedStopped)
+            await annotate(message, 'pairwise-stopped')
+            throw new Error(message)
+          }
           const grading = theCase.grading ?? {}
           const dimensions = Object.entries({
             ...DEFAULT_DIMENSIONS,
@@ -201,6 +261,14 @@ export const registerPairwiseSuite = <Input>(
             await Promise.all(
               Array.from({ length: ATTEMPTS_PER_PASS }, async (_, index) => {
                 const attempt = (pass - 1) * ATTEMPTS_PER_PASS + index + 1
+                if (pass === 1) attempted += 1
+                // An attempt dispatched after the run stopped schedules
+                // nothing: what stopped it is a configuration failure every
+                // later call meets too, so it would only spend again. Attempts
+                // already running are not recalled, and a background run
+                // already dispatched cannot be cancelled through the run
+                // routes.
+                if (suiteStopped() !== undefined) return
                 const [base, candidate] = await Promise.all(
                   ARMS.map((arm) =>
                     runArm(
@@ -235,6 +303,12 @@ export const registerPairwiseSuite = <Input>(
                 const candidateOutput = candidate!.output
                 if (baseOutput === undefined || candidateOutput === undefined)
                   return
+                // An attempt still to grade when another stopped the run is
+                // work that cannot change the answer: a stop arrives from a
+                // provider refusing credentials, so this call would be refused
+                // too. Already-dispatched agent runs are not cancellable and
+                // are not claimed as stopped; only the grading call is skipped.
+                if (suiteStopped() !== undefined) return
                 try {
                   const pair = await grader.gradePair({
                     caseId: theCase.id,
@@ -285,20 +359,35 @@ export const registerPairwiseSuite = <Input>(
                     `Attempt ${attempt}: ${excerpt(String(error))}`,
                     'pairwise-not-judged',
                   )
+                  // A grader a provider refuses is configuration, not the
+                  // moment's: nothing left in this case or this run can be
+                  // graded, so it stops here rather than spending the rest.
+                  const stop = readStop(error, theCase.id)
+                  if (stop === undefined) return
+                  stopRun(stop)
+                  await annotate(
+                    stopMessage(suite.name, stop),
+                    'pairwise-stopped',
+                  )
                 }
               }),
             )
             return pairs
           }
 
-          attempted += ATTEMPTS_PER_PASS
           const baseAtStart = await armWatch.observe('base')
           const first = await runPass(1)
+          graded += first.length
+          // Nothing is re-checked after a stop: pass 2 spends twice on the same
+          // refusal, and a stopped run's readings decide nothing anyway.
+          const stoppedAfterPass = suiteStopped()
           let second: GradedPair[] | undefined
-          let skipped: RecheckSkip | undefined
+          let skipped: RecheckSkip | undefined =
+            stoppedAfterPass === undefined ? undefined : 'stopped'
           if (
+            stoppedAfterPass === undefined &&
             readCaseVerdict({ caseId: theCase.id, readings: first }).verdict ===
-            'WORSE'
+              'WORSE'
           ) {
             if (rechecks >= MAX_RECHECKS) skipped = 'over_cap'
             else {
@@ -322,9 +411,16 @@ export const registerPairwiseSuite = <Input>(
           })
           cases.push(tally)
           // The tally goes in first, so a case that judged nothing is in the
-          // report and in the suite's coverage, and then fails on its own.
-          if (first.length === 0)
-            throw new Error(`No pairs could be judged for ${theCase.id}`)
+          // report and in the suite's coverage, and then stops the run. Nothing
+          // was compared, and no later case can improve on that answer.
+          if (first.length === 0 && suiteStopped() === undefined)
+            stopRun(noPairsStop(theCase.id))
+          const stopped = suiteStopped()
+          if (stopped !== undefined) {
+            const message = stopMessage(suite.name, stopped)
+            await annotate(message, 'pairwise-stopped')
+            throw new Error(message)
+          }
         },
         140 * 60_000,
       )
@@ -335,10 +431,11 @@ export const registerPairwiseSuite = <Input>(
       if (armWatch !== undefined)
         await Promise.all(ARMS.map((arm) => armWatch.observe(arm)))
       const voided = armWatch?.candidateMoved() ?? false
+      const stopped = suiteStopped()
       const verdict = readVerdict({
         cases,
-        notJudged:
-          attempted - cases.reduce((total, tally) => total + tally.judged, 0),
+        notJudged: attempted - graded,
+        ...(stopped === undefined ? {} : { stopped }),
       })
       Object.assign(task.meta, {
         pairwiseVerdict: suiteVerdictAnnotation(verdict),
@@ -348,11 +445,27 @@ export const registerPairwiseSuite = <Input>(
         },
         pairwiseArms: armWatch?.seen() ?? { base: [], candidate: [] },
         pairwiseVoid: voided,
+        ...(stopped === undefined
+          ? {}
+          : {
+              pairwiseStopped: {
+                type: 'pairwise-stopped',
+                message: JSON.stringify(stopped),
+              },
+            }),
       })
-      if (!attempted) return
+      // THE STOP IS WRITTEN BEFORE ANY OTHER REFUSAL, and it is written even
+      // when no case ran: the next file of this invocation reads it and starts
+      // nothing. Nothing a stopped run already read stands, so its label is
+      // CAN'T JUDGE whatever the pairs it got through say.
+      if (stopped !== undefined && !voided && env.JUDGE_STOP_FILE)
+        writeFileSync(env.JUDGE_STOP_FILE, `${JSON.stringify(stopped)}\n`)
+      if (!attempted && stopped === undefined) return
       // A candidate that changed mid-run means the pairs compare more than
       // one candidate, so no label read from them stands.
       if (voided) throw new Error(`${suite.name}: VOID`)
+      if (stopped !== undefined && !voided)
+        throw new Error(stopMessage(suite.name, stopped))
       if (verdict.label === 'WORSE' || verdict.label === "CAN'T JUDGE") {
         throw new Error(`${suite.name}: ${verdict.label}`)
       }

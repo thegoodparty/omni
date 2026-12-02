@@ -12,6 +12,9 @@ export interface SuiteVerdictRow {
   readonly label: string
   readonly arms: ArmsSeen
   readonly possible?: number
+  // Present when the run stopped itself: which side failed, on which case, and
+  // a fixed phrase per cause. Never a credential or a case input.
+  readonly stopped?: { side: string; caseId: string; reason: string }
 }
 
 const LABEL_TO_OUTCOME: Readonly<Record<string, GuardOutcome>> = {
@@ -91,10 +94,14 @@ export const resolveGuardVerdict = (
       possible > 0
         ? ` ${possible} possible ${possible === 1 ? 'regression' : 'regressions'}: confirmed once, not by the re-check, so not WORSE.`
         : ''
+    const stopped = row?.stopped
+    const stoppedNote = stopped
+      ? ` The run stopped at ${stopped.side} on \`${stopped.caseId}\`: ${stopped.reason}, so the rest of the invocation never ran.`
+      : ''
     return {
       suite,
       outcome,
-      line: `- \`${suite}\`: ${outcome}${arms}.${baseNote(change)}${possibleNote}`,
+      line: `- \`${suite}\`: ${outcome}${arms}.${stoppedNote}${baseNote(change)}${possibleNote}`,
     }
   })
   const outcome = worstOutcome(perSuite.map((s) => s.outcome))
