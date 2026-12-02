@@ -610,7 +610,6 @@ export const EmailFlow = ({
     <OutreachFlowShell
       open={open}
       onClose={close}
-      source={duplicateOf ? 'duplicate' : undefined}
       title={
         paid ? 'Email' : uploading ? importCopy.wizard.title : stepTitles[step]
       }
