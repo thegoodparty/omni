@@ -93,6 +93,10 @@ export const PDF_PARSE_HEAP_MB = 512
 // still OOMs.
 export const MAX_CONCURRENT_PARSES = 3
 
+// How many runs' parsed documents a caller keeps. Exported so the bound can be
+// asserted rather than restated.
+export const MAX_CACHED_RUNS = 8
+
 // What one read of the largest real code PDF measured: 38 MB fetched, and RSS
 // rising ~281 MB once the transfer and the parse are done. The limit is only
 // safe in company with this number, so the two are checked together.
@@ -102,7 +106,7 @@ export const WORST_READ_BYTES = 300 * 1024 * 1024
 // `agentRun` conversations and live API traffic already use on it.
 export const TASK_PDF_BUDGET_BYTES = 1024 * 1024 * 1024
 
-const parseLimit = pLimit(MAX_CONCURRENT_PARSES)
+export const parseLimit = pLimit(MAX_CONCURRENT_PARSES)
 
 type WorkerMessage =
   | { ok: true; value: PdfTextResult }
@@ -119,9 +123,7 @@ export const readPdfText = (
     return Promise.resolve({ ok: false, reason: 'timeout', message: 'aborted' })
   }
 
-  // A queued caller can be cancelled while it waits, so the signal is checked
-  // again inside the slot, before a worker is started for it.
-  return parseLimit(() => parseInWorker(bytes, options))
+  return parseInWorker(bytes, options)
 }
 
 const parseInWorker = (

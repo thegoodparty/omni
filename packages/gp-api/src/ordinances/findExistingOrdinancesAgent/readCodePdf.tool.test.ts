@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import type { ToolContext } from '@/agents/tools/tool'
 import { readCodePdf, releaseCodePdfCache } from './readCodePdf.tool'
+import { MAX_CACHED_RUNS, MAX_CONCURRENT_PARSES } from './pdfText.util'
 
 const ctx = (runId: string): ToolContext => ({
   runId,
@@ -130,6 +131,61 @@ describe('readCodePdf', () => {
     expect(first).toEqual({ ok: false, reason: 'fetch_failed' })
     expect(second).toMatchObject({ ok: true })
     expect(get).toHaveBeenCalledTimes(2)
+  })
+
+  it('fetches inside the parse slot, so a body is not held outside the limit', async () => {
+    // The body is what costs memory before pdfjs allocates anything, so the
+    // limit has to cover the fetch. Observed here as: while all slots are busy,
+    // a further read has not yet asked the web client for its body.
+    const body = await makePdf(['Chapter 1 General Provisions'])
+    let inFlight = 0
+    let peakFetches = 0
+    get.mockImplementation(async () => {
+      inFlight += 1
+      peakFetches = Math.max(peakFetches, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      inFlight -= 1
+      return {
+        ok: true as const,
+        via: 'http' as const,
+        status: 200,
+        contentType: 'application/pdf',
+        finalUrl: 'u',
+        body,
+      }
+    })
+
+    await Promise.all(
+      Array.from({ length: MAX_CONCURRENT_PARSES + 3 }, (_, index) =>
+        readCodePdf.execute(
+          { url: `https://town.example/code-${index}.pdf` },
+          ctx('run-slot'),
+        ),
+      ),
+    )
+
+    expect(peakFetches).toBeLessThanOrEqual(MAX_CONCURRENT_PARSES)
+  })
+
+  it('keeps only a bounded number of runs\u2019 documents', async () => {
+    pdfReply(await makePdf(['Chapter 1 General Provisions']))
+    // Every run's documents are held until evicted, so reading across more runs
+    // than the cache holds has to drop the oldest rather than keep growing.
+    for (let index = 0; index < MAX_CACHED_RUNS + 4; index++) {
+      await readCodePdf.execute(
+        { url: `https://town.example/code-${index}.pdf` },
+        ctx(`run-${index}`),
+      )
+    }
+    // The first runs have been evicted, so reading one of them again is a fresh
+    // fetch rather than the cached one.
+    const before = get.mock.calls.length
+    await readCodePdf.execute(
+      { url: 'https://town.example/code-0.pdf' },
+      ctx('run-0'),
+    )
+
+    expect(get.mock.calls.length).toBe(before + 1)
   })
 
   it('asks the shared web client for the raised PDF cap', async () => {

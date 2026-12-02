@@ -3,7 +3,12 @@ import { z } from 'zod'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import { PAGE_CHARS } from '@/agents/tools/fetchPage'
 import { defineTool, type ToolContext } from '@/agents/tools/tool'
-import { PDF_PARSE_DEADLINE_MS, readPdfText } from './pdfText.util'
+import {
+  MAX_CACHED_RUNS,
+  PDF_PARSE_DEADLINE_MS,
+  parseLimit,
+  readPdfText,
+} from './pdfText.util'
 
 // A code PDF is a document, not a page. The PMF Engine captured city codes up
 // to 50 MB and gp-api's plain-HTTP page cap refuses one at 10 MB, so this read
@@ -11,10 +16,19 @@ import { PDF_PARSE_DEADLINE_MS, readPdfText } from './pdfText.util'
 // private-address guard on every redirect hop, because it is the same client.
 export const MAX_PDF_BYTES = 50 * 1024 * 1024
 
-// The text kept from one document. A code of ordinances is prose, and 4M
-// characters is far past any real one; past this the read is cut rather than
-// letting one pathological file sit in a task's heap for the length of a run.
-const MAX_TEXT_CHARS = 4_000_000
+// The text kept from one document. The largest real code PDF found (38 MB,
+// 816 pages) yielded 764k characters, so this covers it with room and still
+// bounds what one document can pin in a task's heap.
+const MAX_TEXT_CHARS = 1_000_000
+
+// How many runs' documents the process keeps at once. The cache exists so a
+// second read of the same URL is a slice rather than a re-fetch, which the
+// instruction requires; it must not become a store that outlives the runs using
+// it. A failed attempt with retries left releases nothing (the agent engine
+// calls `onFailure` only on the last attempt), and pg-boss may hand the retry to
+// another task, so an entry can otherwise sit here for the process's life.
+// Bounded by count and idle age, it is collected either way.
+const CACHE_IDLE_MS = 15 * 60 * 1000
 
 const PAGE_MARKER = /-- \d+ of \d+ --/g
 
@@ -50,16 +64,40 @@ type ReadFailure = { ok: false; reason: string }
 // before it awaits: the prompt asks for up to three candidates in parallel, and
 // a read that only inserted after its own fetch would let its siblings each
 // start a fresh map and re-fetch a document another had already begun.
-const documentsByRun = new Map<
-  string,
-  Map<string, Promise<ParsedDocument | ReadFailure>>
->()
+type RunDocuments = {
+  documents: Map<string, Promise<ParsedDocument | ReadFailure>>
+  lastUsed: number
+}
+
+const documentsByRun = new Map<string, RunDocuments>()
 
 export const releaseCodePdfCache = (runId: string): void => {
   documentsByRun.delete(runId)
 }
 
-const fetchAndParse = async (
+// Oldest first, so the least recently used entry is the one dropped. Called on
+// every read, so the bound holds without a timer and a run that ends its cache
+// is reclaimed by the next run's first read.
+const evictStale = (now: number): void => {
+  for (const [runId, entry] of documentsByRun) {
+    if (now - entry.lastUsed > CACHE_IDLE_MS) documentsByRun.delete(runId)
+  }
+  while (documentsByRun.size > MAX_CACHED_RUNS) {
+    const oldest = [...documentsByRun.entries()].sort(
+      (a, b) => a[1].lastUsed - b[1].lastUsed,
+    )[0]
+    if (!oldest) break
+    documentsByRun.delete(oldest[0])
+  }
+}
+
+// Fetch and parse inside ONE slot: the body is what costs memory before pdfjs
+// allocates anything, so a limit that only wrapped the parse would still let
+// every caller hold its own 50 MB body.
+const fetchAndParse = (url: string, ctx: ToolContext) =>
+  parseLimit(() => fetchAndParseInSlot(url, ctx))
+
+const fetchAndParseInSlot = async (
   url: string,
   ctx: ToolContext,
 ): Promise<ParsedDocument | ReadFailure> => {
@@ -93,12 +131,20 @@ export const readCodePdf = defineTool({
   description: `Read a PDF as text: up to ${PAGE_CHARS} characters a call, with its page count. Pass offset to read on, or call it again on the same url to page through the document you already hold. Use this for a code published as a PDF, which fetchPage refuses.`,
   input: readCodePdfInput,
   execute: async ({ url, offset = 0 }, ctx) => {
-    const documents =
-      documentsByRun.get(ctx.runId) ??
-      new Map<string, Promise<ParsedDocument | ReadFailure>>()
+    const now = Date.now()
+    evictStale(now)
+    const entry = documentsByRun.get(ctx.runId) ?? {
+      documents: new Map<string, Promise<ParsedDocument | ReadFailure>>(),
+      lastUsed: now,
+    }
+    entry.lastUsed = now
+    documentsByRun.set(ctx.runId, entry)
+    const documents: Map<
+      string,
+      Promise<ParsedDocument | ReadFailure>
+    > = entry.documents
     const started = documents.get(url) ?? fetchAndParse(url, ctx)
     documents.set(url, started)
-    documentsByRun.set(ctx.runId, documents)
 
     const held = await started
     // A failure is not cached against the URL: the next read of it is a fresh

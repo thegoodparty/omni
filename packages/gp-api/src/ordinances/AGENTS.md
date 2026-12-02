@@ -90,19 +90,28 @@ to S3 (`docs/adr/2026-12-02-ordinance-agent-runs-on-gp-api.md`).
   a 50 MB cap and parses the text layer on a `worker_threads` thread, because
   pdfjs disables its own worker on Node. A scan with no text layer is `no_text`,
   never OCR'd.
-- **Three parses at once per process, and that is a memory bound, not an agent
-  cap.** `agentRun`'s fleet-wide 100 counts runs to hold token flow against
-  provider rate limits, on the assumption that a running run costs memory only
-  for its conversation. A PDF read costs more than that: across 1002 real code
+- **Three PDF reads at once per process, and that is a memory bound, not an
+  agent cap.** `agentRun`'s fleet-wide 100 counts runs to hold token flow
+  against provider rate limits, on the assumption that a running run costs
+  memory only for its conversation. A PDF read costs more: across 1002 real code
   PDFs the largest is 38 MB (p99 16.7 MB), and one read of it peaked near 281 MB
-  of RSS. So `readCodePdf` queues through `p-limit(3)`, transfers the buffer to
-  the worker instead of copying it, and gives the worker a 512 MB heap ceiling
-  so a pathological file fails its own read rather than the task. The test in
-  `pdfText.concurrency.test.ts` holds the limiter to that number, and
-  `pdfText.util.test.ts` fails if the limit times the measured worst read stops
-  fitting the task's budget. Revisit with
+  of RSS. So `fetchAndParse` — the fetch included, not just the parse, because
+  the body is most of that memory — runs inside `p-limit(3)`, the buffer is
+  transferred to the worker instead of copied twice, and the worker gets a
+  512 MB heap ceiling so a pathological file fails its own read rather than the
+  task. `pdfText.concurrency.test.ts` counts live workers against the limit and
+  `readCodePdf.tool.test.ts` proves the fetch is inside the slot; a third test
+  fails if the limit times the measured worst read stops fitting the task's
+  budget. Revisit with
   [ADR-2026-11-19](../../../../docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md)
   if code PDFs start arriving far larger or a task still OOMs.
+- **The per-run document cache is bounded, not just released.** A second read of
+  the same URL must be a slice rather than a re-fetch, so parsed documents are
+  kept per run. But the engine calls `onFailure` only on a run's last attempt, so
+  an attempt that failed with retries left releases nothing, and pg-boss may hand
+  the retry to another task — leaving that entry for the process's life. So the
+  store is capped at `MAX_CACHED_RUNS` entries and drops anything idle past 15
+  minutes, evicting on each read rather than on a timer.
 - **The guards did not move.** The advisory lock, the same-run replay no-op, the
   older-run-wins guard (across both engines' links), never-regress and the
   `verifiedAt` clamp live in `persistRecord`, reached from either engine.
