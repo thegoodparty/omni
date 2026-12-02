@@ -29,7 +29,7 @@ export default defineExpectedResultEvalSuite('message_classifier', {
 })
 ```
 
-See [the case scout gate suite](../packages/gp-api/src/caseScout/caseScoutGate.eval.ts) for a full example. Omni is public. Never commit private or real data. Load it at run time from a private location and keep it out of annotations and shared reports. Annotations reach a public job summary, so never annotate a token, key or test-user secret; the annotation helper redacts known secret shapes, but do not rely on it.
+See [the case scout gate suite](../packages/gp-api/src/caseScout/caseScoutGate.eval.ts) for a full example. Omni is public. Never commit private or real data. Load it at run time from a private location and keep it out of annotations and shared reports. Annotations reach a public job summary, so a suite must not print a token, key or test-user secret: nothing on the judge side scrubs one back out, and a report is printed as the case wrote it.
 
 ## Pairwise suites
 
@@ -130,7 +130,7 @@ npm run eval -w packages/gp-api -- trending_issues --reporter=default --reporter
 
 `JUDGE_MODEL` is a provider/model ID. For example, `anthropic/claude-sonnet-5-5` uses `ANTHROPIC_API_KEY`. An unmapped prefix falls back to the AI SDK gateway and uses `AI_GATEWAY_API_KEY`. The [judge resolver](../packages/judge/src/model.ts) does not expose a base-URL setting for Bifrost.
 
-On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example `/judge-eval trending_issues`. The [workflow](../.github/workflows/judge-eval.yml) compares dev and the PR preview. The verdict table is in the job summary, in the job log, and in the upserted PR comment; the per-case reasoning is in the `judge-eval-results` artifact (`gh run download <id> -n judge-eval-results`). A WORSE, VOID or CAN'T JUDGE verdict fails the check. So does a case with no judged pairs, an unknown suite, or another test or workflow error.
+On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example `/judge-eval trending_issues`. The [workflow](../.github/workflows/judge-eval.yml) compares dev and the PR preview. The verdict table is in the job summary, in the job log, and in the upserted PR comment; the per-case reasoning is in the `judge-eval-results` artifact (`gh run download <id> -n judge-eval-results`). A WORSE, VOID or CAN'T JUDGE verdict fails the check. So does a case with no judged pairs, an unknown suite, or another test or workflow error. A possible regression does not.
 
 ## The PR guard
 
@@ -171,15 +171,19 @@ stays green whatever the verdict.
 5. **The run.** The job waits for the preview, then runs the suites inline with
    the same environment as `judge-eval.yml`. The runner records the commit each
    arm serves at the start, before every arm run and at the end. A candidate that
-   changes mid-run starts no more agent runs, and the suite is VOID.
+   changes mid-run starts no more agent runs, and the suite is VOID. The same
+   reporter writes the full per-attempt results file that `judge-eval.yml`
+   uploads, and the job uploads it as the `guard-results` artifact.
 6. **The verdict.** If dev moved mid-run, git decides: a move whose diff reaches
    the suite (its directory or a row naming it), or one git cannot read, makes
    the suite VOID; any other move is noted and the verdict stands. The worst
    verdict (BETTER, NO DIFFERENCE FOUND, CAN'T JUDGE, VOID, WORSE or judge
    crashed) goes in the job summary and one upserted PR comment, with the suites
-   skipped and why, and each arm's commits. A PR that reaches no suite, or that
+   skipped and why, each arm's commits, and each suite's count of possible
+   regressions. A PR that reaches no suite, or that
    is the case scout's own (only `*.eval.ts` files, authored by its bot), writes
-   "No suite reached" to the summary and stops.
+   "No suite reached" to the summary and stops. The comment links the
+   `guard-results` artifact when the reporter wrote one.
 7. **Close or merge.** A closed PR joins the run's concurrency group and cancels
    it; the comment then reads "Stopped".
 
@@ -203,15 +207,34 @@ gh run view <run> --log | grep -A100 "Pairwise eval verdicts"
 
 This works for `/judge-eval` runs and for `Universal judge guard (shadow)` runs that reached a suite. If the grep prints nothing, no verdict table was produced: the guard reached no suite, the preview wait failed, or the judge crashed. For a guard run, read its PR comment with `gh pr view <pr> --comments` (marker `<!-- universal-judge-guard -->`). Never tell a reader to open the Summary tab; an agent cannot.
 
+The verdict table is a summary: it shortens each confirmed change's evidence to 300 characters and leaves out the per-attempt grading reasoning entirely. The full evidence is the reporter's results file, uploaded as an artifact by both workflows whenever the judge ran:
+
+| Workflow          | Artifact            | Retention |
+| ----------------- | ------------------- | --------: |
+| `judge-eval.yml`  | `judge-eval-results` |   30 days |
+| `judge-guard.yml` | `guard-results`      |   14 days |
+
+```bash
+gh run download <run> -n guard-results
+```
+
+The file is the same JSON in both cases: per suite, the verdict, and per case, every attempt with both grading orders' reasoning, `handledWhen` answers and per-criterion evidence, plus the not-judged attempts. It is written even when the verdict is WORSE, CAN'T JUDGE, VOID or a crash: any run that judged anything has one, and a run that produced no results file has an empty artifact list. Guard runs also link the artifact from the PR comment when it exists.
+
 ## Read the results
 
 Start with Vitest annotations. They show the evidence for an individual attempt, such as intermediate results, excerpts, and grading. For expected results, compare the expected judgment with the actual one. For pairwise suites, look at the verdict table first and then inspect the attempts behind it.
 
-| Verdict             | Meaning                                                            |
-| ------------------- | ------------------------------------------------------------------ |
-| WORSE               | At least one case has a confirmed, material regression.            |
-| BETTER              | At least one case has a confirmed improvement and none regressed.  |
-| NO DIFFERENCE FOUND | Neither was confirmed. This does not prove equivalence.             |
+| Verdict             | Meaning                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------- |
+| WORSE               | At least one case confirmed a material regression on the same criterion in two passes.   |
+| BETTER              | At least one case has a confirmed improvement and nothing is WORSE.                      |
+| NO DIFFERENCE FOUND | Neither was confirmed. This does not prove equivalence.                                  |
+
+**What WORSE needs.** A case whose first pass confirms a regression (both grading orders, at least two of its three attempts) is run again: the re-check. The suite is WORSE only when the re-check confirms a regression on the same criterion, at least 5 of the 6 attempts read it worse and none reads it better, and that case and criterion are not on the noise list (`packages/judge/src/noiseList.ts`, readings that already repeated on runs where nothing changed). At most 4 cases a suite are re-checked; a re-check never runs against a candidate or a base that changed since the case's first pass. Improvements on other cases never offset a regression.
+
+**A possible regression** is a first-pass regression the re-check did not confirm: not repeated, repeated weakly (under 5 of 6, or an attempt read it better), on the noise list, or not re-checked (over the cap, or the re-check could not run). The **Possible regressions** table lists each with its attempt counts. It is not WORSE, and it is not a pass either: read its attempts before deciding. A re-check that could not run, for any reason but the cap, makes the suite CAN'T JUDGE.
+
+The two passes are not independent. They share the web, the grader and the moment, so a grader leaning or a steady difference between dev and a preview can repeat; the noise list is how a repeat like that is kept out of WORSE once it has been seen. A real regression that shows in about half of attempts usually reads as a possible regression, not WORSE. The false rate behind this rule (roughly 2% to 8% of no-change suites of 9 to 13 cases and up to about 12% at 20, against 16 of 23 measured under the single-pass rule) is an estimate replayed from 23 suite comparisons, not a measurement.
 
 A change must be observable in the outputs, not a preference about presentation. Read the cited case and evidence before deciding what to fix. A tie means both grading orders found no material difference. A disagreement between orders is reported separately.
 

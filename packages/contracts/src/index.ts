@@ -1415,6 +1415,12 @@ export {
   type ServeSocialSaveRequest,
   OutreachSocialDetailSchema,
   type OutreachSocialDetail,
+  SocialDraftStateSchema,
+  type SocialDraftState,
+  PhoneBankingDraftStateSchema,
+  type PhoneBankingDraftState,
+  OutreachDraftStateSchema,
+  type OutreachDraftState,
   OutreachDetailSchema,
   type OutreachDetail,
 } from './outreach/OutreachSocial.schema'
@@ -1511,6 +1517,8 @@ export {
   type RobocallPromoApplyRequest,
   RobocallPromoStateResponseSchema,
   type RobocallPromoStateResponse,
+  RobocallReturnToDraftResponseSchema,
+  type RobocallReturnToDraftResponse,
 } from './outreach/RobocallPurchase.schema'
 export {
   ROBOCALL_FREE_OFFER_VARIANT,
@@ -1536,6 +1544,8 @@ export {
   OUTREACH_DRAFT_TYPES,
   CreateOutreachDraftRequestSchema,
   type CreateOutreachDraftRequest,
+  UpdateOutreachDraftRequestSchema,
+  type UpdateOutreachDraftRequest,
   OutreachDraftConflictSchema,
   type OutreachDraftConflict,
 } from './outreach/OutreachDraft.schema'

@@ -10,6 +10,12 @@ import {
 import { zCoerceDate } from '../shared/Date.schema'
 import { ProposalLinkSchema } from '../chats/ChatCard.schema'
 import { PhoneBankingOutreachDetailSchema } from '../phoneBanking/PhoneBankingList.schema'
+import {
+  PHONE_BANKING_CREATE_SCRIPT_MAX_LENGTH,
+  PHONE_BANKING_MAX_SHEET_COUNT,
+} from '../phoneBanking/PhoneBankingCreate.schema'
+import { COMMUNITY_INPUT_QUESTION_MAX_LENGTH } from './OutreachPurpose.schema'
+import { ProposalEventSchema } from './OutreachEvent.schema'
 import { DoorKnockingOutreachDetailSchema } from '../doorKnocking/DoorKnockingTurf.schema'
 import { OutreachRobocallDetailSchema } from './RobocallPurchase.schema'
 import { BROADCAST_OUTREACH_PURPOSE_VALUES } from './OutreachPurpose.schema'
@@ -179,6 +185,8 @@ export const SocialSaveRequestSchema = z.object({
   trackerTaskId: z.string().min(1).optional(),
   // The Campaign Manager card this post was started from, key alone.
   proposalKey: z.string().uuid().optional(),
+  // The saved draft this post was finished from; deleted once it saves.
+  sourceDraftOutreachId: z.number().int().positive().optional(),
 })
 export type SocialSaveRequest = z.infer<typeof SocialSaveRequestSchema>
 
@@ -212,6 +220,7 @@ export const ServeSocialSaveRequestSchema = z
     purpose: ServeSocialPurposeSchema,
     draftMessage: z.string().min(1).max(SOCIAL_DRAFT_MESSAGE_MAX_LENGTH),
     assets: z.array(SocialAssetSchema).min(1).max(6),
+    sourceDraftOutreachId: z.number().int().positive().optional(),
   })
   .extend(ProposalLinkSchema.shape)
 export type ServeSocialSaveRequest = z.infer<
@@ -224,6 +233,46 @@ export const OutreachSocialDetailSchema = z.object({
   assets: z.array(SocialAssetSchema),
 })
 export type OutreachSocialDetail = z.infer<typeof OutreachSocialDetailSchema>
+
+// Where a saved social or phone banking draft's flow stood, so reopening it
+// lands where the candidate left off. Only the flow that wrote it reads it
+// back; nothing queries it. The draft's name, list and tracker task live on
+// the row's own columns.
+export const SocialDraftStateSchema = z.object({
+  channel: z.literal('social'),
+  step: z.enum(['compose', 'platforms', 'share']),
+  purpose: z.string().min(1).max(64),
+  tone: SocialToneSchema,
+  message: z.string().max(SOCIAL_DRAFT_MESSAGE_MAX_LENGTH),
+  ownWords: z.boolean(),
+  platforms: z.array(SocialAssetPlatformSchema).max(6),
+})
+export type SocialDraftState = z.infer<typeof SocialDraftStateSchema>
+
+export const PhoneBankingDraftStateSchema = z.object({
+  channel: z.literal('phoneBanking'),
+  step: z.enum(['script', 'sheets']),
+  purpose: z.string().min(1).max(64),
+  communityInputQuestion: z
+    .string()
+    .max(COMMUNITY_INPUT_QUESTION_MAX_LENGTH)
+    .optional(),
+  event: ProposalEventSchema.optional(),
+  tone: SocialToneSchema,
+  script: z.string().max(PHONE_BANKING_CREATE_SCRIPT_MAX_LENGTH),
+  ownWords: z.boolean(),
+  instructions: z.string().max(2000),
+  sheetCount: z.number().int().min(1).max(PHONE_BANKING_MAX_SHEET_COUNT),
+})
+export type PhoneBankingDraftState = z.infer<
+  typeof PhoneBankingDraftStateSchema
+>
+
+export const OutreachDraftStateSchema = z.discriminatedUnion('channel', [
+  SocialDraftStateSchema,
+  PhoneBankingDraftStateSchema,
+])
+export type OutreachDraftState = z.infer<typeof OutreachDraftStateSchema>
 
 export const OutreachDetailSchema = z.object({
   id: z.number(),
@@ -241,6 +290,16 @@ export const OutreachDetailSchema = z.object({
   script: z.string().nullable(),
   message: z.string().nullable(),
   date: zCoerceDate().nullable(),
+  // A paid draft's planned send time; null on everything else. .nullish()
+  // for rows and fixtures that predate the column.
+  plannedSendAt: zCoerceDate().nullish(),
+  // People a draft's list reached when it was saved; null on everything else.
+  plannedRecipientCount: z.number().int().nullish(),
+  // A saved social or phone banking draft's flow; null on everything else.
+  draftState: OutreachDraftStateSchema.nullish(),
+  // The campaign-plan task the outreach was started from, so a reopened
+  // draft still marks it done once finished.
+  trackerTaskId: z.string().nullish(),
   // The day a text is set to go out (yyyy-MM-dd). A Serve text carries its
   // day only here, with `date` null. .nullish() for fixtures that omit it.
   scheduledLocalDate: z.string().nullish(),

@@ -60,8 +60,9 @@ the page and put the question in the comment you post back. Never invent a numbe
 - Copy the page around the feature from source, so the change sits in its real
   context.
 - Say what feedback we want today, and the context someone needs to give it.
-- Open with the elevator summary: user, problem, solution, data and measurement,
-  one sentence each.
+- The design opens the page. The elevator summary follows it, under How we
+  read the task: user, problem, solution, data and measurement, one sentence
+  each ("Page rules" in `wireframe-build.md`).
 
 ## The design itself
 
@@ -86,9 +87,14 @@ Check every option against `docs/product-design.md` and
   actions as on the phone (`docs/product-design.md` §10)?
 - Does every Other states screen follow `docs/product-design.md` §6 and §11
   (no bare "...ing..." loading line; AI waits per §11)?
-- Can every failure and loading state happen? Each needs a request the step
-  really makes for this person: read the handler first (a save that runs
-  only `if (campaign)` never fails for someone who has no campaign yet).
+- Can every screen in Other states really happen for the fixture person,
+  with the dates and values the page shows? A failure or loading state needs
+  a request the step really makes for this person: read the handler first (a
+  save that runs only `if (campaign)` never fails for someone who has no
+  campaign yet). Any other state needs its condition in code to hold for
+  that data on the page's one "today" ("People and data" in
+  `options-workflow.md`): a task can't be overdue and due next week on two
+  screens.
 - Is every rulebook-vs-code conflict, dropped behavior and ADR reversal on the
   page, and does each reversal of a record a person decided quote the task
   clause that asks for it?

@@ -44,7 +44,7 @@ import {
   SMS_COMPOSED_MAX_LENGTH,
   type ServeSmsCreateResponse,
 } from '@goodparty_org/contracts'
-import { Button, Card } from '@styleguide'
+import { Alert, AlertDescription, Button, Card, toast } from '@styleguide'
 import {
   CircleCheckIcon,
   DownloadIcon,
@@ -81,7 +81,10 @@ import {
   type PhoneListStatusResponse,
 } from 'helpers/createP2pPhoneList'
 import { createOutreach } from 'helpers/createOutreach'
-import { createOutreachDraft } from 'helpers/createOutreachDraft'
+import {
+  createOutreachDraft,
+  updateOutreachDraft,
+} from 'helpers/createOutreachDraft'
 import { useWinSmsHoldFlag } from 'app/shared/experiments/winSmsHoldFlag'
 import { useWinSmsPreviewEditFlag } from 'app/shared/experiments/winSmsPreviewEditFlag'
 import { CheckoutSessionProvider } from 'app/dashboard/purchase/components/CheckoutSessionProvider'
@@ -116,6 +119,7 @@ import { OutreachGate, type GateChrome } from '../gate/OutreachGate'
 import { ProGatePitch } from '../gate/ProGatePitch'
 import { useOutreachGate } from '../gate/useOutreachGate'
 import { useDraftGate } from '../gate/useDraftGate'
+import { DRAFT_AUTOSAVE_COPY, useDraftAutosave } from '../gate/useDraftAutosave'
 import { useContextualPlanPitch } from 'app/dashboard/shared/plan/usePlanPitch'
 import {
   SMS_CUTOFF_COPY,
@@ -262,7 +266,7 @@ const WIN_SMS_AUDIENCE_COPY: OutreachAudienceCopy = {
   pickerBody:
     'Select a list or create a new one. Lists include all voters with a mobile number.',
   filtersTitle: 'Build a voter list',
-  filtersBody: 'Pick filters to define who this campaign reaches.',
+  filtersBody: 'Pick filters to define who this list reaches.',
   nameTitle: 'Name your list',
   nameBody: 'You can rename it any time.',
   reachVerb: 'Message',
@@ -287,7 +291,7 @@ const SERVE_SMS_AUDIENCE_COPY: OutreachAudienceCopy = {
 // The fallback name part when no list is picked yet. Purpose-independent on
 // Win — the auto-name is list-and-date driven there, and no Win SMS purpose
 // carries a name suggestion.
-const WIN_SMS_NAME_FALLBACK = 'Text campaign'
+const WIN_SMS_NAME_FALLBACK = 'Text message'
 
 // Win picks a date AND an hourly slot inside a 48-hour floor and a 9am-8pm
 // window, because Peerly enforces exactly that. Serve picks a date only and
@@ -507,6 +511,12 @@ const sendTimeLabel = (d: Date, timeZone?: string) =>
 const cardBrandLabel = (brand: string) =>
   brand.charAt(0).toUpperCase() + brand.slice(1)
 
+const money = (dollars: number): string =>
+  dollars.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
+
 // Exported for its component test — the paid branch is unreachable through
 // the flow in jsdom (CheckoutPayment mounts real Stripe elements).
 export const SuccessScreen = ({
@@ -562,7 +572,6 @@ export const SuccessScreen = ({
   // A credit-priced send (per-campaign pricing on): the Nov 23 board's copy
   // and layout. Everything else keeps the original screen.
   const priced = creditBeforeCents !== null
-  const campaignLabel = priced ? 'SMS campaign' : 'sms campaign'
   // The Stripe charge is only the card's share; the line item is the full
   // price, so the credit that covered the rest goes back on top of it. A
   // hold already authorized the full price, credit and all.
@@ -617,8 +626,7 @@ export const SuccessScreen = ({
             : 'Scheduled!'}
         </h2>
         <p className="text-muted-foreground">
-          Your {campaignLabel} will reach {contactCount.toLocaleString()}{' '}
-          recipients
+          Your text will reach {contactCount.toLocaleString()} recipients
           {sendAt
             ? ` starting ${sendDateLabel(sendAt, timeZone)} at ${sendTimeLabel(sendAt, timeZone)}.`
             : ' soon.'}
@@ -640,11 +648,9 @@ export const SuccessScreen = ({
             <dl className="space-y-1.5 text-sm">
               <div className="flex justify-between gap-4">
                 <dt className="text-muted-foreground">
-                  SMS campaign, {contactCount.toLocaleString()} recipients
+                  Text message, {contactCount.toLocaleString()} recipients
                 </dt>
-                <dd className="text-foreground">
-                  ${lineItemDollars.toFixed(2)}
-                </dd>
+                <dd className="text-foreground">${money(lineItemDollars)}</dd>
               </div>
               {!priced && creditRow}
               <div className="flex justify-between gap-4">
@@ -668,14 +674,14 @@ export const SuccessScreen = ({
             <div className="flex items-center justify-between border-t border-border px-4 py-4">
               <span className="font-medium text-foreground">Authorized</span>
               <span className="font-semibold text-foreground">
-                ${receipt.amount.toFixed(2)}
+                ${money(receipt.amount)}
               </span>
             </div>
           )}
           <div className="flex items-center justify-between border-t border-border px-4 py-4">
             <span className="font-semibold text-foreground">Charged today</span>
             <span className="font-semibold text-foreground">
-              ${(held ? 0 : receipt.amount).toFixed(2)}
+              ${money(held ? 0 : receipt.amount)}
             </span>
           </div>
           {priced && downloadButton && (
@@ -993,14 +999,109 @@ export const SmsFlow = ({
     if (open && awaitingPro && stepId === 'schedule') setStepId('review')
   }, [open, awaitingPro, stepId])
 
+  // A Win candidate who can send keeps their text as they build it, the way
+  // an email draft is kept: saved on each step from the message on and on
+  // Exit, so leaving loses nothing. A chat card's text has its own keyed
+  // draft, and build mode saves through the gate instead.
+  const lastSavedImageRef = useRef<File | null>(null)
+  // A reopened draft whose image never loaded is converted in place when
+  // review opens: from then on the row is the send, and a PUT to it 409s.
+  const [convertedInPlace, setConvertedInPlace] = useState(false)
+  const autosavesDraft =
+    !surface.isServe &&
+    !managed &&
+    !buildMode &&
+    proposalLink === undefined &&
+    !scheduled &&
+    !convertedInPlace
+  const autosave = useDraftAutosave({
+    enabled: autosavesDraft,
+    open,
+    initialDraft: resumeDraft,
+    create: () => createDraftRow(),
+    update: (id) => updateDraftRow(id),
+    onCreated: (draft) =>
+      trackEvent(
+        EVENTS.Outreach.Draft.Saved,
+        outreachEventProps({
+          channel: 'text',
+          isServe: surface.isServe,
+          campaignName: draft.name ?? name.trim(),
+          recipientCount: audience.reachableCount ?? 0,
+          outreachCampaignId: draft.id,
+          ...(audience.selectedListId !== null
+            ? { listId: audience.selectedListId }
+            : {}),
+          audienceSource: audience.audienceSource,
+          ...(tracker ? { tracker } : {}),
+          ...(launchSource ? { launchSource } : {}),
+          ...(purpose ? { purpose } : {}),
+        }),
+      ),
+  })
+  useEffect(() => {
+    if (!open) return
+    lastSavedImageRef.current = null
+    setConvertedInPlace(false)
+  }, [open])
+  // A reopened draft's image lives on the server. Loading it as a file lets
+  // the candidate step back and edit the message, and lets the send be its
+  // own row like any other; it is the saved image, so saves skip it.
+  const resumeImageUrl = resumed ? (savedDraft?.imageUrl ?? null) : null
+  const [resumeImage, setResumeImage] = useState<File | null>(null)
+  // Review waits for the load: deciding before it lands would convert the
+  // draft in place, which hides it if the candidate leaves checkout.
+  const [resumeImageLoading, setResumeImageLoading] = useState(false)
+  useEffect(() => {
+    if (!open || !resumeImageUrl) return
+    let cancelled = false
+    setResumeImageLoading(true)
+    void profilePhotoFile(resumeImageUrl).then((file) => {
+      if (cancelled) return
+      setResumeImageLoading(false)
+      if (!file) return
+      lastSavedImageRef.current = file
+      setResumeImage(file)
+      setImage((current) => current ?? file)
+    })
+    return () => {
+      cancelled = true
+      setResumeImageLoading(false)
+    }
+  }, [open, resumeImageUrl])
+  // The draft is first written once the message is written: leaving compose
+  // (or its preview) saves it.
+  // Null between opens, so a reopened draft's landing step is never read as
+  // a step the candidate just left.
+  const previousStepRef = useRef<StepId | null>(null)
+  const { save: saveAutosave } = autosave
+  useEffect(() => {
+    if (!open) {
+      previousStepRef.current = null
+      return
+    }
+    const previous = previousStepRef.current
+    previousStepRef.current = stepId
+    if (previous === null || !autosavesDraft || previous === stepId) return
+    const leftMessage =
+      (previous === 'compose' || previous === 'preview') &&
+      (stepId === 'preview' || stepId === 'schedule')
+    if (leftMessage) void saveAutosave()
+  }, [open, stepId, autosavesDraft, saveAutosave])
+
   const { enabled: previewFlagOn } = useWinSmsPreviewEditFlag(
     surface === WIN_SMS_SURFACE,
   )
   const showPreviewStep =
     surface === WIN_SMS_SURFACE && previewFlagOn && !managed
   const cropSource = uploadedImage ?? image
+  // A reopened draft's image was cropped when it was saved; cropping it again
+  // would cut it down on every edit.
   const showCropper =
-    showPreviewStep && cropSource !== null && cropSource.type !== 'image/gif'
+    showPreviewStep &&
+    cropSource !== null &&
+    cropSource !== resumeImage &&
+    cropSource.type !== 'image/gif'
   const baseStepOrder = withPreviewStep(
     !buildMode
       ? STEP_ORDER
@@ -1170,16 +1271,18 @@ export const SmsFlow = ({
     resetEventDetails()
     confirmedEventRef.current = null
     setTone('warm')
+    // A reopened draft's message is what the editor opens on, so stepping
+    // back to it edits the saved words.
     const seeded = initialScript
       ? surface.composeMessage(initialScript, null)
-      : ''
+      : (resumeDraft?.script ?? '').replace(/\r\n/g, '\n')
     const seededShown = loadMessage(seeded)
     setSeededMessage(initialScript ? seededShown : null)
     setAiDraft(null)
     setAiDraftTemplate(null)
     usedImproveRef.current = false
     seedUncheckedRef.current = initialScript || null
-    setOwnWords(Boolean(initialScript))
+    setOwnWords(Boolean(initialScript || resumeDraft?.script))
     setUndoText(null)
     setToneDrafts({})
     toneTemplatesRef.current = {}
@@ -1195,9 +1298,21 @@ export const SmsFlow = ({
     setNameEdited(Boolean(resumeDraft?.name))
     lastAutoName.current = ''
     lastDatePart.current = ''
-    setDate(seedSendDate(initialSendDate))
-    setTimeSlot('10')
-    setCustomTime('10:00')
+    // A paid draft reopens on the day and time it was planned for.
+    const planned = resumeDraft?.plannedSendAt ?? null
+    const plannedTime = planned
+      ? formatInTimeZone(planned, timeZone, 'HH:mm')
+      : null
+    const plannedSlot = TIME_OPTIONS.find((t) => t.time === plannedTime)
+    setDate(
+      seedSendDate(
+        planned
+          ? formatInTimeZone(planned, timeZone, 'yyyy-MM-dd')
+          : initialSendDate,
+      ),
+    )
+    setTimeSlot(plannedTime ? (plannedSlot?.id ?? 'custom') : '10')
+    setCustomTime(plannedTime ?? '10:00')
     setImage(null)
     setUploadedImage(null)
     setCroppedImage(null)
@@ -1226,6 +1341,7 @@ export const SmsFlow = ({
     landing,
     carriedPurpose,
     managed,
+    timeZone,
   ])
 
   // A fresh text starts with the sender's profile photo attached. Win reads
@@ -1355,11 +1471,7 @@ export const SmsFlow = ({
   // Only the system footer is upgraded: a draft saved before verification has
   // no paid-for-by line, and scheduling's server-side compliance check will
   // demand it against the committee that exists by resume time.
-  const composedMessage = managed
-    ? composeManagedInvite(message)
-    : resumed && savedDraft?.script
-      ? upgradeFooter(savedDraft.script)
-      : message
+  const composedMessage = managed ? composeManagedInvite(message) : message
   const composedLength = composedMessage.length
   // Analytics only, so a draft over the limit is dropped rather than sent:
   // the create refuses one, and that would fail the send itself.
@@ -1983,18 +2095,46 @@ export const SmsFlow = ({
     if (!audience.selectedListId || !image) return null
     return createOutreachDraft(
       {
-        outreachType: 'p2p',
-        name: name.trim(),
-        voterFileFilterId: audience.selectedListId,
-        script: composedMessage,
-        ...(tracker ? { trackerTaskId: tracker.trackerTaskId } : {}),
+        ...draftFields(audience.selectedListId),
         // A chat card's draft has its own slot under the card's key, so it
         // never meets the draft the hub saved (a 409 that resumed it, and
         // the card's draft with it), and saving again updates it.
         ...(proposalLink ? { proposalKey: proposalLink.proposalKey } : {}),
       },
       image,
+    ).then((result) => {
+      if (result.draft) lastSavedImageRef.current = image
+      return result
+    })
+  }
+
+  // What every save of this text writes, a full replace on an update. The
+  // name falls back to the list's until the schedule step names the send.
+  const draftFields = (voterFileFilterId: number) => ({
+    outreachType: 'p2p' as const,
+    name: name.trim() || selectedList?.name || 'Text campaign',
+    voterFileFilterId,
+    script: composedMessage,
+    ...(audience.reachableCount !== null
+      ? { plannedRecipientCount: audience.reachableCount }
+      : {}),
+    ...(tracker ? { trackerTaskId: tracker.trackerTaskId } : {}),
+    ...(scheduledAt ? { plannedSendAt: scheduledAt } : {}),
+  })
+
+  // A paid candidate's saves after the first. The image goes only when it
+  // changed since the last save; without one the draft keeps its own.
+  const updateDraftRow = async (id: number) => {
+    if (!audience.selectedListId) return null
+    const changedImage =
+      image !== null && image !== lastSavedImageRef.current ? image : null
+    const saved = await updateOutreachDraft(
+      id,
+      draftFields(audience.selectedListId),
+      changedImage,
     )
+    if (saved && changedImage) lastSavedImageRef.current = changedImage
+    return saved !== null
   }
 
   // Resume's schedule advance: the audience and the message were settled
@@ -2063,6 +2203,8 @@ export const SmsFlow = ({
     // writes the draft instead.
     if (buildMode) return
     if (draftOutreachId || isDraftCreatingRef.current) return
+    // The draft's last save lands before the send is written from it.
+    if (autosave.saving || resumeImageLoading) return
     // A dateless resumed row must never reach the create: `scheduledAt`
     // covers it, and is load-bearing rather than defensive.
     if (!campaign?.id || !scheduledAt) return
@@ -2086,6 +2228,22 @@ export const SmsFlow = ({
     // draft only, since a saved one was built without it.
     const sendsProposalKey =
       proposalLink !== undefined && !(resumed && savedDraft)
+    // A draft reopened from history is converted in place, so its saved
+    // image stands. A paid candidate's draft saved as they went is not: the
+    // send is its own row naming the draft, which gp-api deletes once the
+    // send is paid for, so leaving at checkout loses nothing.
+    // Only a saved image that could not load falls back to converting in
+    // place; a removed or replaced one sends as a row of its own.
+    const convertsDraftId =
+      resumed &&
+      savedDraft &&
+      !(
+        autosavesDraft &&
+        (image !== null || resumeImage !== null || !resumeImageUrl)
+      )
+        ? savedDraft.id
+        : null
+    const sourceDraftId = convertsDraftId === null ? autosave.draftId : null
     ;(async () => {
       try {
         const outreach = await createOutreach(
@@ -2096,7 +2254,7 @@ export const SmsFlow = ({
             message: composedMessage,
             script: composedMessage,
             ...(aiDraftToStore ? { aiDraft: aiDraftToStore } : {}),
-            title: `P2P Outreach - Campaign ${campaign.id}`,
+            title: 'Text message',
             // Offset-annotated time in the campaign's zone, not
             // toISOString(): the server slices the first 10 chars as the
             // send DAY for Peerly, and the UTC rendering puts evening sends
@@ -2128,15 +2286,18 @@ export const SmsFlow = ({
             ...(tracker ? { trackerTaskId: tracker.trackerTaskId } : {}),
             // Resume: the server converts this row in place, so no second
             // row is written and the saved image and script stand.
-            ...(resumed && savedDraft
-              ? { draftOutreachId: savedDraft.id }
+            ...(convertsDraftId !== null
+              ? { draftOutreachId: convertsDraftId }
+              : {}),
+            ...(sourceDraftId !== null
+              ? { sourceDraftOutreachId: sourceDraftId }
               : {}),
             ...(sendsProposalKey
               ? { proposalKey: proposalLink.proposalKey }
               : {}),
             draft: true,
           },
-          resumed ? null : image,
+          convertsDraftId !== null ? null : image,
           (message) => {
             if (generation === draftGenerationRef.current)
               setDraftCreateErrorMessage(message)
@@ -2145,6 +2306,7 @@ export const SmsFlow = ({
         if (generation !== draftGenerationRef.current) return
         if (outreach?.id) {
           setDraftOutreachId(outreach.id)
+          if (convertsDraftId !== null) setConvertedInPlace(true)
           // The draft row IS the campaign: it exists, it is scheduled, and it
           // has an audience — everything except the payment that completes it.
           // Fired per draft, so going Back to change the audience and coming
@@ -2190,6 +2352,10 @@ export const SmsFlow = ({
     resumed,
     savedDraft,
     draftOutreachId,
+    autosave.saving,
+    resumeImageLoading,
+    autosave.draftId,
+    autosavesDraft,
     campaign,
     phoneList,
     payBeforeReady,
@@ -2304,7 +2470,7 @@ export const SmsFlow = ({
     // Resume converts the saved row rather than creating a throwaway one, so
     // discarding its id would strand the row: the re-entry POST would meet a
     // draft that is already pending_payment and 409.
-    if (stepId === 'review' && !resumed) {
+    if (stepId === 'review' && !convertedInPlace) {
       // Back off the pay step discards the draft (stale drafts stay hidden
       // server-side); re-entry creates a fresh one.
       draftGenerationRef.current += 1
@@ -2340,12 +2506,25 @@ export const SmsFlow = ({
         }
         onClose()
       }
-    : onClose
+    : autosavesDraft && (autosave.draftId !== null || autosave.saving)
+      ? // Exit keeps the draft, waiting on a first save still in flight: it saves what is on screen, then closes. A
+        // save that fails keeps the flow open, saying so above the buttons.
+        async () => {
+          if (!(await autosave.save())) return
+          toast(DRAFT_AUTOSAVE_COPY.saved)
+          await handleDraftSaved().catch(() => undefined)
+          onClose()
+        }
+      : onClose
 
   // A saved draft is the opposite of unsaved work: closing loses nothing.
   const dirty = managed
     ? message !== (initialScript ?? '')
-    : !scheduled && purpose !== null && savedDraft === null
+    : !scheduled &&
+      purpose !== null &&
+      savedDraft === null &&
+      autosave.draftId === null &&
+      !autosave.saving
 
   // Both surfaces send MMS: the image lifts the text past single-SMS segment
   // limits, and Peerly rejects an imageless Win text/p2p send.
@@ -2456,7 +2635,10 @@ export const SmsFlow = ({
               : stepId === 'schedule'
                 ? {
                     label: 'Continue',
-                    onClick: () => {
+                    onClick: async () => {
+                      // The draft carries its planned day before review
+                      // turns it into the send.
+                      if (!(await autosave.save())) return
                       if (resumed) {
                         void handleResumeScheduleContinue()
                         return
@@ -2472,7 +2654,7 @@ export const SmsFlow = ({
                       // nothing to press until it resolves, and nothing at all
                       // if it has been deleted since the draft was saved.
                       (resumed && !selectedList),
-                    loading: resumed && phoneListCreating,
+                    loading: autosave.saving || (resumed && phoneListCreating),
                   }
                 : stepId === 'compose'
                   ? {
@@ -2699,11 +2881,14 @@ export const SmsFlow = ({
             // the saved row cannot supply).
             !scheduled &&
               !gateOpen &&
-              !resumed &&
+              // A paid candidate's reopened draft can be edited: its image
+              // is loaded and every step saves back to it.
+              (!resumed || autosavesDraft) &&
               stepIndex > 0 &&
               // Closing the pitch keeps the saved row; stepping back to edit
               // would leave it behind what the review shows.
-              !(savedDraft !== null && proposalLink === undefined)
+              (autosavesDraft ||
+                !(savedDraft !== null && proposalLink === undefined))
             ? handleBack
             : undefined
       }
@@ -2725,6 +2910,10 @@ export const SmsFlow = ({
               {MANAGED_PANEL_COPY.flow.agreement(managedInvite?.place ?? null)}
             </p>
           ) : undefined
+        ) : autosave.failed && !scheduled ? (
+          <Alert variant="destructive">
+            <AlertDescription>{DRAFT_AUTOSAVE_COPY.failed}</AlertDescription>
+          </Alert>
         ) : gate.requirement !== null &&
           // Flag on, a free candidate's review button opens the gate itself.
           !(planPitch.enabled && gate.requirement === 'pro') &&
@@ -2942,7 +3131,7 @@ export const SmsFlow = ({
           />
           {(reachableOverCap || builderOverCap) && (
             <p className="mt-4 text-sm text-destructive" role="alert">
-              {`This list reaches over ${SMS_MAX_RECIPIENTS.toLocaleString()} people, which is more than one text campaign can send to. Narrow your filters and try again.`}
+              {`This list reaches over ${SMS_MAX_RECIPIENTS.toLocaleString()} people, which is more than one text can send to. Narrow your filters and try again.`}
             </p>
           )}
           {audience.createListError && (

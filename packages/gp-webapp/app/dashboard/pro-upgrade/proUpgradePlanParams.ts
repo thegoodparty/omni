@@ -27,6 +27,13 @@ export const TEAM_SETTINGS_PATH = '/dashboard/team'
 export const PLANS_PATH = '/dashboard/plans'
 // The param the plans page reads the page that opened it from.
 export const PLANS_BACK_TO_PARAM = 'backTo'
+// `?plans=pro|team` on any dashboard page opens the plan comparison sheet
+// over it, with that plan highlighted.
+export const PLANS_SHEET_PARAM = 'plans'
+
+export const parsePlansSheetParam = (
+  value: string | null | undefined,
+): ProUpgradePlan | null => (value === 'pro' || value === 'team' ? value : null)
 
 // Exact paths only: `returnTo` is user-controlled, so anything that is not
 // one of these dashboard pages is dropped rather than followed.
@@ -70,6 +77,17 @@ export const plansHrefWithBackTo = (backTo: string | null): string =>
     ? `${PLANS_PATH}?${new URLSearchParams({ [PLANS_BACK_TO_PARAM]: backTo })}`
     : PLANS_PATH
 
+// Where checkout's Back goes from a plan bought in the sheet: the page the
+// sheet was open over, with the sheet open again. A page the allowlist does
+// not know falls back to the plans page.
+export const plansSheetReturnHref = (
+  pathname: string,
+  plan: ProUpgradePlan,
+): string =>
+  parsePlansBackTo(pathname)
+    ? `${pathname}?${PLANS_SHEET_PARAM}=${plan}`
+    : PLANS_PATH
+
 // A page to send the candidate to. The plans page keeps its own `backTo` so
 // Back from checkout to Plans, then Back again, reaches the original page.
 export const parseReturnTo = (
@@ -77,7 +95,12 @@ export const parseReturnTo = (
 ): string | null => {
   const url = parsePath(value)
   if (!url) return null
-  if (url.pathname !== PLANS_PATH) return url.pathname
+  if (url.pathname !== PLANS_PATH) {
+    const sheet = parsePlansSheetParam(url.searchParams.get(PLANS_SHEET_PARAM))
+    return sheet
+      ? `${url.pathname}?${PLANS_SHEET_PARAM}=${sheet}`
+      : url.pathname
+  }
   return plansHrefWithBackTo(
     parsePlansBackTo(url.searchParams.get(PLANS_BACK_TO_PARAM)),
   )

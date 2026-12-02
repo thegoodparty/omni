@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 
 vi.mock('@shared/organization-picker', () => ({
   useOrganization: () => ({ slug: 'campaign-1' }),
@@ -13,6 +14,10 @@ import { OutreachDetailsDrawer } from './OutreachDetailsDrawer'
 import type { HistoryRow } from './historyStatus.util'
 import type { MembershipState } from 'app/dashboard/shared/membership/deriveMembershipState'
 
+vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('helpers/analyticsHelper')>()),
+  trackEvent: vi.fn(),
+}))
 vi.mock('helpers/useSnackbar', () => ({
   useSnackbar: vi.fn(),
 }))
@@ -263,7 +268,7 @@ describe('OutreachDetailsDrawer — phone banking', () => {
     render(<OutreachDetailsDrawer row={inProgressRow} onOpenChange={vi.fn()} />)
 
     expect(
-      await screen.findByText(/couldn't load this campaign's call progress/),
+      await screen.findByText(/couldn't load the call progress/),
     ).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Continue calling' }),
@@ -666,6 +671,64 @@ describe('OutreachDetailsDrawer — draft rows', () => {
     expect(onResumeDraft).toHaveBeenCalledWith(emailDraftRow)
   })
 
+  it('names a saved social post Finish post, with no Pro step', async () => {
+    const socialDraftRow = {
+      ...draftRow,
+      outreachType: 'socialMedia',
+      name: 'Town hall posts',
+    } as HistoryRow
+    const onResumeDraft = vi.fn()
+    render(
+      <OutreachDetailsDrawer
+        row={socialDraftRow}
+        onOpenChange={vi.fn()}
+        membership={membership({ tier: 'pro', texting: 'needs_verification' })}
+        onResumeDraft={onResumeDraft}
+      />,
+    )
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Finish post' }),
+    )
+
+    expect(onResumeDraft).toHaveBeenCalledWith(socialDraftRow)
+  })
+
+  it("deletes an office's call list draft through the Serve route", async () => {
+    const callDraftRow = {
+      ...draftRow,
+      outreachType: 'nativePhoneBanking',
+      name: 'Saturday calls',
+    } as HistoryRow
+    let deleted = false
+    api.mock('DELETE /v1/outreach/serve/drafts/:id', () => {
+      deleted = true
+      return { status: 200, data: undefined }
+    })
+    render(
+      <OutreachDetailsDrawer
+        row={callDraftRow}
+        onOpenChange={vi.fn()}
+        isServe
+        onResumeDraft={vi.fn()}
+      />,
+    )
+
+    expect(
+      await screen.findByRole('button', { name: 'Finish outreach' }),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(
+      await screen.findByText(/This deletes the saved call list/),
+    ).toBeInTheDocument()
+    const dialog = screen.getByRole('alertdialog')
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete' }),
+    )
+
+    await waitFor(() => expect(deleted).toBe(true))
+  })
+
   it('holds a closed texting draft disabled and explains why on hover', async () => {
     const user = userEvent.setup()
     const onResumeDraft = vi.fn()
@@ -733,6 +796,69 @@ describe('OutreachDetailsDrawer — draft rows', () => {
     await waitFor(() => expect(deleted).toEqual(['40']))
     expect(onOpenChange).toHaveBeenCalledWith(false)
     await waitFor(() => expect(onDraftDeleted).toHaveBeenCalledTimes(1))
+  })
+
+  // The confirm portals outside the drawer, so its click empties the drawer's
+  // row before the delete lands; the event must not read the row then.
+  it('reports the deleted draft with its channel, list and size', async () => {
+    vi.mocked(trackEvent).mockClear()
+    api.mock('DELETE /v1/outreach/:id', { status: 200, data: undefined })
+    const saved: HistoryRow = {
+      ...draftRow,
+      voterFileFilterId: 12,
+      plannedRecipientCount: 7275,
+    }
+    const { rerender } = render(
+      <OutreachDetailsDrawer
+        row={saved}
+        onOpenChange={vi.fn()}
+        membership={membership({})}
+      />,
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete' }),
+    )
+    rerender(
+      <OutreachDetailsDrawer
+        row={null}
+        onOpenChange={vi.fn()}
+        membership={membership({})}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(trackEvent).toHaveBeenCalledWith(
+        EVENTS.Outreach.Draft.Deleted,
+        expect.objectContaining({
+          medium: 'text',
+          listId: 12,
+          recipientCount: 7275,
+          outreachCampaignId: 40,
+        }),
+      ),
+    )
+  })
+
+  it('shows a draft its planned day and list size', async () => {
+    render(
+      <OutreachDetailsDrawer
+        row={{
+          ...draftRow,
+          createdAt: '2026-12-01T12:00:00Z',
+          plannedSendAt: '2026-12-15T17:00:00Z',
+          plannedRecipientCount: 7275,
+        }}
+        onOpenChange={vi.fn()}
+        membership={membership({})}
+      />,
+    )
+
+    expect(await screen.findAllByText(/Dec 15/)).not.toHaveLength(0)
+    expect(screen.queryByText(/Dec 1\b/)).toBeNull()
+    expect(screen.getAllByText('7,275')).not.toHaveLength(0)
   })
 
   it('renders no footer for a draft when no membership is passed', async () => {
@@ -805,7 +931,7 @@ describe('OutreachDetailsDrawer — payment-failed robocall', () => {
 
     await screen.findByRole('button', { name: 'Update card and resend' })
     expect(
-      screen.queryByRole('button', { name: 'Cancel campaign' }),
+      screen.queryByRole('button', { name: 'Cancel robocall' }),
     ).not.toBeInTheDocument()
   })
 })
@@ -859,6 +985,50 @@ describe('OutreachDetailsDrawer — assignees (ENG-11056 / ENG-11059)', () => {
       status: 200,
       data: { members: [], pendingInvites: [] },
     })
+  })
+
+  it('offers no assignment on a call list that is still a draft', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: { ...baseDetail, status: 'draft' },
+    })
+    render(
+      <OutreachDetailsDrawer
+        row={{ ...inProgressRow, status: 'draft' }}
+        onOpenChange={vi.fn()}
+      />,
+    )
+
+    await screen.findAllByText('GOTV calls')
+    expect(screen.queryByText('Assign someone')).not.toBeInTheDocument()
+  })
+
+  it("shows a social draft's picked platforms", async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: {
+        ...baseDetail,
+        outreachType: 'socialMedia',
+        status: 'draft',
+        draftState: {
+          channel: 'social',
+          step: 'platforms',
+          purpose: 'introduce_myself',
+          tone: 'warm',
+          message: 'Hello.',
+          ownWords: true,
+          platforms: ['facebook', 'instagram', 'x', 'nextdoor'],
+        },
+      },
+    })
+    render(
+      <OutreachDetailsDrawer
+        row={{ ...inProgressRow, outreachType: 'socialMedia', status: 'draft' }}
+        onOpenChange={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText('4 platforms')).toBeInTheDocument()
   })
 
   // Team accounts are a Win feature — the roles being assigned are campaign
@@ -1150,13 +1320,13 @@ describe('OutreachDetailsDrawer — door knocking', () => {
     )
 
     expect(
-      await screen.findByRole('button', { name: 'Mark campaign done' }),
+      await screen.findByRole('button', { name: 'Mark outreach done' }),
     ).toBeInTheDocument()
     // Every way into a walk belongs to a turf. Counted rather than queried
     // for absence, because the rows carry the same label: what must not
     // exist is a walk link OUTSIDE the turfs.
     const turfs = screen
-      .getByText('Turfs in this campaign')
+      .getByText('Turfs in this outreach')
       .closest('section') as HTMLElement
     expect(
       within(turfs).getAllByRole('link', { name: 'Continue knocking' }),
@@ -1185,7 +1355,7 @@ describe('OutreachDetailsDrawer — door knocking', () => {
       />,
     )
 
-    await screen.findByText('Turfs in this campaign')
+    await screen.findByText('Turfs in this outreach')
     expect(
       screen.queryByRole('link', { name: 'Export this list to PDF' }),
     ).not.toBeInTheDocument()
@@ -1376,11 +1546,11 @@ describe('OutreachDetailsDrawer — door knocking', () => {
     )
 
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Mark campaign done' }),
+      await screen.findByRole('button', { name: 'Mark outreach done' }),
     )
 
     expect(
-      await screen.findByText('Mark this campaign done?'),
+      await screen.findByText('Mark this outreach done?'),
     ).toBeInTheDocument()
     expect(
       screen.getByText(
@@ -1421,7 +1591,7 @@ describe('OutreachDetailsDrawer — door knocking', () => {
     )
 
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Mark campaign done' }),
+      await screen.findByRole('button', { name: 'Mark outreach done' }),
     )
     const dialog = await screen.findByRole('alertdialog')
     await userEvent.click(
@@ -1453,7 +1623,7 @@ describe('OutreachDetailsDrawer — door knocking', () => {
     )
 
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Mark campaign done' }),
+      await screen.findByRole('button', { name: 'Mark outreach done' }),
     )
     const dialog = await screen.findByRole('alertdialog')
     await userEvent.click(
@@ -1464,7 +1634,7 @@ describe('OutreachDetailsDrawer — door knocking', () => {
   })
 
   // Already done, so there is nothing to finish and nothing to continue into.
-  it('offers neither Continue nor Mark campaign done once every turf is done', async () => {
+  it('offers neither Continue nor Mark outreach done once every turf is done', async () => {
     api.mock('GET /v1/outreach/:id', {
       status: 200,
       data: doorKnockingDetail('in_progress'),
@@ -1481,12 +1651,12 @@ describe('OutreachDetailsDrawer — door knocking', () => {
       />,
     )
 
-    await screen.findByText('Turfs in this campaign')
+    await screen.findByText('Turfs in this outreach')
     expect(
       screen.queryByRole('link', { name: 'Continue knocking' }),
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: 'Mark campaign done' }),
+      screen.queryByRole('button', { name: 'Mark outreach done' }),
     ).not.toBeInTheDocument()
   })
 
@@ -1812,7 +1982,7 @@ describe('OutreachDetailsDrawer — cancel before send', () => {
 
   // Candidate editing was removed (product decision 2026-09-02): a
   // cancel-window row offers Cancel and nothing else.
-  it('offers Cancel campaign only — never Edit — on a cancelable row', async () => {
+  it('offers Cancel text only — never Edit — on a cancelable row', async () => {
     mockNoReceipt()
     api.mock('GET /v1/outreach/:id', {
       status: 200,
@@ -1827,7 +1997,7 @@ describe('OutreachDetailsDrawer — cancel before send', () => {
       <OutreachDetailsDrawer row={scheduledSmsRow} onOpenChange={vi.fn()} />,
     )
     expect(
-      await screen.findByRole('button', { name: 'Cancel campaign' }),
+      await screen.findByRole('button', { name: 'Cancel text' }),
     ).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Edit campaign' }),
@@ -1864,13 +2034,13 @@ describe('OutreachDetailsDrawer — cancel before send', () => {
     )
 
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Cancel campaign' }),
+      await screen.findByRole('button', { name: 'Cancel text' }),
     )
-    expect(await screen.findByText('Cancel this campaign?')).toBeInTheDocument()
+    expect(await screen.findByText('Cancel this text?')).toBeInTheDocument()
 
     // The dialog's destructive action shares the trigger's name.
     const dialogButtons = screen.getAllByRole('button', {
-      name: 'Cancel campaign',
+      name: 'Cancel text',
     })
     await userEvent.click(
       dialogButtons[dialogButtons.length - 1] as HTMLElement,
@@ -1879,7 +2049,7 @@ describe('OutreachDetailsDrawer — cancel before send', () => {
     expect(cancelParams).toEqual({ id: '41' })
     expect(onOpenChange).toHaveBeenCalledWith(false)
     expect(successSnackbar).toHaveBeenCalledWith(
-      'Campaign canceled. Your refund will arrive in 5-10 business days.',
+      'Text canceled. Your refund will arrive in 5-10 business days.',
     )
   })
 
@@ -1899,7 +2069,7 @@ describe('OutreachDetailsDrawer — cancel before send', () => {
       (await screen.findAllByText('Likely voters — SMS')).length,
     ).toBeGreaterThan(0)
     expect(
-      screen.queryByRole('button', { name: 'Cancel campaign' }),
+      screen.queryByRole('button', { name: 'Cancel text' }),
     ).not.toBeInTheDocument()
   })
 
@@ -1949,7 +2119,7 @@ describe('OutreachDetailsDrawer — cancel before send', () => {
     )
 
     expect(
-      screen.queryByRole('button', { name: 'Cancel campaign' }),
+      screen.queryByRole('button', { name: 'Cancel text' }),
     ).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Delete' }),

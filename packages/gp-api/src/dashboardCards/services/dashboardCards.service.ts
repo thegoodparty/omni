@@ -9,6 +9,7 @@ import {
   ElectedOffice,
   ManagedCivicPanelStatus,
   MeetingBriefing,
+  OutreachStatus,
   OutreachType,
   Prisma,
   Priority,
@@ -614,6 +615,8 @@ export class DashboardCardsService extends createPrismaBase(
             where: {
               organizationSlug: electedOffice.organizationSlug,
               outreachType: OutreachType.socialMedia,
+              // A saved draft is not a post.
+              status: { not: OutreachStatus.draft },
               createdAt: { gte: panel.approvedAt },
             },
             select: { id: true },

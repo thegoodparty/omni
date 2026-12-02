@@ -158,7 +158,7 @@ describe('PaymentStep with per-campaign pricing on', () => {
       `${window.location.origin}/dashboard/pro-upgrade/success?plan=pro`,
     )
     expect(
-      screen.getByText('Pro is $299 for your whole race.'),
+      screen.getByText('Pro is $299 for your whole campaign.'),
     ).toBeInTheDocument()
     // Design: verification is an info Alert, split into title and detail.
     const notice = screen.getByRole('alert')

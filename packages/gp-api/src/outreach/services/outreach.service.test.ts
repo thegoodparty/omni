@@ -31,6 +31,7 @@ import { OutreachMaterializationService } from './outreachMaterialization.servic
 import { OutreachNotificationService } from './outreachNotification.service'
 import { OutreachRobocallCancelService } from './outreachRobocallCancel.service'
 import { OutreachP2pSmsCancelService } from './outreachP2pSmsCancel.service'
+import { OutreachDraftService } from './outreachDraft.service'
 import { OutreachService } from './outreach.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { FeaturesService } from '@/features/services/features.service'
@@ -232,6 +233,10 @@ describe('OutreachService', () => {
         {
           provide: OutreachCreditsService,
           useValue: { release: vi.fn() },
+        },
+        {
+          provide: OutreachDraftService,
+          useValue: { deleteSourceDraft: vi.fn() },
         },
         OutreachService,
       ],

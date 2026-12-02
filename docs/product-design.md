@@ -105,7 +105,10 @@ Anything else is a single screen.
   something the user may have to go find, like an EIN or filing details. That
   kind of flow saves each step's answers on the server when the step is
   completed, so leaving and coming back loses nothing. Outreach drafts are a
-  separate, intentional pattern for free accounts.
+  separate, intentional pattern: a free account saves one draft per channel
+  to finish after upgrading, and a paid account's outreach saves as a draft
+  from the message on and on Exit, the way email does, so it can be built
+  ahead of time.
 - **Payment happens inside the step,** like a checkout: what they're buying, the
   total, and the pay button together. There's no separate review step.
 - **Every flow ends on a success view,** never a toast. It shows:
@@ -437,8 +440,11 @@ note naming the screen copied, or an exception the team granted, with a note
 giving its end date.
 
 **Every component proposal, new or extending one, comes first in the design
-or PR description, and its author posts the link in #tmp-design-agent in
-Slack.** An agent that can't post asks its human to. Bryan, Olly and Eugene
+or PR description, and its link goes to #tmp-design-agent in Slack.** A PR
+that changes styleguide components or tokens, or
+`docs/product-design-gaps.md`, is posted there automatically when it opens or
+is marked ready (`.github/workflows/design-system-proposal.yml`); a proposal
+that isn't a PR yet, such as a design, its author posts. Bryan, Olly and Eugene
 decide there, in the thread: use an existing component, add the new one, or
 allow a one-time exception with an end date. Nothing in it is built until
 they decide. Record the decision in the proposal's Part 4 entry. First check Part 4 (Components) of `product-design-gaps.md`, a list

@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import axios from 'axios'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createArmContext, probeArm } from './arm'
-import type { TestUser } from '@goodparty_org/test-users'
+import { API_TOKEN_TTL_SECONDS, type TestUser } from '@goodparty_org/test-users'
 
 // A real HTTP server standing in for one arm's gp-api: the two agent routes, the
 // org-scoped route a suite would call, and the readiness page `probeArm` reads.
@@ -24,6 +24,9 @@ const startArm = async (): Promise<{
   const requests: RecordedRequest[] = []
   const pollsBeforeComplete = 2
   let polls = 0
+  // Every run gets its own id, the way a real arm does, so two runs in one test
+  // are two rows rather than one run polled six times.
+  let runs = 0
   const server = createServer((request, response) => {
     let body = ''
     request.on('data', (chunk) => {
@@ -46,12 +49,13 @@ const startArm = async (): Promise<{
         request.method === 'POST' &&
         request.url === '/api/v1/agents/a/runs'
       ) {
+        runs += 1
         response
           .writeHead(200, { 'content-type': 'application/json' })
-          .end(JSON.stringify({ runId: 'run-1' }))
+          .end(JSON.stringify({ runId: `run-${runs}` }))
         return
       }
-      if (request.url === '/api/v1/agents/runs/run-1') {
+      if (request.url?.startsWith('/api/v1/agents/runs/run-')) {
         polls += 1
         response.writeHead(200, { 'content-type': 'application/json' }).end(
           JSON.stringify(
@@ -131,6 +135,9 @@ const fakeUser = (baseUrl: string): TestUser => ({
     headers: { common: { Authorization: 'Bearer token-1' } },
   }),
   clerkUserId: 'clerk-1',
+  sessionId: 'session-1',
+  // Far enough out that only a test that moves the clock renews anything.
+  tokenExpiresAt: Date.now() + 60 * 60 * 1_000,
   orgSlug: 'campaign-7',
   campaignId: 7,
 })
@@ -254,6 +261,102 @@ describe('createArmContext', () => {
       termStartDate: '2023-01-01',
       termEndDate: '2027-01-01',
     })
+  })
+})
+
+describe('createArmContext token renewal', () => {
+  let arm: Awaited<ReturnType<typeof startArm>>
+
+  beforeAll(async () => {
+    arm = await startArm()
+  })
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => arm.server.close(() => resolve()))
+  })
+
+  it('polls past one token lifetime without starting another run', async () => {
+    // Every request moves the clock on 25 minutes: the token is minted with an
+    // hour of life, so it is still good for the queued and running polls and is
+    // dead by the third — which would be the 401 if nothing renewed.
+    let clock = 0
+    const now = () => (clock += 25 * 60 * 1_000)
+    let renewals = 0
+    const { ctx } = await createArmContext({
+      arm: 'candidate',
+      baseUrl: arm.baseUrl,
+      mode: 'win',
+      profile: {},
+      provisionUser: async () => ({
+        ...fakeUser(arm.baseUrl),
+        tokenExpiresAt: API_TOKEN_TTL_SECONDS * 1_000,
+      }),
+      pollIntervalMs: 1,
+      now,
+      renewToken: async (user) => {
+        renewals += 1
+        user.token = 'renewed-token'
+        user.tokenExpiresAt = clock + API_TOKEN_TTL_SECONDS * 1_000
+        user.client.defaults.headers.common.Authorization =
+          'Bearer renewed-token'
+        return 'renewed-token'
+      },
+    })
+
+    const result = await ctx.runAgent('a', { topic: 'x' })
+    expect(result).toEqual({
+      runId: 'run-1',
+      status: 'completed',
+      artifact: { summary: 'done' },
+      error: null,
+    })
+
+    // One agent run, however many token lifetimes the polling spanned: renewal
+    // signs the same account in again, it does not start anything.
+    expect(
+      arm.requests.filter((request) => request.url === '/api/v1/agents/a/runs'),
+    ).toHaveLength(1)
+    expect(renewals).toBe(1)
+
+    // The whole point: the polls that happen after the token's hour carry a
+    // live one, and it is still the same run being polled — renewal signs the
+    // account in again, it starts nothing.
+    const polls = arm.requests.filter(
+      (request) => request.url === '/api/v1/agents/runs/run-1',
+    )
+    expect(polls.map((poll) => poll.headers.authorization)).toEqual([
+      'Bearer token-1',
+      'Bearer renewed-token',
+      'Bearer renewed-token',
+    ])
+  })
+
+  it('never calls Clerk for a run that fits inside the token it has', async () => {
+    let renewals = 0
+    const { ctx } = await createArmContext({
+      arm: 'base',
+      baseUrl: arm.baseUrl,
+      mode: 'win',
+      profile: {},
+      provisionUser: async () => ({
+        ...fakeUser(arm.baseUrl),
+        tokenExpiresAt: Date.now() + API_TOKEN_TTL_SECONDS * 1_000,
+      }),
+      pollIntervalMs: 1,
+      renewToken: async (user) => {
+        renewals += 1
+        return user.token
+      },
+    })
+    await ctx.runAgent('a', { topic: 'x' })
+    expect(renewals).toBe(0)
+    const polls = arm.requests.filter((request) =>
+      request.url.startsWith('/api/v1/agents/runs/run-2'),
+    )
+    expect(polls).not.toHaveLength(0)
+    expect(
+      polls.every((poll) => poll.headers.authorization === 'Bearer token-1'),
+    ).toBe(true)
   })
 })
 

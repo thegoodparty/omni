@@ -74,8 +74,8 @@ interface OutreachHistoryTableProps {
   detailFetcher?: OutreachDetailFetcher
   // The candidate's membership state, read once by the hub — threaded down
   // only so a draft row's status can name the next step (draftLabelFor).
-  // Omitted callers (constituent-outreach: no draft rows exist there) get
-  // the same null default getHistoryStatusLabel already carries.
+  // Omitted callers (constituent-outreach, whose drafts have nothing to
+  // clear) get the same null default getHistoryStatusLabel already carries.
   membership?: MembershipState | null
   // Serve names this "outreach", never "campaign" or "supporters": the
   // strings live in `outreachHistoryCopy.ts`, keyed by this flag.
@@ -220,7 +220,7 @@ const DoorKnockingAnsweredMetric = ({ anchorId }: { anchorId: number }) => {
 
 // A robocall's count lives on its satellite, not the spine's text counts,
 // so like phone banking it comes off the detail fetch. A draft has not been
-// priced yet and reads as empty until it is.
+// priced, so RowMetric reads its saved list count instead.
 const RobocallPeopleMetric = ({
   row,
   compact,
@@ -287,6 +287,15 @@ const RowMetric = ({
   detailFetcher: OutreachDetailFetcher
 }) => {
   const emptyValue = useEmptyValue()
+  // A saved post has no platforms yet and a saved call list has called no
+  // one, so neither reads its detail for a figure it cannot have.
+  const flowDraft =
+    row.status === 'draft' &&
+    (row.outreachType === OUTREACH_TYPES.socialMedia ||
+      row.outreachType === OUTREACH_TYPES.nativePhoneBanking)
+  if (flowDraft) {
+    return <span className="text-muted-foreground">—</span>
+  }
   if (row.outreachType === OUTREACH_TYPES.socialMedia) {
     return <SocialPlatformsMetric id={row.id} detailFetcher={detailFetcher} />
   }
@@ -312,7 +321,7 @@ const RowMetric = ({
       />
     )
   }
-  if (row.outreachType === OUTREACH_TYPES.robocall) {
+  if (row.outreachType === OUTREACH_TYPES.robocall && row.status !== 'draft') {
     return (
       <RobocallPeopleMetric
         row={row}
@@ -321,7 +330,12 @@ const RowMetric = ({
       />
     )
   }
-  const sent = row.textCount ?? row.billableTextCount
+  // A draft has no send counts yet; it shows how many people its list reached
+  // when it was saved.
+  const sent =
+    row.status === 'draft'
+      ? row.plannedRecipientCount
+      : (row.textCount ?? row.billableTextCount)
   if (typeof sent === 'number') {
     if (compact) {
       return (
@@ -382,7 +396,10 @@ const RowResults = ({
   ) {
     return <SmsRespondedMetric id={row.id} isServe={Boolean(isServe)} />
   }
-  if (row.outreachType === OUTREACH_TYPES.nativePhoneBanking) {
+  if (
+    row.outreachType === OUTREACH_TYPES.nativePhoneBanking &&
+    row.status !== 'draft'
+  ) {
     return (
       <PhoneBankingResultsMetric
         id={row.id}
@@ -447,15 +464,15 @@ const BASE_STATUS_FILTERS = [
   'Canceled',
 ] as const
 
-// The six names a saved draft's status can take (historyStatus.util.ts's
-// DRAFT_LABELS). They are offered only when the caller passes a membership,
+// The names a saved draft's status takes while something is still in the way
+// (historyStatus.util.ts's DRAFT_LABELS); one with nothing left reads Draft,
+// already above. They are offered only when the caller passes a membership,
 // since the label names the next step membership says is still open.
 const DRAFT_STATUS_FILTERS = [
   'Pro needed',
   'Verification needed',
   'Verification in review',
   'PIN needed',
-  'Ready to schedule',
   'Texting closed',
 ] as const
 
@@ -466,14 +483,15 @@ type StatusFilterKey =
 // Representative timestamp for newest-first sorting: the row's own date,
 // falling back to createdAt (social rows never set the spine date).
 const rowTime = (row: HistoryRow): number => {
-  const raw = row.date ?? row.createdAt
+  const raw = row.plannedSendAt ?? row.date ?? row.createdAt
   if (!raw) return 0
   const time = new Date(raw).getTime()
   return Number.isNaN(time) ? 0 : time
 }
 
+// A paid draft shows the day it is planned for; its status says it is a draft.
 const rowDisplayDate = (row: HistoryRow): string | null => {
-  const raw = row.date ?? row.createdAt
+  const raw = row.plannedSendAt ?? row.date ?? row.createdAt
   return raw ? shortOutreachDate(raw) : null
 }
 
@@ -486,7 +504,6 @@ export const OutreachHistoryTable = ({
   isServe = false,
 }: OutreachHistoryTableProps) => {
   const { smsCutoffDate } = useSmsCompliance()
-  const { enabled: planPricing } = useWinPerCampaignPricingFlag(false)
   const emptyValue = useEmptyValue()
   const textingClosedReason = SMS_CUTOFF_COPY.closedReason(
     smsCutoffDate ? formatSmsCutoffDate(smsCutoffDate) : null,
@@ -595,7 +612,7 @@ export const OutreachHistoryTable = ({
 
   const activeRowCount = rows.filter((row) => !row.archivedAt).length
 
-  const copy = getOutreachHistoryCopy(isServe, planPricing)
+  const copy = getOutreachHistoryCopy(isServe)
   const emptyMessage =
     visible.length === 0 && activeFilterCount > 0
       ? copy.emptyFiltered

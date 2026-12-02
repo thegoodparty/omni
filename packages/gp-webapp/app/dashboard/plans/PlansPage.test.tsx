@@ -142,47 +142,39 @@ describe('PlansPage', () => {
       screen.getByRole('heading', { name: 'Unlock voter data and outreach' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText('Pay once for your plan, good for your whole race.'),
+      screen.getByText('Pay once for your plan, good for your whole campaign.'),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Upgrade to Team anytime/)).toBeNull()
   })
 
-  it('recommends Pro under Compare plans and captions its column', () => {
-    render(<PlansPage highlightTeam={false} backTo={null} />)
-    const header = screen.getByRole('columnheader', { name: /Compare plans/ })
-    expect(header).toHaveTextContent('We recommend Pro for your campaign.')
-    const table = within(screen.getByRole('table'))
-    const best = table.getByText('Recommended')
-    expect(best.closest('th')).toHaveTextContent('Join Pro')
-    expect(table.getByText('For you and your team')).toBeInTheDocument()
-    expect(table.queryByText('For you on your own')).toBeNull()
-    expect(screen.getAllByTestId('recommended-panel')).toHaveLength(1)
-  })
-
-  it('recommends Team when opened from the invite gate', () => {
-    render(<PlansPage highlightTeam backTo={null} />)
-    expect(
-      screen.getByRole('columnheader', { name: /Compare plans/ }),
-    ).toHaveTextContent('We recommend Team for you and your teammates.')
-    const table = within(screen.getByRole('table'))
-    expect(table.getByText('Recommended').closest('th')).toHaveTextContent(
-      'Join Team',
-    )
-    expect(table.getByText('For you on your own')).toBeInTheDocument()
-  })
-
-  it('says nothing about a recommendation for a campaign already on a paid plan', () => {
-    mockPlan.current = 'pro'
+  it('captions every plan and tints Pro, with no recommendation line', () => {
     render(<PlansPage highlightTeam={false} backTo={null} />)
     expect(screen.queryByText(/We recommend/)).toBeNull()
-    expect(screen.queryByText('Recommended')).toBeNull()
+    const table = within(screen.getByRole('table'))
+    expect(table.getByText('Just getting started')).toBeInTheDocument()
+    expect(
+      table.getByText('Best for smaller races').closest('th'),
+    ).toHaveTextContent('Join Pro')
+    expect(
+      table.getByText('Best for bigger races with a team'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByTestId('recommended-panel').closest('th'),
+    ).toHaveTextContent('Join Pro')
+  })
+
+  it('tints Team when opened from the invite gate', () => {
+    render(<PlansPage highlightTeam backTo={null} />)
+    expect(
+      screen.getByTestId('recommended-panel').closest('th'),
+    ).toHaveTextContent('Join Team')
   })
 
   it('lists the rows in the Nov 23 order with the new copy', () => {
     render(<PlansPage highlightTeam={false} backTo={null} />)
     const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1)
     expect(rows.map((r) => r.querySelector('td')?.textContent)).toEqual([
-      'Campaign plan and managerGet a step-by-step plan for your race',
+      'Campaign plan and managerGet a step-by-step plan to win',
       'Your story and public profileTell voters who you are',
       'Voter data and listsFind voters and build target lists',
       'Voter outreach toolsTexts, robocalls, and more',
@@ -216,6 +208,19 @@ describe('PlansPage', () => {
       table.getByRole('link', {
         name: `Join Team for $${PLAN_PRICING.teamCents / 100}`,
       }),
+    ).toBeInTheDocument()
+  })
+
+  it('describes each feature under its title on the phone cards', () => {
+    render(<PlansPage highlightTeam={false} backTo={null} />)
+    const pro = within(screen.getByTestId('plan-card-pro'))
+    expect(
+      pro.getByText('Find voters and build target lists'),
+    ).toBeInTheDocument()
+    expect(
+      within(screen.getByTestId('plan-card-team')).getByText(
+        'Add a campaign manager and volunteers',
+      ),
     ).toBeInTheDocument()
   })
 

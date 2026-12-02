@@ -20,7 +20,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   Button,
-  CalendarIcon,
   Card,
   ConfettiBurst,
   EmptyState,
@@ -43,17 +42,14 @@ import {
   followingWeekStart,
   isPutOffUntilLater,
 } from './buildTrackerStrategy'
-import {
-  formatTaskDate,
-  PUT_OFF_LABEL,
-  taskDueLabel,
-} from './CampaignStrategyTaskRow'
+import { formatTaskDate, PUT_OFF_LABEL } from './CampaignStrategyTaskRow'
 import {
   trackTaskAction,
   useCompleteTrackerTask,
   type TaskActionSource,
 } from './useCompleteTrackerTask'
 import { useSetTrackerTaskAside, useTrackerTasks } from './useTrackerTasks'
+import TaskDueDate from './TaskDueDate'
 import {
   canPutOffTask,
   canSetTaskAsideForGood,
@@ -314,6 +310,7 @@ const NextTaskCard = ({
   surface,
   tone = 'default',
   className,
+  onTaskMoved,
 }: {
   // The plan names its section. Without one, the heading follows the card in
   // front: a line for its kind of task, switching when the card does.
@@ -329,6 +326,9 @@ const NextTaskCard = ({
   // and the collapse toggle switch to light text; the card stays white.
   tone?: 'default' | 'inverse'
   className?: string
+  // Told when the front task moves to a new day, so the host can say where
+  // it went (the card moves on when it lands behind the next one).
+  onTaskMoved?: (title: string, day: Date) => void
 }): React.JSX.Element | null => {
   const [campaign] = useCampaign()
   const { tasks } = useTrackerTasks()
@@ -473,7 +473,6 @@ const NextTaskCard = ({
 
   if (!strategy && !asking) return countModal
 
-  const due = frontTask ? taskDueLabel(frontTask.date, new Date()) : null
   const isFreeOffer = freeOffer !== null && isFreeOfferTaskHref(frontRow?.link)
   const action = taskAction(frontRow, surface, freeOffer !== null)
   // gp-api swaps text sends out once texting closes; a text task still here
@@ -685,19 +684,23 @@ const NextTaskCard = ({
                   <p className="text-muted-foreground text-sm">
                     {frontTask.description}
                   </p>
-                  {due && (
-                    <p
-                      className={cn(
-                        'mt-1 flex items-center gap-1.5 text-sm',
-                        due.urgent
-                          ? 'text-warning-dark'
-                          : 'text-muted-foreground',
-                      )}
-                    >
-                      <CalendarIcon className="size-4 shrink-0" aria-hidden />
-                      {due.label}
-                    </p>
-                  )}
+                  <TaskDueDate
+                    task={{
+                      ...frontTask,
+                      channel:
+                        frontRow?.flowType === 'text' ||
+                        frontRow?.flowType === 'robocall'
+                          ? frontRow.flowType
+                          : 'general',
+                    }}
+                    source={
+                      surface === 'manager'
+                        ? 'campaign_manager'
+                        : 'campaign_plan'
+                    }
+                    onMoved={(day) => onTaskMoved?.(frontTask.title, day)}
+                    className="mt-1"
+                  />
                   {/* The main action leads, full width on a phone. The quiet
                       ones share one row under it there, and on wider screens
                       every button sits in a single row (sm:contents). */}

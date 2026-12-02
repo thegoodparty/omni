@@ -1,8 +1,20 @@
 import { z } from 'zod'
+import { OutreachDraftStateSchema } from './OutreachSocial.schema'
 
-// Only the two paid channels can be drafted: a candidate who cannot send yet
-// keeps the work instead of losing it at the pay step.
-export const OUTREACH_DRAFT_TYPES = ['p2p', 'robocall'] as const
+// A candidate who cannot send a text or robocall yet keeps the work instead of
+// losing it at the pay step, and a paid one keeps any of these to finish
+// later. Social and phone banking drafts carry their flow in `draftState`.
+export const OUTREACH_DRAFT_TYPES = [
+  'p2p',
+  'robocall',
+  'socialMedia',
+  'nativePhoneBanking',
+] as const
+
+const FLOW_DRAFT_CHANNEL = {
+  socialMedia: 'social',
+  nativePhoneBanking: 'phoneBanking',
+} as const
 
 // Multipart carries every field as a string (a p2p draft sends its image on
 // the same request), so the numeric id is coerced.
@@ -10,8 +22,16 @@ export const CreateOutreachDraftRequestSchema = z
   .object({
     outreachType: z.enum(OUTREACH_DRAFT_TYPES),
     name: z.string().trim().min(1).max(120),
-    voterFileFilterId: z.coerce.number().int().positive(),
-    script: z.string().trim().min(1).optional(),
+    // Every channel but social has one; phone banking only once the list is
+    // picked.
+    voterFileFilterId: z.coerce.number().int().positive().optional(),
+    // Multipart encoding turns each line break into CRLF; the saved script
+    // keeps the message's own LF, as the send's script does.
+    script: z
+      .string()
+      .transform((value) => value.replace(/\r\n/g, '\n'))
+      .pipe(z.string().trim().min(1))
+      .optional(),
     audioKey: z.string().min(1).optional(),
     callbackNumber: z.string().min(1).optional(),
     // The campaign-plan task the flow was opened from. Kept on the draft so
@@ -22,13 +42,49 @@ export const CreateOutreachDraftRequestSchema = z
     // with the draft the candidate saved from the hub nor replaces it, and
     // saving again under the same key updates that one row.
     proposalKey: z.string().uuid().optional(),
+    // When a paid candidate plans to send it. A draft is not scheduled, so
+    // this never becomes the send's date until the resume schedules it.
+    plannedSendAt: z.coerce.date().optional(),
+    // How many people the list reached when the draft was saved, for the
+    // history row. Display only: a draft holds the list, not its members, and
+    // the send recounts at schedule time.
+    plannedRecipientCount: z.coerce.number().int().nonnegative().optional(),
+    // Where a social or phone banking draft's flow stood.
+    draftState: OutreachDraftStateSchema.optional(),
   })
   .superRefine((data, ctx) => {
-    if (data.outreachType === 'robocall' && data.proposalKey) {
+    if (data.outreachType !== 'p2p' && data.proposalKey) {
       ctx.addIssue({
         path: ['proposalKey'],
         code: z.ZodIssueCode.custom,
         message: 'proposalKey is only accepted on a texting draft',
+      })
+    }
+    if (
+      (data.outreachType === 'p2p' || data.outreachType === 'robocall') &&
+      data.voterFileFilterId === undefined
+    ) {
+      ctx.addIssue({
+        path: ['voterFileFilterId'],
+        code: z.ZodIssueCode.custom,
+        message: 'voterFileFilterId is required for this draft',
+      })
+    }
+    if (data.outreachType === 'p2p' || data.outreachType === 'robocall') {
+      if (data.draftState) {
+        ctx.addIssue({
+          path: ['draftState'],
+          code: z.ZodIssueCode.custom,
+          message: 'draftState is only accepted on a social or call draft',
+        })
+      }
+    } else if (
+      data.draftState?.channel !== FLOW_DRAFT_CHANNEL[data.outreachType]
+    ) {
+      ctx.addIssue({
+        path: ['draftState'],
+        code: z.ZodIssueCode.custom,
+        message: 'draftState must match the draft channel',
       })
     }
     if (data.outreachType === 'p2p' && !data.script) {
@@ -53,6 +109,23 @@ export const CreateOutreachDraftRequestSchema = z
 
 export type CreateOutreachDraftRequest = z.infer<
   typeof CreateOutreachDraftRequestSchema
+>
+
+// The flow saves its draft again on every step, so an update replaces the
+// whole draft. A texting draft keeps its image unless a new one rides along.
+// A chat card's keyed draft is updated through its key on create instead.
+export const UpdateOutreachDraftRequestSchema =
+  CreateOutreachDraftRequestSchema.superRefine((data, ctx) => {
+    if (data.proposalKey) {
+      ctx.addIssue({
+        path: ['proposalKey'],
+        code: z.ZodIssueCode.custom,
+        message: 'proposalKey is not accepted on a draft update',
+      })
+    }
+  })
+export type UpdateOutreachDraftRequest = z.infer<
+  typeof UpdateOutreachDraftRequestSchema
 >
 
 // The 409 body when a draft of that type already exists (one unkeyed draft per

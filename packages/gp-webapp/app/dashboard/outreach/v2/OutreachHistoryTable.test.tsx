@@ -131,6 +131,54 @@ describe('OutreachHistoryTable — unified history', () => {
     expect(table.getByText('people')).toBeInTheDocument()
   })
 
+  it('shows the people a draft list reached when it was saved', () => {
+    const rows: HistoryRow[] = [
+      {
+        id: 7,
+        createdAt: '2026-12-01T00:00:00Z',
+        outreachType: 'p2p',
+        name: 'Weekend texts',
+        status: 'draft',
+        textCount: null,
+        billableTextCount: null,
+        plannedRecipientCount: 31705,
+      },
+      {
+        id: 8,
+        createdAt: '2026-12-01T00:00:00Z',
+        outreachType: 'robocall',
+        name: 'Robocall draft',
+        status: 'draft',
+        plannedRecipientCount: 1200,
+      },
+    ]
+
+    render(<OutreachHistoryTable rows={rows} onRowClick={vi.fn()} />)
+
+    const table = within(desktopTable())
+    expect(table.getByText('31,705')).toBeInTheDocument()
+    expect(table.getByText('1,200')).toBeInTheDocument()
+  })
+
+  it('dates a paid draft by the day it is planned for', () => {
+    const rows: HistoryRow[] = [
+      {
+        id: 9,
+        createdAt: '2026-12-01T00:00:00Z',
+        outreachType: 'p2p',
+        name: 'Early vote reminder',
+        status: 'draft',
+        plannedSendAt: '2026-12-15T00:00:00Z',
+      },
+    ]
+
+    render(<OutreachHistoryTable rows={rows} onRowClick={vi.fn()} />)
+
+    const table = within(desktopTable())
+    expect(table.getByText('Dec 15')).toBeInTheDocument()
+    expect(table.queryByText('Dec 1')).not.toBeInTheDocument()
+  })
+
   it('filters by channel and status and can clear', async () => {
     const rows: HistoryRow[] = [
       {
@@ -160,7 +208,7 @@ describe('OutreachHistoryTable — unified history', () => {
 
     await userEvent.click(screen.getByLabelText('Social media'))
     expect(
-      within(desktopTable()).getAllByText('No campaigns match your filters.'),
+      within(desktopTable()).getAllByText('Nothing matches your filters.'),
     ).toHaveLength(1)
 
     await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
@@ -684,7 +732,9 @@ describe('OutreachHistoryTable — unified history', () => {
 
     render(<OutreachHistoryTable rows={rows} onRowClick={vi.fn()} />)
 
-    expect(await within(desktopTable()).findByText('n/a')).toBeInTheDocument()
+    // People and Results both read n/a: a draft saved before its list count
+    // was kept has nothing to show in either.
+    expect(await within(desktopTable()).findAllByText('n/a')).toHaveLength(2)
   })
 
   describe('on the Serve surface', () => {
@@ -941,12 +991,10 @@ describe('OutreachHistoryTable — unified history', () => {
     await userEvent.click(toggle)
 
     expect(
-      screen.getByRole('heading', { name: 'Archived campaigns' }),
+      screen.getByRole('heading', { name: 'Archived outreach' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(
-        'Completed and cancelled campaigns from earlier cycles.',
-      ),
+      screen.getByText('Completed and cancelled outreach you have archived.'),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Back to active' }),
@@ -976,9 +1024,9 @@ describe('OutreachHistoryTable — unified history', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Archive' }))
 
     expect(
-      within(desktopTable()).getByText('No campaigns match your filters.'),
+      within(desktopTable()).getByText('Nothing matches your filters.'),
     ).toBeInTheDocument()
-    expect(screen.queryByText('No archived campaigns.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No archived outreach.')).not.toBeInTheDocument()
   })
 
   it('an all-archived history points at the Archive toggle, not the filters', () => {
@@ -997,11 +1045,11 @@ describe('OutreachHistoryTable — unified history', () => {
 
     expect(
       within(desktopTable()).getByText(
-        'All your campaigns are archived. Click “Archive” to view them.',
+        'All your outreach is archived. Click “Archive” to view it.',
       ),
     ).toBeInTheDocument()
     expect(
-      screen.queryByText('No campaigns match your filters.'),
+      screen.queryByText('Nothing matches your filters.'),
     ).not.toBeInTheDocument()
   })
 })
@@ -1078,7 +1126,6 @@ describe('OutreachHistoryTable — draft rows', () => {
       screen.queryByLabelText('Verification in review'),
     ).not.toBeInTheDocument()
     expect(screen.queryByLabelText('PIN needed')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Ready to schedule')).not.toBeInTheDocument()
     unmount()
 
     render(
@@ -1096,7 +1143,7 @@ describe('OutreachHistoryTable — draft rows', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
     expect(screen.getByLabelText('Pro needed')).toBeInTheDocument()
-    expect(screen.getByLabelText('Ready to schedule')).toBeInTheDocument()
+    expect(screen.getByLabelText('PIN needed')).toBeInTheDocument()
   })
 
   // `useMembershipState` derives a fresh object on every call, so the hub
@@ -1171,25 +1218,24 @@ describe('OutreachHistoryTable — per-campaign pricing copy', () => {
     status: 'completed',
   }
 
-  it('titles the history Active outreach with the flag on', () => {
+  it('titles the history Your outreach with the flag on', () => {
     pricing.on = true
     render(
       <OutreachHistoryTable rows={[legacyPhoneRow]} onRowClick={vi.fn()} />,
     )
 
     expect(
-      screen.getByRole('heading', { name: 'Active outreach' }),
+      screen.getByRole('heading', { name: 'Your outreach' }),
     ).toBeInTheDocument()
-    expect(screen.queryByText('Active campaigns')).not.toBeInTheDocument()
   })
 
-  it('keeps Active campaigns with the flag off', () => {
+  it('keeps Your outreach with the flag off', () => {
     render(
       <OutreachHistoryTable rows={[legacyPhoneRow]} onRowClick={vi.fn()} />,
     )
 
     expect(
-      screen.getByRole('heading', { name: 'Active campaigns' }),
+      screen.getByRole('heading', { name: 'Your outreach' }),
     ).toBeInTheDocument()
   })
 

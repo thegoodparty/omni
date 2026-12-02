@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
-import { render } from 'helpers/test-utils/render'
+import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { router } from 'helpers/test-utils/router-mocking'
 import type { Campaign } from 'helpers/types'
@@ -11,6 +11,7 @@ import type { OutreachDetail } from '@goodparty_org/contracts'
 import type { ComposeRequest } from 'app/dashboard/outreach/components/OutreachComposeDeepLink'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { OutreachHubPage } from './OutreachHubPage'
+import { outreachDetailQueryKey } from './useOutreachDetail'
 import type { HistoryRow } from './historyStatus.util'
 import { DRAFT_FOOTER_LABELS } from './listDetails/footerMode'
 
@@ -33,15 +34,37 @@ vi.mock('./ChannelTileGrid', () => ({
 interface SocialFlowStubProps {
   open: boolean
   prefill?: { draftText: string; purpose?: string | null }
+  resumeDraft?: OutreachDetail | null
+  savesDrafts?: boolean
 }
 vi.mock('./social/SocialFlow', () => ({
-  SocialFlow: ({ open, prefill }: SocialFlowStubProps) =>
+  SocialFlow: ({
+    open,
+    prefill,
+    resumeDraft,
+    savesDrafts,
+  }: SocialFlowStubProps) =>
     open ? (
-      <div data-testid="social-flow">{prefill?.draftText ?? 'fresh'}</div>
+      <div data-testid="social-flow" data-saves={String(savesDrafts)}>
+        {resumeDraft
+          ? `resuming ${resumeDraft.id}`
+          : (prefill?.draftText ?? 'fresh')}
+      </div>
     ) : null,
 }))
 vi.mock('./phone-banking/PhoneBankingFlow', () => ({
-  PhoneBankingFlow: () => null,
+  PhoneBankingFlow: ({
+    open,
+    resumeDraft,
+  }: {
+    open: boolean
+    resumeDraft?: OutreachDetail | null
+  }) =>
+    open ? (
+      <div data-testid="phone-banking-flow">
+        {resumeDraft ? `resuming ${resumeDraft.id}` : 'fresh'}
+      </div>
+    ) : null,
 }))
 
 // The two resumable flows and the drawer stand in for themselves, so a row
@@ -53,6 +76,7 @@ interface FlowStubProps {
   resumeDraft?: OutreachDetail | null
   source?: string
   resumeCta?: string
+  onScheduled?: () => void
 }
 vi.mock('./robocall/RobocallFlow', () => ({
   RobocallFlow: ({ open, resumeDraft }: FlowStubProps) =>
@@ -63,10 +87,19 @@ vi.mock('./robocall/RobocallFlow', () => ({
     ) : null,
 }))
 vi.mock('./sms/SmsFlow', () => ({
-  SmsFlow: ({ open, resumeDraft, source, resumeCta }: FlowStubProps) =>
+  SmsFlow: ({
+    open,
+    resumeDraft,
+    source,
+    resumeCta,
+    onScheduled,
+  }: FlowStubProps) =>
     open ? (
       <div data-testid="sms-flow" data-source={source} data-cta={resumeCta}>
         {resumeDraft ? `resuming ${resumeDraft.id}` : 'fresh'}
+        <button type="button" onClick={() => onScheduled?.()}>
+          save draft
+        </button>
       </div>
     ) : null,
 }))
@@ -266,6 +299,50 @@ describe('OutreachHubPage — resuming a draft from its drawer', () => {
     expect(mockFetchOutreachDetail).toHaveBeenCalledWith(99)
   })
 
+  it('reopens a saved social post and call list from their rows', async () => {
+    mockUseMembershipState.mockReturnValue({
+      ready: true,
+      state: membership(),
+      tcrCompliance: { status: 'approved' },
+    })
+    const socialDraft = {
+      ...draftRow,
+      id: 88,
+      outreachType: 'socialMedia',
+      name: 'Draft post',
+    } as HistoryRow
+    const callDraft = {
+      ...draftRow,
+      id: 89,
+      outreachType: 'nativePhoneBanking',
+      name: 'Draft calls',
+    } as HistoryRow
+    mockFetchOutreachDetail.mockImplementation((id: number) =>
+      Promise.resolve({
+        id,
+        outreachType: id === 88 ? 'socialMedia' : 'nativePhoneBanking',
+        status: 'draft',
+      }),
+    )
+    renderHub([socialDraft, callDraft, sentRow])
+
+    await userEvent.click(within(desktopTable()).getByText('Draft post'))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'resume draft' }),
+    )
+    const social = await screen.findByTestId('social-flow')
+    expect(social).toHaveTextContent('resuming 88')
+    expect(social).toHaveAttribute('data-saves', 'true')
+
+    await userEvent.click(within(desktopTable()).getByText('Draft calls'))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'resume draft' }),
+    )
+    expect(await screen.findByTestId('phone-banking-flow')).toHaveTextContent(
+      'resuming 89',
+    )
+  })
+
   it('sends an email draft to the email flow with its id', async () => {
     const emailType: string = 'email'
     const emailDraftRow = {
@@ -395,7 +472,12 @@ describe('OutreachHubPage — resuming a draft from its drawer', () => {
 
     expect(vi.mocked(trackEvent)).toHaveBeenCalledWith(
       EVENTS.Outreach.Draft.Resumed,
-      { channel: 'sms', source: 'row' },
+      expect.objectContaining({
+        channel: 'sms',
+        source: 'row',
+        product: 'win',
+        outreachCampaignId: 99,
+      }),
     )
   })
 
@@ -409,7 +491,78 @@ describe('OutreachHubPage — resuming a draft from its drawer', () => {
 
     expect(vi.mocked(trackEvent)).toHaveBeenCalledWith(
       EVENTS.Outreach.Draft.Resumed,
-      { channel: 'sms', source: 'deep_link' },
+      expect.objectContaining({
+        channel: 'sms',
+        source: 'deep_link',
+        product: 'win',
+        outreachCampaignId: 99,
+      }),
+    )
+  })
+
+  // A paid campaign can hold several drafts, so a tile or deep link starts
+  // a new send and each draft reopens from its own row.
+  it('starts a new text from a deep link for a paid campaign', async () => {
+    mockUseMembershipState.mockReturnValue({
+      ready: true,
+      state: membership({ tier: 'pro', texting: 'cleared' }),
+      tcrCompliance: null,
+    })
+    mockFetchOutreachDetail.mockResolvedValue({ id: 99, name: 'Draft blast' })
+    renderHub([draftRow, sentRow])
+
+    await userEvent.click(screen.getByRole('button', { name: 'compose text' }))
+
+    expect(await screen.findByTestId('sms-flow')).toHaveTextContent('fresh')
+    expect(mockFetchOutreachDetail).not.toHaveBeenCalled()
+  })
+
+  // Membership lands after the campaign; a deep link in that window must not
+  // reopen an old draft on a paid campaign.
+  it('starts a new text for a paid campaign while membership is loading', async () => {
+    mockUseMembershipState.mockReturnValue({
+      ready: false,
+      state: null,
+      tcrCompliance: null,
+    })
+    mockFetchOutreachDetail.mockResolvedValue({ id: 99, name: 'Draft blast' })
+    render(
+      <OutreachHubPage
+        pathname="/dashboard/outreach"
+        campaign={{ id: 1, isPro: true } as Campaign}
+        outreaches={[draftRow, sentRow]}
+      />,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'compose text' }))
+
+    expect(await screen.findByTestId('sms-flow')).toHaveTextContent('fresh')
+    expect(mockFetchOutreachDetail).not.toHaveBeenCalled()
+  })
+
+  // The drawer reads a cached detail; a flow that saved over the draft must
+  // not leave it showing what it held before.
+  it("refreshes a saved draft's details once a flow saves it", async () => {
+    api.mock('GET /v1/outreach', { status: 200, data: [draftRow, sentRow] })
+    testQueryClient.setQueryData(outreachDetailQueryKey(draftRow.id), {
+      id: draftRow.id,
+    })
+    mockFetchOutreachDetail.mockResolvedValue({
+      id: draftRow.id,
+      name: 'Draft blast',
+    })
+    renderHub([draftRow, sentRow])
+
+    await userEvent.click(screen.getByRole('button', { name: 'compose text' }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'save draft' }),
+    )
+
+    await vi.waitFor(() =>
+      expect(
+        testQueryClient.getQueryState(outreachDetailQueryKey(draftRow.id))
+          ?.isInvalidated,
+      ).toBe(true),
     )
   })
 

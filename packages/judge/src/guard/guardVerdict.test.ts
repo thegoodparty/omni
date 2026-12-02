@@ -91,6 +91,25 @@ describe('resolveGuardVerdict', () => {
     ).toBe('VOID')
   })
 
+  it('names possible regressions under the suite without changing its outcome', () => {
+    const verdict = resolveGuardVerdict(
+      ['a', 'b', 'c'],
+      [
+        { ...row('a', 'NO DIFFERENCE FOUND'), possible: 2 },
+        { ...row('b', 'BETTER'), possible: 1 },
+        { ...row('c', 'BETTER'), possible: 0 },
+      ],
+    )
+    expect(verdict.outcome).toBe('NO DIFFERENCE FOUND')
+    expect(verdict.note).toContain(
+      '- `a`: NO DIFFERENCE FOUND (base aaaaaaa, candidate ccccccc). 2 possible regressions: confirmed once, not by the re-check, so not WORSE.',
+    )
+    expect(verdict.note).toContain('ccccccc). 1 possible regression:')
+    expect(verdict.note.split('\n').at(-1)).toBe(
+      '- `c`: BETTER (base aaaaaaa, candidate ccccccc).',
+    )
+  })
+
   it('reads a requested suite with no row as a crash', () => {
     expect(resolveGuardVerdict(['a', 'b'], [row('a', 'BETTER')]).outcome).toBe(
       'judge crashed',

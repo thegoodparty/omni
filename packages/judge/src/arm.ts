@@ -1,5 +1,6 @@
 import {
   createTestUser,
+  renewTestUserToken,
   vercelBypassHeaders,
   type TestUser,
 } from '@goodparty_org/test-users'
@@ -38,6 +39,10 @@ export type CreateArmContextOptions = {
   // Where a chat turn's evidence goes. Swapped in tests, and absent when the
   // caller has no running test to annotate.
   annotate?: Annotate
+  // How an agent run gets signed in again. Swapped in tests.
+  renewToken?: typeof renewTestUserToken
+  // The clock the token's remaining life is read from. Swapped in tests.
+  now?: () => number
   pollIntervalMs?: number
   timeoutMs?: number
 }
@@ -72,11 +77,53 @@ const withOrgHeader = (user: TestUser, orgSlug: string): TestUser => {
   return user
 }
 
+// How long before expiry the arm's token is renewed. Wide enough that a request
+// already in flight cannot outlive what renewal replaces, narrow enough that an
+// ordinary attempt, which finishes in minutes, never spends a Clerk call on it.
+const RENEW_WITHIN_MS = 5 * 60 * 1_000
+
+// Keep the arm's client signed in for as long as the attempt runs. The token
+// gp-api accepts lives an hour from provisioning, and the judge polls one agent
+// run for up to an hour from a token that was already minted when it started —
+// so the polls near the end of a long run reach gp-api after it dies and are
+// answered 401 as an unauthorized user, which is what lost 8 of 15 candidate
+// attempts on one judge run after a 64-minute agent step. The renewal happens on
+// the client every request already goes through, only once the token is nearly
+// out, so a short attempt spends nothing and nothing needs a second client, or a
+// second identity, to renew.
+const withRenewingToken = (
+  user: TestUser,
+  renewToken: typeof renewTestUserToken,
+  now: () => number,
+): void => {
+  let inFlight: Promise<string> | undefined
+
+  user.client.interceptors.request.use(async (config) => {
+    // A user built without an expiry (a fake in someone's test) is not one this
+    // knows how to renew for, and NaN here would read as "expired" on every
+    // request and spend the Clerk budget on all of them.
+    if (!Number.isFinite(user.tokenExpiresAt)) return config
+    // One renewal for however many requests are waiting on it, so a burst of
+    // polls just after expiry does not become a burst of Clerk calls.
+    if (user.tokenExpiresAt - now() > RENEW_WITHIN_MS) return config
+    inFlight ??= renewToken(user, now).finally(() => {
+      inFlight = undefined
+    })
+    const token = await inFlight
+    // The header this request carries was merged from the client's defaults
+    // before the interceptor ran, so a renewal has to be written onto the
+    // request too, not only onto the client.
+    config.headers.set('Authorization', `Bearer ${token}`)
+    return config
+  })
+}
+
 export const createArmContext = async (
   options: CreateArmContextOptions,
 ): Promise<ArmContext> => {
   const provision = options.provisionUser ?? createTestUser
   const runAgent = options.runAgent ?? runAgentThroughRoutes
+  const renewToken = options.renewToken ?? renewTestUserToken
   const { baseUrl, profile, mode } = options
 
   const created = await provision({
@@ -94,6 +141,7 @@ export const createArmContext = async (
     ...(profile.termEndDate ? { termEndDate: profile.termEndDate } : {}),
   })
   const user = withOrgHeader(created, created.orgSlug)
+  withRenewingToken(user, renewToken, options.now ?? Date.now)
 
   const transport = {
     post: async (path: string, body: unknown) => {

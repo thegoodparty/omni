@@ -410,8 +410,8 @@ const STAGE_META: Record<
     caption: 'Draw one or more turfs on the map to build your knocking routes.',
   },
   name: {
-    title: 'What do you want to name your campaign?',
-    caption: 'Give your campaign a name to find it in your outreach history.',
+    title: 'What do you want to call this outreach?',
+    caption: "You'll find it by this name in your outreach history.",
   },
   points: {
     title: 'What will you say?',
@@ -889,7 +889,7 @@ export default function CreateListFlow({
   // **It now guards a press that spends nothing, and that is deliberate for
   // this round.** The Geoapify spend moved to the first knock, which is a
   // dialog — and a dialog is not a surface the gate's own full-sheet
-  // screens can mount in. Create campaign is the last press before the
+  // screens can mount in. Create outreach is the last press before the
   // money and the only one with a sheet around it, so a free candidate
   // meets Pro exactly where they always did rather than building a campaign
   // that dead-ends at the door. gp-api refuses the buy without Pro either
@@ -910,7 +910,7 @@ export default function CreateListFlow({
   // The label of the button that opened the gate, for Flow Started.
   const [gateCta, setGateCta] = useState<string | undefined>(undefined)
   const [explainerOpen, setExplainerOpen] = useState(false)
-  // Flag on, a free candidate's Create campaign opens the Pro pitch as a
+  // Flag on, a free candidate's Create outreach opens the Pro pitch as a
   // dialog over the draw step, and only its Join opens the wizard.
   const [pitchOpen, setPitchOpen] = useState(false)
   const proPitchGate = planPitch.enabled && gate.requirement === 'pro'
@@ -1395,7 +1395,7 @@ export default function CreateListFlow({
       const bodyFor = (draft: TurfDraft, anchorId: number | undefined) => ({
         voterFileFilterId: filterId,
         // Guaranteed non-empty: an unnamed turf cannot reach this press —
-        // both Save on the drawing surface and Create campaign refuse it and
+        // both Save on the drawing surface and Create outreach refuse it and
         // mark the card.
         name: draft.name.trim(),
         color: draft.color,
@@ -1615,7 +1615,7 @@ export default function CreateListFlow({
         ])
       }
       // A partial batch stays on the draw step with its unsaved turfs still
-      // in the list, so the same Create campaign press finishes the job.
+      // in the list, so the same Create outreach press finishes the job.
       // Advancing here would strand the turfs that failed on a screen with
       // no way back to them.
       if (failures.length > 0) return
@@ -1645,7 +1645,7 @@ export default function CreateListFlow({
   const saveErrorMessage = save.isError
     ? toCreateErrorMessage(save.error)
     : partialFailure
-      ? `${toCreateErrorMessage(partialFailure)} The turfs that were created are saved — press Create campaign again to finish the rest.`
+      ? `${toCreateErrorMessage(partialFailure)} The turfs that were created are saved. Press Create outreach again to finish the rest.`
       : null
 
   // The per-list stop cap above is the only thing the drawing surface
@@ -1668,7 +1668,7 @@ export default function CreateListFlow({
   // Flag on, a free campaign's button names what it does, as SMS's does.
   const createCampaignLabel = proPitchGate
     ? planListGateCta('door', planPitch)
-    : 'Create campaign'
+    : 'Create outreach'
 
   // The press that writes the campaign, from the draw step's CTA.
   const pressSave = () => {
@@ -1902,7 +1902,7 @@ export default function CreateListFlow({
                     ? {
                         // "Continue", not "Save" — nothing is written yet at
                         // this step. The only write in the flow happens on
-                        // the draw step's Create campaign CTA.
+                        // the draw step's Create outreach CTA.
                         label: 'Continue',
                         disabled: name.trim().length === 0,
                         onClick: () => goToStage('draw'),
@@ -1914,7 +1914,7 @@ export default function CreateListFlow({
                           // names what it creates rather than what it spends:
                           // nothing is bought here any more.
                           label: save.isPending
-                            ? 'Creating campaign'
+                            ? 'Creating outreach'
                             : createCampaignLabel,
                           // A campaign with no boundary has nothing in it,
                           // and a turf over the stop cap cannot be routed —
@@ -2163,7 +2163,7 @@ export default function CreateListFlow({
           {stage === 'name' && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="turf-name" className="text-sm font-medium">
-                Campaign name
+                Name
               </Label>
               <Input
                 id="turf-name"

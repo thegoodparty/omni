@@ -11,6 +11,7 @@ export interface SuiteVerdictRow {
   readonly suite: string
   readonly label: string
   readonly arms: ArmsSeen
+  readonly possible?: number
 }
 
 const LABEL_TO_OUTCOME: Readonly<Record<string, GuardOutcome>> = {
@@ -85,10 +86,15 @@ export const resolveGuardVerdict = (
       row === undefined
         ? ''
         : ` (base ${commits(row.arms.base)}, candidate ${commits(row.arms.candidate)})`
+    const possible = row?.possible ?? 0
+    const possibleNote =
+      possible > 0
+        ? ` ${possible} possible ${possible === 1 ? 'regression' : 'regressions'}: confirmed once, not by the re-check, so not WORSE.`
+        : ''
     return {
       suite,
       outcome,
-      line: `- \`${suite}\`: ${outcome}${arms}.${baseNote(change)}`,
+      line: `- \`${suite}\`: ${outcome}${arms}.${baseNote(change)}${possibleNote}`,
     }
   })
   const outcome = worstOutcome(perSuite.map((s) => s.outcome))

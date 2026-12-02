@@ -10,6 +10,7 @@ import { ContactUploadProcessJobService } from '@/contactUploads/services/contac
 import { ContactUploadStuckService } from '@/contactUploads/services/contactUploadStuck.service'
 import { WeeklyTasksDigestService } from '@/campaigns/tasks/services/weeklyTasksDigest.service'
 import { WeeklyTasksDigestHandlerService } from '@/campaigns/tasks/services/weeklyTasksDigestHandler.service'
+import { CampaignPlanSendRemindersService } from '@/campaigns/campaignTracker/services/campaignPlanSendReminders.service'
 import { PaymentHoldsSweepService } from '@/paymentHolds/services/paymentHoldsSweep.service'
 import { AnnotationAttachmentService } from '@/annotations/services/annotationAttachment.service'
 import { ChatAttachmentsService } from '@/chats/services/chatAttachments.service'
@@ -62,6 +63,7 @@ import { OutreachRobocallCallhubCleanupService } from '@/outreach/services/outre
 import { OutreachRobocallCaptureService } from '@/outreach/services/outreachRobocallCapture.service'
 import { OutreachRobocallCompletionService } from '@/outreach/services/outreachRobocallCompletion.service'
 import { OutreachRobocallDeferredHoldService } from '@/outreach/services/outreachRobocallDeferredHold.service'
+import { OutreachRobocallReturnToDraftService } from '@/outreach/services/outreachRobocallReturnToDraft.service'
 import { OutreachRobocallFreshChargeService } from '@/outreach/services/outreachRobocallFreshCharge.service'
 import { OutreachRobocallHoldFailureService } from '@/outreach/services/outreachRobocallHoldFailure.service'
 import { OutreachRobocallHoldReconcileService } from '@/outreach/services/outreachRobocallHoldReconcile.service'
@@ -171,6 +173,17 @@ export const JOBS = {
     // Rows insert with skipDuplicates and only pending rows are matched, so
     // a retry resumes where the last attempt stopped.
     attempts: 6,
+    concurrency: 4,
+  }),
+  campaignPlanSendRemindersCampaign: defineJob({
+    schema: z.object({
+      campaignId: z.number().int().positive(),
+      date: z.iso.date(),
+    }),
+    worker: (job, { get }) =>
+      get(CampaignPlanSendRemindersService).sendCampaignReminder(job),
+    alertAfterWaitingMinutes: 60,
+    attempts: 3,
     concurrency: 4,
   }),
   weeklyTasksDigestCampaign: defineJob({
@@ -697,6 +710,12 @@ export const JOBS = {
     // has expired before robocallHoldPendingRecover can find the row stale.
     timeoutMinutes: 10,
   }),
+  robocallReturnToDraft: defineJob({
+    schema: z.object({ outreachId: z.number().int().positive() }),
+    worker: (job, { get }) =>
+      get(OutreachRobocallReturnToDraftService).returnAbandonedToDraft(job),
+    alertAfterWaitingMinutes: 60,
+  }),
   robocallDeferredCancel: defineJob({
     schema: z.object({ outreachId: z.number().int().positive() }),
     worker: (job, { get }) =>
@@ -858,6 +877,14 @@ export const SCHEDULES = {
     worker: async (_job, { get }) => {
       await get(ContactUploadStuckService).failStuck()
     },
+    alertAfterWaitingMinutes: 30,
+  }),
+  // 14:09 UTC: mid-morning Eastern. Sends one
+  // campaignPlanSendRemindersCampaign job per campaign with a text or robocall
+  // plan send 3 days out, today or yesterday that nothing was scheduled for.
+  campaignPlanSendReminders: defineSchedule({
+    cron: '9 14 * * *',
+    worker: (_job, { get }) => get(CampaignPlanSendRemindersService).fanOut(),
     alertAfterWaitingMinutes: 30,
   }),
   // Monday 04:00 UTC: Sunday evening Central all year (10 PM in winter,
@@ -1276,6 +1303,14 @@ export const SCHEDULES = {
     worker: (job, { get }) =>
       get(OutreachRobocallHoldReconcileService).sweepOrphanedHolds(job),
     alertAfterWaitingMinutes: 30,
+  }),
+  // Hourly: an unpaid checkout older than ABANDONED_CHECKOUT_HOURS goes back
+  // to the candidate's drafts. Moves no money, so no vendor-cron gate.
+  robocallAbandonedCheckoutSweep: defineSchedule({
+    cron: '34 * * * *',
+    worker: (job, { get }) =>
+      get(OutreachRobocallReturnToDraftService).sweepAbandonedCheckouts(job),
+    alertAfterWaitingMinutes: 60,
   }),
   // 13:13 UTC: 8:13 AM Eastern in winter, 9:13 AM in summer. Daily is
   // plenty: a draft that enters the 3-day window is still days from its send.

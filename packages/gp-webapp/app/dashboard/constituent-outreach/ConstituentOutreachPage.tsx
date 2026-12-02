@@ -47,6 +47,11 @@ import { editsInFlow } from 'app/dashboard/outreach/v2/email/emailFlow.util'
 import { SERVE_EMAIL_SURFACE } from 'app/dashboard/outreach/v2/email/emailSurface'
 import { PollFlow } from 'app/dashboard/outreach/v2/poll/PollFlow'
 import { clientRequest } from 'gpApi/typed-request'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
+import {
+  outreachChannel,
+  outreachEventProps,
+} from 'app/dashboard/outreach/util/outreachAnalytics'
 
 interface ConstituentOutreachPageProps {
   pathname?: string
@@ -133,11 +138,54 @@ const ConstituentOutreachContent = () => {
   // flow reads its draft once on mount.
   const [emailDraft, setEmailDraft] = useState<EmailDraft | null>(null)
   const { errorSnackbar } = useSnackbar()
-  // Email is the one Serve channel that saves drafts. A row that stopped
-  // being a draft since the list loaded just refreshes the list. Not gated
-  // on the flag: a draft only exists if the office was let in, and its
-  // Schedule email button must not do nothing.
-  const resumeEmailDraft = async (row: HistoryRow) => {
+  // An email draft reopens in its own flow. A row that stopped being a
+  // draft since the list loaded just refreshes the list. Not gated on the
+  // flag: a draft only exists if the office was let in, and its Schedule
+  // email button must not do nothing.
+  // Social and phone banking drafts reopen in their flows, which save them
+  // again as the official goes.
+  const [socialResumeDraft, setSocialResumeDraft] =
+    useState<OutreachDetail | null>(null)
+  const [phoneBankingResumeDraft, setPhoneBankingResumeDraft] =
+    useState<OutreachDetail | null>(null)
+  const resumeFlowDraft = async (row: HistoryRow) => {
+    try {
+      const detail = await fetchServeOutreachDetail(row.id)
+      if (detail.status !== 'draft') {
+        void refetchOutreaches()
+        return
+      }
+      seedOutreachDetail(detail)
+      const social = detail.outreachType === 'socialMedia'
+      trackEvent(EVENTS.Outreach.Draft.Resumed, {
+        ...outreachEventProps({
+          channel: outreachChannel(detail.outreachType),
+          isServe: true,
+          outreachCampaignId: detail.id,
+          ...(detail.name ? { campaignName: detail.name } : {}),
+        }),
+        channel: social ? 'social' : 'phone-bank',
+        source: 'row',
+      })
+      if (social) {
+        setSocialResumeDraft(detail)
+        setSocialFlowOpen(true)
+        return
+      }
+      setPhoneBankingResumeDraft(detail)
+      setPhoneBankingFlowOpen(true)
+    } catch {
+      errorSnackbar("Couldn't open this draft. Please try again.")
+    }
+  }
+  const resumeDraftRow = async (row: HistoryRow) => {
+    if (
+      row.outreachType === OUTREACH_TYPES.socialMedia ||
+      row.outreachType === OUTREACH_TYPES.nativePhoneBanking
+    ) {
+      await resumeFlowDraft(row)
+      return
+    }
     if (!isEmailRow(row)) return
     try {
       const { data } = await clientRequest('GET /v1/outreach/serve/email/:id', {
@@ -194,11 +242,14 @@ const ConstituentOutreachContent = () => {
   // Mirrors OutreachHubPage's cache seeding: the save response is the
   // created row, so the drawer and the "N platforms" metric never refetch
   // it, and the row prepends to history without a list refetch.
-  const handleSocialSaved = (detail: OutreachDetail) => {
+  const handleSocialSaved = (
+    detail: OutreachDetail,
+    replacedDraftId: number | null,
+  ) => {
     seedOutreachDetail(detail)
     setOutreaches([
       { ...detail, outreachType: 'socialMedia' },
-      ...(outreaches ?? []),
+      ...(outreaches ?? []).filter((o) => o.id !== replacedDraftId),
     ])
   }
 
@@ -208,7 +259,11 @@ const ConstituentOutreachContent = () => {
   // doesn't stay stale until the next full load. Status is in_progress (not
   // completed) to match what phoneBankingList.service.ts actually creates —
   // historyStatus.util.ts maps that to "In progress" for the native channels.
-  const handlePhoneBankingSaved = (outreachId: number, name: string) => {
+  const handlePhoneBankingSaved = (
+    outreachId: number,
+    name: string,
+    replacedDraftId: number | null,
+  ) => {
     setOutreaches([
       {
         id: outreachId,
@@ -221,7 +276,7 @@ const ConstituentOutreachContent = () => {
         // bottom despite being prepended.
         createdAt: new Date().toISOString(),
       },
-      ...(outreaches ?? []),
+      ...(outreaches ?? []).filter((o) => o.id !== replacedDraftId),
     ])
   }
 
@@ -328,11 +383,15 @@ const ConstituentOutreachContent = () => {
         onClose={() => {
           setSocialFlowOpen(false)
           setSocialPrefill(null)
+          setSocialResumeDraft(null)
         }}
         onSaved={handleSocialSaved}
+        savesDrafts
+        resumeDraft={socialResumeDraft}
+        onDraftSaved={refetchOutreaches}
         surface={SERVE_SOCIAL_SURFACE}
         prefill={socialPrefill ?? undefined}
-        source="outreach_page"
+        source={socialResumeDraft ? 'draft' : 'outreach_page'}
       />
       <PhoneBankingFlow
         open={phoneBankingFlowOpen}
@@ -341,11 +400,15 @@ const ConstituentOutreachContent = () => {
           // Spent on close, so pressing the tile afterwards opens a plain
           // flow rather than silently reusing the follow-up audience.
           setFollowUpListId(undefined)
+          setPhoneBankingResumeDraft(null)
         }}
         onSaved={handlePhoneBankingSaved}
+        savesDrafts
+        resumeDraft={phoneBankingResumeDraft}
+        onDraftSaved={refetchOutreaches}
         surface={SERVE_PHONE_BANKING_SURFACE}
         preselectedListId={followUpListId}
-        source="outreach_page"
+        source={phoneBankingResumeDraft ? 'draft' : 'outreach_page'}
       />
       {/* Mounted only behind the flag, not merely rendered closed: with the
           flag off there is no flow in the tree at all, so no Serve SMS
@@ -405,7 +468,7 @@ const ConstituentOutreachContent = () => {
         }}
         detailFetcher={fetchServeOutreachDetail}
         isServe
-        onResumeDraft={(row) => void resumeEmailDraft(row)}
+        onResumeDraft={(row) => void resumeDraftRow(row)}
         onDraftDeleted={refetchOutreaches}
         onCallFollowUpList={(listId) => {
           // Close the drawer first: the flow is a full-screen sheet, and two

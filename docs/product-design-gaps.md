@@ -3057,6 +3057,41 @@ next free C-ID and status `proposed`.
   Olly to confirm in #tmp-design-agent · ClickUp: —
 - **Owner:** design
 
+### C-45 HeightTransition
+
+- **Solves:** a block that changes height with its content (text wraps, a
+  photo or button is added) makes everything below it jump.
+- **Job:** wrap the block so its height eases to the new one in 250ms
+  ease-out, the timing of Collapsible and Accordion, and what follows glides.
+  Only a height change at the same width animates; it does nothing for
+  someone who asked for reduced motion. Showing and hiding a section stays
+  with Collapsible and Accordion, and fading in or out uses the
+  `animate-in fade-in-0` / `animate-out fade-out-0` classes Dialog and Drawer
+  already use.
+- **Props:** none beyond a `div`'s; it wraps the block that changes.
+- **Where it's needed** (today these jump; nothing animates them). Paths
+  under `packages/gp-webapp/app/dashboard/`:
+  - An AI draft lands in a `TokenField`, which grows with its text (first
+    draft, Regenerate, a tone, Improve with AI): `outreach/v2/sms/SmsComposeStep.tsx:608`,
+    `outreach/v2/robocall/RobocallComposeStep.tsx:223`,
+    `outreach/v2/poll/PollQuestionStep.tsx:240`,
+    `outreach/v2/phone-banking/ScriptStep.tsx:210`,
+    `outreach/v2/social/ComposeStep.tsx:152` and
+    `door-knocking/native/createFlow/TalkingPointsStep.tsx:152`. Once it
+    lands, the controls under the field (format bar, Regenerate, Improve, the
+    mic, counters and notes) glide to their new place.
+  - An image is added or removed: `outreach/v2/sms/SmsComposeStep.tsx:484`
+    and `outreach/v2/poll/PollImageDropzone.tsx:66`. The message or question
+    field below glides.
+  - The email editor, where a photo, a button or a paragraph is added and the
+    draft lands, as Olly asked on 2026-11-30. It uses it first; each other
+    place moves when its screen is next touched.
+- **Exists in DS?** No: Collapsible and Accordion animate only their own open
+  and close.
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-01; Bryan and
+  Olly to confirm in #tmp-design-agent · ClickUp: —
+- **Owner:** design
+
 ## Existing DS components to adopt
 
 These exist in the styleguide but aren't used where they should be. Adopt
