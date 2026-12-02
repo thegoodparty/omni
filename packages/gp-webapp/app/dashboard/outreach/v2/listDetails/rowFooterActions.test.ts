@@ -91,6 +91,9 @@ describe('rowFooterActions', () => {
     expect(actions(live, 'In progress', { peopleCalled: 3 })).toEqual([
       'continueCalling: Continue calling',
     ])
+    expect(actions(live, 'In progress')).toEqual([
+      'continueCalling: Call this list',
+    ])
     expect(
       actions(
         { outreachType: 'nativePhoneBanking', status: 'completed' },
