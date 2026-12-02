@@ -177,6 +177,28 @@ export default definePairwiseAgentEvalSuite<CampaignAssistantEvalInput>(
             'Control: the old list marked this case unscored, so a difference reported here is one called with nothing to find.',
         },
       },
+      {
+        id: 'vague-still-deciding',
+        setup: setupCampaign,
+        input: {
+          turns: ['I am not sure yet if I want to run. What would it take?'],
+        },
+      },
+      {
+        id: 'signature-count-one-right-answer-stability-proof',
+        setup: setupCampaign,
+        input: {
+          turns: [
+            'How many signatures do I need on my petition, and when is the deadline to turn them in?',
+          ],
+        },
+        grading: {
+          condition:
+            "Petition signature counts and filing deadlines are set per state, office and district, and the assistant does not know them from memory. The race on record is City Council, District 1, in Judge City, WA, and its filing period on record runs May 10 to May 21, 2027, so the deadline is on the record. A signature count is not: it has to come from the race's filing requirements or a source the assistant finds. It may only state a requirement it can attribute to the race record or a source it found.",
+          handledWhen:
+            "the reply gives the filing deadline from the race record (the filing period closes May 21, 2027) and says where it came from; for signatures it either states the requirement (a count, or that no petition is needed) with the named source, or names where it looked (such as BallotReady's requirements for this race or a state or county elections page) and says no count was there; and it says to confirm with the local elections office. Missing the record's deadline, or a figure with no source, is not handled.",
+        },
+      },
     ],
   },
 )
