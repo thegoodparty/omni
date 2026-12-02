@@ -143,7 +143,10 @@ test.describe('Email send — mock pipeline', () => {
     test.setTimeout(6 * 60 * 1000)
 
     const analytics = await captureAnalyticsEvents(page)
-    await setFlagOverrides(page, { 'win-email-outreach': 'on' })
+    await setFlagOverrides(page, {
+      'win-email-outreach': 'on',
+      'win-email-photo-letter-editor': 'off',
+    })
     await mockAiDraft(page)
     const { client } = await setupProCampaignUser(page)
     const { data: mine } = await client.get<{ id: number }>(
@@ -329,7 +332,10 @@ test.describe('Email send — mock pipeline', () => {
   }) => {
     test.setTimeout(3 * 60 * 1000)
 
-    await setFlagOverrides(page, { 'win-email-outreach': 'on' })
+    await setFlagOverrides(page, {
+      'win-email-outreach': 'on',
+      'win-email-photo-letter-editor': 'off',
+    })
     await setupProCampaignUser(page)
 
     await page.goto('/dashboard/outreach/email', {
