@@ -43,6 +43,9 @@ export const readStop = (
       caseId,
       reason: 'the grader could not load its provider API key',
     }
+  // A refused credential. The SDK retries only what a provider marks retryable,
+  // so an error that arrives here has already survived its retries, and a 401
+  // or 403 is still the credential's answer: another attempt meets it too.
   if (
     APICallError.isInstance(error) &&
     error.statusCode !== undefined &&

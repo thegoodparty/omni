@@ -624,6 +624,37 @@ describe('a run that stops at a configuration failure', () => {
     }
   })
 
+  it('stops on a provider refusal that arrives through the real generateObject', async () => {
+    const arms = fakeArms({ winner: () => 'base' })
+    // The model layer itself refuses, the way an unmapped or revoked key does.
+    // `generateObject` does not retry a 401 (only a retryable provider error is
+    // retried), so the refusal reaches the judge as the SDK's own error.
+    generateObject.mockRejectedValue(
+      new APICallError({
+        message: 'invalid x-api-key: sk-ant-should-not-be-printed',
+        url: 'https://api.anthropic.test/v1/messages',
+        requestBodyValues: { messages: 'the case input' },
+        statusCode: 401,
+        isRetryable: false,
+      }),
+    )
+    try {
+      const { after, verdict } = await runSuite([
+        { id: 'first', input: {} },
+        { id: 'second', input: {} },
+      ])
+      expect(after).toContain("example: CAN'T JUDGE")
+      expect(verdict.stopped?.side).toBe('grader')
+      expect(verdict.stopped?.reason).toBe(
+        "the grader's provider refused its credentials (401)",
+      )
+      expect(after).not.toContain('sk-ant-should-not-be-printed')
+      expect(after).not.toContain('the case input')
+    } finally {
+      arms.restore()
+    }
+  })
+
   it('names the record store, not the credential, in the failure it surfaces', async () => {
     const arms = fakeArms({ winner: () => 'base' })
     generateObject.mockRejectedValue(

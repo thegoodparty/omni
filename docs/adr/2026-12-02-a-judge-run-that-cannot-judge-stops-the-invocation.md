@@ -45,6 +45,15 @@ A **CAN'T SAY** (thin but non-zero coverage) does not stop it either, and neithe
 does a single intermittent failure — a timeout, a 5xx or an unparseable model
 answer — while the case still judged a pair.
 
+**The stop outranks a WORSE the run already confirmed.** That is the point of the
+decision, and it is deliberate: a run that could not judge has not compared the
+two builds in the region it never reached, and a WORSE confined to the cases it
+did reach says nothing about that region. Presenting it would invite a rollout on
+a partial comparison, which is the failure this rule exists to prevent. The
+evidence of what it did confirm stays in the report and the artifact, so nothing
+is lost: a reader fixes the configuration failure, reruns, and gets a full
+reading.
+
 ## Context
 
 A pairwise sweep runs every suite and case before it reads a verdict, and a run

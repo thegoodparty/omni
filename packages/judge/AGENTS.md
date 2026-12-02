@@ -128,6 +128,8 @@ these:
 A stopped run is **CAN'T JUDGE** whatever it had already graded: `readVerdict`
 takes the stop before it reads any case, so a WORSE or BETTER reading from an
 invocation that could not finish is not reported as a comparison of two builds.
+The evidence stays in the report and the artifact; the label does not invite a
+rollout on a region the run never reached.
 What it did grade stays in the report as evidence. The failure that stopped it
 goes in the job summary's **Stopped early** table, naming the arm or grader and
 the case, as a fixed phrase per cause: never the provider's message, a case
