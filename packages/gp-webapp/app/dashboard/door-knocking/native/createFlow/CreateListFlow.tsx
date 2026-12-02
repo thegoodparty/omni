@@ -652,7 +652,9 @@ export default function CreateListFlow({
   // so that a step back from `draw` returns to the face the candidate left —
   // someone who cut a custom audience and pressed Back means to edit those
   // pills, not to be shown the list picker again.
-  const [buildingList, setBuildingList] = useState(false)
+  const [buildingList, setBuildingList] = useState(
+    resumed?.buildingList ?? false,
+  )
   const [listOpen, setListOpen] = useState(false)
   // The turfs the create actually wrote, held for the success screen, which
   // lists them with their own counts and a knock control each.
@@ -1369,6 +1371,7 @@ export default function CreateListFlow({
             : {}),
           savedListId,
           audiencePicked: hasPickedAudience,
+          ...(buildingList ? { buildingList } : {}),
           filters,
           precincts,
           votedStatus,

@@ -297,6 +297,8 @@ export const DoorKnockingDraftStateSchema = z.object({
   // contacts" apart from "nothing picked yet".
   savedListId: z.number().int().positive().nullable(),
   audiencePicked: z.boolean(),
+  // The who step was on its filter builder rather than the list picker.
+  buildingList: z.boolean().optional(),
   // The who step's pills, and the precinct and voted clauses beside them.
   filters: z.record(z.string(), z.union([z.boolean(), z.string().max(32)])),
   precincts: z.array(z.string().max(64)).max(1000),

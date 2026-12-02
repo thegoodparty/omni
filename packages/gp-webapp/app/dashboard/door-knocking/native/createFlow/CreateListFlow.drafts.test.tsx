@@ -316,6 +316,27 @@ describe('CreateListFlow drafts', () => {
     expect(updates[0]).toMatchObject({ name: 'Door knocking list, Aug 11' })
   })
 
+  it('reopens a hand-cut audience on its filters, not the list picker', async () => {
+    const state = draftState({
+      stage: 'who',
+      savedListId: null,
+      buildingList: true,
+      filters: { audienceDemocrat: true },
+    })
+    render(
+      <CreateListFlow
+        {...baseProps}
+        savesDrafts
+        resumeDraft={draftDetail(state)}
+      />,
+    )
+
+    expect(await screen.findByText('Filters')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('combobox', { name: 'All lists' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('finishes the draft with the anchor turf it creates', async () => {
     const turfs: unknown[] = []
     api.mock('POST /v1/door-knocking/turfs', ({ body }) => {
