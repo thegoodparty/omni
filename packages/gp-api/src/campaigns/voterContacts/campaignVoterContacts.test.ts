@@ -136,6 +136,36 @@ describe('GET /v1/campaigns/mine/voter-contacts', () => {
     expect(res.data).toEqual({ sent: 8, recorded: 15, total: 23 })
   })
 
+  it('rounds old fractional recorded counts down and ignores negatives', async () => {
+    const campaign = await seedCampaign({
+      reportedVoterGoals: { doorKnocking: 10.7, text: 4.5, calls: -3 },
+    })
+
+    const res = await getVoterContacts(campaign.slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual({ sent: 0, recorded: 14, total: 14 })
+  })
+
+  it('caps a huge recorded count and skips values that are not numbers', async () => {
+    const campaign = await seedCampaign()
+    // Typed writes can't store these, so put them in the way old data has them.
+    const data = JSON.stringify({
+      reportedVoterGoals: { doorKnocking: 1e21, text: '5', calls: true },
+    })
+    await service.prisma
+      .$executeRaw`UPDATE campaign SET data = ${data}::jsonb WHERE id = ${campaign.id}`
+
+    const res = await getVoterContacts(campaign.slug)
+
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual({
+      sent: 0,
+      recorded: Number.MAX_SAFE_INTEGER,
+      total: Number.MAX_SAFE_INTEGER,
+    })
+  })
+
   it("leaves out another organization's contacts", async () => {
     const campaign = await seedCampaign()
     const other = await seedCampaign()
