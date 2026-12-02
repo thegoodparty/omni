@@ -1,5 +1,5 @@
 import { HttpStatus } from '@nestjs/common'
-import { addMinutes } from 'date-fns'
+import { addMinutes, subMinutes } from 'date-fns'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import {
@@ -7,7 +7,12 @@ import {
   AuthProvider,
 } from '@/authentication/interfaces/auth-provider.interface'
 import { CampaignTcrComplianceService } from '@/campaigns/tcrCompliance/services/campaignTcrCompliance.service'
-import { ExperimentRunStatus, OfficeLevel, Prisma } from '@/generated/prisma'
+import {
+  AgentRunStatus,
+  ExperimentRunStatus,
+  OfficeLevel,
+  Prisma,
+} from '@/generated/prisma'
 
 // The staff retry takes the SAME dispatch claim the kickoff worker does, and
 // that claim is the only thing that stops two paid compliance runs starting
@@ -257,6 +262,105 @@ describe('POST /v1/admin/agent-runs/:runId/retry', () => {
       agenticRunId: null,
       agenticDispatchAttemptedAt: null,
     })
+  })
+
+  it.each(['PMF', 'gp-api'] as const)(
+    'refuses an older retry when a newer %s run completed the same setup',
+    async (engine) => {
+      const { slug, record, run } = await prepare()
+      const createdAt = addMinutes(run.createdAt, 1)
+      const newerId =
+        engine === 'PMF'
+          ? (
+              await service.prisma.experimentRun.create({
+                data: {
+                  organizationSlug: slug,
+                  experimentType: 'compliance_setup',
+                  status: ExperimentRunStatus.COMPLETED,
+                  params: { campaign_id: record.campaignId },
+                  createdAt,
+                },
+              })
+            ).runId
+          : (
+              await service.prisma.agentRun.create({
+                data: {
+                  organizationSlug: slug,
+                  agentName: 'compliance_setup',
+                  status: AgentRunStatus.completed,
+                  input: { campaignId: record.campaignId },
+                  manifest: {},
+                  shapeHash: 'fixture',
+                  createdAt,
+                },
+              })
+            ).id
+
+      const res = await service.client.post(
+        retryPath(run.runId),
+        {},
+        {
+          headers: MACHINE_HEADERS,
+        },
+      )
+
+      expect(res.status).toBe(HttpStatus.CONFLICT)
+      expect(res.data).toMatchObject({
+        message: `A newer compliance run (${newerId}) already completed.`,
+      })
+      expect(await agentRunJobs()).toHaveLength(0)
+      expect(await recordOf(record.id)).toMatchObject({
+        agenticRunId: null,
+        agenticDispatchAttemptedAt: null,
+      })
+    },
+  )
+
+  it('ignores older completions, another campaign, and newer failures', async () => {
+    const { slug, record, run } = await prepare()
+    await service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: slug,
+        experimentType: 'compliance_setup',
+        status: ExperimentRunStatus.COMPLETED,
+        params: { campaign_id: record.campaignId },
+        createdAt: subMinutes(run.createdAt, 1),
+      },
+    })
+    await service.prisma.agentRun.createMany({
+      data: [
+        {
+          organizationSlug: slug,
+          agentName: 'compliance_setup',
+          status: AgentRunStatus.completed,
+          input: { campaignId: record.campaignId + 1 },
+          manifest: {},
+          shapeHash: 'fixture',
+          createdAt: addMinutes(run.createdAt, 1),
+        },
+        {
+          organizationSlug: slug,
+          agentName: 'compliance_setup',
+          status: AgentRunStatus.failed,
+          input: { campaignId: record.campaignId },
+          manifest: {},
+          shapeHash: 'fixture',
+          createdAt: addMinutes(run.createdAt, 1),
+        },
+      ],
+    })
+
+    const res = await service.client.post(
+      retryPath(run.runId),
+      {},
+      {
+        headers: MACHINE_HEADERS,
+      },
+    )
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    expect(await agentRunJobs()).toHaveLength(1)
+    expect((await recordOf(record.id)).agenticRunId).not.toBeNull()
   })
 
   it('rolls back the run and job if staff loses the dispatch claim', async () => {

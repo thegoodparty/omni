@@ -10,7 +10,6 @@ import {
   agentStatusesFor,
   findComplianceRun,
   findComplianceRunStatuses,
-  findLaterFinishedComplianceRun,
   isFinishedRunStatus,
   toExperimentRun,
   type ComplianceRunReads,
@@ -139,41 +138,6 @@ describe('complianceRuns.util', () => {
       expect((await findComplianceRunStatuses(client, [])).size).toBe(0)
       expect(client.experimentRun.findMany).not.toHaveBeenCalled()
       expect(client.agentRun.findMany).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('findLaterFinishedComplianceRun', () => {
-    it('chooses the newest completion across both engines', async () => {
-      const client = reads({
-        experimentRun: {
-          findFirst: vi.fn().mockResolvedValue(pmfRun({ runId: 'run-newer' })),
-        },
-        agentRun: { findFirst: vi.fn().mockResolvedValue(agentRun()) },
-      })
-
-      const later = await findLaterFinishedComplianceRun(
-        client,
-        'campaign-42',
-        42,
-        new Date('2026-05-01T00:00:00Z'),
-      )
-
-      expect(later).toBe('run-agent')
-    })
-
-    it('reports a gp-api run when that is the only later completion', async () => {
-      const client = reads({
-        agentRun: { findFirst: vi.fn().mockResolvedValue(agentRun()) },
-      })
-
-      const later = await findLaterFinishedComplianceRun(
-        client,
-        'campaign-42',
-        42,
-        new Date('2026-05-01T00:00:00Z'),
-      )
-
-      expect(later).toBe('run-agent')
     })
   })
 

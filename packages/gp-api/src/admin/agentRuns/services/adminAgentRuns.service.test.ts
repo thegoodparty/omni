@@ -639,23 +639,6 @@ describe('AdminAgentRunsService', () => {
       )
     })
 
-    it('refuses with 409 when a later run already finished this campaign', async () => {
-      mockClient.experimentRun.findUnique.mockResolvedValue(
-        makeRun({ status: ExperimentRunStatus.FAILED }),
-      )
-      mockClient.tcrCompliance.findUnique.mockResolvedValue({ id: RECORD_ID })
-      mockClient.experimentRun.findFirst.mockResolvedValue(
-        makeRun({
-          runId: 'run-newer',
-          status: ExperimentRunStatus.COMPLETED,
-          createdAt: new Date('2026-06-01T00:00:00Z'),
-        }),
-      )
-
-      await expect(service.retry('run-1')).rejects.toThrow('run-newer')
-      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
-    })
-
     it('refuses with 409 and never dispatches while either engine has a live run', async () => {
       mockClient.experimentRun.findUnique.mockResolvedValue(
         makeRun({ status: ExperimentRunStatus.FAILED }),
