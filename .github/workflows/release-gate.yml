@@ -1,0 +1,34 @@
+name: release gate
+
+# The fixture test for the checks gate (release.yml -> await-checks -> "Wait for
+# dev checks to go green"). That gate decides whether a commit is released to
+# dev and promoted to prod, and the failure it exists to avoid is a gate that
+# misreads GitHub (ENG-11831), so the decision is a script with recorded API
+# answers on one side and a verdict on the other: docs/testing.md says to test
+# the script directly rather than a workflow's text.
+#
+# It runs only when the gate or this file changes, because nothing else can
+# change its behaviour.
+on:
+  pull_request:
+    paths:
+      - .github/scripts/await-checks.sh
+      - .github/scripts/await-checks.self-test.sh
+      - .github/workflows/release-gate.yml
+      - .github/workflows/release.yml
+
+permissions:
+  contents: read
+
+jobs:
+  self-test:
+    name: Release gate self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Replay recorded API answers through the gate
+        run: bash .github/scripts/await-checks.self-test.sh
