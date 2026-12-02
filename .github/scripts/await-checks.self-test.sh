@@ -34,6 +34,14 @@ fixture_runs_all() {
   for wf in $REQUIRED; do printf '%s\n' "$2" | fixture_runs "$1" "$wf"; done
 }
 
+# fixture_body <dir> <key> <body> [http status]: any other read the gate makes,
+# by fixture key (main, compare/<sha>/<tip>).
+fixture_body() {
+  mkdir -p "$(dirname "$1/$2.status")"
+  printf '%s\n' "${4:-200}" >"$1/$2.status"
+  printf '%s\n' "$3" >"$1/$2.body"
+}
+
 # fixture_check_runs <dir> <name> <status> <conclusion> ...: one TSV line per
 # triple. With no triples the file is present and empty, which is the
 # "nothing registered yet" answer.
@@ -151,6 +159,68 @@ fixture_runs_all "$h" '{"workflow_runs":[]}'
 fixture_check_runs "$h" "Validate (gp-api)" completed skipped
 run_gate "$h"
 check 1 'a skipped check run is not a failed check' 'Could not read checks for' 'Dev checks failed'
+
+# A success beside a negative one is green, the same "every run for this SHA"
+# rule the listing applies: a re-run that went green decides, and a failure that
+# was followed by a pass is not the commit's verdict.
+j="$work/j"
+fixture_runs_all "$j" '{"workflow_runs":[]}'
+fixture_check_runs "$j" "Validate (gp-api)" completed failure \
+  "Validate (gp-api)" completed cancelled \
+  "Validate (gp-api)" completed success
+all_green_check_runs "$j"
+run_gate "$j"
+check 0 'a success beside a failure in the check runs is green' 'Counting it green' \
+  'gp-api.yml(check runs: failure)'
+
+# The blind gate's superseded rule, which cannot be reached without this: the
+# listing says nothing about this SHA, main has moved past it, and the newer
+# commit passed there, so the train batches instead of waiting out the hour.
+# Reading main and the comparison through api_call is what makes this testable.
+tip=beef1234beef1234beef1234beef1234beef1234
+fixture_tip_green() { # <dir> <conclusion>
+  local wf
+  for wf in $REQUIRED; do
+    mkdir -p "$1/runs/$tip"
+    printf '200\n' >"$1/runs/$tip/$wf.status"
+    printf '{"workflow_runs":[{"status":"completed","conclusion":"%s"}]}\n' "$2" \
+      >"$1/runs/$tip/$wf.body"
+  done
+}
+cancel_stub() { # <dir>: a `gh run cancel` that records the call and exits 0
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >"%s/cancelled"\n' "$1" >"$1/cancel.sh"
+  chmod +x "$1/cancel.sh"
+}
+
+i="$work/i"
+fixture_runs_all "$i" '{"workflow_runs":[]}'
+fixture_check_runs "$i"
+fixture_body "$i" main "{\"sha\":\"$tip\"}"
+fixture_body "$i" "compare/$sha/$tip" '{"status":"ahead"}'
+fixture_tip_green "$i" success
+cancel_stub "$i"
+run_gate "$i" EVENT=push AWAIT_CANCEL_CMD="$i/cancel.sh" AWAIT_CANCEL_SETTLE_SECONDS=0
+check 1 'a blind gate whose tip passed the checks cancels as superseded' \
+  'the checks this run cannot read passed there' 'Could not read checks'
+if [ -s "$i/cancelled" ]; then
+  echo "ok   cancel invoked: $(cat "$i/cancelled")"
+else
+  echo "FAIL cancel was never invoked"
+  failures=$((failures + 1))
+fi
+
+# The other half of that rule: if the newer commit failed the same check, this
+# SHA cannot be excused by it, so nothing is cancelled and the read fault stands.
+k="$work/k"
+fixture_runs_all "$k" '{"workflow_runs":[]}'
+fixture_check_runs "$k"
+fixture_body "$k" main "{\"sha\":\"$tip\"}"
+fixture_body "$k" "compare/$sha/$tip" '{"status":"ahead"}'
+fixture_tip_green "$k" failure
+cancel_stub "$k"
+run_gate "$k" EVENT=push AWAIT_CANCEL_CMD="$k/cancel.sh" AWAIT_CANCEL_SETTLE_SECONDS=0
+check 1 'a red tip cancels nothing and reports the read fault' \
+  'Could not read checks' 'Superseded'
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)"

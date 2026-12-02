@@ -26,9 +26,10 @@
 #
 # Env: REPO, SHA, EVENT, RUN_ID, GH_TOKEN.
 # Self-test (await-checks.self-test.sh) only: AWAIT_FIXTURES replays recorded
-# API answers from a directory instead of calling GitHub;
-# AWAIT_DEADLINE_SECONDS, AWAIT_POLL_SECONDS and AWAIT_BLIND_PASSES shrink the
-# timers so every case finishes in milliseconds.
+# API answers from a directory instead of calling GitHub; AWAIT_CANCEL_CMD
+# replaces `gh run cancel`; AWAIT_DEADLINE_SECONDS, AWAIT_POLL_SECONDS,
+# AWAIT_BLIND_PASSES and AWAIT_CANCEL_SETTLE_SECONDS shrink the timers so every
+# case finishes in milliseconds.
 set -euo pipefail
 
 # Per-service check workflows whose green-ness gates a deploy. None is
@@ -40,6 +41,8 @@ REQUIRED="gp-api.yml gp-webapp.yml gp-admin.yml candidate-sites.yml gp-ai.yml"
 DEADLINE_SECONDS="${AWAIT_DEADLINE_SECONDS:-3600}"
 POLL_SECONDS="${AWAIT_POLL_SECONDS:-30}"
 BLIND_PASSES="${AWAIT_BLIND_PASSES:-3}"
+CANCEL_CMD="${AWAIT_CANCEL_CMD:-gh run cancel}"
+CANCEL_SETTLE_SECONDS="${AWAIT_CANCEL_SETTLE_SECONDS:-120}"
 DEADLINE=$(( $(date +%s) + DEADLINE_SECONDS ))
 
 # One GET. Prints the HTTP status on the first line and the body after it; the
@@ -66,6 +69,18 @@ api_call() { # $1 fixture key, $2 API path
       printf '%s\n' "$raw" | awk 'body {print} /^\r?$/ {body=1}'
       ;;
     *) printf '%s\n' "${http:-0}" ;;
+  esac
+}
+
+# The body of one GET, and an empty line when GitHub did not answer 2xx. For a
+# read whose only question is "what does it say", the status is the answer, and
+# this keeps the fault handling in api_call rather than in every caller - which
+# is also what lets the self-test replay every read the gate makes.
+api_body() { # $1 fixture key, $2 API path
+  local out
+  out="$(api_call "$1" "$2")"
+  case "${out%%$'\n'*}" in
+    2??) printf '%s\n' "${out#*$'\n'}" ;;
   esac
 }
 
@@ -116,9 +131,11 @@ check_runs() { # $1 sha
 }
 
 # What the SHA's check runs say about one workflow: green, pending, red, or
-# absent (nothing conclusive yet). Same precedence as the run listing: green if
-# any run of it succeeded, pending while any is still going, red only when one
-# concluded a real negative. A completed check run that is neither (skipped,
+# absent (nothing conclusive yet). Green if any run of it succeeded - that holds
+# even beside a red twin, as the listing's "every run for this SHA" rule does
+# when a cancelled twin sits next to a green one, and as a re-run that went green
+# should - pending while any is still going, red only when nothing succeeded and
+# one concluded a real negative. A completed check run that is neither (skipped,
 # neutral) is not a verdict about the commit, so it stays pending.
 check_run_state() { # $1 check-runs TSV, $2 workflow
   local name
@@ -161,9 +178,9 @@ check_run_state() { # $1 check-runs TSV, $2 workflow
 superseded_state() { # entries are workflow names, an optional "(...)" suffix is ignored
   [ "$EVENT" = "push" ] || { echo no; return; }
   local tip status wf summary
-  tip=$(gh api "repos/$REPO/commits/main" --jq .sha 2>/dev/null) || { echo no; return; }
+  tip="$(api_body main "repos/$REPO/commits/main" | jq -r '.sha // ""' 2>/dev/null || true)"
   { [ -n "$tip" ] && [ "$tip" != "$SHA" ]; } || { echo no; return; }
-  status=$(gh api "repos/$REPO/compare/$SHA...$tip" --jq .status 2>/dev/null) || { echo no; return; }
+  status="$(api_body "compare/$SHA/$tip" "repos/$REPO/compare/$SHA...$tip" | jq -r '.status // ""' 2>/dev/null || true)"
   [ "$status" = "ahead" ] || { echo no; return; }
   for entry in "$@"; do
     wf="${entry%%(*}"
@@ -183,9 +200,13 @@ superseded_state() { # entries are workflow names, an optional "(...)" suffix is
 
 cancel_superseded() { # $1 tip sha, $2 what was wrong here
   echo "::notice::Superseded: main is at ${1:0:10}, past $SHA, and $2 passed there. Cancelling this run instead of failing it."
-  # Cancellation lands within seconds. If it never does, fail as before.
-  if gh run cancel "$RUN_ID" -R "$REPO"; then
-    sleep 120
+  # Cancellation lands within seconds. If it never does, fail as before. Both
+  # halves are injectable so the self-test can prove this branch without
+  # cancelling a real run and without waiting (AWAIT_CANCEL_CMD,
+  # AWAIT_CANCEL_SETTLE_SECONDS).
+  # shellcheck disable=SC2086
+  if $CANCEL_CMD "$RUN_ID" -R "$REPO"; then
+    sleep "$CANCEL_SETTLE_SECONDS"
   fi
   echo "::error::Could not cancel superseded run $RUN_ID."
   exit 1

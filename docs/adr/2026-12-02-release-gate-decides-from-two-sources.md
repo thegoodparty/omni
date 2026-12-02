@@ -6,7 +6,9 @@ date: 2026-12-02
 code: ['#4208']
 scope:
   - .github/scripts/await-checks.sh
+  - .github/scripts/await-checks.self-test.sh
   - .github/workflows/release.yml
+  - .github/workflows/release-gate.yml
 supersedes: []
 superseded_by:
 ---
@@ -37,9 +39,8 @@ The shape predates the incident: the read was written with `2>/dev/null` and a
 `|| echo ""`, so an HTTP error and a valid zero-run answer were indistinguishable
 by construction, and the loop counted both as pending with the deadline as its
 only exit. `release-retry.sh` reached the same conclusion from the other end
-(#3749, `docs/adr/2026-11-11-release-retry-decides-from-job-state.md`): judge an
-object by its own state, never by GitHub's silence. This record is the gate's
-half of that rule; that one is the retry's.
+(ENG-11624): judge an object by its own state, never by GitHub's silence. This
+record is the gate's half of that rule; that one is the retry's.
 
 ## Alternatives rejected
 

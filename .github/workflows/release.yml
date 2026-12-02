@@ -110,8 +110,9 @@ jobs:
           echo "Release candidate: $SHA"
 
       # The gate is a script so its fixture self-test can pin the decision
-      # without a network (release-gate.yml). It checks out the commit being
-      # released, so the gate that runs is the one that commit ships.
+      # without a network (release-gate.yml). No `ref:` on purpose: a dispatch
+      # for an older SHA must run this ref's gate, not that commit's, which is
+      # what lets a fixed gate release a commit from before the fix.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         if: steps.force.outputs.force != 'true'
         with:
