@@ -85,9 +85,13 @@ registry edits, direct call changes and changed counts of other static `EVENTS` 
 by file. It does not resolve aliased or destructured event references, computed event
 names, values produced outside a call, or changes to which routes render a component.
 It does not replace the merge gate.
-Run the detector fixtures with `npm run test:analytics-event-diff`; CI runs them when the
-detector or its tooling changes. To also replay historical changes, run
-`ANALYTICS_EVENT_REPLAY=1 npm run test:analytics-event-diff` in a full clone.
+Run the detector suite with `nice -n 10 npm run test:analytics-event-diff`. It runs local
+fixtures and replays merged PRs; it fails if the required commits are missing. CI runs the
+same suite when the detector or its tooling changes. `scripts/analytics-event-diff-replays.json`
+records the 35 cases from [the Product Analytics handoff](https://app.clickup.com/90132012119/v/dc/2ky4jq2q-180493/2ky4jq2q-212453),
+with expected events from the provenance CSV checked against the merged source. For #2321,
+the test expects the name that merged, not the name replaced mid-PR; for #2343, it retains
+the trailing space present in the source. The cases pin known changes, not all changes in each PR.
 
 `scripts/python/event_reach.py` (DATA-2531) maps where a webapp event can fire, shared by
 that guard (a `surface_moved` warning) and by the weekly `scripts/python/surface_drift.py`
