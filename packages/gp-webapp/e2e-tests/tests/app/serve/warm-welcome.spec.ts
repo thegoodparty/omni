@@ -16,10 +16,12 @@ import {
   offLadderText,
   pressDock,
   pressWhenIn,
+  recordTiming,
   setupWelcomeWinner,
   takePicture,
   untilCheckpoint,
   watchPageErrors,
+  watchRating,
   winOffice,
   wonHeading,
   type OffLadderText,
@@ -35,6 +37,13 @@ import {
 // election-result-flow.spec.ts covers the hand-off into the first screen.
 // These cover the other five, which a plain test winner never reaches on a
 // preview; setupWelcomeWinner says how each is filled in.
+
+declare global {
+  interface Window {
+    // [ms since the facts arrived, card height] per frame, for the rating test.
+    __welcomeFactsFold?: [number, number][]
+  }
+}
 
 // The welcome is not released. Playwright's own failure screenshots and
 // traces go into the report, which is published where anyone with the link
@@ -59,12 +68,35 @@ const meetingAsk = (page: Page, day: Date) =>
 
 const focusCards = (page: Page) => page.locator('.ww .picks').getByRole('radio')
 
+const cardFacts = (page: Page) => page.locator('.ww .picks .pk .facts')
+
+// When the test got to Priorities, counted from the welcome opening, and
+// what the cards showed when they came on show.
+interface PrioritiesArrival {
+  toPrioritiesMs: number
+  cardsOnShowMs: number
+  ratedCardsOnShow: number
+}
+
 // The cards come on show once they are rated, or after the screen's own 20
 // second wait without their facts. Either way there are three.
-const expectFocusCards = async (page: Page): Promise<void> => {
+const expectFocusCards = async (
+  page: Page,
+  openedAt: number,
+): Promise<PrioritiesArrival> => {
   await expect(heading(page, FOCUS)).toBeVisible({ timeout: 30_000 })
+  const toPrioritiesMs = Date.now() - openedAt
   await expect(focusCards(page)).toHaveCount(3, { timeout: 30_000 })
+  return {
+    toPrioritiesMs,
+    cardsOnShowMs: Date.now() - openedAt,
+    ratedCardsOnShow: await cardFacts(page).count(),
+  }
 }
+
+// How long gp-api is read for its ratings beside a test, from the welcome
+// opening. Past the 120 seconds the welcome itself asks for.
+const RATING_WATCH_MS = 200_000
 
 const currentOffice = async (client: AxiosInstance): Promise<WelcomeOffice> => {
   const { data } = await client.get<WelcomeOffice>('/v1/elected-office/current')
@@ -99,9 +131,9 @@ test.afterEach(async ({ page }, testInfo) => {
 // `onScreen` runs once a screen (or a state inside one) is fully on show.
 const yesToEverything = async (
   page: Page,
-  { meetingDay }: WelcomeWinner,
+  { meetingDay, openedAt }: WelcomeWinner,
   onScreen: (screen: WelcomeScreen) => Promise<void>,
-): Promise<void> => {
+): Promise<PrioritiesArrival> => {
   await expect(dockButton(page, 'Let’s get ready')).toBeVisible({
     timeout: 30_000,
   })
@@ -160,7 +192,7 @@ const yesToEverything = async (
   await onScreen('civic-panel-set')
   await pressDock(page, 'Let’s keep going')
 
-  await expectFocusCards(page)
+  const arrival = await expectFocusCards(page, openedAt)
   await onScreen('priorities')
   await pressWhenIn(focusCards(page).first())
   await expect(page.locator('.ww .verdict')).toBeVisible()
@@ -174,6 +206,7 @@ const yesToEverything = async (
   await onScreen('recap')
   await pressDock(page, 'Done')
   await page.waitForURL('**/dashboard/chief-of-staff**', { timeout: 60_000 })
+  return arrival
 }
 
 // On Priorities the cards are built to be compared at a glance: the same
@@ -214,7 +247,7 @@ const expectCardsLineUp = async (page: Page): Promise<void> => {
 test.describe('the warm welcome, yes to everything', () => {
   test('on a desktop: every screen in order, to Done and the dashboard', async ({
     page,
-  }) => {
+  }, testInfo) => {
     test.setTimeout(WELCOME_TIMEOUT_MS)
     await page.setViewportSize({ width: 1280, height: 800 })
     // The welcome's motion is timed; with it reduced every screen shows its
@@ -225,11 +258,12 @@ test.describe('the warm welcome, yes to everything', () => {
     const analytics = await captureAnalyticsEvents(page)
     const winner = await setupWelcomeWinner(page, { staff: true })
     const { client } = winner
+    const rating = watchRating(client, winner.openedAt, RATING_WATCH_MS)
     const before = await winOffice(client)
 
     const offLadder: Record<string, OffLadderText[]> = {}
     let picture = 0
-    await yesToEverything(page, winner, async (screen) => {
+    const arrival = await yesToEverything(page, winner, async (screen) => {
       picture += 1
       await takePicture(
         page,
@@ -285,21 +319,24 @@ test.describe('the warm welcome, yes to everything', () => {
     await page.waitForURL('**/dashboard/chief-of-staff**', { timeout: 45_000 })
     await expect(wonHeading(page)).toBeHidden()
 
+    rating.stop()
+    recordTiming(testInfo, 'yes-desktop', { ...arrival, ...rating.reading })
     expect(pageErrors.errors).toEqual([])
   })
 
   test('on a phone: nothing scrolls sideways and the buttons stay on screen', async ({
     page,
-  }) => {
+  }, testInfo) => {
     test.setTimeout(WELCOME_TIMEOUT_MS)
     await page.setViewportSize({ width: 375, height: 812 })
     await page.emulateMedia({ reducedMotion: 'reduce' })
     const pageErrors = watchPageErrors(page)
     const winner = await setupWelcomeWinner(page, { staff: true })
+    const rating = watchRating(winner.client, winner.openedAt, RATING_WATCH_MS)
 
     const offLadder: Record<string, OffLadderText[]> = {}
     let picture = 0
-    await yesToEverything(page, winner, async (screen) => {
+    const arrival = await yesToEverything(page, winner, async (screen) => {
       picture += 1
       await takePicture(
         page,
@@ -317,17 +354,22 @@ test.describe('the warm welcome, yes to everything', () => {
     })
     expect.soft(offLadder, 'type sizes off the design’s ladder').toEqual({})
 
+    rating.stop()
+    recordTiming(testInfo, 'yes-phone', { ...arrival, ...rating.reading })
     expect(pageErrors.errors).toEqual([])
   })
 })
 
 test('the other answers: a corrected date is kept, no reminder, no panel', async ({
   page,
-}) => {
+}, testInfo) => {
   test.setTimeout(WELCOME_TIMEOUT_MS)
   await page.setViewportSize({ width: 1280, height: 800 })
   const pageErrors = watchPageErrors(page)
-  const { client, meetingDay } = await setupWelcomeWinner(page, { staff: true })
+  const { client, meetingDay, openedAt } = await setupWelcomeWinner(page, {
+    staff: true,
+  })
+  const rating = watchRating(client, openedAt, RATING_WATCH_MS)
   const corrected = addDays(meetingDay, -1)
   const savedDate = { meetingDate: isoDay(corrected), meetingTime: '18:00' }
   const cleared: string[] = []
@@ -387,7 +429,7 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
 
   // "Skip for now": no panel, and the Recap offers it again.
   await pressDock(page, 'Skip for now')
-  await expectFocusCards(page)
+  const arrival = await expectFocusCards(page, openedAt)
   await pressWhenIn(focusCards(page).first())
   await pressDock(page, 'Start with this')
 
@@ -414,19 +456,23 @@ test('the other answers: a corrected date is kept, no reminder, no panel', async
     .click()
   await expect(heading(page, ASK)).toBeVisible()
 
+  rating.stop()
+  recordTiming(testInfo, 'other-answers', { ...arrival, ...rating.reading })
   expect(pageErrors.errors).toEqual([])
 })
 
 test('a winner partway through the old onboarding starts at You won, and leaving any screen comes back to it', async ({
   page,
-}) => {
+}, testInfo) => {
   test.setTimeout(WELCOME_TIMEOUT_MS)
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const pageErrors = watchPageErrors(page)
-  const { client, office, meetingDay } = await setupWelcomeWinner(page, {
-    staff: true,
-  })
+  const { client, office, meetingDay, openedAt } = await setupWelcomeWinner(
+    page,
+    { staff: true },
+  )
+  const rating = watchRating(client, openedAt, RATING_WATCH_MS)
 
   // The office as the stepper leaves it partway: the term they typed in and
   // a checkpoint the welcome does not have. The term starts today so the
@@ -494,7 +540,7 @@ test('a winner partway through the old onboarding starts at You won, and leaving
     pressDock(page, 'Skip for now'),
   )
   await page.reload()
-  await expectFocusCards(page)
+  const arrival = await expectFocusCards(page, openedAt)
 
   await pressWhenIn(focusCards(page).first())
   await untilCheckpoint(page, 'warm-recap', () =>
@@ -512,5 +558,94 @@ test('a winner partway through the old onboarding starts at You won, and leaving
   expect(finished.termStartDate).toContain(termStartDate)
   expect(finished.termEndDate).toContain(termEndDate)
 
+  rating.stop()
+  recordTiming(testInfo, 'returning-winner', { ...arrival, ...rating.reading })
+  expect(pageErrors.errors).toEqual([])
+})
+
+// The cards' two facts come from a live search (Gemini) that starts when the
+// welcome opens, so no other test can count on them. This one waits for
+// them: it gets to Priorities with the welcome's real motion, then stays
+// until gp-api has rated every card and checks the screen shows the facts
+// on the cards already there. Where the search does not finish in time on a
+// preview, it says so and is skipped, never passed.
+test('the Priorities rating lands, and its two facts show on the cards', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(360_000)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const pageErrors = watchPageErrors(page)
+  // No Civic Panel for an ordinary test user, so Residents is not in the
+  // flow and Meeting Briefing leads straight to Priorities.
+  const { client, meetingDay, openedAt } = await setupWelcomeWinner(page, {
+    staff: false,
+  })
+  const rating = watchRating(client, openedAt, RATING_WATCH_MS)
+
+  await pressDock(page, 'Let’s get ready')
+  await expect(meetingAsk(page, meetingDay)).toBeVisible()
+  await pressDock(page, 'Yes, that’s it')
+  await pressDock(page, 'Let’s keep going')
+  await expect(heading(page, BRIEFING)).toBeVisible()
+  await pressDock(page, 'That’s okay')
+  const arrival = await expectFocusCards(page, openedAt)
+
+  // The first card as it came on show, to tell facts folding into it from a
+  // card drawn again, and its height from the frame the facts arrive in.
+  await focusCards(page)
+    .first()
+    .evaluate((card) => {
+      card.setAttribute('data-e2e-first-seen', 'true')
+      const heights: [number, number][] = []
+      let factsAt: number | null = null
+      const sample = (): void => {
+        if (factsAt === null && card.querySelector('.facts')) {
+          factsAt = performance.now()
+        }
+        if (factsAt !== null) {
+          heights.push([
+            Math.round(performance.now() - factsAt),
+            Math.round(card.getBoundingClientRect().height),
+          ])
+          if (performance.now() - factsAt > 900) return
+        }
+        requestAnimationFrame(sample)
+      }
+      window.__welcomeFactsFold = heights
+      sample()
+    })
+
+  const reading = await rating.settled
+  if (reading.ratedAfterMs === null) {
+    recordTiming(testInfo, 'rating', {
+      ...arrival,
+      ...reading,
+      outcome: 'not rated in time',
+    })
+    test.skip(
+      true,
+      `The cards were not rated ${Math.round(reading.watchedForMs / 1000)} seconds after the welcome opened (${reading.ratedCards} of ${reading.cards} rated, search ${reading.searchOverAfterMs === null ? 'still running' : 'over'}), so the facts could not be checked on screen.`,
+    )
+  }
+
+  // While Priorities is on show the welcome reads the cards every two
+  // seconds for as long as the search runs.
+  await expect(cardFacts(page)).toHaveCount(3, { timeout: 20_000 })
+  const factsOnScreenMs = Date.now() - openedAt
+  await expect(page.locator('.ww .picks .pk[data-e2e-first-seen]')).toHaveCount(
+    1,
+  )
+  await page.waitForTimeout(1000)
+  const fold = await page.evaluate(() => window.__welcomeFactsFold ?? [])
+  await takePicture(page, 'rating', 'priorities-rated')
+
+  recordTiming(testInfo, 'rating', {
+    ...arrival,
+    ...reading,
+    factsOnScreenMs,
+    foldedIntoCardsOnShow: arrival.ratedCardsOnShow < 3,
+    foldHeights: JSON.stringify(fold.filter((_, at) => at % 6 === 0)),
+    outcome: 'rated',
+  })
   expect(pageErrors.errors).toEqual([])
 })

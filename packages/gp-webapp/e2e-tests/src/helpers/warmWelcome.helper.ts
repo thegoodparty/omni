@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { type Locator, type Page, expect } from '@playwright/test'
+import {
+  type Locator,
+  type Page,
+  type TestInfo,
+  expect,
+} from '@playwright/test'
 import type { AxiosInstance } from 'axios'
 import { addDays, format } from 'date-fns'
 import { withGatewayRetry } from '@goodparty_org/test-users'
@@ -59,6 +64,9 @@ export interface WelcomeWinner {
   office: WelcomeOffice
   // The seeded first meeting's day, on the runner's UTC clock.
   meetingDay: Date
+  // When the welcome first opened and asked gp-api to start the search that
+  // finds issues and rates the cards (the runner's clock, in ms).
+  openedAt: number
 }
 
 // "Wednesday, December 16", as the welcome writes a day.
@@ -121,8 +129,19 @@ export const setupWelcomeWinner = async (
     }),
   )
 
+  let searchAskedAt: number | null = null
+  page.on('request', (request) => {
+    if (
+      searchAskedAt === null &&
+      request.method() === 'POST' &&
+      request.url().includes('/v1/community-issues/onboarding')
+    ) {
+      searchAskedAt = Date.now()
+    }
+  })
   await winRaceAsPro(page)
   await expect(wonHeading(page)).toBeVisible({ timeout: 30_000 })
+  const openedAt = searchAskedAt ?? Date.now()
 
   const office = await winOffice(client)
   client.defaults.headers['x-organization-slug'] = `eo-${office.id}`
@@ -145,7 +164,7 @@ export const setupWelcomeWinner = async (
   await page.reload()
   await expect(wonHeading(page)).toBeVisible({ timeout: 30_000 })
 
-  return { client, office, meetingDay }
+  return { client, office, meetingDay, openedAt }
 }
 
 export const wonHeading = (page: Page): Locator =>
@@ -240,6 +259,116 @@ export const takePicture = async (
   // Map tiles and web fonts land a moment after the words do.
   await page.waitForTimeout(600)
   await page.screenshot({ path: resolve(folder, `${name}.png`) })
+}
+
+// The Priorities cards get their two facts from a live search that starts
+// when the welcome opens. This reads gp-api every two seconds, beside the
+// test, and notes when every card was rated and when the search ended. It
+// only reads, so it changes nothing the welcome does.
+export interface RatingReading {
+  // Since the welcome opened: when all the cards had both facts, and when
+  // gp-api first said the search was over. Null while neither has happened.
+  ratedAfterMs: number | null
+  searchOverAfterMs: number | null
+  cards: number
+  ratedCards: number
+  reads: number
+  failedReads: number
+  watchedForMs: number
+}
+
+export interface RatingWatch {
+  reading: RatingReading
+  // Settles when every card is rated, the search has ended without that, or
+  // the limit is reached.
+  settled: Promise<RatingReading>
+  stop: () => void
+}
+
+const RATING_READ_EVERY_MS = 2000
+
+export const watchRating = (
+  client: AxiosInstance,
+  openedAt: number,
+  limitMs: number,
+): RatingWatch => {
+  const reading: RatingReading = {
+    ratedAfterMs: null,
+    searchOverAfterMs: null,
+    cards: 0,
+    ratedCards: 0,
+    reads: 0,
+    failedReads: 0,
+    watchedForMs: 0,
+  }
+  let stopped = false
+  let overInARow = 0
+  const settled = (async (): Promise<RatingReading> => {
+    while (!stopped && Date.now() - openedAt < limitMs) {
+      const { status, data } = await client
+        .get<{
+          searchPending: boolean
+          options: {
+            residentInterest: string | null
+            firstWin: string | null
+          }[]
+        }>('/v1/priorities/onboarding/focus', { validateStatus: () => true })
+        .catch(() => ({
+          status: 0,
+          data: { searchPending: true, options: [] },
+        }))
+      reading.reads += 1
+      if (status === 200) {
+        const rated = data.options.filter(
+          (option) =>
+            option.residentInterest !== null && option.firstWin !== null,
+        ).length
+        reading.cards = data.options.length
+        reading.ratedCards = rated
+        const after = Date.now() - openedAt
+        if (!data.searchPending) {
+          overInARow += 1
+          reading.searchOverAfterMs ??= after
+        } else {
+          overInARow = 0
+          reading.searchOverAfterMs = null
+        }
+        if (data.options.length > 0 && rated === data.options.length) {
+          reading.ratedAfterMs = after
+          break
+        }
+        // Over, three reads running, and still unrated: it is not coming.
+        if (overInARow >= 3) break
+      } else {
+        reading.failedReads += 1
+      }
+      await new Promise((resolve) => setTimeout(resolve, RATING_READ_EVERY_MS))
+    }
+    reading.watchedForMs = Date.now() - openedAt
+    return reading
+  })()
+  return {
+    reading,
+    settled,
+    stop: () => {
+      stopped = true
+    },
+  }
+}
+
+// A timing a welcome test measured, kept three ways: on the test in the
+// report, in the shard's log, and as a file beside the welcome's pictures.
+export const recordTiming = (
+  testInfo: TestInfo,
+  name: string,
+  timing: Record<string, string | number | boolean | null>,
+): void => {
+  const line = JSON.stringify({ name, retry: testInfo.retry, ...timing })
+  testInfo.annotations.push({ type: 'welcome-timing', description: line })
+  console.log(`welcome-timing ${line}`)
+  const folder = resolve(PICTURES_DIR, 'timings')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(resolve(folder, `${name}-try-${testInfo.retry + 1}.json`), line)
 }
 
 // The design's type ladder (warmWelcome.css, the --t-* sizes) at each width.
