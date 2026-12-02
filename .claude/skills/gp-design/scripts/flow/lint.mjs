@@ -598,6 +598,21 @@ const labelValues = (n, depth = 0) => {
           m.tagName.getText(sf) === b.tag
         ) {
           const at = attrs(m)[b.prop]
+          // children never shows up in attrs(): read the use site's JSX
+          // children. Any other prop missing there (a default, a spread) is
+          // unreadable, not empty, so the label still has to be checked.
+          const kids =
+            b.prop === 'children' && ts.isJsxOpeningElement(m)
+              ? m.parent.children
+              : null
+          const exprs = kids?.filter(
+            (k) => ts.isJsxExpression(k) && k.expression,
+          )
+          const text = kids
+            ?.filter(ts.isJsxText)
+            .map((k) => k.text.trim())
+            .filter(Boolean)
+            .join(' ')
           vals.push(
             ...(at
               ? typeof at.value === 'string'
@@ -605,7 +620,11 @@ const labelValues = (n, depth = 0) => {
                 : at.value?.expr
                   ? labelValues(at.value.expr, depth + 1)
                   : [UNKNOWN]
-              : ['']),
+              : kids && !exprs.length
+                ? [text]
+                : kids && exprs.length === 1 && !text
+                  ? labelValues(exprs[0].expression, depth + 1)
+                  : [UNKNOWN]),
           )
         }
         ts.forEachChild(m, find)
