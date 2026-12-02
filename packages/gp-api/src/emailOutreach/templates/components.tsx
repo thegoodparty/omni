@@ -744,25 +744,28 @@ export const EmailFooter = ({
     lineHeight: '20px',
     textAlign: align,
   }
+  // On the tint the footer reads in body color: meta on bg falls below AA
+  // on some themes (emailThemeContrast.test.ts).
+  const pageText = { ...textStyle, color: colors.body }
   const lines = (
     <>
       {context.paidForBy ? (
-        <Text className="em-meta" style={textStyle}>
+        <Text className="em-body" style={pageText}>
           {`Paid for by ${context.paidForBy}`}
         </Text>
       ) : null}
-      <Text className="em-meta" style={textStyle}>
+      <Text className="em-body" style={pageText}>
         {`You’re getting this email because you asked to hear from ${context.senderName}.`}
       </Text>
-      <Text className="em-meta" style={textStyle}>
+      <Text className="em-body" style={pageText}>
         {EMAIL_POSTAL_ADDRESS}
       </Text>
-      <Text className="em-meta" style={{ ...textStyle, margin: 0 }}>
+      <Text className="em-body" style={{ ...pageText, margin: 0 }}>
         <Link
           href={emailVariableToken(EMAIL_VARIABLES.unsubscribeUrl)}
           {...SES_NO_TRACK}
-          className="em-meta"
-          style={{ color: colors.meta, textDecoration: 'underline' }}
+          className="em-body"
+          style={{ color: colors.body, textDecoration: 'underline' }}
         >
           Unsubscribe
         </Link>
