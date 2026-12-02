@@ -9,7 +9,7 @@ export const S2W_REQUIRED_SCOPES = [
 ] as const
 
 export const TestKeyResponseSchema = z.object({
-  id: z.string(),
+  id: z.string().nullish(),
   scopes: z.array(z.string()),
 })
 export type TestKeyResponse = z.infer<typeof TestKeyResponseSchema>

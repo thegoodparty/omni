@@ -162,6 +162,24 @@ describe('ScaleToWinCampaignService', () => {
     expect(campaign.textingHoursTimezone).toBeNull()
   })
 
+  it('parses a campaign missing the fields nothing reads', async () => {
+    http.get.mockReturnValue(
+      of(
+        ok({
+          id: CAMPAIGN_ID,
+          status: 'DRAFT',
+          scriptVariants: [{ script: 'Hi' }],
+        }),
+      ),
+    )
+
+    await expect(service.get(CAMPAIGN_ID)).resolves.toEqual({
+      id: CAMPAIGN_ID,
+      status: 'DRAFT',
+      scriptVariants: [{ script: 'Hi' }],
+    })
+  })
+
   it('fails the parse when a field we read changes shape', async () => {
     http.get.mockReturnValue(
       of(ok({ ...recordedCampaign, status: 'SOMETHING_NEW' })),

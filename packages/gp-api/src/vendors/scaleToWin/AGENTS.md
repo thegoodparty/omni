@@ -34,7 +34,8 @@ a pg-boss retry. Any other status stops the row for a person with reason
   never at boot. ADR: `docs/adr/2026-12-01-dev-calls-the-scale-to-win-sandbox.md`.
 - **Schemas follow the OpenAPI spec**
   (`https://shared.app-api.scaletowin.com/api/v1-docs`). Response schemas
-  list only the fields we read. Request schemas carry the spec's limits, so a
+  require only the fields we read and leave the rest nullish
+  (`src/vendors/README.md`). Request schemas carry the spec's limits, so a
   bad body fails here, not as a 400.
 - **Preview and send need the `campaigns:send` scope**, which S2W grants on
   request. The drift probe's `/test-key` check names any scope the key lacks.

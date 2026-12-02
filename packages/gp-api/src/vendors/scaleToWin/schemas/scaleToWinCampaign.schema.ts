@@ -1,9 +1,8 @@
 import { z } from 'zod'
 
 // Shapes follow Scale to Win's OpenAPI spec
-// (https://shared.app-api.scaletowin.com/api/v1-docs). Response schemas list
-// only the fields we read, so a field we don't read is stripped, not
-// rejected.
+// (https://shared.app-api.scaletowin.com/api/v1-docs). Response schemas
+// require only the fields we read; the rest are nullish (vendors/README.md).
 
 // The spec types status as a string and lists these values in its
 // description. A new one fails the parse, so the row stops for a person
@@ -59,20 +58,20 @@ export const CopyCampaignBodySchema = z.object({
 })
 export type CopyCampaignBody = z.infer<typeof CopyCampaignBodySchema>
 
-// Every field here is required by the spec. The texting-hours fields are null
-// when the campaign doesn't override the subaccount default.
+// The texting-hours fields are null when the campaign doesn't override the
+// subaccount default.
 export const ScaleToWinCampaignSchema = z.object({
   id: z.string(),
-  name: z.string(),
+  name: z.string().nullish(),
   status: ScaleToWinCampaignStatusSchema,
   scriptVariants: z.array(ScaleToWinScriptVariantSchema),
-  textingHoursTimezone: z.string().nullable(),
-  textingHoursStart: z.string().nullable(),
-  textingHoursEnd: z.string().nullable(),
-  startedAt: z.string().nullable(),
-  contactCount: z.number().nullable(),
-  sendingPhoneNumber: z.string().nullable(),
-  adminUrl: z.string(),
+  textingHoursTimezone: z.string().nullish(),
+  textingHoursStart: z.string().nullish(),
+  textingHoursEnd: z.string().nullish(),
+  startedAt: z.string().nullish(),
+  contactCount: z.number().nullish(),
+  sendingPhoneNumber: z.string().nullish(),
+  adminUrl: z.string().nullish(),
 })
 export type ScaleToWinCampaign = z.infer<typeof ScaleToWinCampaignSchema>
 
@@ -89,14 +88,14 @@ export type PreviewMessagesBody = z.infer<typeof PreviewMessagesBodySchema>
 export const PreviewMessagesResponseSchema = z.object({
   messages: z.array(
     z.object({
-      status: z.string().nullable(),
-      providerErrorCode: z.string().nullable(),
+      status: z.string().nullish(),
+      providerErrorCode: z.string().nullish(),
     }),
   ),
   errors: z.array(
     z.object({
-      phoneNumber: z.string(),
-      scriptVariantId: z.string(),
+      phoneNumber: z.string().nullish(),
+      scriptVariantId: z.string().nullish(),
       error: z.string(),
     }),
   ),
@@ -108,7 +107,7 @@ export type PreviewMessagesResponse = z.infer<
 // `error` is set only on FAILED.
 export const ScaleToWinJobSchema = z.object({
   status: ScaleToWinJobStatusSchema,
-  error: z.string().optional(),
+  error: z.string().nullish(),
 })
 export type ScaleToWinJob = z.infer<typeof ScaleToWinJobSchema>
 

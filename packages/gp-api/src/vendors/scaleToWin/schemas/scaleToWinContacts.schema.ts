@@ -35,7 +35,7 @@ export const ScaleToWinLoadResultSchema = z.object({
   nNotSubscribed: z.number().int(),
   nLandlines: z.number().int(),
   nFilteredOut: z.number().int(),
-  importedFieldNames: z.array(z.string()),
+  importedFieldNames: z.array(z.string()).nullish(),
 })
 export type ScaleToWinLoadResult = z.infer<typeof ScaleToWinLoadResultSchema>
 
