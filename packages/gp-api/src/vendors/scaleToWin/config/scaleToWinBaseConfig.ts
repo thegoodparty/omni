@@ -11,7 +11,10 @@ export const S2W_MOCK_SUBACCOUNT_ID = 'mock-subaccount'
 export type ScaleToWinCredentials = { username: string; password: string }
 
 export class ScaleToWinBaseConfig {
-  readonly baseUrl = vendorBaseUrl('scaleToWin', S2W_API_BASE_URL)
+  get baseUrl(): string {
+    return vendorBaseUrl('scaleToWin', S2W_API_BASE_URL)
+  }
+
   readonly httpTimeoutMs = S2W_HTTP_TIMEOUT_MS
 
   constructor(protected readonly logger: PinoLogger) {
