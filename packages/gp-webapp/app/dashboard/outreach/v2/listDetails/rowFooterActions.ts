@@ -19,7 +19,9 @@ export const resumeChannelOf = (row: HistoryRow | null): ResumeChannel =>
         ? 'social'
         : row?.outreachType === OUTREACH_TYPES.nativePhoneBanking
           ? 'phone-bank'
-          : 'sms'
+          : row?.outreachType === OUTREACH_TYPES.nativeDoorKnocking
+            ? 'door'
+            : 'sms'
 
 // The footer actions whose confirm or sheet lives in the details drawer. The
 // row menu opens the drawer with one of these already up.

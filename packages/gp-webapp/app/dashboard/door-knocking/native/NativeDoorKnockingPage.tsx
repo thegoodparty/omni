@@ -12,9 +12,15 @@ import {
   BUILD_CITIZENS_PANEL_PURPOSE,
   DOOR_KNOCK_STATUSES,
   DoorKnockingTurf,
+  type DoorKnockingDraftState,
+  type OutreachDetail,
   type ProposalLink,
   type RecommendedListVariant,
 } from '@goodparty_org/contracts'
+import {
+  fetchOutreachDetail,
+  fetchServeOutreachDetail,
+} from 'app/dashboard/outreach/v2/useOutreachDetail'
 import { Spinner } from '@styleguide'
 import DashboardLayout from 'app/dashboard/shared/DashboardLayout'
 import { Campaign } from 'helpers/types'
@@ -155,6 +161,9 @@ interface NativeDoorKnockingPageProps {
   prefillArea?: PolygonRing
   // The agent surface that opened the create flow, for the Outreach events.
   launchSource?: OutreachLaunchSource
+  // `?draftId=` — a saved door knocking draft's "Finish outreach". The flow
+  // opens where the draft was left, with its audience and turfs back.
+  resumeDraftId?: number
 }
 
 // Where closing the walk should put the candidate back. Each way in has a
@@ -203,6 +212,7 @@ export default function NativeDoorKnockingPage({
   initialQuestion,
   prefillArea,
   launchSource,
+  resumeDraftId,
 }: NativeDoorKnockingPageProps) {
   const queryClient = useQueryClient()
   // Doors logged with no signal wait on the phone; this sends them when it
@@ -242,6 +252,24 @@ export default function NativeDoorKnockingPage({
   const serveMode = !campaign && isElectedOfficial
   // Which hub this surface belongs to, and so where every exit from it lands.
   const hubPath = serveMode ? SERVE_HUB : OUTREACH_HUB
+  // A paid campaign keeps its unfinished campaigns as drafts: Win Pro or
+  // Team, and every Serve office.
+  const savesDrafts = serveMode || Boolean(campaign?.isPro)
+  // The draft `?draftId=` names. Read once the surface is known, since the
+  // Win and Serve reads are scoped differently.
+  const surfaceKnown = Boolean(campaign) || organization !== undefined
+  const resumeQuery = useQuery({
+    queryKey: ['door-knocking-resume-draft', resumeDraftId, serveMode],
+    queryFn: () =>
+      (serveMode ? fetchServeOutreachDetail : fetchOutreachDetail)(
+        resumeDraftId ?? 0,
+      ),
+    enabled: resumeDraftId !== undefined && surfaceKnown,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  })
+  const [resumeDraft, setResumeDraft] = useState<OutreachDetail | null>(null)
   // The pack and every turf read resolve a district server-side
   // (resolveEligibleDistrictId), so without one they can only 400 — and a turf
   // cannot be drawn against a district we can't identify.
@@ -1180,9 +1208,56 @@ export default function NativeDoorKnockingPage({
     if (walkTurfId !== undefined && !deadWalkLink) return
     if (consumedWalkTurfId.current !== undefined || walkTurf) return
     if (isUnresolvable) return
+    // A draft link waits for its draft. One that is gone, finished or not
+    // this surface's opens a fresh flow instead.
+    if (resumeDraftId !== undefined && resumeQuery.isPending) return
     landingOpened.current = true
+    const draft = resumeQuery.data
+    if (
+      savesDrafts &&
+      draft?.status === 'draft' &&
+      draft.outreachType === 'nativeDoorKnocking' &&
+      draft.draftState?.channel === 'doorKnocking'
+    ) {
+      resumeFlowDraft(draft, draft.draftState)
+      return
+    }
     beginCreateFlow()
-  }, [walkTurfId, deadWalkLink, walkTurf, isUnresolvable, beginCreateFlow])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    walkTurfId,
+    deadWalkLink,
+    walkTurf,
+    isUnresolvable,
+    beginCreateFlow,
+    resumeDraftId,
+    resumeQuery.isPending,
+  ])
+
+  // Puts a saved draft back: the audience pills and turfs the page holds,
+  // then the flow at the step it was left on, which takes the rest.
+  const resumeFlowDraft = (
+    draft: OutreachDetail,
+    state: DoorKnockingDraftState,
+  ) => {
+    setResumeDraft(draft)
+    setFilters(state.filters)
+    setPrecincts(state.precincts)
+    setTurfDrafts(
+      state.turfs.map((turf) => ({
+        ...turf,
+        clientId: `draft-${crypto.randomUUID()}`,
+      })),
+    )
+    const step: CreateFlowStep =
+      state.stage === 'points' ||
+      state.stage === 'name' ||
+      state.stage === 'draw'
+        ? state.stage
+        : 'filters'
+    if (step === 'draw') draw.startDrawing()
+    setFlowStep(step)
+  }
 
   const changeFlowStep = (next: CreateFlowStep) => {
     // Arriving at the draw step from anywhere else — this is where the
@@ -1209,6 +1284,7 @@ export default function NativeDoorKnockingPage({
   // as closing the walk does.
   const closeFlow = () => {
     setFlowStep(null)
+    setResumeDraft(null)
     setFilters({})
     setPrecincts([])
     // Every turf cut this session goes with the flow that cut them. None of
@@ -1256,6 +1332,7 @@ export default function NativeDoorKnockingPage({
     tileOpened.current = false
     setCreateFlowSource('door_knocking_page')
     setFlowStep(null)
+    setResumeDraft(null)
     setFilters({})
     setPrecincts([])
     clearDrafts()
@@ -1645,6 +1722,8 @@ export default function NativeDoorKnockingPage({
                   onRecommendedPreselectApplied={() =>
                     setSpentPreselectVariant(preselectedRecommendedVariant)
                   }
+                  savesDrafts={savesDrafts}
+                  resumeDraft={resumeDraft}
                 />
               )}
             </div>

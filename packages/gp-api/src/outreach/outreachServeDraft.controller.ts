@@ -31,7 +31,7 @@ import {
   OutreachDraftService,
 } from './services/outreachDraft.service'
 
-// An elected official's saved social and phone banking drafts, scoped to
+// An elected official's saved social, phone banking and door knocking drafts, scoped to
 // their org with no campaign, so a Serve draft never lands in a Win
 // campaign's history. Never capped: every official may keep several.
 @Controller('outreach/serve/drafts')
@@ -80,14 +80,14 @@ export class OutreachServeDraftController {
   }
 }
 
-// Serve texts and polls have their own flows; only these two save drafts
+// Serve texts and polls have their own flows; only these three save drafts
 // here, and a Serve flow has no campaign-plan task to carry.
 const requireServeDraftType = (
   body: CreateOutreachDraftRequest,
 ): FlowDraftType => {
   if (!isFlowDraftType(body.outreachType)) {
     throw new BadRequestException(
-      'Only social and phone banking drafts are saved here',
+      'Only social, phone banking and door knocking drafts are saved here',
     )
   }
   if (body.trackerTaskId !== undefined) {
