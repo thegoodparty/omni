@@ -117,6 +117,43 @@ describe('OutreachDetailsDrawer — edit message', () => {
     ).not.toBeInTheDocument()
   })
 
+  it("opens the edit sheet when a row's menu picked Edit message", async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: { ...detail, isLockedForEdit: false },
+    })
+    render(
+      <OutreachDetailsDrawer
+        row={row}
+        onOpenChange={vi.fn()}
+        initialAction="editMessage"
+      />,
+    )
+    expect(
+      await screen.findByText('What do you want to change?'),
+    ).toBeInTheDocument()
+  })
+
+  it('opens no edit sheet from the row menu once the text is locked', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: { ...detail, isLockedForEdit: true },
+    })
+    render(
+      <OutreachDetailsDrawer
+        row={row}
+        onOpenChange={vi.fn()}
+        initialAction="editMessage"
+      />,
+    )
+    expect(
+      await screen.findByText(
+        "Your text is queued for sending, so it can't be edited.",
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('What do you want to change?')).toBeNull()
+  })
+
   it('keeps Send a test on a locked row', async () => {
     api.mock('GET /v1/outreach/:id', {
       status: 200,
