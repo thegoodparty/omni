@@ -23,6 +23,7 @@ export interface SuiteDirectory {
 
 const BACKGROUND_SUITES = [
   'campaign_tracker_tasks',
+  'compliance_setup',
   'find_existing_ordinances',
   'meeting_briefing',
   'meeting_schedule',
@@ -145,6 +146,16 @@ export const CODE_MAP: readonly CodeMapRow[] = [
     path: 'packages/gp-api/src/chats/briefing-chats/services/districtResolver.service.ts',
     suites: CHAT_SUITES,
     note: 'Every chat handler resolves its district through this service.',
+  },
+  {
+    path: 'packages/gp-api/src/campaigns/tcrCompliance/',
+    suites: ['compliance_setup'],
+    note: 'Compliance setup reads and submits the saved 10DLC registration.',
+  },
+  {
+    path: 'packages/gp-api/src/websites/',
+    suites: ['compliance_setup'],
+    note: 'Compliance setup buys a domain and publishes and verifies a site.',
   },
   {
     path: 'packages/gp-api/src/agents/',

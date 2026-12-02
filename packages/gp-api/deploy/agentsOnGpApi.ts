@@ -8,8 +8,7 @@
 // read it as no worse than the PMF Engine on its migration PR, except
 // `top_community_issues`, whose sweep #3880 deferred and which leans on dev
 // traffic instead. An agent added here without that bar belongs in the dev list
-// only until it has one. Compliance setup instead has a mock-tool behavior
-// eval: both live judge arms refuse it because it can spend money.
+// only until it has one.
 //
 // deploy/ is outside src/'s tsconfig, so this list repeats AGENTS' keys rather
 // than importing them. src/agents/agentsOnGpApi.test.ts holds the two equal;

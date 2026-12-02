@@ -155,8 +155,9 @@ The SDK agent lives in `complianceSetupAgent/`. Its seven TypeScript tools
 call the website, domain and TCR services directly for the campaign and
 filing record in the run input. A wait queues a delayed successor that reads
 campaign state again, up to five resumes. The SQS callback and resume sweep
-still serve already-started PMF runs and the rollback path. The deployed
-judge refuses both paths; the PR eval runs the real prompt with fake tools.
+still serve already-started PMF runs and the rollback path. The pairwise
+suite compares both engines on synthetic campaigns using the dev and preview
+vendor mocks.
 
 **FAILED and SUPERSEDED runs stay re-dispatchable** when there is no active
 successor. `agenticRunId` can point at the predecessor: do not rely on the
