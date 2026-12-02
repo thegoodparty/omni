@@ -16,8 +16,8 @@
 // the PMF Engine on both sides (docs/agent-evals.md). Moving it into the dev and
 // prod lists is the migration happening, not a follow-up
 // (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
-// src/agents/agentsOnGpApi.test.ts asserts every environment names every
-// registered agent, so that test fails until this agent is in all three lists.
+// src/agents/agentsOnGpApi.test.ts asserts dev and prod each name every
+// registered agent, so those two assertions fail until this agent joins them.
 //
 // deploy/ is outside src/'s tsconfig, so this list repeats AGENTS' keys rather
 // than importing them. src/agents/agentsOnGpApi.test.ts holds the two equal;
