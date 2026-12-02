@@ -8,6 +8,7 @@ import {
   ServiceUnavailableException,
   Type,
 } from '@nestjs/common'
+import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { ModuleRef } from '@nestjs/core'
 import { EMAIL_MIN_CHARGE_CENTS } from '@goodparty_org/contracts'
 import { addDays, addHours, isAfter, subMinutes } from 'date-fns'
@@ -181,7 +182,16 @@ export class PaymentHoldsService
   ): Promise<SaveCardAndPlanResult> {
     const row = await this.model.findUnique({
       where: { outreachId },
-      include: { outreach: { select: { date: true } } },
+      include: {
+        outreach: {
+          select: {
+            date: true,
+            campaignId: true,
+            organizationSlug: true,
+            email: { select: { recipientCap: true } },
+          },
+        },
+      },
     })
     if (!row || row.state !== OutreachHoldState.placing) {
       throw new ConflictException('This payment hold is not being placed')
@@ -204,6 +214,7 @@ export class PaymentHoldsService
       throw new BadRequestException('This send has no scheduled time')
     }
     const sendAt = row.outreach.date
+    const { campaignId, organizationSlug } = row.outreach
 
     let held: { paymentIntentId: string; captureBefore: Date }
     try {
@@ -218,7 +229,19 @@ export class PaymentHoldsService
           outreachId: String(outreachId),
           holdAttempt: String(row.holdAttempt),
           channel: row.channel,
+          ...(campaignId != null ? { campaignId: String(campaignId) } : {}),
+          ...(organizationSlug != null ? { organizationSlug } : {}),
         },
+        // Read from the row, so a replay of this attempt sends the same
+        // parameters and Stripe honors its idempotency key.
+        description:
+          row.channel === OutreachType.email &&
+          row.outreach.email?.recipientCap != null
+            ? outreachPaymentDescription(
+                'email',
+                row.outreach.email.recipientCap,
+              )
+            : 'Outreach',
       })
     } catch (err) {
       if (err instanceof StripeOutreachHoldDeclinedError) {

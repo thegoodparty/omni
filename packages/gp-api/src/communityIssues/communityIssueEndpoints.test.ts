@@ -989,8 +989,8 @@ describe('POST /v1/community-issues/seed', () => {
     // a repaired row still attached to it names a run that never published
     // anything and keeps AdminAgentRunsService.detail failing for that run.
     expect(repaired.experimentRunId).not.toBe(broken.experimentRunId)
-    const attached = await service.prisma.experimentRun.findUniqueOrThrow({
-      where: { runId: repaired.experimentRunId },
+    const attached = await service.prisma.experimentRun.findFirstOrThrow({
+      where: { runId: repaired.experimentRunId ?? undefined },
     })
     expect(attached.artifactBucket).toBeNull()
     expect(attached.artifactKey).toBeNull()

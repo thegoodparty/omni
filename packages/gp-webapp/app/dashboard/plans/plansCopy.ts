@@ -29,21 +29,21 @@ export const PLAN_COLUMNS: PlanColumn[] = [
   {
     plan: 'free',
     name: 'Free',
-    caption: 'To get started',
+    caption: 'Just getting started',
     price: formatPlanCents(0),
     cta: null,
   },
   {
     plan: 'pro',
     name: 'Pro',
-    caption: 'For you on your own',
+    caption: 'Best for smaller races',
     price: formatPlanCents(PLAN_PRICING.proCents),
     cta: `Join Pro for ${formatPlanCents(PLAN_PRICING.proCents)}`,
   },
   {
     plan: 'team',
     name: 'Team',
-    caption: 'For you and your team',
+    caption: 'Best for bigger races with a team',
     price: formatPlanCents(PLAN_PRICING.teamCents),
     cta: `Join Team for ${formatPlanCents(PLAN_PRICING.teamCents)}`,
   },
@@ -87,7 +87,7 @@ export const PLAN_FEATURES: PlanFeature[] = [
   {
     title: 'Campaign plan and manager',
     icon: ListChecksIcon,
-    caption: 'Get a step-by-step plan for your race',
+    caption: 'Get a step-by-step plan to win',
     from: 'free',
   },
   {
@@ -139,9 +139,7 @@ export const planIncludes = (plan: PlanKey, feature: PlanFeature): boolean =>
 export const PLANS_COPY = {
   back: 'Back',
   heading: 'Unlock voter data and outreach',
-  subtitle: 'Pay once for your plan, good for your whole race.',
-  recommend: (plan: string) => `We recommend ${plan} for a race your size.`,
-  bestForRace: 'Best for your race',
+  subtitle: 'Pay once for your plan, good for your whole campaign.',
   creditIncluded: `${formatPlanCents(PLAN_PRICING.includedCreditCents)} credit included`,
   creditWorth: `(worth ${INCLUDED_CREDIT_TEXTS.toLocaleString('en-US')} texts)`,
   everythingInPlus: (plan: string) => `Everything in ${plan}, plus`,

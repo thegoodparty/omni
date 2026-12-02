@@ -788,7 +788,7 @@ record.
 - **Proposal:** keep these prompts; they're how the product asks for an
   upgrade or missing details. Bring them onto one look: either the
   styleguide `Dialog` and `Drawer` as they ship, or one prompt component
-  proposed in #tmp-design-agent. Don't remove any of them as part of this.
+  proposed in #design-system-changes. Don't remove any of them as part of this.
 - **Status:** open · ClickUp: —
 
 ### G-74 Reference screens break the rules they're cited for
@@ -979,7 +979,7 @@ record.
   `EmptyState` 16px, `DialogTitle` 18px, `AlertDialogTitle` and
   `DrawerTitle` 20px, the flow step title (24px) is nowhere in the
   styleguide. The rulebook's scale by role (§8) needs tokens or a `Heading`
-  component behind it; propose it in #tmp-design-agent.
+  component behind it; propose it in #design-system-changes.
 - **Status:** open · ClickUp: —
 
 ### G-67 File drop zones are built five ways
@@ -2528,7 +2528,7 @@ A list of proposals, not rules. Before proposing a component (section 7 of
 its entry; if it was rejected, don't propose it again. A new proposal gets the
 next free C-ID and status `proposed`.
 
-- **Status:** `proposed` until the team decides in #tmp-design-agent, then
+- **Status:** `proposed` until the team decides in #design-system-changes, then
   `approved`, `rejected: <why, in one line>` or `exception until <date>`.
 - **Exception:** a one-time allowance with an end date. Every open exception
   is tracked to zero.
@@ -2785,7 +2785,8 @@ next free C-ID and status `proposed`.
 - **Replaces today:** `bg-[#f5f5f5]` in `DashboardLayout`; the slightly different grays a token renders outside a styleguide component.
 - **Also (audit 2026-11-12):** `dashboard/shared/DashboardLayout.tsx:192`. See `product-design-gaps-locations.md`.
 - **Exists in DS?** Partly: the tokens exist only inside `[data-slot]`.
-- **Priority:** high · **Status:** proposed · ClickUp: —
+- **Decided (2026-11-30, #4088):** no separate canvas token. The page is `bg-muted`, and `muted` is one gray (#f5f5f5, `--base-muted`) inside and outside components. The other neutral tokens at `:root` are still open.
+- **Priority:** high · **Status:** in progress · ClickUp: —
 - **Owner:** design, now
 
 ### C-22 StatusText tones that pass contrast
@@ -3007,7 +3008,7 @@ next free C-ID and status `proposed`.
 - **Replaces today:** gp-admin's Radix-themes `PhoneMessagePreview`.
 - **Exists in DS?** No.
 - **Priority:** medium · **Status:** proposed; implementation approved by
-  Tomer for ENG-11639, team decision pending in #tmp-design-agent ·
+  Tomer for ENG-11639, team decision pending in #design-system-changes ·
   ClickUp: ENG-11641
 - **Owner:** developers (design reviews the component PR)
 
@@ -3031,7 +3032,64 @@ next free C-ID and status `proposed`.
   screen is next touched; the email editor uses it first.
 - **Exists in DS?** Partly (`ghost` exists only in `tertiary-dark`).
 - **Priority:** medium · **Status:** approved by Eugene 2026-11-25; Bryan and
-  Olly to confirm in #tmp-design-agent · ClickUp: —
+  Olly to confirm in #design-system-changes · ClickUp: —
+- **Owner:** design
+
+### C-44 Button ghost in muted text
+
+- **Solves:** G-12 (quiet muted actions restyled through className).
+- **Job:** a quiet tool beside the content, like Add photo, the merge-tag
+  buttons or Improve with AI, in muted text so it does not compete with what
+  the user is writing. `Button` variant `ghostMuted` is `ghost` with
+  `text-muted-foreground`, and the same hover tint and focus ring as `ghost`.
+- **Replaces today:** `ghost` with `className="text-muted-foreground"` in
+  `dashboard/outreach/v2/email/EmailWriteStep.tsx:351`, `:370`, `:542`,
+  `:566` and `:644`, `dashboard/outreach/v2/email/EmailLookStep.tsx:150`,
+  `dashboard/outreach/v2/sms/SmsComposeStep.tsx:673`,
+  `dashboard/outreach/v2/robocall/RobocallComposeStep.tsx:263`,
+  `dashboard/outreach/v2/phone-banking/ScriptStep.tsx:241`,
+  `dashboard/outreach/v2/poll/PollQuestionStep.tsx:289`,
+  `dashboard/outreach/v2/social/ComposeStep.tsx:189` and
+  `dashboard/door-knocking/native/createFlow/TalkingPointsStep.tsx:177`. Each
+  moves when its screen is next touched; the email editor uses it first.
+- **Exists in DS?** Partly (`ghost` exists only in `tertiary-dark`).
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-01; Bryan and
+  Olly to confirm in #design-system-changes · ClickUp: —
+- **Owner:** design
+
+### C-45 HeightTransition
+
+- **Solves:** a block that changes height with its content (text wraps, a
+  photo or button is added) makes everything below it jump.
+- **Job:** wrap the block so its height eases to the new one in 250ms
+  ease-out, the timing of Collapsible and Accordion, and what follows glides.
+  Only a height change at the same width animates; it does nothing for
+  someone who asked for reduced motion. Showing and hiding a section stays
+  with Collapsible and Accordion, and fading in or out uses the
+  `animate-in fade-in-0` / `animate-out fade-out-0` classes Dialog and Drawer
+  already use.
+- **Props:** none beyond a `div`'s; it wraps the block that changes.
+- **Where it's needed** (today these jump; nothing animates them). Paths
+  under `packages/gp-webapp/app/dashboard/`:
+  - An AI draft lands in a `TokenField`, which grows with its text (first
+    draft, Regenerate, a tone, Improve with AI): `outreach/v2/sms/SmsComposeStep.tsx:608`,
+    `outreach/v2/robocall/RobocallComposeStep.tsx:223`,
+    `outreach/v2/poll/PollQuestionStep.tsx:240`,
+    `outreach/v2/phone-banking/ScriptStep.tsx:210`,
+    `outreach/v2/social/ComposeStep.tsx:152` and
+    `door-knocking/native/createFlow/TalkingPointsStep.tsx:152`. Once it
+    lands, the controls under the field (format bar, Regenerate, Improve, the
+    mic, counters and notes) glide to their new place.
+  - An image is added or removed: `outreach/v2/sms/SmsComposeStep.tsx:484`
+    and `outreach/v2/poll/PollImageDropzone.tsx:66`. The message or question
+    field below glides.
+  - The email editor, where a photo, a button or a paragraph is added and the
+    draft lands, as Olly asked on 2026-11-30. It uses it first; each other
+    place moves when its screen is next touched.
+- **Exists in DS?** No: Collapsible and Accordion animate only their own open
+  and close.
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-01; Bryan and
+  Olly to confirm in #design-system-changes · ClickUp: —
 - **Owner:** design
 
 ## Existing DS components to adopt

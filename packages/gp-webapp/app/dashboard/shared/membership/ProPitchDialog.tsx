@@ -36,9 +36,12 @@ import {
   type ProUpgradeChannel,
   type ProUpgradeSource,
 } from 'app/dashboard/pro-upgrade/proUpgradeAttribution'
+import { ProGateDialog } from 'app/dashboard/outreach/v2/gate/ProGateDialog'
+import { voterDataGateTitle } from 'app/dashboard/outreach/v2/gate/gateCopy'
 import { buildPlanPitch } from '../plan/planPitch'
 import { useContextualPlanPitch } from '../plan/usePlanPitch'
 import { SEE_ALL_PLANS_LABEL } from '../plan/planPitch'
+import { useSeeAllPlans } from '../plan/useSeeAllPlans'
 import { usePlan } from './deriveMembershipState'
 import {
   MEMBERSHIP_COPY,
@@ -98,10 +101,10 @@ export const ProPitchDialog = ({
   invite = false,
 }: ProPitchDialogProps): React.JSX.Element => {
   const router = useRouter()
+  const { onLinkClick } = useSeeAllPlans()
   const { smsCompliance, smsCutoffDate } = useSmsCompliance()
   const smsClosed = smsCompliance === 'closed'
-  // Every caller is a contextual gate, so the dialog always pitches Pro. The
-  // banner and chip pitch by race size on the plan page instead.
+  // The dialog pitches Pro, except the Invite pitch, which sells Team.
   const flagPitch = useContextualPlanPitch()
   const { plan, heldPlan, onSubscription } = usePlan()
   const planPitch = invite
@@ -201,6 +204,22 @@ export const ProPitchDialog = ({
           </DialogHeader>
         </DialogContent>
       </Dialog>
+    )
+  }
+
+  // Voter data is walled like an outreach channel, so flag on it gets the
+  // same gate the outreach flows show, not the membership pitch.
+  if (channel === 'voter-data' && !invite && planPitch.enabled) {
+    return (
+      <ProGateDialog
+        open={open}
+        onOpenChange={handleOpenChange}
+        channel="voter-data"
+        title={voterDataGateTitle(planPitch.name)}
+        ctaLabel={copy.pitchJoin}
+        onJoin={handleJoin}
+        onSeeAllPlans={() => onOpenChange(false)}
+      />
     )
   }
 
@@ -308,7 +327,9 @@ export const ProPitchDialog = ({
             <Button variant="ghost" asChild className="w-full">
               <Link
                 href={planPitch.allPlansHref}
-                onClick={() => onOpenChange(false)}
+                onClick={onLinkClick(planPitch.allPlansHref, () =>
+                  onOpenChange(false),
+                )}
               >
                 {SEE_ALL_PLANS_LABEL}
               </Link>

@@ -8,11 +8,12 @@ import FeatureFlagGuard from 'app/shared/experiments/FeatureFlagGuard'
 import { WIN_EMAIL_OUTREACH_FLAG_KEY } from 'app/shared/experiments/winEmailOutreachFlag'
 import { EmailFlow } from './EmailFlow'
 import { useEmailSend } from './emailApi'
+import { editsInFlow } from './emailFlow.util'
 
 const OUTREACH_PATH = '/dashboard/outreach'
 
-// Only a draft reopens in the flow. Anything else, or an id that doesn't
-// load, goes to its status page. The first read decides: the flow's own
+// Only a draft the flow can edit reopens in it. Anything else, or an id
+// that doesn't load, goes to its status page. The first read decides: the flow's own
 // saves and payment change the send under it afterwards.
 const DraftEmailFlow = ({
   id,
@@ -26,7 +27,7 @@ const DraftEmailFlow = ({
   const [draft, setDraft] = useState<EmailSend | null>(null)
   useEffect(() => {
     if (draft) return
-    if (isError || (data && data.status !== 'draft')) {
+    if (isError || (data && (data.status !== 'draft' || !editsInFlow(data)))) {
       router.replace(`${OUTREACH_PATH}/email/${id}`)
       return
     }
@@ -42,7 +43,43 @@ const DraftEmailFlow = ({
   return <EmailFlow open onClose={onClose} draft={draft} />
 }
 
-export const EmailFlowPage = ({ draftId }: { draftId?: number }) => {
+// A copy of any send the flow can edit. One it can't, or an id that doesn't
+// load, goes back to the outreach page.
+const DuplicateEmailFlow = ({
+  id,
+  onClose,
+}: {
+  id: number
+  onClose: () => void
+}) => {
+  const router = useRouter()
+  const { data, isError } = useEmailSend(false, id)
+  const [source, setSource] = useState<EmailSend | null>(null)
+  useEffect(() => {
+    if (source) return
+    if (isError || (data && !editsInFlow(data))) {
+      router.replace(OUTREACH_PATH)
+      return
+    }
+    if (data) setSource(data)
+  }, [data, source, isError, router])
+  if (!source) {
+    return (
+      <div className="flex h-screen items-center justify-center">
+        <Spinner />
+      </div>
+    )
+  }
+  return <EmailFlow open onClose={onClose} duplicateOf={source} />
+}
+
+export const EmailFlowPage = ({
+  draftId,
+  duplicateId,
+}: {
+  draftId?: number
+  duplicateId?: number
+}) => {
   const router = useRouter()
   const close = () => router.push(OUTREACH_PATH)
   return (
@@ -50,10 +87,12 @@ export const EmailFlowPage = ({ draftId }: { draftId?: number }) => {
       flagKey={WIN_EMAIL_OUTREACH_FLAG_KEY}
       redirectTo={OUTREACH_PATH}
     >
-      {draftId === undefined ? (
-        <EmailFlow open onClose={close} />
-      ) : (
+      {draftId !== undefined ? (
         <DraftEmailFlow id={draftId} onClose={close} />
+      ) : duplicateId !== undefined ? (
+        <DuplicateEmailFlow id={duplicateId} onClose={close} />
+      ) : (
+        <EmailFlow open onClose={close} />
       )}
     </FeatureFlagGuard>
   )

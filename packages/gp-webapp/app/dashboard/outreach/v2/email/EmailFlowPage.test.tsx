@@ -15,7 +15,7 @@ vi.mock('@shared/organization-picker', () => ({
   useOrganization: () => ({ slug: 'test-org' }),
 }))
 
-const send = (status: string) => ({
+const send = (status: string, layout = 'personal_letter') => ({
   id: 12,
   status,
   goal: 'Introduce myself to voters',
@@ -32,7 +32,7 @@ const send = (status: string) => ({
   voterFileFilterId: null,
   recipientCount: 0,
   content: {
-    layout: 'personal_letter' as const,
+    layout: layout as 'personal_letter',
     theme: 'classic_blue' as const,
     subject: 'Hello',
     blocks: [{ type: 'paragraph' as const, text: 'Hi there' }],
@@ -47,8 +47,11 @@ const send = (status: string) => ({
   deliveryCounts: null,
 })
 
-const mockSend = (status: string) => {
-  api.mock('GET /v1/outreach/email/:id', { status: 200, data: send(status) })
+const mockSend = (status: string, layout?: string) => {
+  api.mock('GET /v1/outreach/email/:id', {
+    status: 200,
+    data: send(status, layout),
+  })
   api.mock('GET /v1/outreach/email/sender', {
     status: 200,
     data: {
@@ -80,6 +83,17 @@ describe('EmailFlowPage with a draft id', () => {
     expect(router.replace).not.toHaveBeenCalled()
   })
 
+  it('sends a photo_letter draft to its status page', async () => {
+    mockSend('draft', 'photo_letter')
+    render(<EmailFlowPage draftId={12} />)
+
+    await waitFor(() =>
+      expect(router.replace).toHaveBeenCalledWith(
+        '/dashboard/outreach/email/12',
+      ),
+    )
+  })
+
   it('sends an email that is not a draft to its status page', async () => {
     mockSend('pending')
     render(<EmailFlowPage draftId={12} />)
@@ -89,6 +103,53 @@ describe('EmailFlowPage with a draft id', () => {
         '/dashboard/outreach/email/12',
       ),
     )
+  })
+})
+
+describe('EmailFlowPage with a send to duplicate', () => {
+  beforeEach(() => {
+    router.replace?.mockClear()
+    router.push?.mockClear()
+  })
+
+  it('opens a sent email as a new copy in the flow', async () => {
+    mockSend('completed')
+    render(<EmailFlowPage duplicateId={12} />)
+
+    expect(
+      (await screen.findAllByText('Who do you want to reach?')).length,
+    ).toBeGreaterThan(0)
+    expect(router.replace).not.toHaveBeenCalled()
+  })
+
+  it('sends a photo_letter send back to the outreach page', async () => {
+    mockSend('completed', 'photo_letter')
+    render(<EmailFlowPage duplicateId={12} />)
+
+    await waitFor(() =>
+      expect(router.replace).toHaveBeenCalledWith('/dashboard/outreach'),
+    )
+  })
+
+  it('sends a send that fails to load back to the outreach page', async () => {
+    api.mock('GET /v1/outreach/email/:id', {
+      status: 404,
+      data: { message: 'Not found' },
+    })
+    render(<EmailFlowPage duplicateId={12} />)
+
+    await waitFor(() =>
+      expect(router.replace).toHaveBeenCalledWith('/dashboard/outreach'),
+    )
+  })
+
+  it('reopens the draft when both a draft and a copy are asked for', async () => {
+    mockSend('draft')
+    render(<EmailFlowPage draftId={12} duplicateId={12} />)
+
+    expect(
+      await screen.findByText(/Choose a (voter|constituent) list/),
+    ).toBeInTheDocument()
   })
 })
 
@@ -107,6 +168,14 @@ describe('EmailStatusPage', () => {
     expect(router.push).toHaveBeenCalledWith(
       '/dashboard/outreach/email?draft=12',
     )
+  })
+
+  it('keeps Done for a photo_letter draft', async () => {
+    mockSend('draft', 'photo_letter')
+    render(<EmailStatusPage id={12} />)
+
+    expect(await screen.findByRole('button', { name: 'Done' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Schedule email' })).toBeNull()
   })
 
   it('keeps Done for an email that is not a draft', async () => {

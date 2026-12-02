@@ -16,6 +16,7 @@ falls in. The cards are dated, prioritized tasks the candidate checks off. Featu
 | `CampaignStrategySection.tsx` | The section: loading / error / setting-up / generating states, then the phases. Renders only from persisted rows.                                                                                                                                                                                                                                                                                                                                                                                 |
 | `CampaignStrategyTaskRow.tsx` | One task card (date chip, channel icon, completion toggle).                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `CampaignStrategyPhase.tsx`   | One phase's body under its sticky heading: its summary, then its tasks.                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `TaskDueDate.tsx`             | An open task's due line as a link that opens the reschedule picker (Drawer on a phone, Dialog on desktop); on plan rows and Home's card.                                                                                                                                                                                                                                                                                                                                                          |
 | `campaignStrategy.types.ts`   | Render-shape types (`CampaignStrategyPhase`, `…Week`, `…Task`).                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ## Patterns / non-obvious logic
@@ -31,11 +32,18 @@ falls in. The cards are dated, prioritized tasks the candidate checks off. Featu
   The server changes (dates, skip, tasks closing themselves) apply to
   everyone either way. Both Homes fire the same task events
   (`Campaign Plan - Task Action Taken` on a CTA click, `Dashboard - Campaign
-  Task Completed` on Mark done, `source: 'campaign_manager'`), so the arms
+Task Completed` on Mark done, `source: 'campaign_manager'`), so the arms
   compare on one series split by the flag's exposure. The control's prompt
   cards fire `Campaign Manager - Prompt Card Action Taken`, which goes with
   `campaign-manager/legacy/` when the flag is removed.
 
+- **Home's likely voters meter** (`campaign-manager/LikelyVotersMeter.tsx`,
+  behind `win-likely-voters-meter`) sits above the next-step card: 1 likely
+  voter for every 5 voter contacts from `GET /v1/campaigns/mine/voter-contacts`,
+  capped at the win number, hidden when the race has none. It reads the
+  count fresh each time Home mounts, since sends and recorded contacts
+  change it from other pages; completing a task with a count on Home
+  refetches it in place (`useToggleTrackerTaskComplete`).
 - **Phase headings stick at both ends.** Each phase's heading (name, a
   progress bar of done over not-set-aside tasks) sticks to the top while its tasks scroll,
   and the phases still ahead stack at the bottom, above the chat dock (its
@@ -46,7 +54,8 @@ falls in. The cards are dated, prioritized tasks the candidate checks off. Featu
   phase on arrival.
 - **Render only the latest generation.** The backend appends each weekly run as
   a new `week`; `buildTrackerStrategy` filters dynamic rows to `max(week)` (plus
-  the non-generational static rows). The Active phase (`buildActiveWeeks`)
+  the non-generational static rows, and any task the candidate rescheduled,
+  which stays on her plan after a newer generation lands: `keepsOwnPlace`). The Active phase (`buildActiveWeeks`)
   takes, per week, that week's dynamic-latest-gen tasks plus the deterministic
   `isDefaultTask` outreach dated in it. The gp-api weekly digest mirrors that
   active-week set (dynamic + text/robocall outreach, not the setup checklist), so
@@ -119,6 +128,15 @@ falls in. The cards are dated, prioritized tasks the candidate checks off. Featu
   can't be Not for me; the rules live in contracts' `TrackerTaskSkip.ts`,
   shared with gp-api. `buildTrackerStrategy` never makes a not-for-me or put-off task
   the next one (`canBeNext`).
+- **The due date moves the task.** On an open task (plan row or Home's card)
+  the date is a link-blue button (`TaskDueDate`) at every urgency, so it reads
+  as tappable; the words carry how close or late it is. It opens "When do you
+  want to schedule it?", a calendar from today (2 days out for a text or
+  robocall, the send flow's 48 hours) to Election Day, and saves through
+  `useRescheduleTrackerTask` (optimistic, rolled back on a failed save, which
+  keeps the picker open with a line saying so). Tasks dated by the election
+  (`canPutOffTask` false) keep the plain line. Home toasts where a moved task
+  went (`onTaskMoved`). Menus keep Show in 3 days as is.
 - **A row's date line is its status line.** Open tasks show when they're due
   (orange and in words when soon or overdue); a done task says Done (check
   icon), a set-aside one Not for me (circle-slash icon), both in the same

@@ -72,7 +72,7 @@ const partyAffiliationOptions: ReadonlyArray<
 > = [
   {
     value: 'nonpartisan',
-    title: 'Nonpartisan Race',
+    title: 'Nonpartisan race',
     description:
       'The race itself is officially nonpartisan (most local seats).',
   },

@@ -915,7 +915,13 @@ export class TestFixturesService {
       }
       await this.campaigns.client.outreach.update({
         where: { id: outreach.id },
-        data: { createdAt: subDays(new Date(), DRAFT_RETENTION_DAYS + 1) },
+        // The expiry job reads the last edit and skips a draft still
+        // planned for a day to come, so both are moved past the window.
+        data: {
+          createdAt: subDays(new Date(), DRAFT_RETENTION_DAYS + 1),
+          updatedAt: subDays(new Date(), DRAFT_RETENTION_DAYS + 1),
+          plannedSendAt: null,
+        },
       })
     } else if (
       body.action === 'sms.start_date_today' ||

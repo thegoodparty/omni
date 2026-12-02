@@ -97,7 +97,7 @@ test.describe('CRM Contacts Page (Serve)', () => {
     await expect(
       wizard.getByText('How do you want to build this list?'),
     ).toHaveCount(0)
-    await expect(wizard.getByText(/previous campaign activity/i)).toHaveCount(0)
+    await expect(wizard.getByText(/past outreach/i)).toHaveCount(0)
 
     // --- Zero-filter guard (ENG-10751): the build CTA is natively disabled
     // with nothing selected, while the count still shows the full universe ---
@@ -152,7 +152,7 @@ test.describe('CRM Contacts Page (Serve)', () => {
       { timeout: 30_000 },
     )
     await expect(
-      detailSheet.getByRole('heading', { name: 'Outreach campaign history' }),
+      detailSheet.getByRole('heading', { name: 'Outreach history' }),
     ).toBeVisible()
     await expect(detailSheet.getByText('No outreach yet.')).toBeVisible({
       timeout: 30_000,

@@ -39,6 +39,7 @@ change the tag, then run `npm run docs:components -w packages/styleguide`.
 - **Form** (`form.tsx`): Use for forms built with react-hook-form, so each field shows its label, help text and error right beside it. Never show a form error in a toast.
 - **GoodPartyOrgLogo** (`good-party-org-logo.tsx`): Use for the GoodParty.org heart alone, in tight spots like a chat avatar or mobile top bar. For the name beside the heart, use GoodPartyOrgLogoWordmark.
 - **GoodPartyOrgLogoWordmark** (`good-party-org-logo-wordmark.tsx`): Use for the full GoodParty.org name beside the heart, as the brand header on pages like sign-in and welcome. For the heart alone, use GoodPartyOrgLogo.
+- **HeightTransition** (`height-transition.tsx`): Use around a block whose height changes with its content (text wraps, a photo or button is added), so what follows glides instead of jumping. To show and hide a section, use Collapsible or Accordion.
 - **HoverCard** (`hover-card.tsx`): Use for a richer preview, like a source, when the pointer rests on a link or chip. For a short label, use Tooltip.
 - **IconButton** (`icon-button.tsx`): Use for a round, icon-only action in tight spots, like edit, more or close. For an action with a text label, use Button.
 - **Icons** (`icons.tsx`): Use for every icon: this is the approved set. Import icons from here, never straight from lucide-react, and add a missing icon here first.

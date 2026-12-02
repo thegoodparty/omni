@@ -59,7 +59,8 @@ session cap and the marker but are never sent to a model.
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `caseScout.prompts.ts`                  | The scoring, drafting and second-read prompts, as the quality bench graded them; what each covered assistant is briefed with every turn; the product map as that assistant renders it                                             |
 | `services/caseScoutMessages.service.ts` | The Prisma read that replaced the `case_scout_messages` Databricks view: staff filter, tool calls, per-conversation denylist                                                                                                      |
-| `services/caseScoutModel.service.ts`    | The three model calls; never any tools. Scoring leads with the scope's product map behind a cache breakpoint                                                                                                                      |
+| `services/caseScoutModel.service.ts`    | The three model calls; never any tools. Scoring leads with the scope's product map behind a cache breakpoint. Each call tells the caller's meter what it cost                                                                     |
+| `util/measuredCost.util.ts`             | The scoring model's list prices per token, and one call's cost from the usage the API reported                                                                                                                                    |
 | `util/dateDrift.util.ts`                | The date check: a draft that passed the gate and names a year after its chat's UTC year, when the chat named none, is held for a person                                                                                           |
 | `util/gate.util.ts`                     | The PII gate: denylist, 8-word copy (from every role and tool input, only when the source run carries a number or a mid-sentence capital), contact patterns, second read, schema; `outboundStrings`, every field allowed to leave |
 | `schemas/caseScoutBucket.schema.ts`     | Every bucket object's shape                                                                                                                                                                                                       |
@@ -199,9 +200,21 @@ The Slack note goes to #bot-dev (the `botDev` webhook) in dev and
 each case with its source conversation, then each held draft with its source
 conversation and reason, the Databricks query that reads all those
 conversations, the night's counts and spend, and whether the handoff was held
-or sent. #product-chats-digest is private, so the Slack app gp-api posts as
+or sent. Spend is two lines (§ Spend): the measured cost tonight and month to
+date, where the month leaves out nights from before measuring and says how
+many; then the estimate the spend cap counts, tonight against the cap.
+#product-chats-digest is private, so the Slack app gp-api posts as
 (`SLACK_APP_BOT_TOKEN`) must be a member, or the note fails and the night
 dead-letters.
+
+**Before a case PR can merge, each new case must hold still.** Delegate's PR
+comes from a `case-scout/<runId>` branch and only appends cases. The case
+stability check (`.github/workflows/judge-case-stability.yml`) runs every case
+it adds with dev on both arms until the case reads NO DIFFERENCE FOUND 10
+times; a case that reads WORSE or BETTER on identical code is flaky,
+and the check fails. It is not a required check. How it works and how to run
+it locally: `docs/agent-evals.md` § The case stability check. Decision record:
+`docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`.
 
 ## Retries
 
@@ -224,9 +237,26 @@ dead-letters.
 
 ## Spend
 
-A flat $0.75 per call, an estimate about 7 times the real price, against
-`CASE_SCOUT_SPEND_CAP_USD`: $50 in dev, $65 in prod (the code's default is
-$50). The cap reads the night's running total from `scores/` before each score
+Two numbers, side by side in each score (`measuredCostUsd`, `costUsd`) and in
+the run record (`measuredSpendUsd`, `spendUsd`, each split into score, draft
+and gate).
+
+- **Measured** is what the calls cost: each call's token usage as the API
+  reports it (uncached input, 5-minute cache writes, cache reads, output),
+  priced at the model's list prices in `util/measuredCost.util.ts`. It counts
+  every call that answered, a reply that failed to parse included, and
+  nothing for a call that errored or timed out, which reports no usage.
+  Changing `SCORING_MODEL` does not compile until that file has its prices. A
+  night with a score written before measuring has no measured total.
+- **Estimated** is a flat $0.75 per stage, deliberately high, and it is what
+  `CASE_SCOUT_SPEND_CAP_USD` counts: $50 in dev, $65 in prod (the code's
+  default is $50). A stage counts once whether it made one call, two (a parse
+  retry), or none (a gate that blocked before its second read). The cap stays
+  on the estimate because a run of failing calls reports no usage, so a
+  measured cap would never trip on it, and both caps were set in the
+  estimate's units.
+
+The cap reads the night's running total from `scores/` before each score
 call, so with four score jobs in flight the score stage can pass the cap by up
 to 4 calls ($3.00); drafting is sequential and passes it by at most one. A
 capped session is never marked processed, so a later night reads it.

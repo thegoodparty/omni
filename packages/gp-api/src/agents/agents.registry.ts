@@ -1,8 +1,11 @@
 import { opportunitiesAndChallengesAgent } from '@/campaignStrategy/opportunitiesAndChallengesAgent/opportunitiesAndChallenges.agent'
 import { oppositionResearchAgent } from '@/campaignStrategy/oppositionResearch/oppositionResearch.agent'
+import { campaignTrackerTasksAgent } from '@/campaigns/campaignTracker/campaignTrackerTasksAgent/campaignTrackerTasks.agent'
+import { complianceSetupAgent } from '@/campaigns/tcrCompliance/complianceSetupAgent/complianceSetup.agent'
 import { topCommunityIssuesAgent } from '@/communityIssues/topCommunityIssuesAgent/topCommunityIssues.agent'
 import { trendingIssuesAgent } from '@/communityIssues/trendingIssuesAgent/trendingIssues.agent'
 import { meetingScheduleAgent } from '@/meetings/meetingScheduleAgent/meetingSchedule.agent'
+import { findExistingOrdinancesAgent } from '@/ordinances/findExistingOrdinancesAgent/findExistingOrdinances.agent'
 import { raceOpponentActionsAgent } from '@/raceOpponent/raceOpponentActionsAgent/race_opponent_actions.agent'
 import { raceOpponentCollectionAgent } from '@/raceOpponent/raceOpponentCollectionAgent/race_opponent_collection.agent'
 import { raceOpponentSummaryAgent } from '@/raceOpponent/raceOpponentSummaryAgent/race_opponent_summary.agent'
@@ -13,6 +16,9 @@ import type { AgentDefinition } from './defineAgent'
 // reader of its runs keeps working. Start one with AgentsService.run(name,
 // input).
 export const AGENTS: Record<string, AgentDefinition> = {
+  campaign_tracker_tasks: campaignTrackerTasksAgent,
+  compliance_setup: complianceSetupAgent,
+  find_existing_ordinances: findExistingOrdinancesAgent,
   meeting_schedule: meetingScheduleAgent,
   opportunities_and_challenges: opportunitiesAndChallengesAgent,
   opposition_research: oppositionResearchAgent,

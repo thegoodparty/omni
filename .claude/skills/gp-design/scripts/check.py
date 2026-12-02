@@ -24,7 +24,10 @@ one state. Each data-mutation and data-gap marker needs a row in the option's
 Copy is read from the page and from build.py's snapshot of every screen and
 state (<template data-gp-snapshot>). Banned words are read at run time from "##
 Words we do not use" in docs/product-copy.md, found by walking up from this
-script; the check fails if the doc or the list is missing. Banned words, the
+script; the check fails if the doc or the list is missing. Banned words and
+exclamation points are checked in the copy the design writes; in text copied
+as shipped (under data-source or data-earned) they stay, and each has to be
+named under "Rulebook vs code" in #questions. Banned words, the
 Serve vocabulary and bare "...ing..." loading lines are not checked inside
 #questions, #<x>-drops or <code>, so old shipped strings and real prop names
 can be quoted there. aria-label, placeholder, title and alt values are scanned
@@ -58,6 +61,13 @@ somewhere: a screen or state key of the page in backticks, or questions
 or state for fails. Fixtures (docs/design-memory/fixtures.md): every email
 address on the page and in the snapshots uses a .example domain, and no
 written date ("December 8, 2026") is in the past.
+
+Existing pages (learned.md rules 49 and 52): the entry screen carries
+data-page="<path>", and every gp-webapp component that file renders, followed
+down through wrappers and through every cited component, is drawn under a cite
+or named in a Built from row
+"Not drawn". Every data-changed (a shipped control's words the task changes)
+quotes a clause in notes/coverage.md or #questions.
 """
 import hashlib
 import html as htmllib
@@ -176,17 +186,23 @@ class TextParser(HTMLParser):
         self.skip_copied = skip_copied
         self.stack = []
         self.parts = []
+        # aria-label, placeholder, title and alt read like visible text, so they follow
+        # the same skips: a copied control's label is copied too.
+        self.attrs = []
 
     def handle_starttag(self, tag, attrs):
-        if tag in VOID:
-            return
         a = dict(attrs)
         hidden = tag in ('script', 'style') or (
             self.skip_win and (a.get('data-product') == 'win' or 'build-shape' in (a.get('class') or '').split())
         ) or (self.skip_quoted and (tag == 'code' or quoted(a))) or (
             self.skip_copied and ('data-source' in a or 'data-earned' in a)
         )
-        self.stack.append(hidden or (bool(self.stack) and self.stack[-1]))
+        hidden = hidden or (bool(self.stack) and self.stack[-1])
+        if not hidden:
+            self.attrs += [a[k] for k in ('aria-label', 'placeholder', 'title', 'alt', 'data-gp-label') if a.get(k)]
+        if tag in VOID:
+            return
+        self.stack.append(hidden)
 
     def handle_endtag(self, tag):
         if tag not in VOID and self.stack:
@@ -225,6 +241,7 @@ def element_at(html, m):
 
 INLINED = re.compile(r'/\*GP_(FLOW_CSS|FLOW_JS|BUILD_SHAPE)\*/.*?/\*GP_\1 end\*/', re.S)
 SCAFFOLD = re.compile(r'/\*\s*scaffold:start\b.*?\*/(.*?)/\*\s*scaffold:end\s*\*/', re.S)
+DESKTOP = re.compile(r'<!--gp-1280-->.*?<!--/gp-1280-->', re.S)
 TEMPLATE = re.compile(r'<template\b[^>]*\bdata-gp-snapshot="([^"]*)"[^>]*>(.*?)</template>', re.S)
 
 
@@ -284,6 +301,104 @@ def product_file(root, path, line):
         if f.is_file():
             return line <= len(f.read_text(errors='ignore').splitlines())
     return False
+
+
+def resolve_import(root, from_file, spec):
+    """A gp-webapp import as a repo file, or None for a package (react, the styleguide)."""
+    webapp = root / 'packages/gp-webapp'
+    if spec.startswith('.'):
+        base = (from_file.parent / spec).resolve()
+    elif spec.startswith('@shared/'):
+        base = webapp / 'app/shared' / spec[len('@shared/'):]
+    elif spec.startswith('@'):
+        return None
+    else:
+        base = webapp / spec
+    for ext in ('', '.tsx', '.ts', '/index.tsx', '/index.ts'):
+        f = Path(str(base) + ext)
+        if f.is_file() and f.suffix in ('.ts', '.tsx'):
+            return f
+    return None
+
+
+def page_problems(oid, section, html):
+    """Rule 49 in learned.md: an existing page is drawn whole. data-page="<path>" names the
+    file that lays out the page; each gp-webapp component it renders is drawn (a data-source,
+    a product data-mutation or another data-page cites its file, or a data-draws="<Name>" on
+    the wrapper around a component that passes no data attributes on) or named in a Built from
+    row that says "Not drawn" and why. lint.mjs checks that a data-draws wrapper's cite renders it."""
+    root = repo_root()
+    x = oid[-1]
+    problems = []
+    if not re.search(rf'data-gp-snapshot="{oid} screen entry"[^>]*>(?:(?!</template>).)*\bdata-page="', html, flags=re.S):
+        problems.append(f'{oid}: the entry screen has no data-page="<path>": the person starts on an existing page, '
+                        f'so name the file that lays it out (reference/wireframe-build.md, "Existing screens")')
+    cited = set()
+    for ref in re.findall(r'\bdata-(?:source|page)="([^"]+)"', section) + re.findall(
+            r'\bdata-mutation="product\s+([^"\s]+)', section):
+        path = ref.split(':')[0]
+        for base in (root, root / 'packages/gp-webapp', root / 'packages/gp-webapp/app'):
+            if (base / path).is_file():
+                cited.add((base / path).resolve())
+                break
+    drawn = {n for v in re.findall(r'\bdata-draws="([^"]+)"', section) for n in re.split(r'[\s,]+', v) if n}
+    rows = re.findall(r'<tr\b[^>]*>(.*?)</tr>', element_html(section, f'{x}-sources') or '', flags=re.S)
+    not_drawn = ' '.join(' '.join(visible_text(r).split()) for r in rows if 'not drawn' in visible_text(r).lower())
+    def children(f):
+        """The gp-webapp components file f renders, as (name, file)."""
+        src = f.read_text(encoding='utf-8', errors='ignore')
+        imports = {}
+        for names, spec in re.findall(r'import\s+(?:type\s+)?([^;]*?)\s+from\s+[\'"]([^\'"]+)[\'"]', src):
+            for n in re.findall(r'\b([A-Z]\w*)\b', names):
+                imports[n] = spec
+        out = []
+        # A JSX tag, not a type argument (useState<Plan>): no word character right before <.
+        for name in dict.fromkeys(re.findall(r'(?<![\w.$\])])<([A-Z]\w*)[\s/>]', src)):
+            child = resolve_import(root, f, imports[name]) if name in imports else None
+            if child and child.suffix == '.tsx' and child.resolve() != f.resolve():
+                out.append((name, child.resolve()))
+        return out
+
+    def undrawn(name, f, seen):
+        """(missing, touched) for component f: touched when the design draws anything under
+        it, missing the parts it leaves out (f itself when it draws nothing under it). A
+        wrapper is drawn when what it renders is. A cited component is drawn, and so must
+        be what it renders: citing a layout doesn't waive the cards inside it."""
+        if re.search(rf'\b{re.escape(name)}\b', not_drawn) or name in drawn:
+            return [], True
+        if f in seen or len(seen) > 12:
+            return [], f in cited
+        kids = children(f)
+        if not kids:
+            if f in cited:
+                return [], True
+            # A component that draws no markup (a hook-only mount) needs no drawing.
+            src = f.read_text(encoding='utf-8', errors='ignore')
+            draws = re.search(r'(?<![\w.$\])])<[a-z]+[\s/>]|(?<![\w.$\])])<[A-Z]\w*[\s/>]', src)
+            return ([(name, f)] if draws else []), False
+        results = [undrawn(k, kf, seen | {f}) for k, kf in kids]
+        missing = [p for res, _ in results for p in res]
+        if f in cited:
+            return missing, True
+        if not any(t for _, t in results):
+            return ([(name, f)] if missing else []), False
+        return missing, True
+
+    for path in sorted(set(re.findall(r'\bdata-page="([^"]+)"', section))):
+        page = root / path.split(':')[0]
+        if not page.is_file():
+            problems.append(f'{oid}: data-page="{path}" is not a file in the repo')
+            continue
+        missing = []
+        for name, f in children(page.resolve()):
+            for n, nf in undrawn(name, f, {page.resolve()})[0]:
+                missing.append(f'{n} ({nf.relative_to(root).as_posix()})')
+        missing = list(dict.fromkeys(missing))
+        if missing:
+            problems.append(f'{oid}: {path} renders {", ".join(missing)}, which the design doesn\'t draw: copy each '
+                            f'under its data-source, or name it in a #{x}-sources row "Not drawn" with why '
+                            f'(learned.md rule 49)')
+    return problems
 
 
 def lint(flow):
@@ -382,7 +497,11 @@ def main():
         print(__doc__)
         sys.exit(2)
     index = Path(args[0])
-    html = index.read_text()
+    # The snapshots carry each screen at 1280 too, between <!--gp-1280--> comments.
+    # Only rule 49's "is it drawn" reads that copy (desktop-only chrome); every
+    # other scan reads the phone render alone, so ids and copy aren't doubled.
+    full_html = index.read_text()
+    html = DESKTOP.sub('', full_html)
     markup = strip_markup(html)
     text = visible_text(html, skip_quoted=True)
     attr_html = strip_markup(html)
@@ -428,23 +547,38 @@ def main():
         if 'class="build-shape"' in html and 'main .build-shape { display: none; }' not in html:
             problems.append('build shapes show on the page: rerun build.py to hide them behind Show how it\'s built')
 
+    # Copy the design writes is checked; copy a screen copies as shipped (under
+    # data-source or data-earned) stays as it ships (learned.md rule 52), and a
+    # banned word in it goes under "Rulebook vs code" in #questions instead.
+    new_parser = TextParser(False, True, True)
+    new_parser.feed(strip_markup(html))
+    new_text = ' '.join(new_parser.parts) + ' ' + ' '.join(new_parser.attrs)
+    asked_text = ' '.join(visible_text(element_html(html, 'questions') or '').split()).lower()
     for pat, label in BANNED:
         if one_design and label in RECOMMEND_LABELS:
             continue
-        for m in re.finditer(pat, text, flags=re.I):
-            ctx = text[max(0, m.start() - 30):m.end() + 30].replace('\n', ' ')
+        for m in re.finditer(pat, new_text, flags=re.I):
+            ctx = new_text[max(0, m.start() - 30):m.end() + 30].replace('\n', ' ')
             problems.append(f'{label}: ...{ctx}...')
     for word in copy_doc_words():
         # Inflected forms count: "empowered" is "empower".
-        for m in re.finditer(r'\b' + re.escape(word) + r'(?:s|es|d|ed|ing|ment|ments)?\b', text, flags=re.I):
-            ctx = text[max(0, m.start() - 30):m.end() + 30].replace('\n', ' ')
+        word_re = r'\b' + re.escape(word) + r'(?:s|es|d|ed|ing|ment|ments)?\b'
+        for m in re.finditer(word_re, new_text, flags=re.I):
+            ctx = new_text[max(0, m.start() - 30):m.end() + 30].replace('\n', ' ')
             problems.append(f'"{word}" (docs/product-copy.md, Words we do not use): ...{ctx}...')
+        if (re.search(word_re, text, flags=re.I) and not re.search(word_re, new_text, flags=re.I)
+                and not re.search(word_re, asked_text, flags=re.I)):
+            problems.append(f'"{word}" is in shipped copy the design copies: leave it as it ships and name it '
+                            f'under "Rulebook vs code" in #questions (reference/wireframe-build.md, "Existing screens")')
     serve_text = visible_text(html, skip_win=True, skip_quoted=True)
     for pat in SERVE_BANNED:
         if re.search(pat, serve_text, flags=re.I):
             problems.append(f'found {pat} outside a data-product="win" block; wrong on a Serve screen')
-    if '!' in text:
+    if '!' in new_text:
         problems.append('exclamation point in copy')
+    elif '!' in text and 'exclamation' not in asked_text:
+        problems.append('an exclamation point in shipped copy the design copies: leave it as it ships and name it '
+                        'under "Rulebook vs code" in #questions')
     # A text node that is only "Drafting your email..." is the bare loading line product-design.md section 6 bans.
     # Text copied from the product (data-source) or earned is the product's own label, not a new line.
     for part in visible_parts(html, skip_quoted=True, skip_copied=True):
@@ -527,7 +661,7 @@ def main():
                     problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: the {m["kind"]} marker "{m["text"]}" has no row '
                                     f'in #{x}-mutations quoting it')
             # A proposal goes through docs/product-design.md section 7: an existing C-xx entry in
-            # docs/product-design-gaps.md, or a question for #tmp-design-agent under Decisions needed.
+            # docs/product-design-gaps.md, or a question for #design-system-changes under Decisions needed.
             asked = ' '.join(visible_text(element_html(html, 'questions') or '').split()).lower()
             gaps_doc = (repo_root() / 'docs' / 'product-design-gaps.md').read_text(encoding='utf-8')
             for m in markers:
@@ -544,7 +678,21 @@ def main():
                             problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: {cid} is not in docs/product-design-gaps.md')
                 elif what.lower() not in asked:
                     problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: the proposal "{what}" is not under Decisions '
-                                    f'(#questions); a new component goes to #tmp-design-agent first (docs/product-design.md section 7)')
+                                    f'(#questions); a new component goes to #design-system-changes first (docs/product-design.md section 7)')
+            # A shipped control whose words change (data-changed) quotes the task clause that
+            # asks for it, as coverage.md or Decisions needed has it (learned.md rule 52).
+            coverage = index.resolve().parent.parent / 'notes' / 'coverage.md'
+            task_words = ' '.join((coverage.read_text(encoding='utf-8') if coverage.exists() else '').split()).lower()
+            for m in markers:
+                if m['kind'] != 'changed':
+                    continue
+                quote = ' '.join(m['text'].split()).strip('"“”').lower()
+                if quote not in task_words and quote not in asked:
+                    problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: data-changed="{m["text"]}" quotes no clause in '
+                                    f'notes/coverage.md or #questions: leave the shipped control as it is, or ask '
+                                    f'under Decisions needed (learned.md rule 52)')
+        full_span = section_span(full_html, oid)
+        problems += page_problems(oid, full_html[full_span[0]:full_span[2]], full_html)
         # A change to a component other screens use reaches all of them: the What changes
         # row names its file, and the change is asked under Decisions needed.
         drops = visible_text(element_html(section, f'{x}-drops') or '')
@@ -629,7 +777,7 @@ def main():
     for target in re.findall(r'href="#([^"]+)"', page_only):
         if target not in ids:
             problems.append(f'link to missing id: #{target}')
-    if len(html) > 5 * 1024 * 1024:
+    if len(full_html) > 5 * 1024 * 1024:
         problems.append('page over 5 MB')
     problems += coverage_problems(index, html)
     problems += fixture_problems(markup)

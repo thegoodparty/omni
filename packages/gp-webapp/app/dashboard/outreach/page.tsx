@@ -24,7 +24,7 @@ const fetchOutreaches = async (): Promise<Outreach[]> => {
 
 const meta = pageMetaData({
   title: 'Outreach | GoodParty.org',
-  description: 'Manage your campaign outreach activities.',
+  description: 'Manage your voter outreach.',
   slug: '/dashboard/outreach',
 })
 export const metadata = meta

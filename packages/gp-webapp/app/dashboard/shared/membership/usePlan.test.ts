@@ -1,6 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
 import { renderHook } from '@testing-library/react'
-import { PLAN_PRICING } from '@goodparty_org/contracts'
 import { usePlan } from './deriveMembershipState'
 
 const { mockUseCampaign } = vi.hoisted(() => ({ mockUseCampaign: vi.fn() }))
@@ -22,7 +21,6 @@ describe('usePlan', () => {
       onSubscription: false,
       planEndsAt: null,
       creditCents: 0,
-      recommendTeam: false,
     })
   })
 
@@ -122,23 +120,5 @@ describe('usePlan', () => {
 
   it('has no plan state without a campaign', () => {
     expect(planFor(null)).toMatchObject({ plan: 'free', isPaid: false })
-  })
-
-  it('recommends Team only above the voter threshold', () => {
-    const at = PLAN_PRICING.teamRecommendVoterThreshold
-    expect(
-      planFor({ raceTargetMetrics: { registeredVoters: at } }).recommendTeam,
-    ).toBe(false)
-    expect(
-      planFor({ raceTargetMetrics: { registeredVoters: at + 1 } })
-        .recommendTeam,
-    ).toBe(true)
-  })
-
-  it('falls back to Pro when the voter count is missing', () => {
-    expect(planFor({ raceTargetMetrics: {} }).recommendTeam).toBe(false)
-    expect(
-      planFor({ raceTargetMetrics: { registeredVoters: null } }).recommendTeam,
-    ).toBe(false)
   })
 })

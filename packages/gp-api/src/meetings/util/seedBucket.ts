@@ -1,9 +1,11 @@
 // Both read paths for a briefing artifact (`GET /meetings/:date/briefing` and
-// the public PDF renderer) fetch from S3 and 404 on a miss — the JSONB copy on
-// the row is only a cache. `MeetingBriefing.artifactBucket` / `artifactKey` are
-// also NOT NULL, so there is no way to record "this briefing has no object":
-// whatever a seed writes there, a reader will try to GET. A seeded briefing
-// therefore has to land a real S3 object, not just a row.
+// the public PDF renderer) take the row's JSONB copy first and fall back to S3.
+// `MeetingBriefing.artifactBucket` / `artifactKey` are nullable since a native
+// (gp-api agent) row has no object at all, but a row that does name an object
+// is a promise that the object is there: a reader with no cache will try to
+// GET it, and nothing in the product can repair a row pointing at a missing or
+// foreign bucket. A seeded briefing therefore lands a real S3 object, not just
+// a row, and takes its bucket from here.
 //
 // gp-api already writes to the meeting pipeline bucket for briefing speech
 // audio (`speech/services/textToSpeech.service.ts`), so it is the bucket we are

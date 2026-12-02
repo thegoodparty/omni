@@ -8,10 +8,15 @@ For choosing, writing, and running suites, see [Writing agent evals](../../docs/
 
 ## Rules, enforced by construction
 
-- **Every case runs 3 times on each side.** `ATTEMPTS_PER_SIDE`, not configurable.
+- **Every case runs 3 times on each side.** `ATTEMPTS_PER_PASS`, not
+  configurable. A case whose first pass confirms a regression runs 3 more, the
+  re-check, at most `MAX_RECHECKS` (4) cases a suite.
 - **Every run gets a new test user**, and so a new org, through
   `@goodparty_org/test-users`. A case's three attempts share the suite's
-  `profile`, so only the identity is new.
+  `profile`, so only the identity is new. Leave `profile` empty unless a case
+  reads the name: it is also the campaign slug, and gp-api stops after 100
+  suffixes on a shared dev database, so a suite reusing one name fails every
+  run at test-user setup once that namespace fills.
 - **Output is a string**: the exact text the judge reads. A background suite
   serializes its artifact.
 - **Setup goes through public routes, or runs another agent.** Never writes rows.
@@ -23,8 +28,9 @@ For choosing, writing, and running suites, see [Writing agent evals](../../docs/
 
 ## Implementation
 
-Vitest runs three attempts per case. Pairwise attempts grade both output orders,
-and a case with no judged pairs fails. The run routes do not expose engine
+Vitest runs three attempts per case, and three more for a case it re-checks
+(attempts 4 to 6). Pairwise attempts grade both output orders, and a case whose
+first pass judged no pairs fails. The run routes do not expose engine
 identity today; annotations say `not reported` when it is missing.
 
 | File                              | What                                                            |
@@ -35,8 +41,15 @@ identity today; annotations say `not reported` when it is missing.
 | `src/runAgent.ts`                 | Agent run and polling routes                                    |
 | `src/chatTurns.ts`                | Chat turns: opens the conversation, posts each turn, reads SSE  |
 | `src/grade.ts` and `src/stats.ts` | Blinded grading and case-level verdicts                        |
-| `src/reporter.ts`                 | Markdown verdict table, and the results JSON |
+| `src/noiseList.ts`                | Case criteria that regress with no change, so never make WORSE  |
+| `src/armVersion.ts`               | Reads each arm's `/v1/version` commit and watches the candidate |
+| `src/stop.ts`                     | What ends the invocation early, and the reason it reports       |
+| `src/reporter.ts`                 | Markdown verdict table, arm versions, and the results JSON      |
 | `src/guard/`                      | The PR guard's picker, code map and verdict mapping             |
+| `src/guard/reach.ts`              | What a changed path can reach: the preview's build inputs, the code map's bound |
+| `src/guard/diffFiles.ts`          | The picker's diff, per file, within a byte budget               |
+| `src/guard/baseDrift.ts`          | Whether a base change reaches a suite: the skew skip and the VOID rule |
+| `src/stability/`                  | The case stability check: one new case run until it settles (stable, flaky or unchecked) |
 
 ## The grader
 
@@ -55,9 +68,33 @@ know goes to the AI SDK's default provider, the gateway, which needs
 
 The verdict does not pool votes across cases. Both grading orders must
 identify the same criterion and direction, and the change must recur in at
-least two attempts on the same case. A confirmed, material regression on any
-case makes the suite **WORSE**. If no case regresses, a confirmed improvement
-makes it **BETTER**. Otherwise it is **NO DIFFERENCE FOUND**.
+least two attempts on the same case. A suite is **WORSE** only when some case
+also passes a re-check: a second pass of that case confirms a regression on the
+same criterion, at least 5 of the 6 attempts read it worse and none better
+(`REPEAT_ATTEMPTS`), and the case and criterion are not on the noise list.
+Every other first-pass regression is a **possible regression**: listed, never
+WORSE. A re-check that could not run (the base or candidate changed, an
+unreadable base, fewer than two judged pairs) makes the suite **CAN'T JUDGE**;
+one skipped for the cap does not. If nothing is WORSE, a confirmed improvement
+makes it **BETTER**. Otherwise it is **NO DIFFERENCE FOUND**. Improvements on
+other cases never offset a regression. `readRecheckedCase` in `src/stats.ts`
+holds the rule; `src/recheckReplay.test.ts` replays it on the noise audit's
+run pairs, so the rule and its published false rate cannot drift apart.
+
+The runner reads each arm's commit at suite start, before every arm run and at
+suite end. A candidate that serves a new commit, or stops answering, mid-run
+starts no more agent runs, and the suite is **VOID** whatever its pairs say.
+Base commits are only recorded; the guard decides with git whether a base
+change reached the suite.
+
+## Adding to the noise list
+
+`src/noiseList.ts` is keyed by suite, case id and criterion, and lives here
+rather than in the eval files, because an eval-file edit puts the suite on the
+guard's floor and buys a run. The bar for an entry: the same case regressed on
+the same criterion on two runs whose diff could not reach the suite. Name both
+runs. Its test fails when a listed suite or case id no longer exists. Keep it
+short: each entry is a criterion the judge is blind to on that case.
 
 ## A failed run is never graded
 
@@ -69,11 +106,54 @@ is how a candidate whose routes were not deployed yet scored 18-0 for a degraded
 build (PR #3926).
 
 With no confirmed regression, the suite reports **CAN'T JUDGE** if any case
-has no judged pairs or more than half the suite's pairs were not judged. This
+has no judged pairs, more than half the suite's first-pass pairs were not
+judged, or a flagged case's re-check could not run. This
 is an execution status, not a quality verdict. The preflight asks each arm for a run ID no arm can hold
 (`GET .../v1/agents/runs/<random uuid>`). Its guard answers 401, or its handler
 answers 404 for the missing run. Nest's `Cannot GET ...` 404 instead fails the
 suite before a single agent run or grading call is spent.
+
+## A run that cannot judge stops the invocation
+
+A configuration failure ends the invocation at the case that met it, instead of
+letting the sweep finish and then reporting what was left. Two qualify, and only
+these:
+
+- **The grader's credentials are refused.** `src/stop.ts` reads the AI SDK's own
+  error: a missing provider key (`LoadAPIKeyError`), or a provider answering
+  401/403. Nothing later can be graded, so no later attempt, test user or
+  grading call is started.
+- **A case produced no pair at all.** Three attempts ran and none reached the
+  grader, so the case is unjudgeable however the rest of the sweep goes.
+
+A stopped run is **CAN'T JUDGE** whatever it had already graded: `readVerdict`
+takes the stop before it reads any case, so a WORSE or BETTER reading from an
+invocation that could not finish is not reported as a comparison of two builds.
+The evidence stays in the report and the artifact; the label does not invite a
+rollout on a region the run never reached.
+What it did grade stays in the report as evidence. The failure that stopped it
+goes in the job summary's **Stopped early** table, naming the arm or grader and
+the case, as a fixed phrase per cause: never the provider's message, a case
+input, an artifact or a credential.
+
+What does not stop it:
+
+- **A WORSE verdict.** A regression a case repeats is a real finding, so the
+  remaining cases and suites run and the ordinary gate applies.
+- **A thin case.** Fewer judged pairs than attempts is CAN'T SAY, not broken, as
+  long as some pair reached the grader.
+- **One failure the moment caused.** A timeout, a 5xx or an unparseable answer
+  is retried within its case; only an identified configuration failure is fatal.
+
+How far a stop reaches: each case dispatches its attempts at once, so attempts
+already in flight finish, and a background run already started is not cancelled
+because the run routes have no cancel. What a stop prevents is new dispatch.
+`JUDGE_STOP_FILE` is where a stopped worker writes the reason, at the moment it
+identifies the cause rather than at the end of its run: a sibling's queued file
+reads it at registration, which can happen while the stopping worker still has
+attempts in flight. A suite file that reads it starts no case and fails rather
+than skips, and the guard makes CAN'T JUDGE the headline even when another suite
+finished WORSE.
 
 ## Debugging a CAN'T JUDGE
 
@@ -84,13 +164,30 @@ suite before a single agent run or grading call is spent.
    test-user setup. Search that arm's gp-api logs for the 500 (e.g. `POST
 /v1/elected-office`).
 3. `base`/`candidate` with a run: look the run ID up in that arm's logs or its
-   `experiment_run`/agent-run row. `superseded` means a deploy requeued it.
+   `experiment_run`/agent-run row. `superseded` means a deploy requeued it. A
+   401 on a poll while the run is still going is the arm's token past its hour:
+   `src/arm.ts` renews it from the same Clerk session before that, so a 401 here
+   means the renewal itself failed, not that the attempt ran too long.
 4. `grader`: the judge model's answer failed the grading schema or the call
    errored. Rerun one case locally (`-t <case>`) with base and candidate both set
    to the same URL to separate the grader from the arms, and catch
    `NoObjectGeneratedError` for `.text` and `.cause` to see the raw answer.
 5. Full per-run records are the `pairwise-run` annotations, printed by the
    default reporter on a local run; CI does not keep them.
+6. A Cases row whose **Re-check** reads `did not run: …` is a flagged case
+   whose second pass could not count, and the reason. A base or candidate change
+   between passes is fixed by running again; pass 2's failed attempts are in the
+   not-judged table as attempts 4 to 6.
+
+## Debugging a VOID
+
+1. Read the job summary's **Arm versions** table: the commits each arm served,
+   in order.
+2. Two candidate commits: a push or a merge reached the preview mid-run. Run
+   again once the preview is still.
+3. Two base commits, from the guard: dev deployed a change that reaches the
+   suite, or git could not read the diff between them. The guard comment's
+   per-suite line says which. Run again, or update the branch.
 
 ## Reading a verdict from CI
 
@@ -132,16 +229,45 @@ grading.
 ## The PR guard
 
 `.github/workflows/judge-guard.yml` runs `src/guard/` and the suites inline; see [Writing agent evals](../../docs/agent-evals.md#the-pr-guard).
-`reporter.ts` writes `{ suite, label }` rows to `JUDGE_VERDICTS_FILE` when set, which
-the guard maps to a verdict. It also writes the full per-case results to
-`JUDGE_RESULTS_FILE` (set by `judge-eval.yml` and uploaded as the
-`judge-eval-results` artifact) and the verdict table to `JUDGE_TABLE_FILE` (which
+The picker chooses only inside a bound code computes: a path outside the
+preview's build inputs, or a test, doc or eval file, can add no suite, and a
+path a `src/guard/codeMap.ts` row covers can add only that row's suites. A row
+is a bound, not a hint, so widen it only for a real dependency.
+`reporter.ts` writes `{ suite, label, arms, possible }` rows to
+`JUDGE_VERDICTS_FILE` when set, which the guard maps to a verdict, checks for
+base drift, and notes possible regressions from. It also writes
+the full per-case results to
+`JUDGE_RESULTS_FILE` and the verdict table to `JUDGE_TABLE_FILE` (which
 becomes the PR comment).
-A new shared directory needs a row in `src/guard/codeMap.ts`.
+
+Both workflows set `JUDGE_RESULTS_FILE`; only `judge-eval.yml` sets
+`JUDGE_TABLE_FILE` because the guard renders its own comment, and only the
+guard sets `JUDGE_VERDICTS_FILE` because that file exists for its verdict
+switch. `JUDGE_RESULTS_FILE` is the only record of a
+suite's per-attempt evidence and both grading orders' reasoning: the verdict
+table truncates evidence to 300 characters, and CI's `github-actions` reporter
+prints no attempt readings at all. `judge-eval.yml` uploads it as the
+`judge-eval-results` artifact and `judge-guard.yml` as `guard-results`, so a
+shadow run keeps the same evidence a requested run does. Read either with
+`gh run download <run id> -n <artifact>`.
+
+## The case stability check
+
+`npm run eval:stability -w packages/judge -- <suite> <case id>...` runs each
+new case alone through `npm run eval`, run after run, until it settles:
+**stable** (10 counted runs, all NO DIFFERENCE FOUND with no possible
+regression), **flaky** (any counted WORSE, BETTER or possible regression) or
+**unchecked**. `src/stability/stability.ts` holds the rule and the report;
+`stabilityCli.ts` the loop, which between two different servers applies the
+guard's base check to the commits they serve before every run;
+`stabilityReportCli.ts` folds the CI jobs' summaries into one.
+`.github/workflows/judge-case-stability.yml` runs it on the case scout's PRs
+with dev on both arms: the case is in the eval file the runner executes, so
+neither arm needs the PR's code. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
 
 ## Tests
 
-`src/*.test.ts`, Vitest. A fake model (`generateObjectFn`, or a
+`src/**/*.test.ts`, Vitest, run in CI by `.github/workflows/judge.yml`. A fake model (`generateObjectFn`, or a
 `MockLanguageModelV3` for the real `generateObject`) and fake transports stand in
 for the provider and the two arms; nothing here touches a network.
 

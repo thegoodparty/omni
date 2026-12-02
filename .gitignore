@@ -38,3 +38,5 @@ scratchpad/
 # Local issue gallery data (dev-only; see app/dev/issues + scripts/pull-local-issues.sh)
 .local-issues/
 .local-issues-*/
+# A local diagnostic run of one agent case (scripts/AGENTS.md).
+packages/gp-api/.ord-diag/

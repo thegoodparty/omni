@@ -1,7 +1,7 @@
 // The frame a flow renders in stands in for the browser window. build.mjs turns
 // Tailwind's width media queries into container queries on it and viewport units
-// into container units; overlays portal into it (portal.tsx) and useIsMobile reads
-// its width (use-mobile.ts). So a 375px frame on a wide page behaves like a phone.
+// into container units; overlays portal into it (portal.tsx), menus and popovers
+// flip at its edges (popper.tsx) and useIsMobile reads its width (use-mobile.ts). So a 375px frame on a wide page behaves like a phone.
 import {
   createContext,
   useContext,

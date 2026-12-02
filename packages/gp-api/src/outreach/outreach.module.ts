@@ -11,6 +11,7 @@ import { PurchaseType } from 'src/payments/purchase.types'
 import { PurchaseService } from 'src/payments/services/purchase.service'
 import { AwsModule } from 'src/vendors/aws/aws.module'
 import { CallhubModule } from 'src/vendors/callhub/callhub.module'
+import { ScaleToWinModule } from '@/vendors/scaleToWin/scaleToWin.module'
 import { GoogleModule } from 'src/vendors/google/google.module'
 import { SlackModule } from 'src/vendors/slack/slack.module'
 import { SlackService } from 'src/vendors/slack/services/slack.service'
@@ -37,6 +38,7 @@ import { registerResultsUploadBodyLimit } from './util/outreachResultsBodyLimit.
 import { OutreachSmsAdminService } from './services/outreachSmsAdmin.service'
 import { OutreachSmsController } from './outreachSms.controller'
 import { OutreachDraftController } from './outreachDraft.controller'
+import { OutreachServeDraftController } from './outreachServeDraft.controller'
 import { OutreachSocialController } from './outreachSocial.controller'
 import { OutreachServeSocialController } from './outreachServeSocial.controller'
 import { OutreachServeSmsController } from './outreachServeSms.controller'
@@ -91,6 +93,7 @@ import { OutreachRobocallHoldRecoveryService } from './services/outreachRobocall
 import { RobocallOrphanedCampaignService } from './services/robocallOrphanedCampaign.service'
 import { OutreachRobocallCallhubCleanupService } from './services/outreachRobocallCallhubCleanup.service'
 import { OutreachRobocallDeferredHoldService } from './services/outreachRobocallDeferredHold.service'
+import { OutreachRobocallReturnToDraftService } from './services/outreachRobocallReturnToDraft.service'
 import { OutreachRobocallStrandedService } from './services/outreachRobocallStranded.service'
 import { OutreachRobocallStagingService } from './services/outreachRobocallStaging.service'
 import { OutreachRobocallSendService } from './services/outreachRobocallSend.service'
@@ -146,6 +149,7 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
     ContactInteractionModule,
     OutreachReportBackModule,
     CallhubModule,
+    ScaleToWinModule,
     // For DoorKnockingTurfCountsService, behind the detail read's doorKnocking
     // block. forwardRef because DoorKnocking → Contacts → Campaigns → Peerly
     // loops back here, the same cycle the ContactsModule edge above defers.
@@ -165,6 +169,7 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
   controllers: [
     OutreachController,
     OutreachDraftController,
+    OutreachServeDraftController,
     OutreachAssignmentController,
     OutreachSocialController,
     OutreachServeSocialController,
@@ -254,6 +259,7 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
     OutreachRobocallHoldRecoveryService,
     RobocallOrphanedCampaignService,
     OutreachRobocallCallhubCleanupService,
+    OutreachRobocallReturnToDraftService,
     OutreachRobocallDeferredHoldService,
     OutreachRobocallStrandedService,
     OutreachRobocallStagingService,

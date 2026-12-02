@@ -34,7 +34,7 @@ interface OutreachGateProps {
   open: boolean
   onExit: () => void
   onComplete: () => void
-  // Whether the Pro screen opens on the "Join Pro to send this campaign"
+  // Whether the Pro screen opens on the "Join Pro to send this text"
   // interstitial or straight on the wizard's first step. Only the save that
   // just wrote the draft shows the pitch (design: sgOpen's pause screen);
   // coming back to a saved draft, or pressing Join Pro on the explainer that

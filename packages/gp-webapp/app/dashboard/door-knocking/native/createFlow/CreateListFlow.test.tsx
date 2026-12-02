@@ -230,14 +230,14 @@ const savedTurf = {
 // Walks from the name step to the draw step, which is where the flow now
 // ends: the campaign is named before the polygon is drawn, and drawing is
 // the last thing the candidate does. One Continue, not two — draw's own CTA
-// is Create campaign and it is the caller's to press. `baseProps` already
+// is Create outreach and it is the caller's to press. `baseProps` already
 // carries the one turf that gates it.
 const advanceToDraw = (
   rerender: (ui: ReactElement) => void,
   props: Partial<ComponentProps<typeof CreateListFlow>> = {},
   campaignName = 'Tuesday evening',
 ) => {
-  fireEvent.change(screen.getByLabelText('Campaign name'), {
+  fireEvent.change(screen.getByLabelText('Name'), {
     target: { value: campaignName },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -353,7 +353,7 @@ describe('CreateListFlow', () => {
       <CreateListFlow {...baseProps} {...props} step="name" />,
     )
     advanceToDraw(rerender, props, 'Ward 1 evening')
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]).toMatchObject({
@@ -383,7 +383,7 @@ describe('CreateListFlow', () => {
       <CreateListFlow {...baseProps} {...props} step="name" />,
     )
     advanceToDraw(rerender, props, 'Not yet voted')
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]).toMatchObject({
@@ -419,7 +419,7 @@ describe('CreateListFlow', () => {
     advanceToDraw(rerender, props, 'Lakeview blitz')
     expect(calls).toHaveLength(0)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() =>
       expect(baseProps.onStepChange).toHaveBeenCalledWith('success'),
@@ -482,14 +482,14 @@ describe('CreateListFlow', () => {
     const { rerender } = render(<CreateListFlow {...baseProps} step="name" />)
     advanceToDraw(rerender, {}, 'Retry turf')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
         /Building the route failed/,
       ),
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
     await waitFor(() =>
       expect(baseProps.onStepChange).toHaveBeenCalledWith('success'),
     )
@@ -521,7 +521,7 @@ describe('CreateListFlow', () => {
     const { rerender } = render(<CreateListFlow {...baseProps} step="name" />)
     advanceToDraw(rerender, {}, 'Slow turf')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
@@ -552,7 +552,7 @@ describe('CreateListFlow', () => {
     const { rerender } = render(<CreateListFlow {...baseProps} step="name" />)
     advanceToDraw(rerender, {}, 'Unreachable turf')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
@@ -578,7 +578,7 @@ describe('CreateListFlow', () => {
     const { rerender } = render(<CreateListFlow {...baseProps} step="name" />)
     advanceToDraw(rerender, {}, 'Vendor turf')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
@@ -606,7 +606,7 @@ describe('CreateListFlow', () => {
 
     const { rerender } = render(<CreateListFlow {...baseProps} step="name" />)
     advanceToDraw(rerender, {})
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     // A 4xx is something the candidate can act on and arrives with its own
     // instruction, so it is shown rather than swallowed by "try again in a
@@ -616,7 +616,7 @@ describe('CreateListFlow', () => {
     )
     expect(baseProps.onStepChange).not.toHaveBeenCalledWith('success')
     expect(
-      screen.getByRole('button', { name: 'Create campaign' }),
+      screen.getByRole('button', { name: 'Create outreach' }),
     ).toBeEnabled()
     // And it reports no route build. Nothing here builds one — that event
     // belongs to the press at the door now (`StartKnockingDialog`).
@@ -656,7 +656,7 @@ describe('CreateListFlow', () => {
     // names which turf and why — a refusal would be a second explanation
     // of a problem that is on screen before the press is reached.
     expect(
-      screen.getByRole('button', { name: 'Create campaign' }),
+      screen.getByRole('button', { name: 'Create outreach' }),
     ).toBeDisabled()
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Over 150 stops. Draw this one smaller.',
@@ -1391,7 +1391,7 @@ describe('CreateListFlow', () => {
     const cta = screen.getByRole('button', { name: 'Continue' })
     expect(cta).toBeDisabled()
 
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Tuesday evening' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -1405,7 +1405,7 @@ describe('CreateListFlow', () => {
   // The press that writes the campaign says so while it is writing and
   // cannot be pressed twice. It names what it creates rather than what it
   // spends — nothing is bought here any more.
-  it('says Creating campaign while the write is in flight', async () => {
+  it('says Creating outreach while the write is in flight', async () => {
     let release: () => void
     const held = new Promise<void>((resolve) => {
       release = resolve
@@ -1421,10 +1421,10 @@ describe('CreateListFlow', () => {
 
     const { rerender } = render(<CreateListFlow {...baseProps} step="name" />)
     advanceToDraw(rerender, {})
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     const creating = await screen.findByRole('button', {
-      name: 'Creating campaign',
+      name: 'Creating outreach',
     })
     expect(creating).toBeDisabled()
 
@@ -1463,7 +1463,7 @@ describe('CreateListFlow', () => {
     expect(screen.queryByRole('button', { name: 'Blue' })).toBeNull()
 
     advanceToDraw(rerender, props)
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
     await waitFor(() =>
       expect(baseProps.onStepChange).toHaveBeenCalledWith('success'),
     )
@@ -1592,7 +1592,7 @@ describe('CreateListFlow steps', () => {
         filters={{ partyDemocrat: true }}
       />,
     )
-    expect(screen.getByLabelText('Campaign name')).toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toBeInTheDocument()
     expect(screen.queryByLabelText('List name')).toBeNull()
   })
 
@@ -1624,7 +1624,7 @@ describe('CreateListFlow steps', () => {
     )
     rerender(<CreateListFlow {...baseProps} step="name" />)
 
-    expect(screen.getByLabelText('Campaign name')).toHaveValue('Turnout walk')
+    expect(screen.getByLabelText('Name')).toHaveValue('Turnout walk')
   })
 
   // Every row is a name over its own door count, in the unit the walk is
@@ -1873,7 +1873,7 @@ describe('CreateListFlow steps', () => {
 
     rerender(<CreateListFlow {...props} step="name" />)
     advanceToDraw(rerender, props)
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() =>
       expect(baseProps.onStepChange).toHaveBeenCalledWith('success'),
@@ -1898,7 +1898,7 @@ describe('CreateListFlow steps', () => {
       screen.getByRole('button', { name: /Turn out my supporters/ }),
     )
     rerender(<CreateListFlow {...baseProps} step="name" />)
-    expect(screen.getByLabelText('Campaign name')).toHaveValue('Turnout walk')
+    expect(screen.getByLabelText('Name')).toHaveValue('Turnout walk')
 
     // Back to the goal cards, pick another, forward again.
     rerender(<CreateListFlow {...baseProps} step="filters" />)
@@ -1907,12 +1907,10 @@ describe('CreateListFlow steps', () => {
       screen.getByRole('button', { name: /Encourage early voting/ }),
     )
     rerender(<CreateListFlow {...baseProps} step="name" />)
-    expect(screen.getByLabelText('Campaign name')).not.toHaveValue(
-      'Turnout walk',
-    )
+    expect(screen.getByLabelText('Name')).not.toHaveValue('Turnout walk')
 
     // One keystroke and the box is theirs: a third goal upstream leaves it.
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Tuesday evening' },
     })
     rerender(<CreateListFlow {...baseProps} step="filters" />)
@@ -1921,9 +1919,7 @@ describe('CreateListFlow steps', () => {
       screen.getByRole('button', { name: /Turn out my supporters/ }),
     )
     rerender(<CreateListFlow {...baseProps} step="name" />)
-    expect(screen.getByLabelText('Campaign name')).toHaveValue(
-      'Tuesday evening',
-    )
+    expect(screen.getByLabelText('Name')).toHaveValue('Tuesday evening')
   })
 
   // Back from the draw step returns to the name step, since the campaign is
@@ -1947,7 +1943,7 @@ describe('CreateListFlow steps', () => {
     expect(onStepChange).toHaveBeenLastCalledWith('name')
 
     rerender(<CreateListFlow {...props} step="name" />)
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Precinct 2 walk' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -1977,7 +1973,7 @@ describe('CreateListFlow steps', () => {
     // The name survives the round trip, which is the point of the flow staying
     // mounted for its whole length.
     rerender(<CreateListFlow {...baseProps} {...props} step="name" />)
-    expect(screen.getByLabelText('Campaign name')).toHaveValue('Lakeview blitz')
+    expect(screen.getByLabelText('Name')).toHaveValue('Lakeview blitz')
   })
 })
 
@@ -2345,7 +2341,7 @@ describe('CreateListFlow preselected list', () => {
 
     rerender(<CreateListFlow {...props} step="name" />)
     advanceToDraw(rerender, props)
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() =>
       expect(baseProps.onStepChange).toHaveBeenCalledWith('success'),
@@ -2501,9 +2497,7 @@ describe('CreateListFlow purpose step', () => {
       </DoorKnockingSurfaceProvider>,
     )
 
-    expect(screen.getByLabelText('Campaign name')).toHaveValue(
-      'Decision update walk',
-    )
+    expect(screen.getByLabelText('Name')).toHaveValue('Decision update walk')
   })
 })
 
@@ -2604,7 +2598,7 @@ describe('CreateListFlow — the Pro gate', () => {
     expect(
       screen.queryByRole('dialog', { name: 'Join Pro to start knocking' }),
     ).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Create campaign' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Create outreach' })).toBeNull()
 
     fireEvent.click(
       screen.getByRole('button', { name: 'Join Pro to start knocking' }),
@@ -2655,7 +2649,7 @@ describe('CreateListFlow — the Pro gate', () => {
     const { rerender } = render(<CreateListFlow {...baseProps} step="name" />)
     advanceToDraw(rerender, {}, 'Tuesday evening')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     expect(await screen.findByTestId('pro-upgrade-flow')).toBeInTheDocument()
     expect(turfPosts).toHaveLength(0)
@@ -2665,7 +2659,7 @@ describe('CreateListFlow — the Pro gate', () => {
     const turfPosts = mockCreate()
     const { rerender } = render(<CreateListFlow {...baseProps} step="name" />)
     advanceToDraw(rerender, {}, 'Tuesday evening')
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
     await screen.findByTestId('pro-upgrade-flow')
 
     fireEvent.click(screen.getByRole('button', { name: 'Finish upgrade' }))
@@ -2680,13 +2674,13 @@ describe('CreateListFlow — the Pro gate', () => {
     const turfPosts = mockCreate()
     const { rerender } = render(<CreateListFlow {...baseProps} step="name" />)
     advanceToDraw(rerender, {}, 'Tuesday evening')
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
     await screen.findByTestId('pro-upgrade-flow')
 
     fireEvent.click(screen.getByRole('button', { name: 'Finish later' }))
 
     expect(
-      await screen.findByRole('button', { name: 'Create campaign' }),
+      await screen.findByRole('button', { name: 'Create outreach' }),
     ).toBeInTheDocument()
     expect(turfPosts).toHaveLength(0)
   })
@@ -2711,7 +2705,7 @@ describe('CreateListFlow — the Pro gate', () => {
     // Back on the step it was opened from, with nothing written: finishing
     // the gate means whatever the gesture that opened it was about, and
     // this one was about reading the explainer.
-    expect(await screen.findByLabelText('Campaign name')).toBeInTheDocument()
+    expect(await screen.findByLabelText('Name')).toBeInTheDocument()
     expect(turfPosts).toHaveLength(0)
   })
 
@@ -2722,7 +2716,7 @@ describe('CreateListFlow — the Pro gate', () => {
     advanceToDraw(rerender, {}, 'Tuesday evening')
     expect(screen.queryByText(GATE_LINE)).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() => expect(turfPosts).toHaveLength(1))
     expect(screen.queryByTestId('pro-upgrade-flow')).toBeNull()
@@ -2819,7 +2813,7 @@ describe('CreateListFlow multi-turf save', () => {
       <CreateListFlow {...baseProps} {...props} step="name" />,
     )
     advanceToDraw(rerender, props, 'Fall canvass')
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
   }
 
   it('buys the anchor first, then hangs every other turf off it', async () => {
@@ -2931,7 +2925,7 @@ describe('CreateListFlow multi-turf save', () => {
       props,
       'Fall canvass',
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
     await waitFor(() =>
       expect(baseProps.onStepChange).toHaveBeenCalledWith('success'),
     )
@@ -2983,7 +2977,7 @@ describe('CreateListFlow multi-turf save', () => {
 
     // Press again with the same drafts still on screen, which is what a
     // parent that has not re-rendered yet hands back.
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
     await waitFor(() => expect(turfs).toHaveLength(4))
 
     // Every turf in the retry names the anchor the first press paid for.
@@ -3004,14 +2998,14 @@ describe('CreateListFlow multi-turf save', () => {
       <CreateListFlow {...baseProps} {...twoTurfs} step="name" />,
     )
     advanceToDraw(rerender, twoTurfs, 'Fall canvass')
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
     await waitFor(() => expect(turfs).toHaveLength(2))
 
     // What the page does with the anchor's spent draft, which is what makes
     // the retry buy only what is still owed.
     const owed = { turfDrafts: [SECOND], onRemoveDraft }
     rerender(<CreateListFlow {...baseProps} {...owed} step="draw" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() =>
       expect(baseProps.onStepChange).toHaveBeenCalledWith('success'),
@@ -3145,7 +3139,7 @@ describe('CreateListFlow multi-turf save', () => {
       <CreateListFlow {...baseProps} {...props} step="name" />,
     )
     advanceToDraw(rerender, props, 'Fall canvass')
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
     await waitFor(() =>
       expect(baseProps.onStepChange).toHaveBeenCalledWith('success'),
     )

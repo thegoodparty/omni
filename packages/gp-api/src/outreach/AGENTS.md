@@ -90,8 +90,26 @@ audience as it is then. `OutreachDetail.robocall` exposes exactly the two
 satellite fields a resume cannot re-derive — `audioKey` and `callbackNumber`
 — because the resume's own `POST /outreach/robocall` has to send them back;
 the rest of the satellite is billing and settlement state no client reads.
-One active draft per type per campaign, so the wizard resumes rather than
-accumulating half-built sends. A texting draft written from a chat card
+A free campaign keeps one active draft per type, so the wizard resumes rather
+than accumulating half-built sends. A Pro campaign (`campaign.isPro`) is not
+capped: it saves a draft for every send it builds ahead of time. A draft may
+carry `plannedSendAt`, the day the candidate plans to send it; it is its own
+column and never `date`, because the send and hold sweeps read `date` and a
+draft is not a send (`docs/adr/2026-12-01-outreach-draft-planned-send-at-is-its-own-column.md`).
+A Pro text built from a saved draft is sent as its own row carrying
+`sourceDraftOutreachId` (only a `draft` p2p row of the same campaign is
+linked), and `finalizeOutreachPurchase` deletes that draft once the send is
+booked (`docs/adr/2026-12-01-paid-text-deletes-its-source-draft-on-the-server.md`).
+It may also carry `plannedRecipientCount`, how many people its list reached
+when it was saved, which the history's People column shows. That is its own
+column too, never `textCount`: wave funding reads `textCount` on draft rows to
+bill, and this number comes from the client, so it is display only.
+`PUT /outreach/drafts/:id` replaces a draft's fields in place (the flow saves
+on every step and on Exit): a texting draft keeps its image unless a new file
+rides along, and a robocall draft's new recording is compliance-checked like a
+new draft's, the old one deleted once the row points at the new one. The
+write is guarded on `status: draft`, so a draft already converted to a send
+is a 409, and another campaign's row a 404. A texting draft written from a chat card
 (`proposalKey` on the request, p2p only) is outside that cap and has its own
 slot under the key, so it neither 409s into the hub's draft nor replaces it:
 saving the same card again updates its row in place (the superseded image is
@@ -108,9 +126,53 @@ the caller's scan/check and this call) skips the S3/compliance-result cleanup
 entirely, so a converted row's live image/audio is never touched — and only a
 successful guarded delete proceeds to clear the satellite's S3 objects and
 `RobocallComplianceResult`. The `outreachDraftExpiry` pg-boss schedule
-(09:37 UTC daily) sends one `outreachDraftExpire` job per `draft` row older
-than `DRAFT_RETENTION_DAYS` (90); each re-reads its row and deletes it via
+(09:37 UTC daily) sends one `outreachDraftExpire` job per `draft` row nobody
+has touched (`updatedAt`) for `DRAFT_RETENTION_DAYS` (90), skipping one whose
+`plannedSendAt` is still to come; each re-reads its row and deletes it via
 that same teardown, so one row's failure retries on its own.
+
+Social (`socialMedia`) and phone banking (`nativePhoneBanking`) drafts save
+the flow itself rather than a send: the request's `draftState` (contracts
+`OutreachDraftStateSchema`, keyed on `channel`) lands in the nullable
+`Outreach.draftState` JSON column and comes back on `OutreachDetail`, parsed
+again on read (`docs/adr/2026-12-01-draft-state-is-a-json-snapshot.md`). No
+voter list is required, and neither takes a `proposalKey`. Win saves them on
+`POST/PUT /outreach/drafts` under the same per-type cap; Serve saves them on
+`POST/PUT/DELETE /outreach/serve/drafts` (`OutreachServeDraftController`,
+`@UseElectedOffice`), scoped to the org with `campaignId: null` and never
+capped. Finishing one sends `sourceDraftOutreachId` on the social save
+(`POST /outreach/social`, `/outreach/serve/social`) or the phone banking
+create (`POST /phone-banking/lists`, `/phone-banking/serve/lists`), which
+deletes that draft (same type, same scope, still `draft`) inside the create's
+transaction.
+
+Door knocking (`nativeDoorKnocking`) drafts ride the same routes with
+`draftState.channel: 'doorKnocking'`: the flow's answers and its drawn turfs,
+with no turf, route or list behind them. The DB CHECK lets a `draft` envelope
+go without `doorKnockingTurfId` and refuses any other
+(`outreach_native_door_knocking_turf_or_draft_check`,
+`docs/adr/2026-12-03-door-knocking-draft-envelope-has-no-turf.md`). Every
+door-knocking read keys on the turf, so a draft is never on the rail, in a
+campaign read or a lifecycle write, and it can never be a campaign anchor.
+Finishing sends `sourceDraftOutreachId` on the anchor turf's create
+(`POST /door-knocking/turfs`, `/door-knocking/serve/turfs`), which deletes the
+draft in that transaction; a joining turf may not carry one.
+
+A robocall that reached checkout from a draft and was left unpaid goes back
+to being one (`OutreachRobocallReturnToDraftService`): `POST
+/outreach/robocall/:outreachId/return-to-draft` when the candidate leaves the
+pay step, and the hourly `robocallAbandonedCheckoutSweep` for one idle past
+`ABANDONED_CHECKOUT_HOURS` (2). Both take only a Pro campaign's checkout the
+pay step made from a draft (`OutreachRobocall.convertedFromDraftAt`, set by
+`convertDraft` and cleared by the revert), and only while no money has
+touched it (satellite `pending_payment` with no payment method,
+authorization, charge or redeemed promo), as a CAS on the satellite, so a card
+or hold landing first leaves it a checkout; the spine goes back to `draft`
+with `date` moved to `plannedSendAt` and any credit reserve released
+(`docs/adr/2026-12-01-unpaid-robocall-checkout-returns-to-draft.md`). A text
+needs none of this: a Pro candidate's reopened text sends as its own row
+naming the draft, and converts in place only when the webapp could not load
+the draft's image.
 
 Resume converts that row IN PLACE, never inserting a second one: `POST
 /outreach` with `draftOutreachId` (p2p, no file — the row's saved `imageUrl`
@@ -426,6 +488,16 @@ outreach proposal can carry the same details as `event` (contracts
   the webapp composes around it. This reverses the 2026-09-02 rule that the
   footer is appended out of the model's and candidate's reach
   (`docs/features/message-composer.md`).
+- **A fresh Win SMS draft takes one of several templates for its
+  purpose.** The Candidate Success structure (`standard`) is one of them
+  (`util/smsDraftTemplates.util.ts`, `pickSmsDraftTemplate`), because one
+  structure per purpose made every candidate's text read alike. It is random
+  unless the request names one: a tone change sends back the template on
+  screen so only the tone changes. The response carries the template for
+  analytics. With `listId` the draft also gets
+  `OutreachComposeContextService.buildAudienceContext`: the list's name, ages
+  and turnout, and the last text that list received from the campaign, with
+  an instruction not to repeat it. Improve gets neither.
 - **The candidate a message identifies is the campaign OWNER, never the
   requester.** With team accounts, `@ReqUser()` can be a Campaign Manager, so
   the Win draft/generate endpoints (sms, social, phone banking, robocall,

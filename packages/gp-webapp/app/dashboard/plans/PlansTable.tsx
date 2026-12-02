@@ -16,7 +16,6 @@ import {
   PLAN_FEATURES,
   PLANS_COPY,
   planIncludes,
-  PLAN_COLUMNS,
   type PlanKey,
 } from './plansCopy'
 
@@ -26,8 +25,6 @@ interface PlansTableProps {
   heldPlan: PlanKey
   onSubscription?: boolean
   highlighted: PlanKey
-  // The plan to caption "Best for your race"; null for a campaign that is not on Free.
-  recommended: PlanKey | null
   offerFor: (plan: PlanKey) => { href: string | null } | null
 }
 
@@ -38,7 +35,6 @@ export const PlansTable = ({
   heldPlan,
   onSubscription,
   highlighted,
-  recommended,
   offerFor,
 }: PlansTableProps): React.JSX.Element => (
   <Card className="px-6">
@@ -48,32 +44,20 @@ export const PlansTable = ({
         <TableHeader>
           <TableRow>
             <TableHead className="align-middle">
-              <div className="flex flex-col gap-1">
-                <span className="text-base font-semibold text-foreground">
-                  {PLANS_COPY.compare}
-                </span>
-                {recommended && (
-                  <span className="text-sm font-normal text-muted-foreground">
-                    {PLANS_COPY.recommend(
-                      PLAN_COLUMNS.find((c) => c.plan === recommended)?.name ??
-                        '',
-                    )}
-                  </span>
-                )}
-              </div>
+              <span className="text-base font-semibold text-foreground">
+                {PLANS_COPY.compare}
+              </span>
             </TableHead>
             {planColumnsFor(heldPlan, onSubscription).map((column) => (
               <TableHead
                 key={column.plan}
-                className="relative text-center align-top"
+                className="relative text-center align-top whitespace-normal"
               >
                 {column.plan === highlighted && <RecommendedPanel />}
                 <div className="flex flex-col items-center gap-2 py-2">
                   <PlanName plan={column.plan} name={column.name} />
                   <span className="text-sm font-normal text-muted-foreground">
-                    {column.plan === recommended
-                      ? PLANS_COPY.bestForRace
-                      : column.caption}
+                    {column.caption}
                   </span>
                   {/* The design has no price line: paid prices sit in the button label and Free is $0 by being the plan you start on. */}
                   <PlanCta
@@ -90,7 +74,9 @@ export const PlansTable = ({
         <TableBody>
           {PLAN_FEATURES.map((feature) => (
             <TableRow key={feature.title}>
-              <TableCell>
+              {/* Cells default to nowrap, which held the table wider than
+                  the card on a narrow screen. */}
+              <TableCell className="whitespace-normal">
                 <div className="flex items-center gap-3">
                   <feature.icon
                     className="size-5 shrink-0 text-muted-foreground"

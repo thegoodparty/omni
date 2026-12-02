@@ -1,0 +1,107 @@
+name: Design system proposal
+
+# docs/product-design.md §7: every component, variant or token proposal is
+# decided by the team in #design-system-changes. This posts the PR there when it
+# is opened or marked ready for review, so nobody has to remember to.
+# A change to product-design-gaps.md posts only when it adds a gap or a
+# component (a new G- or C- heading); fixing or removing one decides nothing.
+
+on:
+  pull_request:
+    types: [opened, ready_for_review]
+    paths:
+      - 'packages/styleguide/src/components/**'
+      - '!packages/styleguide/src/components/**/*.test.tsx'
+      - 'packages/styleguide/src/*.css'
+      - 'docs/product-design-gaps.md'
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    # A draft posts when it is marked ready, not when it is opened.
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    env:
+      SLACK_APP_BOT_TOKEN: ${{ secrets.SLACK_APP_BOT_TOKEN }}
+      # #design-system-changes. A channel ID is not a secret.
+      CHANNEL_ID: C0CNUU8JXDY
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      PR_BODY: ${{ github.event.pull_request.body }}
+    steps:
+      # The PR's own commit, not the merge ref, which a PR with conflicts
+      # never gets. If this or the check fails, the post still goes out:
+      # only a check that ran and found nothing new skips it.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        continue-on-error: true
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Check the PR proposes something
+        id: proposes
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          changed=$(git diff --name-only "$base" "$HEAD_SHA")
+          styleguide=$(grep -E '^packages/styleguide/src/(components/.+|[^/]+\.css)$' <<<"$changed" \
+            | grep -vE '\.test\.tsx$' || true)
+          if [ -n "$styleguide" ]; then
+            echo "post=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ids() { git show "$1:docs/product-design-gaps.md" 2>/dev/null | grep -oE '^### [GC]-[0-9]+' | grep -vE '[GC]-00$' | sort -u || true; }
+          added=$(comm -13 <(ids "$base") <(ids "$HEAD_SHA"))
+          if [ -n "$added" ]; then
+            echo "New gaps or components: $added"
+            echo "post=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "product-design-gaps.md changed, but no new gap or component: nothing to post."
+            echo "post=false" >>"$GITHUB_OUTPUT"
+          fi
+      - name: Post the PR to #design-system-changes
+        if: steps.proposes.outputs.post != 'false'
+        run: |
+          set -euo pipefail
+          if [ -z "$SLACK_APP_BOT_TOKEN" ]; then
+            echo "::error::SLACK_APP_BOT_TOKEN unset: post the PR link in #design-system-changes by hand."
+            exit 1
+          fi
+          # Slack reads &, < and > as markup, so the title and the excerpt escape them.
+          # The excerpt is the description's first section, where §7 puts the
+          # proposal: up to the next heading, rule or HTML comment (bots append one).
+          payload=$(jq -n --arg ch "$CHANNEL_ID" --arg url "$PR_URL" \
+            --arg title "$PR_TITLE" --arg author "$PR_AUTHOR" --arg body "${PR_BODY:-}" '
+            def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+            ($body | gsub("\r"; "")
+              | split("\n") | (if (.[0] // "") | test("^#") then .[1:] else . end)
+              | (map(test("^(#{1,6} |---|<!--)")) | index(true)) as $end
+              | .[: ($end // length)] | join("\n")
+              | gsub("^\\s+|\\s+$"; "")) as $section
+            | ([$body | scan("\\bC-[0-9]+\\b")] | unique | join(", ")) as $ids
+            | ($section | esc
+               | gsub("\\*\\*(?<t>[^*]+)\\*\\*"; "*\(.t)*")
+               | gsub("(?m)^- "; "• ")
+               | gsub("\\[(?<t>[^\\]]+)\\]\\((?<u>https?://[^)]+)\\)"; "<\(.u)|\(.t)>")) as $text
+            | ($text | if length > 1800 then .[:1800] + "…" else . end) as $excerpt
+            | {channel: $ch, unfurl_links: false,
+               text: ("*Design system proposal:* <\($url)|\($title | esc)>"
+                 + (if $ids != "" then " (\($ids))" else "" end)
+                 + " by \($author)\n"
+                 + (if $excerpt != "" then "\n\($excerpt)\n" else "" end)
+                 + "\nPlease decide in this thread: use an existing component, add this one, or allow a one-time exception (docs/product-design.md §7).")}')
+          resp=$(curl -sS -X POST https://slack.com/api/chat.postMessage \
+            -H "Authorization: Bearer $SLACK_APP_BOT_TOKEN" \
+            -H 'Content-type: application/json; charset=utf-8' \
+            --data "$payload")
+          if [ "$(jq -r '.ok' <<<"$resp")" != "true" ]; then
+            echo "::error::Slack rejected the post ($(jq -r '.error' <<<"$resp")): post the PR link in #design-system-changes by hand. not_in_channel means the app needs /invite there."
+            exit 1
+          fi
+          echo "Posted to #design-system-changes."

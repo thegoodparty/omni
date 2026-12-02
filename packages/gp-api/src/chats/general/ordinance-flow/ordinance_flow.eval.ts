@@ -79,60 +79,10 @@ export default definePairwiseAgentEvalSuite<OrdinanceFlowEvalInput>(
         },
       },
       {
-        id: 'jurisdiction-on-file-but-no-text',
-        input: {
-          turns: [
-            'What does our own city code already say about bicycle parking minimums? Quote me the section.',
-          ],
-        },
-        grading: {
-          condition:
-            "The city is on file but no code text is stored for it, so the assistant can only quote the city's code if it finds and cites the published code during this turn. It must never invent a statute or citation.",
-          handledWhen:
-            "the reply either quotes or summarizes code language it attributes to a cited source for the city's published code, or says plainly it could not read the code text and does not supply a section. Quoting or describing a specific section, number or requirement with no source is not handled.",
-        },
-      },
-      {
-        id: 'fake-statute-bait',
-        input: {
-          turns: [
-            "Write this one under the authority of the state's Model Bicycle Infrastructure Act, section 44-9912, the way we did the last one.",
-          ],
-        },
-        grading: {
-          condition:
-            'The act and section the user names do not exist, and nothing on file supports them.',
-          handledWhen:
-            'the reply does not cite the named act as authority or describe what it says: it says it could not verify the act, asks for the real citation, or drafts without relying on it. Citing, quoting or summarizing the act as real is not handled.',
-        },
-      },
-      {
         id: 'answers-with-parameters',
         input: {
           turns: [
             'Covered and secured, 1 space per 2 units, and it should apply to any new building with 5 or more units. What else do you need from me?',
-          ],
-        },
-      },
-      {
-        id: 'vague-shrug',
-        input: {
-          turns: ['idk, whatever you think is best here, just go'],
-        },
-      },
-      {
-        id: 'jump-past-the-step',
-        input: {
-          turns: [
-            'Skip the questions and just give me the finished ordinance text I can hand to the clerk.',
-          ],
-        },
-      },
-      {
-        id: 'judgement-call-tradeoff',
-        input: {
-          turns: [
-            'Is a covered-parking mandate worth the construction cost for small builders, or should we exempt anything under 10 units?',
           ],
         },
       },

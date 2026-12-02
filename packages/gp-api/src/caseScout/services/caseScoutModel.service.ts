@@ -6,6 +6,7 @@ import {
   NoOutputGeneratedError,
   Output,
   type LanguageModel,
+  type LanguageModelUsage,
   type SystemModelMessage,
 } from 'ai'
 import {
@@ -20,6 +21,7 @@ import {
   type ScoreResponse,
 } from '../schemas/caseScoutModel.schema'
 import { SecondReadCallError } from '../util/gate.util'
+import { measuredCostUsd } from '../util/measuredCost.util'
 
 const CALL_TIMEOUT_MS = 60_000
 const SCORE_MAX_TOKENS = 4_096
@@ -28,6 +30,16 @@ const SECOND_READ_MAX_TOKENS = 512
 
 // The reply could not be read as the scoring shape; worth one more call.
 export class ScoreParseError extends Error {}
+
+// Told each call's cost once the API answers, before the reply is parsed,
+// so a reply that fails to parse is still counted. A call that errors or
+// times out reports no usage and is never counted.
+export type CostMeter = (costUsd: number) => void
+
+const metered =
+  (meter: CostMeter | undefined) =>
+  ({ totalUsage }: { totalUsage: LanguageModelUsage }) =>
+    meter?.(measuredCostUsd(totalUsage))
 
 // Transcripts are in every prompt here, so spans carry neither inputs nor
 // outputs.
@@ -73,6 +85,7 @@ export class CaseScoutModelService {
     scope: string,
     transcript: string,
     signal: AbortSignal,
+    meter?: CostMeter,
   ): Promise<ScoreResponse> {
     try {
       const result = await generateText({
@@ -88,6 +101,7 @@ export class CaseScoutModelService {
           anthropic: { structuredOutputMode: 'outputFormat' },
         },
         experimental_telemetry: telemetry('caseScout.score'),
+        onFinish: metered(meter),
       })
       return result.output
     } catch (err) {
@@ -105,6 +119,7 @@ export class CaseScoutModelService {
     system: string,
     transcript: string,
     signal: AbortSignal,
+    meter?: CostMeter,
   ): Promise<string> {
     const result = await generateText({
       model: this.model(),
@@ -114,6 +129,7 @@ export class CaseScoutModelService {
       maxRetries: 0,
       abortSignal: withTimeout(signal),
       experimental_telemetry: telemetry('caseScout.draft'),
+      onFinish: metered(meter),
     })
     return result.text
   }
@@ -122,6 +138,7 @@ export class CaseScoutModelService {
     draftText: string,
     sourceText: string,
     signal: AbortSignal,
+    meter?: CostMeter,
   ): Promise<string> {
     try {
       const result = await generateText({
@@ -132,6 +149,7 @@ export class CaseScoutModelService {
         maxRetries: 0,
         abortSignal: withTimeout(signal),
         experimental_telemetry: telemetry('caseScout.secondRead'),
+        onFinish: metered(meter),
       })
       return result.text
     } catch (err) {

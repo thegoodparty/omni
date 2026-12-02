@@ -29,9 +29,12 @@ conversation: no stages. Chat agents stay on `src/chats` for now.
 Agents live with their product: `trending_issues` is
 `src/communityIssues/trendingIssuesAgent/`, `top_community_issues` is
 `src/communityIssues/topCommunityIssuesAgent/`, `meeting_schedule` is
-`src/meetings/meetingScheduleAgent/`, `opposition_research` is
-`src/campaignStrategy/oppositionResearch/`, and `opportunities_and_challenges`
-is `src/campaignStrategy/opportunitiesAndChallengesAgent/`.
+`src/meetings/meetingScheduleAgent/`, `campaign_tracker_tasks` is
+`src/campaigns/campaignTracker/campaignTrackerTasksAgent/`,
+`compliance_setup` is `src/campaigns/tcrCompliance/complianceSetupAgent/`,
+`opposition_research` is `src/campaignStrategy/oppositionResearch/`, and
+`opportunities_and_challenges` is
+`src/campaignStrategy/opportunitiesAndChallengesAgent/`.
 
 ## Adding an agent
 
@@ -75,8 +78,14 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   complete), so make it an upsert. It also runs BEFORE the run is marked
   complete, so a re-chain it triggers still sees its own row as `running`: an
   in-flight dedup has to exclude `run.runId`.
-- `onFailure` is optional and runs only when the run ends `failed` — the last
-  attempt threw and it was not a deploy shutdown — after the row says so. An
+- An agent can return a `completion` directive to mark an accepted output as a
+  product failure or start a delayed successor. The runner marks the predecessor
+  superseded and queues the successor in one transaction. The successor starts
+  a new conversation from its input and reads product state again. This is for
+  waits on external state, not multiple stages within one agent run.
+- `onFailure` is optional and runs only when the run ends `failed` after a
+  completion decision or an exhausted attempt, after the row says so. A deploy
+  shutdown does not invoke it. An
   agent whose product chains off its completion needs it, or a failed link
   leaves the next one waiting on a run that never lands. It gets
   `{ runId, input, error }`, and a hook that throws is logged without changing
@@ -101,7 +110,12 @@ every hop is checked before it is requested: its URL (http or https, no
 private or loopback IP literal, no `localhost`), and the address its
 hostname resolves to, by `ssrfSafeLookup` when the connection opens.
 `fetchPage` reads HTML and text; a PDF, a Word file or a page that needs
-JavaScript comes back as a failure value. It also returns the page's own
+JavaScript comes back as a failure value. An agent that must read a PDF builds
+its own tool for it: `find_existing_ordinances` has `readCodePdf`, which parses
+on a `worker_threads` thread inside a three-at-once process limit, because the
+byte cost of a code PDF is not what a run's conversation was sized for
+([ADR](../../../../docs/adr/2026-12-02-a-pdf-read-is-throttled-per-process.md)).
+It also returns the page's own
 `published` date, read from `article:published_time` and its kin, then
 `<time datetime>`, then JSON-LD — an agent that has to put a source inside a
 window dates it from the page, never from a search snippet. Failures are
@@ -279,6 +293,16 @@ d.Residence_Addresses_State = 'IL'`), so a SELECT that reads the table may
    `communityIssueDispatch.service.ts` for two that have been). A gate left on
    the old table is a duplicate-dispatch bug: it sees no runs and lets the type
    run again.
+   - **The row shape lands first, in its own release.** The nullable provenance
+     columns (an `agentRunId` beside `experimentRunId`) and the reader that
+     copes with either — `artifact` JSONB first, the S3 object as fallback — go
+     in a compatibility PR merged ahead of the migration, carrying no switch and
+     no new writer, exactly the way `OrdinanceCodeRecord` and `MeetingBriefing`
+     did. `migrate deploy` runs on each new task while the previous release's
+     tasks are still draining, so a schema change and the code that depends on
+     it in one deploy have a window only the old release can serve
+     ([`docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md`](../../../docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md)).
+     Landing the additive half alone leaves the migration PR purely code.
    - Those readers pick one table from `runsOnGpApi`, which makes the flip
      atomic. A migration's rollback is reverting its list lines, and that
      restores the old engine only if its readers can read that engine's runs.
@@ -415,8 +439,9 @@ GET  /v1/agents/runs/:runId             -> { status, artifact, error }
   because a judge run is never resumed: the resume loop re-dispatches through
   the test-user guard that only `POST` bypasses, so a parked judge run can only
   cycle the sweep until `MAX_RESUME_ATTEMPTS` fails it. The error says so.
-- **`compliance_setup` is refused by name**: it buys domains and submits to
-  Peerly, so a judge run of it spends real money.
+- **`compliance_setup`** can be started by test users for an organization they
+  own. Its pairwise suite uses a synthetic campaign per arm and the existing
+  Vercel and Peerly mocks in dev and previews.
 - **A suite writes one input, in the manifest's snake_case shape**, which is
   the shape every agent has. The route converts the keys to gp-api's
   camelCase when it dispatches to gp-api and fills `today` when the definition
