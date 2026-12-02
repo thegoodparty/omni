@@ -215,10 +215,12 @@ new case alone through `npm run eval`, run after run, until it settles:
 **stable** (10 counted runs, all NO DIFFERENCE FOUND with no possible
 regression), **flaky** (any counted WORSE, BETTER or possible regression) or
 **unchecked**. `src/stability/stability.ts` holds the rule and the report;
-`stabilityCli.ts` the loop, which applies the guard's base check to the two
-commits the arms serve before every run; `stabilityReportCli.ts` folds the CI
-jobs' summaries into one. `.github/workflows/judge-case-stability.yml` runs it
-on the case scout's PRs. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
+`stabilityCli.ts` the loop, which between two different servers applies the
+guard's base check to the commits they serve before every run;
+`stabilityReportCli.ts` folds the CI jobs' summaries into one.
+`.github/workflows/judge-case-stability.yml` runs it on the case scout's PRs
+with dev on both arms: the case is in the eval file the runner executes, so
+neither arm needs the PR's code. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
 
 ## Tests
 

@@ -208,8 +208,8 @@ dead-letters.
 **Before a case PR can merge, each new case must hold still.** Delegate's PR
 comes from a `case-scout/<runId>` branch and only appends cases. The case
 stability check (`.github/workflows/judge-case-stability.yml`) runs every case
-it adds between dev and the PR's preview until the case reads NO DIFFERENCE
-FOUND 10 times; a case that reads WORSE or BETTER on identical code is flaky,
+it adds with dev on both arms until the case reads NO DIFFERENCE FOUND 10
+times; a case that reads WORSE or BETTER on identical code is flaky,
 and the check fails. It is not a required check. How it works and how to run
 it locally: `docs/agent-evals.md` § The case stability check. Decision record:
 `docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`.

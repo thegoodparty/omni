@@ -125,7 +125,7 @@ describe('whyNotCounted', () => {
   it('does not count arms that differ, or that could not be compared', () => {
     expect(
       whyNotCounted({ row: row(), caseRan: true, armsAgree: 'differs' }),
-    ).toBe('the base and candidate serve different code this suite reaches')
+    ).toBe('the base and candidate served different code for this suite')
     expect(
       whyNotCounted({ row: row(), caseRan: true, armsAgree: 'unknown' }),
     ).toBe('could not compare the base and candidate commits')

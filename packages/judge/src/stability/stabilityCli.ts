@@ -199,12 +199,20 @@ const main = async (): Promise<number> => {
     codeMap: CODE_MAP,
   }
 
-  // The base check the guard runs, on the two commits the arms actually
-  // serve. A case-scout change touches only `*.eval.ts`, which reaches no
-  // suite, so a path that does is code the two arms really run differently.
+  // CI runs dev against itself: the case is in the eval file this checkout
+  // runs, so neither arm needs the change's code. Two commits from one server
+  // mean it deployed between readings, never two builds side by side.
+  const oneServer =
+    baseUrl.replace(/\/+$/, '') === candidateUrl.replace(/\/+$/, '')
+
+  // Between two servers, the base check the guard runs, on the two commits
+  // the arms actually serve. A case-scout change touches only `*.eval.ts`,
+  // which reaches no suite, so a path that does is code the arms really run
+  // differently.
   const agreement = new Map<string, ArmsAgree>()
   const armsAgree = (base: string, candidate: string): ArmsAgree => {
     if (base === candidate) return 'same'
+    if (oneServer) return 'differs'
     const key = `${base} ${candidate}`
     const known = agreement.get(key)
     if (known !== undefined) return known
@@ -262,7 +270,7 @@ const main = async (): Promise<number> => {
         break
       }
       const before = armsAgree(baseNow, candidateNow)
-      if (before !== 'same') {
+      if (!oneServer && before !== 'same') {
         stopped =
           before === 'differs'
             ? `the base (${baseNow.slice(0, 7)}) and candidate ` +
@@ -355,7 +363,7 @@ const main = async (): Promise<number> => {
             ? `, counted (${counted} of ${required})`
             : `, not counted: ${thisRun.note}`),
       )
-      if (steady && agree === 'differs' && stopped === undefined)
+      if (!oneServer && steady && agree === 'differs' && stopped === undefined)
         stopped =
           'the base and candidate served code that differs where this suite reaches'
       writeSummary(caseReport({ suite, caseId, runs, required, stopped }))

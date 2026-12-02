@@ -197,10 +197,11 @@ case that reads WORSE or BETTER with nothing changed raises false alarms on
 every PR the guard judges. Decision record:
 `docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`.
 
-**Locally.** From the repo root, with the pairwise environment set (two arm
-URLs, `CLERK_SECRET_KEY`, `JUDGE_MODEL` and its key). Both arms should serve the
-same code: dev against a case PR's preview, or dev against itself. It spends a
-full case run per run, so up to 15 per case:
+**Locally.** From a worktree with the new case in its eval file, with the
+pairwise environment set (two arm URLs, `CLERK_SECRET_KEY`, `JUDGE_MODEL` and
+its key). Set both URLs to `https://gp-api-dev.goodparty.org`, as CI does: the
+case runs from your checkout, so neither arm needs your branch. It spends a full
+case run per run, so up to 15 per case:
 
 ```sh
 npm run eval:stability -w packages/judge -- chief_of_staff <case id> [<case id>...] [--runs 10] [--out <dir>]
@@ -208,16 +209,16 @@ npm run eval:stability -w packages/judge -- chief_of_staff <case id> [<case id>.
 
 Each case runs on its own, one run after another, through `npm run eval` with
 `-t '^<suite> > <case id>$'` and a fresh `JUDGE_VERDICTS_FILE` and
-`JUDGE_RESULTS_FILE`. Before each run it reads both arms' `/v1/version` and
-applies the guard's base check (`planForBaseSkew`) to the two commits: if they
-differ in the suite's directory or a code map row that reaches it, the case
-stops as unchecked before spending. A case PR changes only `*.eval.ts`, which
-reaches no suite, so any path that does is code the arms really run differently.
+`JUDGE_RESULTS_FILE`. Before each run it reads both arms' `/v1/version`. With
+one URL on both arms that is only a liveness check. With two different servers
+it also applies the guard's base check (`planForBaseSkew`) to the two commits:
+if they differ in the suite's directory or a code map row that reaches it, the
+case stops as unchecked before spending.
 
 | A run is   | When                                                                                                                                                    |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Counted    | NO DIFFERENCE FOUND, WORSE or BETTER, each arm served one commit, and those commits agree for the suite                                                 |
-| Not counted | CAN'T JUDGE, VOID, no verdict, the case never ran, or an arm changed mid-run. Run again, up to 5 extra runs a case                                     |
+| Not counted | CAN'T JUDGE, VOID, no verdict, the case never ran, or an arm changed mid-run (a dev deploy). Run again, up to 5 extra runs a case                      |
 
 | Verdict   | Means                                                                                                   |
 | --------- | ------------------------------------------------------------------------------------------------------- |
@@ -232,13 +233,16 @@ reasoning) and `run-NN.log` (the replies, from the default reporter). The logic
 is `packages/judge/src/stability/`.
 
 **In CI.** `.github/workflows/judge-case-stability.yml` runs on same-repository
-PRs from a `case-scout/` branch, drafts included, and skips every other PR. It
+PRs from a `case-scout/` branch, drafts included, on open, push and reopen (not
+on ready for review, which would pay for every case again), and skips every
+other PR. Closing the PR cancels a run in progress. Setting the repository
+variable `JUDGE_CASE_STABILITY_ENABLED` to exactly `false` turns it off. It
 lists the cases the PR adds at its head against the merge base
 (`.github/scripts/judge-added-cases.ts`, which reuses the case scout's suite
-reader), waits for the preview to serve a merge of the head (gp-api builds a
-case-only PR's preview from `github.sha`, the merge of the head onto main), then
-runs one job per case, one at a time, against dev and the preview. The
-"Case stability" job upserts one PR comment (marker `<!-- case-stability -->`)
+reader), then runs one job per case, one at a time, with dev on both arms. Dev
+against a preview was tried first and abandoned: dev lags main through the
+release train, so the preview's main usually differs from dev in code the chat
+suites reach. The "Case stability" job upserts one PR comment (marker `<!-- case-stability -->`)
 with the summary and its JSON in a fenced block, writes the job summary, and
 fails unless every new case is stable. Each case job uploads its out directory
 as a `case-stability-<n>` artifact:

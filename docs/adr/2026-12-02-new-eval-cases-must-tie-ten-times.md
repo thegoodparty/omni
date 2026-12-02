@@ -26,9 +26,13 @@ WORSE, BETTER or possible regression makes the case flaky.
 The check is a script in `packages/judge/src/stability/`, runnable by an
 engineer with the pairwise environment, and a GitHub Actions workflow that
 runs it on the scout's `case-scout/` PRs with the secrets the guard already
-uses. Both arms must serve the same code for the suite: before every run the
-guard's base check is applied to the two commits the arms serve, and a case
-whose arms differ under the suite is unchecked, never flaky.
+uses. Both arms are dev. The new case lives in the eval file the runner
+executes from the PR's checkout, so neither arm needs the PR's code, and dev
+against itself is identical code by construction. A run in which dev deployed
+mid-run is not counted and runs again. The script still takes any two URLs;
+between two different servers it applies the guard's base check to the
+commits they serve, and a case whose arms differ under the suite is unchecked,
+never flaky.
 
 ## Context
 
@@ -48,8 +52,16 @@ Anthropic key and on dev bounded.
   may not run in a given week, since the guard only runs suites a PR reaches.
 - **Widening the noise list.** It is per case and criterion, so it grows with
   every flaky case instead of keeping them out.
+- **Dev against the PR's preview.** The first proof run, on test PR #4210
+  (run 46946231157), stopped both `chief_of_staff` cases as unchecked before
+  any spend: dev served `ed97682` while the preview's merge commit `fcbc969` sat on
+  main `83411b1`, 8 commits ahead because dev had not deployed yet, and that
+  diff included `chats/general/product-knowledge/productMap.ts`. Dev lags main
+  through the release train, and the product map and `llm/` change almost
+  daily, so the comparison would be unchecked on most busy days. Swain
+  proposed dev against dev in standup and Daniel chose it.
 
 ## Revisit if
 
-The guard stops raising false alarms from new cases, or a case-only PR stops
-getting a gp-api preview.
+The guard stops raising false alarms from new cases, or a case starts needing
+code the scout's PR ships alongside it, which dev would not serve.
