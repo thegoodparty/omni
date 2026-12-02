@@ -44,8 +44,9 @@ jobs:
           set -euo pipefail
           base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
           changed=$(git diff --name-only "$base" "$HEAD_SHA")
-          if grep -E '^packages/styleguide/src/(components/.+|[^/]+\.css)$' <<<"$changed" \
-            | grep -vE '\.test\.tsx$' | grep -q .; then
+          styleguide=$(grep -E '^packages/styleguide/src/(components/.+|[^/]+\.css)$' <<<"$changed" \
+            | grep -vE '\.test\.tsx$' || true)
+          if [ -n "$styleguide" ]; then
             echo "post=true" >>"$GITHUB_OUTPUT"
             exit 0
           fi
