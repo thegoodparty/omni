@@ -6,6 +6,7 @@ import {
   VotedStatusSchema,
   SocialAssetKindSchema,
   SocialAssetPlatformSchema,
+  SupportStatusRollupSchema,
   type SocialAssetKind,
   type SocialAssetPlatform,
 } from '../generated/enums'
@@ -300,6 +301,9 @@ export const DoorKnockingDraftStateSchema = z.object({
   filters: z.record(z.string(), z.union([z.boolean(), z.string().max(32)])),
   precincts: z.array(z.string().max(64)).max(1000),
   votedStatus: z.array(VotedStatusSchema),
+  // An accepted recommendation's own clauses, which the pills cannot hold.
+  recommendedPrecincts: z.array(z.string().max(64)).max(1000).optional(),
+  recommendedSupportStatus: z.array(SupportStatusRollupSchema).optional(),
   talkingPoints: z.string().max(DOOR_KNOCKING_TALKING_POINTS_MAX_LENGTH),
   pointsEdited: z.boolean(),
   instructions: z.string().max(2000),

@@ -767,6 +767,40 @@ describe('OutreachDetailsDrawer — draft rows', () => {
     await waitFor(() => expect(deleted).toBe(true))
   })
 
+  it("deletes an office's walk draft through the Serve route", async () => {
+    const walkDraftRow = {
+      ...draftRow,
+      outreachType: 'nativeDoorKnocking',
+      name: 'Saturday walk',
+    } as HistoryRow
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: { ...walkDraftRow, draftState: null } as unknown as OutreachDetail,
+    })
+    let deleted = false
+    api.mock('DELETE /v1/outreach/serve/drafts/:id', () => {
+      deleted = true
+      return { status: 200, data: undefined }
+    })
+    render(
+      <OutreachDetailsDrawer
+        row={walkDraftRow}
+        onOpenChange={vi.fn()}
+        isServe
+        onResumeDraft={vi.fn()}
+      />,
+    )
+
+    await screen.findByRole('button', { name: 'Finish outreach' })
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete' }),
+    )
+
+    await waitFor(() => expect(deleted).toBe(true))
+  })
+
   it('holds a closed texting draft disabled and explains why on hover', async () => {
     const user = userEvent.setup()
     const onResumeDraft = vi.fn()

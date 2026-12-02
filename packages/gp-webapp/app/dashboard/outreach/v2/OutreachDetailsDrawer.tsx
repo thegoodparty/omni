@@ -415,7 +415,10 @@ export const OutreachDetailsDrawer = ({
         ? clientRequest('DELETE /v1/outreach/serve/email/:id', {
             id: String(rowId),
           })
-        : isServe && (channel === 'social' || channel === 'phone-bank')
+        : isServe &&
+            (channel === 'social' ||
+              channel === 'phone-bank' ||
+              channel === 'door')
           ? clientRequest('DELETE /v1/outreach/serve/drafts/:id', {
               id: String(rowId),
             })

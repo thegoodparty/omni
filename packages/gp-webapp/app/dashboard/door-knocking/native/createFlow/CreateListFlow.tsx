@@ -707,10 +707,12 @@ export default function CreateListFlow({
   // in the `save` mutation below rather than expressed as pills. Cleared
   // whenever the draft stops being that recommendation: a real saved list is
   // picked, or a pill is hand-edited.
-  const [recommendedPrecincts, setRecommendedPrecincts] = useState<string[]>([])
+  const [recommendedPrecincts, setRecommendedPrecincts] = useState<string[]>(
+    resumed?.recommendedPrecincts ?? [],
+  )
   const [recommendedSupportStatus, setRecommendedSupportStatus] = useState<
     SupportStatusRollup[]
-  >([])
+  >(resumed?.recommendedSupportStatus ?? [])
   const [recommendedMeta, setRecommendedMeta] = useState<{
     variant: RecommendedListVariant
     intent: RecommendedListIntent
@@ -1369,6 +1371,10 @@ export default function CreateListFlow({
           filters,
           precincts,
           votedStatus,
+          ...(recommendedPrecincts.length ? { recommendedPrecincts } : {}),
+          ...(recommendedSupportStatus.length
+            ? { recommendedSupportStatus }
+            : {}),
           talkingPoints,
           pointsEdited: pointsManuallyEdited,
           instructions,

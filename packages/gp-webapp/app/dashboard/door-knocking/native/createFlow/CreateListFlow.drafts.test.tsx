@@ -255,6 +255,40 @@ describe('CreateListFlow drafts', () => {
     expect(screen.getByLabelText('Name')).toHaveValue('Saturday walk')
   })
 
+  it("keeps an accepted recommendation's precincts and support status", async () => {
+    const updates: unknown[] = []
+    api.mock('PUT /v1/outreach/drafts/:id', ({ body }) => {
+      updates.push(body)
+      return { status: 200, data: createdDraft }
+    })
+    const onClose = vi.fn()
+    const state = draftState({
+      savedListId: null,
+      filters: { precincts: true, supportStatus: true },
+      recommendedPrecincts: ['P-12'],
+      recommendedSupportStatus: ['undecided'],
+    })
+    render(
+      <CreateListFlow
+        {...baseProps}
+        step="name"
+        savesDrafts
+        onClose={onClose}
+        resumeDraft={draftDetail(state)}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(updates[0]).toMatchObject({
+      draftState: {
+        recommendedPrecincts: ['P-12'],
+        recommendedSupportStatus: ['undecided'],
+      },
+    })
+  })
+
   it('finishes the draft with the anchor turf it creates', async () => {
     const turfs: unknown[] = []
     api.mock('POST /v1/door-knocking/turfs', ({ body }) => {
