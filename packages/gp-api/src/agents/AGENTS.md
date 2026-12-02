@@ -29,9 +29,6 @@ conversation: no stages. Chat agents stay on `src/chats` for now.
 Agents live with their product: `trending_issues` is
 `src/communityIssues/trendingIssuesAgent/`, `top_community_issues` is
 `src/communityIssues/topCommunityIssuesAgent/`, `meeting_schedule` is
-Agents live with their product: `trending_issues` is
-`src/communityIssues/trendingIssuesAgent/`, `top_community_issues` is
-`src/communityIssues/topCommunityIssuesAgent/`, `meeting_schedule` is
 `src/meetings/meetingScheduleAgent/`, `campaign_tracker_tasks` is
 `src/campaigns/campaignTracker/campaignTrackerTasksAgent/`,
 `compliance_setup` is `src/campaigns/tcrCompliance/complianceSetupAgent/`,
