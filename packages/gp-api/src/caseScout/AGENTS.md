@@ -5,9 +5,9 @@ cases. Each night it reads the day's chats, scores each session on Opus, drafts
 a fictional case for the worst ones, runs every draft through the PII gate, and
 hands the night's de-identified cases to the Delegate swarm, which writes them
 into the code-form chat suites and opens the PR. A prod batch's PR merges
-itself once its checks pass and the review bot approves; a dev batch's PR
-is a draft that never merges. Design: the Universal Judge Case Iteration
-TDD; decision record:
+itself once every case it adds is stable and the review bot approves; a dev
+batch's PR is a draft that never merges (§ How a case PR merges). Design:
+the Universal Judge Case Iteration TDD; decision record:
 `docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`.
 
 **On in dev and prod, and both send to Delegate.** Nothing runs unless
@@ -234,6 +234,23 @@ it locally: `docs/agent-evals.md` § The case stability check. Decision record:
   posted. A non-2xx answer, a network error or a 30-second timeout, a failed
   Slack note or a marker that would move backwards throws, so the job
   retries and finally dead-letters, which pages. A retry reposts the note.
+
+## How a case PR merges
+
+- Delegate opens a prod batch's PR ready for review, and a dev batch's as a
+  draft with `[dev]` in the title that never merges.
+- It turns on GitHub auto-merge (merge commit) only after the Case stability
+  check's comment reports every case the PR adds stable.
+- A flaky case is removed in a new commit and the rest are checked again. If
+  no case is left, the PR closes.
+- An unchecked case stays in the PR and blocks auto-merge.
+- Each flaky or unchecked case is posted to Slack: #product-chats-digest for
+  prod, #bot-dev for dev.
+- The review bot reviews and approves non-draft PRs from Delegate's app (as on
+  #4206 and #4181), which gives main its one required approval.
+
+Decision records: `docs/adr/2026-11-30-case-scout-prod-prs-merge-automatically.md`
+and `docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`.
 
 ## Spend
 
