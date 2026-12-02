@@ -189,7 +189,7 @@ the one that matters. The events table is `dbt.stg_airbyte_source__amplitude_api
       it is alone because CI full-refreshes everything downstream of a changed mart
       (the 1,720 nodes above). It does not gate the omni PR.
    4. **omni PR**, from a fresh worktree off `origin/main`, after the sem PR merges:
-      - **Refresh the OKR copy first:** `npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/sem-anchors.ts" refresh-vendored`
+      - **Refresh the OKR copy first:** `uv run python sem_anchors.py refresh-vendored`
         writes the merged sem files into `instrumentation_data/sem/` (the scheduled run
         does the same twice a week). Then
         `test_committed_registry_has_no_case_1_drift_against_the_okr_copy` lists every

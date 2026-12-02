@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve as resolvePath } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import {
   APP as WEB_APP,
   ReachIndex,
@@ -16,6 +16,29 @@ import {
   type Reach,
 } from './event-reach'
 import { extractRefs, type FileRefs } from './guard-refs'
+import {
+  API_REGISTRY,
+  GitTree,
+  GuardError,
+  PROVENANCE,
+  REPO_ROOT,
+  SEM_DIR,
+  VENDORED_DIR,
+  VENDORED_NAMES,
+  WATCHLIST,
+  WEB_REGISTRY,
+  WorkTree,
+  dictTree,
+  loadVendoredAnchors,
+  parseAnchors,
+  parseEventsMap,
+  parseProvenance,
+  parseVendoredTexts,
+  resolve,
+  type AnchorLeg,
+  type Registries,
+  type Tree,
+} from './guard-inputs'
 import {
   applyIntents,
   applyRelabels,
@@ -33,32 +56,34 @@ import {
   type Row,
   type Watchlist,
 } from './ledger'
-import {
-  loadVendoredAnchors,
-  parseVendoredTexts,
-  VENDORED_DIR,
-  VENDORED_NAMES,
-} from './sem-anchors'
-import { parseEventsMap } from './amplitude-event-provenance-backfill'
-import { runChoiceJudge } from './choice-judge'
 import { diffAnalyticsEvents } from '../analytics-event-diff'
 
 // The detector lives at scripts/analytics-event-diff.ts and is owned by its own lane, so
 // its change shape is read off the function rather than re-declared here.
 type Change = ReturnType<typeof diffAnalyticsEvents>[number]
 
-const HERE = dirname(fileURLToPath(import.meta.url))
-export const REPO_ROOT = resolvePath(HERE, '..', '..')
-export const WEB_REGISTRY = 'packages/gp-webapp/helpers/analyticsHelper.ts'
-export const API_REGISTRY =
-  'packages/gp-api/src/vendors/segment/segment.types.ts'
-export const WATCHLIST =
-  'packages/runbooks/scripts/python/monitored_events.yaml'
-export const PROVENANCE =
-  'packages/runbooks/scripts/python/instrumentation_data/amplitude_event_provenance.csv'
-export const SEM_DIR =
-  'packages/runbooks/scripts/python/instrumentation_data/sem'
-export { PRODUCT_MAP }
+export {
+  API_REGISTRY,
+  GitTree,
+  GuardError,
+  PRODUCT_MAP,
+  PROVENANCE,
+  REPO_ROOT,
+  SEM_DIR,
+  VENDORED_DIR,
+  VENDORED_NAMES,
+  WATCHLIST,
+  WEB_REGISTRY,
+  WorkTree,
+  dictTree,
+  loadVendoredAnchors,
+  parseAnchors,
+  parseEventsMap,
+  parseVendoredTexts,
+  resolve,
+  type AnchorLeg,
+  type Tree,
+}
 // GitHub rejects an issue comment over 65,536 characters; leave room for the shadow-mode
 // rewrite and the truncation note.
 export const COMMENT_LIMIT = 60_000
@@ -102,127 +127,10 @@ export const E2E_DIR = 'packages/gp-webapp/e2e-tests/'
 // Specs name events as literals: e2e-tests cannot import the app's EVENTS registry.
 const EXPECT_EVENT = /\bexpectEvent\(\s*(['"`])([^'"`]+)\1/g
 
-export class GuardError extends Error {}
-
-export type Tree = {
-  paths: () => Set<string>
-  readMany: (paths: Iterable<string>) => Map<string, string>
-  /** What `analytics-event-diff.ts` diffs. A fixture tree names a revision pair some
-   * other caller set up; only a git tree knows its own. */
-  ref: string
-  cwd: string
-}
-
-export const dictTree = (
-  files: Record<string, string>,
-  ref = '',
-  cwd = REPO_ROOT,
-): Tree => {
-  const known = new Map(Object.entries(files))
-  return {
-    ref,
-    cwd,
-    paths: () => new Set(known.keys()),
-    readMany: (wanted) => {
-      const out = new Map<string, string>()
-      for (const path of wanted) {
-        const text = known.get(path)
-        if (text !== undefined) out.set(path, text)
-      }
-      return out
-    },
-  }
-}
-
-const git = (repo: string, args: string[], input?: string) =>
+const git = (repo: string, args: string[]) =>
   execFileSync('git', ['-C', repo, ...args], {
-    input,
     maxBuffer: 512 * 1024 * 1024,
   })
-
-export class GitTree implements Tree {
-  private readonly repo: string
-  readonly ref: string
-  private readonly known: Set<string>
-
-  get cwd() {
-    return this.repo
-  }
-
-  constructor(repo: string, ref: string) {
-    this.repo = repo
-    this.ref = ref
-    this.known = new Set(
-      git(repo, ['ls-tree', '-r', '--name-only', ref])
-        .toString()
-        .split('\n')
-        .filter(Boolean),
-    )
-  }
-
-  paths() {
-    return this.known
-  }
-
-  readMany(wanted: Iterable<string>) {
-    const list = [...wanted].filter((path) => this.known.has(path))
-    const out = new Map<string, string>()
-    if (!list.length) return out
-    const raw = git(
-      this.repo,
-      ['cat-file', '--batch'],
-      list.map((path) => `${this.ref}:${path}\n`).join(''),
-    )
-    let pos = 0
-    for (const path of list) {
-      const end = raw.indexOf(0x0a, pos)
-      if (end < 0) break
-      const header = raw.subarray(pos, end).toString()
-      pos = end + 1
-      if (header.endsWith(' missing')) continue
-      const size = Number(header.split(' ')[2])
-      out.set(path, raw.subarray(pos, pos + size).toString('utf8'))
-      pos += size + 1
-    }
-    return out
-  }
-}
-
-export class WorkTree implements Tree {
-  private readonly root: string
-  private readonly known: Set<string>
-
-  readonly ref = 'HEAD'
-  readonly cwd: string
-
-  constructor(root: string) {
-    this.root = root
-    this.cwd = root
-    const listed = git(root, [
-      'ls-files',
-      '--cached',
-      '--others',
-      '--exclude-standard',
-    ])
-      .toString()
-      .split('\n')
-      .filter(Boolean)
-    this.known = new Set(listed.filter((path) => existsSync(join(root, path))))
-  }
-
-  paths() {
-    return this.known
-  }
-
-  readMany(wanted: Iterable<string>) {
-    const out = new Map<string, string>()
-    for (const path of wanted) {
-      if (!this.known.has(path)) continue
-      out.set(path, readFileSync(join(this.root, path), 'utf8'))
-    }
-    return out
-  }
-}
 
 const inScope = (path: string) =>
   SCAN_ROOTS.some((root) => path.startsWith(root)) &&
@@ -296,67 +204,6 @@ export const hubspotProtected = (text: string) => {
   return out
 }
 
-const RESOLVE_SUFFIXES = [
-  '',
-  '.ts',
-  '.tsx',
-  '.js',
-  '.jsx',
-  '/index.ts',
-  '/index.tsx',
-  '/index.js',
-  '/index.jsx',
-]
-
-export const resolve = (
-  importer: string,
-  spec: string,
-  paths: Set<string>,
-): string | null => {
-  const root = importer.split('/').slice(0, 2).join('/')
-  let candidates: string[]
-  if (spec.startsWith('.')) {
-    candidates = [normalizePath(joinPosix(dirnamePosix(importer), spec))]
-  } else if (spec.startsWith('@/')) {
-    candidates = [`${root}/src/${spec.slice(2)}`, `${root}/${spec.slice(2)}`]
-  } else if (spec.startsWith('@shared/')) {
-    candidates = [
-      `packages/gp-webapp/app/shared/${spec.slice('@shared/'.length)}`,
-    ]
-  } else {
-    candidates = [`${root}/${spec}`, `${root}/src/${spec}`]
-  }
-  for (const candidate of candidates) {
-    for (const suffix of RESOLVE_SUFFIXES) {
-      if (paths.has(candidate + suffix)) return candidate + suffix
-    }
-  }
-  return null
-}
-
-const joinPosix = (base: string, rest: string) =>
-  base ? `${base}/${rest}` : rest
-
-const dirnamePosix = (path: string) => path.split('/').slice(0, -1).join('/')
-
-const normalizePath = (path: string) => {
-  const absolute = path.startsWith('/')
-  const parts: string[] = []
-  for (const part of path.split('/')) {
-    if (!part || part === '.') continue
-    if (part === '..') {
-      if (parts.length && parts.at(-1) !== '..') parts.pop()
-      else if (!absolute) parts.push('..')
-      continue
-    }
-    parts.push(part)
-  }
-  const joined = parts.join('/')
-  return absolute ? '/' + joined : joined || '.'
-}
-
-export type Registries = { web: Map<string, string>; api: Map<string, string> }
-
 export type Snapshot = {
   ref: string
   cwd: string
@@ -377,50 +224,6 @@ export type Snapshot = {
   filesFor: (name: string) => Map<string, number>
   count: (name: string) => number
   importers: (target: string) => string[]
-}
-
-const parseCsv = (text: string): Row[] => {
-  const rows: string[][] = []
-  let row: string[] = []
-  let field = ''
-  let quoted = false
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i]
-    if (quoted) {
-      if (char === '"') {
-        if (text[i + 1] === '"') {
-          field += '"'
-          i += 1
-        } else quoted = false
-      } else field += char
-      continue
-    }
-    if (char === '"') quoted = true
-    else if (char === ',') {
-      row.push(field)
-      field = ''
-    } else if (char === '\n') {
-      row.push(field)
-      rows.push(row)
-      row = []
-      field = ''
-    } else if (char !== '\r') field += char
-  }
-  if (field || row.length) {
-    row.push(field)
-    rows.push(row)
-  }
-  const [header, ...body] = rows
-  if (!header) return []
-  return body
-    .filter((values) => values.length > 1 || values[0])
-    .map((values) => {
-      const record: Row = {}
-      header.forEach((key, index) => {
-        record[key] = values[index]
-      })
-      return record
-    })
 }
 
 export const buildSnapshot = (tree: Tree): Snapshot => {
@@ -447,9 +250,7 @@ export const buildSnapshot = (tree: Tree): Snapshot => {
     PRODUCT_MAP,
   ])
   const apiText = texts.get(API_REGISTRY) ?? ''
-  const provenanceRows = parseCsv(texts.get(PROVENANCE) ?? '').filter(
-    (row) => row.event_type,
-  )
+  const provenance = parseProvenance(texts.get(PROVENANCE) ?? '')
   const registries: Registries = { web: new Map(), api: new Map() }
   for (const [scope, registry] of [
     ['web', WEB_REGISTRY],
@@ -544,15 +345,8 @@ export const buildSnapshot = (tree: Tree): Snapshot => {
     registries,
     hubspot: hubspotProtected(apiText),
     watchlist: loaded.watchlist,
-    provenanceEvents: new Set(
-      provenanceRows.map((row) => String(row.event_type)),
-    ),
-    provenanceProducts: new Map(
-      provenanceRows.map((row) => [
-        String(row.event_type),
-        (row.product === undefined ? '' : String(row.product)).trim(),
-      ]),
-    ),
+    provenanceEvents: provenance.events,
+    provenanceProducts: provenance.products,
     pageRoutes,
     watchlistError: loaded.error,
     routeTexts,
@@ -610,12 +404,6 @@ export const hubspotWarnings = (base: Snapshot, head: Snapshot): Finding[] =>
         'Check the HubSpot workflow that triggers on it (see segment.types.ts) before merging.',
       ),
     )
-
-export type AnchorLeg = {
-  event: string
-  path?: string | null
-  watched: boolean
-}
 
 /** Event legs are guarded by call site; path legs by the page that serves the path. A
  * path leg like `Viewed` on `/dashboard` is a generic page event, so counting its name
@@ -954,7 +742,6 @@ const GROUPED_TITLES: Record<string, string> = {
   no_event_assertion: 'New event no E2E spec asserts',
   missing_intent: 'New event changed with no intent',
   event_diff_failed: 'Changed-event check did not run',
-  choice_not_recorded: 'New choice not recorded on an event',
 }
 
 export const TITLES = GROUPED_TITLES
@@ -1019,17 +806,6 @@ export const renderMarkdown = (
       `${examined.files_scanned} files; traced ${examined.surface_traced ?? 0} webapp ` +
       `events to their pages. OKR definitions as of ${examined.sem_copy_date ?? 'None'}._`,
   ]
-  const judged = examined.choice_judge
-  if (judged && judged.status !== 'ok' && judged.status !== 'no-candidates') {
-    footer.push(
-      `_Choice check did not run (${judged.status}); ` +
-        `${judged.candidates} choice-shaped files unchecked._`,
-    )
-  } else if (judged && judged.candidates) {
-    footer.push(
-      `_Choice check judged ${judged.candidates} choice-shaped files._`,
-    )
-  }
   if (examined.unmatched_path_legs.length) {
     footer.push(
       '_Path legs with no matching page (not guarded): ' +
@@ -1418,12 +1194,6 @@ const errorName = (error: unknown) =>
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
 
-export const CHOICE_FIX =
-  'Put the chosen value as a property on the event this flow already fires (its ' +
-  '`Created` or `Completed`), the way robocall carries `purpose`, and assert it in the ' +
-  "flow's E2E spec. Not a new event per option. If this choice does not change what " +
-  'the product produces, say so in the PR body.'
-
 export type CliOptions = {
   base: string
   head: string | null
@@ -1431,64 +1201,26 @@ export type CliOptions = {
   json: string | null
   markdown: string | null
   summary: string | null
-  extraLeg: string[]
-  judgeChoices: boolean
 }
 
-export const runCheck = async (options: CliOptions): Promise<LedgerReport> => {
+export const runCheck = async (
+  options: CliOptions,
+): Promise<LedgerReport> => {
   const repo = options.repo
   const baseTree = new GitTree(repo, options.base)
-  const [loadedAnchors, semDate] = loadBaseAnchors(baseTree)
-  const anchors: Record<string, AnchorLeg[]> = {}
-  for (const [metric, legs] of Object.entries(loadedAnchors)) {
-    anchors[metric] = [...legs]
-  }
-  for (const spec of options.extraLeg) {
-    const cut = spec.lastIndexOf('=')
-    const event = spec.slice(0, cut)
-    const metric = spec.slice(cut + 1)
-    const legs = anchors[metric] ?? []
-    anchors[metric] = [...legs, { event, watched: true }]
-  }
+  const [anchors, semDate] = loadBaseAnchors(baseTree)
   const base = buildSnapshot(baseTree)
   const headTree = options.head
     ? new GitTree(repo, options.head)
     : new WorkTree(repo)
   const head = buildSnapshot(headTree)
-  const report = evaluate(
+  return evaluate(
     base,
     head,
     anchors,
     semDate,
     gitRenames(repo, options.base, options.head),
   )
-  if (options.judgeChoices) {
-    const judged = await runChoiceJudge(
-      repo,
-      options.base,
-      options.head,
-      headTree,
-      {
-        apiKey: process.env.ANTHROPIC_API_KEY ?? null,
-      },
-    )
-    report.examined.choice_judge = {
-      status: judged.status,
-      candidates: judged.candidates,
-    }
-    report.warns.push(
-      ...judged.findings.map((verdict) =>
-        finding(
-          'choice_not_recorded',
-          'warn',
-          verdict.choice ?? verdict.id,
-          `\`${verdict.id.startsWith(WEB_APP) ? verdict.id.slice(WEB_APP.length) : verdict.id}\`: ${verdict.reason ?? ''}`,
-          CHOICE_FIX,
-        ),
-      ),
-    )
-  }
-  return report
 }
 
 const USAGE =
@@ -1504,8 +1236,6 @@ const parseArgs = (argv: string[]): CliOptions => {
     json: null,
     markdown: null,
     summary: null,
-    extraLeg: [],
-    judgeChoices: false,
   }
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i]!
@@ -1522,8 +1252,9 @@ const parseArgs = (argv: string[]): CliOptions => {
     else if (arg === '--json') options.json = value()
     else if (arg === '--markdown') options.markdown = value()
     else if (arg === '--summary') options.summary = value()
-    else if (arg === '--extra-leg') options.extraLeg.push(value())
-    else if (arg === '--judge-choices') options.judgeChoices = true
+    // Accepted and ignored: the model-judged choice warning is not part of the
+    // deterministic merge gate. CI still passes the flag, so it must not be an error.
+    else if (arg === '--judge-choices') continue
     else throw new GuardError(`unrecognized arguments: ${arg}\n${USAGE}`)
   }
   if (!options.base) throw new GuardError(USAGE)

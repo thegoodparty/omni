@@ -109,13 +109,14 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
         with:
-          node-version-file: .nvmrc
-          cache: npm
+          version: latest
 
-      - name: Install Dependencies
-        run: npm ci --workspaces=false --ignore-scripts --no-audit
+      - name: Install deps
+        working-directory: packages/runbooks/scripts/python
+        run: uv sync --frozen
 
       # The pre-merge guard (DATA-2432) reads only this committed copy of the OKR
       # definitions, so it never needs the network. The commit step below already adds
@@ -130,7 +131,7 @@ jobs:
         # stderr output also counts as a failure worth surfacing.
         run: |
           set -uo pipefail
-          out=$(npx --no-install tsx ../../../../scripts/analytics-governance/sem-anchors.ts refresh-vendored 2>&1)
+          out=$(uv run --quiet sem_anchors.py refresh-vendored 2>&1)
           status=$?
           if [ "$status" -ne 0 ] || [ -n "$out" ]; then
             msg="Vendored OKR definitions NOT fully refreshed: the pre-merge guard keeps the previous copy until the next successful run."
@@ -142,7 +143,7 @@ jobs:
       - name: Provenance walk (weekly)
         if: github.event.schedule == '0 11 * * 1' || (github.event_name == 'workflow_dispatch' && inputs.walk)
         working-directory: packages/runbooks/scripts/python
-        run: npx --no-install tsx ../../../../scripts/analytics-governance/amplitude-event-provenance-backfill.ts walk
+        run: uv run amplitude_event_provenance_backfill.py walk
 
       # Runs before the health monitor (DATA-2151 Task 6) so its --slack-out run-data
       # file exists in time to be folded into the health digest post below. Also emits
@@ -158,7 +159,7 @@ jobs:
           # "skipped: ANTHROPIC_API_KEY unset" and the run continues (DATA-2151).
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_PRODUCT_ANALYTICS_API_KEY }}
         run: |
-          npx --no-install tsx ../../../../scripts/analytics-governance/instrumentation-gaps.ts --today "$(date -u +%F)" \
+          uv run instrumentation_gaps.py --today "$(date -u +%F)" \
             --slack-out "$RUNNER_TEMP/gap_slack.json"
 
       - name: Health monitor + Slack digest
@@ -180,7 +181,7 @@ jobs:
           # inside the --slack post, so a dry run leaves the gap file written but unread.
           slack=--slack
           if [ "$DRY_RUN" = "true" ]; then slack=; fi
-          npx --no-install tsx ../../../../scripts/analytics-governance/analytics-event-health.ts $slack \
+          uv run analytics_event_health.py $slack \
             --gap-slack "$RUNNER_TEMP/gap_slack.json" \
             --json instrumentation_data/analytics_event_health_report.json
 
@@ -205,7 +206,7 @@ jobs:
           set -euo pipefail
           # Non-fatal must not mean invisible: a failure here stops the shared page
           # refreshing at all, so annotate the run.
-          if ! npx --no-install tsx ../../../../scripts/analytics-governance/event-explorer-snapshot.ts --series \
+          if ! uv run event_explorer_snapshot.py --series \
             -o ../../surfaces/event-explorer/data/event-explorer.json; then
             # A failed write can leave a half-written file, and the commit step stages
             # whatever is on disk, so put the last good copy back.
@@ -226,7 +227,7 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          if ! npx --no-install tsx ../../../../scripts/analytics-governance/surface-drift.ts run; then
+          if ! uv run surface_drift.py run; then
             git checkout -- instrumentation_data/surface_drift.json 2>/dev/null || true
             msg="Surface drift detector failed: the relabel queue keeps its previous state until the next run."
             echo "::warning::$msg"
@@ -248,7 +249,7 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          if ! npx --no-install tsx ../../../../scripts/analytics-governance/governance-console-snapshot.ts \
+          if ! uv run governance_console_snapshot.py \
             -o ../../surfaces/governance-console/data/governance-console.json; then
             git checkout -- ../../surfaces/governance-console/data/governance-console.json
             msg="Event health console snapshot NOT rebuilt: the console keeps its previous data until the next run."

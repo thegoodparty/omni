@@ -1,4 +1,4 @@
-Regenerate the committed Amplitude event git-provenance dataset (the curated summary of instrumentation-related git events in this repo) and open a PR with the refreshed file. This is the fallback/audit path; the instrument-analytics-event skill keeps rows fresh per-PR, and the host repo's `analytics-governance` GitHub Actions workflow runs this walk on a weekly schedule (the scheduled walk is the authoritative writer of the CSV; see that workflow's header for the state story). The engine is `scripts/analytics-governance/amplitude-event-provenance-backfill.ts`; this runbook is the orchestration around it.
+Regenerate the committed Amplitude event git-provenance dataset (the curated summary of instrumentation-related git events in this repo) and open a PR with the refreshed file. This is the fallback/audit path; the instrument-analytics-event skill keeps rows fresh per-PR, and the host repo's `analytics-governance` GitHub Actions workflow runs this walk on a weekly schedule (the scheduled walk is the authoritative writer of the CSV; see that workflow's header for the state story). The engine is `scripts/python/amplitude_event_provenance_backfill.py`; this runbook is the orchestration around it.
 
 ## Prerequisites
 
@@ -10,7 +10,7 @@ Regenerate the committed Amplitude event git-provenance dataset (the curated sum
 1. **Branch.** From an up-to-date `main`, create `chore/refresh-event-provenance-<YYYY-MM-DD>`. Never commit to `main` directly.
 2. **Run the walk** from the repo root:
    ```sh
-   cd packages/runbooks/scripts/python && npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/amplitude-event-provenance-backfill.ts" walk
+   cd packages/runbooks/scripts/python && uv run python amplitude_event_provenance_backfill.py walk
    ```
    It auto-detects: no state file means a full backfill, a state file means an incremental walk of `last_sha..origin/main`. It rewrites `instrumentation_data/amplitude_event_provenance.csv` and `..._state.json`. The walk targets `origin/main` and fetches it first.
 3. **Verify before committing.**

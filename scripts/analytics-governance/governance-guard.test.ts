@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import {
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
   mkdirSync,
@@ -50,6 +51,7 @@ import {
   intentProblems,
   loadWatchlist,
   surfacePaths,
+  type Finding,
   type Report,
 } from './ledger'
 import { loadAll } from 'js-yaml'
@@ -115,7 +117,7 @@ const LEGS: Record<string, AnchorLeg[]> = {
 }
 
 describe('snapshot', () => {
-  it('counts key paths and literals per file', () => {
+  it('counts key paths and literals per file, and nothing else', () => {
     const snap = buildSnapshot(
       tree({
         [`${APPD}dashboard/outreach/Send.tsx`]:
@@ -131,33 +133,36 @@ describe('snapshot', () => {
       [`${APPD}dashboard/door/Walk.tsx`]: 1,
     })
     expect(snap.count('Voter Outreach - Campaign Scheduled')).toBe(2)
+    expect(
+      buildSnapshot(
+        tree({
+          [`${APPD}dashboard/outreach/Send.test.tsx`]:
+            'trackEvent(EVENTS.Outreach.CampaignScheduled)',
+          'packages/gp-webapp/__tests__/x.tsx':
+            'trackEvent(EVENTS.Outreach.CampaignScheduled)',
+        }),
+      ).count('Voter Outreach - Campaign Scheduled'),
+    ).toBe(0)
+    // A web key path in gp-api is a different scope's key, not this event's call site.
+    expect(
+      buildSnapshot(
+        tree({
+          'packages/gp-api/src/x.ts':
+            'track(EVENTS.Outreach.CampaignScheduled)',
+        }),
+      ).count('Voter Outreach - Campaign Scheduled'),
+    ).toBe(0)
   })
 
-  it('does not count tests or the registries as call sites', () => {
-    const snap = buildSnapshot(
-      tree({
-        [`${APPD}dashboard/outreach/Send.test.tsx`]:
-          'trackEvent(EVENTS.Outreach.CampaignScheduled)',
-        'packages/gp-webapp/__tests__/x.tsx':
-          'trackEvent(EVENTS.Outreach.CampaignScheduled)',
-      }),
-    )
-    expect(snap.count('Voter Outreach - Campaign Scheduled')).toBe(0)
-  })
-
-  it('does not count a web key path in gp-api', () => {
-    const snap = buildSnapshot(
-      tree({
-        'packages/gp-api/src/x.ts': 'track(EVENTS.Outreach.CampaignScheduled)',
-      }),
-    )
-    expect(snap.count('Voter Outreach - Campaign Scheduled')).toBe(0)
-  })
-
-  it('reads hubspot-protected names from the backend registry', () => {
+  it('reads the backend registry for hubspot-protected names', () => {
     expect(buildSnapshot(tree({})).hubspot).toEqual(
       new Set(['Candidate Website - Published']),
     )
+    expect(
+      hubspotProtected(
+        "// DO NOT MODIFY\nexport const X = {\n  A: {\n    B: 'Leaf One',\n  },\n}\n",
+      ),
+    ).toEqual(new Set(['Leaf One']))
   })
 
   it('resolves relative and alias importers', () => {
@@ -175,14 +180,22 @@ describe('snapshot', () => {
     ).toEqual([`${APPD}dashboard/page.tsx`, `${APPD}other/page.tsx`])
   })
 
-  it('drops route groups from a page route', () => {
+  it('drops route groups and carries route texts and the product map', () => {
     const snap = buildSnapshot(
       tree({
         [`${APPD}(candidate)/dashboard/page.tsx`]:
-          'export default function P() {}',
+          'export default function P() { return <div/> }',
+        [`${APPD}dashboard/components/Card.tsx`]: 'export const Card = 1',
+        [PRODUCT_MAP]: "name: 'Profile',\n    path: '/dashboard/profile',",
       }),
     )
     expect(snap.pageRoutes.has('/dashboard')).toBe(true)
+    expect([...snap.routeTexts.keys()]).toEqual([
+      `${APPD}(candidate)/dashboard/page.tsx`,
+    ])
+    expect(snap.productMap).toContain('Profile')
+    expect(pageRoute(`${APPD}(x)/dashboard/page.tsx`)).toBe('/dashboard')
+    expect(pageRoute(`${APPD}dashboard/layout.tsx`)).toBeNull()
   })
 
   it('throws when a registry exists but parses to zero events', () => {
@@ -191,7 +204,7 @@ describe('snapshot', () => {
         tree(
           {},
           {
-            web: "export const EVENTS: Record<string, unknown> = {\n  A: 'B',\n}\n",
+            web: 'export const EVENTS = buildRegistry()\n',
           },
         ),
       ),
@@ -207,32 +220,6 @@ describe('snapshot', () => {
       }),
     )
     expect(snap.registries.web.size).toBe(0)
-  })
-
-  it('carries route texts and the product map', () => {
-    const snap = buildSnapshot(
-      tree({
-        [`${APPD}dashboard/page.tsx`]:
-          'export default function P() { return <div/> }',
-        [`${APPD}dashboard/components/Card.tsx`]: 'export const Card = 1',
-        [PRODUCT_MAP]: "name: 'Profile',\n    path: '/dashboard/profile',",
-      }),
-    )
-    expect([...snap.routeTexts.keys()]).toEqual([`${APPD}dashboard/page.tsx`])
-    expect(snap.productMap).toContain('Profile')
-  })
-
-  it('reads a page route and only a page route', () => {
-    expect(pageRoute(`${APPD}(x)/dashboard/page.tsx`)).toBe('/dashboard')
-    expect(pageRoute(`${APPD}dashboard/layout.tsx`)).toBeNull()
-  })
-
-  it('collects hubspot names at leaf or group', () => {
-    expect(
-      hubspotProtected(
-        "// DO NOT MODIFY\nexport const X = {\n  A: {\n    B: 'Leaf One',\n  },\n}\n",
-      ),
-    ).toEqual(new Set(['Leaf One']))
   })
 })
 
@@ -303,6 +290,19 @@ describe('dead listings', () => {
 })
 
 describe('okr legs', () => {
+  const okr = (
+    base: Snapshot,
+    head: Snapshot,
+    renames = new Map<string, string>(),
+  ) =>
+    okrFindings(
+      base,
+      head,
+      watchedLegs(LEGS).events,
+      watchedLegs(LEGS).paths,
+      renames,
+    )
+
   it('guards event legs by call site and path legs separately', () => {
     const [events, paths] = [watchedLegs(LEGS).events, watchedLegs(LEGS).paths]
     expect(Object.fromEntries(events)).toEqual({
@@ -317,13 +317,7 @@ describe('okr legs', () => {
     const cc = 'trackEvent(EVENTS.Outreach.CampaignCompleted)'
     const base = buildSnapshot(tree({ [TASKFLOW]: cc, [MODAL]: cc }))
     const head = buildSnapshot(tree({ [MODAL]: cc }))
-    const [item] = okrFindings(
-      base,
-      head,
-      watchedLegs(LEGS).events,
-      watchedLegs(LEGS).paths,
-      new Map(),
-    )
+    const [item] = okr(base, head)
     expect([item.rule, item.level, item.event]).toStrictEqual([
       'okr_call_site_lost',
       'block',
@@ -337,14 +331,10 @@ describe('okr legs', () => {
   it('does not flag a rename that keeps the count', () => {
     const cc = 'trackEvent(EVENTS.Outreach.CampaignCompleted)'
     const moved = 'packages/gp-webapp/app/dashboard/components/TaskFlowV2.tsx'
-    const base = buildSnapshot(tree({ [TASKFLOW]: cc }))
-    const head = buildSnapshot(tree({ [moved]: cc }))
     expect(
-      okrFindings(
-        base,
-        head,
-        watchedLegs(LEGS).events,
-        watchedLegs(LEGS).paths,
+      okr(
+        buildSnapshot(tree({ [TASKFLOW]: cc })),
+        buildSnapshot(tree({ [moved]: cc })),
         new Map([[TASKFLOW, moved]]),
       ),
     ).toEqual([])
@@ -352,16 +342,9 @@ describe('okr legs', () => {
 
   it('blocks when the page behind a path leg is removed', () => {
     const page = `${APPD}dashboard/page.tsx`
-    const base = buildSnapshot(
-      tree({ [page]: 'export default function P() {}' }),
-    )
-    const head = buildSnapshot(tree({}))
-    const [item] = okrFindings(
-      base,
-      head,
-      watchedLegs(LEGS).events,
-      watchedLegs(LEGS).paths,
-      new Map(),
+    const [item] = okr(
+      buildSnapshot(tree({ [page]: 'export default function P() {}' })),
+      buildSnapshot(tree({})),
     )
     expect([item.rule, item.event]).toStrictEqual([
       'okr_page_removed',
@@ -372,18 +355,9 @@ describe('okr legs', () => {
   it('blocks when an okr call-site file is no longer imported', () => {
     const page = `${APPD}dashboard/door-knocking/page.tsx`
     const cc = 'trackEvent(EVENTS.Outreach.CampaignCompleted)'
-    const base = buildSnapshot(
-      tree({ [page]: "import Walk from './Walk'", [DOOR]: cc }),
-    )
-    const head = buildSnapshot(
-      tree({ [page]: 'export default function P() {}', [DOOR]: cc }),
-    )
-    const [item] = okrFindings(
-      base,
-      head,
-      watchedLegs(LEGS).events,
-      watchedLegs(LEGS).paths,
-      new Map(),
+    const [item] = okr(
+      buildSnapshot(tree({ [page]: "import Walk from './Walk'", [DOOR]: cc })),
+      buildSnapshot(tree({ [page]: 'export default function P() {}', [DOOR]: cc })),
     )
     expect([item.rule, item.event]).toStrictEqual([
       'okr_file_unused',
@@ -395,17 +369,9 @@ describe('okr legs', () => {
     const page = `${APPD}dashboard/door-knocking/page.tsx`
     const moved = `${APPD}dashboard/door-knocking/WalkV2.tsx`
     const cc = 'trackEvent(EVENTS.Outreach.CampaignCompleted)'
-    const base = buildSnapshot(
-      tree({ [page]: "import Walk from './Walk'", [DOOR]: cc }),
-    )
-    const head = buildSnapshot(
-      tree({ [page]: 'export default function P() {}', [moved]: cc }),
-    )
-    const [item] = okrFindings(
-      base,
-      head,
-      watchedLegs(LEGS).events,
-      watchedLegs(LEGS).paths,
+    const [item] = okr(
+      buildSnapshot(tree({ [page]: "import Walk from './Walk'", [DOOR]: cc })),
+      buildSnapshot(tree({ [page]: 'export default function P() {}', [moved]: cc })),
       new Map([[DOOR, moved]]),
     )
     expect(item.detail.startsWith(moved)).toBe(true)
@@ -414,16 +380,13 @@ describe('okr legs', () => {
 
   it('offers the choice placeholder when the event still fires elsewhere', () => {
     const cc = 'trackEvent(EVENTS.Outreach.CampaignCompleted)'
-    const base = buildSnapshot(tree({ [TASKFLOW]: cc, [MODAL]: cc }))
-    const head = buildSnapshot(tree({ [MODAL]: cc }))
-    const [item] = okrFindings(
-      base,
-      head,
-      watchedLegs(LEGS).events,
-      watchedLegs(LEGS).paths,
-      new Map(),
+    const [item] = okr(
+      buildSnapshot(tree({ [TASKFLOW]: cc, [MODAL]: cc })),
+      buildSnapshot(tree({ [MODAL]: cc })),
     )
     expect(item.fix).toContain(CHOOSE_INTENT)
+    // Nothing gained a call site, so no moved row is offered either.
+    expect(item.fix).not.toContain('intent: moved')
   })
 
   it('offers retire_activity only with no call site left', () => {
@@ -437,42 +400,24 @@ describe('okr legs', () => {
     const section = `${APPD}dashboard/plan/Section.tsx`
     const hook = `${APPD}dashboard/plan/useCompleteTask.tsx`
     const cc = 'trackEvent(EVENTS.Outreach.CampaignCompleted)'
-    const base = buildSnapshot(tree({ [section]: cc }))
-    const head = buildSnapshot(
-      tree({ [section]: "import { t } from './useCompleteTask'", [hook]: cc }),
-    )
-    const [item] = okrFindings(
-      base,
-      head,
-      watchedLegs(LEGS).events,
-      watchedLegs(LEGS).paths,
-      new Map(),
+    const [item] = okr(
+      buildSnapshot(tree({ [section]: cc })),
+      buildSnapshot(
+        tree({ [section]: "import { t } from './useCompleteTask'", [hook]: cc }),
+      ),
     )
     expect(item.fix.startsWith('Moved the call into another file')).toBe(true)
     expect(item.fix).toContain(`intent: moved, to: "${hook}"`)
   })
-
-  it('does not offer moved when no file gained a call site', () => {
-    const cc = 'trackEvent(EVENTS.Outreach.CampaignCompleted)'
-    const base = buildSnapshot(tree({ [TASKFLOW]: cc, [MODAL]: cc }))
-    const head = buildSnapshot(tree({ [MODAL]: cc }))
-    const [item] = okrFindings(
-      base,
-      head,
-      watchedLegs(LEGS).events,
-      watchedLegs(LEGS).paths,
-      new Map(),
-    )
-    expect(item.fix).not.toContain('intent: moved')
-  })
 })
 
 describe('surface paths and watchlist', () => {
+  const surfaceWl = (id: string, path: string, label = 'x') =>
+    `behaviors:\n  - id: ${id}\n    surfaces:\n      - path: ${path}\n` +
+    `        label: ${label}\nintents: []\n`
+
   it('blocks a surface path this change deletes', () => {
-    const watchlist =
-      'behaviors:\n  - id: b\n    surfaces:\n      - path: ' +
-      SEND +
-      '\n        label: x\n        instrumented_by: ["Settings - Saved"]\nintents: []\n'
+    const watchlist = surfaceWl('b', SEND)
     const base = buildSnapshot(tree({ [SEND]: 'x' }, { watchlist }))
     const head = buildSnapshot(tree({}, { watchlist }))
     const [item] = staleSurfacePaths(base, head)
@@ -484,23 +429,21 @@ describe('surface paths and watchlist', () => {
   })
 
   it('does not block a surface path already stale on main', () => {
-    const watchlist =
-      'behaviors:\n  - id: b\n    surfaces:\n      - path: packages/gp-webapp/gone.tsx\n' +
-      '        label: x\nintents: []\n'
-    const base = buildSnapshot(tree({}, { watchlist }))
+    const watchlist = surfaceWl('b', 'packages/gp-webapp/gone.tsx')
     expect(
-      staleSurfacePaths(base, buildSnapshot(tree({}, { watchlist }))),
+      staleSurfacePaths(
+        buildSnapshot(tree({}, { watchlist })),
+        buildSnapshot(tree({}, { watchlist })),
+      ),
     ).toEqual([])
   })
 
-  it('names the behavior and label on a stale surface', () => {
-    const watchlist =
-      'behaviors:\n  - id: outreach_sent\n    surfaces:\n      - path: ' +
-      SEND +
-      '\n        label: Text send\nintents: []\n'
-    const base = buildSnapshot(tree({ [SEND]: 'x' }, { watchlist }))
-    const head = buildSnapshot(tree({}, { watchlist }))
-    const [item] = staleSurfacePaths(base, head)
+  it('names the behavior, label and fix on a stale surface', () => {
+    const watchlist = surfaceWl('outreach_sent', SEND, 'Text send')
+    const [item] = staleSurfacePaths(
+      buildSnapshot(tree({ [SEND]: 'x' }, { watchlist })),
+      buildSnapshot(tree({}, { watchlist })),
+    )
     expect(item.event).toBe('outreach_sent')
     expect(item.detail).toContain('Text send')
     expect(item.fix).toBe(
@@ -511,29 +454,17 @@ describe('surface paths and watchlist', () => {
 
   it('counts a directory surface as present by its files', () => {
     const story = 'packages/gp-webapp/app/dashboard/story'
-    const watchlist =
-      'behaviors:\n  - id: b\n    surfaces:\n      - path: ' +
-      story +
-      '\n        label: x\nintents: []\n'
-    const base = buildSnapshot(
-      tree({ [`${story}/Page.tsx`]: 'x' }, { watchlist }),
+    const watchlist = surfaceWl('b', story)
+    const files = { [`${story}/Page.tsx`]: 'x' }
+    const [item] = staleSurfacePaths(
+      buildSnapshot(tree(files, { watchlist })),
+      buildSnapshot(tree({}, { watchlist })),
     )
-    const head = buildSnapshot(tree({}, { watchlist }))
-    const [item] = staleSurfacePaths(base, head)
     expect([item.rule, item.level]).toStrictEqual([
       'stale_surface_path',
       'block',
     ])
     expect(item.detail).toContain(story)
-  })
-
-  it('does not call a directory surface stale when it is present on both sides', () => {
-    const story = 'packages/gp-webapp/app/dashboard/story'
-    const watchlist =
-      'behaviors:\n  - id: b\n    surfaces:\n      - path: ' +
-      story +
-      '\n        label: x\nintents: []\n'
-    const files = { [`${story}/Page.tsx`]: 'x' }
     expect(
       staleSurfacePaths(
         buildSnapshot(tree(files, { watchlist })),
@@ -581,6 +512,11 @@ describe('surface paths and watchlist', () => {
 })
 
 describe('new keys', () => {
+  const opened = WEB_REG.replace(
+    "    Saved: 'Settings - Saved',\n",
+    "    Saved: 'Settings - Saved',\n    Opened: 'Settings - Opened',\n",
+  )
+
   it('warns on a new key with a colon in its name', () => {
     const web = WEB_REG.replace(
       "    Saved: 'Settings - Saved',\n",
@@ -598,10 +534,6 @@ describe('new keys', () => {
   })
 
   it('warns when a new event has a provenance row but no product label', () => {
-    const opened = WEB_REG.replace(
-      "    Saved: 'Settings - Saved',\n",
-      "    Saved: 'Settings - Saved',\n    Opened: 'Settings - Opened',\n",
-    )
     const base = buildSnapshot(
       tree({}, { provenance: 'event_type,product\nSettings - Saved,\n' }),
     )
@@ -615,21 +547,13 @@ describe('new keys', () => {
         },
       ),
     )
-    const warnings = newKeyWarnings(base, head)
-    expect(warnings.map((item) => [item.rule, item.level, item.event])).toEqual(
-      [['no_product_label', 'warn', 'Settings - Opened']],
+    expect(newKeyWarnings(base, head).map((item) => [item.rule, item.event])).toEqual(
+      [['no_product_label', 'Settings - Opened']],
     )
   })
 
-  it('is quiet when the new event has a product', () => {
-    const opened = WEB_REG.replace(
-      "    Saved: 'Settings - Saved',\n",
-      "    Saved: 'Settings - Saved',\n    Opened: 'Settings - Opened',\n",
-    )
-    const base = buildSnapshot(
-      tree({}, { provenance: 'event_type,product\nSettings - Saved,\n' }),
-    )
-    const head = buildSnapshot(
+  it('is quiet when the new event has a product or no row at all', () => {
+    const labelled = buildSnapshot(
       tree(
         {},
         {
@@ -639,14 +563,7 @@ describe('new keys', () => {
         },
       ),
     )
-    expect(newKeyWarnings(base, head)).toEqual([])
-  })
-
-  it('is quiet when a new event has no provenance row at all', () => {
-    const opened = WEB_REG.replace(
-      "    Saved: 'Settings - Saved',\n",
-      "    Saved: 'Settings - Saved',\n    Opened: 'Settings - Opened',\n",
-    )
+    expect(newKeyWarnings(buildSnapshot(tree({})), labelled)).toEqual([])
     expect(
       newKeyWarnings(
         buildSnapshot(tree({})),
@@ -838,25 +755,32 @@ const okrFinding = () =>
   )
 
 describe('intent ledger', () => {
-  it('clears an okr finding with a row added in this change', () => {
-    const base = buildSnapshot(tree({}, { watchlist: wl('') }))
-    const head = buildSnapshot(tree({}, { watchlist: wl(ROW) }))
-    const applied = applyIntents([okrFinding()], base, head)
+  const snap = (rows: string) =>
+    buildSnapshot(tree({}, { watchlist: wl(rows) }))
+  const rules = (applied: { remaining: Finding[] }) =>
+    applied.remaining.map((item) => item.rule).sort()
+
+  it('clears a finding only with a row added in this change', () => {
+    const applied = applyIntents([okrFinding()], snap(''), snap(ROW))
     expect(applied.remaining).toEqual([])
     expect(applied.cleared).toHaveLength(1)
-  })
-
-  it('does not let a row already on main clear a new finding', () => {
-    const base = buildSnapshot(tree({}, { watchlist: wl(ROW) }))
-    const applied = applyIntents(
-      [okrFinding()],
-      base,
-      buildSnapshot(tree({}, { watchlist: wl(ROW) })),
+    // A row already on main is not a decision about this change.
+    const stale = applyIntents([okrFinding()], snap(ROW), snap(ROW))
+    expect(rules(stale)).toEqual(['okr_call_site_lost'])
+    expect(stale.cleared).toEqual([])
+    // Rewording an old row's reason or date is not a new decision either.
+    const edited = wl(
+      ROW.replace('Scheduling flow retired', 'Scheduling flow retired in Q3').replace(
+        '2026-10-01',
+        '2026-10-02',
+      ),
     )
-    expect(applied.remaining.map((item) => item.rule)).toEqual([
-      'okr_call_site_lost',
-    ])
-    expect(applied.cleared).toEqual([])
+    const reworded = applyIntents([okrFinding()], snap(ROW), snap(edited))
+    expect(reworded.cleared).toEqual([])
+    expect(rules(reworded)).toEqual(['okr_call_site_lost'])
+    expect(applyIntents([okrFinding()], snap(''), snap(ROW)).remaining).toEqual(
+      [],
+    )
   })
 
   it('needs one row per metric of a shared leg', () => {
@@ -868,40 +792,27 @@ describe('intent ledger', () => {
       'fix',
       ['win_activated_users', 'win_product_output_users'],
     )
-    const base = buildSnapshot(tree({}, { watchlist: wl('') }))
-    const head = buildSnapshot(tree({}, { watchlist: wl(ROW) }))
-    expect(
-      applyIntents([shared], base, head).remaining.map((item) => item.rule),
-    ).toEqual(['okr_call_site_lost'])
+    expect(rules(applyIntents([shared], snap(''), snap(ROW)))).toEqual([
+      'okr_call_site_lost',
+    ])
   })
 
-  it('refuses a successor with no call site', () => {
-    const row =
+  it('refuses an invalid row instead of clearing with it', () => {
+    const successor =
       '  - {metric: win_activated_users, event: "Voter Outreach - Campaign Completed", ' +
       'intent: successor, successor: "Outreach - Campaign Completed", reason: "renamed", date: "2026-10-01"}\n'
-    const base = buildSnapshot(tree({}, { watchlist: wl('') }))
-    const head = buildSnapshot(tree({}, { watchlist: wl(row) }))
     expect(
-      applyIntents([okrFinding()], base, head)
-        .remaining.map((item) => item.rule)
-        .sort(),
+      rules(applyIntents([okrFinding()], snap(''), snap(successor))),
     ).toEqual(['invalid_intent', 'okr_call_site_lost'])
-  })
-
-  it('refuses a row missing its reason', () => {
-    const row =
+    const reasonless =
       '  - {metric: win_activated_users, event: "Voter Outreach - Campaign Completed", ' +
       'intent: retire_activity, reason: "", date: "2026-10-01"}\n'
-    const base = buildSnapshot(tree({}, { watchlist: wl('') }))
-    const head = buildSnapshot(tree({}, { watchlist: wl(row) }))
-    expect(
-      applyIntents([], base, head).remaining.map((item) => item.rule),
-    ).toEqual(['invalid_intent'])
+    expect(rules(applyIntents([], snap(''), snap(reasonless)))).toEqual([
+      'invalid_intent',
+    ])
   })
 
-  it('does not clear a dead listing with a metric row', () => {
-    const base = buildSnapshot(tree({}, { watchlist: wl('') }))
-    const head = buildSnapshot(tree({}, { watchlist: wl(ROW) }))
+  it('clears a dead listing only with a metric-less not_a_change row', () => {
     const dead = finding(
       'dead_listing',
       'block',
@@ -910,91 +821,49 @@ describe('intent ledger', () => {
       'fix',
     )
     expect(
-      applyIntents([dead], base, head)
+      applyIntents([dead], snap(''), snap(ROW))
         .remaining.filter((item) => item.level === 'block')
         .map((item) => item.rule),
     ).toEqual(['dead_listing'])
-  })
-
-  it('clears a dead listing with a metric-less not_a_change row', () => {
+    const escape = finding(
+      'dead_listing',
+      'block',
+      'Settings - Saved',
+      'x',
+      RETIRE_FIX,
+    )
     const row =
       '  - {event: "Settings - Saved", intent: not_a_change, ' +
       'reason: "fired through a dynamic lookup the guard cannot read", date: "2026-10-01"}\n'
-    const dead = finding(
-      'dead_listing',
-      'block',
-      'Settings - Saved',
-      'x',
-      RETIRE_FIX,
-    )
-    const base = buildSnapshot(tree({}, { watchlist: wl('') }))
-    const head = buildSnapshot(tree({}, { watchlist: wl(row) }))
-    const applied = applyIntents([dead], base, head)
-    expect(applied.remaining).toEqual([])
-    expect(applied.cleared).toEqual([dead])
-  })
-
-  it('does not clear a dead listing with a reasonless not_a_change row', () => {
-    const row =
+    const cleared = applyIntents([escape], snap(''), snap(row))
+    expect(cleared.remaining).toEqual([])
+    expect(cleared.cleared).toEqual([escape])
+    const blank =
       '  - {event: "Settings - Saved", intent: not_a_change, reason: "", date: "2026-10-01"}\n'
-    const dead = finding(
+    expect(rules(applyIntents([escape], snap(''), snap(blank)))).toEqual([
       'dead_listing',
-      'block',
-      'Settings - Saved',
-      'x',
-      RETIRE_FIX,
-    )
-    const base = buildSnapshot(tree({}, { watchlist: wl('') }))
-    const head = buildSnapshot(tree({}, { watchlist: wl(row) }))
-    expect(
-      applyIntents([dead], base, head)
-        .remaining.map((item) => item.rule)
-        .sort(),
-    ).toEqual(['dead_listing', 'invalid_intent'])
-  })
-
-  it('allows an intent without a metric for a changed event outside a key metric', () => {
-    const row =
-      '  - {event: "Settings - Saved", intent: retire_activity, reason: "r", date: "2026-10-01"}\n'
-    const base = buildSnapshot(tree({}, { watchlist: wl('') }))
-    const head = buildSnapshot(tree({}, { watchlist: wl(row) }))
-    expect(
-      applyIntents([], base, head, new Map(), new Set(['Settings - Saved']))
-        .remaining,
-    ).toEqual([])
+      'invalid_intent',
+    ])
   })
 
   it('warns on an added row that matches no finding', () => {
-    const base = buildSnapshot(tree({}, { watchlist: wl('') }))
-    const head = buildSnapshot(tree({}, { watchlist: wl(ROW) }))
-    const [item] = applyIntents([], base, head).remaining
+    const [item] = applyIntents([], snap(''), snap(ROW)).remaining
     expect([item.rule, item.level, item.event]).toStrictEqual([
       'intent_unused',
       'warn',
       'Voter Outreach - Campaign Completed',
     ])
-  })
-
-  it('does not warn on a used row', () => {
-    const base = buildSnapshot(tree({}, { watchlist: wl('') }))
-    const head = buildSnapshot(tree({}, { watchlist: wl(ROW) }))
-    expect(applyIntents([okrFinding()], base, head).remaining).toEqual([])
-  })
-
-  it('does not treat an edited old row as a new decision', () => {
-    const edited = wl(
-      ROW.replace(
-        'Scheduling flow retired',
-        'Scheduling flow retired in Q3',
-      ).replace('2026-10-01', '2026-10-02'),
+    expect(applyIntents([okrFinding()], snap(''), snap(ROW)).remaining).toEqual(
+      [],
     )
-    const base = buildSnapshot(tree({}, { watchlist: wl(ROW) }))
-    const head = buildSnapshot(tree({}, { watchlist: edited }))
-    const applied = applyIntents([okrFinding()], base, head)
-    expect(applied.cleared).toEqual([])
-    expect(applied.remaining.map((item) => item.rule)).toEqual([
-      'okr_call_site_lost',
-    ])
+    // A row documenting a changed event outside a key metric clears nothing and is not
+    // reported as unused.
+    const row =
+      '  - {event: "Settings - Saved", intent: retire_activity, reason: "r", date: "2026-10-01"}\n'
+    expect(
+      applyIntents([], snap(''), snap(row), new Map(), new Set(['Settings - Saved']))
+        .remaining,
+    ).toEqual([])
   })
 
   it('rejects placeholder and malformed values', () => {
@@ -1079,20 +948,19 @@ describe('moved rows', () => {
     expect(applied.cleared).toEqual([shared])
   })
 
-  it('refuses a row naming a file that gained nothing', () => {
-    const { base, head, item } = hookRefactor(movedRow(MODAL))
-    const applied = applyIntents([item], base, head)
+  it('refuses a moved row naming a bad target', () => {
+    const gainedNothing = hookRefactor(movedRow(MODAL))
+    const applied = applyIntents([gainedNothing.item], gainedNothing.base, gainedNothing.head)
     expect(applied.cleared).toEqual([])
     expect(applied.remaining.map((entry) => entry.rule).sort()).toEqual([
       'invalid_intent',
       'okr_call_site_lost',
     ])
-  })
-
-  it('refuses a row naming a file nothing imports', () => {
-    const { base, head, item } = hookRefactor(movedRow(HOOK), false)
+    const unimported = hookRefactor(movedRow(HOOK), false)
     expect(
-      applyIntents([item], base, head).remaining.map((entry) => entry.rule),
+      applyIntents([unimported.item], unimported.base, unimported.head).remaining.map(
+        (entry) => entry.rule,
+      ),
     ).toContain('invalid_intent')
   })
 
@@ -1133,27 +1001,27 @@ describe('moved rows', () => {
     expect(applied.remaining.map((entry) => entry.rule)).toContain(
       'invalid_intent',
     )
-  })
-
-  it('does not clear when the OKR row is copied verbatim', () => {
-    const base = buildSnapshot(
+    // The same holds for an OKR row copied verbatim, placeholders and all.
+    const okrBase = buildSnapshot(
       tree({ [TASKFLOW]: CC, [MODAL]: CC }, { watchlist: wl('') }),
     )
-    const head0 = buildSnapshot(tree({ [MODAL]: CC }, { watchlist: wl('') }))
-    const [item] = okrFindings(
-      base,
-      head0,
+    const okrHead = buildSnapshot(tree({ [MODAL]: CC }, { watchlist: wl('') }))
+    const [okrItem] = okrFindings(
+      okrBase,
+      okrHead,
       watchedLegs(LEGS).events,
       watchedLegs(LEGS).paths,
       new Map(),
     )
-    const row = item.fix.split('\n').find((line) => line.startsWith('  - {'))!
-    const head = buildSnapshot(
-      tree({ [MODAL]: CC }, { watchlist: wl(row + '\n') }),
+    const okrRow = okrItem.fix
+      .split('\n')
+      .find((line) => line.startsWith('  - {'))!
+    const withRow = buildSnapshot(
+      tree({ [MODAL]: CC }, { watchlist: wl(okrRow + '\n') }),
     )
-    const applied = applyIntents([item], base, head)
-    expect(applied.cleared).toEqual([])
-    expect(applied.remaining.map((entry) => entry.rule)).toContain(
+    const okrApplied = applyIntents([okrItem], okrBase, withRow)
+    expect(okrApplied.cleared).toEqual([])
+    expect(okrApplied.remaining.map((entry) => entry.rule)).toContain(
       'invalid_intent',
     )
   })
@@ -1229,19 +1097,6 @@ describe('surface drift', () => {
     expect(report.blocks).toEqual([])
   })
 
-  it('does not warn when a component mounts on one more page', () => {
-    const base = Object.fromEntries(
-      Object.entries(LIVE_ONBOARDING).filter(
-        ([path]) => !path.includes('dashboard/profile'),
-      ),
-    )
-    expect(
-      surfaceReport(base, LIVE_ONBOARDING).warns.filter(
-        (item) => item.rule === 'surface_moved',
-      ),
-    ).toEqual([])
-  })
-
   it('warns when a dead component is revived elsewhere', () => {
     const base = Object.fromEntries(
       Object.entries(REDIRECTED).filter(
@@ -1253,6 +1108,19 @@ describe('surface drift', () => {
         .warns.filter((item) => item.rule === 'surface_moved')
         .map((item) => item.event),
     ).toEqual(['Onboarding - Candidate Office Searched'])
+  })
+
+  it('does not warn when a component mounts on one more page', () => {
+    const base = Object.fromEntries(
+      Object.entries(LIVE_ONBOARDING).filter(
+        ([path]) => !path.includes('dashboard/profile'),
+      ),
+    )
+    expect(
+      surfaceReport(base, LIVE_ONBOARDING).warns.filter(
+        (item) => item.rule === 'surface_moved',
+      ),
+    ).toEqual([])
   })
 
   const profileAt = (route: string, name = 'Profile') => ({
@@ -1388,7 +1256,7 @@ describe('surface drift', () => {
 })
 
 describe('report', () => {
-  it('reports what it examined', () => {
+  it('reports what it examined and carries the marker and counts', () => {
     const base = buildSnapshot(
       tree({ [SEND]: 'trackEvent(EVENTS.Settings.Saved)' }),
     )
@@ -1398,25 +1266,16 @@ describe('report', () => {
     expect(report.examined.okr_legs).toBe(2)
     expect(report.examined.sem_copy_date).toBe('2026-10-01')
     expect(report.examined.events_compared).toBeGreaterThanOrEqual(3)
+    const md = renderMarkdown(report)
+    expect(md.startsWith('<!-- analytics-guard -->')).toBe(true)
+    expect(md).toContain('Settings - Saved')
+    expect(md).toContain('Delete its key')
+    expect(md).toContain('Examined')
   })
 
   it('treats zero okr legs as a guard error, not a pass', () => {
     const snap = buildSnapshot(tree({}))
     expect(() => evaluate(snap, snap, {}, null, new Map())).toThrow(GuardError)
-  })
-
-  it('carries the marker, the fix and the examined counts', () => {
-    const base = buildSnapshot(
-      tree({ [SEND]: 'trackEvent(EVENTS.Settings.Saved)' }),
-    )
-    const head = buildSnapshot(tree({ [SEND]: 'noop()' }))
-    const md = renderMarkdown(
-      evaluate(base, head, LEGS, '2026-10-01', new Map()),
-    )
-    expect(md.startsWith('<!-- analytics-guard -->')).toBe(true)
-    expect(md).toContain('Settings - Saved')
-    expect(md).toContain('Delete its key')
-    expect(md).toContain('Examined')
   })
 
   it('groups findings by rule and prints a shared fix once', () => {
@@ -1488,7 +1347,6 @@ describe('report', () => {
         sem_copy_date: null,
         unmatched_path_legs: ['A@/b', 'C@/d'],
         surface_traced: 12,
-        choice_judge: { status: 'failed: no key', candidates: 3 },
       },
     }
     const md = renderMarkdown(report)
@@ -1497,38 +1355,15 @@ describe('report', () => {
         'OKR definitions as of None._',
     )
     expect(md).toContain(
-      '_Choice check did not run (failed: no key); 3 choice-shaped files unchecked._',
-    )
-    expect(md).toContain(
       '_Path legs with no matching page (not guarded): A@/b, C@/d._',
     )
-
-    const judged = renderMarkdown({
-      ...report,
-      examined: {
-        ...report.examined,
-        choice_judge: { status: 'ok', candidates: 3 },
-      },
-    })
-    expect(judged).toContain('_Choice check judged 3 choice-shaped files._')
-    const none = renderMarkdown({
-      ...report,
-      examined: {
-        ...report.examined,
-        choice_judge: { status: 'no-candidates', candidates: 0 },
-      },
-    })
-    expect(none).not.toContain('Choice check')
-  })
-
-  it('reports unmatched path legs separately', () => {
+    // A path leg whose route matches no page is reported from a real snapshot too.
     const none = buildSnapshot(tree({}))
     const bare = evaluate(none, none, LEGS, '2026-10-01', new Map())
     expect(bare.examined.unmatched_path_legs).toEqual(['Viewed@/dashboard'])
     expect(renderMarkdown(bare)).toContain(
       '_Path legs with no matching page (not guarded): Viewed@/dashboard._',
     )
-
     const withPage = buildSnapshot(
       tree({ [`${APPD}dashboard/page.tsx`]: 'export default function P() {}' }),
     )
@@ -1546,17 +1381,14 @@ describe('anchor loading', () => {
     'metrics:\n  - name: win_activated_users\n    config:\n      meta:\n' +
     '        anchored_on:\n          - event: "Voter Outreach - Campaign Completed"\n'
 
-  it('reads okr legs from the base tree', () => {
+  it('reads okr legs from the base tree and falls back to disk without one', () => {
     const [anchors, date] = loadBaseAnchors(dictTree({ [SEM_WIN]: SEM_TEXT }))
     expect(anchors.win_activated_users!.map((item) => item.event)).toEqual([
       'Voter Outreach - Campaign Completed',
     ])
     expect(date).toBe('2026-09-30')
-  })
-
-  it('falls back to disk when the base has no vendored copy', () => {
-    const [anchors] = loadBaseAnchors(dictTree({}))
-    expect(Object.keys(anchors).length).toBeGreaterThan(0)
+    const [disk] = loadBaseAnchors(dictTree({}))
+    expect(Object.keys(disk).length).toBeGreaterThan(0)
   })
 })
 
@@ -1614,23 +1446,31 @@ describe('cli', () => {
     [SEM_WIN]: SEM_TEXT,
   }
 
+  const run = async (cwd: string, base: string, head: string) => {
+    const out = join(cwd, `g-${head}.json`)
+    const code = await main([
+      'check',
+      '--base',
+      base,
+      '--head',
+      head,
+      '--repo',
+      cwd,
+      '--json',
+      out,
+    ])
+    const report = JSON.parse(readFileSync(out, 'utf8'))
+    return {
+      code,
+      report,
+      rules: (report.blocks ?? []) as { rule: string; event: string }[],
+    }
+  }
+
   it('exits 1 on a bad ref and never 2', async () => {
     const cwd = scratch()
     try {
-      const out = join(cwd, 'g.json')
-      expect(
-        await main([
-          'check',
-          '--base',
-          'not-a-ref-xyz',
-          '--head',
-          'HEAD',
-          '--repo',
-          cwd,
-          '--json',
-          out,
-        ]),
-      ).toBe(1)
+      expect((await run(cwd, 'not-a-ref-xyz', 'HEAD')).code).toBe(1)
     } finally {
       rmSync(cwd, { recursive: true, force: true })
     }
@@ -1659,19 +1499,7 @@ describe('cli', () => {
         },
         'head',
       )
-      const out = join(cwd, 'g.json')
-      const code = await main([
-        'check',
-        '--base',
-        base,
-        '--head',
-        head,
-        '--repo',
-        cwd,
-        '--json',
-        out,
-      ])
-      const report = JSON.parse(String(execFileSync('cat', [out])))
+      const { code, report } = await run(cwd, base, head)
       expect(code).toBe(2)
       expect(
         report.blocks.map((item: { rule: string }) => item.rule),
@@ -1688,28 +1516,12 @@ describe('cli', () => {
       const base = commit(cwd, FILES, 'base')
       const head = commit(
         cwd,
-        {
-          [WEB_REGISTRY]: 'export const EVENTS: Record<string, unknown> = {\n',
-        },
+        { [WEB_REGISTRY]: 'export const EVENTS = buildRegistry()\n' },
         'head',
       )
-      const out = join(cwd, 'g.json')
-      expect(
-        await main([
-          'check',
-          '--base',
-          base,
-          '--head',
-          head,
-          '--repo',
-          cwd,
-          '--json',
-          out,
-        ]),
-      ).toBe(1)
-      expect(JSON.parse(String(execFileSync('cat', [out]))).status).toBe(
-        'error',
-      )
+      const { code, report } = await run(cwd, base, head)
+      expect(code).toBe(1)
+      expect(report.status).toBe('error')
     } finally {
       rmSync(cwd, { recursive: true, force: true })
     }
@@ -1728,28 +1540,15 @@ describe('cli', () => {
         { ...FILES, [SEND]: "trackEvent('Settings - Saved', { a: 1 })" },
         'head',
       )
-      const out = join(cwd, 'g.json')
-      expect(
-        await main([
-          'check',
-          '--base',
-          base,
-          '--head',
-          head,
-          '--repo',
-          cwd,
-          '--json',
-          out,
-        ]),
-      ).toBe(2)
-      const report = JSON.parse(String(execFileSync('cat', [out])))
-      const missing = report.blocks.filter(
-        (item: { rule: string }) => item.rule === 'missing_intent',
+      const blocked = await run(cwd, base, head)
+      expect(blocked.code).toBe(2)
+      const missing = blocked.rules.filter(
+        (item) => item.rule === 'missing_intent',
       )
-      expect(missing.map((item: { event: string }) => item.event)).toContain(
+      expect(missing.map((item) => item.event)).toContain('Settings - Saved')
+      expect(blocked.report.examined.changed_events).toContain(
         'Settings - Saved',
       )
-      expect(report.examined.changed_events).toContain('Settings - Saved')
 
       const row =
         '  - {event: "Settings - Saved", intent: changed, ' +
@@ -1761,24 +1560,10 @@ describe('cli', () => {
         { [WATCHLIST]: `events: []\nbehaviors: []\nintents:\n${row}` },
         'intent',
       )
-      const out2 = join(cwd, 'g2.json')
+      const cleared = await run(cwd, base, head2)
+      expect(cleared.code).toBe(0)
       expect(
-        await main([
-          'check',
-          '--base',
-          base,
-          '--head',
-          head2,
-          '--repo',
-          cwd,
-          '--json',
-          out2,
-        ]),
-      ).toBe(0)
-      expect(
-        JSON.parse(String(execFileSync('cat', [out2]))).blocks.filter(
-          (item: { rule: string }) => item.rule === 'missing_intent',
-        ),
+        cleared.rules.filter((item) => item.rule === 'missing_intent'),
       ).toEqual([])
     } finally {
       rmSync(cwd, { recursive: true, force: true })
@@ -1794,25 +1579,10 @@ describe('cli', () => {
         'base',
       )
       const head = commit(cwd, { ...FILES, [SEND]: 'noop()' }, 'head')
-      const out = join(cwd, 'g.json')
-      expect(
-        await main([
-          'check',
-          '--base',
-          base,
-          '--head',
-          head,
-          '--repo',
-          cwd,
-          '--json',
-          out,
-        ]),
-      ).toBe(2)
-      const rules = JSON.parse(String(execFileSync('cat', [out]))).blocks.map(
-        (item: { rule: string }) => item.rule,
-      )
-      expect(rules).toContain('dead_listing')
-      expect(rules).not.toContain('missing_intent')
+      const { code, rules } = await run(cwd, base, head)
+      expect(code).toBe(2)
+      expect(rules.map((item) => item.rule)).toContain('dead_listing')
+      expect(rules.map((item) => item.rule)).not.toContain('missing_intent')
     } finally {
       rmSync(cwd, { recursive: true, force: true })
     }

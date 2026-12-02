@@ -4,7 +4,7 @@ import {
   type AnalyticsReview,
 } from './analytics-approval'
 import { runCheck } from './governance-guard'
-import { parseAnchors } from './sem-anchors'
+import { parseAnchors } from './guard-inputs'
 
 const {
   BASE_SHA,
@@ -36,7 +36,7 @@ for (const product of ['win', 'serve']) {
   )
   for (const legs of Object.values(parseAnchors(yaml))) {
     for (const leg of legs) {
-      if (leg.era !== 'historical') protectedEvents.add(leg.event)
+      if (leg.watched) protectedEvents.add(leg.event)
     }
   }
 }
@@ -51,8 +51,6 @@ const check = async () => {
     json: null,
     markdown: null,
     summary: null,
-    extraLeg: [],
-    judgeChoices: false,
   })
   const changedEvents = [
     ...(report.examined.changed_events ?? []),

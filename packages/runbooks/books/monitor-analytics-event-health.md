@@ -29,15 +29,15 @@ skill's "latest run" download may pick it up; that is fine.
   `DATABRICKS_CONFIG_PROFILE` if it is not the default. No PAT — the backfill shares this path.
 - **`GP_DATA_PLATFORM_READ_TOKEN`** (DATA-2421): a read-only Contents token on
   `thegoodparty/gp-data-platform`, in 1Password under `Product-Analytics` / "GP Data
-  Platform Read Token". `sem-anchors.ts` uses it to read that repo's `sem_*.yml` over the
+  Platform Read Token". `sem_anchors.py` uses it to read that repo's `sem_*.yml` over the
   GitHub API — the semantic layer this monitor derives its OKR watch set from. Without
   it, every OKR dormancy check (the latch, the qualified legs, the registry
   alignment check) disables itself for the run, and the digest says so with a red "OKR
   dormancy checks degraded" line rather than failing. A laptop run without the token
   now reads the sem files through the reviewer's own `gh` auth first, so it degrades
-  only when that also has no access. `sem-anchors.ts refresh-vendored` writes a committed
+  only when that also has no access. `sem_anchors.py refresh-vendored` writes a committed
   copy to `instrumentation_data/sem/` on every Monday/Thursday run; the pre-merge
-  **Analytics guard** (`governance-guard.ts`, DATA-2432) reads only that copy, as it stands
+  **Analytics Guard** reads only that copy, as it stands
   at the PR's merge base, never the network, so a PR check stays fast and a PR cannot edit
   away the leg it breaks.
 - **Tools**: `uv`, `git`, `ripgrep` (`rg`), a clone of the omni monorepo (this package lives in it).
@@ -86,7 +86,7 @@ instrumented-never-observed, past its 30-day grace · 8 dormant (collapsed to a 
 
 ```bash
 cd scripts/python
-npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/analytics-event-health.ts" --no-log
+uv run analytics_event_health.py --no-log
 ```
 
 Prints the dated digest section, inserts it newest-first at the top of
@@ -171,7 +171,7 @@ event is retired in code. Dormant rows are never proposed: a human rules on the 
 first, and the triage skill's `unwatch` verb takes them off.
 
 A human rules on both lists in the triage skill's Queue B, which writes the rows through
-`scripts/analytics-governance/monitored-events-edit.ts`.
+`scripts/python/monitored_events_edit.py`.
 
 ## Product labels
 
@@ -237,12 +237,12 @@ Declared intent = the in-use / not-in-use line; lineage = the supersession point
 
 ## Thresholds (SOP defaults, tunable, pending Eng confirmation)
 
-Set as constants at the top of `analytics-event-health.ts`:
+Set as constants at the top of `analytics_event_health.py`:
 
 - `DORMANT_DAYS = 30` — dormant cutoff and the deprecating -> retired holding window.
 - `RETIREMENT_FLOOR_PCT = 0.05` — current week below this fraction of the trailing 4-week
   baseline = anomaly drop. The OKR-anchor latch does not use this floor: it has its own,
-  tighter `LATCH_BREAK_PCT = 0.10` in `okr-latch.ts`.
+  tighter `LATCH_BREAK_PCT = 0.10` in `okr_latch.py`.
 - `ABSOLUTE_FLOOR = 5` — baseline fires/week below which a fall to zero replaces the % rule.
 - `MIN_BASELINE_WEEKS = 5` — need the current week plus four complete baseline weeks to judge an anomaly.
 - `PROPOSAL_WINDOW_DAYS = 90` — surface watched-family events first seen within this window.
@@ -276,13 +276,13 @@ channel: a parent message with **🔴 needs action**, **🟡 worth watching**, a
 informational** rollup, plus a threaded reply with the full detail (per-event anomaly
 numbers, watchlist proposals and removals, informational transitions, and the status
 breakdown). Each
-item's tier comes from `digest-triage.ts`: a deterministic rules pass (OKR flag, watchlist
+item's tier comes from `digest_triage.py`: a deterministic rules pass (OKR flag, watchlist
 membership, health rank) that a rubric-guided Claude judge may then move by one tier —
 never demoting an OKR-anchored red item.
 
-That judge, and the gap judge in `instrumentation-gaps.ts`, are each **one forced-tool-call
+That judge, and the gap judge in `instrumentation_gaps.py`, are each **one forced-tool-call
 request with a fixed system prompt** — no tools, no filesystem. So they cannot follow a
-pointer to a doc; the text has to be in the prompt. `governance-gotchas.ts` pastes the
+pointer to a doc; the text has to be in the prompt. `governance_gotchas.py` pastes the
 **Judgment traps** table of
 [analytics-governance-gotchas.md](analytics-governance-gotchas.md) into both, because both
 rule before any human reads the digest and a trap the judge does not know about becomes a
@@ -350,11 +350,11 @@ without them, `--slack` warns and skips while the monitor runs normally.
 
 ## Surface drift (DATA-2531)
 
-A separate weekly detector, `surface-drift.ts`, flags analytics events whose label (a
+A separate weekly detector, `surface_drift.py`, flags analytics events whose label (a
 `surface:` tag, or the name prefix before `" - "`) no longer matches where the code can
 fire them. It runs in the same `analytics-governance` job, right after the explorer
-snapshot (`event-explorer-snapshot.ts`), because it reads that snapshot's `surface:` tags
-and `okr_metrics` and walks webapp routes through `event-reach.ts`, the same module the
+snapshot (`event_explorer_snapshot.py`), because it reads that snapshot's `surface:` tags
+and `okr_metrics` and walks webapp routes through `event_reach.py`, the same module the
 PR-time guard's `surface_moved` warning uses. It writes
 `instrumentation_data/surface_drift.json`, which the event health console's surface queue
 and the triage skill's Queue D read. Nothing here writes to Amplitude; an accepted row is
@@ -392,7 +392,7 @@ An area with more than one name (Win and Serve vocabulary for the same page) is 
 An event that reaches more than one area gets no `proposed_*` fields. Instead the row
 carries `area_options`, one entry per area with the surface, display name, `fires_on`
 and `url` an accept under that area would write. Accepting such a row needs
-`surface-drift.ts dispose "<event>" --as accepted --area "<area>"`, which copies the
+`surface_drift.py dispose "<event>" --as accepted --area "<area>"`, which copies the
 chosen option into `proposed_*` and records `chosen_area`; an accept without `--area`
 is refused, so a relabel can never reach `event-metadata` without a target.
 

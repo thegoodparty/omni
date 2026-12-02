@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 concurrency:
   group: analytics-guard-${{ github.event.pull_request.number }}
@@ -36,7 +35,7 @@ jobs:
       - name: Check for Analytics Governance Changes
         id: changes
         run: |
-          if ! git diff --quiet HEAD^1 HEAD -- 'scripts/analytics-event-diff*' scripts/analytics-governance packages/runbooks/surfaces packages/runbooks/scripts/python/monitored_events.yaml packages/runbooks/scripts/python/instrumentation_data packages/gp-api/src/chats/general/product-knowledge/productMap.ts package.json package-lock.json .nvmrc .claude/hooks/analytics-guard-check.sh .github/workflows/analytics-guard.yml .github/workflows/analytics-approval.yml .github/workflows/analytics-governance.yml; then
+          if ! git diff --quiet HEAD^1 HEAD -- 'scripts/analytics-event-diff*' scripts/analytics-governance packages/runbooks/scripts/python/monitored_events.yaml packages/runbooks/scripts/python/instrumentation_data/sem package.json package-lock.json .nvmrc .claude/hooks/analytics-guard-check.sh .github/workflows/analytics-guard.yml .github/workflows/analytics-approval.yml; then
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -50,17 +49,47 @@ jobs:
           npm ci --workspaces=false --ignore-scripts
           npm run test:analytics-governance
 
-  guard:
-    name: Analytics Guard
+  runbooks-tests:
+    name: Runbooks Tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for Runbooks Changes
+        id: changes
+        run: |
+          if ! git diff --quiet HEAD^1 HEAD -- packages/runbooks/scripts/python packages/runbooks/surfaces packages/gp-api/src/chats/general/product-knowledge/productMap.ts; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+        if: steps.changes.outputs.run == 'true'
+        with:
+          version: latest
+      - name: Run Tests
+        if: steps.changes.outputs.run == 'true'
+        working-directory: packages/runbooks/scripts/python
+        env:
+          SEM_ANCHORS_NO_GH: '1'
+        run: uv run --frozen pytest -q
+
+  guard:
+    name: Analytics Guard
+    needs: runbooks-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
     env:
-      GH_TOKEN: ${{ github.token }}
       PR: ${{ github.event.pull_request.number }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         if: env.GOVERNANCE_GUARD_MODE != 'off'
@@ -68,35 +97,24 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      - name: Install Dependencies
-        if: env.GOVERNANCE_GUARD_MODE != 'off'
-        run: npm ci --workspaces=false --ignore-scripts
-
       - name: Run the Guard
         id: guard
         if: env.GOVERNANCE_GUARD_MODE != 'off'
         env:
-          BASE_REF: ${{ github.base_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          # The choice check is a warning only and skips when secrets aren't available.
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_PRODUCT_ANALYTICS_API_KEY }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          set +e
-          # A stacked PR's base branch is often deleted when the PR under it merges, and
-          # then origin/$BASE_REF does not exist. The base commit GitHub recorded on the
-          # PR still does, so fetch it by SHA rather than error out unchecked.
-          base_tip=$(git rev-parse -q --verify "origin/$BASE_REF^{commit}")
-          if [ -z "$base_tip" ]; then
-            echo "::notice::origin/$BASE_REF is gone; comparing against the PR's recorded base $BASE_SHA"
-            git fetch -q --no-tags origin "$BASE_SHA"
-            base_tip=$BASE_SHA
+          set -euo pipefail
+          base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          if git cat-file -e "$BASE_SHA:scripts/analytics-governance/governance-guard.ts"; then
+            git worktree add --detach "$RUNNER_TEMP/analytics-guard" "$BASE_SHA"
+            cd "$RUNNER_TEMP/analytics-guard"
           fi
-          base=$(git merge-base "$base_tip" HEAD)
-          echo "base=$base" >> "$GITHUB_OUTPUT"
-          npx --no-install tsx scripts/analytics-governance/governance-guard.ts check --base "$base" --head HEAD --judge-choices \
+          npm ci --workspaces=false --ignore-scripts
+          code=0
+          npx --no-install tsx scripts/analytics-governance/governance-guard.ts check --base "$base" --head "$HEAD_SHA" \
             --markdown "$RUNNER_TEMP/guard.md" --summary "$RUNNER_TEMP/guard-full.md" \
-            --json "$RUNNER_TEMP/guard.json"
-          code=$?
+            --json "$RUNNER_TEMP/guard.json" || code=$?
           # Normalise. Only 0 (clean) and a 2 that guard.json itself confirms as a real
           # block are trusted. An argument or runtime error without a report is not a
           # clean check or an analytics finding.
@@ -123,6 +141,8 @@ jobs:
         # Never fails the job: a comment is a courtesy, not the check. The Verdict step
         # below is the only place a decision gets made.
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           code='${{ steps.guard.outputs.code }}'
@@ -152,6 +172,8 @@ jobs:
       - name: Analytics guard is off
         if: env.GOVERNANCE_GUARD_MODE == 'off'
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           echo "::warning::Analytics guard is OFF (GOVERNANCE_GUARD_MODE=off); nothing was checked."

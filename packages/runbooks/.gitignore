@@ -17,7 +17,7 @@ experiments/.collin_reference/
 # committed file would silently strip hand-edited fields and mislead readers.
 experiments/index.json
 
-# Transient full-result report from scripts/analytics-governance/analytics-event-health.ts (--json).
+# Transient full-result report from scripts/python/analytics_event_health.py (--json).
 # The committed durable artifacts are the longitudinal log + the diff state, not this.
 scripts/python/analytics_event_health_report.json
 scripts/python/instrumentation_data/analytics_event_health_report.json

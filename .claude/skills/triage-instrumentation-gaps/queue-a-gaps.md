@@ -1,7 +1,7 @@
 # Queue A: instrumentation gaps
 
 ```bash
-npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/instrumentation-gaps.ts" --today "$run_date" --list-new
+uv run instrumentation_gaps.py --today "$run_date" --list-new
 ```
 
 Read-only. Prints this run's untriaged gaps as JSON: `id`, `surface_type`, `location`,
@@ -24,9 +24,9 @@ There is exactly one write path into `instrumentation_gaps.json`: a review artif
 back with `--load-review`.
 
 ```bash
-npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/instrumentation-gaps.ts" --today "$run_date" --review-artifact /tmp/gap-review-$run_date.md
+uv run instrumentation_gaps.py --today "$run_date" --review-artifact /tmp/gap-review-$run_date.md
 # fill each block's `- disposition:` and `- reason:`
-npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/instrumentation-gaps.ts" --today "$run_date" --load-review /tmp/gap-review-$run_date.md
+uv run instrumentation_gaps.py --today "$run_date" --load-review /tmp/gap-review-$run_date.md
 ```
 
 Fill the artifact one of three ways:
@@ -51,11 +51,11 @@ warning, so check the applied count `--load-review` prints against the blocks yo
 Skip a gap that is already actioned:
 
 ```bash
-npx --no-install tsx --eval '
-const { loadState, isActioned } = require(process.argv[1])
-const entry = loadState("instrumentation_data/instrumentation_gaps.json")[process.argv[2]]
-console.log(isActioned(entry), entry.ticket_url, entry.actioned_at)
-' "$(git rev-parse --show-toplevel)/scripts/analytics-governance/instrumentation-gaps.ts" '<gap_id>'
+uv run python -c "
+from pathlib import Path
+from instrumentation_gaps import load_state, is_actioned
+e = load_state(Path('instrumentation_data/instrumentation_gaps.json'))['<gap_id>']
+print(is_actioned(e), e.get('ticket_url'), e.get('actioned_at'))"
 ```
 
 Otherwise offer, per gap:
@@ -78,15 +78,15 @@ uv run clickup_api.py POST list/901326391561/task @/tmp/gap-ticket-payload.json
 `instrument-analytics-event` in this session.
 
 Then stamp the gap so a re-run never double-files it (drop `ticket_url` for do-it-now).
-`stampGap` sets only the fields passed, so stamping twice is safe.
+`stamp_gap` sets only the fields passed, so stamping twice is safe.
 
 ```bash
-npx --no-install tsx --eval '
-const { writeFileSync } = require("node:fs")
-const { loadState, stampGap } = require(process.argv[1])
-const path = "instrumentation_data/instrumentation_gaps.json"
-const state = loadState(path)
-stampGap(state, process.argv[2], { ticketUrl: process.argv[3] || null, actionedAt: process.argv[4] })
-writeFileSync(path, JSON.stringify(state, null, 2) + "\n")
-' "$(git rev-parse --show-toplevel)/scripts/analytics-governance/instrumentation-gaps.ts" '<gap_id>' 'https://app.clickup.com/t/<id>' "$run_date"
+uv run python -c "
+import json
+from pathlib import Path
+from instrumentation_gaps import load_state, stamp_gap
+p = Path('instrumentation_data/instrumentation_gaps.json')
+state = load_state(p)
+stamp_gap(state, '<gap_id>', ticket_url='https://app.clickup.com/t/<id>', actioned_at='$run_date')
+p.write_text(json.dumps(state, indent=2, sort_keys=True) + '\n')"
 ```

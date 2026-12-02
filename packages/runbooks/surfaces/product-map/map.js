@@ -1720,7 +1720,7 @@ var ProductMap = (function () {
     },
   ]
 
-  // Every area the app declares in productMap.ts (build.mts passes them in) joins the
+  // Every area the app declares in productMap.ts (build.py passes them in) joins the
   // tree, so a released area appears without anyone editing this file. One already
   // drawn above, matched by name or route, keeps its drawing; the rest list the events
   // filed under them instead of steps. Explorer area names that differ from the app's

@@ -6,10 +6,10 @@ import {
   buildSnapshot,
   evaluate,
   gitRenames,
+  loadVendoredAnchors,
   renderMarkdown,
   type AnchorLeg,
 } from './governance-guard'
-import { loadVendoredAnchors } from './sem-anchors'
 
 vi.setConfig({ testTimeout: 20_000 })
 

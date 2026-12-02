@@ -488,7 +488,6 @@ export type Examined = {
   unmatched_path_legs: string[]
   surface_traced: number
   changed_events?: string[]
-  choice_judge?: { status: string; candidates: number }
 }
 
 export type Report = {

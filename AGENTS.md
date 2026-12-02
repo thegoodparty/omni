@@ -170,12 +170,10 @@ packages; uv owns those subtrees. `packages/gp-ai` has no `package.json`, so the
   `npm run check:serve-vocabulary -w packages/gp-webapp`.
 - **WET over premature DRY.** Don't extract a helper used in one place. Prefer the
   simplest approach first; don't over-engineer.
-- **Analytics event intent:** If a PR adds, removes, renames, moves, or changes
-  an analytics event, ask the human who requested the change what it does and
-  why. Record their answer in `intents:` in
-  `packages/runbooks/scripts/python/monitored_events.yaml` in the same PR. Do
-  not invent a reason. The Analytics Guard names missing entries. Protected
-  key metrics also need approval from an eligible human on the current commit.
+- **Analytics event intent:** When a PR changes analytics events, ask the human
+  who requested the change what it does and why. Record their answer in
+  `intents:` in `packages/runbooks/scripts/python/monitored_events.yaml` in
+  the same PR. Do not invent a reason. The Analytics Guard lists missing entries.
 - **Validation:** Zod everywhere. API responses validated at runtime via response
   schemas; never `.passthrough()` input schemas.
 - **Secrets:** never commit or print a plaintext secret, and never ask for AWS

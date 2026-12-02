@@ -1,6 +1,6 @@
 ---
 name: triage-instrumentation-gaps
-description: Run the weekly instrumentation-governance review over six queues, flagged causes (analytics-event-health.ts), instrumentation gaps (instrumentation-gaps.ts), watchlist proposals (analytics-event-health.ts), registry-vs-semantic-layer alignment findings (anchor-alignment.ts), surface relabels (surface-drift.ts), and product labels (analytics-event-health.ts), entered from the Slack governance digest or a pasted event health console handoff, ending in one PR against main. Also diagnoses the digest's red/yellow health items. Use when the user says "triage instrumentation gaps", "/triage-instrumentation-gaps", "review the watchlist proposals", "triage the alignment findings", picks up the digest's triage line, or asks to look into / diagnose a red, yellow, dormant, flatlined, or misaligned event from the digest. Also use to resolve drift between a governed metric and the product with no digest in hand: an event a semantic-layer metric counts was renamed, moved or stopped firing, or the business group changed what a governed metric means.
+description: Run the weekly instrumentation-governance review over six queues, flagged causes (analytics_event_health.py), instrumentation gaps (instrumentation_gaps.py), watchlist proposals (analytics_event_health.py), registry-vs-semantic-layer alignment findings (anchor_alignment.py), surface relabels (surface_drift.py), and product labels (analytics_event_health.py), entered from the Slack governance digest or a pasted event health console handoff, ending in one PR against main. Also diagnoses the digest's red/yellow health items. Use when the user says "triage instrumentation gaps", "/triage-instrumentation-gaps", "review the watchlist proposals", "triage the alignment findings", picks up the digest's triage line, or asks to look into / diagnose a red, yellow, dormant, flatlined, or misaligned event from the digest. Also use to resolve drift between a governed metric and the product with no digest in hand: an event a semantic-layer metric counts was renamed, moved or stopped firing, or the business group changed what a governed metric means.
 ---
 
 # Triage instrumentation gaps
@@ -11,7 +11,7 @@ routes. **Read a queue's file only when that queue has rows this run.**
 | Queue | What it holds | Source | Handoff section | Read |
 | --- | --- | --- | --- | --- |
 | 0 | Flagged events, grouped by the cause that fired | report `flagged` | `## flags` | `queue-0-flags.md` |
-| A | Product surfaces the sweep thinks lack an event | `instrumentation-gaps.ts --list-new` | `## gaps` | `queue-a-gaps.md` |
+| A | Product surfaces the sweep thinks lack an event | `instrumentation_gaps.py --list-new` | `## gaps` | `queue-a-gaps.md` |
 | B | Watchlist additions (unwatched OKR legs) and removals (retired in code) | report `proposals`, `removal_proposals` | `## proposals` | `queue-b-watchlist.md` |
 | C | A behavior and the governed metric it points at disagree | report `anchor_alignment` | `## alignment` | `queue-c-alignment.md` |
 | D | An event's label no longer matches where it fires | `surface_drift.json` | `## surface` | `queue-d-e-labels.md` |
@@ -99,7 +99,7 @@ that its `run_date` field matches before using it:
    (`gh run list --workflow analytics-governance.yml --limit 20 --json databaseId,createdAt`,
    match the first 10 characters of `createdAt`), then
    `gh run download <id> --name analytics-event-health-report --dir instrumentation_data`.
-3. Recompute (Databricks OAuth): `npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/analytics-event-health.ts" --today "$run_date"
+3. Recompute (Databricks OAuth): `uv run analytics_event_health.py --today "$run_date"
    --no-log --json instrumentation_data/analytics_event_health_report.json`. `--no-log`
    keeps it from rewriting the git-tracked log and state the scheduled run owns.
 
@@ -110,7 +110,7 @@ credentials. Never rule on a guessed report.
 
 - **Read `books/analytics-governance-gotchas.md` before ruling on anything.** It is the
   symptom table of traps that produced confident, wrong verdicts here.
-- **Every write to `monitored_events.yaml` goes through `monitored-events-edit.ts`**
+- **Every write to `monitored_events.yaml` goes through `monitored_events_edit.py`**
   (`add-event`, `dismiss`, `keep`, `remove-event`). It checks membership and edits as
   text. A hand edit is only for what it does not cover
   (a behavior surface, a caveat, an `intents:` row), and then as text, never through a

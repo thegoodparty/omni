@@ -26,7 +26,8 @@ const parse = (path: string, source: string) =>
 const staticText = (node: ts.Node) =>
   ts.isStringLiteralLike(node) || ts.isIdentifier(node) ? node.text : undefined
 
-const readRegistry = (source: ts.SourceFile) => {
+export const readEventRegistry = (path: string, text: string) => {
+  const source = parse(path, text)
   const events = new Map<string, string>()
   const collect = (node: ts.Expression, keys: string[]) => {
     if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
@@ -181,8 +182,9 @@ export const diffAnalyticsEvents = (
     const { root, registry } = packages[surface]
     const definitions = [base, head].map((ref) => {
       const files = git('ls-tree', '--name-only', ref, '--', registry)
-      return readRegistry(
-        parse(registry, files ? git('show', `${ref}:${registry}`) : ''),
+      return readEventRegistry(
+        registry,
+        files ? git('show', `${ref}:${registry}`) : '',
       )
     })
     const [before, after] = definitions

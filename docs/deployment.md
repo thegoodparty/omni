@@ -464,32 +464,31 @@ locks, and a retry on top of a half-applied run is not idempotent (see
 
 ### Analytics guard
 
-`.github/workflows/analytics-guard.yml` runs the TypeScript guard on every PR and posts
-one comment with the fix. Each changed event needs a new human-confirmed `intents:` row
-in `packages/runbooks/scripts/python/monitored_events.yaml`. The guard keeps the existing
-OKR and dead-listing rules. A guard error fails the required check; a comment failure does
-not. The full report or error is in the job summary.
+`.github/workflows/analytics-guard.yml` runs the deterministic TypeScript guard for
+all PRs. It requires a new human-confirmed `intents:` entry for each detected event
+change and retains the existing OKR and dead-listing protections. It checks the PR's
+Git objects using the base branch's guard. A guard error fails the check; a comment
+failure does not. The job summary always includes the result.
 
-`GOVERNANCE_GUARD_MODE` controls the guard (`block` | `warn` | `off`), and
-`GOVERNANCE_GUARD_ALERT` controls who is tagged when it errors. The model-judged choice
-check only warns and reports when it skips for lack of `ANTHROPIC_PRODUCT_ANALYTICS_API_KEY`.
-The guard reads OKR definitions from the merge base, rather than the PR's own copy.
-
+`GOVERNANCE_GUARD_MODE` controls blocking (`block` | `warn` | `off`). The scheduled
+Python monitoring workflow and its report builders are independent of the merge check.
 `Analytics Governance Tests` runs the TypeScript fixtures and historical replays when
-governance code or inputs change. It fails if the checkout lacks the replay history.
-`Runbooks Tests` runs the remaining Python runbooks tests independently.
+the gate changes. `Runbooks Tests` still runs Python tests on runbooks changes.
 
 ### Analytics approval
 
-`Analytics Approval` runs when a PR opens or changes and when a review is submitted or
-dismissed. It reads the current base branch's TypeScript evaluator and active OKR event
-anchors. Only a changed protected event needs a review, and the approving human must be
-on the configured list, be different from the author, and approve the current head.
+`Analytics Approval` reruns when a PR changes or a review is submitted or dismissed.
+The TypeScript evaluator and the list of active key-metric events come from the base
+branch. Only a changed protected event needs a designated Product or Analytics reviewer
+to approve the current head. The PR author cannot satisfy this check.
 
-After this workflow is on `main`, set `ANALYTICS_APPROVERS` to the comma-separated
-GitHub logins of the designated Product and Analytics reviewers, then add
-`Analytics Approval` to the required checks. Verify a test PR passes after a designated
-reviewer approves and fails again when the approval is dismissed or the head changes.
+Before requiring `Analytics Approval` on `main`, enable **Require review from Code Owners**
+in the `main` ruleset. `.github/CODEOWNERS` protects both merge workflows and their
+TypeScript code. Without this rule a PR could edit its workflow to report success.
+This ownership rule does not require code-owner review on ordinary event edits.
+Set `ANALYTICS_APPROVERS` to the comma-separated GitHub logins of the designated reviewers.
+Verify the check passes after an eligible approval and fails again after dismissal or a
+new commit, then add `Analytics Approval` to the required checks.
 
 ### Dependency caching
 

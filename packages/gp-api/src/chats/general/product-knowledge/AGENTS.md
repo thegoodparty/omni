@@ -24,7 +24,7 @@ case scout renders the same blocks into its scoring and drafting prompts
 (`src/caseScout/caseScout.prompts.ts`), so a step the map spells out is never
 scored or drafted as one the assistant made up.
 
-The analytics product map (`packages/runbooks/surfaces/product-map/build.mts`)
+The analytics product map (`packages/runbooks/surfaces/product-map/build.py`)
 also reads each area's `name`, `path` and `modes` from this file, with a regex.
 Keep each area an object literal with those keys on their own lines at four
 spaces; `test_the_map_reads_every_area_in_productMap` in the runbooks suite

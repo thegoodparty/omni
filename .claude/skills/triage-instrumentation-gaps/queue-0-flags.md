@@ -16,7 +16,7 @@ applied: say so, write nothing, and never turn it into an `event:` row.
 | `govern` | Hand each member event to **`event-metadata`** to write its Govern status, carrying the handoff's `proof:` as the code-removal evidence. A `proof:` starting `no removal:` means this is **not** a retirement: do not write a retirement status. No repo change. |
 | `ticket` | File a ClickUp ticket in the Data backlog (payload rule in `queue-a-gaps.md`). It does **not** stop the nagging: the cause comes back next run until it stops applying. Say so. |
 | `investigate` | Run `diagnose.md` on the cause's member events. Nothing is written. |
-| `unwatch` | Only on `dormant` / `dormant_elevated`. `npx --no-install tsx "$(git rev-parse --show-toplevel)/scripts/analytics-governance/monitored-events-edit.ts" remove-event --event "<event>"` per member. It touches only `events:` rows, never a behavior surface, and refuses an OKR leg (its watch follows the semantic layer). A member with no row is skipped. |
+| `unwatch` | Only on `dormant` / `dormant_elevated`. `uv run monitored_events_edit.py remove-event --event "<event>"` per member. It touches only `events:` rows, never a behavior surface, and refuses an OKR leg (its watch follows the semantic layer). A member with no row is skipped. |
 
 A latched `okr_anchor_dormant` clears on recovery or an upstream `anchored_on` change.
 `call_site_removed@unknown` can hold an event still firing because the counter missed its
