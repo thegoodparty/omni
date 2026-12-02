@@ -142,28 +142,29 @@ const readCalls = (
   return { calls, references }
 }
 
-const git = (...args: string[]) =>
-  execFileSync('git', args, {
-    encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
-  }).trimEnd()
-
 export const diffAnalyticsEvents = (
   baseRef: string,
   headRef: string,
+  cwd = process.cwd(),
 ): Change[] => {
+  const git = (...args: string[]) =>
+    execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+    })
   const base = git(
     'rev-parse',
     '--verify',
     '--end-of-options',
     `${baseRef}^{commit}`,
-  )
+  ).trimEnd()
   const head = git(
     'rev-parse',
     '--verify',
     '--end-of-options',
     `${headRef}^{commit}`,
-  )
+  ).trimEnd()
   const paths = git(
     'diff',
     '--name-status',

@@ -38,7 +38,8 @@
     "seed:election": "bash scripts/setup/election-db.sh --fetch --reload",
     "postinstall": "test -d patches || { echo 'ERROR: patches/ is missing, so patch-package would silently apply nothing. Copy patches/ in before npm install (see docs/development.md).' >&2; exit 1; }; patch-package --error-on-fail --error-on-warn",
     "prepare": "husky || true",
-    "product-map:check": "tsx scripts/product-map-coverage.ts"
+    "product-map:check": "tsx scripts/product-map-coverage.ts",
+    "test:analytics-event-diff": "vitest run scripts/analytics-event-diff.test.ts --maxWorkers=4"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.5",
@@ -48,6 +49,8 @@
     "husky": "^9.1.7",
     "lint-staged": "^16.4.0",
     "prettier": "^3.0.0",
+    "vite": "^8.1.0",
+    "vitest": "^5.1.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "oxlint": "1.90.0",

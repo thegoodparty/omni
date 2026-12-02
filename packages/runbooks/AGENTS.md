@@ -85,7 +85,9 @@ registry edits, direct call changes and changed counts of other static `EVENTS` 
 by file. It does not resolve aliased or destructured event references, computed event
 names, values produced outside a call, or changes to which routes render a component.
 It does not replace the merge gate.
-Replay historical changes with `npx vitest run scripts/analytics-event-diff.test.ts --maxWorkers=4`.
+Run the detector fixtures with `npm run test:analytics-event-diff`; CI runs them when the
+detector or its tooling changes. To also replay historical changes, run
+`ANALYTICS_EVENT_REPLAY=1 npm run test:analytics-event-diff` in a full clone.
 
 `scripts/python/event_reach.py` (DATA-2531) maps where a webapp event can fire, shared by
 that guard (a `surface_moved` warning) and by the weekly `scripts/python/surface_drift.py`

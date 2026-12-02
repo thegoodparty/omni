@@ -24,6 +24,34 @@ env:
   GOVERNANCE_GUARD_ALERT: '@datawithtristan'
 
 jobs:
+  detector-tests:
+    name: Analytics Detector Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check for detector changes
+        id: changes
+        run: |
+          if ! git diff --quiet HEAD^1 HEAD -- 'scripts/analytics-event-diff*' package.json package-lock.json .nvmrc .github/workflows/analytics-guard.yml; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.changes.outputs.run == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Run detector tests
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          npm ci --workspaces=false --ignore-scripts
+          npm run test:analytics-event-diff
+
   guard:
     name: Analytics Guard
     runs-on: ubuntu-latest
