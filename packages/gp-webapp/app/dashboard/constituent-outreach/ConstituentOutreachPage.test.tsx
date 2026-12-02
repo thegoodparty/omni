@@ -948,6 +948,61 @@ describe('ConstituentOutreachPage — email rows', () => {
     ).toBeGreaterThan(0)
   })
 
+  it('copies a sent email into a new draft while email is on', async () => {
+    serveEmailFlag.enabled = true
+    try {
+      api.mock('GET /v1/outreach/serve/email/:id', {
+        status: 200,
+        data: emailSend('completed'),
+      })
+      api.mock('GET /v1/outreach/serve/email/sender', {
+        status: 200,
+        data: {
+          localPart: 'dana.ruiz',
+          address: 'dana.ruiz@outreachmail.goodparty.org',
+          displayName: 'Dana Ruiz',
+          forwardToEmail: 'dana@example.com',
+          pendingForwardToEmail: null,
+          warmingStep: 0,
+          availableCap: 1000,
+        },
+      })
+      api.mock('GET /v1/voters/voter-file/filters', { status: 200, data: [] })
+      render(<ConstituentOutreachPage outreaches={emailRow('completed')} />)
+
+      await user.click(
+        within(desktopTable()).getByRole('button', {
+          name: 'More actions for Ward 2 update',
+        }),
+      )
+      await user.click(
+        await screen.findByRole('menuitem', { name: 'Duplicate' }),
+      )
+
+      expect(
+        (await screen.findAllByText('Who do you want to reach?')).length,
+      ).toBeGreaterThan(0)
+    } finally {
+      serveEmailFlag.enabled = false
+    }
+  })
+
+  it('offers no Duplicate on an email while email is off', async () => {
+    render(<ConstituentOutreachPage outreaches={emailRow('completed')} />)
+
+    await user.click(
+      within(desktopTable()).getByRole('button', {
+        name: 'More actions for Ward 2 update',
+      }),
+    )
+    expect(
+      await screen.findByRole('menuitem', { name: 'Move to archive' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('deletes a draft email through the serve email route', async () => {
     let deleted: string | undefined
     api.mock('DELETE /v1/outreach/serve/email/:id', ({ params }) => {
