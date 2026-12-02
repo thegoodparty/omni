@@ -25,9 +25,12 @@ not revisit
 `agentRun`'s fleet-wide 100 stays the only limit on how many runs go at once,
 because that number counts token flow against provider rate limits.
 
-The two numbers are checked together in `pdfText.util.test.ts`: the limit times
-the measured worst read has to fit the task's PDF budget, so raising one without
-the other fails a test rather than a task.
+Three tests hold this rather than a comment: `pdfText.concurrency.test.ts`
+counts live workers and fails if more than three run at once,
+`readCodePdf.tool.test.ts` fails if a fetch happens outside a slot, and
+`pdfText.util.test.ts` fails if the limit times the measured worst read stops
+fitting the task's PDF budget — so raising one number without the other fails a
+test instead of a task.
 
 ## Context
 
