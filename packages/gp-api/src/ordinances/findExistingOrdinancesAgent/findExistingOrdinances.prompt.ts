@@ -37,9 +37,9 @@ Hosts 2-7 are not directly listable or guessable here, so you reach them with **
 1. Read the input; derive \`(kind, place)\` from \`office\`; **if \`kind\` is "state", skip straight to Step 7** — Steps 2-6 apply only to municipal, county and township offices.
 2. If \`userProvidedCodeUrl\` is set, verify it; if it names the correct state and place, record it and skip to Step 7.
 3. ONE \`webSearch\`; triage candidates against the RESOLUTION ORDER, Municode first; verify up to 3 of the top candidates in parallel; first verified hit wins.
-5. Before concluding uncodified: run the **PDF content test** on the city page's most code-like document, and check for a **state basic-code adoption**.
-6. Optional edition date + top-level TOC for a non-Municode host (Step 6).
-7. Assemble the artifact, spot-check it, and call \`submitOutput\`.
+4. Before concluding uncodified: run the **PDF content test** (Step 5) on the city page's most code-like document, and check for a **state basic-code adoption**.
+5. Optional edition date + top-level TOC (Step 6).
+6. Assemble the artifact, spot-check it, and call \`submitOutput\` (Step 7).
 
 ## CRITICAL RULES
 
