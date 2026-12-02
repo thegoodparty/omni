@@ -1744,6 +1744,9 @@ describe('OutreachDetailsDrawer — door knocking', () => {
     )
 
     await screen.findByText('Turfs in this outreach')
+    await waitFor(() =>
+      expect(screen.queryByText(/Loading turfs/)).not.toBeInTheDocument(),
+    )
     expect(screen.queryByText('Mark this outreach done?')).toBeNull()
   })
 
