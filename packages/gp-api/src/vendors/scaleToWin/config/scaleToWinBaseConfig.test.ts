@@ -52,4 +52,22 @@ describe('ScaleToWinBaseConfig', () => {
       'Missing S2W_SUBACCOUNT_ID config',
     )
   })
+
+  it('reports whether the keys are configured', () => {
+    const config = new ScaleToWinBaseConfig(createMockLogger())
+    appEnvOverrides.VENDOR_MODE = 'mock'
+    vi.stubEnv('S2W_API_KEY_ID', '')
+    expect(config.isConfigured).toBe(true)
+
+    appEnvOverrides.VENDOR_MODE = 'live'
+    vi.stubEnv('S2W_API_KEY_SECRET', 'key-secret')
+    vi.stubEnv('S2W_SUBACCOUNT_ID', 'sub-1')
+    expect(config.isConfigured).toBe(false)
+
+    vi.stubEnv('S2W_API_KEY_ID', 'key-id')
+    expect(config.isConfigured).toBe(true)
+
+    vi.stubEnv('S2W_SUBACCOUNT_ID', '')
+    expect(config.isConfigured).toBe(false)
+  })
 })

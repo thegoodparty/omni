@@ -29,7 +29,8 @@ a pg-boss retry. Any other status stops the row for a person with reason
   prod, so `baseUrl` points at the in-process mock and the client sends the
   fixed mock credentials. `S2W_API_KEY_ID`, `S2W_API_KEY_SECRET` and
   `S2W_SUBACCOUNT_ID` exist in prod only. A missing key throws on first use,
-  never at boot.
+  never at boot. `isConfigured` says whether they would resolve; the sweep
+  checks it once a run and skips the run when they would not.
 - **One rate limit, 60 requests a minute, shared by the whole account.**
   Never fan calls out in parallel. 429s are retried with backoff.
 - **5xx is retried on GETs only.** A POST that 5xxed may have copied a
