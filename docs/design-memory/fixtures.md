@@ -83,6 +83,12 @@ reserved `.example` domain, never a real-looking one. She has imported 1,240
 contacts with an email address, so an email to everyone reaches 1,240 people;
 the voter file itself has no email addresses.
 
+**Her opponents:** three other candidates filed for Seat 3, all nonpartisan:
+Marcus Webb (the incumbent), Priya Shah and Ray Delgado (challengers). Where a
+design ranks them, Marcus is the main threat, Priya is one to watch closely and
+Ray is low priority. Where a design needs an opponent who is not one of these,
+like a sample brief on a locked page, call them "Example candidate".
+
 Jared stays her candidate success contact, the same as for Serve.
 
 ## Scale

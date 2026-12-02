@@ -5,6 +5,7 @@ import {
 } from '@goodparty_org/contracts'
 import { EmailSendScope } from '../emailOutreach.types'
 import { EMAIL_VARIABLES } from '../templates/emailTemplate.const'
+import { fillEmailVariables } from '../templates/emailVariables.util'
 import { renderEmailTemplate } from '../templates/renderEmailTemplate'
 import { fieldsContent, previewableContentOf } from '../util/emailContent.util'
 import { assertEmailImageUrl } from './outreachEmailImage.service'
@@ -62,10 +63,7 @@ export class OutreachEmailPreviewService {
       },
     )
     return {
-      html: html.replace(
-        /\{\{(first_name|last_name|unsubscribe_url)\}\}/g,
-        (_, name: string) => SAMPLE_VALUES[name] ?? '',
-      ),
+      html: fillEmailVariables(html, SAMPLE_VALUES, (value) => value),
     }
   }
 }

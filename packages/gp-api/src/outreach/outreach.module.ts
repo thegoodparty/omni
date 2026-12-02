@@ -11,6 +11,7 @@ import { PurchaseType } from 'src/payments/purchase.types'
 import { PurchaseService } from 'src/payments/services/purchase.service'
 import { AwsModule } from 'src/vendors/aws/aws.module'
 import { CallhubModule } from 'src/vendors/callhub/callhub.module'
+import { ScaleToWinModule } from '@/vendors/scaleToWin/scaleToWin.module'
 import { GoogleModule } from 'src/vendors/google/google.module'
 import { SlackModule } from 'src/vendors/slack/slack.module'
 import { SlackService } from 'src/vendors/slack/services/slack.service'
@@ -148,6 +149,7 @@ import { OutreachP2pSmsPromoService } from './services/outreachP2pSmsPromo.servi
     ContactInteractionModule,
     OutreachReportBackModule,
     CallhubModule,
+    ScaleToWinModule,
     // For DoorKnockingTurfCountsService, behind the detail read's doorKnocking
     // block. forwardRef because DoorKnocking → Contacts → Campaigns → Peerly
     // loops back here, the same cycle the ContactsModule edge above defers.

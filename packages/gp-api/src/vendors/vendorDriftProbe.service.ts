@@ -2,7 +2,7 @@ import { HttpException, Injectable } from '@nestjs/common'
 import { isAxiosError } from 'axios'
 import { PinoLogger } from 'nestjs-pino'
 import { z } from 'zod'
-import { VENDOR_MODE } from '@/shared/util/appEnvironment.util'
+import { isVendorLive, MockedVendor } from '@/shared/util/appEnvironment.util'
 import { AwsRoute53Service } from './aws/services/awsRoute53.service'
 import { CallhubPhonebookService } from './callhub/services/callhubPhonebook.service'
 import { CallhubNumbersService } from './callhub/services/callhubNumbers.service'
@@ -16,7 +16,9 @@ import { peerlyGetIdentitiesResponseBodySchema } from './peerly/schemas/peerlyId
 import { AccountBalanceResponseDto } from './peerly/schemas/peerlyAccount.schema'
 import { PeerlyAccountService } from './peerly/services/peerlyAccount.service'
 import { PeerlyIdentityService } from './peerly/services/peerlyIdentity.service'
+import { S2W_REQUIRED_SCOPES } from './scaleToWin/schemas/scaleToWinKey.schema'
 import { ScaleToWinCampaignService } from './scaleToWin/services/scaleToWinCampaign.service'
+import { ScaleToWinKeyService } from './scaleToWin/services/scaleToWinKey.service'
 import { parseVendorResponse } from './shared/parseVendorResponse'
 import { SlackService } from './slack/services/slack.service'
 import { SlackChannel, SlackMessageType } from './slack/slackService.types'
@@ -37,6 +39,16 @@ const GEOAPIFY_PROBE_WAYPOINTS: [number, number][] = [
   [-77.0091, 38.8899],
 ]
 
+const S2W_KEYS_NOT_SET = 'Scale to Win keys are not set'
+
+// Scope names only, so its message is safe to post.
+class ScaleToWinMissingScopesError extends Error {
+  constructor(missing: string[]) {
+    super(`missing scopes: ${missing.join(', ')}`)
+    this.name = 'ScaleToWinMissingScopesError'
+  }
+}
+
 type ProbeStatus = 'pass' | 'schema_mismatch' | 'call_failed' | 'skipped'
 
 export type DriftProbeResult = {
@@ -49,7 +61,7 @@ export type DriftProbeResult = {
 }
 
 type Probe = {
-  vendor: string
+  vendor: MockedVendor
   endpoint: string
   // Resolves when the call succeeded and parsed. Rejects with a ZodError for a
   // mismatch or with whatever the client threw for a failed call. Resolves
@@ -60,6 +72,7 @@ type Probe = {
 // Status only. A client error can carry the request URL (Geoapify puts the API
 // key in it), a response body, or a token, so the message is never read.
 const describeFailure = (error: unknown): string => {
+  if (error instanceof ScaleToWinMissingScopesError) return error.message
   if (error instanceof GeoapifyHttpStatusError) return `HTTP ${error.status}`
   if (isAxiosError(error)) {
     const status = error.response?.status ?? error.status
@@ -86,7 +99,9 @@ const STATUS_LABEL: Record<Exclude<ProbeStatus, 'pass' | 'skipped'>, string> = {
 // Drift layer 3: the prod mismatch watch only sees endpoints prod traffic
 // hits, so this calls a fixed set of read-only vendor endpoints each night with
 // prod credentials and parses each with the shared schemas in enforce mode.
-// Posts to Slack only when something failed. Run by the vendorDriftProbe
+// Only vendors that are live here are probed: every vendor on prod, and on dev
+// the LIVE_VENDORS ones (Scale to Win's sandbox). Posts to Slack only when
+// something failed. Run by the vendorDriftProbe
 // schedule (src/jobs/jobs.registry.ts), before the 10DLC owners' workday so a
 // failure is in the channel when they open it.
 @Injectable()
@@ -102,13 +117,14 @@ export class VendorDriftProbeService {
     private readonly vercel: VercelService,
     private readonly route53: AwsRoute53Service,
     private readonly scaleToWinCampaigns: ScaleToWinCampaignService,
+    private readonly scaleToWinKey: ScaleToWinKeyService,
   ) {
     this.logger.setContext(VendorDriftProbeService.name)
   }
 
   async runNightlyProbe(): Promise<void> {
-    // Mock mode would probe our own mocks. In practice only prod is live.
-    if (VENDOR_MODE !== 'live') return
+    // A mocked vendor would only probe our own mock.
+    if (this.liveProbes().length === 0) return
 
     // Caught, not retried: a retry would call every vendor again, the billed
     // Geoapify call included.
@@ -136,7 +152,7 @@ export class VendorDriftProbeService {
 
   // allSettled so one vendor's outage does not hide the others.
   async runProbes(): Promise<DriftProbeResult[]> {
-    const probes = this.buildProbes()
+    const probes = this.liveProbes()
     const settled = await Promise.allSettled(probes.map((probe) => probe.run()))
     return settled.flatMap((outcome, index): DriftProbeResult[] => {
       const probe = probes[index]
@@ -178,6 +194,10 @@ export class VendorDriftProbeService {
       mode: 'enforce',
       logger: this.logger,
     })
+  }
+
+  private liveProbes(): Probe[] {
+    return this.buildProbes().filter((probe) => isVendorLive(probe.vendor))
   }
 
   // The probes never call retrieve_cv: Peerly asked us to keep it to one call
@@ -294,11 +314,28 @@ export class VendorDriftProbeService {
         },
       },
       {
-        // Scale to Win has no sandbox, so this reads one template campaign
-        // in prod. campaigns.get parses in enforce mode itself.
+        // Prod holds no Scale to Win keys until the main account is
+        // approved, so a missing key skips rather than fails.
+        vendor: 'scaleToWin',
+        endpoint: '/test-key',
+        run: async () => {
+          if (!this.scaleToWinKey.hasKeys) return S2W_KEYS_NOT_SET
+          const { scopes } = await this.scaleToWinKey.testKey()
+          const missing = S2W_REQUIRED_SCOPES.filter(
+            (scope) => !scopes.includes(scope),
+          )
+          if (missing.length > 0) {
+            throw new ScaleToWinMissingScopesError(missing)
+          }
+          return undefined
+        },
+      },
+      {
+        // campaigns.get parses in enforce mode itself.
         vendor: 'scaleToWin',
         endpoint: '/subaccounts/:subaccountId/campaigns/:id',
         run: async () => {
+          if (!this.scaleToWinKey.hasKeys) return S2W_KEYS_NOT_SET
           const campaignId = process.env.DRIFT_PROBE_S2W_CAMPAIGN_ID
           if (!campaignId) return 'DRIFT_PROBE_S2W_CAMPAIGN_ID is not set'
           await this.scaleToWinCampaigns.get(campaignId)
@@ -336,7 +373,11 @@ export class VendorDriftProbeService {
           },
         ],
       },
-      SlackChannel.bot10DlcCompliance,
+      // Dev probes only the Scale to Win sandbox, which the 10DLC owners
+      // do not watch.
+      process.env.OTEL_SERVICE_ENVIRONMENT === 'dev'
+        ? SlackChannel.botDev
+        : SlackChannel.bot10DlcCompliance,
     )
     // SlackService.message swallows its own errors and resolves undefined.
     if (posted === undefined) {

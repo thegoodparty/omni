@@ -607,6 +607,10 @@ export {
 } from './campaigns/Organization.schema'
 export { cityFromDistrictName, cityNameCase } from './campaigns/DistrictCity'
 export { isStateCode } from './campaigns/StateCode'
+export {
+  CampaignVoterContactsSchema,
+  type CampaignVoterContacts,
+} from './campaigns/CampaignVoterContacts.schema'
 export { campaignWasEverPro } from './campaigns/CampaignEverPro'
 export { PLAN_PRICING } from './payments/PlanPricing.const'
 export { planEndsAt, planLastDay } from './payments/PlanEndsAt'

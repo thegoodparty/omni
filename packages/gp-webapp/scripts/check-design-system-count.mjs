@@ -57,7 +57,7 @@ const BASELINES = {
   // +1: TaskDueDate's tappable due date copies PollQuestionStep's inline
   // link Button (section 7, step 1). The fix for both is an inline link size
   // on Button.
-  restyledComponents: 478,
+  restyledComponents: 477,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

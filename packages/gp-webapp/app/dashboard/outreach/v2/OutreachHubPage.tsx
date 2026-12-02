@@ -51,10 +51,24 @@ import { PhoneBankingFlow } from './phone-banking/PhoneBankingFlow'
 import { SmsFlow } from './sms/SmsFlow'
 import {
   fetchOutreachDetail,
+  outreachDetailQueryKey,
   outreachDetailQueryPrefix,
   useSeedOutreachDetail,
 } from './useOutreachDetail'
-import { isEmailRow, type HistoryRow } from './historyStatus.util'
+import {
+  getHistoryStatusLabel,
+  isEmailRow,
+  type HistoryRow,
+} from './historyStatus.util'
+import { duplicateName } from './duplicateOutreach'
+import {
+  rowFooterActions,
+  type DrawerAction,
+  type RowFooterAction,
+} from './listDetails/rowFooterActions'
+import { useWinSmsPreviewEditFlag } from 'app/shared/experiments/winSmsPreviewEditFlag'
+import { getOutreachHistoryCopy } from './outreachHistoryCopy'
+import { useSnackbar } from 'helpers/useSnackbar'
 import { emailDraftHref } from './email/emailFlow.util'
 import type { AudiencePreselect } from './audiencePreselect'
 import { DRAFT_FOOTER_LABELS } from './listDetails/footerMode'
@@ -69,6 +83,8 @@ const DRAFT_CHANNELS: Partial<Record<string, DraftChannel>> = {
   p2p: 'text',
   robocall: 'robocall',
 }
+
+type DuplicateChannel = DraftChannel | 'phoneBanking'
 
 // Analytics reports the gate's channel vocabulary, so the hub's own name
 // for the text channel is translated rather than reported as a third one.
@@ -117,6 +133,8 @@ const OutreachHubContent = ({
   const { state: membership } = useMembershipState()
   const historyRows = useMemo(() => outreaches ?? [], [outreaches])
   const [detailsRow, setDetailsRow] = useState<HistoryRow | null>(null)
+  // The footer action a row's menu opened the drawer on, if any.
+  const [drawerAction, setDrawerAction] = useState<DrawerAction | null>(null)
   const [socialFlowOpen, setSocialFlowOpen] = useState(false)
   const [robocallFlowOpen, setRobocallFlowOpen] = useState(false)
   const [phoneBankingFlowOpen, setPhoneBankingFlowOpen] = useState(false)
@@ -147,6 +165,19 @@ const OutreachHubContent = ({
   // date, Know Your Opponent's suggested message, a CRM list). Held per open
   // and cleared on close, so a later tile click starts clean.
   const [composeSeeds, setComposeSeeds] = useState<ComposeRequest | null>(null)
+  // A sent or scheduled outreach the candidate is copying: the flow for its
+  // channel opens on a new campaign seeded from it. Cleared on close.
+  const [duplicateText, setDuplicateText] = useState<OutreachDetail | null>(
+    null,
+  )
+  const [duplicateRobocall, setDuplicateRobocall] =
+    useState<OutreachDetail | null>(null)
+  const [duplicatePhoneBanking, setDuplicatePhoneBanking] = useState<{
+    name: string
+    script: string
+    listId?: number
+  } | null>(null)
+  const { errorSnackbar } = useSnackbar()
   const seedOutreachDetail = useSeedOutreachDetail()
   const queryClient = useQueryClient()
 
@@ -245,6 +276,7 @@ const OutreachHubContent = ({
   // Pro" / "Start verification" / "Enter your PIN"), through the same
   // openChannel the tile and the deep link use.
   const handleRowClick = (row: HistoryRow) => {
+    setDrawerAction(null)
     setDetailsRow(row)
   }
   // Social and phone banking drafts are a paid campaign's, kept several to a
@@ -304,6 +336,133 @@ const OutreachHubContent = ({
     if (channel) openChannel(channel, 'row', row)
   }
 
+  // Duplicate opens the row's channel flow on a new campaign seeded from the
+  // row's list, name and content. The send date is never copied. Text and
+  // robocall seed from the outreach detail; phone banking's script lives on
+  // its call list.
+  const duplicateChannel = (row: HistoryRow): DuplicateChannel | null => {
+    const type = row.outreachType ?? ''
+    if (type === OUTREACH_TYPES.nativePhoneBanking) return 'phoneBanking'
+    const channel = DRAFT_CHANNELS[type]
+    // A free campaign holds one draft per channel, so a second text or call
+    // can't be started while that draft stands.
+    if (!channel || channelDraft(channel)) return null
+    return channel
+  }
+  const canDuplicate = (row: HistoryRow) => duplicateChannel(row) !== null
+  const handleDuplicate = (row: HistoryRow) => {
+    const channel = duplicateChannel(row)
+    if (!channel || openingChannelRef.current) return
+    openingChannelRef.current = true
+    setDetailsRow(null)
+    const failed = () => {
+      openingChannelRef.current = false
+      errorSnackbar("Couldn't duplicate this outreach. Please try again.")
+    }
+    fetchOutreachDetail(row.id).then((detail) => {
+      seedOutreachDetail(detail)
+      if (channel === 'phoneBanking') {
+        const listId = detail.phoneBankingListId ?? detail.phoneBanking?.listId
+        // A saved draft has no call list yet; its script is on the row.
+        if (!listId) {
+          openingChannelRef.current = false
+          setDuplicatePhoneBanking({
+            name: duplicateName(detail.name),
+            script: detail.script ?? '',
+            listId: detail.voterFileFilterId ?? undefined,
+          })
+          setPhoneBankingFlowOpen(true)
+          return
+        }
+        clientRequest('GET /v1/phone-banking/lists/:id', {
+          id: String(listId),
+        }).then(({ data }) => {
+          openingChannelRef.current = false
+          setDuplicatePhoneBanking({
+            name: duplicateName(detail.name),
+            script: data.script ?? '',
+            listId: detail.voterFileFilterId ?? undefined,
+          })
+          setPhoneBankingFlowOpen(true)
+        }, failed)
+        return
+      }
+      openingChannelRef.current = false
+      if (channel === 'text') {
+        setDuplicateText(detail)
+        setSmsFlowOpen(true)
+        return
+      }
+      setDuplicateRobocall(detail)
+      setRobocallFlowOpen(true)
+    }, failed)
+  }
+
+  // A row's drawer footer actions, from its menu. One that leaves the page
+  // (a draft's way forward, Continue calling) runs straight away; one with a
+  // confirm or a sheet opens the drawer with it already up, so the drawer's
+  // own dialog, rules and errors handle it.
+  const { enabled: editMessageOn } = useWinSmsPreviewEditFlag(false)
+  const footerActions = (row: HistoryRow) =>
+    rowFooterActions({
+      row,
+      statusLabel: getHistoryStatusLabel(row, membership),
+      editMessageOn,
+      peopleCalled: queryClient.getQueryData<OutreachDetail>(
+        outreachDetailQueryKey(row.id),
+      )?.phoneBanking?.peopleCalled,
+    })
+  const handleFooterAction = (row: HistoryRow, action: RowFooterAction) => {
+    if (action.kind === 'resume') {
+      handleResumeDraft(row)
+      return
+    }
+    if (action.kind === 'continueCalling') {
+      fetchOutreachDetail(row.id).then(
+        (detail) => {
+          const listId = detail.phoneBanking?.listId
+          if (!listId) return
+          router.push(
+            `/dashboard/outreach/phone-banking/${listId}?outreachId=${row.id}`,
+          )
+        },
+        () => errorSnackbar("Couldn't open this list. Please try again."),
+      )
+      return
+    }
+    setDrawerAction(action.kind)
+    setDetailsRow(row)
+  }
+
+  // Archive and restore straight from a row. Door knocking archives a whole
+  // campaign through its own routes, so it stays in the drawer.
+  const copy = getOutreachHistoryCopy(false)
+  const canArchive = (row: HistoryRow) => {
+    if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) return false
+    if (row.archivedAt) return true
+    const label = getHistoryStatusLabel(row, membership)
+    return label === 'Done' || label === 'Canceled'
+  }
+  const handleArchive = (row: HistoryRow) => {
+    const archived = !row.archivedAt
+    clientRequest('PATCH /v1/outreach/:id/archive', {
+      id: String(row.id),
+      archived,
+    }).then(
+      ({ data }) => {
+        setOutreaches((current) =>
+          current.map((o) =>
+            o.id === row.id ? { ...o, archivedAt: data.archivedAt } : o,
+          ),
+        )
+        void queryClient.invalidateQueries({
+          queryKey: outreachDetailQueryPrefix,
+        })
+      },
+      () => errorSnackbar(archived ? copy.archiveError : copy.restoreError),
+    )
+  }
+
   // The deep link resolves the params and the channel gate; opening the right
   // flow is the hub's job, since it owns the one mount of each.
   // Texting and robocall go through openChannel, so an arrival on a channel
@@ -351,6 +510,17 @@ const OutreachHubContent = ({
     !composeSeeds && resumeSource === 'row' ? 'draft' : composeFlowSource
   // The drawer footer is the one resume with a button behind it.
   const resumeCta = resumeSource === 'row' ? DRAFT_FOOTER_LABELS.pro : undefined
+  const smsFlowSource: OutreachFlowSource = duplicateText
+    ? 'duplicate'
+    : draftFlowSource
+  const robocallFlowSource: OutreachFlowSource = duplicateRobocall
+    ? 'duplicate'
+    : draftFlowSource
+  const phoneBankingFlowSource: OutreachFlowSource = duplicatePhoneBanking
+    ? 'duplicate'
+    : phoneBankingResumeDraft
+      ? 'draft'
+      : composeFlowSource
 
   // The save response is the created row: seed the detail cache (so the
   // drawer and the "N platforms" metric never refetch it) and prepend it to
@@ -508,14 +678,16 @@ const OutreachHubContent = ({
           setComposeSeeds(null)
           setTilePreselect(null)
           setRobocallResumeDraft(null)
+          setDuplicateRobocall(null)
         }}
         onScheduled={refetchOutreaches}
         resumeDraft={robocallResumeDraft}
+        duplicateOf={duplicateRobocall}
         resumeStartsOnWizard={resumeSource === 'row'}
         resumeCta={resumeCta}
         campaignPlanDueDate={composeSeeds?.due}
         tracker={composeSeeds?.tracker}
-        source={draftFlowSource}
+        source={robocallFlowSource}
         preselectedListId={composeSeeds?.listId ?? tilePreselect?.listId}
         preselectedRecommendedVariant={
           composeSeeds?.recommendedVariant ?? tilePreselect?.recommendedVariant
@@ -528,14 +700,21 @@ const OutreachHubContent = ({
           setComposeSeeds(null)
           setTilePreselect(null)
           setPhoneBankingResumeDraft(null)
+          setDuplicatePhoneBanking(null)
         }}
         onSaved={handlePhoneBankingSaved}
         savesDrafts={!keepsOneDraft}
         resumeDraft={phoneBankingResumeDraft}
         onDraftSaved={refetchOutreaches}
         tracker={composeSeeds?.tracker}
-        source={phoneBankingResumeDraft ? 'draft' : composeFlowSource}
-        preselectedListId={composeSeeds?.listId ?? tilePreselect?.listId}
+        source={phoneBankingFlowSource}
+        initialScript={duplicatePhoneBanking?.script}
+        initialName={duplicatePhoneBanking?.name}
+        preselectedListId={
+          duplicatePhoneBanking?.listId ??
+          composeSeeds?.listId ??
+          tilePreselect?.listId
+        }
         preselectedRecommendedVariant={
           composeSeeds?.recommendedVariant ?? tilePreselect?.recommendedVariant
         }
@@ -547,15 +726,17 @@ const OutreachHubContent = ({
           setComposeSeeds(null)
           setTilePreselect(null)
           setResumeDraft(null)
+          setDuplicateText(null)
         }}
         onScheduled={refetchOutreaches}
         resumeDraft={resumeDraft}
+        duplicateOf={duplicateText}
         resumeStartsOnWizard={resumeSource === 'row'}
         resumeCta={resumeCta}
         tcrCompliance={tcrCompliance}
         campaignPlanDueDate={composeSeeds?.due}
         tracker={composeSeeds?.tracker}
-        source={draftFlowSource}
+        source={smsFlowSource}
         initialScript={composeSeeds?.script}
         preselectedListId={composeSeeds?.listId ?? tilePreselect?.listId}
         preselectedRecommendedVariant={
@@ -572,15 +753,30 @@ const OutreachHubContent = ({
         rows={historyRows}
         onRowClick={handleRowClick}
         membership={membership}
+        rowActions={{
+          footerActions,
+          onFooterAction: handleFooterAction,
+          canDuplicate,
+          onDuplicate: handleDuplicate,
+          canArchive,
+          onArchive: handleArchive,
+        }}
       />
       <OutreachDetailsDrawer
         row={detailsRow}
         onOpenChange={(open) => {
-          if (!open) setDetailsRow(null)
+          if (!open) {
+            setDetailsRow(null)
+            setDrawerAction(null)
+          }
         }}
+        initialAction={drawerAction}
         membership={membership}
         onResumeDraft={handleResumeDraft}
         onDraftDeleted={refetchOutreaches}
+        onDuplicate={
+          detailsRow && canDuplicate(detailsRow) ? handleDuplicate : undefined
+        }
       />
     </div>
   )

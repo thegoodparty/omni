@@ -58,6 +58,7 @@ import { OutreachEmailPreviewService } from './services/outreachEmailPreview.ser
 import { OutreachEmailImageService } from './services/outreachEmailImage.service'
 import { OutreachEmailTestService } from './services/outreachEmailTest.service'
 import { OutreachEmailService } from './services/outreachEmail.service'
+import { OutreachEmailProfileService } from './services/outreachEmailProfile.service'
 import { OutreachEmailScopeService } from './services/outreachEmailScope.service'
 import { OutreachEmailSenderService } from './services/outreachEmailSender.service'
 
@@ -75,15 +76,18 @@ export class OutreachEmailController {
     private readonly tests: OutreachEmailTestService,
     private readonly confirms: OutreachEmailConfirmService,
     private readonly audiences: OutreachEmailAudienceService,
+    private readonly profiles: OutreachEmailProfileService,
   ) {}
 
   private senderView = async (
     sender: OutreachEmailSender,
-  ): Promise<EmailSender> =>
-    this.senders.toView(
-      sender,
-      await this.emails.reservedBySender(sender.id, null),
-    )
+  ): Promise<EmailSender> => {
+    const [reserved, profileUrl] = await Promise.all([
+      this.emails.reservedBySender(sender.id, null),
+      this.profiles.profileUrl(sender.organizationSlug),
+    ])
+    return this.senders.toView(sender, reserved, profileUrl)
+  }
 
   @Get('sender')
   @ResponseSchema(EmailSenderSchema)

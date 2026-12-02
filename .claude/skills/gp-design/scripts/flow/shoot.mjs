@@ -18,16 +18,19 @@
 // line per serious or critical accessibility rule broken, with the shots and the
 // elements (selector and markup) it broke on.
 // Shots run several at a time (GP_SHOOT_JOBS, default 6).
-// Each control the design adds (not data-inert, and not under data-source unless it
-// carries its own data-mutation, data-gap or data-changed) on every
-// screen at 375 gets a crop at rest, on hover and on keyboard focus, in controls/;
-// a focus crop identical to the rest crop prints "no visible focus".
+// Each control the design adds, menu items included (its nearest marker is not
+// data-inert or data-source; data-mutation, data-gap or data-changed count as the
+// design's), on every screen at 375 gets a crop at rest, on hover and on keyboard
+// focus, in controls/; a focus crop identical to the rest crop prints "no visible
+// focus", and a control a fixed bar still covers once centred prints a line instead.
 // Each path the flow exports (paths) is walked from entry at 375 and 1280, one
 // screenshot per step in paths/; a step that can't be taken prints a line, and so
 // does a screen no path reaches.
 // Every menu, select and popover trigger (aria-haspopup) on every screen is opened
 // in the review page's phone frame and at 1280, and each step of a path is checked too: an open menu, listbox,
 // popover or dialog that runs past the frame prints a line.
+// At 1280 each data-go inside an opened menu is clicked too; one that opens the
+// wrong screen prints a line, and the end lists where every menu item lands.
 // --only a/review,b/editor shoots and checks just those screens and states, and
 // skips the page shots and the paths, for a rerun after a fix to a few screens.
 import { createRequire } from 'node:module'
@@ -441,6 +444,7 @@ const clickJobs = keys
 // Open every menu, select and popover trigger on every screen, in the review page's
 // phone frame and at 1280, and check what it opens stays inside the frame. Exported paths may skip a menu; this doesn't.
 let popups = 0
+const landings = []
 const popupJobs = keys
   .filter((k) => k.kind === 'screen')
   .flatMap(({ oid, key }) =>
@@ -505,6 +509,56 @@ const popupJobs = keys
             found.push(
               `${oid} screen ${key} (${where}): the ${o.name} "${label}" opens runs ${o.past}px past the frame, so it can't be used`,
             )
+          // A data-go inside a menu is hidden until the menu opens, so the
+          // screen-load click check above never reaches it.
+          if (query) {
+            const menuGo = `${frameSel} :is([role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]) [data-go]`
+            const items = await page.$$eval(menuGo, (els) =>
+              els.flatMap((e, n) =>
+                e.getClientRects().length > 0
+                  ? [
+                      {
+                        n,
+                        go: e.getAttribute('data-go'),
+                        text: (e.textContent ?? '').trim().slice(0, 40),
+                      },
+                    ]
+                  : [],
+              ),
+            )
+            for (const item of items) {
+              const again = await reach()
+              try {
+                await (await again.page.$$(trigger))[i].click({ timeout: 3000 })
+                await again.page.waitForTimeout(300)
+                // By position inside the open menu: a control elsewhere on
+                // the screen can share its data-go.
+                await again.page
+                  .locator(menuGo)
+                  .nth(item.n)
+                  .click({ timeout: 3000 })
+                await again.page.waitForTimeout(250)
+                const now = await again.page
+                  .$eval('[data-gp-step]', (e) =>
+                    e.getAttribute('data-gp-step'),
+                  )
+                  .catch(() => null)
+                clicks++
+                if (now !== item.go)
+                  found.push(
+                    `${oid} screen ${key}: "${label}" > "${item.text}" (data-go="${item.go}") opened ${now ?? 'nothing'}`,
+                  )
+                landings.push(
+                  `${oid} screen ${key}: "${label}" > "${item.text}" lands on ${now ?? 'nothing'}`,
+                )
+              } catch (e) {
+                found.push(
+                  `${oid} screen ${key}: can't click "${label}" > "${item.text}" (${String(e.message).split('\n')[0]})`,
+                )
+              }
+              await again.ctx.close()
+            }
+          }
         } catch (e) {
           found.push(
             `${oid} screen ${key} (${where}): can't open "${label}" (${String(e.message).split('\n')[0]})`,
@@ -522,7 +576,7 @@ const controlJobs = keys
     const query = `?view=phone&option=${oid.slice(-1)}&step=${encodeURIComponent(key)}`
     const { ctx, page } = await open(375, 812, query)
     const sel =
-      'button, input, textarea, select, [role="button"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="link"], [role="combobox"]'
+      'button, input, textarea, select, [role="button"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="link"], [role="combobox"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"]'
     // Mark the controls this design adds, so each can be found again by number.
     const count = await page.$$eval(`[data-gp-frame] :is(${sel})`, (els) => {
       // Under an open dialog or drawer only its own controls can be reached;
@@ -535,11 +589,19 @@ const controlJobs = keys
           (e) =>
             e.getClientRects().length > 0 &&
             (!modal || modal.contains(e)) &&
-            !e.closest('[data-inert]') &&
-            // Copied markup is the product's own; a control the design marks
-            // as its own change inside it (a restyle, a gap, new words) is not.
-            (!e.closest('[data-source]') ||
-              e.closest('[data-mutation], [data-gap], [data-changed]')),
+            (() => {
+              // The nearest marker decides: copied markup is the product's
+              // own, a change the design marks inside it is not, and a
+              // design control inside inert or copied markup is the design's
+              // again when it carries its own marker.
+              const near = e.closest(
+                '[data-inert], [data-source], [data-mutation], [data-gap], [data-changed]',
+              )
+              if (!near) return true
+              if (near.matches('[data-mutation], [data-gap], [data-changed]'))
+                return true
+              return false
+            })(),
         )
         .map((e, i) => e.setAttribute('data-gp-ctl', String(i))).length
     })
@@ -547,9 +609,38 @@ const controlJobs = keys
       const el = page.locator(`[data-gp-ctl="${i}"]`)
       const name = `${oid}-${key}-ctl${i + 1}`
       try {
-        await el.scrollIntoViewIfNeeded({ timeout: 2000 })
+        // Centred, so a sticky header or bottom bar doesn't sit over it; a
+        // control still covered is reported once instead of cropped, since a
+        // crop of the bar on top reads as "no visible focus".
+        await el.evaluate((e) => e.scrollIntoView({ block: 'center' }))
         const box = await el.boundingBox()
         if (!box) continue
+        const cover = await el.evaluate((e) => {
+          const r = e.getBoundingClientRect()
+          const top = document.elementFromPoint(
+            r.left + r.width / 2,
+            r.top + r.height / 2,
+          )
+          // A visually hidden input's own label sits on top of it by design.
+          if (
+            !top ||
+            e.contains(top) ||
+            top.contains(e) ||
+            [...(e.labels ?? [])].some((l) => l === top || l.contains(top))
+          )
+            return null
+          return (
+            top.getAttribute('aria-label') ||
+            top.closest('[data-source]')?.getAttribute('data-source') ||
+            top.tagName.toLowerCase()
+          )
+        })
+        if (cover) {
+          found.push(
+            `${oid} screen ${key}: control ${i + 1} sits under ${cover} at 375, so it can't be tapped or cropped`,
+          )
+          continue
+        }
         const clip = {
           x: Math.max(0, box.x - 8),
           y: Math.max(0, box.y - 8),
@@ -714,9 +805,10 @@ await pool([
   ...controlJobs,
   ...pathJobs,
 ])
-// overview.html, the hand-back's second link: each path as a row of desktop steps
-// over the same steps on a phone, so a step and the one after it sit side by side,
-// then every state. Its images are JPEG copies, small enough to publish as files.
+// overview.html, the hand-back's second link: one flat canvas, each path as a row
+// of desktop steps over the same steps on a phone, so a step and the one after it
+// sit side by side, then every state in one row. No inner scroll, links or script:
+// the page is as wide as its longest row and scrolls as a whole. Its images are JPEG copies, small enough to publish as files.
 if (!only) {
   mkdirSync(path.join(out, 'overview'), { recursive: true })
   const conv = await browser.newContext({ deviceScaleFactor: 1 })
@@ -762,7 +854,7 @@ if (!only) {
   const figure = async (png, caption, cls) => {
     const src = await jpeg(png)
     return src
-      ? `<figure class="${cls}"><a href="${src}"><img src="${src}" alt="${esc(caption)}" loading="lazy"></a><figcaption>${esc(caption)}</figcaption></figure>`
+      ? `<figure class="${cls}"><img src="${src}" alt="${esc(caption)}" loading="lazy"><figcaption>${esc(caption)}</figcaption></figure>`
       : ''
   }
   const sections = []
@@ -820,7 +912,7 @@ if (!only) {
           ),
         )
       sections.push(
-        `<section><h2>${esc(prefix(oid))}Other states</h2><div class="row wrap">${figs.join('')}</div></section>`,
+        `<section><h2>${esc(prefix(oid))}Other states</h2><div class="row states">${figs.join('')}</div></section>`,
       )
     }
   }
@@ -832,12 +924,12 @@ if (!only) {
 :root{--bg:#fff;--fg:#111;--muted:#666;--line:#ddd}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111;--fg:#eee;--muted:#999;--line:#333}}
 :root[data-theme="dark"]{--bg:#111;--fg:#eee;--muted:#999;--line:#333}
-body{margin:0;padding:24px 16px;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
+body{margin:0;padding:24px 16px;width:max-content;min-width:100%;box-sizing:border-box;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
 h1{font-size:20px;margin:0 0 24px}h2{font-size:16px;margin:32px 0 8px}h3{font-size:13px;color:var(--muted);margin:16px 0 8px;font-weight:500}
-.row{display:flex;gap:16px;overflow-x:auto;padding-bottom:8px}.row.wrap{flex-wrap:wrap}
+.row{display:flex;gap:16px}
 figure{margin:0;flex:none}figure img{display:block;border:1px solid var(--line);border-radius:8px}
 figure{width:400px}figure.desktop img{width:400px}figure.phone img{width:200px;margin:0 auto}
-.wrap figure.phone{width:200px}
+.states figure{width:200px}
 figcaption{margin-top:6px;font-size:12px;color:var(--muted);text-align:center}
 </style></head><body><h1>${esc(title)}: every screen</h1>${sections.join('')}</body></html>\n`,
   )
@@ -860,6 +952,10 @@ for (const [id, v] of a11y) {
 }
 console.log(found.length ? found.join('\n') : 'clean')
 console.log(`${clicks} data-go clicks and ${popups} menus checked`)
+// Where each menu item lands, to read against its label: a check can match
+// data-go to the screen it opens, not tell whether that screen is the right one.
+if (landings.length)
+  console.log(`Menu items:\n${[...new Set(landings)].join('\n')}`)
 console.log(
   `${keys.length} screens and states, ${pathJobs.length / 2} paths walked, screenshots in ${out}`,
 )

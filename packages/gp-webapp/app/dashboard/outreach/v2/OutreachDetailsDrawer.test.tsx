@@ -647,6 +647,35 @@ describe('OutreachDetailsDrawer — draft rows', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it("opens on the delete confirm when a row's menu picked Delete", async () => {
+    render(
+      <OutreachDetailsDrawer
+        row={draftRow}
+        onOpenChange={vi.fn()}
+        membership={membership({})}
+        initialAction="deleteDraft"
+      />,
+    )
+
+    expect(await screen.findByText('Delete this draft?')).toBeInTheDocument()
+  })
+
+  it('opens no dialog for an action the row does not allow', async () => {
+    render(
+      <OutreachDetailsDrawer
+        row={draftRow}
+        onOpenChange={vi.fn()}
+        membership={membership({})}
+        initialAction="cancelSend"
+      />,
+    )
+
+    expect(
+      await screen.findByRole('button', { name: 'Delete' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Cancel this text?')).not.toBeInTheDocument()
+  })
+
   it('names an email draft Schedule email, never falling through to text', async () => {
     const emailType: string = 'email'
     const emailDraftRow = {
@@ -2074,6 +2103,20 @@ describe('OutreachDetailsDrawer — cancel before send', () => {
     expect(
       screen.queryByRole('button', { name: 'Edit campaign' }),
     ).not.toBeInTheDocument()
+  })
+
+  it("opens on the cancel confirm when a row's menu picked Cancel text", async () => {
+    mockNoReceipt()
+    api.mock('GET /v1/outreach/:id', { status: 200, data: smsDetail })
+    render(
+      <OutreachDetailsDrawer
+        row={scheduledSmsRow}
+        onOpenChange={vi.fn()}
+        initialAction="cancelSend"
+      />,
+    )
+
+    expect(await screen.findByText('Cancel this text?')).toBeInTheDocument()
   })
 
   it('confirms, cancels, updates the row, and notes the refund', async () => {
