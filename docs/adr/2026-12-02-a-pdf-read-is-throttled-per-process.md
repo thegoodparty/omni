@@ -29,7 +29,7 @@ Three tests hold this rather than a comment: `pdfText.concurrency.test.ts`
 counts live workers and fails if more than three run at once,
 `readCodePdf.tool.test.ts` fails if a fetch happens outside a slot, and
 `pdfText.util.test.ts` fails if the limit times the measured worst read stops
-fitting the task's PDF budget — so raising one number without the other fails a
+fitting the task's PDF budget, so raising one number without the other fails a
 test instead of a task.
 
 ## Context
@@ -40,12 +40,12 @@ scarce ... A loop holds its conversation in memory." The 4096 MB task was chosen
 for conversation memory, and its own "Revisit if" names the failure this
 decision answers: *a task OOMs under agent load*.
 
-A PDF read is a different kind of tenant. Measured across the 1002 code PDFs the
-PMF Engine captured for this agent: median 0.7 MB, p90 5.3 MB, p99 16.7 MB,
-largest 38 MB. One read of the largest (816 pages) produced only 764k characters
-of text, but peaked near 281 MB of RSS, because the cost is the buffer and
-pdfjs's page tree, not the text. Three at once is about 850 MB on a task that
-also serves live API traffic and up to 100 conversations.
+A PDF read is a different kind of tenant. Across the 1002 code PDFs the PMF
+Engine captured for this agent: median 0.7 MB, p99 16.7 MB, largest 38 MB. One
+read of the largest (816 pages) yielded only 764k characters of text but peaked
+near 281 MB of RSS, because the cost is the buffer and pdfjs's page tree, not
+the text. Three at once is about 850 MB on a task that also serves live traffic
+and up to 100 conversations.
 
 An OOM here is expensive in a way the cap does not price: it kills the task's
 live traffic and every job the task holds, not one run.
@@ -58,20 +58,25 @@ live traffic and every job the task holds, not one run.
   problem, so the fix belongs where the memory is spent. Re-opening the queue
   decision to bound one tool would trade a local, measured bound for a new set
   of per-agent numbers. `2026-11-19` still stands on its own reasoning.
-- **Lower the byte cap to something a task can hold cheaply.** The size data
-  rules this out: 3% of real code PDFs exceed 10 MB and 2% exceed 15 MB, so a
-  cap that low refuses real municipal codes. The reading quality loss is
-  permanent; the memory peak is transient.
+- **Lower the byte cap to what a task can hold cheaply.** The size data rules
+  it out: 2% of real code PDFs exceed 15 MB, so a cap that low refuses real
+  municipal codes. The quality loss is permanent; the peak is transient.
 - **Parse off the API process** (a low-concurrency job plus S3, using the
   existing `OcrModule`). The right shape for heavy documents, but no agent tool
   can wait on a job's result today. That is a new broker, outside this change.
   Revisit if code PDFs start arriving far larger.
-- **Cap the tool at one read at a time.** Slower for no safety gain: three
-  fits the budget with room, and the worst case for a queued fourth is a 60
-  second wait behind parses already bounded by their own deadline.
+- **Cap the tool at one read at a time.** Slower for no safety gain: three fits
+  the budget with room. Its real cost is the wait a fourth read inherits, which
+  is minutes rather than seconds because a slot holds the fetch too (see
+  "Revisit if").
 
 ## Revisit if
 
 A task OOMs anyway, code PDFs start arriving routinely past 38 MB, or a second
-agent needs to read documents — at which point the parse belongs with both of
+agent needs to read documents, at which point the parse belongs with both of
 them, and possibly off-process.
+
+Also if a run stalls here in practice. The slot has no overall deadline: the 60
+second parse deadline starts only after the fetch returns, and the fetch allows
+up to six 30 second hops, so one slot can be held for minutes and a queued read
+inherits that. Bounded, but worth a covering deadline if it is ever observed.
