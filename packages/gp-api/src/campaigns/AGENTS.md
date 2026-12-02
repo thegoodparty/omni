@@ -6,21 +6,22 @@ This module is `@Global` — `CampaignsService` is available without re-importin
 
 ## Key files
 
-| Path                                       | Purpose                                                                                                                      |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `campaigns.module.ts`                      | `@Global()`, wires submodule services and re-exports                                                                         |
-| `campaigns.controller.ts`                  | HTTP for campaigns + nested route groups under `/campaigns/*`                                                                |
-| `services/campaigns.service.ts`            | Core CRUD on `Campaign`, slug build, list/pagination                                                                         |
-| `services/campaignPlanVersions.service.ts` | Append-only history of campaign plan JSON snapshots                                                                          |
-| `services/crmCampaigns.service.ts`         | Sync staff-managed campaigns to/from HubSpot                                                                                 |
-| `tasks/`                                   | Weekly tasks digest; legacy `campaign_task` completion routes                                                                |
-| `tcrCompliance/`                           | TCR brand/campaign registration for Peerly SMS sending + the agentic `compliance_setup` flow (see `tcrCompliance/CLAUDE.md`) |
-| `positions/`                               | Race positions a campaign is running for                                                                                     |
-| `plans/`                                   | One-time plan purchase (`PurchaseType.PLAN`): `CampaignPlanPurchaseService`                                                  |
-| `updateHistory/`                           | User-facing `CampaignUpdateHistory` (per-field audit log)                                                                    |
-| `decorators/`                              | `@ReqCampaign()`, `@UseCampaign()` — load campaign onto request                                                              |
-| `guards/`                                  | Campaign-scoped access guards                                                                                                |
-| `campaigns.types.ts`                       | `CampaignWith<...>` helpers for Prisma includes                                                                              |
+| Path                                       | Purpose                                                                                                                                                                                                                           |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `campaigns.module.ts`                      | `@Global()`, wires submodule services and re-exports                                                                                                                                                                              |
+| `campaigns.controller.ts`                  | HTTP for campaigns + nested route groups under `/campaigns/*`                                                                                                                                                                     |
+| `services/campaigns.service.ts`            | Core CRUD on `Campaign`, slug build, list/pagination                                                                                                                                                                              |
+| `services/campaignPlanVersions.service.ts` | Append-only history of campaign plan JSON snapshots                                                                                                                                                                               |
+| `services/crmCampaigns.service.ts`         | Sync staff-managed campaigns to/from HubSpot                                                                                                                                                                                      |
+| `tasks/`                                   | Weekly tasks digest; legacy `campaign_task` completion routes                                                                                                                                                                     |
+| `tcrCompliance/`                           | TCR brand/campaign registration for Peerly SMS sending + the agentic `compliance_setup` flow (see `tcrCompliance/CLAUDE.md`)                                                                                                      |
+| `positions/`                               | Race positions a campaign is running for                                                                                                                                                                                          |
+| `plans/`                                   | One-time plan purchase (`PurchaseType.PLAN`): `CampaignPlanPurchaseService`                                                                                                                                                       |
+| `updateHistory/`                           | User-facing `CampaignUpdateHistory` (per-field audit log)                                                                                                                                                                         |
+| `voterContacts/`                           | `GET /campaigns/mine/voter-contacts`: the Win Home likely voters meter's count, read from contact interaction rows, delivered emails and recorded contacts (`docs/adr/2026-12-01-likely-voters-counted-from-interaction-rows.md`) |
+| `decorators/`                              | `@ReqCampaign()`, `@UseCampaign()` — load campaign onto request                                                                                                                                                                   |
+| `guards/`                                  | Campaign-scoped access guards                                                                                                                                                                                                     |
+| `campaigns.types.ts`                       | `CampaignWith<...>` helpers for Prisma includes                                                                                                                                                                                   |
 
 ## Patterns
 
