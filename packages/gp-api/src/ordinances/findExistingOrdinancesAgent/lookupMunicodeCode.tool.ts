@@ -109,7 +109,7 @@ const getJson = async <S extends z.ZodType>(
 
 export const lookupMunicodeCode = defineTool({
   description:
-    'Look this place up in the Municode client API, which is deterministic. Returns the client match (exact, normalised or none), the code product, the canonical library URL, the edition date and the top-level chapters. A miss or an unreachable API is not evidence the code does not exist: continue with webSearch.',
+    'Look this place up in the Municode client API, which is deterministic. Returns the client match (exact, normalized, none, or ambiguous with the candidates), the code product, the canonical library URL, the edition date and the top-level chapters. Ambiguous means several clients carry this name and you must not pick one from list order. A miss or an unreachable API is not evidence the code does not exist: continue with webSearch.',
   input: lookupInput,
   execute: async ({ state, place }) => {
     const states = await getJson(`${MUNICODE_API}/States`, StatesSchema)
@@ -127,15 +127,33 @@ export const lookupMunicodeCode = defineTool({
     )
     if (!clients) return { ok: false, reason: 'api_unreachable' }
 
-    const exact = clients.find(
+    const exactMatches = clients.filter(
       (client) => client.ClientName.toLowerCase() === place.toLowerCase(),
     )
-    const normalised =
-      exact ??
-      clients.find(
-        (client) => normalize(client.ClientName) === normalize(place),
-      )
+    const matches =
+      exactMatches.length > 0
+        ? exactMatches
+        : clients.filter(
+            (client) => normalize(client.ClientName) === normalize(place),
+          )
+    if (matches.length === 0) return { ok: true, match: 'none' as const }
+    // Several clients under one name is the same-name trap the instruction
+    // warns about: "Washington Township" is a client in more than one county.
+    // The county is the only tiebreaker and it has to come from the input, so
+    // this refuses to pick one from list order and reports the candidates.
+    if (matches.length > 1) {
+      return {
+        ok: true,
+        match: 'ambiguous' as const,
+        candidates: matches.map((client) => ({
+          client_name: client.ClientName,
+          client_id: String(client.ClientID),
+        })),
+      }
+    }
+    const [normalised] = matches
     if (!normalised) return { ok: true, match: 'none' as const }
+    const exact = exactMatches.length === 1
 
     const products = await getJson(
       `${MUNICODE_API}/Products/clientId/${normalised.ClientID}`,

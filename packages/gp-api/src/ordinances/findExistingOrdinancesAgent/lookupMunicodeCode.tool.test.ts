@@ -116,6 +116,33 @@ describe('lookupMunicodeCode', () => {
     ).resolves.toEqual({ ok: true, match: 'none' })
   })
 
+  it('reports every same-named client as ambiguous instead of picking one', async () => {
+    stubFetch()
+    answerHappyPath([
+      'Washington Township',
+      'Washington Township',
+      'Washington Township',
+    ])
+
+    const result = await lookupMunicodeCode.execute(
+      { state: 'MS', place: 'Washington Township' },
+      {} as never,
+    )
+
+    expect(result).toEqual({
+      ok: true,
+      match: 'ambiguous',
+      candidates: [
+        { client_name: 'Washington Township', client_id: '9000' },
+        { client_name: 'Washington Township', client_id: '9001' },
+        { client_name: 'Washington Township', client_id: '9002' },
+      ],
+    })
+    // No product is read for an ambiguous match: the county has to come from
+    // the input, never from list order.
+    expect(replies.get(PRODUCTS)).toBeUndefined()
+  })
+
   it('treats a client with only a zoning product as a miss, not a code', async () => {
     stubFetch()
     answerHappyPath(['Oxford'])

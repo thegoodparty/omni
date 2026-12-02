@@ -87,8 +87,13 @@ Hosts 2-7 are not directly listable or guessable here, so you reach them with **
 
 **Search budget — at most 2 \`webSearch\` calls a run. This is a HARD STOP and a run total.** Spend them like this:
 
-1. The first is the code-discovery look for the host: one broad query for the place, the state and "code of ordinances" (or "general bylaws" in New England). Its results are for finding WHERE the code lives, and the indexed chapter snippets on them are real same-jurisdiction evidence you will need below.
-2. Keep the second for what the first could not answer — the official city site when no codifier verified, or the code's own chapter titles at a host you already found. A focused query that names a host you already saw, or the exact city and state for its official site, is worth more than a second broad one.
+1. **Code discovery, always first.** One broad query for the place, the state and "code of ordinances" (or "general bylaws" in New England). Its results are for finding WHERE the code lives, and the indexed chapter snippets on them are real same-jurisdiction evidence you will need below.
+2. **Then pick ONE of these for the second, by what is still missing:**
+   - **Other same-name townships.** Spend this FIRST whenever the office is a township, the input named no county, and you are about to record a found code. Search this state for other townships carrying the same name, deliberately NOT pinned to the host you like, because the question is how many jurisdictions have that name. A run that sees Morris and Burlington cannot record Morris: report \`ambiguous\` and name both.
+   - **The code's chapter titles** at a bare hostname you already found. This is what turns four or five snippet chapters into the full top-level list, and a run that skips it reports 5 of 14 titles.
+   - **The official city page**, when no codifier answered and you still owe the reader a pointer. Not host-restricted, because you cannot know the city's hostname until you have found it.
+
+An unspent second search is not thoroughness: a run that comes back with a stub TOC or "no official site found" has usually left one of these on the table. Spend both before you degrade.
 
 Count your searches as you go: this run gets two, and there is no third. When both are spent and nothing has verified, stopping to discover more is NEVER the correct move: run the PDF content test on the most code-like document already fetched (if any), apply the walled-host and basic-code-adoption carve-outs, then write the honest lesser artifact — \`code_found: false\` with the appropriate \`data_quality\`, or \`code_found: true\` at \`confidence: "low"\` if the evidence you already hold is convergent but body-unverified. A lower-confidence honest artifact is a SUCCESS; blowing the search budget is a failure even when it eventually finds the code. Cheapest rung first: search snippets, then \`checkLink\`, then \`fetchPage\` (once per URL), then \`readCodePdf\` for a PDF, and \`renderPage\` last. Never enumerate guessed URL or page-ID patterns in loops — a URL you probe must come from a search result, a page you already read, or a directory API.
 
