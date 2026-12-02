@@ -337,6 +337,13 @@ export const EmailAiDraftFieldsSchema = z.object({
 })
 export type EmailAiDraftFields = z.infer<typeof EmailAiDraftFieldsSchema>
 
+// The author's draft sent to Improve. Its subject may still be empty: the
+// model then writes one, so the answer always has a subject.
+export const EmailAiCurrentDraftSchema = EmailAiDraftFieldsSchema.extend({
+  subject: z.string().trim().max(EMAIL_SUBJECT_MAX_LENGTH),
+})
+export type EmailAiCurrentDraft = z.infer<typeof EmailAiCurrentDraftSchema>
+
 export const EmailAiDraftRequestSchema = z
   .object({
     goal: z.string().trim().min(1).max(EMAIL_GOAL_MAX_LENGTH),
@@ -346,7 +353,7 @@ export const EmailAiDraftRequestSchema = z
     layout: z.union([EmailLayoutPresetKeySchema, EmailLayoutKeySchema]),
     // The theme `content` carries. Defaults to the preset's own.
     theme: EmailThemeKeySchema.optional(),
-    currentDraft: EmailAiDraftFieldsSchema.optional(),
+    currentDraft: EmailAiCurrentDraftSchema.optional(),
   })
   .strict()
 export type EmailAiDraftRequest = z.infer<typeof EmailAiDraftRequestSchema>
