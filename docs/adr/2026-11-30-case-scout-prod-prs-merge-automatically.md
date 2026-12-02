@@ -24,10 +24,11 @@ commit) only once the Case stability check reports every case the PR adds
 stable (`docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`). A flaky
 case is removed in a new commit and the rest are checked again; if none is
 left, Delegate closes the PR. An unchecked case stays and blocks auto-merge.
-Each flaky or unchecked case is posted to Slack (#product-chats-digest for
-prod, #bot-dev for dev). The review bot reviews and approves non-draft PRs
-from Delegate's app, which gives main its one required approval. A dev
-batch's PR stays a draft with [dev] in the title and never merges. The rest
+Each flaky or unchecked case is posted to #product-chats-digest. The review
+bot reviews and approves non-draft PRs from Delegate's app, which gives main
+its one required approval. A dev batch's PR stays a draft with [dev] in the
+title and never merges; the stability check skips it, so it gets no
+stability comment, no Slack note and no auto-merge. The rest
 of the record this replaces still holds: sending is on in dev and prod, and
 previews never hold the webhook keys.
 

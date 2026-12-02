@@ -238,14 +238,15 @@ it locally: `docs/agent-evals.md` § The case stability check. Decision record:
 ## How a case PR merges
 
 - Delegate opens a prod batch's PR ready for review, and a dev batch's as a
-  draft with `[dev]` in the title that never merges.
+  draft with `[dev]` in the title that never merges. The stability check skips
+  a dev batch, so it gets no stability comment, no Slack note and no
+  auto-merge; everything below is about prod batches.
 - It turns on GitHub auto-merge (merge commit) only after the Case stability
   check's comment reports every case the PR adds stable.
 - A flaky case is removed in a new commit and the rest are checked again. If
   no case is left, the PR closes.
 - An unchecked case stays in the PR and blocks auto-merge.
-- Each flaky or unchecked case is posted to Slack: #product-chats-digest for
-  prod, #bot-dev for dev.
+- Each flaky or unchecked case is posted to #product-chats-digest.
 - The review bot reviews and approves non-draft PRs from Delegate's app (as on
   #4206 and #4181), which gives main its one required approval.
 
