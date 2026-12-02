@@ -618,18 +618,6 @@ describe('AdminAgentRunsService', () => {
       expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
     })
 
-    it('propagates the not-found error for an unknown runId, never dispatching', async () => {
-      mockClient.experimentRun.findUnique.mockRejectedValue(
-        new Prisma.PrismaClientKnownRequestError('No ExperimentRun found', {
-          code: 'P2025',
-          clientVersion: 'test',
-        }),
-      )
-
-      await expect(service.retry('missing')).rejects.toThrow()
-      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
-    })
-
     it('surfaces 502 when dispatch is not configured (dispatchRun returns nothing)', async () => {
       mockClient.experimentRun.findUnique.mockResolvedValue(makeRun())
       experimentRuns.dispatchRun.mockResolvedValue(undefined)

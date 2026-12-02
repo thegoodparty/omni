@@ -155,6 +155,23 @@ describe('POST /v1/admin/agent-runs/:runId/retry', () => {
     return { claimed, releaseParked }
   }
 
+  it('returns 404 without queuing anything when neither engine has the run', async () => {
+    asMachine()
+    const runId = '00000000-0000-4000-8000-000000000001'
+    const res = await service.client.post(
+      retryPath(runId),
+      {},
+      {
+        headers: MACHINE_HEADERS,
+      },
+    )
+
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+    expect(await service.prisma.agentRun.count()).toBe(0)
+    expect(await service.prisma.experimentRun.count()).toBe(0)
+    expect(await agentRunJobs()).toHaveLength(0)
+  })
+
   it('starts exactly one run when two staff retries land at once', async () => {
     const { slug, record, run } = await prepare()
     const parked = parkFirstAfterItsClaim()
