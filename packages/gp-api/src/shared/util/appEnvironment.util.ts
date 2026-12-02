@@ -114,8 +114,8 @@ const isMockedVendor = (name: string): name is MockedVendor =>
 
 // Pure so it can be unit-tested without module-reset gymnastics.
 // Prod is always live. Every other env defaults to mock; VENDOR_MODE=live
-// on dev is the rollback lever (restores real-vendor traffic without a
-// code change).
+// overrides that for a local process that needs every vendor for real. A
+// deployed dev or preview refuses it at boot: see assertVendorModeBoot.
 export function resolveVendorMode(
   otelServiceEnvironment: string | undefined,
   vendorModeEnv: string | undefined,
@@ -134,11 +134,56 @@ if (IS_PROD_DEPLOY && VENDOR_MODE === 'mock') {
   throw new Error('VENDOR_MODE=mock is not permitted on a prod deploy')
 }
 
+// Vendors a deployed non-prod environment must never reach for real: each one
+// spends money (a Peerly send, a Vercel domain order, a Route53 registration),
+// and a preview runs any open pull request's code.
+const NON_PROD_BLOCKED_LIVE_VENDORS = ['peerly', 'vercel', 'route53'] as const
+
+// Fails the startup of a deployed (Docker-built) dev or preview whose vendor
+// configuration would reach one of those vendors for real. Prod is untouched.
+//
+// `isDeployed` is what separates a deploy from a local process: NODE_ENV pins
+// to 'production' in every Docker build (see IS_PROD above), while a local
+// server or a script that booted an app context to drive one live vendor
+// (scripts/email-dev-e2e.ts, against real dev SES) does not. Only main.ts
+// calls this.
+//
+// Pure so it can be tested against the values that matter without
+// module-reset gymnastics.
+export const assertVendorModeBoot = ({
+  isDeployed,
+  otelServiceEnvironment,
+  vendorMode,
+  liveVendors,
+}: {
+  isDeployed: boolean
+  otelServiceEnvironment: string | undefined
+  vendorMode: 'live' | 'mock'
+  liveVendors: ReadonlySet<MockedVendor>
+}): void => {
+  if (!isDeployed) return
+  if (!isNonProdDeploy(otelServiceEnvironment)) return
+  if (vendorMode === 'live') {
+    throw new Error(
+      `VENDOR_MODE=live is not permitted on a ${otelServiceEnvironment} deploy`,
+    )
+  }
+  const blocked = NON_PROD_BLOCKED_LIVE_VENDORS.filter((vendor) =>
+    liveVendors.has(vendor),
+  )
+  if (blocked.length > 0) {
+    throw new Error(
+      `LIVE_VENDORS may not name ${blocked.join(', ')} on a ` +
+        `${otelServiceEnvironment} deploy`,
+    )
+  }
+}
+
 // Crons that touch a vendor (robocall, P2P reconcile, CV status poll) run
 // where the vendor is the real one on prod, or a mock anywhere else. A
-// non-prod deploy still in live mode (VENDOR_MODE=live rollback) stays off so
-// it never spends real vendor budget. Alerting and Slack-posting crons do NOT
-// use this: they stay prod-only (see docs/scheduled-jobs.md).
+// local process in live mode stays off so it never spends real vendor
+// budget. Alerting and Slack-posting crons do NOT use this: they stay
+// prod-only (see docs/scheduled-jobs.md).
 //
 // Pure so the three cases can be tested without module-reset gymnastics.
 export const resolveVendorCronsEnabled = (

@@ -6,7 +6,11 @@ import {
 import { HttpStatus } from '@nestjs/common'
 import { mockClient } from 'aws-sdk-client-mock'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentRunStatus, ExperimentRunStatus } from '@/generated/prisma'
+import {
+  AgentRunStatus,
+  ExperimentRunStatus,
+  OrganizationRole,
+} from '@/generated/prisma'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AgentRunRoutesService } from '@/agents/agentRunRoutes.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -134,17 +138,63 @@ const COMPLIANCE_INPUT = {
 }
 
 describe('compliance_setup', () => {
-  const asTestOwner = () =>
-    service.prisma.user.update({
+  const asTestOwner = async () => {
+    const user = await service.prisma.user.update({
       where: { id: service.user.id },
       data: { email: 'judge-compliance@test.goodparty.org' },
     })
+    await service.prisma.campaign.create({
+      data: {
+        id: COMPLIANCE_INPUT.campaign_id,
+        userId: user.id,
+        slug: ORG_SLUG,
+        organizationSlug: ORG_SLUG,
+      },
+    })
+    return user
+  }
 
   it('does not dispatch compliance setup for a regular user', async () => {
     const res = await startRun('compliance_setup', COMPLIANCE_INPUT)
 
     expect(res.status).toBe(HttpStatus.FORBIDDEN)
     expect(await service.prisma.agentRun.count()).toBe(0)
+    expect(await service.prisma.experimentRun.count()).toBe(0)
+  })
+
+  it('does not dispatch for a test user who is only an organization member', async () => {
+    const user = await asTestOwner()
+    const otherOwner = await service.prisma.user.create({
+      data: { email: 'other-owner@test.goodparty.org' },
+    })
+    const otherOrg = await seedOrg(otherOwner.id, 'other-judge-org')
+    await service.prisma.organizationMembership.create({
+      data: {
+        organizationSlug: otherOrg,
+        userId: user.id,
+        role: OrganizationRole.campaignAdmin,
+      },
+    })
+
+    const res = await startRun('compliance_setup', {
+      ...COMPLIANCE_INPUT,
+      organization_slug: otherOrg,
+    })
+
+    expect(res.status).toBe(HttpStatus.FORBIDDEN)
+    expect(await service.prisma.agentRun.count()).toBe(0)
+    expect(await service.prisma.experimentRun.count()).toBe(0)
+  })
+
+  it('does not dispatch for a campaign outside the selected organization', async () => {
+    const user = await asTestOwner()
+    const otherOrg = await seedOrg(user.id, 'other-judge-org')
+    const res = await startRun('compliance_setup', {
+      ...COMPLIANCE_INPUT,
+      organization_slug: otherOrg,
+    })
+
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
     expect(await service.prisma.experimentRun.count()).toBe(0)
   })
 

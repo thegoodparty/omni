@@ -189,12 +189,26 @@ export class AgentRunRoutesService extends createPrismaBase(MODELS.AgentRun) {
       organizationSlug,
       user,
     )
-    if (
-      name === 'compliance_setup' &&
-      (organization.ownerId !== user.id ||
-        !isTestUser({ email: user.email ?? '' }))
-    ) {
-      throw new ForbiddenException('Compliance evals are for test owners only')
+    if (name === 'compliance_setup') {
+      if (
+        organization.ownerId !== user.id ||
+        !isTestUser({ email: user.email ?? '' })
+      ) {
+        throw new ForbiddenException(
+          'Compliance evals are for test owners only',
+        )
+      }
+      const campaignId = parsed['campaign_id']
+      if (typeof campaignId !== 'number' || !Number.isSafeInteger(campaignId)) {
+        throw new BadRequestException(
+          'input must name its campaign as campaign_id',
+        )
+      }
+      const campaign = await this.client.campaign.findFirst({
+        where: { id: campaignId, organizationSlug },
+        select: { id: true },
+      })
+      if (!campaign) throw new NotFoundException('Campaign not found')
     }
 
     // The product's own per-agent switch (src/agents/AGENTS.md): gp-api's

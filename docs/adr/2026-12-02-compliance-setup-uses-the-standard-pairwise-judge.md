@@ -19,8 +19,8 @@ routes as the other background agents. The deployments already route domain
 purchases and Peerly requests to vendor mocks. Use a fresh test campaign for
 each arm and assert the resulting product and mock-vendor state, not the
 shape of either engine's artifact. The judge does not select the engine or
-check vendor mode; deployment configuration owns both. Production still
-has no judge run route.
+check vendor mode; the [deployment requires those mocks](2026-12-02-docker-built-dev-refuses-live-vendors.md).
+Production still has no judge run route.
 
 ## Context
 
