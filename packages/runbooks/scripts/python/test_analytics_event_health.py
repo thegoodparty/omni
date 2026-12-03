@@ -2968,7 +2968,11 @@ def test_dated_retirement_leaves_the_inbox_after_govern_sync(tmp_path, monkeypat
     assert (intent_dir / record).is_file()
 
 
-def test_rows_older_than_the_inbox_window_are_listed_as_not_synced(tmp_path):
+def test_rows_older_than_the_inbox_window_are_listed_as_not_synced(tmp_path, monkeypatch):
+    # The count is of this test's two rows, so the repo's own dated records stay out of it.
+    intent_dir = tmp_path / "analytics-intents"
+    intent_dir.mkdir()
+    monkeypatch.setattr(eh, "INTENT_DIR", intent_dir)
     old = '{event: "Polls - Poll Sent", intent: added, reason: "r", date: "2026-05-01"}'
     fresh = '{event: "Other - Event", intent: added, reason: "r", date: "2026-06-20"}'
     result, _ = _quiet_monitor(tmp_path, _intent_watchlist(old, fresh))
