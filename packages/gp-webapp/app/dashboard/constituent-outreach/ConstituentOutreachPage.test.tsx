@@ -1238,6 +1238,56 @@ describe('ConstituentOutreachPage — the row menu', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('closes the drawer again after a Duplicate from it was exited', async () => {
+    mockPhoneBankingAudience()
+    api.mock('GET /v1/outreach/serve/:id', {
+      status: 200,
+      data: {
+        ...savedDetail,
+        id: 88,
+        outreachType: 'nativePhoneBanking' as const,
+        name: 'Introduction calls',
+        status: 'completed' as const,
+        script: 'Hi, this is the mayor calling.',
+        social: undefined,
+      },
+    })
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 88,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'nativePhoneBanking',
+          name: 'Introduction calls',
+          status: 'completed',
+        })}
+      />,
+    )
+
+    await user.click(within(desktopTable()).getByText('Introduction calls'))
+    const drawer = await screen.findByRole('dialog')
+    await user.click(
+      within(drawer).getByRole('button', { name: 'More actions' }),
+    )
+    await user.click(await screen.findByRole('menuitem', { name: 'Duplicate' }))
+    await screen.findByText('Choose a voter list')
+    await user.click(screen.getByRole('button', { name: 'Exit' }))
+    const discard = screen.queryByRole('button', { name: 'Discard' })
+    if (discard) await user.click(discard)
+    await waitFor(() =>
+      expect(screen.queryByText('Choose a voter list')).not.toBeInTheDocument(),
+    )
+
+    await user.click(within(desktopTable()).getByText('Introduction calls'))
+    const reopened = await screen.findByRole('dialog')
+    const [closeX] = within(reopened).getAllByRole('button', { name: 'Close' })
+    await user.click(closeX as HTMLElement)
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    )
+  })
+
   it('offers no Duplicate on a text while texting is off', async () => {
     render(
       <ConstituentOutreachPage

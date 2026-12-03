@@ -768,6 +768,11 @@ export const OutreachDetailsDrawer = ({
     turfOverlayRef.current = open
     setTurfOverlayOpen(open)
   }
+  // Duplicate in the header menu clears `row`, which unmounts that menu
+  // before it reports itself closed. Left set, the guard keeps the next
+  // drawer this one opens undismissable, so a drawer with no row has no
+  // menu open by definition.
+  if (row === null && turfOverlayOpen) setTurfOverlay(false)
   // A per-turf Done from the sibling list moves the campaign without going
   // through this drawer's own mutation, so the history row's snapshot goes
   // stale — and the footer reads that snapshot. Finishing the LAST unfinished
