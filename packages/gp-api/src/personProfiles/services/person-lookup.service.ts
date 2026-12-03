@@ -169,10 +169,12 @@ export class PersonLookupService {
    * Best-effort: a failed read degrades a row to its personId rather than
    * failing the whole list, which is the operator's only view of active
    * takedowns, and leaves the Campaign Manager without an address for
-   * that turn.
+   * that turn. `throwOnFailure` is for a caller that must tell a failed read
+   * from a person with no row or no slug, so it can retry instead.
    */
   async resolveIdentities(
     personIds: string[],
+    { throwOnFailure = false }: { throwOnFailure?: boolean } = {},
   ): Promise<Map<string, PersonIdentity>> {
     const identities = new Map<string, PersonIdentity>()
     if (!personIds.length) return identities
@@ -199,6 +201,7 @@ export class PersonLookupService {
           { err: error, count: batch.length },
           'Person identity batch lookup failed',
         )
+        if (throwOnFailure) throw error
       }
     }
 

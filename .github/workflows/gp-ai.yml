@@ -103,11 +103,6 @@ jobs:
               - 'packages/gp-ai/shared/**'
               - 'packages/gp-ai/pyproject.toml'
               - 'packages/gp-ai/uv.lock'
-            case-scout:
-              - 'packages/gp-ai/case_scout/**'
-              - 'packages/gp-ai/shared/**'
-              - 'packages/gp-ai/pyproject.toml'
-              - 'packages/gp-ai/uv.lock'
 
       # Collapse the per-service booleans into a JSON array the build matrix
       # consumes, so only changed services get a build job. An empty array
@@ -132,13 +127,13 @@ jobs:
           ALL: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
         run: |
           set -euo pipefail
-          all='["broker","pmf-engine","serve-analyze","ddhq-matcher","autopilot-agent","autopilot-agent-playwright","case-scout"]'
+          all='["broker","pmf-engine","serve-analyze","ddhq-matcher","autopilot-agent","autopilot-agent-playwright"]'
           if [ "$ALL" = "true" ]; then
             list="$all"
             echo "main push: building all services so every one has an image at this SHA"
           else
             list='[]'
-            for s in broker pmf-engine serve-analyze ddhq-matcher autopilot-agent autopilot-agent-playwright case-scout; do
+            for s in broker pmf-engine serve-analyze ddhq-matcher autopilot-agent autopilot-agent-playwright; do
               if [ "$(jq -r --arg s "$s" '.[$s] // "false"' <<<"$FILTERS")" = "true" ]; then
                 list=$(jq -c --arg s "$s" '. + [$s]' <<<"$list")
               fi
@@ -247,7 +242,6 @@ jobs:
             ddhq-matcher)               echo "file=packages/gp-ai/hubspot_ddhq_match/deployment/Dockerfile" ;;
             autopilot-agent)            echo "file=packages/gp-ai/autopilot/Dockerfile" ;;
             autopilot-agent-playwright) echo "file=packages/gp-ai/autopilot/Dockerfile" ;;
-            case-scout)                 echo "file=packages/gp-ai/case_scout/Dockerfile" ;;
           esac >> "$GITHUB_OUTPUT"
 
           # Only the autopilot Dockerfile bakes in named build contexts beyond
@@ -416,19 +410,20 @@ jobs:
       - name: Check every terraform root is deployed
         run: bash packages/gp-ai/infrastructure/scripts/ci-check-root-coverage.sh
 
-      # `vars.AWS_PLAN_ROLE_ARN`, not `vars.AWS_ROLE_ARN`. The latter is the shared
-      # deploy role, which carries AdministratorAccess and is assumable from
-      # `refs/pull/N/merge`, so every infra PR ran PR-authored Terraform with
-      # admin. This role can read the dev state it plans against and little
-      # else: no Pulumi state, no SSM parameters, and no secret values. No plan
-      # needs one: `dev/shared-infra` takes SERVE_API_KEY from its own state
+      # The pull-request role, not `vars.AWS_ROLE_ARN`, the admin deploy role:
+      # the Terraform comes from the pull request. The role reads what the
+      # dev roots manage through ReadOnlyAccess, and its denies keep it off
+      # other projects' state, prod Terraform state, and every secret value
+      # and parameter the preview path does not read. No plan needs one:
+      # `dev/shared-infra` takes SERVE_API_KEY from its own state
       # (ci-plan-root.sh), and no root manages a secret version.
       #
-      # Step 5 of docs/deploy-role-trust.md in thegoodparty/ops.
+      # thegoodparty/ops deploy/components/ci-roles/policies.ts,
+      # `githubActionsPullRequestJobs`.
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
         with:
-          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-to-assume: arn:aws:iam::333022194791:role/github-actions-preview-deploy
           aws-region: ${{ env.AWS_REGION }}
 
       # 1.15.x, not 1.9.x: the S3 backends set `use_lockfile = true`, which needs
@@ -446,6 +441,14 @@ jobs:
 
       - name: Build serve-analyze lambda trigger
         run: bash packages/gp-ai/infrastructure/modules/serve-analyze-fargate/lambda-trigger/build.sh
+
+      # No root planned here consumes this zip — the forwarder is instantiated
+      # only by the prod serve-analyze and ddhq-matcher roots, and this job plans
+      # dev. It is built anyway because this is the only pre-merge exercise the
+      # new Lambda's compile and tests get: without it a broken build would first
+      # surface in the release train's prod apply, after merge.
+      - name: Build and test swarm alert forwarder lambda
+        run: bash packages/gp-ai/infrastructure/modules/swarm-alert-forwarder/lambda/build.sh
 
       # Each of these records its result to files and always exits 0. `wait-all`
       # short-circuits everything after it if any background step fails, and we
@@ -468,7 +471,7 @@ jobs:
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/broker broker-${{ github.sha }}
       - name: plan dev/case-scout
         background: true
-        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/case-scout case-scout-${{ github.sha }}
+        run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/case-scout
       - name: plan dev/ddhq-matcher-fargate
         background: true
         run: bash packages/gp-ai/infrastructure/scripts/ci-plan-root.sh dev/ddhq-matcher-fargate ddhq-matcher-${{ github.sha }}
@@ -613,7 +616,7 @@ jobs:
       # `arn:aws:iam::<account>:role/github-actions-pulumi-deploy` from
       # `sts:GetCallerIdentity`'s **account**, not from the calling role, so
       # it still asks "could the deploy role apply this?" while running as the
-      # plan role. What the plan role does need, and has, is
+      # pull-request role. What that role does need, and has, is
       # `sts:GetCallerIdentity` and `iam:SimulatePrincipalPolicy`.
       - name: Simulate apply-time IAM permissions
         run: bash packages/gp-ai/infrastructure/scripts/ci-simulate-apply-perms.sh

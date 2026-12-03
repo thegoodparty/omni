@@ -278,6 +278,32 @@ export class S3Service extends AwsService {
     }, 'getFileStream')
   }
 
+  // For piping an object on to a presigned PUT, which needs the length up
+  // front.
+  async getFileStreamWithLength(
+    bucket: string,
+    key: string,
+  ): Promise<{ body: Readable; contentLength: number } | undefined> {
+    return this.executeAwsOperation(async () => {
+      try {
+        const response = await this.s3Client.send(
+          new GetObjectCommand({
+            Bucket: bucket,
+            Key: key,
+          }),
+        )
+        return response.Body instanceof Readable &&
+          response.ContentLength !== undefined
+          ? { body: response.Body, contentLength: response.ContentLength }
+          : undefined
+      } catch (error) {
+        if (error instanceof NoSuchKey) return undefined
+        if (isHttpStatusError(error, 404)) return undefined
+        throw error
+      }
+    }, 'getFileStreamWithLength')
+  }
+
   async getRangeBytes(
     bucket: string,
     key: string,

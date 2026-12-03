@@ -2,19 +2,24 @@
 
 import { useState } from 'react'
 import { FlaskConicalIcon } from '@styleguide/components/ui/icons'
-import { useFlagOn } from 'app/shared/experiments/FeatureFlagsProvider'
 import { useUser } from '@shared/hooks/useUser'
 import { TestModeSheet } from './TestModeSheet'
+import { useTestModeAccess } from './useTestMode'
 
-// Staff-only sidebar item for Test mode. Gated by both the feature flag and
-// a @goodparty.org email check so it never surfaces to candidates.
+// Staff-only sidebar item for Test mode. gp-api decides who may use it
+// (GET /v1/test-mode/access runs TestModeGuard's check), so the item never
+// renders for a session the API would refuse, such as an impersonation. The
+// email check only narrows: it keeps candidates from sending the access read
+// at all, and keeps @test.goodparty.org accounts out of the item.
 export const TestModeMenuItem = (): React.JSX.Element | null => {
   const [user] = useUser()
-  const { on: flagOn } = useFlagOn('staff-test-mode', { trackExposure: false })
   const [sheetOpen, setSheetOpen] = useState(false)
+  const isStaffEmail = Boolean(
+    user?.email?.toLowerCase().endsWith('@goodparty.org'),
+  )
+  const access = useTestModeAccess({ enabled: isStaffEmail })
 
-  if (!flagOn) return null
-  if (!user?.email?.toLowerCase().endsWith('@goodparty.org')) return null
+  if (!isStaffEmail || !access.data?.allowed) return null
 
   return (
     <>

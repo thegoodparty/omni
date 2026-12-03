@@ -1,0 +1,212 @@
+name: Case stability
+
+# A new eval case joins its suite only once it reads NO DIFFERENCE FOUND on
+# identical code 10 times (docs/adr/2026-12-03-a-possible-regression-does-not-make-a-new-case-flaky.md).
+# This runs that check on the case scout's PRs: for each case the PR adds, the
+# stability script (packages/judge/src/stability/) judges that one case with
+# dev on both arms, run after run, one case at a time. The case lives in the
+# eval file this checkout runs, so neither arm needs the PR's code, and dev
+# against itself is identical code by construction. The verdicts go in one
+# upserted PR comment, the job summary and the check, which fails when any
+# case is flaky or unchecked.
+#
+# Only same-repository PRs from a `case-scout/` branch run it, drafts included.
+# A PR titled `[dev] ...` is a dev batch: Delegate opens it as a draft that
+# never merges, so checking it would only double the spend, and it is skipped
+# like any other PR. Every PR it does not run on skips every job. Not on
+# ready_for_review: the head is unchanged, so the verdict stands and a rerun
+# would only pay for every case again.
+#
+# OFF SWITCH: set the repository variable JUDGE_CASE_STABILITY_ENABLED to
+# exactly `false` and nothing runs. Unset, or anything else, it runs.
+#
+# Not a required check: this file changes no ruleset.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+# A run joins its concurrency group before any job `if:` is read, so a PR this
+# skips gets a group of its own and never cancels anything. A close joins the
+# PR's group on purpose: it cancels the run spending on a PR nobody will merge,
+# and runs no job of its own.
+concurrency:
+  group: >-
+    ${{ (vars.JUDGE_CASE_STABILITY_ENABLED != 'false'
+    && github.event.pull_request.head.repo.full_name == github.repository
+    && startsWith(github.event.pull_request.head.ref, 'case-scout/')
+    && !startsWith(github.event.pull_request.title, '[dev]'))
+    && format('judge-case-stability-pr-{0}', github.event.pull_request.number)
+    || format('judge-case-stability-noop-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write # the stability comment
+
+jobs:
+  plan:
+    name: Find new cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: >-
+      vars.JUDGE_CASE_STABILITY_ENABLED != 'false' &&
+      github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'case-scout/') &&
+      !startsWith(github.event.pull_request.title, '[dev]')
+    outputs:
+      cases: ${{ steps.added.outputs.cases }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-node-workspace
+        with:
+          app: judge-eval
+
+      # Added on the PR head, against where it left main: a case the PR only
+      # edits is not new.
+      - name: List the cases this PR adds
+        id: added
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          base="$(git merge-base origin/main HEAD)"
+          cases="$(npx tsx .github/scripts/judge-added-cases.ts "$base")"
+          echo "cases=$cases" >> "$GITHUB_OUTPUT"
+          echo "::notice::new cases: $cases"
+
+  stability:
+    name: ${{ matrix.suite }} > ${{ matrix.case }}
+    needs: plan
+    if: needs.plan.outputs.cases != '[]'
+    runs-on: ubuntu-latest
+    # Up to 15 runs of one case. A case run is a few minutes; this is a ceiling
+    # for a hung run, under the 6-hour limit of a hosted runner.
+    timeout-minutes: 330
+    strategy:
+      # One case at a time, across the whole PR: every run shares the
+      # Anthropic key and dev with everyone else.
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.cases) }}
+    steps:
+      # The PR head: the new case is in its eval file.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-node-workspace
+        with:
+          app: judge-eval
+          build-contracts: 'true'
+
+      - name: Run the case until it settles
+        env:
+          SUITE: ${{ matrix.suite }}
+          CASE_ID: ${{ matrix.case }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          JUDGE_BASE_URL: https://gp-api-dev.goodparty.org
+          JUDGE_CANDIDATE_URL: https://gp-api-dev.goodparty.org
+          JUDGE_MODEL: anthropic/claude-sonnet-5-5
+          JUDGE_REQUIRE_PAIRWISE: 'true'
+        run: |
+          npm run eval:stability -w packages/judge -- "$SUITE" "$CASE_ID" \
+            --out /tmp/case-stability
+
+      - name: Write the job summary
+        if: always()
+        run: |
+          if [ -f /tmp/case-stability/summary.md ]; then
+            cat /tmp/case-stability/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Every run's verdicts, results (both grading orders' reasoning) and log
+      # (the replies themselves), for reading a flaky case.
+      - name: Upload the runs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: case-stability-${{ strategy.job-index }}
+          path: /tmp/case-stability
+          if-no-files-found: ignore
+          retention-days: 14
+
+  report:
+    name: Case stability
+    needs: [plan, stability]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-node-workspace
+        with:
+          app: judge-eval
+
+      - name: Download the runs
+        if: needs.plan.outputs.cases != '[]'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: case-stability-*
+          path: /tmp/case-stability-artifacts
+
+      - name: Build the report
+        id: report
+        env:
+          STABILITY_EXPECTED: ${{ needs.plan.outputs.cases }}
+          STABILITY_ARTIFACTS_DIR: /tmp/case-stability-artifacts
+          STABILITY_OUT: /tmp
+        working-directory: packages/judge
+        run: |
+          npx tsx src/stability/stabilityReportCli.ts
+          cat /tmp/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      # One comment per PR, found by author and marker: anyone can post the
+      # marker on a public repo, and this token can edit any comment.
+      - name: Upsert the stability comment
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const fs = require('fs')
+            const marker = '<!-- case-stability -->'
+            const issue_number = context.payload.pull_request.number
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            const body = [
+              fs.readFileSync('/tmp/comment.md', 'utf8'),
+              `[Workflow run](${runUrl}) · every run's results and log: \`gh run download ${context.runId} -p 'case-stability-*'\``,
+            ].join('\n')
+            const existing = await github.paginate(
+              github.rest.issues.listComments,
+              { ...context.repo, issue_number, per_page: 100 },
+            )
+            const mine = existing.find(
+              (c) => c.user?.login === 'github-actions[bot]' && c.body?.includes(marker),
+            )
+            try {
+              if (mine) {
+                await github.rest.issues.updateComment({ ...context.repo, comment_id: mine.id, body })
+              } else {
+                await github.rest.issues.createComment({ ...context.repo, issue_number, body })
+              }
+            } catch (err) {
+              if (err.status !== 403) throw err
+              core.warning(`could not comment on #${issue_number} (HTTP 403).`)
+            }
+
+      - name: Fail unless every new case is stable
+        if: steps.report.outputs.passed != 'true'
+        run: |
+          echo "::error::A new case is flaky or unchecked; see the stability comment."
+          exit 1

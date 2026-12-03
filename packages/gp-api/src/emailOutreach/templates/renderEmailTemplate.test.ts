@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  EMAIL_CLASSIC_LAYOUT_PRESETS,
   EMAIL_CONTENT_EXAMPLES,
+  EMAIL_LETTER_THEMES,
   EMAIL_THEMES,
   EmailLayoutPresetKeySchema,
   type EmailContentDraft,
@@ -9,6 +11,7 @@ import {
 import { EMAIL_POSTAL_ADDRESS } from './emailTemplate.const'
 import type { EmailTemplateContext } from './emailTemplate.types'
 import { renderEmailTemplate } from './renderEmailTemplate'
+import { fillEmailVariables } from './emailVariables.util'
 
 const WIN: EmailTemplateContext = {
   senderName: 'Renee Wells',
@@ -68,10 +71,18 @@ describe('renderEmailTemplate', () => {
       '@media only screen and (max-width:620px){.em-pad{padding-left:20px !important;padding-right:20px !important}.em-page{padding-left:0 !important;padding-right:0 !important}}',
     )
     expect(html).toMatch(
-      /<td[^>]*class="em-(bg|card) em-page"[^>]*padding:24px 12px/,
+      layout === 'photo_letter'
+        ? /<td[^>]*class="em-bg em-page-letter"[^>]*padding:24px 12px/
+        : /<td[^>]*class="em-(bg|card) em-page"[^>]*padding:24px 12px/,
     )
+    if (layout === 'photo_letter')
+      expect(html).toContain(
+        '@media only screen and (max-width:620px){.em-page-letter{padding-left:24px !important;padding-right:24px !important}}',
+      )
     expect(html).toMatch(
-      /<td[^>]*class="em-card em-pad"[^>]*padding:24px 32px 32px/,
+      layout === 'photo_letter'
+        ? /<td[^>]*class="em-bg em-pad"[^>]*padding:48px 48px 8px/
+        : /<td[^>]*class="em-card em-pad"[^>]*padding:24px 32px 32px/,
     )
     expect(html).not.toMatch(/class="[^"]*em-pad[^"]*"[^>]*height="1"/)
   })
@@ -237,6 +248,188 @@ describe('renderEmailTemplate', () => {
       expect(html.indexOf('Renee<')).toBeLessThan(html.indexOf('<img'))
       expect(html).toContain('alt="Renee at the park"')
     })
+  })
+
+  describe('photo_letter', () => {
+    const example = EMAIL_CONTENT_EXAMPLES.photo_letter.win
+    const colors = EMAIL_THEMES.teal.colors
+
+    it('rounds the card and puts the footer on the tint, with no divider', async () => {
+      const { html } = await renderEmailTemplate(example, WIN)
+      expect(html).toContain('margin:0 auto;border-radius:16px')
+      expect(html).not.toContain('class="em-divider"')
+      const card = html.indexOf('class="em-card"')
+      const footer = html.indexOf('class="em-bg em-pad"')
+      expect(footer).toBeGreaterThan(card)
+      expect(html.slice(footer)).toContain('Paid for by Wells for Mayor')
+    })
+
+    it('renders the fixed letter', async () => {
+      expect(await renderEmailTemplate(example, WIN)).toMatchSnapshot()
+      expect(
+        await renderEmailTemplate(EMAIL_CONTENT_EXAMPLES.photo_letter.serve, {
+          ...WIN,
+          paidForBy: null,
+        }),
+      ).toMatchSnapshot()
+    })
+
+    it('draws the parts in their fixed order on the color tint', async () => {
+      const { html } = await renderEmailTemplate(example, WIN)
+      const order = [
+        'images/email-samples/street.jpg',
+        '<h1',
+        'I’m running for City Council',
+        'images/email-samples/hills.jpg',
+        'Reply and tell me',
+        'Volunteer with Dana',
+        'Dana Ortiz<',
+        'Candidate for City Council<',
+        'My public profile',
+        EMAIL_POSTAL_ADDRESS,
+      ].map((part) => html.indexOf(part))
+      expect(order).not.toContain(-1)
+      expect(order).toEqual([...order].sort((a, b) => a - b))
+      expect(html).toMatch(new RegExp(`<body[^>]*bgcolor="${colors.bg}"`))
+    })
+
+    it('drops an empty name with the space before it', async () => {
+      const content = {
+        ...example,
+        subject: 'For you {{first_name}}',
+        blocks: example.blocks.map((block) =>
+          block.type === 'paragraph'
+            ? { ...block, text: `Hello {{first_name}} {{last_name}}, thanks` }
+            : block,
+        ),
+      }
+      const { html, text, subject } = await renderEmailTemplate(content, WIN)
+      expect(html).toContain(
+        'Hello{{#if first_name}} {{first_name}}{{/if}}{{#if last_name}} {{last_name}}{{/if}}, thanks',
+      )
+      const empty = { first_name: '', last_name: '', unsubscribe_url: '#' }
+      expect(fillEmailVariables(text, empty, (v) => v)).toContain(
+        'Hello, thanks',
+      )
+      expect(fillEmailVariables(subject, empty, (v) => v)).toBe('For you')
+      const named = { first_name: 'Maria', last_name: '', unsubscribe_url: '#' }
+      expect(fillEmailVariables(text, named, (v) => v)).toContain(
+        'Hello Maria, thanks',
+      )
+    })
+
+    it('keeps a backslash before a dropped name from escaping the block', async () => {
+      const { subject } = await renderEmailTemplate(
+        { ...example, subject: 'Hi \\ {{first_name}}' },
+        WIN,
+      )
+      expect(subject).not.toContain('\\{{')
+      expect(subject).toContain('{{#if first_name}} {{first_name}}{{/if}}')
+    })
+
+    it('keeps names as they are in the original presets', async () => {
+      const content = {
+        ...EMAIL_CONTENT_EXAMPLES.personal_letter.win,
+        subject: 'For you {{first_name}}',
+      }
+      const { subject } = await renderEmailTemplate(content, WIN)
+      expect(subject).toBe('For you {{first_name}}')
+    })
+
+    it('fills the text column with both photos at 8px corners', async () => {
+      const { html } = await renderEmailTemplate(example, WIN)
+      const photos = html.match(/<img[^>]*email-samples\/[a-z]+\.jpg[^>]*>/g)
+      expect(photos).toHaveLength(2)
+      for (const photo of photos ?? []) {
+        expect(photo).toContain('width="504"')
+        expect(photo).toContain('width:100%')
+        expect(photo).toContain('border-radius:8px')
+      }
+    })
+
+    it('sets a semibold headline and 16/26 body text', async () => {
+      const { html } = await renderEmailTemplate(example, WIN)
+      expect(html).toMatch(/<h1[^>]*font-size:24px[^>]*font-weight:600/)
+      expect(html).toMatch(
+        /<p[^>]*class="em-body"[^>]*font-size:16px;line-height:26px/,
+      )
+    })
+
+    it('links the profile beside the logo, in the template color', async () => {
+      const { html } = await renderEmailTemplate(example, WIN)
+      expect(html).toContain('images/email-samples/goodparty-heart.png')
+      expect(html).toMatch(
+        new RegExp(
+          `<a[^>]*href="https://goodparty.org/people/dana-ortiz-1a2b3c4d"[^>]*color:${colors.cta};[^>]*font-size:12px[^>]*>My public profile</a>`,
+        ),
+      )
+    })
+
+    it('leaves out the profile link without a profile, and an empty signature', async () => {
+      const { html: serve } = await renderEmailTemplate(
+        EMAIL_CONTENT_EXAMPLES.photo_letter.serve,
+        SERVE,
+      )
+      expect(serve).toContain('City Council Member<br/>')
+      expect(serve).toContain('Maplewood, District 4<')
+      expect(serve).not.toContain('My public profile')
+      const { html: unsigned } = await renderEmailTemplate(
+        {
+          ...example,
+          blocks: [
+            { type: 'paragraph', text: 'Hello' },
+            {
+              type: 'signature',
+              name: '',
+              office: '',
+              imageUrl: '',
+              profileUrl: 'https://goodparty.org/people/dana-ortiz-1a2b3c4d',
+            },
+          ],
+        },
+        WIN,
+      )
+      expect(unsigned).not.toContain('My public profile')
+    })
+
+    it('draws a signature image above the name', async () => {
+      const { html } = await renderEmailTemplate(
+        {
+          ...example,
+          blocks: [
+            { type: 'paragraph', text: 'Hello' },
+            {
+              type: 'signature',
+              name: 'Dana Ortiz',
+              office: '',
+              imageUrl: 'https://cdn.example.com/signature.png',
+              profileUrl: '',
+            },
+          ],
+        },
+        WIN,
+      )
+      expect(html).toMatch(
+        /<img alt="Dana Ortiz’s signature"[^>]*height="48"[^>]*src="https:\/\/cdn.example.com\/signature.png"/,
+      )
+      expect(html.indexOf('signature.png')).toBeLessThan(
+        html.indexOf('Dana Ortiz<'),
+      )
+    })
+
+    it.each(EMAIL_LETTER_THEMES)(
+      'fills the button with %s and keeps its text white',
+      async (theme) => {
+        const { html } = await renderEmailTemplate({ ...example, theme }, WIN)
+        const themeColors = EMAIL_THEMES[theme].colors
+        expect(themeColors.ctaText).toBe('#FFFFFF')
+        expect(html).toMatch(
+          new RegExp(
+            `<td[^>]*bgcolor="${themeColors.cta}"[^>]*class="em-cta"[\\s\\S]*?<a[^>]*color:#FFFFFF;[^>]*font-size:16px;font-weight:600[^>]*>Volunteer with Dana</a>`,
+          ),
+        )
+      },
+    )
   })
 
   it('renders an empty alt when a photo has no description', async () => {
@@ -410,7 +603,7 @@ describe('renderEmailTemplate', () => {
     expect(html).toContain('Only this')
   })
 
-  it.each(LAYOUTS)(
+  it.each(EMAIL_CLASSIC_LAYOUT_PRESETS)(
     'renders every block in %s, in order, whatever the layout usually holds',
     async (layout) => {
       const { html } = await renderEmailTemplate(

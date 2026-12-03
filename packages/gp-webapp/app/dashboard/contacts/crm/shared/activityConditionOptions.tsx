@@ -34,25 +34,25 @@ export const ACTIVITY_CONDITION_CHANNELS: {
   {
     value: 'text',
     label: 'Text',
-    anyLabel: 'Any text campaign',
+    anyLabel: 'Any text',
     icon: <MessageSquareMoreIcon size={16} />,
   },
   {
     value: 'doorKnocking',
     label: 'Door Knocking',
-    anyLabel: 'Any door knocking campaign',
+    anyLabel: 'Any door knocking',
     icon: <DoorOpenIcon size={16} />,
   },
   {
     value: 'robocall',
     label: 'Robocall',
-    anyLabel: 'Any robocall campaign',
+    anyLabel: 'Any robocall',
     icon: <PhoneIcon size={16} />,
   },
   {
     value: 'phoneBanking',
     label: 'Phone Banking',
-    anyLabel: 'Any phone banking campaign',
+    anyLabel: 'Any phone banking',
     icon: <PhoneIcon size={16} />,
   },
 ]

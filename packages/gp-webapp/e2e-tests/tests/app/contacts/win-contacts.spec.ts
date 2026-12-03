@@ -106,7 +106,7 @@ test.describe('Win Contacts', () => {
       '4',
     )
     await expect(
-      wizard.getByText('Build a list from previous campaign activity'),
+      wizard.getByText('Build a list from past outreach'),
     ).toBeVisible()
     await expect(
       wizard.getByText('Build a list using voter demographics and data'),
