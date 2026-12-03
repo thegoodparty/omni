@@ -24,6 +24,7 @@ import {
   AlertDescription,
   AlertTitle,
   Button,
+  Card,
   cn,
   FilterPill,
   FilterPillGroup,
@@ -55,7 +56,6 @@ import {
 import {
   ClockIcon,
   InfoIcon,
-  Loader2Icon,
   MicIcon,
   MonitorIcon,
   PencilIcon,
@@ -578,9 +578,6 @@ export const EmailLetterWriteStep = ({
     },
     [onDraftingChange],
   )
-  const draftFailed =
-    aiError !== null &&
-    (aiError.mode === 'auto' || aiError.mode === 'regenerate')
   const aiFields = toAiFields(value)
   const canImprove =
     aiFields.body !== '' &&
@@ -706,7 +703,7 @@ export const EmailLetterWriteStep = ({
                 alt={slot === 1 ? 'Your photo' : 'Your second photo'}
                 className={cn(
                   'block h-auto w-full object-contain',
-                  wide ? 'max-h-[800px]' : 'max-h-[600px]',
+                  wide ? 'max-h-200' : 'max-h-150',
                 )}
               />
             </PartButton>
@@ -904,19 +901,15 @@ export const EmailLetterWriteStep = ({
                 size="small"
                 variant="ghostMuted"
                 disabled={!goal || !canImprove || aiBusy || !text.trim()}
-                icon={
-                  aiMode === 'improve' ? (
-                    <Loader2Icon className="animate-spin" aria-hidden />
-                  ) : (
-                    <SparklesIcon aria-hidden />
-                  )
-                }
+                icon={<SparklesIcon aria-hidden />}
+                loading={aiMode === 'improve'}
+                loadingText="Improving…"
                 onMouseDown={(ev) => ev.preventDefault()}
                 onClick={() => {
                   void runDraft('improve')
                 }}
               >
-                {aiMode === 'improve' ? 'Improving…' : 'Improve with AI'}
+                Improve with AI
               </Button>
             </div>
             <Tooltip>
@@ -929,6 +922,7 @@ export const EmailLetterWriteStep = ({
                     recordingHere ? 'Stop dictation' : 'Dictate message'
                   }
                   disabled={dictation.status === 'stopping' || drafting}
+                  loading={dictationBusy && dictationSlot.current === slot}
                   onMouseDown={(ev) => ev.preventDefault()}
                   onClick={() => {
                     if (!ACTIVE_DICTATION.has(dictation.status)) {
@@ -937,9 +931,7 @@ export const EmailLetterWriteStep = ({
                     void toggleDictation()
                   }}
                 >
-                  {dictationBusy && dictationSlot.current === slot ? (
-                    <Loader2Icon className="size-4 animate-spin" aria-hidden />
-                  ) : recordingHere ? (
+                  {recordingHere ? (
                     <SquareIcon className="size-4 fill-current" aria-hidden />
                   ) : (
                     <MicIcon className="size-5" aria-hidden />
@@ -1109,7 +1101,7 @@ export const EmailLetterWriteStep = ({
         {/* The email's own Subject line, as a mail client shows it. */}
         <label
           htmlFor="email-letter-subject"
-          className="shrink-0 py-1 text-sm leading-6 text-foreground/70"
+          className="shrink-0 py-1 text-sm leading-6 text-muted-foreground"
         >
           Subject
         </label>
@@ -1277,18 +1269,13 @@ export const EmailLetterWriteStep = ({
       variant="ghostPrimary"
       size="small"
       disabled={!goal || aiBusy}
-      icon={
-        drafting ? (
-          <Loader2Icon className="animate-spin" aria-hidden />
-        ) : (
-          <RefreshIcon aria-hidden />
-        )
-      }
+      icon={<RefreshIcon aria-hidden />}
+      loading={drafting}
       onClick={() => {
         void runDraft('regenerate')
       }}
     >
-      {draftFailed ? 'Try again' : hasText ? 'Regenerate' : 'Draft it with AI'}
+      {hasText ? 'Regenerate' : 'Draft it with AI'}
     </Button>
   )
 
@@ -1331,10 +1318,24 @@ export const EmailLetterWriteStep = ({
           </FilterPillGroup>
           {!isMobile && draftButton}
         </div>
+        {/* A failed draft reads as SmsComposeStep's does. */}
         {aiError && (
-          <p className="text-xs text-destructive-dark" role="alert">
-            {aiError.message}
-          </p>
+          <Card
+            role="alert"
+            className="items-start gap-3 border-destructive p-4"
+          >
+            <p className="text-sm text-foreground">{aiError.message}</p>
+            <Button
+              type="button"
+              size="small"
+              disabled={aiBusy}
+              onClick={() => {
+                void runDraft(aiError.mode)
+              }}
+            >
+              Try again
+            </Button>
+          </Card>
         )}
       </div>
 
@@ -1382,7 +1383,7 @@ export const EmailLetterWriteStep = ({
             </div>
             {status}
             {!drafting && (
-              <p className="text-sm text-foreground/70">
+              <p className="text-sm text-muted-foreground">
                 Click any part to edit.
               </p>
             )}

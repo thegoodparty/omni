@@ -57,7 +57,9 @@ const BASELINES = {
   // +1: TaskDueDate's tappable due date copies PollQuestionStep's inline
   // link Button (section 7, step 1). The fix for both is an inline link size
   // on Button.
-  restyledComponents: 477,
+  // +1: the photo letter's failed AI draft copies SmsComposeStep's
+  // destructive-bordered Card (section 7, step 1).
+  restyledComponents: 478,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

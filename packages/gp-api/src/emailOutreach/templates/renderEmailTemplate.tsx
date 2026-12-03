@@ -147,6 +147,7 @@ export const renderEmailTemplate = async (
       htmlToTextOptions: {
         selectors: [
           { selector: 'img', format: 'skip' },
+          { selector: 'a.em-photo-link', format: 'skip' },
           { selector: '#__react-email-preview', format: 'skip' },
           { selector: 'h1', options: { uppercase: false } },
           { selector: 'h2', options: { uppercase: false } },

@@ -272,7 +272,7 @@ describe('EmailLetterWriteStep', () => {
     expect(drafting.at(-1)).toBe(false)
   })
 
-  it('says a failed draft in a line and turns the draft button into Try again', async () => {
+  it('shows a failed draft as SMS does, in a card with Try again', async () => {
     api.mock('POST /v1/outreach/email/draft', {
       status: 502,
       data: { message: 'nope' },

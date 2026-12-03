@@ -503,23 +503,40 @@ export const EmailDivider = ({ colors }: { colors: EmailThemeColors }) => (
 export const EmailColumnImage = ({
   url,
   alt,
+  href,
 }: {
   url: string
   alt: string
-}) => (
-  <Img
-    src={url}
-    alt={alt}
-    width={String(LETTER_COLUMN_WIDTH)}
-    style={{
-      display: 'block',
-      width: '100%',
-      maxWidth: LETTER_COLUMN_WIDTH,
-      height: 'auto',
-      borderRadius: 8,
-    }}
-  />
-)
+  href?: string
+}) => {
+  const image = (
+    <Img
+      src={url}
+      alt={alt}
+      width={String(LETTER_COLUMN_WIDTH)}
+      style={{
+        display: 'block',
+        width: '100%',
+        maxWidth: LETTER_COLUMN_WIDTH,
+        height: 'auto',
+        borderRadius: 8,
+      }}
+    />
+  )
+  // Gmail opens an unlinked image on its own in a new tab; a photo linked to
+  // the letter's button sends that click where the button goes instead.
+  return href ? (
+    <Link
+      href={href}
+      className="em-photo-link"
+      style={{ display: 'block', textDecoration: 'none' }}
+    >
+      {image}
+    </Link>
+  ) : (
+    image
+  )
+}
 
 export const EmailLetterHeadline = ({
   colors,
