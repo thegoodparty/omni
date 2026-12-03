@@ -1,4 +1,5 @@
 import { execSync, ExecSyncOptions } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
 import yargs from 'yargs'
 import { hideBin } from 'yargs/helpers'
 import { SSM } from '@aws-sdk/client-ssm'
@@ -50,6 +51,15 @@ const checkSecretKeys = async (env: 'dev' | 'prod') => {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
     JSON.parse(SecretString || '{}') as Record<string, string>,
   )
+  const inventoryPath = process.env.GP_API_SECRET_KEY_INVENTORY
+  if (inventoryPath) {
+    try {
+      writeFileSync(inventoryPath, JSON.stringify(actual))
+    } catch {
+      console.warn(`Warning: could not save the key inventory for ${secretId}.`)
+    }
+  }
+
   const declared = GP_API_SECRET_KEYS[env]
   const missing = declared.filter((key) => !actual.includes(key))
   const extra = actual.filter((key) => !declared.includes(key))
