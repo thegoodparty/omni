@@ -3,7 +3,7 @@ title: Store each analytics event modification in a dated intent file
 status: active
 decided_by: [swain]
 date: 2026-12-02
-code: ['#4215']
+code: ['#4215', '#4240']
 supersedes: [2026-12-02-record-analytics-intent-before-merge.md]
 scope:
   - docs/analytics-intents/**
