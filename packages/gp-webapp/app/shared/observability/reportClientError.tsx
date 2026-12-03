@@ -64,9 +64,10 @@ export const reportClientMeasurement = (
   type: string,
   customAttributes?: Partial<Record<string, unknown>>,
 ) => {
-  faro.api?.pushMeasurement({
-    type,
-    values: { count: 1 },
-    context: faroContext(customAttributes),
-  })
+  // `context` belongs in the options: pushMeasurement overwrites the payload's
+  // own context with it, so passing it on the payload drops it.
+  faro.api?.pushMeasurement(
+    { type, values: { count: 1 } },
+    { context: faroContext(customAttributes) },
+  )
 }

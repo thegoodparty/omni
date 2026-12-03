@@ -13,6 +13,7 @@ const {
   reportClientInterruption,
   reportClientMeasurement,
   paymentElementOptions,
+  paymentElementProps,
   expressProps,
 } = vi.hoisted(() => {
   const confirmMock = vi.fn()
@@ -36,6 +37,11 @@ const {
     reportClientInterruption: vi.fn(),
     reportClientMeasurement: vi.fn(),
     paymentElementOptions: { current: undefined as unknown },
+    paymentElementProps: {
+      current: undefined as
+        | undefined
+        | { onLoadError: (e: { error: unknown }) => void },
+    },
     expressProps: {
       current: undefined as
         | undefined
@@ -50,8 +56,12 @@ const {
 
 vi.mock('@stripe/react-stripe-js/checkout', () => ({
   useCheckout: () => ({ type: 'success', checkout: checkoutValue }),
-  PaymentElement: ({ options }: { options: unknown }) => {
-    paymentElementOptions.current = options
+  PaymentElement: (props: {
+    options: unknown
+    onLoadError: (e: { error: unknown }) => void
+  }) => {
+    paymentElementOptions.current = props.options
+    paymentElementProps.current = props
     return <div data-testid="payment-element" />
   },
   ExpressCheckoutElement: (props: NonNullable<typeof expressProps.current>) => {
@@ -237,6 +247,35 @@ describe('CheckoutForm', () => {
         }),
         { stripeError: expect.objectContaining({ code: 'api_error' }) },
       ),
+    )
+    expect(reportClientInterruption).not.toHaveBeenCalled()
+    expect(reportClientMeasurement).not.toHaveBeenCalled()
+  })
+
+  it('still reports a Payment Element load failure as a defect', async () => {
+    // A load failure is a classic StripeError: no code, but a required `type`.
+    // It must not take the buyer-facing branch, or an outage where the Payment
+    // Element never renders would stop paging.
+    render(<CheckoutForm onSuccess={vi.fn()} sessionId="cs_one_time" />)
+
+    act(() => {
+      paymentElementProps.current?.onLoadError({
+        error: {
+          type: 'api_connection_error',
+          message: 'Failed to load Stripe.js',
+        },
+      })
+    })
+
+    expect(reportClientError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'checkout form stripe error: unknown',
+      }),
+      {
+        stripeError: expect.objectContaining({
+          type: 'api_connection_error',
+        }),
+      },
     )
     expect(reportClientInterruption).not.toHaveBeenCalled()
     expect(reportClientMeasurement).not.toHaveBeenCalled()
