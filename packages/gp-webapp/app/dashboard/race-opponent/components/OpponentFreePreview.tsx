@@ -15,6 +15,7 @@ import {
 import { clientRequest } from 'gpApi/typed-request'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { useOrganization } from '@shared/organization-picker'
+import { useCampaign } from '@shared/hooks/useCampaign'
 import { ProLockedLockup } from 'app/dashboard/shared/plan/ProLockedLockup'
 import { ProPitchDialog } from 'app/dashboard/shared/membership/ProPitchDialog'
 import type { OpponentGateTrigger } from 'app/dashboard/outreach/v2/gate/gateCopy'
@@ -211,11 +212,16 @@ const FieldEmpty = ({
 // while filing is open.
 const OpponentFreePreview = (): React.JSX.Element => {
   const orgSlug = useOrganization()?.slug
+  const [campaign] = useCampaign()
+  const raceId = campaign?.details?.raceId ?? null
   const [gateOpen, setGateOpen] = useState(false)
   const [gateTrigger, setGateTrigger] = useState<OpponentGateTrigger>('brief')
 
   const query = useQuery({
-    queryKey: ['race-opponent-field', orgSlug],
+    // Keyed on the race and never served stale: a candidate who changes
+    // office, or comes back after a new filing, must not see the old list.
+    queryKey: ['race-opponent-field', orgSlug, raceId],
+    staleTime: 0,
     queryFn: async () => {
       const { data } = await clientRequest(
         'GET /v1/campaigns/mine/race-opponent/field',

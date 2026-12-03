@@ -16,6 +16,13 @@ vi.mock('@shared/organization-picker', () => ({
   useOrganization: () => ({ slug: 'campaign-org' }),
 }))
 
+const { mockCampaign } = vi.hoisted(() => ({
+  mockCampaign: { details: { raceId: 'race-hash-1' } as { raceId: string } },
+}))
+vi.mock('@shared/hooks/useCampaign', () => ({
+  useCampaign: () => [mockCampaign],
+}))
+
 vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
   useWinPerCampaignPricingFlag: () => ({ ready: true, enabled: true }),
 }))
@@ -35,6 +42,7 @@ const mockField = (data: RaceFieldResponse) =>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockCampaign.details.raceId = 'race-hash-1'
 })
 
 describe('<OpponentFreePreview>', () => {
@@ -171,6 +179,22 @@ describe('<OpponentFreePreview>', () => {
       ).toBeInTheDocument()
     },
   )
+
+  it('reads the field again when the campaign moves to another race', async () => {
+    mockField({ candidates: [] })
+    const { rerender } = render(<OpponentFreePreview />)
+    await screen.findByText('No one else has filed for this seat yet')
+
+    mockField(THREE)
+    mockCampaign.details.raceId = 'race-hash-2'
+    rerender(<OpponentFreePreview />)
+
+    expect(
+      await screen.findByRole('heading', {
+        name: '3 candidates filed for this seat',
+      }),
+    ).toBeInTheDocument()
+  })
 
   it('records the upgrade view once, with the version of the page shown', async () => {
     mockField(THREE)
