@@ -12,16 +12,11 @@ export const pollIntro = (name: string, office: string): string =>
 
 export const pollFooter = OPT_OUT_LINE
 
-// Words whose period does not end the intro: titles and place words such as
-// "St.", "Jr." or "Rep.", and dotted initials such as "U.S.". A bare state
-// code such as "DC" does end it.
-const ABBREVIATION =
-  /(?:^|[\s,])(?:St|Ste|Mt|Ft|Dr|Jr|Sr|Mr|Mrs|Ms|No|Rep|Sen|Gov|Hon|Lt|Co|Twp|Ave|[A-Z]|[A-Za-z]\.[A-Za-z.]*)$/
-
-// A sent poll keeps only its composed text, so a copy cuts the question back
-// out. The intro is matched as this official writes it now; one sent under
-// another name or office ends at the first period after "this is" that
-// closes a word rather than an abbreviation.
+// A poll sent before gp-api kept its question in `script` has only its
+// composed text, so the question is cut back out when the intro matches this
+// official as they write it now. Under another name or office the end of the
+// old intro cannot be told from an initial or an abbreviation, so the copy
+// starts with an empty question rather than risk a second greeting.
 export const pollQuestionFromMessage = (
   message: string,
   name: string,
@@ -33,21 +28,7 @@ export const pollQuestionFromMessage = (
   for (const intro of [pollIntro(name, office), pollIntro(name, '')]) {
     if (body.startsWith(`${intro} `)) return body.slice(intro.length).trim()
   }
-  const sender = body.match(/^Hi .+?, this is /)
-  if (!sender) return body.trim()
-  for (const stop of body.matchAll(/\.\s+/g)) {
-    if (stop.index < sender[0].length) continue
-    // A period right after another is the one pollIntro adds after the office.
-    const afterPeriod = body[stop.index - 1] === '.'
-    if (
-      !afterPeriod &&
-      ABBREVIATION.test(body.slice(sender[0].length, stop.index))
-    )
-      continue
-    return body.slice(stop.index + stop[0].length).trim()
-  }
-  // Better an empty question than one that sends a second greeting.
-  return ''
+  return /^Hi .+?, this is /.test(body) ? '' : body.trim()
 }
 
 export const composePollMessage = (

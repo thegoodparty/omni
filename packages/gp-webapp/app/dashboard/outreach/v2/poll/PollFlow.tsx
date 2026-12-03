@@ -113,6 +113,7 @@ interface PollFlowProps {
   // never touches the original row.
   duplicateOf?: {
     message: string
+    question?: string
     imageUrl?: string
     listId?: number
   } | null
@@ -529,7 +530,12 @@ export const PollFlow = ({
     if (!resumed && duplicateOf) {
       setTopic('custom')
       setQuestion(
-        pollQuestionFromMessage(duplicateOf.message, senderName, positionName),
+        duplicateOf.question ??
+          pollQuestionFromMessage(
+            duplicateOf.message,
+            senderName,
+            positionName,
+          ),
       )
       setImageUrl(duplicateOf.imageUrl)
       setAudienceKind(duplicateOf.listId === undefined ? 'sample' : 'list')

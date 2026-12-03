@@ -386,9 +386,10 @@ describe('PollFlow', () => {
         duplicateOf={{
           message: composePollMessage(
             'Should Main St. be repaved?',
-            'Jane Doe',
-            '',
+            'Jane Q. Doe',
+            'Mayor of Washington, D.C.',
           ),
+          question: 'Should Main St. be repaved?',
           listId: 41,
         }}
       />,

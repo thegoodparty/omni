@@ -442,6 +442,7 @@ const ConstituentOutreachContent = () => {
   )
   const [duplicatePoll, setDuplicatePoll] = useState<{
     message: string
+    question?: string
     imageUrl?: string
     listId?: number
   } | null>(null)
@@ -501,6 +502,7 @@ const ConstituentOutreachContent = () => {
         openingDuplicateRef.current = false
         setDuplicatePoll({
           message: detail.message ?? '',
+          question: detail.script ?? undefined,
           imageUrl: detail.imageUrl ?? undefined,
           listId: detail.voterFileFilterId ?? undefined,
         })
