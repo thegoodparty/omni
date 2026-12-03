@@ -1,0 +1,4 @@
+event: Outreach - Draft Saved
+intent: changed
+reason: Verify that a dated intent record clears CI after removing one call on a disposable PR that will never merge.
+date: '2026-12-03'
