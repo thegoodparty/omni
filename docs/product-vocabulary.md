@@ -11,17 +11,23 @@ only about which words belong to whom.
 
 ## The two vocabularies
 
-| Idea                  | Win                       | Serve                              |
-| --------------------- | ------------------------- | ---------------------------------- |
-| The people            | voters                    | constituents                       |
-| Where they live       | the district              | the district                       |
-| The list of people    | voter file, voter list    | constituent file, constituent list |
-| The user's mandate    | the campaign, the race    | the office, the term               |
-| The user              | candidate                 | elected official                   |
-| The date that matters | election day              | the council/board meeting          |
-| Getting access        | getting on the ballot     | (nothing — they already hold it)   |
-| The AI assistant      | Campaign Manager          | Chief of Staff                     |
-| A door answer         | supporter / non-supporter | spoke with / needs follow-up       |
+| Idea                  | Win                                          | Serve                              |
+| --------------------- | -------------------------------------------- | ---------------------------------- |
+| The people            | voters                                       | constituents                       |
+| Where they live       | the district                                 | the district                       |
+| The list of people    | voter file, voter list                       | constituent file, constituent list |
+| The user's mandate    | the campaign                                 | the office, the term               |
+| The contest           | the race (the seat and the other candidates) | (none)                             |
+| The user              | candidate                                    | elected official                   |
+| The date that matters | election day                                 | the council/board meeting          |
+| Getting access        | getting on the ballot                        | (nothing — they already hold it)   |
+| The AI assistant      | Campaign Manager                             | Chief of Staff                     |
+| A door answer         | supporter / non-supporter                    | spoke with / needs follow-up       |
+
+Win's word for the candidate's own run is **campaign** ("$299 a campaign",
+"you ran a great campaign"). **Race** is the contest itself: the seat, the
+votes and the other candidates ("every candidate in your race", "Did you win
+your race?").
 
 ## Banned in Serve
 
@@ -51,23 +57,33 @@ Internal identifiers keep their old names (`serve-citizen-panels`,
 the old name, so the reply reader still recognizes those sends. Only the newest
 line is ever composed.
 
-## "campaign" has two senses, and only one is banned
+## "campaign" means a run for office, never a send
 
-Serve has no run for office. Serve does send outreach campaigns.
+A send is "outreach" as a group, or its channel noun: a text, a robocall, a
+call list, door knocking. That holds in Win and Serve alike, so the outreach
+screens read the same in both products. "Campaign" is left to mean one thing:
+the candidate's run for office.
 
-| Sense                                                 | In Serve | Examples                                                                                                                         |
-| ----------------------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| **An outreach campaign** — a thing the official sends | Fine     | "Campaign name", "Outreach campaign history", "Any phone banking campaign", "Name your campaign"                                 |
-| **A run for office** — the user's candidacy           | Banned   | "Checking your campaign tone", "Built from your campaign", "Campaign Manager" (as a role label), "campaigns from earlier cycles" |
+| Sense                                   | Win            | Serve          | Examples                                                                                                                         |
+| --------------------------------------- | -------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| **A send** — a thing the user sends out | Not "campaign" | Not "campaign" | "Name" (not "Campaign name"), "Outreach history", "Any phone banking", "What do you want to call this outreach?"                 |
+| **A run for office** — the candidacy    | Fine           | Banned         | "Checking your campaign tone", "Built from your campaign", "Campaign Manager" (as a role label), "campaigns from earlier cycles" |
 
-The test: could a city councilmember four years into a term read this
-sentence about themselves? "Your text campaign goes out Monday" — yes.
-"Checking your campaign tone" — no, they have no campaign.
+Serve's one exception is **campaign verification**, the texting registration,
+which is that feature's name.
 
-The outreach history is the exception to "fine": its headings, column and empty
-states name the thing "outreach" in Serve ("Your outreach", an "Outreach"
-column), because a list of everything an official sent reads as a campaign
-list to someone who never ran one.
+The test: does "campaign" in this sentence mean someone running for office? If
+not, it is outreach. "Your text goes out Monday", not "Your text campaign goes
+out Monday". The automated check below still lets older outreach phrasings
+("text campaign", "campaign name") through in Serve while they are renamed;
+do not write new ones.
+
+**Exception: the plan page.** The Win plan comparison page
+(`app/dashboard/plans/`) names the AI assistant by its feature name, "Campaign
+Manager", in the rows "Campaign plan and manager" and "Add a campaign manager
+and volunteers". It is a Win-only surface, so the Serve ban does not reach it.
+Do not copy the wording into anything Serve can see. See rule 48 in
+`docs/design-memory/learned.md`.
 
 ## How to fix it
 

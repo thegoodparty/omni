@@ -9,7 +9,7 @@ through the API. No browser, no Playwright. Two consumers:
 | File                    | What                                                                                                      |
 | ----------------------- | --------------------------------------------------------------------------------------------------------- |
 | `src/config.ts`         | `resolveApiBaseUrl`, `apiUrlFor`, `requireClerkSecretKey`, `vercelBypassHeaders`                          |
-| `src/clerk.ts`          | The Clerk backend client, `mintApiToken` (1h), `mintSignInTicket` (the `__clerk_ticket`)                  |
+| `src/clerk.ts`          | The Clerk backend client: `startSession` + `mintSessionToken`, `mintSignInTicket`                         |
 | `src/throttle.ts`       | `clerkThrottle`: the shared Clerk Backend API budget                                                      |
 | `src/api.ts`            | `createApiClient`, `withGatewayRetry`                                                                     |
 | `src/identifiers.ts`    | `generateTestUserData`, `uniquePhone`                                                                     |

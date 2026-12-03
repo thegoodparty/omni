@@ -255,10 +255,11 @@ These are poll-only and sit beside the shared properties, not in
 An SMS Completed (Win and Serve) also says whose words went out. Like the
 poll's, these sit beside the shared properties, not in `outreachEventProps`:
 
-| Property            | Type                                                                       | Notes                                                                                                                                                                                         |
-| ------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `messageSource`     | `'ai' \| 'ai_edited' \| 'seeded' \| 'seeded_edited' \| 'resumed' \| 'own'` | the sent text is the AI's last draft as it was, edited from it, a carried-in message (chat card, task, Know Your Opponent) as it was or edited, a saved draft resumed, or the candidate's own |
-| `usedImproveWithAi` | boolean                                                                    | Improve with AI ran at least once, a tone pill on the candidate's own words included                                                                                                          |
+| Property            | Type                                                                       | Notes                                                                                                                                                                                                                                                                                                                     |
+| ------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `messageSource`     | `'ai' \| 'ai_edited' \| 'seeded' \| 'seeded_edited' \| 'resumed' \| 'own'` | the sent text is the AI's last draft as it was, edited from it, a carried-in message (chat card, task, Know Your Opponent) as it was or edited, a saved draft resumed, or the candidate's own                                                                                                                             |
+| `usedImproveWithAi` | boolean                                                                    | Improve with AI ran at least once, a tone pill on the candidate's own words included                                                                                                                                                                                                                                      |
+| `draftTemplate`     | string                                                                     | Win, when the text started from an AI draft (not a resumed one): the template that draft used (`standard` is the Candidate Success structure; the rest are in gp-api `smsDraftTemplates.util.ts`). Whether it was edited is `messageSource`; the AI draft and the sent text are on the outreach row (`aiDraft`, `script`) |
 
 The AI's draft itself is stored on the row as `outreach.ai_draft` whenever the
 flow's AI wrote into the field. Diff it against what was sent to see how people
@@ -365,15 +366,15 @@ knocking joined text, robocall and social, and Serve polls report `channel:
 poll` with `medium: text`. Both events add two properties, plus `mode` on a
 step reused by more than one flow variant (the text preview step: `create`).
 
-| Property | Values                                                                                                         |
-| -------- | -------------------------------------------------------------------------------------------------------------- |
-| `source` | `outreach_page`, `draft`, `campaign_plan`, `campaign_manager`, `voter_data`, `door_knocking_page`, `deep_link` |
-| `locked` | `true` when this attempt started behind the Pro wall, `false` when it started on an unlocked channel           |
-| `mode`   | `create` on the text preview step; omitted elsewhere                                                           |
+| Property | Values                                                                                                                      |
+| -------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `source` | `outreach_page`, `draft`, `campaign_plan`, `campaign_manager`, `voter_data`, `door_knocking_page`, `deep_link`, `duplicate` |
+| `locked` | `true` when this attempt started behind the Pro wall, `false` when it started on an unlocked channel                        |
+| `mode`   | `create` on the text preview step; omitted elsewhere                                                                        |
 
 `source` is `OutreachFlowSource` in `outreachAnalytics.ts`, worked out once
-per open by whatever opened the flow: the hub for its tiles, draft rows and
-compose links, the door knocking page for its create flow. A compose link's
+per open by whatever opened the flow: the hub for its tiles, draft rows,
+compose links and a row's Duplicate (`duplicate`), the door knocking page for its create flow. A compose link's
 `campaign_tracker` reads as `campaign_plan` here and only here;
 `Outreach - Click Create` keeps the old value so its history does not split.
 `locked` is frozen once per open (`useLockedAtOpen`), so every stage of an

@@ -112,6 +112,24 @@ model Outreach {
   // drop them. Null when no AI draft was ever in the field.
   aiDraft                           String?                            @map("ai_draft") @db.Text
   date                              DateTime?
+  // A paid draft's planned send time. Draft-only and never `date`, which the
+  // send and hold sweeps read: a draft must not be picked up as a send.
+  // Copied into the send's own date by the flow at resume.
+  plannedSendAt                     DateTime?                          @map("planned_send_at")
+  // How many people a draft's list reached when it was saved, shown on the
+  // history row. Draft-only and never `textCount`, which wave funding reads
+  // to bill: this number comes from the client and is display only.
+  plannedRecipientCount             Int?                               @map("planned_recipient_count")
+  // A text send built from a paid draft is its own row; this names that
+  // draft, and finalize deletes it once the send is booked, so a paid text
+  // never leaves a resumable copy of itself behind. Not a relation: the
+  // draft is meant to go, and the send must not go with it.
+  sourceDraftOutreachId             Int?                               @map("source_draft_outreach_id")
+  // Where a saved social or phone banking draft's flow stood, so reopening
+  // it lands where the candidate left off. Validated on write by contracts'
+  // OutreachDraftStateSchema and read back only by that flow; never queried.
+  // Null on every other row (docs/adr/2026-12-01-draft-state-is-a-json-snapshot.md).
+  draftState                        Json?                              @map("draft_state")
   // The user's local calendar day for the send ("YYYY-MM-DD"), captured
   // from the offset-annotated create payload. `date` is a UTC instant, so
   // deriving the day from it at finalize time shifts evening sends onto
@@ -231,6 +249,7 @@ model Outreach {
   email                             OutreachEmail?
   paymentHold                       OutreachPaymentHold?
   optOutReconcile                   OutreachOptOutReconcile?
+  smsDelivery                       OutreachSmsDelivery?
   textRecipients                    OutreachTextRecipient[]
   textMessages                      PollIndividualMessage[]
   voterActivities                   VoterOutreachActivity[]
@@ -275,6 +294,19 @@ model Outreach {
 enum OutreachHandoffHandler {
   agent
   manual
+  api
+}
+
+// Forward-only progress of an api-handled wave. Null on agent and manual rows.
+enum OutreachHandoffApiStep {
+  pending
+  created
+  loading
+  checked
+  starting
+  ready
+  sending
+  sent
 }
 
 enum OutreachHandoffStatus {
@@ -300,6 +332,18 @@ model OutreachTextHandoff {
   needsHumanAt       DateTime?              @map("needs_human_at")
   needsHumanReason   String?                @map("needs_human_reason")
 
+  // Api-handler columns. Agent and manual rows leave all of these null.
+  apiStep            OutreachHandoffApiStep? @map("api_step")
+  apiCampaignId      String?                 @unique @map("api_campaign_id")
+  recipientCsvKey    String?                 @map("recipient_csv_key")
+  recipientCount     Int?                    @map("recipient_count")
+  sendingPhoneNumber String?                 @map("sending_phone_number")
+  loadedCount        Int?                    @map("loaded_count")
+  loadSkips          Json?                   @map("load_skips")
+  previewSentAt      DateTime?               @map("preview_sent_at")
+  sentAt             DateTime?               @map("sent_at")
+
   @@index([status, sendAt])
+  @@index([handler, apiStep])
   @@map("outreach_text_handoff")
 }

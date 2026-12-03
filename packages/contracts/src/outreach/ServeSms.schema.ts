@@ -97,6 +97,9 @@ export const ServeSmsCreateRequestSchema = z
       .positive()
       .max(MAX_LIST_SAMPLE_SIZE)
       .optional(),
+    // The saved draft this send was built from. It is deleted once the send
+    // is paid for, so a checkout left unpaid keeps the draft.
+    sourceDraftOutreachId: z.number().int().positive().optional(),
   })
   .extend(ProposalLinkSchema.shape)
 export type ServeSmsCreateRequest = z.infer<typeof ServeSmsCreateRequestSchema>

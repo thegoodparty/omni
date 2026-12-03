@@ -293,12 +293,26 @@ changes: the send date is the next 11am slot in the office state's zone
 no `assertServeSmsSendDateAllowed`. `claimFree` carries
 `{ mode, sendAt, timeZone }` on the `outreachTextSend` job, and the
 sender records the `OutreachTextHandoff` row from it. The wave is marked
-sent with `replyWindowEndsAt` left null until the replies arrive (below). A sent wave with a null window waits while its hand-off row
-is not yet `replies_submitted`, or, with no row, while its send has not left
-`pending` / `in_progress`; a manual wave
-always has a window, so a null one with neither closes as before. A wave
-already handed off keeps its choice: it is an agent wave if the row exists,
-whatever the flag says now.
+sent with `replyWindowEndsAt` left null until the replies arrive (below). A
+null window on a wave with a hand-off row is dated from that row's own `sendAt`
+plus `MANAGED_WAVE_REPLY_HOURS`, so the stall notice (two days past it, daily)
+and the five-day close reach an agent wave the same way they reach a manual
+one, and a wave the swarm never reported cannot hold the panel open for good.
+Before the row exists the step just waits: while the send has not left
+`pending` / `in_progress`, or until the replies land. A manual wave always has
+a window, so a null one with neither closes as before. A wave already handed
+off keeps its choice: it is an agent wave if the row exists, whatever the flag
+says now.
+
+**Api-handled waves.** The `api_shadow` and `api_auto` variants take the same
+send step, with `handler: api` on `agentHandoff` and so on the hand-off row.
+They are gated by `S2W_PANEL_WAVE_API_ENABLED` until the Scale to Win sweep
+ships (`src/managedPanelWaves/AGENTS.md`); off the gate they stay manual. The
+Slack post still goes out as the audit trail, with `handler: api`, no
+`repliesKey`, and a note that gp-api is building the wave. The browser runner
+never builds an api wave; it only exports replies at `sendAt` + 48 hours, once
+Scale to Win shows the campaign as sent. Decision:
+`docs/adr/2026-11-23-panel-waves-send-through-the-scale-to-win-api.md`.
 
 **Agent replies.** The swarm uploads its Scale to Win export to
 `agent-replies/<outreachId>.csv` in the tevyn bucket. S3 emits an EventBridge
@@ -306,13 +320,16 @@ event, a rule on dev and prod turns it into a `panelRepliesUploaded` message on
 the main queue, and the consumer forwards it to the `panelRepliesUploaded`
 pg-boss job, which calls `OutreachPanelRepliesService`
 (`outreach/services/outreachPanelReplies.service.ts`). It completes without writing
-a key that is not that shape or an outreach with no `agent` hand-off row.
+a key that is not that shape or an outreach with no `agent` or `api` hand-off row.
 Otherwise it ingests the inbound rows (`sourceLabel` `delegate_swarm_agent`),
 opens the reply window (`openAgentReplyWindow`, shared with the staff results
 upload below): `replyWindowEndsAt` becomes the earliest outbound row's time plus
 48 hours (the wave's `sentAt` when the export has no outbound rows) with a
-`replyWindowEndsAt: null` CAS, and Wave Sent (`handoff: 'agent'`) fires only
-when that CAS won. It then stamps the hand-off `replies_submitted`. A reply export that
+`replyWindowEndsAt: null` CAS, and Wave Sent (`handoff` the row's handler;
+an api wave adds `loadedCount` and `removedCount`) fires only when that CAS
+won. An api wave's window is normally dated earlier, by the Scale to Win
+sweep when it sees the campaign's send begin (outreach `docs/services.md`),
+so its export moves no window and fires nothing. It then stamps the hand-off `replies_submitted`. A reply export that
 matches nobody posts once to `#bot-tevyn-api`, with the outreach id only. It
 never calls `claimFree`; the wave job closes the wave once the window has
 passed. A redelivery or re-upload changes nothing. Decision:
@@ -322,7 +339,7 @@ passed. A redelivery or re-upload changes nothing. Decision:
 send with `managedPanelWaveId` stamps the wave's `repliesUploadedAt` (first
 upload only; a wave nobody answered takes a file of only its outbound rows,
 which any other send refuses as having no usable rows), sets its `OutreachTextHandoff` row to `replies_submitted`,
-only from `queued`, and for an agent wave opens the reply window the same way
+only from `queued`, and for an agent or api wave opens the reply window the same way
 the S3 path does (from the file's earliest outbound row), so Wave Sent fires
 once whichever path delivers first and the other changes nothing. It does not step the panel, because no request may reach
 `claimFree`: the wave job closes the wave on its next run (an agent wave's

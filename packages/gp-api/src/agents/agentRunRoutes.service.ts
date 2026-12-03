@@ -1,6 +1,7 @@
 import {
   BadGatewayException,
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common'
@@ -17,20 +18,52 @@ import {
   type Prisma,
   type User,
 } from '@/generated/prisma'
-import { OrganizationMembershipService } from '@/organizations/services/organizationMembership.service'
+import {
+  OrganizationMembershipService,
+  type ResolvedOrganizationRole,
+} from '@/organizations/services/organizationMembership.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
-import { isJsonObject } from '@/shared/util/objects.util'
+import { isJsonObject, snakeToCamelKeys } from '@/shared/util/objects.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
+import { isTestUser } from '@/users/util/users.util'
 import {
   type AgentRunInput,
   AgentRunInputSchema,
   type AgentRunRouteStatus,
 } from './agentRunRoutes.schema'
 
-// The one agent this route refuses by name: it buys domains and submits to
-// Peerly, so a judge run of it spends real money
-// (docs/agent-evals.md, "Agents with no suite").
-const REFUSED_AGENTS: string[] = ['compliance_setup']
+// The PMF manifest rejects the record id used by the gp-api arm.
+const COMPLIANCE_SETUP_PMF_FIELDS = [
+  'campaign_id',
+  'candidate_first_name',
+  'candidate_last_name',
+  'election_date',
+  'domain_budget_cap_usd',
+]
+
+// A run's params are the PMF Engine's writes' authority: it mints the run's
+// actor token for the Clerk id in them, and every MCP call that run makes is
+// made as that user.
+const complianceSetupPmfParams = (
+  input: AgentRunInput,
+  user: User,
+): Prisma.InputJsonObject => {
+  if (!user.clerkId) {
+    throw new BadRequestException(
+      'compliance_setup needs the caller to have a Clerk id: the PMF Engine ' +
+        "mints each run's actor token from it",
+    )
+  }
+  return {
+    ...Object.fromEntries(
+      Object.entries(input).filter(([key]) =>
+        COMPLIANCE_SETUP_PMF_FIELDS.includes(key),
+      ),
+    ),
+    clerk_user_id: user.clerkId,
+    trigger: 'initial',
+  }
+}
 
 // The PMF Engine agents whose manifest DECLARES organization_slug as a param,
 // and whose instruction reads it back out of PARAMS. Every other manifest
@@ -49,7 +82,9 @@ const PMF_PARAMS_NAME_ORG = [
 const pmfParams = (
   name: string,
   input: AgentRunInput,
+  user: User,
 ): Prisma.InputJsonObject => {
+  if (name === 'compliance_setup') return complianceSetupPmfParams(input, user)
   if (PMF_PARAMS_NAME_ORG.includes(name)) return input
   return Object.fromEntries(
     Object.entries(input).filter(([key]) => key !== 'organization_slug'),
@@ -70,20 +105,6 @@ const organizationSlugOf = (input: AgentRunInput) => {
     )
   }
   return slug
-}
-
-const camelKey = (key: string) =>
-  key.replace(/_([a-z0-9])/g, (_match, char: string) => char.toUpperCase())
-
-const snakeToCamelKeys = (value: Prisma.JsonValue): Prisma.JsonValue => {
-  if (Array.isArray(value)) return value.map(snakeToCamelKeys)
-  if (!isJsonObject(value)) return value
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
-      camelKey(key),
-      snakeToCamelKeys(item ?? null),
-    ]),
-  )
 }
 
 const requiresToday = (definition: AgentDefinition) =>
@@ -162,15 +183,33 @@ export class AgentRunRoutesService extends createPrismaBase(MODELS.AgentRun) {
     input: unknown,
     user: User,
   ): Promise<{ runId: string }> {
-    if (REFUSED_AGENTS.includes(name)) {
-      throw new BadRequestException(
-        `${name} cannot be started here: it makes real purchases`,
-      )
-    }
-
     const parsed = AgentRunInputSchema.parse(input)
     const organizationSlug = organizationSlugOf(parsed)
-    await this.requireMembership(organizationSlug, user)
+    const { organization } = await this.requireMembership(
+      organizationSlug,
+      user,
+    )
+    if (name === 'compliance_setup') {
+      if (
+        organization.ownerId !== user.id ||
+        !isTestUser({ email: user.email ?? '' })
+      ) {
+        throw new ForbiddenException(
+          'Compliance evals are for test owners only',
+        )
+      }
+      const campaignId = parsed['campaign_id']
+      if (typeof campaignId !== 'number' || !Number.isSafeInteger(campaignId)) {
+        throw new BadRequestException(
+          'input must name its campaign as campaign_id',
+        )
+      }
+      const campaign = await this.client.campaign.findFirst({
+        where: { id: campaignId, organizationSlug },
+        select: { id: true },
+      })
+      if (!campaign) throw new NotFoundException('Campaign not found')
+    }
 
     // The product's own per-agent switch (src/agents/AGENTS.md): gp-api's
     // agents when it is on, the PMF Engine otherwise.
@@ -192,6 +231,7 @@ export class AgentRunRoutesService extends createPrismaBase(MODELS.AgentRun) {
       params: pmfParams(
         name,
         parsed,
+        user,
       ) as AgentJobContracts[DispatchedExperimentType]['Input'],
     })
     // Undefined means no dispatch queue is configured, which on a preview is
@@ -261,11 +301,12 @@ export class AgentRunRoutesService extends createPrismaBase(MODELS.AgentRun) {
   private async requireMembership(
     organizationSlug: string,
     user: User,
-  ): Promise<void> {
+  ): Promise<ResolvedOrganizationRole> {
     const resolved = await this.membership.resolveRole(
       organizationSlug,
       user.id,
     )
     if (!resolved) throw new NotFoundException('Organization not found')
+    return resolved
   }
 }

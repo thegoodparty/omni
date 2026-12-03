@@ -34,6 +34,7 @@ const InputSchema = z.object({
 
 let lookUps: string[] = []
 let artifacts: { runId: string; topic: string; artifact: unknown }[] = []
+let failures: { runId: string; topic: string; error: string | null }[] = []
 
 const testAgent = defineAgent({
   input: InputSchema,
@@ -52,6 +53,13 @@ const testAgent = defineAgent({
   },
   onArtifact: async (artifact, run) => {
     artifacts.push({ runId: run.runId, topic: run.input.topic, artifact })
+  },
+  onFailure: async (run) => {
+    failures.push({
+      runId: run.runId,
+      topic: run.input.topic,
+      error: run.error,
+    })
   },
 })
 
@@ -159,6 +167,70 @@ describe('AgentsService', () => {
     vi.restoreAllMocks()
     lookUps = []
     artifacts = []
+  })
+
+  it('atomically replaces a waiting run with one delayed successor', async () => {
+    const input = await seedOrg('agents-wait')
+    const startAfter = new Date(Date.now() + 60 * 60 * 1000)
+    const completion = vi.fn(() => ({
+      status: 'continue' as const,
+      input: { ...input, topic: 'try again later' },
+      startAfter,
+    }))
+    AGENTS.testAgent = { ...testAgent, completion }
+    try {
+      const calls = scriptedModel()
+      const agents = service.app.get(AgentsService)
+      const { runId } = await agents.run('testAgent', input)
+      service.app.get(JobsService).wakeWorkersForTest(['agentRun'])
+      await vi.waitFor(
+        async () => {
+          const runs = await service.prisma.agentRun.findMany({
+            where: { organizationSlug: input.organizationSlug },
+            orderBy: { createdAt: 'asc' },
+          })
+          expect(runs).toMatchObject([
+            { id: runId, status: AgentRunStatus.superseded },
+            {
+              status: AgentRunStatus.queued,
+              input: { ...input, topic: 'try again later' },
+            },
+          ])
+        },
+        { timeout: 5_000 },
+      )
+      expect(calls).toEqual([0, 1, 2])
+      expect(completion).toHaveBeenCalledTimes(1)
+    } finally {
+      AGENTS.testAgent = testAgent
+    }
+  })
+
+  it('reports a blocked artifact without retrying the model job', async () => {
+    const input = await seedOrg('agents-blocked')
+    AGENTS.testAgent = {
+      ...testAgent,
+      completion: () => ({ status: 'failed', error: 'blocked' }),
+    }
+    try {
+      const calls = scriptedModel()
+      const { runId } = await service.app
+        .get(AgentsService)
+        .run('testAgent', input)
+      await service.jobs.settle()
+
+      expect(
+        await service.prisma.agentRun.findUnique({ where: { id: runId } }),
+      ).toMatchObject({ status: AgentRunStatus.failed, error: 'blocked' })
+      expect(failures).toContainEqual({
+        runId,
+        topic: input.topic,
+        error: 'blocked',
+      })
+      expect(calls).toEqual([0, 1, 2])
+    } finally {
+      AGENTS.testAgent = testAgent
+    }
   })
 
   it('runs the agent as a job, one AgentMessage row per message, and saves the artifact', async () => {
@@ -636,6 +708,72 @@ describe('AgentsService', () => {
       artifact: null,
     })
     expect(artifacts).toEqual([])
+  })
+
+  // A link whose product chains off its completion needs this: without it a
+  // failed run leaves the next one waiting on a run that never lands.
+  it('calls the definition onFailure hook with the error, once', async () => {
+    failures = []
+    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+      model: new MockLanguageModelV3({
+        doStream: async () => {
+          throw new Error('provider down')
+        },
+      }),
+      modelId: 'claude-sonnet-4-6',
+      provider: 'anthropic',
+    })
+
+    const { runId } = await service.app
+      .get(AgentsService)
+      .run('testAgent', await seedOrg('agents-hook'))
+    await service.jobs.settle({ allowDeadLetters: true })
+
+    expect(failures).toEqual([
+      { runId, topic: 'zoning', error: 'provider down' },
+    ])
+    expect(artifacts).toEqual([])
+  })
+
+  // The run is failed either way, so a throwing hook must not change what the
+  // row records or stop the job's own error from reaching the dead letter.
+  it('keeps the recorded failure when the onFailure hook throws', async () => {
+    const throwing = defineAgent({
+      input: InputSchema,
+      output: OutputSchema,
+      model: 'claude-sonnet-4-6',
+      prompt: 'Never mind.',
+      tools: {},
+      onArtifact: async () => undefined,
+      onFailure: async () => {
+        throw new Error('hook exploded')
+      },
+    })
+    AGENTS.testThrowingFailure = throwing
+    vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+      model: new MockLanguageModelV3({
+        doStream: async () => {
+          throw new Error('provider down')
+        },
+      }),
+      modelId: 'claude-sonnet-4-6',
+      provider: 'anthropic',
+    })
+
+    try {
+      const { runId } = await service.app
+        .get(AgentsService)
+        .run('testThrowingFailure', await seedOrg('agents-hook-throws'))
+      await service.jobs.settle({ allowDeadLetters: true })
+
+      expect(
+        await service.prisma.agentRun.findUniqueOrThrow({
+          where: { id: runId },
+        }),
+      ).toMatchObject({ status: AgentRunStatus.failed, error: 'provider down' })
+    } finally {
+      delete AGENTS.testThrowingFailure
+    }
   })
 
   it('fails a queued run whose agent is no longer registered', async () => {

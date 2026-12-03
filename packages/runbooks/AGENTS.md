@@ -37,15 +37,11 @@ Two top-level Claude Code skills (auto-discovered, in `.claude/skills/`) own the
 
 ## Analytics governance surfaces
 
-The event-state spreadsheet is generated, never hand-edited. `scripts/python/event_state_gsheet.py` writes every tab: `refresh` (events), `refresh-gaps` (gaps), `refresh-questions` (questions). The scheduled `analytics-governance` workflow runs all three.
+The consumer surface is the analytics-event explorer, a browsable page over the governed event data (DATA-2506). `scripts/python/event_explorer_snapshot.py` builds its one JSON from `event_state_assembler.assemble()`. The scheduled workflow runs it and commits the result; a scheduled cloud routine rebuilds the page from that commit and republishes the shared artifact, which is the only thing that makes the live page move. Page detail, including its own tracking and feedback, is in `surfaces/event-explorer/README.md`.
 
-The one exception is the sheet's `README` tab: a hand-maintained column dictionary for all three data tabs, which no script writes. Adding or renaming a column in `event_state_assembler.COLUMNS`, `GAPS_COLUMNS` or `QUESTIONS_COLUMNS` means updating that tab and the "Analytics event state" wiki page in the same change, or the dictionary silently goes wrong.
-
-There is a second consumer surface beside the sheet: the analytics-event explorer, a browsable page over the same data (DATA-2506). `scripts/python/event_explorer_snapshot.py` builds its one JSON from `event_state_assembler.assemble()` rather than from the sheet, so the page and the sheet cannot disagree and no Google identity is needed. The scheduled workflow runs it and commits the result; a scheduled cloud routine rebuilds the page from that commit and republishes the shared artifact, which is the only thing that makes the live page move. Page detail, including its own tracking and feedback, is in `surfaces/event-explorer/README.md`.
-
-A third surface sits beside those two, for the operator rather than the consumer: the
+A second surface sits beside it, for the operator rather than the consumer: the
 event health console in `surfaces/governance-console/` (DATA-2546). It shows the catalog
-rollup, what changed since the previous run, and every open decision from all five
+rollup, what changed since the previous run, and every open decision from all six
 governance queues in one ranked list, with the flagged set grouped by cause rather than
 by event. `scripts/python/governance_console_snapshot.py` builds its one JSON from the
 health report, `instrumentation_gaps.json`, `surface_drift.json` and the explorer snapshot, which is why it
@@ -56,14 +52,17 @@ a verb per row; it writes nothing itself, and leaves as a plain-text handoff pas
 elicitation half of that skill and none of the application half. Detail in
 `surfaces/governance-console/README.md`.
 
-A fourth, the product map in `surfaces/product-map/` (DATA-2547), shows the same events
+A third, the product map in `surfaces/product-map/` (DATA-2547), shows the same events
 laid over the product's flows and pages, with the steps where nothing fires. It is the
 explorer's audience and the explorer's data, organised the way people remember using the
 site. It is the explorer's own template rendered with the map's tree (`map.js`) in place
 of the events table, so both pages share search, filters and cards. Its areas come from
 the app's own `productMap.ts` at build time (DATA-2835), so a released area appears on its
 own; the steps inside a flow are hand-drawn in `map.js`, and an area nobody has drawn
-lists its events instead.
+lists its events instead. Each build checks every drawing against its flow's code
+(`drift.py` over `sources.json`, DATA-2586) and marks one whose steps changed "changed
+since drawn" on the page; drift fails nothing, a drawing with no `sources.json` entry
+fails the runbooks tests.
 
 `surfaces/` is where pages built from committed governance data live. The three published
 pages (explorer, map, console) are one epic, DATA-2580, and share `surfaces/shared/`: the
@@ -73,16 +72,30 @@ it in one template. Every `build.py` must stay dependency-free because the repub
 routines run them with a bare interpreter, and `partials.py` fails a build that leaves a
 placeholder unfilled.
 
-Questions are not intaken from the spreadsheet. The source of truth is the ClickUp Analytics Questions list: `scripts/python/question_intake.py` reads accepted questions into `scripts/python/monitored_events.yaml`, and `event_state_gsheet.py writeback-questions` pushes each question's answer state and last-checked date back onto its ClickUp task. See `books/refresh-event-state-surface.md`.
+Business questions live in the `behaviors:` block of `scripts/python/monitored_events.yaml`, edited by hand, each with the user journey `stages:` it belongs to. The explorer groups every live event by those stages, by the rules in `scripts/python/journey_stages.yaml`; questions are reached by search, not listed under a stage. Each behavior's instrument is watched by the health monitor.
 
-A fifth consumer of the same committed sem data is pre-merge, not scheduled:
-`scripts/python/governance_guard.py` (DATA-2432) reads `scripts/python/instrumentation_data/sem/`
-to block a PR that drops a call site of an OKR-watched event or leaves a dead `EVENTS` key, run
-by a local hook and the `Analytics guard` CI check on every PR. See `books/monitor-analytics-event-health.md`.
+The pre-merge guard is `scripts/analytics-governance/governance-guard.ts` at the repo root.
+It requires a new human-confirmed [intent file](../../docs/analytics-intents/README.md)
+for each detected event change and checks OKR call sites and dead `EVENTS` keys.
+It runs in the local edit hook and in the
+required `Analytics Guard` check. Scheduled reporting is separate: `surface_drift.py` reads the
+working tree through `scripts/python/repo_snapshot.py` and `event_reach.py`.
 
-`scripts/python/event_reach.py` (DATA-2531) maps where a webapp event can fire, shared by
-that guard (a `surface_moved` warning) and by the weekly `scripts/python/surface_drift.py`
-detector, which flags an event whose label no longer matches where the code reaches and
+To inspect event changes locally, run `npx tsx scripts/analytics-event-diff.ts <base> <head>`
+from the repo root. Use the PR merge base for `<base>`. The TypeScript detector reports
+registry edits, direct call changes and changed counts of other static `EVENTS` references
+by file. It does not resolve aliased or destructured event references, computed event
+names, values produced outside a call, or changes to which routes render a component.
+Run the merge guard's suite with `nice -n 10 npm run test:analytics-governance`. It runs local
+fixtures and replays merged PRs; it fails if the required commits are missing. CI runs the
+same suite when the detector or its tooling changes. `scripts/analytics-event-diff-replays.json`
+records the 35 cases from [the Product Analytics handoff](https://app.clickup.com/90132012119/v/dc/2ky4jq2q-180493/2ky4jq2q-212453),
+with expected events from the provenance CSV checked against the merged source. For #2321,
+the test expects the name that merged, not the name replaced mid-PR; for #2343, it retains
+the trailing space present in the source. The cases pin known changes, not all changes in each PR.
+
+`scripts/python/event_reach.py` (DATA-2531) maps where a webapp event can fire for
+`scripts/python/surface_drift.py`, which flags an event whose label no longer matches where the code reaches and
 writes `instrumentation_data/surface_drift.json` for the console's surface queue and the
 triage skill's Queue D. See `books/monitor-analytics-event-health.md`.
 

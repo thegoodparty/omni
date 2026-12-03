@@ -104,7 +104,7 @@ export const buildSizeOutreachSampleTool = (
     options.textingClosed
       ? {
           error:
-            'Texting is closed for this race: the deadline to get verified ' +
+            'Texting is closed for this campaign: the deadline to get verified ' +
             'for texting has passed. Do not size or present a text. Pick ' +
             'door knocking, phone banking or a social post instead.',
         }

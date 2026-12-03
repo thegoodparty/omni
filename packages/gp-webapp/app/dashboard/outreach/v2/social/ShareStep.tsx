@@ -72,16 +72,16 @@ export const ShareStep = ({
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="social-campaign-name">Campaign name</Label>
+            <Label htmlFor="social-campaign-name">Name</Label>
             <Input
               id="social-campaign-name"
               value={name}
               maxLength={60}
               onChange={(e) => onNameChange(e.target.value)}
-              placeholder="Name this campaign"
+              placeholder="Name this post"
             />
             <p className="text-xs text-muted-foreground">
-              How this campaign appears in your outreach history.
+              How this post appears in your outreach history.
             </p>
           </div>
         </>

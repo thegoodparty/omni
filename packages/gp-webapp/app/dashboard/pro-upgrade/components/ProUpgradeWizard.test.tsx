@@ -3,23 +3,47 @@ import { screen, fireEvent } from '@testing-library/react'
 import { render } from 'helpers/test-utils/render'
 import { router } from 'helpers/test-utils/router-mocking'
 import ProUpgradeWizard, { useProUpgradeWizard } from './ProUpgradeWizard'
-import { usePathname } from 'next/navigation'
+import {
+  usePathname,
+  useSearchParams,
+  type ReadonlyURLSearchParams,
+} from 'next/navigation'
 import { noop } from '@shared/utils/noop'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
+import { usePlan } from 'app/dashboard/shared/membership/deriveMembershipState'
 
 // The global setup mocks next/navigation with useRouter only; this component
 // also needs usePathname, so override the module for this file.
 vi.mock('next/navigation', () => ({
   useRouter: () => router,
   usePathname: vi.fn(),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: vi.fn(),
+}))
+
+const { mockUseCampaign } = vi.hoisted(() => ({ mockUseCampaign: vi.fn() }))
+vi.mock('@shared/hooks/useCampaign', () => ({
+  useCampaign: () => mockUseCampaign(),
 }))
 
 vi.mock('app/dashboard/shared/smsCutoff/useSmsCompliance', () => ({
   useSmsCompliance: vi.fn(),
 }))
 
+vi.mock('app/dashboard/shared/membership/deriveMembershipState', () => ({
+  usePlan: vi.fn(),
+}))
+
+const PLAN = {
+  plan: 'free',
+  heldPlan: 'free',
+  isPaid: false,
+  onSubscription: false,
+  planEndsAt: null,
+  creditCents: 0,
+} as const
+
 const mockUsePathname = vi.mocked(usePathname)
+const mockUseSearchParams = vi.mocked(useSearchParams)
 const mockUseSmsCompliance = vi.mocked(useSmsCompliance)
 
 // Context probe: the wizard chrome no longer renders Back itself (steps own
@@ -62,11 +86,39 @@ describe('ProUpgradeWizard', () => {
     vi.clearAllMocks()
     vi.spyOn(window, 'scrollTo').mockImplementation(noop)
     mockUsePathname.mockReturnValue('/dashboard/pro-upgrade/ein')
+    vi.mocked(usePlan).mockReturnValue(PLAN)
+    mockUseCampaign.mockReturnValue([{ isPro: false }])
+    mockUseSearchParams.mockReturnValue(
+      new URLSearchParams() as ReadonlyURLSearchParams,
+    )
     mockUseSmsCompliance.mockReturnValue({
       smsCompliance: 'open',
       smsCutoffDate: null,
       generalElectionDate: null,
     })
+  })
+
+  it('routes a monthly subscriber off the Team checkout without rendering it', () => {
+    mockUsePathname.mockReturnValue('/dashboard/pro-upgrade/payment')
+    mockUseSearchParams.mockReturnValue(
+      new URLSearchParams(
+        'plan=team&back=%2Fdashboard%2Fteam',
+      ) as ReadonlyURLSearchParams,
+    )
+    vi.mocked(usePlan).mockReturnValue({
+      ...PLAN,
+      plan: 'pro',
+      onSubscription: true,
+    })
+
+    render(
+      <ProUpgradeWizard>
+        <div>step-content</div>
+      </ProUpgradeWizard>,
+    )
+
+    expect(screen.queryByText('step-content')).not.toBeInTheDocument()
+    expect(router.replace).toHaveBeenCalledWith('/dashboard/team')
   })
 
   it('renders the step children', () => {
@@ -138,6 +190,115 @@ describe('ProUpgradeWizard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /exit/i }))
     expect(router.push).toHaveBeenCalledWith('/dashboard')
+  })
+
+  it('returns Back from guidance to the page that carried the candidate in', () => {
+    mockUsePathname.mockReturnValue('/dashboard/pro-upgrade/guidance')
+    mockUseSearchParams.mockReturnValue(
+      new URLSearchParams(
+        'plan=pro&back=%2Fdashboard%2Fplans',
+      ) as ReadonlyURLSearchParams,
+    )
+
+    render(
+      <ProUpgradeWizard>
+        <BackProbe />
+      </ProUpgradeWizard>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'probe-back' }))
+
+    expect(router.push).toHaveBeenCalledWith('/dashboard/plans')
+    expect(router.back).not.toHaveBeenCalled()
+  })
+
+  it('exits to the dashboard from guidance when nothing carried the candidate in', () => {
+    mockUsePathname.mockReturnValue('/dashboard/pro-upgrade/guidance')
+
+    render(
+      <ProUpgradeWizard>
+        <BackProbe />
+      </ProUpgradeWizard>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'probe-back' }))
+
+    expect(router.back).not.toHaveBeenCalled()
+    expect(router.push).toHaveBeenCalledWith('/dashboard')
+  })
+
+  it('returns Back from the Pro to Team payment to the page that carried the candidate in', () => {
+    mockUsePathname.mockReturnValue('/dashboard/pro-upgrade/payment')
+    mockUseSearchParams.mockReturnValue(
+      new URLSearchParams(
+        'plan=team&back=%2Fdashboard%2Fplans',
+      ) as ReadonlyURLSearchParams,
+    )
+    vi.mocked(usePlan).mockReturnValue({
+      ...PLAN,
+      plan: 'pro',
+      heldPlan: 'pro',
+      isPaid: true,
+    })
+
+    render(
+      <ProUpgradeWizard>
+        <BackProbe />
+      </ProUpgradeWizard>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'probe-back' }))
+
+    expect(router.push).toHaveBeenCalledWith('/dashboard/plans')
+  })
+
+  it('returns Back from the Team payment of a Pro campaign holding no plan to the page that carried it in', () => {
+    mockUsePathname.mockReturnValue('/dashboard/pro-upgrade/payment')
+    mockUseSearchParams.mockReturnValue(
+      new URLSearchParams(
+        'plan=team&back=%2Fdashboard%2Fplans',
+      ) as ReadonlyURLSearchParams,
+    )
+    mockUseCampaign.mockReturnValue([{ isPro: true }])
+    vi.mocked(usePlan).mockReturnValue({
+      ...PLAN,
+      plan: 'pro',
+      heldPlan: 'free',
+      isPaid: true,
+    })
+
+    render(
+      <ProUpgradeWizard>
+        <BackProbe />
+      </ProUpgradeWizard>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'probe-back' }))
+
+    expect(router.push).toHaveBeenCalledWith('/dashboard/plans')
+  })
+
+  it('steps Back through the wizard from the Team payment of a campaign that is not Pro, as the entry walks it in', () => {
+    mockUsePathname.mockReturnValue('/dashboard/pro-upgrade/payment')
+    mockUseSearchParams.mockReturnValue(
+      new URLSearchParams(
+        'plan=team&back=%2Fdashboard%2Fplans',
+      ) as ReadonlyURLSearchParams,
+    )
+    mockUseCampaign.mockReturnValue([{ isPro: false }])
+    vi.mocked(usePlan).mockReturnValue({
+      ...PLAN,
+      plan: 'pro',
+      heldPlan: 'free',
+      isPaid: true,
+    })
+
+    render(
+      <ProUpgradeWizard>
+        <BackProbe />
+      </ProUpgradeWizard>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'probe-back' }))
+
+    expect(router.push).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/dashboard\/pro-upgrade\/[a-z-]+\?.*plan=team/),
+    )
   })
 
   it('places filing details between the EIN and payment', () => {

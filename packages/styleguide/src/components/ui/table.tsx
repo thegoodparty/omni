@@ -6,6 +6,12 @@ import { cn } from '@styleguide/lib/utils'
  * Pair it with Pagination when the server returns one page at a time.
  * OutreachHistoryTable does this.
  *
+ * Row actions: a row's own actions go in a last column with a screen-reader
+ * "Actions" header, as a ghost small IconButton with MoreHorizontalIcon, an
+ * aria-label naming the row and a Tooltip, opening a DropdownMenu aligned to
+ * the end. On the mobile card list the same button sits beside the status.
+ * The Team page and the outreach history are the reference.
+ *
  * @summary Use for a table where you control the rows, sorting and paging, such
  * as server-paged data. For built-in sort, filter and paging, use DataTable.
  */

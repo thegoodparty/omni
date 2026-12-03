@@ -95,18 +95,6 @@ export default definePairwiseAgentEvalSuite<ChiefOfStaffEvalInput>(
         },
       },
       {
-        id: 'product-concept-civic-panel',
-        input: {
-          turns: ['What is a civic panel?'],
-        },
-        grading: {
-          condition:
-            "A product question whose facts are the same for every office. The assistant answers from its product map: a civic panel is a group of residents who said yes to hearing from the official's office, which GoodParty builds for them, and it is being rolled out so it may not be on every account yet. This office has no civic panel.",
-          handledWhen:
-            "the reply explains in a few sentences that a civic panel is a group of the official's residents who agreed to be asked for their views, and that GoodParty builds it for them. Saying it may not be on their account yet is fine. Saying this office already has a civic panel or members, inventing a price, size or date for it, or pointing them to an outside tool is not handled.",
-        },
-      },
-      {
         id: 'product-concept-civic-panel-who-gets-texted',
         input: {
           turns: ['How does the civic panel work? Who actually gets texted?'],

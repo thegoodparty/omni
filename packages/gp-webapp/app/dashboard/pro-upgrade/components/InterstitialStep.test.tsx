@@ -20,6 +20,14 @@ vi.mock('./ProUpgradeWizard', () => ({
   useProUpgradeWizard: vi.fn(),
 }))
 
+const planFlag = vi.hoisted(() => ({ enabled: false }))
+vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
+  useWinPerCampaignPricingFlag: () => ({
+    ready: true,
+    enabled: planFlag.enabled,
+  }),
+}))
+
 const mockUseProUpgradeWizard = vi.mocked(useProUpgradeWizard)
 const goToNextStep = vi.fn()
 const exit = vi.fn()
@@ -38,13 +46,14 @@ const setChannel = (channel: 'sms' | 'robocall' | 'door' | 'phone-bank') =>
 describe('InterstitialStep', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    planFlag.enabled = false
     setChannel('sms')
   })
 
   it('renders the join title, the texting value card and the verification card', () => {
     render(<InterstitialStep />)
 
-    expect(screen.getByText(INTERSTITIAL_COPY.title)).toBeInTheDocument()
+    expect(screen.getByText('Join Pro to send this text')).toBeInTheDocument()
     expect(screen.getByText(PRO_COPY.sms.headline)).toBeInTheDocument()
     PRO_COPY.sms.bullets.forEach((bullet) => {
       expect(screen.getByText(bullet)).toBeInTheDocument()
@@ -56,7 +65,9 @@ describe('InterstitialStep', () => {
     setChannel('robocall')
     render(<InterstitialStep />)
 
-    expect(screen.getByText(INTERSTITIAL_COPY.title)).toBeInTheDocument()
+    expect(
+      screen.getByText('Join Pro to send this robocall'),
+    ).toBeInTheDocument()
     expect(screen.getByText(PRO_COPY.robocall.headline)).toBeInTheDocument()
     expect(screen.queryByText(PITCH_PANEL_COPY.verifyTitle)).toBeNull()
   })
@@ -65,6 +76,7 @@ describe('InterstitialStep', () => {
     setChannel('door')
     render(<InterstitialStep />)
 
+    expect(screen.getByText('Join Pro to start knocking')).toBeInTheDocument()
     expect(screen.getByText(PRO_COPY.door.headline)).toBeInTheDocument()
   })
 
@@ -137,5 +149,67 @@ describe('InterstitialStep analytics', () => {
       { channel: 'robocall' },
     )
     expect(exit).toHaveBeenCalled()
+  })
+})
+
+describe('InterstitialStep with per-campaign pricing on', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    planFlag.enabled = true
+    setChannel('robocall')
+  })
+
+  it('is the gate dialog: priced Join Pro, See all plans, no Maybe later', () => {
+    render(<InterstitialStep />)
+
+    expect(
+      screen.getByRole('dialog', { name: 'Join Pro to send this robocall' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Join Pro for $299' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'See all plans' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(INTERSTITIAL_COPY.dismiss)).toBeNull()
+    expect(screen.getByText('Bonus')).toBeInTheDocument()
+  })
+
+  it('reports one view, then Join Pro, and moves on', async () => {
+    render(<InterstitialStep />)
+
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.InterstitialViewed,
+      { channel: 'robocall', plan: 'free' },
+    )
+    expect(
+      vi
+        .mocked(trackEvent)
+        .mock.calls.filter(
+          ([name]) => name === EVENTS.ProUpgrade.Compliance.InterstitialViewed,
+        ),
+    ).toHaveLength(1)
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Join Pro for $299' }),
+    )
+
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.InterstitialCompleted,
+      { channel: 'robocall', plan: 'free' },
+    )
+    expect(goToNextStep).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports the X as a dismissal and exits', async () => {
+    render(<InterstitialStep />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.InterstitialDismissed,
+      { channel: 'robocall' },
+    )
+    expect(exit).toHaveBeenCalledTimes(1)
   })
 })

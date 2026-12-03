@@ -59,6 +59,9 @@ export interface CreateOutreachPayload {
    */
   draft?: boolean
   draftOutreachId?: number
+  // The paid draft a new text was built from; gp-api deletes it once this
+  // send is paid for.
+  sourceDraftOutreachId?: number
   /**
    * The chat card proposal this text was started from. The server keeps it
    * on the newest unpaid draft, so the card reads as sent once it is paid.

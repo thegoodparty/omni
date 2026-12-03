@@ -163,7 +163,7 @@ export const useCampaignLifecycle = (
 }
 
 const SUCCESS_MESSAGE: Record<CampaignLifecycleAction, string> = {
-  complete: 'Campaign marked done',
+  complete: 'Marked done',
   archive: 'Moved to archive',
   restore: 'Restored from archive',
 }
@@ -171,7 +171,7 @@ const SUCCESS_MESSAGE: Record<CampaignLifecycleAction, string> = {
 // Named for the action, for the same reason `turfLifecycle`'s are: a candidate
 // who pressed two of these needs to know which one did not land.
 const FAILURE_MESSAGE: Record<CampaignLifecycleAction, string> = {
-  complete: 'This campaign could not be marked done. Try again.',
-  archive: 'This campaign could not be archived. Try again.',
-  restore: 'This campaign could not be restored. Try again.',
+  complete: 'This outreach could not be marked done. Try again.',
+  archive: 'This outreach could not be archived. Try again.',
+  restore: 'This outreach could not be restored. Try again.',
 }

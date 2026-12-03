@@ -8,16 +8,15 @@ import { APP_ROOT } from '@/shared/util/appEnvironment.util'
 import { OutreachStatus, User } from '../../generated/prisma'
 import { EMAIL_OUTREACH_DOMAIN } from '../emailOutreach.const'
 import { EmailSendScope } from '../emailOutreach.types'
-import {
-  EMAIL_VARIABLES,
-  emailVariableToken,
-} from '../templates/emailTemplate.const'
+import { EMAIL_VARIABLES } from '../templates/emailTemplate.const'
+import { fillEmailVariables } from '../templates/emailVariables.util'
 import {
   formatFrom,
   isBlockedByDevAllowlist,
   renderOutreachEmail,
 } from '../util/renderOutreachEmail.util'
 import { OutreachEmailService } from './outreachEmail.service'
+import { OutreachEmailProfileService } from './outreachEmailProfile.service'
 import { SesService } from './ses.service'
 
 const escapeHtml = (value: string): string =>
@@ -32,6 +31,7 @@ export class OutreachEmailTestService {
   constructor(
     private readonly emails: OutreachEmailService,
     private readonly ses: SesService,
+    private readonly profiles: OutreachEmailProfileService,
   ) {}
 
   // Goes only to the user's login address, is never billed or counted toward
@@ -55,6 +55,8 @@ export class OutreachEmailTestService {
       row,
       row.sender.displayName,
       row.outreach.date ?? new Date(),
+      this.profiles,
+      scope.organizationSlug,
     )
     const values: Record<string, string> = {
       [EMAIL_VARIABLES.firstName]: user.firstName ?? '',
@@ -62,11 +64,7 @@ export class OutreachEmailTestService {
       [EMAIL_VARIABLES.unsubscribeUrl]: `${APP_ROOT}/email/unsubscribe/test-send`,
     }
     const fill = (template: string, encode: (v: string) => string): string =>
-      Object.entries(values).reduce(
-        (result, [name, value]) =>
-          result.replaceAll(emailVariableToken(name), encode(value)),
-        template,
-      )
+      fillEmailVariables(template, values, encode)
     await this.ses.sendEmail({
       from: formatFrom(
         row.sender.displayName,

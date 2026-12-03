@@ -10,6 +10,7 @@ import {
 import { resolveEnvVar } from '../../shared/env/env'
 import { ModuleRef } from '@nestjs/core'
 import { CheckoutSessionMode, WebhookEventType } from '../payments.types'
+import { fromUnixTime, isAfter } from 'date-fns'
 import Stripe from 'stripe'
 import { CampaignsService } from '../../campaigns/services/campaigns.service'
 import { UsersService } from '../../users/services/users.service'
@@ -67,8 +68,8 @@ const PRO_FULFILL_STATUSES = new Set<Stripe.Subscription.Status>([
 
 // How long after Stripe mints a subscription an unmatched lookup is still
 // assumed to be racing our own fulfillment write rather than describing a
-// genuine orphan. checkout.session.completed and customer.subscription.created
-// are what store details.subscriptionId, and Stripe delivers sibling events
+// genuine orphan. invoice.paid stores details.subscriptionId, and Stripe
+// delivers sibling events
 // concurrently with that write, not after it — ten minutes covers a slow
 // finalize and a couple of redeliveries with room to spare.
 const SUBSCRIPTION_WRITE_RACE_WINDOW_SECONDS = 10 * 60
@@ -127,8 +128,8 @@ export class PaymentEventsService {
       throw new BadRequestException(STRIPE_WEBHOOKS_NOT_CONFIGURED_MESSAGE)
     }
     switch (event.type) {
-      case WebhookEventType.CustomerSubscriptionCreated:
-        return await this.customerSubscriptionCreatedHandler(event)
+      case WebhookEventType.InvoicePaid:
+        return await this.invoicePaidHandler(event)
       case WebhookEventType.CheckoutSessionCompleted:
         return await this.checkoutSessionCompletedHandler(event)
       case WebhookEventType.CheckoutSessionAsyncPaymentSucceeded:
@@ -141,8 +142,6 @@ export class PaymentEventsService {
         return await this.customerSubscriptionDeletedHandler(event)
       case WebhookEventType.CustomerSubscriptionUpdated:
         return await this.customerSubscriptionUpdatedHandler(event)
-      case WebhookEventType.CustomerSubscriptionResumed:
-        return await this.customerSubscriptionResumedHandler(event)
       case WebhookEventType.PaymentMethodDetached:
         return await this.paymentMethodDetachedHandler(event)
       case WebhookEventType.PaymentMethodAttached:
@@ -228,90 +227,80 @@ export class PaymentEventsService {
     await this.paymentHoldsService().markDisputedByIntent(intentId)
   }
 
-  async customerSubscriptionCreatedHandler(
-    event: Stripe.CustomerSubscriptionCreatedEvent,
-  ) {
-    const {
-      id: subscriptionId,
-      customer: customerId,
-      status,
-      metadata,
-    } = event.data.object
-    if (!subscriptionId) {
-      throw new BadRequestException('No subscriptionId found in subscription')
-    }
+  private async invoicePaidHandler(event: Stripe.InvoicePaidEvent) {
+    const invoice = event.data.object
+    const subscriptionRef =
+      invoice.parent?.subscription_details?.subscription ??
+      ('subscription' in invoice ? invoice.subscription : null)
+    const subscriptionId =
+      typeof subscriptionRef === 'string'
+        ? subscriptionRef
+        : subscriptionRef instanceof Object &&
+            'id' in subscriptionRef &&
+            typeof subscriptionRef.id === 'string'
+          ? subscriptionRef.id
+          : null
+    if (!subscriptionId || invoice.status !== 'paid') return
 
-    const metadataUserId = metadata?.userId
-    // Stripe SDK uses broad union types — metadata and IDs are string | null | Stripe.* unions
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-    const customerIdString = customerId as string
-    const user = metadataUserId
-      ? await this.usersService.findUser({ id: parseInt(metadataUserId) })
-      : await this.usersService.findByCustomerId(customerIdString)
-    if (!user) {
-      throw new BadGatewayException(
-        'No user found with given subscription customerId',
-      )
-    }
-    const campaign = await this.campaignsService.findActiveByUserId(user.id)
-    if (!campaign) {
-      this.logger.warn(
-        { userId: user.id },
-        '[WEBHOOK] No active campaign on subscription.created; skipping',
-      )
+    const subscription =
+      await this.stripeService.retrieveSubscription(subscriptionId)
+    if (
+      !PRO_FULFILL_STATUSES.has(subscription.status) ||
+      !this.stripeService.isProSubscription(subscription)
+    ) {
       return
     }
 
-    // Overwriting a different stored sub id is the duplicate-checkout shape
-    // (ENG-11084): the previous sub keeps billing once we stop tracking it, so
-    // neither fulfil nor re-link — alert and leave the campaign as it was.
-    const { id: campaignId, details } = campaign
-    const storedSubscriptionId = details?.subscriptionId
-    if (storedSubscriptionId && storedSubscriptionId !== subscriptionId) {
-      this.logger.error(
-        {
-          campaignId,
-          userId: user.id,
-          previousSubscriptionId: storedSubscriptionId,
-          incomingSubscriptionId: subscriptionId,
-        },
-        '[WEBHOOK] customer.subscription.created for a campaign linked to a ' +
-          'different subscriptionId — possible duplicate Pro subscription',
-      )
-      return
-    }
-
-    await this.campaignsService.patchCampaignDetails(campaignId, {
+    const campaign = await this.resolveSubscriptionCampaign(
       subscriptionId,
-    })
-
-    // Only a subscription we stamped at checkout names its campaign itself,
-    // and only one that is billing right now fulfils Pro: an `incomplete` or
-    // `past_due` subscription is linked above (so its later events resolve)
-    // but must not hand out Pro before it has been paid for.
-    if (!metadataUserId || !PRO_FULFILL_STATUSES.has(status)) {
-      return
-    }
-
-    const { becamePro } = await this.setProFromSubscription(
-      campaignId,
-      subscriptionId,
+      subscription.metadata,
     )
-    if (becamePro) {
-      this.logger.info(
-        { campaignId, userId: user.id, subscriptionId, status },
-        '[WEBHOOK] Fulfilled Pro from customer.subscription.created',
+    if (!campaign?.userId) {
+      this.logger.error(
+        { subscriptionId, invoiceId: invoice.id },
+        '[WEBHOOK] Paid Pro subscription has no verified campaign',
       )
-      await this.onBecamePro(campaign, user)
+      return
     }
+    const user = await this.usersService.findUser({ id: campaign.userId })
+    if (!user || user.metaData?.isDeleted) return
 
+    const { becamePro, skipped } = await this.setProFromSubscription(
+      campaign.id,
+      subscriptionId,
+      { userId: user.id, paidAt: fromUnixTime(event.created) },
+    )
+    if (skipped) return
+    if (becamePro) {
+      await this.onBecamePro(campaign, user)
+      await this.trackProUpgradeComplete(user.id, invoice.id)
+    }
     await this.clearCheckoutSessionForSubscription(user, subscriptionId)
   }
 
-  // The completion arm clears the stored checkout session; when it is the
-  // lost event, a paid session would stay stored and block the next Pro
-  // checkout with CHECKOUT_ALREADY_COMPLETED. Best-effort and conditional on
-  // the stored session being the one that created this subscription.
+  private async resolveSubscriptionCampaign(
+    subscriptionId: string,
+    metadata: Stripe.Metadata | null,
+  ) {
+    const [linked, duplicate] =
+      await this.campaignsService.findSubscriptionCampaigns(subscriptionId)
+    if (duplicate) return null
+
+    const campaignId = Number(metadata?.campaignId)
+    const userId = Number(metadata?.userId)
+    if (metadata?.campaignId || metadata?.userId) {
+      if (!Number.isSafeInteger(userId) || userId <= 0) return null
+      if (metadata.campaignId) {
+        if (!Number.isSafeInteger(campaignId) || campaignId <= 0) return null
+        if (linked && linked.id !== campaignId) return null
+        return this.campaignsService.findFirst({
+          where: { id: campaignId, userId },
+        })
+      }
+    }
+    return metadata?.userId && linked?.userId !== userId ? null : linked
+  }
+
   private async clearCheckoutSessionForSubscription(
     user: User,
     subscriptionId: string,
@@ -334,68 +323,9 @@ export class PaymentEventsService {
     } catch (error) {
       this.logger.error(
         { error, userId: user.id, subscriptionId },
-        '[WEBHOOK] Failed to clear checkoutSessionId after customer.subscription.created',
+        '[WEBHOOK] Failed to clear checkoutSessionId after subscription fulfillment',
       )
     }
-  }
-
-  async customerSubscriptionResumedHandler(
-    event: Stripe.CustomerSubscriptionResumedEvent,
-  ) {
-    const subscription = event.data.object
-    const { customer: customerId, id: subscriptionId } = subscription
-    if (!customerId) {
-      throw new BadRequestException('No customerId found in subscription')
-    }
-
-    // Stripe SDK uses broad union types — metadata and IDs are string | null | Stripe.* unions
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-    const user = await this.usersService.findByCustomerId(customerId as string)
-    if (!user) {
-      throw new BadGatewayException(
-        'No user found with given subscription customerId',
-      )
-    }
-    const campaign = await this.campaignsService.findActiveByUserId(user.id)
-    if (!campaign) {
-      this.logger.warn(
-        { userId: user.id },
-        '[WEBHOOK] No active campaign on subscription.resumed; skipping',
-      )
-      return
-    }
-    const { id: campaignId } = campaign
-
-    // Still serial, but no longer to stop the two from clobbering each other's
-    // `details` keys — patchCampaignDetails merges in one atomic statement now.
-    // The order is what matters: subscriptionId has to be stored before the Pro
-    // flip, because findBySubscriptionId is how later subscription events for
-    // this campaign find it.
-    await this.campaignsService.patchCampaignDetails(campaignId, {
-      subscriptionId: subscriptionId as string,
-    })
-    const { becamePro } = await this.campaignsService.setIsPro(campaignId)
-
-    if (becamePro) {
-      await this.dispatchOpponentCollectionOnProUpgrade(campaignId)
-    }
-
-    await Promise.allSettled([
-      this.sendProSubscriptionResumedSlackMessage(user, campaign),
-      (async () => {
-        const { district, ballotLevel } = campaign.organizationSlug
-          ? await this.organizationsService.getDistrictAndBallotLevelForOrgSlug(
-              campaign.organizationSlug,
-            )
-          : { district: null, ballotLevel: null }
-        await this.voterFileDownloadAccess.downloadAccessAlert(
-          campaign,
-          user,
-          district,
-          ballotLevel,
-        )
-      })(),
-    ])
   }
 
   // Both subscription handlers below resolve their campaign through
@@ -431,7 +361,7 @@ export class PaymentEventsService {
   // Only the last is quiet. The other two error-log — what the Loki alert
   // pipeline keys on — in the same "alert loudly, don't block fulfillment"
   // shape as the ENG-11084 duplicate-subscription guard in
-  // handleSubscriptionCheckoutCompleted.
+  // invoicePaidHandler.
   private async reportUnmatchedSubscription(
     event:
       | Stripe.CustomerSubscriptionUpdatedEvent
@@ -683,152 +613,85 @@ export class PaymentEventsService {
   }
 
   /**
-   * Handles checkout.session.completed events for subscription checkouts (Pro plan).
+   * Records analytics for completed Pro checkouts; paid invoices grant Pro.
    */
   private async handleSubscriptionCheckoutCompleted(
     session: Stripe.Checkout.Session,
   ) {
-    const { customer: customerId, subscription: subscriptionId } = session
-    if (!customerId) {
-      throw new BadGatewayException('No customerId found in checkout session')
-    }
-
-    const { userId } = session.metadata ? session.metadata : {}
-    if (!userId) {
-      throw new BadGatewayException(
-        'No userId found in checkout session metadata',
-      )
-    }
-
-    const user = await this.usersService.findUser({
-      id: parseInt(userId),
-    })
-
-    if (!user) {
-      throw new BadRequestException(
-        'No user found with given checkout session userId',
-      )
-    }
-    const campaign = await this.campaignsService.findActiveByUserId(user.id)
-    if (!campaign) {
-      this.logger.warn(
-        { userId: user.id },
-        '[WEBHOOK] No active campaign on subscription checkout; skipping',
-      )
-      return
-    }
-
-    // findActiveByUserId already guaranteed, via isActiveCampaign, a present and
-    // valid electionDate that has not passed by UTC calendar day. The previous
-    // instant `electionDate < new Date()` re-check wrongly 500'd an election-day
-    // checkout (the run is active through the whole day), and re-deriving the
-    // date here would duplicate the shared predicate.
-    const { id: campaignId } = campaign
-
-    // Stripe SDK uses broad union types — metadata and IDs are string | null | Stripe.* unions
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-    const incomingSubscriptionId = subscriptionId as string
-    const previousSubscriptionId = campaign.details?.subscriptionId
-    if (
-      previousSubscriptionId &&
-      previousSubscriptionId !== incomingSubscriptionId
-    ) {
-      // Overwriting a different stored sub id is the signature of a duplicate
-      // Pro subscription: the previous sub keeps billing invisibly once we
-      // stop tracking it (ENG-11084). Alert loudly, don't block fulfillment.
-      this.logger.error(
-        {
-          campaignId,
-          userId: user.id,
-          previousSubscriptionId,
-          incomingSubscriptionId,
-        },
-        '[WEBHOOK] Subscription checkout is replacing a different stored ' +
-          'subscriptionId — possible duplicate Pro subscription',
-      )
-    }
-
-    // Still serial, but no longer to stop the two from clobbering each other's
-    // `details` keys — patchCampaignDetails merges in one atomic statement now.
-    // The order is what matters: subscriptionId has to be stored before the Pro
-    // flip, because findBySubscriptionId is how later subscription events for
-    // this campaign find it.
-    await this.campaignsService.patchCampaignDetails(campaignId, {
-      subscriptionId: incomingSubscriptionId,
-    })
-    const { becamePro } = await this.setProFromSubscription(
-      campaignId,
-      incomingSubscriptionId,
-    )
-
-    if (becamePro) {
-      await this.onBecamePro(campaign, user)
-    }
+    if (session.payment_status === 'unpaid') return
+    const userId = Number(session.metadata?.userId)
+    if (!Number.isSafeInteger(userId) || userId <= 0) return
 
     // Track analytics with proper error handling
     try {
-      await this.analytics.trackProPayment(user.id, session)
+      await this.analytics.trackProPayment(userId, session)
     } catch (error) {
       this.logger.error(
         { error },
-        `[WEBHOOK] Failed to track pro payment analytics - User: ${user.id}, Session: ${session.id}`,
+        `[WEBHOOK] Failed to track pro payment analytics - User: ${userId}, Session: ${session.id}`,
       )
       // Don't throw - we don't want to fail the webhook for analytics issues
     }
+  }
 
+  private async trackProUpgradeComplete(userId: number, paymentId: string) {
     try {
-      await this.analytics.track(user.id, EVENTS.Account.ProUpgradeComplete, {
+      await this.analytics.track(userId, EVENTS.Account.ProUpgradeComplete, {
         pro: true,
         plan: 'pro',
         pricingModel: 'subscription',
         paymentMethod: 'card',
         upgradeFrom: 'free',
       })
-    } catch (error) {
+    } catch (err) {
       this.logger.error(
-        { error },
-        `[WEBHOOK] Failed to track pro_upgrade_complete - User: ${user.id}, Session: ${session.id}`,
+        { err, userId, paymentId },
+        '[WEBHOOK] Failed to track pro_upgrade_complete',
       )
     }
-
-    // Critical: Update user metadata with customerId - must succeed
-    await this.usersService.patchUserMetaData(user.id, {
-      // Stripe SDK uses broad union types — metadata and IDs are string | null | Stripe.* unions
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-      customerId: customerId as string,
-    })
-
-    // The clear must be conditional on the stored id still being this
-    // completing session — a concurrent checkout may have stored a newer id,
-    // and clearing it unconditionally would strand that session untracked.
-    await this.usersService.compareAndSwapCheckoutSessionId(
-      user.id,
-      session.id,
-      null,
-    )
   }
 
-  // The one-time side effects of a campaign first becoming Pro, shared by both
-  // subscription fulfilment arms and the one-time PLAN purchase
-  // (CampaignPlanPurchaseService). Callers run it only when setIsPro reports
-  // becamePro, so whichever arm wins the race fires it once. Every step is
-  // best-effort: a failure here must never fail a payment that already
-  // committed.
   // A campaign that already holds a one-time plan keeps it: the subscription
   // is the later purchase, and overwriting would demote a paid Team plan.
   private async setProFromSubscription(
     campaignId: number,
     subscriptionId: string,
+    invoice: { userId: number; paidAt: Date },
   ) {
     let keptPlan: CampaignPlanLevel | undefined
+    let skipped = false
     const result = await this.campaignsService.setIsPro(
       campaignId,
       true,
       true,
       (locked) => {
-        if (!holdsOneTimePlan(locked)) return SUBSCRIPTION_PLAN_COLUMNS
+        const existingId = locked.details?.subscriptionId
+        if (locked.userId !== invoice.userId) {
+          skipped = true
+          return null
+        }
+        if (
+          !existingId &&
+          locked.planEndedAt &&
+          !isAfter(invoice.paidAt, locked.planEndedAt)
+        ) {
+          skipped = true
+          return null
+        }
+        if (existingId && existingId !== subscriptionId) {
+          this.logger.error(
+            { campaignId, subscriptionId, existingId },
+            '[WEBHOOK] Campaign linked to another subscription — possible duplicate Pro subscription',
+          )
+          skipped = true
+          return null
+        }
+        const details = { ...locked.details, subscriptionId }
+        if (!holdsOneTimePlan(locked)) {
+          return { ...SUBSCRIPTION_PLAN_COLUMNS, details }
+        }
         keptPlan = locked.plan
-        return {}
+        return { details }
       },
     )
     if (keptPlan) {
@@ -837,9 +700,11 @@ export class PaymentEventsService {
         '[WEBHOOK] Subscription on a campaign holding a one-time plan; kept the plan',
       )
     }
-    return result
+    return { ...result, skipped }
   }
 
+  // Both paid subscription invoices and one-time plans run these effects only
+  // on the first Pro transition. Failures cannot undo the committed payment.
   async onBecamePro(campaign: Campaign, user: User) {
     const { id: campaignId } = campaign
     await this.dispatchOpponentCollectionOnProUpgrade(campaignId)
@@ -1069,15 +934,6 @@ export class PaymentEventsService {
         }, running for '${positionName || 'Unknown Office'}' and campaign slug \`${
           slug
         }\` ended their pro subscription!`,
-      },
-      IS_PROD_DEPLOY ? SlackChannel.botPolitics : SlackChannel.botDev,
-    )
-  }
-
-  async sendProSubscriptionResumedSlackMessage(user: User, campaign: Campaign) {
-    await this.slackService.message(
-      {
-        text: `PRO PLAN RESUMED: \`${getUserFullName(user)}\` w/ email ${user.email} and campaign slug \`${campaign.slug}\` RESUMED their pro subscription!`,
       },
       IS_PROD_DEPLOY ? SlackChannel.botPolitics : SlackChannel.botDev,
     )

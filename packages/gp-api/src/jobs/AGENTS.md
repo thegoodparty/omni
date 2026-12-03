@@ -111,6 +111,14 @@ await this.jobs.sendMany(
   a retry fills in the rest.
 - `group` per item works as on `send()`. One `jobs sent` log line per call,
   with the count and chunk count, not each payload.
+- `getJobState(name, key)` returns the pg-boss state of the job `sendMany()`
+  queued under that key (`created`, `retry`, `active`, `completed`,
+  `cancelled` or `failed`), or null when there is no row. It reports the row
+  and nothing more: a settled job is deleted a minute later, so null can mean
+  the job finished, or never existed, and `failed` and a deleted job look the
+  same afterwards. What a state means for a caller is the caller's call
+  (`GET /v1/priorities/onboarding` reads `created`, `retry` and `active` as
+  still searching).
 
 ## Schedules
 
@@ -369,11 +377,11 @@ at the back of their group; fix the cause first. `delete` drops one for
 good. The alert pages once per dead letter and resolves on its own; the dead
 letter stays until it is redriven, deleted, or 14 days pass.
 
-One dead letter can also be read and redriven through gp-api's
+One dead letter can also be read, redriven and deleted through gp-api's
 `admin/job-dead-letters` (`AdminOrM2MGuard`: an admin session or an M2M
 token). `GET` lists them newest first, optionally narrowed to one
-`sourceQueue`; `GET :id` reads one; `POST :id/redrive` moves one, and there
-is no batch move.
+`sourceQueue`; `GET :id` reads one; `POST :id/redrive` moves one; `DELETE :id`
+drops one. There is no batch endpoint: the console loops over these.
 Both use the provenance pg-boss records on the dead letter itself: the list
 reports `sourceQueue` from the job's `source_name`, and the redrive routes
 back to that queue rather than to a queue the caller names. A dead letter

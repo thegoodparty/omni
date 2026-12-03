@@ -1,4 +1,5 @@
 'use client'
+import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import { useNextTaskExperienceFlag } from '@shared/experiments/nextTaskExperienceFlag'
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
@@ -9,6 +10,7 @@ import { NAV_LABELS, type NavHeaderIconKey } from './navLabels'
 import { useUser } from '@shared/hooks/useUser'
 import { useCampaign } from '@shared/hooks/useCampaign'
 import { ProUpgradePrompt } from './ProUpgradePrompt'
+import { PlansSheetProvider } from '../plans/PlansSheet'
 import { usePathname, useRouter } from 'next/navigation'
 import { Campaign } from 'helpers/types'
 import {
@@ -185,36 +187,38 @@ const DashboardLayout = ({
   )
 
   return (
-    <SidebarProvider>
-      {!hideMenu && (
-        <Sidebar>
-          <DashboardMenu pathname={currentPath} />
-        </Sidebar>
-      )}
-      <SidebarInset className="bg-[#f5f5f5]">
-        {!hideMenu && <MobileMenuTrigger />}
-        <ImpersonationBanner />
-        <ElectedOfficeTermDatesModalController />
-        {navHeader && (
-          <DashboardNavHeader
-            icon={navHeader.icon}
-            label={navHeader.label}
-            centered={navHeader.centered}
-            hasAction={navHeaderActionCount > 0}
-            actionSlotRef={setNavHeaderActionSlot}
-          />
+    <PlansSheetProvider>
+      <SidebarProvider>
+        {!hideMenu && (
+          <Sidebar>
+            <DashboardMenu pathname={currentPath} />
+          </Sidebar>
         )}
-        <NavHeaderActionSlotContext.Provider value={navHeaderActionSlotValue}>
-          {hideChatDock ? (
-            pageBody
-          ) : (
-            <DashboardCampaignManagerChat>
-              {pageBody}
-            </DashboardCampaignManagerChat>
+        <SidebarInset className="bg-muted">
+          {!hideMenu && <MobileMenuTrigger />}
+          <ImpersonationBanner />
+          <ElectedOfficeTermDatesModalController />
+          {navHeader && (
+            <DashboardNavHeader
+              icon={navHeader.icon}
+              label={navHeader.label}
+              centered={navHeader.centered}
+              hasAction={navHeaderActionCount > 0}
+              actionSlotRef={setNavHeaderActionSlot}
+            />
           )}
-        </NavHeaderActionSlotContext.Provider>
-      </SidebarInset>
-    </SidebarProvider>
+          <NavHeaderActionSlotContext.Provider value={navHeaderActionSlotValue}>
+            {hideChatDock ? (
+              pageBody
+            ) : (
+              <DashboardCampaignManagerChat>
+                {pageBody}
+              </DashboardCampaignManagerChat>
+            )}
+          </NavHeaderActionSlotContext.Provider>
+        </SidebarInset>
+      </SidebarProvider>
+    </PlansSheetProvider>
   )
 }
 
@@ -281,6 +285,7 @@ const MobileMenuTrigger = () => {
   // isReady so a Win user never flashes "Constituents" during load.
   const { isWin, isReady } = useWinVoterContext()
   const { enabled: nextTaskExperience } = useNextTaskExperienceFlag(false)
+  const { enabled: sentenceCase } = useWinPerCampaignPricingFlag(false)
   const pageTitle =
     pathname && isContactsPath(pathname)
       ? isReady
@@ -292,7 +297,9 @@ const MobileMenuTrigger = () => {
             ? NAV_LABELS.voterOutreach
             : NAV_LABELS.constituentOutreach
           : null
-        : getMobilePageTitle(pathname, nextTaskExperience)
+        : pathname === '/dashboard/account' && sentenceCase
+          ? 'Account settings'
+          : getMobilePageTitle(pathname, nextTaskExperience)
   return (
     <>
       <div className="flex lg:hidden items-center justify-between h-16 px-4 bg-sidebar border-b border-sidebar-border">

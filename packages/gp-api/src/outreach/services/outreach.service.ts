@@ -1,4 +1,5 @@
 import { OutreachCreditsService } from 'src/outreachCredits/services/outreachCredits.service'
+import { OutreachDraftService } from './outreachDraft.service'
 import {
   BadGatewayException,
   BadRequestException,
@@ -85,10 +86,10 @@ const paymentFailedEmailBody = (user: User, sendDate: Date | null) => {
   return [
     greeting,
     '',
-    `Your bank payment for the text campaign${when} did not go through, ` +
+    `Your bank payment for the text${when} did not go through, ` +
       'so those texts were not sent and you were not charged.',
     '',
-    'To send them, schedule the campaign again with a different payment ' +
+    'To send them, schedule the text again with a different payment ' +
       `method at ${WEBAPP_ROOT}/dashboard/outreach.`,
     '',
     'Questions? Email help@goodparty.org.',
@@ -107,6 +108,9 @@ const SMS_STANDARDS_FIXES: Record<SmsStandardsRule, string> = {
   // requireCompliantScript names the words it found instead; this is the
   // fallback the record needs.
   restricted_word: 'remove the words our texting provider rejects',
+  invalid_url:
+    'fix the invalid URL (remove any punctuation right after it and use ' +
+    'the full web address)',
 }
 
 export type FinalizeOutcome = 'finalized' | 'deferred' | 'duplicate_refused'
@@ -129,6 +133,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     private readonly p2pSmsCancel: OutreachP2pSmsCancelService,
     private readonly features: FeaturesService,
     private readonly credits: OutreachCreditsService,
+    private readonly drafts: OutreachDraftService,
   ) {
     super()
   }
@@ -485,9 +490,24 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         }
       }
 
+      // Only a draft of this campaign's own is linked: any other id would
+      // let this send delete a row it was never built from.
+      const sourceDraft =
+        createOutreachDto.sourceDraftOutreachId === undefined
+          ? null
+          : await this.model.findFirst({
+              where: {
+                id: createOutreachDto.sourceDraftOutreachId,
+                campaignId: campaign.id,
+                outreachType: OutreachType.p2p,
+                status: OutreachStatus.draft,
+              },
+              select: { id: true },
+            })
+
       return await this.createP2pDraft(
         campaign,
-        createOutreachDto,
+        { ...createOutreachDto, sourceDraftOutreachId: sourceDraft?.id },
         imageUrl,
         createOutreachDto.script,
       )
@@ -659,6 +679,13 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       where: { id: outreachId },
       data: { projectId: jobId },
     })
+
+    if (outreach.sourceDraftOutreachId !== null) {
+      await this.drafts.deleteSourceDraft(
+        campaign.id,
+        outreach.sourceDraftOutreachId,
+      )
+    }
 
     await this.tryTrackCampaignScheduled(
       campaign.userId,
@@ -1216,7 +1243,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     try {
       await this.emailService.sendEmail({
         to: user.email,
-        subject: 'Your text campaign payment did not go through',
+        subject: 'Your text payment did not go through',
         message: paymentFailedEmailBody(user, outreach.date),
       })
     } catch (err) {
@@ -1345,7 +1372,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       outreach.outreachType === OutreachType.p2p &&
       (byAdmin || !bookedToSend)
     if (outreach.status !== OutreachStatus.pending && !cancelableInProgress) {
-      throw new BadRequestException('Only scheduled campaigns can be canceled')
+      throw new BadRequestException('Only scheduled texts can be canceled')
     }
     if (!byAdmin) {
       // Cancel is available up to the scheduled send, not through it: once
@@ -1362,7 +1389,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         !isBefore(new Date(), outreach.date)
       ) {
         throw new BadRequestException(
-          'This campaign has reached its send time and can no longer be ' +
+          'This text has reached its send time and can no longer be ' +
             'canceled',
         )
       }
@@ -1384,13 +1411,13 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
             'Cancel could not read the Peerly job to confirm it is unbooked',
           )
           throw new BadGatewayException(
-            'Could not confirm with the texting vendor that this campaign ' +
+            'Could not confirm with the texting vendor that this text ' +
               'is not booked to send. Try canceling again.',
           )
         }
         if (hasPeerlyCanvassersBooked(job)) {
           throw new BadRequestException(
-            'This campaign has reached its send time and can no longer be ' +
+            'This text has reached its send time and can no longer be ' +
               'canceled',
           )
         }
@@ -1425,7 +1452,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       if (current.status === OutreachStatus.canceled) {
         return { outreach: current, refunded: false }
       }
-      throw new BadRequestException('Only scheduled campaigns can be canceled')
+      throw new BadRequestException('Only scheduled texts can be canceled')
     }
 
     // A revert failure must never replace the error that triggered it: the
@@ -1668,20 +1695,39 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         'Results are only available for text campaigns',
       )
     }
-    const [recipients, responded, optedOut] = await Promise.all([
+    const [recipients, responded, optedOut, delivery] = await Promise.all([
       this.client.contactInteractionText.count({ where: { outreachId } }),
+      // One status per person, their last: an opt-out ends the conversation,
+      // so anyone who opted out counts there and nowhere else.
       this.client.contactInteractionText.count({
-        where: { outreachId, respondedAt: { not: null } },
+        where: { outreachId, respondedAt: { not: null }, optedOutAt: null },
       }),
       this.client.contactInteractionText.count({
         where: { outreachId, optedOutAt: { not: null } },
       }),
+      this.client.outreachSmsDelivery.findUnique({ where: { outreachId } }),
     ])
     const contacts =
       recipients > 0
         ? recipients
         : (outreach.billableTextCount ?? outreach.textCount ?? 0)
-    return { contacts, responded, optedOut }
+    // Peerly reports receipts per message, for the whole job, and never per
+    // person, while a send's messages include every follow-up. So the share of
+    // messages that failed is applied to the people texted, and capped at the
+    // people with no reply and no opt-out, since anyone who wrote back was
+    // reached.
+    const receipts = delivery
+      ? delivery.delivered + delivery.failed + delivery.unconfirmed
+      : 0
+    const notDelivered = delivery
+      ? Math.min(
+          receipts > 0
+            ? Math.round((contacts * delivery.failed) / receipts)
+            : 0,
+          Math.max(0, contacts - responded - optedOut),
+        )
+      : null
+    return { contacts, responded, optedOut, notDelivered }
   }
 
   // Shared list query behind both scoped list readers below. Win rows carry

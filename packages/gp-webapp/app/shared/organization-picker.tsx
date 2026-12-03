@@ -2,11 +2,13 @@
 
 import {
   createContext,
+  Fragment,
   useCallback,
   useContext,
   useEffect,
   useMemo,
   useRef,
+  startTransition,
   type ReactNode,
 } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -18,7 +20,6 @@ import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { ORG_SLUG_COOKIE } from '@shared/organizations/constants'
 import { useSelectedOrgSlug } from '@shared/hooks/useSelectedOrgSlug'
 import { useFeatureFlags } from '@shared/experiments/FeatureFlagsProvider'
-import { outreachDetailQueryPrefix } from 'app/dashboard/outreach/v2/useOutreachDetail'
 import {
   DropdownMenu,
   DropdownMenuItem,
@@ -92,6 +93,17 @@ export const useSetOrganizationSlug = () => {
   return ctx.setSelectedSlug
 }
 
+// Everything that reads org-scoped data renders inside this, above the page
+// (the route-group layouts) rather than inside `DashboardLayout`, so a hook a
+// page calls in its own body is inside it too. All it does is re-key: a change
+// of the effective org unmounts the subtree and mounts it again on the new one.
+// The cache is emptied by `OrganizationProvider`, which is always mounted, so a
+// switch made where no scope is mounted (the onboarding flows) clears too.
+export const OrganizationScope = ({ children }: { children: ReactNode }) => {
+  const slug = useOrganization()?.slug ?? NO_ORG_KEY
+  return <Fragment key={slug}>{children}</Fragment>
+}
+
 interface OrganizationProviderProps {
   children: ReactNode
   initialOrganizations: Organization[]
@@ -99,21 +111,16 @@ interface OrganizationProviderProps {
 }
 
 export const ORGANIZATIONS_QUERY_KEY = ['organizations']
-// Eligibility is per-user, not per-org, so it must survive an org switch
-// untouched (see the invalidation predicate in setSelectedSlug).
 export const ELIGIBILITY_QUERY_KEY = ['eligibility']
-// The person-notes family (NotesSection, PhoneBankingNotes) — per-person-id
-// rows, excluded from the org-switch invalidation for the same reason as
-// outreach-detail (see setSelectedSlug).
-const CONTACT_NOTES_QUERY_PREFIX = 'contact-notes'
+const NO_ORG_KEY = 'no-org'
 
 export const OrganizationProvider = ({
   children,
   initialOrganizations,
   initialSlug = null,
 }: OrganizationProviderProps) => {
-  const queryClient = useQueryClient()
   const router = useRouter()
+  const queryClient = useQueryClient()
   // Some flags roll out by org (gp-api's ORGANIZATION_FLAGS, e.g.
   // issue-capture), resolved for the org the cookie names. The flag
   // provider sits above this one and never sees the cookie change, so
@@ -139,6 +146,45 @@ export const OrganizationProvider = ({
       organizations.find((o) => o.slug === selectedSlug) ?? organizations[0],
     [organizations, selectedSlug],
   )
+
+  // Org-specific client data is cleared here, once, whenever the EFFECTIVE org
+  // changes — by a selection or by the list changing under it — and not by
+  // whatever mounted below. It happens during this render, before the re-keyed
+  // subtree renders and subscribes, so nothing can read a departed entry (the
+  // chat history, ENG-11670) or rebuild one under the incoming org's header
+  // (a per-row read, ENG-10991). It is idempotent, so a render that React throws
+  // away costs nothing. The org list and eligibility are the two keys kept:
+  // callers that create an org refresh the list and then select the new slug,
+  // and eligibility is per-user and gates onboarding mid-wizard.
+  const effectiveSlug = selectedOrganization?.slug
+  const lastSlug = useRef(effectiveSlug)
+  const lastRefetchedSlug = useRef(effectiveSlug)
+  const cookieDivergedInRender = useRef(false)
+  if (lastSlug.current !== effectiveSlug) {
+    lastSlug.current = effectiveSlug
+    // The cookie first: every request reads its header off it, and the subtree
+    // below subscribes on this same render. A cookie that did not already name
+    // this org means the org changed under the selection (the list dropped it),
+    // which is the divergence the repair effect below answers with a refresh.
+    if (effectiveSlug && getCookie(ORG_SLUG_COOKIE) !== effectiveSlug) {
+      setCookie(ORG_SLUG_COOKIE, effectiveSlug)
+      cookieDivergedInRender.current = true
+    }
+    queryClient.removeQueries({
+      predicate: (query) =>
+        query.queryKey[0] !== ORGANIZATIONS_QUERY_KEY[0] &&
+        query.queryKey[0] !== ELIGIBILITY_QUERY_KEY[0],
+    })
+  }
+
+  // Runs after every descendant's own effects, so a provider above the scope
+  // that rebuilt a server-seeded query (the campaign) has done so by now and
+  // the refetch reaches it, whichever way the tree nests.
+  useEffect(() => {
+    if (lastRefetchedSlug.current === effectiveSlug) return
+    lastRefetchedSlug.current = effectiveSlug
+    void queryClient.invalidateQueries({ refetchType: 'active' })
+  }, [effectiveSlug, queryClient])
 
   // Fires at most once per mount: a repaired cookie can only be repaired once,
   // and a browser that refuses the write (cookies blocked) must not be able to
@@ -167,7 +213,12 @@ export const OrganizationProvider = ({
   useEffect(() => {
     const resolved = selectedOrganization?.slug
     if (!resolved) return
-    if (resolved === getCookie(ORG_SLUG_COOKIE)) return
+    if (
+      resolved === getCookie(ORG_SLUG_COOKIE) &&
+      !cookieDivergedInRender.current
+    )
+      return
+    cookieDivergedInRender.current = false
 
     setCookie(ORG_SLUG_COOKIE, resolved)
 
@@ -177,37 +228,16 @@ export const OrganizationProvider = ({
     void refreshFlags()
   }, [selectedOrganization?.slug, router, refreshFlags])
 
+  // Selecting records the choice; the cache is cleared above, when the
+  // effective org actually changes — a caller here may resolve to the org
+  // already in effect.
   const setSelectedSlug = useCallback(
     (slug: string) => {
       setRawSelectedSlug(slug)
       setCookie(ORG_SLUG_COOKIE, slug)
       void refreshFlags()
-      // Exclude the organizations and eligibility queries from invalidation —
-      // neither changes when switching between orgs (the org list doesn't
-      // change, and eligibility is per-user). Invalidating the org list also
-      // causes a brief flash where nav items disappear while it refetches.
-      //
-      // outreach-detail is excluded too, and for a different reason: it's
-      // per-row-id, not per-org, so a query for a row owned by the org we're
-      // leaving can still be actively observed (e.g. the history table's "N
-      // platforms" metric for a just-saved row) at the moment we switch. The
-      // cookie above already points at the new org, so invalidateQueries'
-      // default `refetchType: 'active'` would immediately refetch that old
-      // row's detail endpoint under the NEW org's header, 404ing (ENG-10991).
-      // Row ids never repeat across orgs, so the new org's own rows never
-      // need this cache entry refreshed either — there's nothing to gain by
-      // invalidating it here. contact-notes is the same shape (per-person-id,
-      // observed by PhoneBankingNotes while the caller panel is open), so it
-      // gets the same exclusion.
-      void queryClient.invalidateQueries({
-        predicate: (query) =>
-          query.queryKey[0] !== ORGANIZATIONS_QUERY_KEY[0] &&
-          query.queryKey[0] !== ELIGIBILITY_QUERY_KEY[0] &&
-          query.queryKey[0] !== outreachDetailQueryPrefix[0] &&
-          query.queryKey[0] !== CONTACT_NOTES_QUERY_PREFIX,
-      })
     },
-    [queryClient, refreshFlags],
+    [refreshFlags],
   )
 
   const contextValue = useMemo(
@@ -259,10 +289,16 @@ export const OrganizationPicker = () => {
     if (org.role && org.role !== 'owner') {
       trackEvent(EVENTS.Team.CampaignSwitched)
     }
-    setSelectedSlug(org.slug)
-
     const isOnSharedPage = SHARED_PATHS.some((p) => pathname?.startsWith(p))
-    if (!isOnSharedPage) {
+    if (isOnSharedPage) {
+      setSelectedSlug(org.slug)
+    } else {
+      // The cookie is written at once, because the navigation below reads it on
+      // the server. The org the client UI shows changes in the same transition
+      // as the navigation, so the page being left is not remounted on the new
+      // org while the next one loads: a row-detail page would otherwise ask for
+      // its row under the wrong header (ENG-10991).
+      startTransition(() => setSelectedSlug(org.slug))
       // Volunteer route group (ENG-11052): a switch onto an org where the
       // viewer is a volunteer lands on the reductive /volunteer shell
       // instead of the campaign dashboard.
