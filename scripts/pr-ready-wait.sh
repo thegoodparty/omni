@@ -47,6 +47,7 @@ DEADLINE=$(( START + TIMEOUT_MIN * 60 ))
 REVIEW_DEADLINE=$(( START + 20 * 60 ))
 URL="https://github.com/$REPO/pull/$PR"
 FIRST=1
+PREVIOUS_CANCELS='[]'
 
 while :; do
   SNAPSHOT=$(gh pr view "$PR" -R "$REPO" --json headRefOid,baseRefName,state,mergeable,mergeStateStatus,statusCheckRollup)
@@ -77,6 +78,7 @@ while :; do
         end)
     | map(.bucket = (if .result == "SUCCESS" then "pass"
       elif .result == "SKIPPED" or .result == "NEUTRAL" then "skip"
+      elif .result == "CANCELLED" then "cancel"
       elif .result == "PENDING" or .result == "EXPECTED" or (.result // "") == "" then "pending"
       else "fail" end))' <<<"$SNAPSHOT")
   FAILURES=$(jq -r '.[] | select(.bucket == "fail") | "- \(.name): \(.result) \(.url // "")"' <<<"$CHECKS")
@@ -84,6 +86,30 @@ while :; do
     printf 'CI failed on #%s at %s:\n%s\n' "$PR" "$SHORT" "$FAILURES"
     exit 6
   fi
+
+  if jq -e 'any(.[]; .bucket == "cancel")' <<<"$CHECKS" >/dev/null; then
+    RUNS=$(gh api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
+      | jq -sc '[.[].workflow_runs[] | {id, workflow_id, status, conclusion}]')
+    CHECKS=$(jq -c --argjson runs "$RUNS" '
+      ($runs | INDEX(.id | tostring)) as $by_id
+      | map(if .bucket == "cancel" then
+          ($by_id[((.url // "") | [capture("/actions/runs/(?<id>[0-9]+)/")][0].id // "")]) as $run
+          | ($runs | map(select($run != null and .workflow_id == $run.workflow_id and .id > $run.id))
+              | max_by(.id)) as $replacement
+          | if $replacement == null then .
+            elif $replacement.status != "completed" then .bucket = "pending" | .result = "Replacement running"
+            elif (["success", "neutral", "skipped"] | index($replacement.conclusion)) then .bucket = "skip"
+            else . end
+        else . end)' <<<"$CHECKS")
+    CANCELLATIONS=$(jq -r --argjson previous "$PREVIOUS_CANCELS" '
+      .[] | select(.bucket == "cancel" and ((.url // .name) as $key | $previous | index($key)))
+      | "- \(.name): CANCELLED \(.url // "")"' <<<"$CHECKS")
+    if [ -n "$CANCELLATIONS" ]; then
+      printf 'CI cancellation still blocks #%s at %s:\n%s\n' "$PR" "$SHORT" "$CANCELLATIONS"
+      exit 6
+    fi
+  fi
+  PREVIOUS_CANCELS=$(jq -c '[.[] | select(.bucket == "cancel") | .url // .name]' <<<"$CHECKS")
 
   if [ "$FIRST" = 1 ]; then
     FIRST=0
@@ -143,7 +169,7 @@ while :; do
     exit 8
   fi
   if [ "$APPROVED" = 1 ] && [ "$MERGEABLE" = MERGEABLE ] && [ "$MERGE_STATE" = CLEAN ] \
-    && jq -e 'any(.[]; .bucket == "pass") and all(.[]; .bucket != "pending")' <<<"$CHECKS" >/dev/null; then
+    && jq -e 'any(.[]; .bucket == "pass") and all(.[]; .bucket == "pass" or .bucket == "skip")' <<<"$CHECKS" >/dev/null; then
     echo "#$PR is ready at $SHORT: Delegate approved, all checks green, and no merge conflicts. $URL"
     exit 0
   fi
@@ -155,7 +181,7 @@ while :; do
   fi
   if [ "$NOW" -ge "$DEADLINE" ]; then
     echo "#$PR at $SHORT is not ready after ${TIMEOUT_MIN}m. Mergeability: $MERGEABLE ($MERGE_STATE). Delegate: ${DESC:-no verdict}. $URL"
-    jq -r '.[] | select(.bucket == "pending") | "- Pending: \(.name) \(.url // "")"' <<<"$CHECKS"
+    jq -r '.[] | select(.bucket == "pending" or .bucket == "cancel") | "- \(.result): \(.name) \(.url // "")"' <<<"$CHECKS"
     exit 3
   fi
   sleep 20

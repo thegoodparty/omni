@@ -42,9 +42,11 @@ Use `scripts/pr-ready-wait.sh` in the background (`bash_background` in pi,
   requested. Use `--sha <full-sha>` to require the commit you intend to watch.
 
 The watcher checks all three gates on each poll and exits as soon as it sees a
-blocker. An unregistered check set or unknown mergeability is not success. The
-watch gives Delegate up to 20 minutes and the full check set up to 45 minutes
-from the start, since `E2E` can wait for the API preview deploy.
+blocker. When GitHub cancels an older Actions run for the same commit, the watcher
+waits for its replacement. It reports a cancellation that remains unresolved
+on the next poll. An unregistered check set or unknown mergeability is not
+success. The watch gives Delegate up to 20 minutes and the full check set up to
+45 minutes from the start, since `E2E` can wait for the API preview deploy.
 
 | Exit | What to do |
 | --- | --- |

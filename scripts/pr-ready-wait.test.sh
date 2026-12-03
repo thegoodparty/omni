@@ -28,14 +28,17 @@ case "$1 $2" in
       superseded:2) head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
       unknown:1) mergeable=UNKNOWN ;;
       no-checks:1) checks=ABSENT ;;
+      cancelled:*|replaced:*) checks=CANCELLED ;;
       blocked:*) merge_state=BLOCKED ;;
     esac
     jq -nc --arg head "$head" --arg mergeable "$mergeable" --arg state "$merge_state" --arg checks "$checks" '
       {headRefOid: $head, state: "OPEN", baseRefName: "main", mergeable: $mergeable, mergeStateStatus: $state,
         statusCheckRollup: ([{__typename: "StatusContext", context: "pr-reviewer", state: "SUCCESS"}]
           + (if $checks == "ABSENT" then [] else [
-            {__typename: "CheckRun", name: "Validate", detailsUrl: "https://example.test/validate",
+            {__typename: "CheckRun", name: "Validate",
+              detailsUrl: (if $checks == "CANCELLED" then "https://example.test/actions/runs/11/job/1" else "https://example.test/validate" end),
               status: (if $checks == "PENDING" then "QUEUED" else "COMPLETED" end), conclusion: $checks},
+            {__typename: "CheckRun", name: "Required", status: "COMPLETED", conclusion: "SUCCESS"},
             {__typename: "CheckRun", name: "Optional", status: "COMPLETED", conclusion: "SKIPPED"}
           ] end))}'
     ;;
@@ -63,6 +66,18 @@ case "$1 $2" in
     ;;
   'api --paginate')
     case "$3" in
+      */actions/runs\?head_sha="$FIXTURE_SHA"\&per_page=100)
+        workflow=22 status=completed conclusion=success
+        if [ "$SCENARIO" = replaced ]; then
+          workflow=21
+          if [ "$(<"$POLLS")" = 1 ]; then
+            status=in_progress conclusion=''
+          fi
+        fi
+        jq -nc --argjson workflow "$workflow" --arg status "$status" --arg conclusion "$conclusion" '{workflow_runs: [
+          {id: 12, workflow_id: $workflow, status: $status, conclusion: $conclusion},
+          {id: 11, workflow_id: 21, status: "completed", conclusion: "cancelled"}]}'
+        ;;
       */reviews\?*)
         jq -nc --arg sha "$FIXTURE_SHA" '[{id: 7, user: {login: "delegate-reviewer[bot]"}, commit_id: $sha,
           submitted_at: "2026-01-01T00:00:02Z", html_url: "https://example.test/review", body: "Review body"}]'
@@ -103,6 +118,8 @@ run_case() {
 run_case green 0 1 'all checks green'
 run_case conflict 7 2 'conflicts with main'
 run_case fail-fast 6 2 'Validate: FAILURE https://example.test/validate'
+run_case cancelled 6 2 'Validate: CANCELLED'
+run_case replaced 0 2 'all checks green'
 run_case findings 1 1 'Inline finding'
 run_case review-failed 2 1 'Review failed'
 run_case unknown 0 2 'no merge conflicts'
