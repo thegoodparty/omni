@@ -163,13 +163,27 @@ that in a flow:
    `data-page="<path>"` on the outermost element of each screen that is an
    existing page, naming the file that lays it out (the route's `page.tsx` is
    fine); the entry screen always has one. `check.py` follows the components
-   that file renders, down through wrappers, and fails on each one the design
-   draws nothing of: copy it under its own `data-source`, or name it in a
-   Built from row that says "Not drawn" and why (a branch behind a flag, a
-   dialog that starts closed). `learned.md` rule 49.
+   that file renders, down through wrappers and through every component the
+   design cites (citing a layout doesn't waive the cards inside it), and fails
+   on each one the design draws nothing of: copy it under its own
+   `data-source`, or name it in a Built from row that says "Not drawn" and why
+   (a branch behind a flag, a dialog that starts closed, a staff-only banner).
+   One row can name several. "Not drawn" is only for those: the page's own
+   chrome (the sidebar, the title bar, the menu button, the chat dock) is
+   always drawn. `learned.md` rule 49. A product component that passes no
+   data attributes on (`PlanBadge`, which only renders the styleguide's
+   `ProBadge`) can't carry its own cite: draw it inside a plain wrapper with
+   `data-draws="PlanBadge"` and a `data-source` on the line that renders
+   `<PlanBadge` (or under a cite whose file renders it). `check.py` then
+   counts it as drawn, and the lint fails when the cite doesn't render it.
 2. **Copy the structure and words.** Same shell (sidebar items and order from
    `DashboardMenu.tsx`), same title bar, same cards, same row layout, same sheet
-   pattern, same labels word for word. Copy each element's classes from its
+   pattern, same labels word for word. Draw a dashboard page's shell with the
+   real `SidebarProvider`, `Sidebar` and `SidebarInset` the way
+   `DashboardLayout.tsx` does, never a hand-drawn rail: they mount in the frame
+   (the desktop gets the rail, a phone gets the sheet its trigger opens), and
+   their `data-slot` is what `globals.css` keys its list and row resets on, so
+   a copied `<ul>` loses its default padding as it does in the product. Copy each element's classes from its
    source and put `data-source="<path>:<line>"` on the outermost element you
    copied, naming the line of that element. The lint reads the cited file:
    the lines around the cite (3 up, 8 down) must hold that element's component
@@ -187,7 +201,15 @@ that in a flow:
    A shipped control keeps its words (`learned.md` rule 52): below a cite, the
    label of a menu item, tab, button or link must be in the cited file, the
    files it imports, or a file that renders it (a label passed as a prop).
-   When the label lives deeper, give the control its own `data-source`. When
+   When the label lives deeper, give the control its own `data-source`. A
+   label built from a value is read too: a const, an item of a `.map()` over
+   an array in the flow (`{task.action}`), or a prop a helper component is
+   given, and its words must sit in the product's template in the same
+   order (`Show in {3} days` matches `` `Show in ${n} days` ``); a number is
+   sample data. A label the product computes from data (a date, a name)
+   carries `data-label-source="<path>:<line>"` naming the line that builds
+   it; then only that line is checked. A label the lint can't read and that
+   has no such marker fails. When
    the task asks to change it, mark `data-changed="<the task clause>"`, quoted
    as `notes/coverage.md` or Decisions needed has it, and list the old and new
    words in `#<x>-drops`; `check.py` fails on a `data-changed` that quotes
@@ -205,20 +227,33 @@ that in a flow:
    - Unchanged screens, and shared shell and chrome the ticket doesn't change
      (the flow footer, the header), are copied as shipped, audit problems
      included, even on a changed step, and listed under "Rulebook vs code
-     (copied, no action)". The one exception is a banned word ("Words"):
-     rewrite it even on an unchanged screen.
+     (copied, no action)". That includes a banned word ("Words") or an
+     exclamation point in shipped copy: keep it as it ships (`learned.md`
+     rule 52) and name it there. `check.py` scans only the copy the design
+     writes, and fails until a banned word in copied text is named there.
    - When the rule conflicts with the designer's direction, or the rulebook
      ties fixing the gap to this change (`docs/product-design.md` §3, "move it
      to a page"), list it under "Decisions needed" with both sources.
+   - When the task is to document what already shipped, every gap the design
+     finds goes under "Decisions needed", ranked: those gaps are the
+     findings, not background.
 3. **Compare.** After building, render today's screen and the page's version side
    by side and fix what differs. After each navigation, assert the URL is still
    the route you asked for and wait for a label copied from the source before
    you screenshot. If it redirected (sign-in, onboarding, another step), discard
    the screenshot and say so on the page.
-4. **Show only real fields.** Flag any field the feature adds. Before you call a
+4. **Show only real fields.** Flag any field the feature adds. Records (tasks,
+   contacts, rows) appear in the order the product sorts them: read the sort
+   in code, never type an order by hand. Before you call a
    screen "as shipped", list every conditional string and control in its source
    component (rendered under `&&` or a ternary) and say whether the fixture
-   state shows it. Anything the frame drops goes in `#<x>-drops`. A summary you
+   state shows it. The page's shell counts too: a chip, banner or badge the
+   layout renders only for some accounts (`MembershipChip` and
+   `MembershipBanner` in `packages/gp-webapp/app/dashboard/shared/membership/`)
+   is drawn or left out by reading its condition in code against the
+   fixture account's state, never by habit. Its Built from row says which,
+   with the condition and its file:line ("Not drawn: <condition> is false
+   for the fixture"). Anything the frame drops goes in `#<x>-drops`. A summary you
    copy keeps its real rows and numbers: no invented rows or numbers. "As
    shipped" covers control state too: which buttons are disabled until input,
    which option starts selected. A count the source computes ("Sources (2)")
@@ -232,6 +267,9 @@ that in a flow:
    sibling makes the sub-step a full step (a crop as its own step) and the
    container table in `docs/product-design.md` §3 makes it a Drawer (a short,
    focused input), a changed step follows the table.
+   The same goes for a new menu: copying the voter lists' row menu, which
+   is a dropdown at every width, a new row menu is still a Drawer under
+   1024px, because §3 sets the container by width, not by the sibling.
 
 ## Mutations
 
@@ -255,7 +293,7 @@ The rules are gp-webapp's `check:design-system` (`packages/gp-webapp/AGENTS.md`,
      job; when it finds one, that is item 1. A proposal is not a decision:
      `check.py` fails unless `<what>` is an audit C-xx id that exists in
      `docs/product-design-gaps.md`, or the same words appear under Decisions
-     needed (`#questions`) as a question for #tmp-design-agent
+     needed (`#questions`) as a question for the designer
      (`docs/product-design.md` §7). The same holds for a `data-gap`'s proposal.
 - **A hand-drawn look is a gap.** A plain element (`div`, `span`, `p`) with a
   visual class sits under a `data-source` (copied from the product) or carries
@@ -336,7 +374,7 @@ A flow that mirrors an existing screen must measure the same as the real one.
   so each screen sends it to the right place.
 - A `paths` export: every way through the option from entry, as screen keys
   (and `{ click }` for a choice made on a screen, `{ wait }` for a screen
-  that opens by itself). `shoot.mjs` walks each one and screenshots every
+  that opens by itself, `{ key: 'Escape' }` to close a popover or dialog). `shoot.mjs` walks each one and screenshots every
   step, so no one clicks the paths by hand, and fails on a screen no path
   reaches.
 - A way back on every step. A person to reach only where the product already
@@ -391,6 +429,8 @@ frame, each in its own phone frame with its label above it.
 - Include the return trip when the feature does work in the background: what the
   user sees on the page they come back to (an alert, a status) and how they fix or
   undo the result.
+- A state that shows a request failing comes with the same request in
+  progress (the button busy, the row pending), since the user sees that first.
 - A state with an open overlay renders it open (`<Dialog open>`); it opens inside
   its own frame.
 - To show today's screen before the change, add it as a state labeled "Today:

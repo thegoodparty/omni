@@ -3,20 +3,23 @@
 import { useState } from 'react'
 import { FlaskConicalIcon } from '@styleguide/components/ui/icons'
 import { useUser } from '@shared/hooks/useUser'
-import { useIsImpersonating } from '@shared/hooks/useIsImpersonating'
 import { TestModeSheet } from './TestModeSheet'
+import { useTestModeAccess } from './useTestMode'
 
-// Staff-only sidebar item for Test mode. Gated by a @goodparty.org email
-// check so it never surfaces to candidates, and hidden while the session is
-// an impersonation: the email on screen is then the impersonated account's,
-// and gp-api's TestModeGuard refuses every request from one (ENG-11800).
+// Staff-only sidebar item for Test mode. gp-api decides who may use it
+// (GET /v1/test-mode/access runs TestModeGuard's check), so the item never
+// renders for a session the API would refuse, such as an impersonation. The
+// email check only narrows: it keeps candidates from sending the access read
+// at all, and keeps @test.goodparty.org accounts out of the item.
 export const TestModeMenuItem = (): React.JSX.Element | null => {
   const [user] = useUser()
-  const isImpersonating = useIsImpersonating()
   const [sheetOpen, setSheetOpen] = useState(false)
+  const isStaffEmail = Boolean(
+    user?.email?.toLowerCase().endsWith('@goodparty.org'),
+  )
+  const access = useTestModeAccess({ enabled: isStaffEmail })
 
-  if (isImpersonating) return null
-  if (!user?.email?.toLowerCase().endsWith('@goodparty.org')) return null
+  if (!isStaffEmail || !access.data?.allowed) return null
 
   return (
     <>

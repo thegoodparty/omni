@@ -32,7 +32,10 @@ import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interc
 import { ASSET_DOMAIN } from '@/shared/util/appEnvironment.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { Campaign } from '../generated/prisma'
-import { OutreachDraftService } from './services/outreachDraft.service'
+import {
+  isFlowDraftType,
+  OutreachDraftService,
+} from './services/outreachDraft.service'
 
 // Drafts deliberately live off OutreachController: that controller carries
 // OutreachNotificationInterceptor, which Slacks CAS on a failure. A draft is
@@ -70,9 +73,18 @@ export class OutreachDraftController {
     body: CreateOutreachDraftRequest,
     @ReqFile() image?: FileUpload,
   ): Promise<OutreachDetail> {
+    refuseServeOnlyType(body)
     // Cap + list ownership BEFORE the upload: a rejected create must not leave
     // an orphaned object in the bucket.
     await this.drafts.preflight(campaign, body)
+
+    if (isFlowDraftType(body.outreachType)) {
+      return this.drafts.createFlowDraft(
+        { kind: 'win', campaign },
+        body.outreachType,
+        body,
+      )
+    }
 
     if (body.outreachType === 'p2p') {
       if (!image) {
@@ -139,6 +151,15 @@ export class OutreachDraftController {
     body: UpdateOutreachDraftRequest,
     @ReqFile() image?: FileUpload,
   ): Promise<OutreachDetail> {
+    refuseServeOnlyType(body)
+    if (isFlowDraftType(body.outreachType)) {
+      return this.drafts.updateFlowDraft(
+        { kind: 'win', campaign },
+        body.outreachType,
+        id,
+        body,
+      )
+    }
     if (body.outreachType === 'p2p') {
       if (!image) {
         await this.drafts.updateP2pDraft(campaign, id, body, undefined)
@@ -214,5 +235,16 @@ export class OutreachDraftController {
     @Param('id', ParseIntPipe) id: number,
   ): Promise<void> {
     await this.drafts.deleteDraft(campaign, id)
+  }
+}
+
+// A campaign's text is `p2p`; `text` and `poll` are an elected official's,
+// saved on the Serve route.
+const refuseServeOnlyType = (body: CreateOutreachDraftRequest): void => {
+  if (body.outreachType === 'text') {
+    throw new BadRequestException('Texting drafts here are p2p')
+  }
+  if (body.outreachType === 'poll') {
+    throw new BadRequestException('Poll drafts are saved on the Serve route')
   }
 }

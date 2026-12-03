@@ -95,6 +95,16 @@ export const draftLabelFor = (
   row: HistoryRow,
   membership: MembershipState | null,
 ): string | null => {
+  // A social post, call list or door knocking campaign has nothing to clear:
+  // it is saved by a paid campaign or an office, and finishing it costs
+  // nothing.
+  if (
+    row.outreachType === 'socialMedia' ||
+    row.outreachType === 'nativePhoneBanking' ||
+    row.outreachType === 'nativeDoorKnocking'
+  ) {
+    return DRAFT_LABELS.ready
+  }
   if (!membership) return null
   // Only the texting channels gate on TCR/CV verification — a robocall or
   // other Pro-only draft has nothing left to clear but the send itself.
@@ -228,9 +238,16 @@ export const getHistoryStatusLabel = (
   isServe = false,
 ): string | null => {
   if (row.status === 'draft') {
-    // Serve passes no membership: an office's email draft has no Pro or
-    // verification step, only its send.
-    if (isServe && isEmailRow(row)) return DRAFT_LABELS.ready
+    // Serve passes no membership: an office's email, text or poll draft has
+    // no Pro or verification step, only its send.
+    if (
+      isServe &&
+      (isEmailRow(row) ||
+        row.outreachType === 'text' ||
+        row.outreachType === 'poll')
+    ) {
+      return DRAFT_LABELS.ready
+    }
     return draftLabelFor(row, membership)
   }
   // phoneListId marks a row created via the P2P flow, even when its type is

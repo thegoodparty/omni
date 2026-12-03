@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { format } from 'date-fns'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Editor } from '@tiptap/react'
@@ -6,6 +7,7 @@ import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { PHONE_BANKING_SCRIPT_MAX_LENGTH } from '@goodparty_org/contracts'
 import type {
+  OutreachDetail,
   PhoneBankingCreate,
   PhoneBankingScriptDraftRequest,
   ServePhoneBankingCreate,
@@ -1395,6 +1397,7 @@ describe('PhoneBankingFlow', () => {
     expect(onSaved).toHaveBeenCalledWith(
       createResponse.outreachId,
       createResponse.name,
+      null,
     )
   })
 
@@ -1466,6 +1469,35 @@ describe('PhoneBankingFlow', () => {
       (await screen.findAllByText('Who do you want to reach?')).length,
     ).toBeGreaterThan(0)
     expect(screen.getByText('Supporters')).toBeInTheDocument()
+  })
+
+  // A duplicate opens on `custom` with the copied script: going back to the
+  // purpose and picking that same card again must keep the words.
+  it('keeps a handed-over script when its purpose is picked again', async () => {
+    mockDraft()
+    mockSavedLists([{ id: 7, name: 'Supporters' }])
+    mockListDetail(5)
+    render(
+      <PhoneBankingFlow
+        source="duplicate"
+        open
+        onClose={vi.fn()}
+        preselectedListId={7}
+        initialScript="Hi, this is Jane calling about the library."
+      />,
+    )
+
+    expect(
+      (await screen.findAllByText('Write your call script')).length,
+    ).toBeGreaterThan(0)
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await screen.findAllByText('Who do you want to reach?')
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await user.click(await screen.findByText('Write my own script'))
+    await pickSavedListAndContinue('Supporters')
+
+    await screen.findByRole('textbox', { name: 'Call script' })
+    expect(scriptText()).toBe('Hi, this is Jane calling about the library.')
   })
 
   it('lands on the who step when the script is handed over without a list', async () => {
@@ -1911,5 +1943,257 @@ describe('PhoneBankingFlow event invite details', () => {
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     await waitFor(() => expect(draftCalls).toHaveLength(1))
     expect(draftCalls[0]?.event?.time).toBe('12:00')
+  })
+})
+
+describe('PhoneBankingFlow saved drafts', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockSavedLists([])
+    mockCount()
+    api.mock('GET /v1/elected-office/current', {
+      status: 404,
+      data: { message: 'No elected office' },
+    })
+    api.mock('GET /v1/campaigns/mine/recommended-lists', {
+      status: 200,
+      data: [],
+    })
+    api.mock('GET /v1/contacts/precincts', {
+      status: 200,
+      data: { options: [], truncated: false },
+    })
+  })
+
+  const draftDetail = (
+    overrides: Partial<OutreachDetail> = {},
+  ): OutreachDetail => ({
+    id: 61,
+    createdAt: new Date('2026-08-11T00:00:00Z'),
+    updatedAt: new Date('2026-08-11T00:00:00Z'),
+    campaignId: 1,
+    outreachType: 'nativePhoneBanking' as const,
+    projectId: null,
+    name: 'Saturday calls',
+    status: 'draft' as const,
+    error: null,
+    audienceRequest: null,
+    script: 'Hi, this is Jane.',
+    message: null,
+    date: null,
+    imageUrl: null,
+    voterFileFilterId: 3,
+    doorKnockingRouteId: null,
+    phoneListId: null,
+    identityId: null,
+    didState: null,
+    didNpaSubset: [],
+    title: null,
+    textCount: null,
+    billableTextCount: null,
+    campaignPlanDueDate: null,
+    organizationSlug: null,
+    archivedAt: null,
+    draftState: {
+      channel: 'phoneBanking' as const,
+      step: 'sheets' as const,
+      purpose: 'introduce_myself',
+      tone: 'direct' as const,
+      script: 'Hi, this is Jane.',
+      ownWords: true,
+      instructions: '',
+      sheetCount: 2,
+    },
+    ...overrides,
+  })
+
+  it('names a write-my-own draft with the day it was started', async () => {
+    mockDraft()
+    mockSavedLists([{ id: 3, name: 'Likely Dems' }])
+    mockListDetail(10)
+    const creates: unknown[] = []
+    api.mock('POST /v1/outreach/drafts', ({ body }) => {
+      creates.push(body)
+      return { status: 200, data: draftDetail() }
+    })
+    api.mock('PUT /v1/outreach/drafts/:id', ({ body }) => {
+      creates.push(body)
+      return { status: 200, data: draftDetail() }
+    })
+    const onClose = vi.fn()
+    render(
+      <PhoneBankingFlow
+        source="outreach_page"
+        open
+        onClose={onClose}
+        savesDrafts
+      />,
+    )
+    await user.click(screen.getByText('Write my own script'))
+    await pickSavedListAndContinue('Likely Dems')
+    await screen.findAllByText('Write your call script')
+    typeScript('My own script')
+
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(creates.at(-1)).toMatchObject({
+      name: `Phone banking calls, ${format(new Date(), 'MMM d')}`,
+    })
+  })
+
+  it('saves a draft leaving the script step and removes it on create', async () => {
+    mockDraft()
+    const creates: unknown[] = []
+    api.mock('POST /v1/outreach/drafts', ({ body }) => {
+      creates.push(body)
+      return { status: 200, data: draftDetail() }
+    })
+    const lists: unknown[] = []
+    api.mock('POST /v1/phone-banking/lists', ({ body }) => {
+      lists.push(body)
+      return { status: 200, data: createResponse }
+    })
+    const onSaved = vi.fn()
+    render(
+      <PhoneBankingFlow
+        source="outreach_page"
+        open
+        onClose={vi.fn()}
+        onSaved={onSaved}
+        savesDrafts
+      />,
+    )
+    await advanceToSheets()
+
+    await waitFor(() => expect(creates).toHaveLength(1))
+    expect(creates[0]).toMatchObject({
+      outreachType: 'nativePhoneBanking',
+      voterFileFilterId: 3,
+      draftState: { channel: 'phoneBanking', step: 'sheets' },
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findAllByText('Your call sheet is ready')
+
+    expect(lists[0]).toMatchObject({ sourceDraftOutreachId: 61 })
+    expect(onSaved).toHaveBeenCalledWith(
+      createResponse.outreachId,
+      createResponse.name,
+      61,
+    )
+  })
+
+  it('reopens a draft on its step with its list and script', async () => {
+    mockSavedLists([{ id: 3, name: 'Likely Dems' }])
+    mockListDetail(10)
+    const lists: unknown[] = []
+    api.mock('POST /v1/phone-banking/lists', ({ body }) => {
+      lists.push(body)
+      return { status: 200, data: createResponse }
+    })
+    render(
+      <PhoneBankingFlow
+        source="draft"
+        open
+        onClose={vi.fn()}
+        savesDrafts
+        resumeDraft={draftDetail()}
+      />,
+    )
+
+    expect(
+      (
+        await screen.findAllByText(
+          'How many call sheets would you like me to create?',
+        )
+      ).length,
+    ).toBeGreaterThan(0)
+    const next = screen.getByRole('button', { name: 'Continue' })
+    await waitFor(() => expect(next).toBeEnabled())
+    await user.click(next)
+    await screen.findAllByText(/call sheets? (is|are) ready/)
+
+    expect(lists[0]).toMatchObject({
+      script: 'Hi, this is Jane.',
+      sheetCount: 2,
+      voterFileFilterId: 3,
+      sourceDraftOutreachId: 61,
+    })
+  })
+
+  it("keeps the draft's list when it saves before the lists load", async () => {
+    let releaseLists: () => void = () => undefined
+    const listsLoaded = new Promise<void>((resolve) => {
+      releaseLists = resolve
+    })
+    api.mock('GET /v1/voters/voter-file/filters', async () => {
+      await listsLoaded
+      return { status: 200, data: [{ id: 3, name: 'Likely Dems' }] }
+    })
+    const updates: unknown[] = []
+    api.mock('PUT /v1/outreach/drafts/:id', ({ body }) => {
+      updates.push(body)
+      return { status: 200, data: draftDetail() }
+    })
+    const onClose = vi.fn()
+    render(
+      <PhoneBankingFlow
+        source="draft"
+        open
+        onClose={onClose}
+        savesDrafts
+        resumeDraft={draftDetail()}
+      />,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(updates[0]).toMatchObject({ voterFileFilterId: 3 })
+    releaseLists()
+  })
+
+  it("keeps a reopened draft's campaign-plan task on the list it creates", async () => {
+    mockSavedLists([{ id: 3, name: 'Likely Dems' }])
+    mockListDetail(10)
+    const lists: unknown[] = []
+    api.mock('POST /v1/phone-banking/lists', ({ body }) => {
+      lists.push(body)
+      return { status: 200, data: createResponse }
+    })
+    render(
+      <PhoneBankingFlow
+        source="draft"
+        open
+        onClose={vi.fn()}
+        savesDrafts
+        resumeDraft={draftDetail({ trackerTaskId: 'task-9' })}
+      />,
+    )
+
+    const next = await screen.findByRole('button', { name: 'Continue' })
+    await waitFor(() => expect(next).toBeEnabled())
+    await user.click(next)
+    await screen.findAllByText(/call sheets? (is|are) ready/)
+
+    expect(lists[0]).toMatchObject({ trackerTaskId: 'task-9' })
+  })
+
+  it('asks for a list when the draft lost its own', async () => {
+    mockSavedLists([{ id: 4, name: 'Other list' }])
+    render(
+      <PhoneBankingFlow
+        source="draft"
+        open
+        onClose={vi.fn()}
+        savesDrafts
+        resumeDraft={draftDetail()}
+      />,
+    )
+
+    expect(
+      (await screen.findAllByText('Who do you want to reach?')).length,
+    ).toBeGreaterThan(0)
   })
 })

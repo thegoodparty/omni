@@ -617,6 +617,19 @@ export class PhoneBankingListService extends createPrismaBase(
             },
           })
           outreachId = outreach.id
+          // The saved draft this list was finished from goes with the build.
+          // Only a call draft of the caller's own scope matches.
+          if (input.sourceDraftOutreachId !== undefined) {
+            await tx.outreach.deleteMany({
+              where: {
+                id: input.sourceDraftOutreachId,
+                outreachType: OutreachType.nativePhoneBanking,
+                status: OutreachStatus.draft,
+                campaignId: scope.campaignId,
+                organizationSlug: scope.organizationSlug,
+              },
+            })
+          }
         }
 
         return {

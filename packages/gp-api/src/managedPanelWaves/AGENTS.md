@@ -28,7 +28,7 @@ manual wave's upload, the stall alert and the five-day backstop):
   `ManagedPanelMilestone` row for, firing Civic Panel Milestone Reached once
   per row. The unique `(enrollmentId, milestone)` is what keeps it to once.
 - **Agent waves leave `replyWindowEndsAt` null** until `OutreachPanelRepliesService`
-  sets it (`openAgentReplyWindow`) from the swarm's reply export or a staff results upload (outreach `docs/text-delivery.md`). Under the
+  sets it (`openAgentReplyWindow`) from the swarm's reply export, a staff results upload, or, for an api wave, the Scale to Win sweep seeing the send begin (outreach `docs/text-delivery.md`, `docs/services.md`). Under the
   `serve-panel-wave-agent` flag (`shadow`/`auto` for the swarm agent,
   `api_shadow`/`api_auto` for the Scale to Win API handler; anything else is
   off) the

@@ -145,6 +145,7 @@ import type {
   RobocallAuthorizeResponse,
   RobocallPromoApplyRequest,
   RobocallPromoStateResponse,
+  RobocallReturnToDraftResponse,
   PhoneBankingCreate,
   PhoneBankingCreateResponse,
   PeoplePrecinctsResponse,
@@ -160,6 +161,7 @@ import type {
   MyAssignmentsResponse,
   TrackerTaskSkipReason,
   TestModeState,
+  TestModeAccess,
   CreateTestOrganizationRequest,
   ApplyTestModeRequest,
   PriorityResults,
@@ -197,6 +199,7 @@ import {
 import type {
   CampaignStory,
   CampaignStoryRewrite,
+  CampaignVoterContacts,
   RaceOpponentThreatTier,
   OrganizationRole,
   SetChatMessageFeedbackRequest,
@@ -774,6 +777,23 @@ export type APIEndpoints = {
     Response: OutreachDetail
   }
 
+  // An official's saved social and phone banking drafts: org-scoped with no
+  // campaign, never capped. 404 for a row that isn't this org's Serve draft.
+  'POST /v1/outreach/serve/drafts': {
+    Request: CreateOutreachDraftRequest
+    Response: OutreachDetail
+  }
+
+  'PUT /v1/outreach/serve/drafts/:id': {
+    Request: UpdateOutreachDraftRequest
+    Response: OutreachDetail
+  }
+
+  'DELETE /v1/outreach/serve/drafts/:id': {
+    Request: {}
+    Response: undefined
+  }
+
   // Serve's org-scoped list/detail reads (ENG-10970): siblings of
   // `GET /v1/outreach` / `GET /v1/outreach/:id`, scoped by organizationSlug
   // rather than campaignId. Empty array is a valid response (a fresh org has
@@ -988,6 +1008,11 @@ export type APIEndpoints = {
     Response: RobocallPromoStateResponse
   }
 
+  'POST /v1/outreach/robocall/:outreachId/return-to-draft': {
+    Request: {}
+    Response: RobocallReturnToDraftResponse
+  }
+
   'DELETE /v1/outreach/robocall/:outreachId/promo': {
     Request: {}
     Response: RobocallPromoStateResponse
@@ -1166,6 +1191,11 @@ export type APIEndpoints = {
   'GET /v1/campaigns/mine/plan-version': {
     Request: {}
     Response: CampaignVersions
+  }
+
+  'GET /v1/campaigns/mine/voter-contacts': {
+    Request: {}
+    Response: CampaignVoterContacts
   }
 
   'GET /v1/campaigns/mine/story': {
@@ -2680,6 +2710,13 @@ export type APIEndpoints = {
   }
 
   // Test mode — staff-only endpoints gated by TestModeGuard on gp-api.
+  // /access is the exception: any session may ask, and it answers with the
+  // guard's own check.
+  'GET /v1/test-mode/access': {
+    Request: {}
+    Response: TestModeAccess
+  }
+
   'GET /v1/test-mode': {
     Request: {}
     Response: TestModeState

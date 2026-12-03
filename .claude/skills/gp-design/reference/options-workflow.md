@@ -115,9 +115,15 @@ from its source, never drawn as a gray block.
 Every person, place and sample value comes from
 `docs/design-memory/fixtures.md`, including the sample recipient a merge tag
 preview fills in. Never put real constituent, voter or CRM data on the page.
-When the fixtures lack something the design needs, use a plausible value,
-keep every date in the future, and add "add <what> to fixtures.md" under
-Decisions needed. "Gap:" is for components only.
+A value the product's code computes (a send date, a task's phase window, a
+phase that is locked) is computed from that code with the fixture's inputs,
+never picked to look right: cite the line in the Built from row. Every
+screen and state uses one "today": the one `fixtures.md` gives, or else one
+date you pick, written once on the page (How we read the task, Data), that
+every other date counts from. When the fixtures lack something the design
+needs and no code computes it, use a plausible value, keep every date after
+that today, and add "add <what> to fixtures.md" under Decisions needed.
+"Gap:" is for components only.
 
 ## Process
 
@@ -275,8 +281,8 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    320px. On the page, click through the phone frame; open Desktop preview and
    click through it at 1280, 1024 and 1023.
    `node scripts/flow/shoot.mjs <work>/page/index.html <work>/screens`
-   screenshots the page and every screen and state alone (phone, and each
-   screen at 1280, 1024 and 1023), at full height when the screen scrolls,
+   writes `overview.html` (below, step 10), and screenshots the page and every screen and state alone (phone, and each
+   screen at 320, 1280, 1024 and 1023), at full height when the screen scrolls,
    clicks every `data-go` on every screen at 375, runs axe-core inside the
    frame on every phone and desktop shot, and reports page errors, blank
    icons, sideways scroll, dead `data-go`, screens of one option that come
@@ -285,15 +291,17 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    on. It shoots several pages at once, so it takes under a minute. It also
    walks every path the flow file exports (`paths`, see the template) from
    entry at 375 and 1280, one screenshot per step in `screens/paths/`, and
-   crops each control the design adds (not under `data-source`, not
-   `data-inert`) at rest, on hover and on keyboard focus in
+   crops each control the design adds (not `data-inert`, and not under
+   `data-source` unless it carries its own `data-mutation`, `data-gap` or
+   `data-changed`) at rest, on hover and on keyboard focus in
    `screens/controls/`, reporting a step it can't take and a control with
    no visible focus. It reports a screen no exported path reaches, and it
    opens every menu, select and popover trigger on every screen, in the
    review page's phone frame and at 1280, reporting any open menu, popover,
    drawer or dialog the frame cuts off (`learned.md` rule 50). Run it once per batch of fixes, not after each fix: fix
    everything a run reports, then run it again; after a fix to a few
-   screens, `--only a/editor,a/review` reshoots just those. Fix every
+   screens, `--only a/editor,a/review` reshoots just those (it walks no paths,
+   so run it whole once more before review). Fix every
    accessibility line on markup the design adds; one on a screen copied as
    shipped goes under "Rulebook vs code" in `#questions`. Export a path for
    every way through each option, and look at the path screenshots to see
@@ -337,16 +345,29 @@ Work in a scratch folder outside any repo, `<work>/`, and keep the page in
    showing by default. Render at the step 7 widths, confirm the build
    shapes are hidden on the page, then open each `?view=build` tab and
    screenshot it. Any later edit to an option means rerunning this step.
-10. **Publish** with the `artifacts` skill (`.claude/skills/artifacts/SKILL.md`):
+10. **Publish** the overview first: `<work>/screens/overview.html` (step 7's
+    `shoot.mjs` writes it) as a Claude artifact, with its images
+    (`screens/overview/*.jpg`) as the artifact's files. The Artifact tool
+    takes only files under the working directory or the session's
+    scratchpad, so when `<work>` is under neither (`/tmp`), first copy
+    `screens/overview.html` and `screens/overview/` into a folder in the
+    scratchpad, or keep `<work>` there from the start. It is one flat
+    canvas, every path as a row of desktop steps over the same steps on a
+    phone, then every state in a row, for someone who wants to see the whole design without
+    clicking. It has no inner scroll, links or script; keep it that way. Put its link
+    on the page's `<main>` as `data-overview="<link>"`, so the frame head gets
+    an Overview button beside Desktop preview. Then publish the page
+    with the `artifacts` skill (`.claude/skills/artifacts/SKILL.md`):
     `.claude/skills/artifacts/scripts/publish.sh <work>/page <feature>-options`, for
     example `import-contacts-options`.
     Pass `--update` when you republish. Publishing needs `npx vercel login`
     with a goodparty.org account that can assign `*.artifacts.goodparty.org`
     aliases. If `publish.sh` deploys but can't assign the alias, stop: don't
     share the raw deployment URL, tell the person their Vercel account needs
-    that access, and hand back the local `index.html` meanwhile. With no
-    `vercel login` and no `VERCEL_TOKEN` (step 0 of `SKILL.md` already told
-    the person), hand back the local `index.html` the same way.
+    that access, and hand back the local `index.html` meanwhile. When the
+    person asked not to use Vercel, or there is no `vercel login` and no
+    `VERCEL_TOKEN`, step 0 of `SKILL.md` already settled it: publish `index.html` as a Claude artifact instead, or hand
+    back its local path when the session has no Artifact tool.
     Then open the published page, `?view=desktop` and `?view=build`, at 1280
     and 375: the views show only the flow or the build shape, with the whole
     bottom bar in view. The artifact host adds a bar to every page, so a page

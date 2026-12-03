@@ -8,10 +8,8 @@ import { APP_ROOT } from '@/shared/util/appEnvironment.util'
 import { OutreachStatus, User } from '../../generated/prisma'
 import { EMAIL_OUTREACH_DOMAIN } from '../emailOutreach.const'
 import { EmailSendScope } from '../emailOutreach.types'
-import {
-  EMAIL_VARIABLES,
-  emailVariableToken,
-} from '../templates/emailTemplate.const'
+import { EMAIL_VARIABLES } from '../templates/emailTemplate.const'
+import { fillEmailVariables } from '../templates/emailVariables.util'
 import {
   formatFrom,
   isBlockedByDevAllowlist,
@@ -66,11 +64,7 @@ export class OutreachEmailTestService {
       [EMAIL_VARIABLES.unsubscribeUrl]: `${APP_ROOT}/email/unsubscribe/test-send`,
     }
     const fill = (template: string, encode: (v: string) => string): string =>
-      Object.entries(values).reduce(
-        (result, [name, value]) =>
-          result.replaceAll(emailVariableToken(name), encode(value)),
-        template,
-      )
+      fillEmailVariables(template, values, encode)
     await this.ses.sendEmail({
       from: formatFrom(
         row.sender.displayName,

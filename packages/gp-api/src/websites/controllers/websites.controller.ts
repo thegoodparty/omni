@@ -16,12 +16,7 @@ import {
   Query,
 } from '@nestjs/common'
 import { WebsitesService } from '../services/websites.service'
-import {
-  Campaign,
-  DomainStatus,
-  User,
-  WebsiteStatus,
-} from '../../generated/prisma'
+import { Campaign, User, WebsiteStatus } from '../../generated/prisma'
 import { ReqCampaign } from 'src/campaigns/decorators/ReqCampaign.decorator'
 import { UseCampaign } from 'src/campaigns/decorators/UseCampaign.decorator'
 import { CampaignWith } from 'src/campaigns/campaigns.types'
@@ -51,7 +46,6 @@ import { PinoLogger } from 'nestjs-pino'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import { McpTool } from '@/mcp/decorators/McpTool.decorator'
-import { GP_DOMAIN_CONTACT } from '@/vendors/vercel/vercel.const'
 import {
   MyWebsiteResponseSchema,
   PublicWebsiteResponseSchema,
@@ -60,18 +54,12 @@ import { VerifyLiveResponseSchema } from '../schemas/VerifyLive.schema'
 import { serializeWebsiteWithDomain } from '../util/serializeWebsite.util'
 import { WebsiteContactFormRateLimitGuard } from '../guards/websiteContactFormRateLimit.guard'
 import { WebsiteTrackViewRateLimitGuard } from '../guards/websiteTrackViewRateLimit.guard'
+import { isGenericComplianceContent } from '../util/genericContent.util'
 import {
-  hasRenderableName,
-  isBioPublishable,
-  isGenericComplianceContent,
-  isGenuineIssue,
-} from '../util/genericContent.util'
-
-const PUBLISHABLE_DOMAIN_STATUSES: DomainStatus[] = [
-  DomainStatus.submitted,
-  DomainStatus.registered,
-  DomainStatus.active,
-]
+  applyContactFallbacks,
+  assertReadyToPublish,
+  PUBLISHABLE_DOMAIN_STATUSES,
+} from '../util/publishGates.util'
 
 const LOGO_FIELDNAME = 'logoFile'
 const HERO_FIELDNAME = 'heroFile'
@@ -89,70 +77,6 @@ const WEBSITE_CONTENT_INCLUDES = {
       },
     },
   },
-}
-
-const isNonEmpty = (value: string | undefined | null) =>
-  typeof value === 'string' && value.trim().length > 0
-
-const REQUIRED_PUBLISH_FIELDS: Array<{
-  path: string
-  check: (content: PrismaJson.WebsiteContent) => boolean
-}> = [
-  { path: 'about.bio', check: (c) => isBioPublishable(c.about?.bio) },
-  {
-    // Every issue must be genuine (real title+description, not the default),
-    // not just one — otherwise a mixed array publishes with a blank-description
-    // issue visible on the live site. Requires at least one issue.
-    path: 'about.issues',
-    check: (c) =>
-      Array.isArray(c.about?.issues) &&
-      c.about.issues.length > 0 &&
-      c.about.issues.every(isGenuineIssue),
-  },
-  { path: 'contact.email', check: (c) => isNonEmpty(c.contact?.email) },
-]
-
-// contact.address and contact.phone are required for TCR/10DLC rendering but
-// fall back to the organization's registered contact when the candidate
-// hasn't filled them in — see applyContactFallbacks at publish time.
-const formatGpFallbackAddress = (): string =>
-  `${GP_DOMAIN_CONTACT.addressLine1}, ${GP_DOMAIN_CONTACT.city}, ` +
-  `${GP_DOMAIN_CONTACT.state} ${GP_DOMAIN_CONTACT.zipCode}`
-
-const applyContactFallbacks = (content: PrismaJson.WebsiteContent) => {
-  content.contact ||= {}
-  if (!isNonEmpty(content.contact.address)) {
-    content.contact.address = formatGpFallbackAddress()
-  }
-  if (!isNonEmpty(content.contact.phone)) {
-    content.contact.phone = GP_DOMAIN_CONTACT.phoneNumber
-  }
-}
-
-const assertReadyToPublish = (
-  content: PrismaJson.WebsiteContent,
-  user: User,
-) => {
-  const missing = REQUIRED_PUBLISH_FIELDS.filter(
-    ({ check }) => !check(content),
-  ).map(({ path }) => path)
-  if (missing.length > 0) {
-    throw new BadRequestException(
-      `Website content is missing required fields for publishing: ${missing.join(', ')}`,
-    )
-  }
-  // The site's headline and page title are derived from the candidate's name at
-  // render time, so a nameless user publishes an empty hero — and verify-live's
-  // candidate-identity check then fails against a page carrying no name.
-  // Checked against firstName/lastName specifically, NOT getUserFullName: that
-  // helper falls back to the legacy `user.name`, which the public website
-  // response does not carry and candidate-sites therefore cannot render. A
-  // name-only user would pass this gate and still ship a blank headline.
-  if (!hasRenderableName(user)) {
-    throw new BadRequestException(
-      'Cannot publish: the campaign owner has no first or last name set.',
-    )
-  }
 }
 
 @Controller('websites')

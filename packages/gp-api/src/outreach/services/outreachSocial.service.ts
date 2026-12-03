@@ -12,6 +12,7 @@ import {
 import {
   DoorKnockingOutreachDetail,
   OutreachDetail,
+  OutreachDraftStateSchema,
   PhoneBankingOutreachDetail,
   ProposalLink,
   ServeSocialSaveRequest,
@@ -64,6 +65,7 @@ const toOutreachDetail = (
   doorKnocking?: DoorKnockingOutreachDetail,
 ): OutreachDetail => ({
   ...outreach,
+  draftState: OutreachDraftStateSchema.safeParse(outreach.draftState).data,
   social: outreach.social
     ? {
         purpose: outreach.social.purpose,
@@ -206,6 +208,21 @@ export class OutreachSocialService extends createPrismaBase(
             },
           },
         })
+        // The saved draft this post was finished from goes with the save, so
+        // history never keeps a copy of a post that is already made. Only a
+        // social draft of the caller's own scope matches.
+        if (input.sourceDraftOutreachId !== undefined) {
+          await tx.outreach.deleteMany({
+            where: {
+              id: input.sourceDraftOutreachId,
+              outreachType: OutreachType.socialMedia,
+              status: OutreachStatus.draft,
+              ...(scope.campaignId === null
+                ? { organizationSlug: scope.organizationSlug, campaignId: null }
+                : { campaignId: scope.campaignId }),
+            },
+          })
+        }
         return tx.outreach.findUniqueOrThrow({
           where: { id: spine.id },
           include: { social: { include: { assets: true } }, robocall: true },

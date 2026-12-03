@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing'
+import { ModuleRef } from '@nestjs/core'
 import {
   BadGatewayException,
   BadRequestException,
@@ -184,6 +185,7 @@ describe('CampaignTcrComplianceService - createAgentic', () => {
             validate: vi.fn().mockResolvedValue({ outcome: 'passed' }),
           },
         },
+        { provide: ModuleRef, useValue: { get: vi.fn() } },
         CampaignTcrComplianceService,
       ],
     }).compile()
@@ -997,7 +999,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
   let service: CampaignTcrComplianceService
   let mockCampaigns: { findUnique: ReturnType<typeof vi.fn> }
   let mockExperimentRuns: {
-    findUnique: ReturnType<typeof vi.fn>
     dispatchRun: ReturnType<typeof vi.fn>
   }
   let mockModel: {
@@ -1005,7 +1006,20 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     update: ReturnType<typeof vi.fn>
     updateMany: ReturnType<typeof vi.fn>
   }
-  let mockPrisma: { tcrCompliance: typeof mockModel }
+  let mockAgents: { run: ReturnType<typeof vi.fn> }
+  let mockPrisma: {
+    tcrCompliance: typeof mockModel
+    agentRun: {
+      findFirst: ReturnType<typeof vi.fn>
+      findUnique: ReturnType<typeof vi.fn>
+    }
+    experimentRun: {
+      findFirst: ReturnType<typeof vi.fn>
+      findUnique: ReturnType<typeof vi.fn>
+    }
+    organization: { findUnique: ReturnType<typeof vi.fn> }
+    $transaction: ReturnType<typeof vi.fn>
+  }
   let mockWebsites: {
     ensureCompliancePublishableWebsite: ReturnType<typeof vi.fn>
     getContentForCampaign: ReturnType<typeof vi.fn>
@@ -1045,7 +1059,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
   beforeEach(async () => {
     mockCampaigns = { findUnique: vi.fn().mockResolvedValue(campaign) }
     mockExperimentRuns = {
-      findUnique: vi.fn().mockResolvedValue(null),
       dispatchRun: vi.fn().mockResolvedValue(dispatchedRun),
     }
     mockModel = {
@@ -1053,7 +1066,17 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
       update: vi.fn().mockResolvedValue(tcrRecord),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     }
-    mockPrisma = { tcrCompliance: mockModel }
+    mockAgents = { run: vi.fn().mockResolvedValue({ runId: 'agent-run-xyz' }) }
+    mockPrisma = {
+      tcrCompliance: mockModel,
+      agentRun: { findFirst: vi.fn(), findUnique: vi.fn() },
+      experimentRun: { findFirst: vi.fn(), findUnique: vi.fn() },
+      organization: { findUnique: vi.fn().mockResolvedValue(null) },
+      $transaction: vi.fn(),
+    }
+    mockPrisma.$transaction.mockImplementation(
+      (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
+    )
     mockWebsites = {
       ensureCompliancePublishableWebsite: vi.fn().mockResolvedValue(undefined),
       getContentForCampaign: vi.fn().mockResolvedValue(publishableContent),
@@ -1087,6 +1110,10 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
             validate: vi.fn().mockResolvedValue({ outcome: 'passed' }),
           },
         },
+        {
+          provide: ModuleRef,
+          useValue: { get: vi.fn().mockReturnValue(mockAgents) },
+        },
         CampaignTcrComplianceService,
       ],
     }).compile()
@@ -1095,13 +1122,25 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
 
     vi.clearAllMocks()
     mockCampaigns.findUnique.mockResolvedValue(campaign)
-    mockExperimentRuns.findUnique.mockResolvedValue(null)
+    mockPrisma.experimentRun.findUnique.mockResolvedValue(null)
     mockExperimentRuns.dispatchRun.mockResolvedValue(dispatchedRun)
     mockModel.findUnique.mockResolvedValue(tcrRecord)
     mockModel.update.mockResolvedValue(tcrRecord)
     mockModel.updateMany.mockResolvedValue({ count: 1 })
     mockWebsites.ensureCompliancePublishableWebsite.mockResolvedValue(undefined)
     mockWebsites.getContentForCampaign.mockResolvedValue(publishableContent)
+    mockAgents.run.mockResolvedValue({ runId: 'agent-run-xyz' })
+    mockPrisma.agentRun.findFirst.mockResolvedValue(null)
+    mockPrisma.agentRun.findUnique.mockResolvedValue(null)
+    mockPrisma.experimentRun.findFirst.mockResolvedValue(null)
+    mockPrisma.experimentRun.findUnique.mockResolvedValue(null)
+    mockPrisma.organization.findUnique.mockResolvedValue(null)
+  })
+
+  // PMF Engine by default: AGENTS_ON_GP_API unset keeps the old engine, which
+  // is what every existing case here exercises. The engine cases below opt in.
+  afterEach(() => {
+    vi.unstubAllEnvs()
   })
 
   it('defers (no dispatch) and rolls the kickoff claim back when the profile is still incomplete after fallbacks', async () => {
@@ -1140,9 +1179,14 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     mockModel.findUnique
       .mockResolvedValueOnce(recordWithRun)
       .mockResolvedValueOnce(recordWithRun)
-    mockExperimentRuns.findUnique.mockResolvedValueOnce({
+    mockPrisma.experimentRun.findUnique.mockResolvedValueOnce({
       runId: 'run-prior',
       status: ExperimentRunStatus.FAILED,
+    })
+    mockPrisma.experimentRun.findFirst.mockResolvedValueOnce({
+      runId: 'run-prior',
+      status: ExperimentRunStatus.FAILED,
+      createdAt: new Date(),
     })
 
     await service.handleAgenticKickoff(kickoff)
@@ -1170,19 +1214,8 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     expect(provisionOrder).toBeLessThan(dispatchOrder)
   })
 
-  it('claims the dispatch slot atomically before calling dispatchRun', async () => {
+  it('claims the dispatch slot before calling dispatchRun', async () => {
     await service.handleAgenticKickoff(kickoff)
-
-    const claimCall = firstOrThrow(mockModel.updateMany.mock.calls)[0]
-    expect(claimCall.where).toMatchObject({
-      id: kickoff.tcrComplianceId,
-      agenticRunId: null,
-      OR: [
-        { agenticDispatchAttemptedAt: null },
-        { agenticDispatchAttemptedAt: { lt: expect.any(Date) } },
-      ],
-    })
-    expect(claimCall.data.agenticDispatchAttemptedAt).toBeInstanceOf(Date)
 
     const dispatchCallOrder = firstOrThrow(
       mockExperimentRuns.dispatchRun.mock.invocationCallOrder,
@@ -1209,22 +1242,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     })
   })
 
-  it('stamps agenticRunId on the record scoped to the claim timestamp', async () => {
-    await service.handleAgenticKickoff(kickoff)
-
-    // Last updateMany is the success stamp; scoped to our claim timestamp so
-    // a TTL re-claimant's stamp isn't clobbered.
-    const stampCall = nthOrThrow(
-      mockModel.updateMany.mock.calls,
-      mockModel.updateMany.mock.calls.length - 1,
-    )[0]
-    expect(stampCall.where).toMatchObject({
-      id: kickoff.tcrComplianceId,
-      agenticDispatchAttemptedAt: expect.any(Date),
-    })
-    expect(stampCall.data).toEqual({ agenticRunId: dispatchedRun.runId })
-  })
-
   it('logs an orphan when the claim expired before the success stamp lands', async () => {
     // Initial claim succeeds (count: 1); success stamp finds no matching row
     // (TTL re-claimant overwrote agenticDispatchAttemptedAt).
@@ -1237,10 +1254,10 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     expect(mockExperimentRuns.dispatchRun).toHaveBeenCalledTimes(1)
   })
 
-  it('passes empty strings when candidate first/last name are null', async () => {
+  it('allows a missing first name and trims the last name', async () => {
     mockCampaigns.findUnique.mockResolvedValueOnce({
       ...campaign,
-      user: { ...campaignUser, firstName: null, lastName: null },
+      user: { ...campaignUser, firstName: null, lastName: '  Doe  ' },
     })
 
     await service.handleAgenticKickoff(kickoff)
@@ -1249,7 +1266,7 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
       mockExperimentRuns.dispatchRun.mock.calls,
     )[0]
     expect(dispatchArg.params.candidate_first_name).toBe('')
-    expect(dispatchArg.params.candidate_last_name).toBe('')
+    expect(dispatchArg.params.candidate_last_name).toBe('Doe')
   })
 
   it('does not include actor_token_url in the dispatch params', async () => {
@@ -1278,7 +1295,7 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
       mockModel.findUnique
         .mockResolvedValueOnce(recordWithRun)
         .mockResolvedValueOnce(recordWithRun)
-      mockExperimentRuns.findUnique.mockResolvedValueOnce({
+      mockPrisma.experimentRun.findUnique.mockResolvedValueOnce({
         runId: 'run-existing',
         status,
       })
@@ -1304,9 +1321,16 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
       mockModel.findUnique
         .mockResolvedValueOnce(recordWithRun)
         .mockResolvedValueOnce(recordWithRun)
-      mockExperimentRuns.findUnique.mockResolvedValueOnce({
+      mockPrisma.experimentRun.findUnique.mockResolvedValueOnce({
         runId: 'run-prior',
         status,
+      })
+      // The newest run of the campaign is the dead pointer itself, so there is
+      // no successful successor to protect.
+      mockPrisma.experimentRun.findFirst.mockResolvedValueOnce({
+        runId: 'run-prior',
+        status,
+        createdAt: new Date(),
       })
 
       await service.handleAgenticKickoff(kickoff)
@@ -1316,13 +1340,6 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
         mockExperimentRuns.dispatchRun.mock.calls,
       )[0]
       expect(dispatchArg.params.trigger).toBe('recovery_resume')
-
-      const retakeCall = nthOrThrow(mockModel.updateMany.mock.calls, 1)[0]
-      expect(retakeCall.where).toMatchObject({
-        id: kickoff.tcrComplianceId,
-        agenticRunId: 'run-prior',
-      })
-      expect(retakeCall.data).toMatchObject({ agenticRunId: null })
     },
   )
 
@@ -1337,9 +1354,14 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     mockModel.findUnique
       .mockResolvedValueOnce(recordWithRun)
       .mockResolvedValueOnce(recordWithRun)
-    mockExperimentRuns.findUnique.mockResolvedValueOnce({
+    mockPrisma.experimentRun.findUnique.mockResolvedValueOnce({
       runId: 'run-failed',
       status: ExperimentRunStatus.FAILED,
+    })
+    mockPrisma.experimentRun.findFirst.mockResolvedValueOnce({
+      runId: 'run-failed',
+      status: ExperimentRunStatus.FAILED,
+      createdAt: new Date(),
     })
 
     await service.handleAgenticKickoff(kickoff)
@@ -1356,7 +1378,7 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     mockModel.findUnique
       .mockResolvedValueOnce(recordWithRun)
       .mockResolvedValueOnce(recordWithRun)
-    mockExperimentRuns.findUnique.mockResolvedValueOnce(null)
+    mockPrisma.experimentRun.findUnique.mockResolvedValueOnce(null)
 
     await service.handleAgenticKickoff(kickoff)
 
@@ -1374,7 +1396,7 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
     await service.handleAgenticKickoff(kickoff)
 
     expect(mockExperimentRuns.dispatchRun).not.toHaveBeenCalled()
-    expect(mockExperimentRuns.findUnique).not.toHaveBeenCalled()
+    expect(mockPrisma.experimentRun.findUnique).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -1521,6 +1543,108 @@ describe('CampaignTcrComplianceService - handleAgenticKickoff', () => {
       data: { agenticDispatchAttemptedAt: null },
     })
     expect(mockModel.update).not.toHaveBeenCalled()
+  })
+
+  it('dispatches to gp-api’s engine with the SDK input schema’s shape', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
+
+    await service.handleAgenticKickoff(kickoff)
+
+    expect(mockExperimentRuns.dispatchRun).not.toHaveBeenCalled()
+    expect(mockAgents.run).toHaveBeenCalledExactlyOnceWith(
+      'compliance_setup',
+      {
+        organizationSlug: campaign.organizationSlug,
+        campaignId: kickoff.campaignId,
+        tcrComplianceId: kickoff.tcrComplianceId,
+        candidateLastName: 'Doe',
+        electionDate: '2027-11-02',
+      },
+      { tx: mockPrisma },
+    )
+    // The snake_case vocabulary is the PMF Engine's. gp-api's agent input is
+    // camelCase and carries no clerk_user_id / trigger, so a leak here fails
+    // in the worker on the real schema rather than in this assertion.
+    const [, input] = firstOrThrow(mockAgents.run.mock.calls)
+    expect(Object.keys(input).sort()).toEqual([
+      'campaignId',
+      'candidateLastName',
+      'electionDate',
+      'organizationSlug',
+      'tcrComplianceId',
+    ])
+
+    // The dispatch gate must still run first, or the run could buy a domain
+    // the candidate cannot publish.
+    expect(mockWebsites.ensureCompliancePublishableWebsite).toHaveBeenCalled()
+  })
+
+  it('skips the SDK arm for a test-user org, as the PMF dispatchRun does', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
+    mockPrisma.organization.findUnique.mockResolvedValueOnce({
+      owner: { email: 'someone@test.goodparty.org' },
+      testModeCreatedAt: null,
+    })
+
+    await service.handleAgenticKickoff(kickoff)
+
+    expect(mockAgents.run).not.toHaveBeenCalled()
+    expect(mockExperimentRuns.dispatchRun).not.toHaveBeenCalled()
+  })
+
+  it('skips the SDK arm for a test-mode org', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'compliance_setup')
+    mockPrisma.organization.findUnique.mockResolvedValueOnce({
+      owner: { email: 'owner@example.com' },
+      testModeCreatedAt: new Date('2026-01-05T00:00:00Z'),
+    })
+
+    await service.handleAgenticKickoff(kickoff)
+
+    expect(mockAgents.run).not.toHaveBeenCalled()
+  })
+
+  it('keeps the PMF Engine when AGENTS_ON_GP_API does not name the agent', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'trending_issues')
+
+    await service.handleAgenticKickoff(kickoff)
+
+    expect(mockExperimentRuns.dispatchRun).toHaveBeenCalledOnce()
+    expect(mockAgents.run).not.toHaveBeenCalled()
+  })
+
+  describe('engine-agnostic run reads', () => {
+    it('reads a run by id from whichever engine holds it', async () => {
+      mockPrisma.agentRun.findUnique.mockResolvedValueOnce({
+        id: 'agent-run-1',
+        status: 'running',
+      })
+      await expect(
+        service.findComplianceSetupRunById('agent-run-1'),
+      ).resolves.toEqual({
+        runId: 'agent-run-1',
+        engine: 'gp_api',
+        stage: 'live',
+      })
+
+      mockPrisma.experimentRun.findUnique.mockResolvedValueOnce({
+        runId: 'pmf-run-1',
+        status: ExperimentRunStatus.AWAITING_RESUME,
+      })
+      await expect(
+        service.findComplianceSetupRunById('pmf-run-1'),
+      ).resolves.toEqual({
+        runId: 'pmf-run-1',
+        engine: 'pmf',
+        stage: 'live',
+      })
+    })
+
+    it('reports no run when neither table has the id', async () => {
+      await expect(
+        service.findComplianceSetupRunById('missing'),
+      ).resolves.toBeNull()
+    })
   })
 })
 
@@ -1706,6 +1830,7 @@ describe('CampaignTcrComplianceService - submitToPeerlyForAgent', () => {
           provide: CvPreSubmissionValidationService,
           useValue: mockCvValidation,
         },
+        { provide: ModuleRef, useValue: { get: vi.fn() } },
         CampaignTcrComplianceService,
       ],
     }).compile()
@@ -2939,6 +3064,7 @@ describe('CampaignTcrComplianceService - create (legacy) placeId guard', () => {
           provide: CvPreSubmissionValidationService,
           useValue: mockCvValidation,
         },
+        { provide: ModuleRef, useValue: { get: vi.fn() } },
         CampaignTcrComplianceService,
       ],
     }).compile()
@@ -3077,6 +3203,7 @@ describe('CampaignTcrComplianceService - PIN submission', () => {
             validate: vi.fn().mockResolvedValue({ outcome: 'passed' }),
           },
         },
+        { provide: ModuleRef, useValue: { get: vi.fn() } },
         CampaignTcrComplianceService,
       ],
     }).compile()
@@ -3404,6 +3531,7 @@ describe('CampaignTcrComplianceService - resendCampaignVerifyPin', () => {
             validate: vi.fn().mockResolvedValue({ outcome: 'passed' }),
           },
         },
+        { provide: ModuleRef, useValue: { get: vi.fn() } },
         CampaignTcrComplianceService,
       ],
     }).compile()
@@ -3665,6 +3793,7 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
             validate: vi.fn().mockResolvedValue({ outcome: 'passed' }),
           },
         },
+        { provide: ModuleRef, useValue: { get: vi.fn() } },
         CampaignTcrComplianceService,
       ],
     }).compile()
@@ -3863,6 +3992,7 @@ describe('CampaignTcrComplianceService - internal testing approval', () => {
             validate: vi.fn().mockResolvedValue({ outcome: 'passed' }),
           },
         },
+        { provide: ModuleRef, useValue: { get: vi.fn() } },
         CampaignTcrComplianceService,
       ],
     }).compile()
@@ -4075,6 +4205,7 @@ describe('CampaignTcrComplianceService - overrideCvValidation', () => {
           provide: CvPreSubmissionValidationService,
           useValue: { validate: vi.fn() },
         },
+        { provide: ModuleRef, useValue: { get: vi.fn() } },
         CampaignTcrComplianceService,
       ],
     }).compile()

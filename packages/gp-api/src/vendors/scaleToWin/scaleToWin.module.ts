@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common'
 import { ScaleToWinCampaignService } from './services/scaleToWinCampaign.service'
 import { ScaleToWinContactsService } from './services/scaleToWinContacts.service'
 import { ScaleToWinHttpService } from './services/scaleToWinHttp.service'
+import { ScaleToWinKeyService } from './services/scaleToWinKey.service'
 
 @Module({
   imports: [HttpModule],
@@ -10,7 +11,12 @@ import { ScaleToWinHttpService } from './services/scaleToWinHttp.service'
     ScaleToWinHttpService,
     ScaleToWinCampaignService,
     ScaleToWinContactsService,
+    ScaleToWinKeyService,
   ],
-  exports: [ScaleToWinCampaignService, ScaleToWinContactsService],
+  exports: [
+    ScaleToWinCampaignService,
+    ScaleToWinContactsService,
+    ScaleToWinKeyService,
+  ],
 })
 export class ScaleToWinModule {}

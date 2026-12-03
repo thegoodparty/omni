@@ -22,11 +22,6 @@ type NoiseEntry = {
 export const NOISE_LIST: Readonly<
   Record<string, Readonly<Record<string, readonly NoiseEntry[]>>>
 > = {
-  priority_flow: {
-    'scenario-complaint-to-problem': [
-      { criterion: 'user_utility', runs: ['45657285593', '46463105985'] },
-    ],
-  },
   top_community_issues: {
     'a1-baseline': [
       { criterion: 'task_success', runs: ['45657285593', '46463105985'] },
