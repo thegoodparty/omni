@@ -6,6 +6,7 @@ import axios, { AxiosError } from 'axios'
 import { parseISO, isValid } from 'date-fns'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import {
+  AgentRunStatus,
   ExperimentRun,
   ExperimentRunStatus,
   RaceOpponentFindingKind,
@@ -136,16 +137,9 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
       // Self-research completion is server truth (the browser only sees the job
       // start), so fire it here after the pass is persisted completed. Opponent
       // runs reach completed through this same path but are not the funnel's
-      // self-research step, so they don't fire it. Fire-and-forget telemetry: a
-      // Segment hiccup must not fail the persist or requeue the message.
+      // self-research step, so they don't fire it.
       if (kind === RaceOpponentFindingKind.self) {
-        void this.analytics
-          .track(
-            research.campaign.userId,
-            EVENTS.RaceOpponent.SelfResearchCompleted,
-            { campaignId: research.campaignId, findingCount: reachable.length },
-          )
-          .catch(() => undefined)
+        this.trackSelfResearchCompleted(research, reachable)
       } else if (kind === RaceOpponentFindingKind.opponent) {
         await this.generateContrasts(research.campaignId)
       }
@@ -157,6 +151,123 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
       )
       throw error
     }
+  }
+
+  // The self_research agent's onArtifact (src/agents). Its run is an AgentRun,
+  // not an ExperimentRun, but the artifact, the validation and the replace are
+  // the PMF Engine's. onArtifact can run twice for one run, so a row already
+  // completed is done.
+  //
+  // The row belongs to the run it names, and to that run's successor. An org has
+  // one campaign (`Campaign.organizationSlug` is unique) and so one self pass, so
+  // the row is found through the org; whether this run is entitled to write it is
+  // `ownsRow`.
+  async ingestAgentArtifact(
+    run: { runId: string; organizationSlug: string },
+    artifact: unknown,
+  ): Promise<void> {
+    const research = await this.model.findFirst({
+      where: {
+        kind: RaceOpponentFindingKind.self,
+        campaign: { organizationSlug: run.organizationSlug },
+      },
+      select: {
+        id: true,
+        campaignId: true,
+        status: true,
+        runId: true,
+        campaign: { select: { userId: true } },
+      },
+    })
+    if (!research) {
+      this.logger.warn(
+        { runId: run.runId, organizationSlug: run.organizationSlug },
+        'self-research artifact has no research row for its campaign',
+      )
+      return
+    }
+    if (research.status === RaceOpponentResearchStatus.completed) return
+    if (!(await this.ownsRow(run, research.runId))) {
+      this.logger.warn(
+        {
+          runId: run.runId,
+          organizationSlug: run.organizationSlug,
+          boundRunId: research.runId,
+        },
+        "self-research artifact is not this run's to persist",
+      )
+      return
+    }
+
+    const envelope = ArtifactEnvelopeSchema.parse(artifact)
+    const findings = this.parseFindings(
+      run.runId,
+      RaceOpponentFindingKind.self,
+      envelope.findings,
+    )
+    const reachable = await this.dropUnreachable(findings)
+    // Name this run, so the row settles from the run that actually produced the
+    // findings rather than from the superseded predecessor it used to hold.
+    if (research.runId !== run.runId) {
+      await this.model.update({
+        where: { id: research.id },
+        data: { runId: run.runId },
+      })
+    }
+    await this.replaceFindings(research.id, reachable)
+    this.trackSelfResearchCompleted(research, reachable)
+  }
+
+  // A pass's work belongs to one run, and a run that superseded it took the same
+  // input over in the same transaction (`AgentsService.supersede`), so it is the
+  // run that will actually produce the artifact. Anything else — a run for
+  // another campaign, or one whose predecessor is not this row's — is not this
+  // row's to write.
+  private async ownsRow(
+    run: { runId: string; organizationSlug: string },
+    boundRunId: string | null,
+  ): Promise<boolean> {
+    if (boundRunId === null) {
+      // start() binds the claim and the run in one transaction, so a live run
+      // always has its row naming it. A row with no run is one whose claim never
+      // got a run bound, which is the caller's rollback's business, not this
+      // run's artifact.
+      return false
+    }
+    if (boundRunId === run.runId) return true
+    const [bound, self] = await Promise.all([
+      this.client.agentRun.findUnique({
+        where: { id: boundRunId },
+        select: { status: true, agentName: true, organizationSlug: true },
+      }),
+      this.client.agentRun.findUnique({
+        where: { id: run.runId },
+        select: { agentName: true, organizationSlug: true },
+      }),
+    ])
+    return (
+      bound?.status === AgentRunStatus.superseded &&
+      bound.agentName === self?.agentName &&
+      bound.organizationSlug === run.organizationSlug &&
+      self?.organizationSlug === run.organizationSlug
+    )
+  }
+
+  // The pass completed, on whichever engine ran it: the one emission, so both
+  // completion paths can never drift in the event, its properties or its
+  // timing. Fire-and-forget telemetry: a Segment hiccup must not fail the
+  // persist or requeue the message.
+  private trackSelfResearchCompleted(
+    research: { campaignId: number; campaign: { userId: number } },
+    reachable: ReachableFinding[],
+  ): void {
+    void this.analytics
+      .track(
+        research.campaign.userId,
+        EVENTS.RaceOpponent.SelfResearchCompleted,
+        { campaignId: research.campaignId, findingCount: reachable.length },
+      )
+      .catch(() => undefined)
   }
 
   // Opponent findings just persisted; generate contrasts now so they are ready

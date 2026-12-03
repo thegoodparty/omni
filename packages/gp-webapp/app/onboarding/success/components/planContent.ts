@@ -494,8 +494,8 @@ const buildTimeline = (
               notes: sourceNote(
                 requestBallotStartIsReal,
                 smsClosed
-                  ? 'Plan introduction robocall campaigns to land before this date.'
-                  : 'Plan introduction text and robocall campaigns to land before this date.',
+                  ? 'Plan introduction robocalls to land before this date.'
+                  : 'Plan introduction texts and robocalls to land before this date.',
               ),
             },
           ]),
@@ -523,7 +523,7 @@ const buildTimeline = (
             notes: curatedNote(
               voterRegSource,
               voterRegTierNote,
-              'Push via robocall campaign.',
+              'Push via robocall.',
             ),
           },
       ...(absenteeOmitted
@@ -535,9 +535,7 @@ const buildTimeline = (
               notes: curatedNote(
                 requestBallotEndSource,
                 requestBallotTierNote,
-                smsClosed
-                  ? 'Push via robocall campaign.'
-                  : 'Push via text campaign.',
+                smsClosed ? 'Push via robocall.' : 'Push via texts.',
               ),
             },
           ]),
@@ -545,8 +543,8 @@ const buildTimeline = (
         date: electionDate,
         milestone: 'Election Day, polls open; absentee ballots due',
         notes: smsClosed
-          ? 'All hands on deck; push via GOTV robocall campaigns.'
-          : 'All hands on deck; push via GOTV text and robocall campaigns.',
+          ? 'All hands on deck; push via GOTV robocalls.'
+          : 'All hands on deck; push via GOTV texts and robocalls.',
       },
     ]
 
@@ -709,7 +707,7 @@ const buildBudgetBreakdown = (
       ? []
       : [
           {
-            category: 'Text campaigns',
+            category: 'Texts',
             amount: formatDollars(budget.textCost),
             rationale: `60% of your ${contactGoal.toLocaleString(
               'en-US',
@@ -719,7 +717,7 @@ const buildBudgetBreakdown = (
           },
         ]),
     {
-      category: 'Robocall campaigns',
+      category: 'Robocalls',
       amount: formatDollars(budget.robocallCost),
       rationale: `20% of your ${contactGoal.toLocaleString(
         'en-US',

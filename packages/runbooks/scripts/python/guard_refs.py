@@ -1,4 +1,4 @@
-"""What a source file references, for the pre-merge governance guard (DATA-2432).
+"""What a source file references, for repo_snapshot.py's scheduled event-reach reporting.
 
 Counts the two ways omni fires an event: the quoted name and the EVENTS key path. Built
 from the 2026-10-01 backtest's strict counter. A line-by-line reader misses a key path

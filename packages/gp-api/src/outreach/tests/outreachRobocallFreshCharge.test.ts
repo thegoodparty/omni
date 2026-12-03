@@ -130,6 +130,11 @@ describe('OutreachRobocallFreshChargeService.chargeUncollectable', () => {
         robocallId: outreachId,
         paymentMethodId: 'pm_1',
         customerId: 'cus_1',
+        metadata: {
+          outreachId: String(outreachId),
+          userId: String(service.user.id),
+          campaignId: String(campaign.id),
+        },
       }),
     )
     const satellite = await readSatellite(outreachId)

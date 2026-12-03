@@ -26,8 +26,8 @@
 //     raise it in the same PR with a note saying why.
 //   - restyledComponents: raise it only to copy an earlier screen's restyled
 //     solution for the same job (section 7, step 1), with a note naming the
-//     screen you copied, or for an exception the team granted in
-//     #tmp-design-agent, with a note giving its end date. Raise it by the
+//     screen you copied, or for an exception recorded in Part 4 of
+//     docs/product-design-gaps.md, with a note giving its end date. Raise it by the
 //     number you add, and propose the component fix as section 7 says.
 //   - List every restyled component with `--list-restyled`.
 //
@@ -42,12 +42,22 @@ const BASELINES = {
   // +1: ImportedInFilter's View all pill copies PrecinctFilter's
   // (section 7, step 1).
   rawElements: 135,
-  hexClasses: 25,
+  hexClasses: 24,
   lucideImporters: 62,
   // 2026-11-11: initial baseline, measured on main.
   // +1: ImportedInFilter's Select all link copies VoterFileStep's group
   // heading (section 7, step 1).
-  restyledComponents: 479,
+  // +3: GateSurface's dialog (rounded corners, title and description type)
+  // copies the restyle GateExplainerModal's own dialog already carries
+  // (section 7, step 1). Both draw the same gate, so the Dialog fix covers
+  // both. ENG-11762 counted +2 against its base; on main it is three
+  // components (DialogContent, DialogTitle, DialogDescription).
+  // SidebarInset's bg-muted in DashboardLayout is the layout's page surface
+  // (docs/product-design.md section 9).
+  // +1: TaskDueDate's tappable due date copies PollQuestionStep's inline
+  // link Button (section 7, step 1). The fix for both is an inline link size
+  // on Button.
+  restyledComponents: 477,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

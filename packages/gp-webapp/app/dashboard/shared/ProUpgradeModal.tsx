@@ -5,12 +5,19 @@ import H1 from '@shared/typography/H1'
 import Body2 from '@shared/typography/Body2'
 import { Button } from '@styleguide'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { FREE_TEXTS_OFFER } from '../outreach/constants'
 import { EVENTS, trackEvent, buildTrackingAttrs } from 'helpers/analyticsHelper'
 import { useEffect } from 'react'
 import { useCampaign } from '@shared/hooks/useCampaign'
 import { useUser } from '@shared/hooks/useUser'
+import { useContextualPlanPitch } from 'app/dashboard/shared/plan/usePlanPitch'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
+import { ProGateDialog } from 'app/dashboard/outreach/v2/gate/ProGateDialog'
+import {
+  EXPLAINER_COPY,
+  generalGateTitle,
+} from 'app/dashboard/outreach/v2/gate/gateCopy'
 import {
   proUpgradeHref,
   type ProUpgradeSource,
@@ -50,7 +57,8 @@ export function ProUpgradeModal({
   defaultTrackingEnabled = false,
   trackingAttrs = {},
   source = 'direct',
-}: ProUpgradeModalProps): React.JSX.Element {
+}: ProUpgradeModalProps): React.JSX.Element | null {
+  const router = useRouter()
   const [user] = useUser()
   const [campaign] = useCampaign()
   const sessionCount = user?.metaData?.sessionCount || 0
@@ -60,6 +68,7 @@ export function ProUpgradeModal({
   const viablityScore = vendorP2v?.viability?.score || 0
   const { smsCompliance } = useSmsCompliance()
   const smsClosed = smsCompliance === 'closed'
+  const planPitch = useContextualPlanPitch()
 
   let title: string,
     description: string,
@@ -164,8 +173,10 @@ export function ProUpgradeModal({
       break
   }
 
+  // Waits for the pricing flag too: until it settles the popup renders
+  // nothing, and Shown must count what the candidate saw.
   useEffect(() => {
-    if (open) {
+    if (open && planPitch.ready) {
       trackEvent(EVENTS.ProUpgrade.Modal.Shown, {
         sessionCount,
         viablityScore,
@@ -173,7 +184,7 @@ export function ProUpgradeModal({
         path: window.location.pathname,
       })
     }
-  }, [open])
+  }, [open, planPitch.ready])
 
   const handleClose = (): void => {
     if (defaultTrackingEnabled) {
@@ -204,6 +215,51 @@ export function ProUpgradeModal({
     } else if (onClose) {
       onClose()
     }
+  }
+
+  // Leaving for the plans page must dismiss the auto-popup the same way the
+  // primary CTA does, or it reopens over the plans page.
+  const handleSeeAllPlansClick = (): void => {
+    if (onUpgradeLinkClick) {
+      onUpgradeLinkClick()
+    } else if (onClose) {
+      onClose()
+    }
+  }
+
+  // Until the pricing flag settles, rendering would flash the legacy $10
+  // checklist before the gate replaces it.
+  if (!planPitch.ready) return null
+
+  // Flag on, the popup is the same Pro pitch as the in-flow gates, one pitch
+  // for every session tier. `variant` still names the tier on the events.
+  if (planPitch.enabled) {
+    const joinLabel = EXPLAINER_COPY.planCtaJoin(
+      planPitch.name,
+      planPitch.price,
+    )
+    const handleJoin = (): void => {
+      handleUpgradeLinkClick()
+      router.push(
+        proUpgradeHref(
+          { source, channel: 'generic', cta: joinLabel },
+          { plan: planPitch.plan },
+        ),
+      )
+    }
+    return (
+      <ProGateDialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) handleClose()
+        }}
+        channel="general"
+        title={generalGateTitle(planPitch.name)}
+        ctaLabel={joinLabel}
+        onJoin={handleJoin}
+        onSeeAllPlans={handleSeeAllPlansClick}
+      />
+    )
   }
 
   return (

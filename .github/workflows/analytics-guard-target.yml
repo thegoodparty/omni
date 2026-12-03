@@ -1,0 +1,66 @@
+name: Analytics guard from main
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+
+permissions: {}
+
+concurrency:
+  group: analytics-guard-target-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    name: Analytics Intent
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Evaluate Analytics Intent
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "refs/pull/$PR/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          policy=()
+          if grep -q -e '--policy-base' scripts/analytics-governance/governance-guard.ts; then
+            policy=(--policy-base "$GITHUB_SHA")
+          fi
+          npm ci --workspaces=false --ignore-scripts --no-audit
+          npx --no-install tsx scripts/analytics-governance/governance-guard.ts check \
+            --base "$base" --head "$HEAD_SHA" "${policy[@]}" --markdown "$RUNNER_TEMP/guard.md" \
+            --summary "$RUNNER_TEMP/guard-full.md"
+      - name: Publish Analytics Intent Findings
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "$RUNNER_TEMP/guard.md" ]; then
+            echo 'The analytics guard could not evaluate this PR.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cat "$RUNNER_TEMP/guard-full.md" >> "$GITHUB_STEP_SUMMARY"
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- analytics-guard -->"))) | .id' | awk 'NR==1 {print}')
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -F body=@"$RUNNER_TEMP/guard.md" >/dev/null
+          elif grep -qE '^\*\*(Warnings|Blocks merge)\*\*$' "$RUNNER_TEMP/guard.md"; then
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/guard.md"
+          fi

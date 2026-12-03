@@ -24,7 +24,7 @@ PY = Path(__file__).resolve().parent
 sys.path.insert(0, str(PY))
 
 import event_reach as er  # noqa: E402
-import governance_guard as gg  # noqa: E402
+import repo_snapshot as rs  # noqa: E402
 
 SURFACE_TAG = "surface:"
 ACTIONABLE = frozenset({"moved", "moved_then_quiet", "stale_area_name"})
@@ -193,7 +193,7 @@ def load_signals(names: Sequence[str], reaches: Mapping[str, er.Reach], areas: e
 
 
 def _git(*args: str) -> str:
-    return subprocess.run(["git", "-C", str(gg.REPO_ROOT), *args], capture_output=True,
+    return subprocess.run(["git", "-C", str(rs.REPO_ROOT), *args], capture_output=True,
                           text=True, check=True).stdout
 
 
@@ -357,8 +357,8 @@ def dispose(state: dict, event: str, disposition: str, reason: str, today: str, 
 
 
 def run(no_signals: bool, today: str) -> dict:
-    snap = gg.build_snapshot(gg.WorkTree(gg.REPO_ROOT))
-    idx = er.ReachIndex(snap, gg._resolve)
+    snap = rs.build_snapshot(rs.WorkTree(rs.REPO_ROOT))
+    idx = er.ReachIndex(snap, rs.resolve)
     reaches = idx.reach_all()
     explorer = json.loads(EXPLORER.read_text())
     events = {e["event_type"]: e for e in explorer.get("events") or []}

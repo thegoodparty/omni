@@ -96,7 +96,7 @@ Each component entry below carries an `Owner:` line.
 - **Fixes ready now, by product zone** (one developer per zone, so PRs don't
   collide): every gap with no pending component, the hardcode rows in
   `product-design-gaps-locations.md`, adopting A-01 to A-06, and the product
-  bugs. Inside a zone, wave 1 first.
+  bugs. Inside a zone, wave 1 first. Briefings goes first.
 - **Fixes after a component lands:** a gap that names a design-owned
   component waits for it, then is fixed in the zone's package.
 - **Visual tests:** screenshot tests for the reference screens (§13) in CI,
@@ -320,6 +320,7 @@ screens at once.
 - **G-132** Door knocking: the Serve entry point.
 - **G-133** Polls: topics from priorities (needs a decision first).
 - **G-134** Outreach: the history heading and caption.
+- **G-135** Overlays: one drawer height on a phone.
 
 ## How to use this file
 
@@ -392,8 +393,9 @@ record.
   drawer on mobile.
 - **Now:** a confirmation of something the user did that can't be undone or
   loses unsaved work is an `AlertDialog`, centered at every width, two
-  buttons stacked with the primary on top. A dialog is for a short input and
-  stays a bottom drawer below 1024px, with the drawer's 608px column.
+  buttons stacked with the primary on top. A dialog is for a short input: a
+  bottom drawer below 1024px, with the drawer's 608px column, and 92dvh when
+  it scrolls or has several fields (`product-design.md` §3, temporary).
   Stacked buttons put the primary on top everywhere.
 - **Why:** a confirmation stretched into a full-width drawer on a tablet
   reads worse than the small centered alert the outreach flows already use
@@ -786,7 +788,7 @@ record.
 - **Proposal:** keep these prompts; they're how the product asks for an
   upgrade or missing details. Bring them onto one look: either the
   styleguide `Dialog` and `Drawer` as they ship, or one prompt component
-  proposed in #tmp-design-agent. Don't remove any of them as part of this.
+  proposed in #design-system-changes. Don't remove any of them as part of this.
 - **Status:** open · ClickUp: —
 
 ### G-74 Reference screens break the rules they're cited for
@@ -977,7 +979,7 @@ record.
   `EmptyState` 16px, `DialogTitle` 18px, `AlertDialogTitle` and
   `DrawerTitle` 20px, the flow step title (24px) is nowhere in the
   styleguide. The rulebook's scale by role (§8) needs tokens or a `Heading`
-  component behind it; propose it in #tmp-design-agent.
+  component behind it; propose it in #design-system-changes.
 - **Status:** open · ClickUp: —
 
 ### G-67 File drop zones are built five ways
@@ -2426,6 +2428,40 @@ the same ID.
   empty-wording reference.
 - **Status:** open · ClickUp: —
 
+### G-135 Drawers on a phone open at different heights
+
+- **Rule:** §3 one shared responsive component; on a phone a drawer that
+  scrolls or holds several fields opens at 92dvh (temporary)
+- **What the user sees:** the same kind of panel stops at a different place on
+  the screen depending on where it was opened, so the page behind shows a
+  thin strip in one flow and a fifth of the screen in the next.
+- **Where:** 92dvh in door knocking and phone banking
+  (`dashboard/door-knocking/native/RecordKnockStepForm.tsx:174`,
+  `dashboard/door-knocking/native/useSheetSnap.ts:79`,
+  `dashboard/outreach/phone-banking/[listId]/PhoneBankingOutcomeStepForm.tsx:144`,
+  `dashboard/outreach/phone-banking/[listId]/PhoneBankingEntryPanel.tsx:321`)
+  and import contacts (`dashboard/contacts/crm/import/ChangeMatchDialog.tsx:135`,
+  `dashboard/contacts/crm/import/SkippedRows.tsx:224`); 92vh in
+  `dashboard/briefings/components/notes-intake/AddNotesDialog.tsx:480`; 90vh in
+  `shared/ui/ModalOrDrawer.tsx:58`, `shared/utils/Modal.tsx:47` and
+  `onboarding/shared/ScheduleModal.tsx:38`; 85vh or 85dvh in
+  `shared/annotations/review/ReviewSurface.tsx:228`,
+  `dashboard/briefings/components/annotations/AnnotationSurfaceSheet.tsx:154`,
+  `dashboard/priorities/[priorityId]/components/PriorityWorkspace.tsx:793`,
+  `dashboard/outreach/v2/OutreachAssignModal.tsx:119` and
+  `dashboard/ordinances/components/DraftDetail.tsx:955`; 85dvh in
+  `dashboard/door-knocking/native/PersonSheet.tsx:406` with the issue capture
+  flag off; 80vh in `dashboard/website/editor/components/EditSection.tsx:65`
+  and the styleguide `Drawer` default
+  (`packages/styleguide/src/components/ui/drawer.tsx:147`). The chats
+  (`AiChatSurface.tsx`, `ChiefOfStaffChatSurface.tsx`) are left out: they
+  become pages (§3).
+- **Proposal:** one full height, 92dvh, the height door knocking and phone
+  banking already share, set by the Drawer itself (a size option, then C-01)
+  instead of a `className` on each call site. Short drawers that fit without
+  scrolling keep their content height.
+- **Status:** open · ClickUp: —
+
 ### Product bugs seen during the visual pass
 
 Not design gaps; listed so they reach the right team. All but the first are
@@ -2492,8 +2528,10 @@ A list of proposals, not rules. Before proposing a component (section 7 of
 its entry; if it was rejected, don't propose it again. A new proposal gets the
 next free C-ID and status `proposed`.
 
-- **Status:** `proposed` until the team decides in #tmp-design-agent, then
-  `approved`, `rejected: <why, in one line>` or `exception until <date>`.
+- **Status:** `proposed` until the designer decides in the same PR
+  (`product-design.md` §7), then `approved by <name> <date>`,
+  `rejected: <why, in one line>` or `exception until <date>`. An objection in
+  #design-system-changes changes it in a fast-follow PR.
 - **Exception:** a one-time allowance with an end date. Every open exception
   is tracked to zero.
 - **Approved:** once the component ships in the styleguide, set the status
@@ -2508,8 +2546,10 @@ next free C-ID and status `proposed`.
   dates, website sunset), a picker. A bottom drawer below 1024px with the
   styleguide's 608px column, a dialog from 1024px, with the same header
   (title, description), body and footer slots at both widths, a visible
-  close button, Back closing it, full height when it holds an `Input` or
-  `Textarea`, and buttons stacked with the primary on top when they stack.
+  close button, Back closing it, 92dvh below 1024px when its content
+  scrolls or holds several fields or a `Textarea` (`product-design.md` §3,
+  temporary), and
+  buttons stacked with the primary on top when they stack.
   Confirmations stay `AlertDialog` (C-14).
 - **Replaces today:** `shared/utils/Modal.tsx`, `shared/utils/ResponsiveModal.tsx`,
   `shared/ui/ModalOrDrawer.tsx` (switches at 768px), local `useIsMobile`
@@ -2675,9 +2715,10 @@ next free C-ID and status `proposed`.
   step title, 20 large heading, 18 overlay title, 16 page and section title,
   14 body and card title, 12 badge, with headings at 600. Styleguide titles
   move onto it: `DrawerTitle` and `AlertDialogTitle` 20 to 18px,
-  `ContentCard` title 18 to 14px, overlay descriptions 16 to 14px. Add the
-  matching classes to the prototype CSS (`gp-ui.css`), which defaults to
-  16px today.
+  `ContentCard` title 18 to 14px, overlay descriptions 16 to 14px.
+  `gp-design` prototypes render the styleguide components, so they follow
+  with no extra change; add the matching classes to the `ux-review-options`
+  prototype CSS (`gp-ui.css`), which defaults to 16px today.
 - **Replaces today:** `@shared/typography` and hand-picked `text-*` sizes on
   titles.
 - **Also (audit 2026-11-12):** `onboarding/components/OnboardingFlow.tsx:1393`, `sign-up/SignUpForm.tsx:248`, `dashboard/chief-of-staff/components/TaskStack.tsx:403`, `dashboard/chief-of-staff/components/chat/ChiefOfStaffChatBody.tsx:2032`, and 23 more, see `product-design-gaps-locations.md`.
@@ -2746,7 +2787,8 @@ next free C-ID and status `proposed`.
 - **Replaces today:** `bg-[#f5f5f5]` in `DashboardLayout`; the slightly different grays a token renders outside a styleguide component.
 - **Also (audit 2026-11-12):** `dashboard/shared/DashboardLayout.tsx:192`. See `product-design-gaps-locations.md`.
 - **Exists in DS?** Partly: the tokens exist only inside `[data-slot]`.
-- **Priority:** high · **Status:** proposed · ClickUp: —
+- **Decided (2026-11-30, #4088):** no separate canvas token. The page is `bg-muted`, and `muted` is one gray (#f5f5f5, `--base-muted`) inside and outside components. The other neutral tokens at `:root` are still open.
+- **Priority:** high · **Status:** in progress · ClickUp: —
 - **Owner:** design, now
 
 ### C-22 StatusText tones that pass contrast
@@ -2968,9 +3010,178 @@ next free C-ID and status `proposed`.
 - **Replaces today:** gp-admin's Radix-themes `PhoneMessagePreview`.
 - **Exists in DS?** No.
 - **Priority:** medium · **Status:** proposed; implementation approved by
-  Tomer for ENG-11639, team decision pending in #tmp-design-agent ·
+  Tomer for ENG-11639, designer decision pending ·
   ClickUp: ENG-11641
 - **Owner:** developers (design reviews the component PR)
+
+### C-43 Button ghost in primary and destructive
+
+- **Solves:** G-12 (quiet blue and red actions restyled through className).
+- **Job:** a quiet action in the primary or destructive color, like
+  Regenerate or Remove. `Button` variants `ghostPrimary` and
+  `ghostDestructive` take the same color token as the filled `default` and
+  `destructive` buttons, as text with a light hover tint.
+- **Replaces today:** `ghost` or `link` with a color className in
+  `dashboard/contacts/crm/lists/ListCard.tsx:154`,
+  `dashboard/contacts/crm/lists/ListsIndex.tsx:89`,
+  `dashboard/contacts/crm/recommended/RecommendedVoterListCard.tsx:82`,
+  `dashboard/contacts/crm/lists/CitizensPanelListCard.tsx:47`,
+  `dashboard/door-knocking/native/createFlow/WhoStep.tsx:205`,
+  `dashboard/pro-upgrade/components/EinHowToCollapsible.tsx:109`,
+  `dashboard/outreach/v2/OutreachDetailsDrawer.tsx:785` and `:1039`,
+  `dashboard/shared/testMode/TestModeSheet.tsx:456`, and Regenerate in
+  `dashboard/outreach/v2/email/EmailWriteStep.tsx:430`. Each moves when its
+  screen is next touched; the email editor uses it first.
+- **Exists in DS?** Partly (`ghost` exists only in `tertiary-dark`).
+- **Priority:** medium · **Status:** approved by Eugene 2026-11-25 · ClickUp: —
+- **Owner:** design
+
+### C-44 Button ghost in muted text
+
+- **Solves:** G-12 (quiet muted actions restyled through className).
+- **Job:** a quiet tool beside the content, like Add photo, the merge-tag
+  buttons or Improve with AI, in muted text so it does not compete with what
+  the user is writing. `Button` variant `ghostMuted` is `ghost` with
+  `text-muted-foreground`, and the same hover tint and focus ring as `ghost`.
+- **Replaces today:** `ghost` with `className="text-muted-foreground"` in
+  `dashboard/outreach/v2/email/EmailWriteStep.tsx:351`, `:370`, `:542`,
+  `:566` and `:644`, `dashboard/outreach/v2/email/EmailLookStep.tsx:150`,
+  `dashboard/outreach/v2/sms/SmsComposeStep.tsx:673`,
+  `dashboard/outreach/v2/robocall/RobocallComposeStep.tsx:263`,
+  `dashboard/outreach/v2/phone-banking/ScriptStep.tsx:241`,
+  `dashboard/outreach/v2/poll/PollQuestionStep.tsx:289`,
+  `dashboard/outreach/v2/social/ComposeStep.tsx:189` and
+  `dashboard/door-knocking/native/createFlow/TalkingPointsStep.tsx:177`. Each
+  moves when its screen is next touched; the email editor uses it first.
+- **Exists in DS?** Partly (`ghost` exists only in `tertiary-dark`).
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-01 · ClickUp: —
+- **Owner:** design
+
+### C-45 HeightTransition
+
+- **Solves:** a block that changes height with its content (text wraps, a
+  photo or button is added) makes everything below it jump.
+- **Job:** wrap the block so its height eases to the new one in 250ms
+  ease-out, the timing of Collapsible and Accordion, and what follows glides.
+  Only a height change at the same width animates; it does nothing for
+  someone who asked for reduced motion. Showing and hiding a section stays
+  with Collapsible and Accordion, and fading in or out uses the
+  `animate-in fade-in-0` / `animate-out fade-out-0` classes Dialog and Drawer
+  already use.
+- **Props:** none beyond a `div`'s; it wraps the block that changes.
+- **Where it's needed** (today these jump; nothing animates them). Paths
+  under `packages/gp-webapp/app/dashboard/`:
+  - An AI draft lands in a `TokenField`, which grows with its text (first
+    draft, Regenerate, a tone, Improve with AI): `outreach/v2/sms/SmsComposeStep.tsx:608`,
+    `outreach/v2/robocall/RobocallComposeStep.tsx:223`,
+    `outreach/v2/poll/PollQuestionStep.tsx:240`,
+    `outreach/v2/phone-banking/ScriptStep.tsx:210`,
+    `outreach/v2/social/ComposeStep.tsx:152` and
+    `door-knocking/native/createFlow/TalkingPointsStep.tsx:152`. Once it
+    lands, the controls under the field (format bar, Regenerate, Improve, the
+    mic, counters and notes) glide to their new place.
+  - An image is added or removed: `outreach/v2/sms/SmsComposeStep.tsx:484`
+    and `outreach/v2/poll/PollImageDropzone.tsx:66`. The message or question
+    field below glides.
+  - The email editor, where a photo, a button or a paragraph is added and the
+    draft lands, as Olly asked on 2026-11-30. It uses it first; each other
+    place moves when its screen is next touched.
+- **Exists in DS?** No: Collapsible and Accordion animate only their own open
+  and close.
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-01 · ClickUp: —
+- **Owner:** design
+
+### C-46 Textarea and TokenField text styles
+
+- **Solves:** text typed in place on what it edits (the email letter
+  editor's headline, message, subject and signature) sized through
+  `className` on a seamless field.
+- **Job:** `textStyle` on `Textarea` and `TokenField` sets that text's own
+  size, line height and weight at every width (the page decides wide or
+  narrow, not the viewport) and drops the field's fill so the surface shows:
+  `headingLarge` 24/32 semibold, `heading` 20/28 semibold, `body` 16/26,
+  `bodyStrong` 16/24 semibold, `small` 14/20, `smallStrong` 14/24 semibold.
+- **Replaces today:** the letter editor's `font-semibold` wrappers and the
+  prototype's `!text-2xl leading-8` overrides
+  (`dashboard/outreach/v2/email/EmailLetterWriteStep.tsx`).
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
+
+### C-47 RadioGroupItem swatch
+
+- **Solves:** a color picked from swatches, drawn as radios restyled
+  through `className` or as filter pills.
+- **Job:** `RadioGroupItem` `variant="swatch"` with the color as `swatch`:
+  a 24px dot in a 44px target, checked as a 2px primary ring with a white
+  gap, focus as the radio's own ring. The name goes in `aria-label`.
+- **Replaces today:** the letter editor's color popover
+  (`dashboard/outreach/v2/email/EmailLetterWriteStep.tsx`), which used
+  `FilterPill`s with a dot inside.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
+
+### C-48 IconButton ghost in muted text
+
+- **Solves:** the mic beside Improve with AI in `tertiary-dark` while the
+  tools next to it are muted (C-44).
+- **Job:** `IconButton` variant `ghostMuted`, the icon twin of `Button`
+  `ghostMuted`.
+- **Replaces today:** the `ghost` mics beside muted tools, such as
+  `dashboard/outreach/v2/email/EmailWriteStep.tsx:665` and
+  `dashboard/outreach/v2/sms/SmsComposeStep.tsx:691`; the letter editor uses
+  it first, and each other one moves when its screen is next touched.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
+
+### C-49 Button inline size
+
+- **Solves:** link buttons sized with `className="h-auto px-1"` (Undo, the
+  Review summary's value links, Change).
+- **Job:** `Button` `size="inline"`: small text, no fixed height and a 4px
+  inset, so a link at the end of a row ends on the same edge as a plain
+  value beside it.
+- **Replaces today:** `className="h-auto px-1"` in
+  `dashboard/outreach/v2/email/EmailReviewStep.tsx` (the original layouts'
+  Change link); the letter's Review and editor use it first.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
+
+### C-50 Skeleton shimmer
+
+- **Solves:** an AI draft whose skeleton lines only pulse faintly, so it
+  reads as stuck rather than being written.
+- **Job:** `Skeleton` `variant="shimmer"`: a light band sweeps across the
+  gray shape, the same motion and keyframes as `.text-shimmer`, for content
+  AI is writing now. The default pulse stays for content being fetched. No
+  motion with reduced motion.
+- **Replaces today:** nothing; the letter editor's drafting lines use it
+  first.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
+
+### C-51 PhoneFrame
+
+- **Solves:** an email (or any screen) shown "on a phone" with no phone
+  around it, while the only phone in the styleguide is welded to the
+  messages app inside `PhoneMessagePreview`.
+- **Job:** `PhoneFrame`: the prototype's light schematic phone (thin outline,
+  status bar, 375 by 812), its content scrolling inside the screen, with
+  optional `header` and `footer` slots pinned around it. The screen is muted
+  grey by default, so white content stays a separate layer from the frame on
+  a white page; a caller's tint (the email's) replaces it.
+- **Replaces today:** the letter editor's Phone tab, which showed the email
+  at 375px with no frame. A later candidate: `PhoneMessagePreview` could draw
+  its messages app inside it (its contact bar as `header`, the composer as
+  `footer`), so the product has one phone; left as it is for now, since that
+  changes the text preview's look.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
 
 ## Existing DS components to adopt
 

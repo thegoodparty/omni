@@ -5,7 +5,9 @@ import { StateTransitionsModule } from '@/testFixtures/stateTransitions.module'
 import { Module } from '@nestjs/common'
 import { TestModeGuard } from './guards/TestMode.guard'
 import { TestModeService } from './services/testMode.service'
+import { TestModeCivicPanelService } from './services/testModeCivicPanel.service'
 import { TestModeController } from './testMode.controller'
+import { TestModeAccessController } from './testModeAccess.controller'
 
 @Module({
   imports: [
@@ -14,7 +16,7 @@ import { TestModeController } from './testMode.controller'
     PersonProfilesModule,
     StateTransitionsModule,
   ],
-  controllers: [TestModeController],
-  providers: [TestModeService, TestModeGuard],
+  controllers: [TestModeAccessController, TestModeController],
+  providers: [TestModeService, TestModeCivicPanelService, TestModeGuard],
 })
 export class TestModeModule {}

@@ -83,6 +83,8 @@ export const PhoneBankingCreateSchema = z
     // The Campaign Manager card this list was started from. Win carries the
     // key alone: its card puts out no priority check.
     proposalKey: z.string().uuid().optional(),
+    // The saved draft this list was finished from; deleted once it builds.
+    sourceDraftOutreachId: z.number().int().positive().optional(),
   })
   .strict()
   .refine(questionMatchesPurpose.check, questionMatchesPurpose.params)
@@ -99,6 +101,7 @@ export const ServePhoneBankingCreateSchema = z
     voterFileFilterId: z.number().int().positive(),
     purpose: ServePhoneBankingPurposeSchema,
     communityInputQuestion: communityInputQuestionSchema,
+    sourceDraftOutreachId: z.number().int().positive().optional(),
   })
   .extend(ProposalLinkSchema.shape)
   .strict()
