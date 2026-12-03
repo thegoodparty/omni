@@ -7,6 +7,7 @@ import { render } from 'helpers/test-utils/render'
 import { api, mswServer } from 'helpers/test-utils/api-mocking'
 import type { OutreachDetail } from '@goodparty_org/contracts'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
+import { composePollMessage } from './pollCompose.util'
 import { PollFlow } from './PollFlow'
 
 // No test here is about hover, and the pointer move user-event makes before
@@ -373,6 +374,40 @@ describe('PollFlow', () => {
       topic: 'housing',
       audience: { kind: 'list', voterFileFilterId: 41 },
     })
+  })
+
+  it('copies a sent poll onto its list with its question, drafting nothing', async () => {
+    render(
+      <PollFlow
+        open
+        onClose={vi.fn()}
+        onScheduled={vi.fn().mockResolvedValue(undefined)}
+        source="duplicate"
+        duplicateOf={{
+          message: composePollMessage(
+            'Should Main St. be repaved?',
+            'Jane Doe',
+            '',
+          ),
+          listId: 41,
+        }}
+      />,
+    )
+
+    await user.click(
+      await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
+    )
+    await screen.findByRole('textbox', { name: 'Poll question' })
+    expect(questionText()).toBe('Should Main St. be repaved?')
+    await throughQuestion()
+
+    await waitFor(() => expect(createBodies).toHaveLength(1))
+    expect(createBodies[0]).toMatchObject({
+      topic: 'custom',
+      question: 'Should Main St. be repaved?',
+      audience: { kind: 'list', voterFileFilterId: 41 },
+    })
+    expect(draftBodies).toHaveLength(0)
   })
 
   it('writes a fresh poll after the flow is closed and reopened', async () => {

@@ -1,3 +1,4 @@
+import type { OutreachDetail } from '@goodparty_org/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -1185,6 +1186,79 @@ describe('ConstituentOutreachPage — the row menu', () => {
     api.mock('GET /v1/outreach/serve', { status: 200, data: [row] })
     return [row]
   }
+
+  describe('polls', () => {
+    beforeEach(() => {
+      pollsFlag.enabled = true
+    })
+    afterEach(() => {
+      pollsFlag.enabled = false
+    })
+    const sentPoll = {
+      id: 91,
+      createdAt: '2026-08-30T00:00:00Z',
+      outreachType: 'poll',
+      name: 'Housing poll',
+      status: 'completed',
+    } as HistoryRow
+
+    it('copies a sent poll into the poll flow on who to poll', async () => {
+      api.mock('GET /v1/outreach/serve/:id', {
+        status: 200,
+        data: {
+          ...sentPoll,
+          message:
+            'Hi {{first_name}}, this is Jane Doe. Is rent too high? Reply STOP to opt out.',
+          voterFileFilterId: null,
+          imageUrl: null,
+        } as unknown as OutreachDetail,
+      })
+      render(<ConstituentOutreachPage outreaches={rows(sentPoll)} />)
+
+      await openRowMenu('Housing poll')
+      await user.click(
+        await screen.findByRole('menuitem', { name: 'Duplicate' }),
+      )
+
+      expect(
+        (await screen.findAllByText('Who are you polling?')).length,
+      ).toBeGreaterThan(0)
+    })
+
+    it('offers no Duplicate on a poll draft', async () => {
+      render(
+        <ConstituentOutreachPage
+          outreaches={rows({ ...sentPoll, status: 'draft' } as HistoryRow)}
+        />,
+      )
+
+      await openRowMenu('Housing poll')
+      expect(await screen.findByRole('menu')).toBeInTheDocument()
+      expect(
+        screen.queryByRole('menuitem', { name: 'Duplicate' }),
+      ).not.toBeInTheDocument()
+    })
+  })
+
+  it('offers no Duplicate on a poll while polls are off', async () => {
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 92,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'poll',
+          name: 'Parks poll',
+          status: 'completed',
+        } as HistoryRow)}
+      />,
+    )
+
+    await openRowMenu('Parks poll')
+    expect(await screen.findByRole('menu')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
 
   it('copies a door knocking campaign on the door knocking page', async () => {
     router.push?.mockClear()

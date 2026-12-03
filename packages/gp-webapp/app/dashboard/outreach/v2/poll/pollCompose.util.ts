@@ -12,6 +12,22 @@ export const pollIntro = (name: string, office: string): string =>
 
 export const pollFooter = OPT_OUT_LINE
 
+// A sent poll keeps only its composed text, so a copy cuts the question back
+// out. The intro is matched as this official writes it now; one sent under
+// another name or office drops its first sentence instead.
+export const pollQuestionFromMessage = (
+  message: string,
+  name: string,
+  office: string,
+): string => {
+  const body = message.endsWith(` ${pollFooter}`)
+    ? message.slice(0, -pollFooter.length - 1)
+    : message
+  const intro = `${pollIntro(name, office)} `
+  if (body.startsWith(intro)) return body.slice(intro.length).trim()
+  return body.replace(/^Hi .+?, this is .+?\.\s+/, '').trim()
+}
+
 export const composePollMessage = (
   question: string,
   name: string,

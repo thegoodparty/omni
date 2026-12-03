@@ -45,7 +45,11 @@ import {
 import { SmsReviewStep } from '../sms/SmsReviewStep'
 import { PollTopicStep } from './PollTopicStep'
 import { PollQuestionStep } from './PollQuestionStep'
-import { composePollMessage, pollIntro } from './pollCompose.util'
+import {
+  composePollMessage,
+  pollIntro,
+  pollQuestionFromMessage,
+} from './pollCompose.util'
 import {
   DEFAULT_POLL_TONE,
   SERVE_POLL_AUDIENCE_COPY,
@@ -104,6 +108,14 @@ interface PollFlowProps {
   savesDrafts?: boolean
   // A saved poll draft to reopen, landing on the step it was saved at.
   resumeDraft?: OutreachDetail | null
+  // A sent poll copied from its history row: its text, image and list. It
+  // opens on the audience step as a poll of the official's own words, and
+  // never touches the original row.
+  duplicateOf?: {
+    message: string
+    imageUrl?: string
+    listId?: number
+  } | null
   // Re-reads history once Exit has saved the draft.
   onDraftSaved?: () => Promise<void> | void
 }
@@ -210,6 +222,7 @@ export const PollFlow = ({
   source = 'outreach_page',
   savesDrafts = false,
   resumeDraft = null,
+  duplicateOf = null,
   onDraftSaved,
 }: PollFlowProps) => {
   const [user] = useUser()
@@ -513,6 +526,16 @@ export const PollFlow = ({
         : null
     draftStepRef.current = resumed?.step ?? 'question'
     setReachedQuestion(resumed !== null)
+    if (!resumed && duplicateOf) {
+      setTopic('custom')
+      setQuestion(
+        pollQuestionFromMessage(duplicateOf.message, senderName, positionName),
+      )
+      setImageUrl(duplicateOf.imageUrl)
+      setAudienceKind(duplicateOf.listId === undefined ? 'sample' : 'list')
+      setStepId('audience')
+      return
+    }
     if (!resumed) return
     setTopic(resumed.topic)
     setTone(resumed.tone)
@@ -522,7 +545,15 @@ export const PollFlow = ({
     setAudienceKind(resumed.audience.kind)
     setDate(resumedDate(resumed.scheduledLocalDate))
     setStepId(resumed.step)
-  }, [open, resetAudience, resetBiasCheck, discardCreate, resumeDraft])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    open,
+    resetAudience,
+    resetBiasCheck,
+    discardCreate,
+    resumeDraft,
+    duplicateOf,
+  ])
 
   // A reopened list draft selects its list once the lists settle. Declared
   // after the reset above so the selection lands on top of it.
@@ -531,7 +562,7 @@ export const PollFlow = ({
     resumeDraft?.draftState?.channel === 'poll' &&
     resumeDraft.draftState.audience.kind === 'list'
       ? resumeDraft.draftState.audience.voterFileFilterId
-      : undefined
+      : duplicateOf?.listId
   const { listsFetching, lists, onSelect: selectList } = audience
   useEffect(() => {
     if (!open) {
