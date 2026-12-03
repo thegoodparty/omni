@@ -87,7 +87,10 @@ replace; a text sends its image only when it changed. Exit with a draft saved
 saves once more and closes with a "Draft saved" toast, never "Discard
 changes?"; a save that fails keeps the flow open with "Couldn't save your
 draft. Try again." above the buttons. Leaving the page (a hidden tab, a route
-change) saves a draft that exists once more, so the last edit is kept. A text
+change, a reload or a closed tab) saves a draft that exists once more, so the
+last edit is kept: draft saves go with `keepalive` so the browser finishes one
+fired as the page unloads (not a save carrying an image, which can pass the
+64KB keepalive cap; email skips it for a letter that long). A text
 carries its planned day only once the schedule step was reached, and a text
 reopened with no planned day opens on its preview (with the preview flag on)
 rather than the schedule. It runs only while the candidate can

@@ -155,12 +155,16 @@ export const useChangeForwardTo = (serve: boolean) => {
 export const saveEmailDraft = async (
   serve: boolean,
   input: EmailDraftSave,
-): Promise<EmailDraft> =>
-  (
+): Promise<EmailDraft> => {
+  // keepalive lets a save fired as the page unloads finish, but the browser
+  // refuses a keepalive body over 64KB, so a long letter goes without it.
+  const options = { keepalive: JSON.stringify(input).length < 60_000 }
+  return (
     await (serve
-      ? clientRequest('POST /v1/outreach/serve/email', input)
-      : clientRequest('POST /v1/outreach/email', input))
+      ? clientRequest('POST /v1/outreach/serve/email', input, options)
+      : clientRequest('POST /v1/outreach/email', input, options))
   ).data
+}
 
 export const draftEmailWithAi = async (
   serve: boolean,

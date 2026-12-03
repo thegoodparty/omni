@@ -127,14 +127,16 @@ export const updateFlowDraft = async (
 ): Promise<boolean> => {
   try {
     await (isServe
-      ? clientRequest('PUT /v1/outreach/serve/drafts/:id', {
-          id: String(id),
-          ...payload,
-        })
-      : clientRequest('PUT /v1/outreach/drafts/:id', {
-          id: String(id),
-          ...payload,
-        }))
+      ? clientRequest(
+          'PUT /v1/outreach/serve/drafts/:id',
+          { id: String(id), ...payload },
+          { keepalive: true },
+        )
+      : clientRequest(
+          'PUT /v1/outreach/drafts/:id',
+          { id: String(id), ...payload },
+          { keepalive: true },
+        ))
     return true
   } catch (e) {
     console.error('error updating outreach draft', e)
