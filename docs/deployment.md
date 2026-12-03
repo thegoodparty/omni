@@ -482,13 +482,17 @@ The TypeScript evaluator and the list of active key-metric events come from the 
 branch. Only a changed protected event needs a designated Product or Analytics reviewer
 to approve the current head. The PR author cannot satisfy this check.
 
-Before requiring `Analytics Approval` on `main`, enable **Require review from Code Owners**
-in the `main` ruleset. `.github/CODEOWNERS` protects both merge workflows and their
-TypeScript code. Without this rule a PR could edit its workflow to report success.
-This ownership rule does not require code-owner review on ordinary event edits.
-Set `ANALYTICS_APPROVERS` to the comma-separated GitHub logins of the designated reviewers.
-Verify the check passes after an eligible approval and fails again after dismissal or a
-new commit, then add `Analytics Approval` to the required checks.
+`ANALYTICS_APPROVERS` is the comma-separated list of designated GitHub logins. Analytics
+Guard stays required; Analytics Approval is advisory until verified on a live PR.
+Both currently run base-branch code, but a PR can edit their Actions workflow. Normal PR
+review covers workflow changes; code-owner review is not required.
+
+The separate `Analytics Approval Prototype` check runs only for PR #4237. Its
+`pull_request_target` workflow is read from `main` and fetches the PR's Git objects
+without checking out or running PR code. A completed review-triggered run of the advisory
+workflow only requests a rerun; the prototype reads the actual reviews from GitHub.
+Verify that the prototype check appears on the test PR, clears after designated approval,
+and fails on dismissal or a new commit before replacing the advisory check.
 
 ### Dependency caching
 
