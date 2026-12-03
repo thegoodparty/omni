@@ -117,12 +117,17 @@ runtime it declares: `db`, `user` (scope `profile`), and `comments` (composer on
 
 ## Journey stages
 
-Events are grouped by the user journey dashboard's stages: acquisition, activation,
-retention, revenue, referral, results. Picking a stage shows its intro, its headline
-events and the product areas inside it, and narrows the events table to it, headline
-events first; picking one of those areas narrows further. Questions are not listed under
-a stage; they are reached by search. The product filter applies on top, and Win or Serve
-also keeps events tagged Shared, since those belong to both.
+Questions and events are grouped by the user journey dashboard's stages: acquisition,
+activation, retention, revenue, referral, results. Picking a stage shows its intro, its
+headline events, its questions, and then its product areas for browsing, and narrows the
+events table to it, headline events first; picking one of those areas narrows further.
+Each question card carries a Win or Serve label. The product filter applies to questions
+and events alike, and Win or Serve also keeps events tagged Shared, since those belong to
+both.
+
+- **A question the GP User Journey dashboard already shows links to it**, from the
+  hand-kept `DASHBOARD` map in the snapshot builder: "Answered on" when the dashboard
+  answers it from warehouse tables, "Partly shown on" when it covers part.
 
 - **A question's stage is declared on it**, as `stages:` in `monitored_events.yaml`. The
   registry rejects a question without one.
@@ -187,4 +192,4 @@ parses it. 11 of 22 resolve; DATA-2507 is the fix.
   the filing a declaration instead. The prefix stays as the fallback because it groups
   449 of 592 events with no tagging work; 99 events have no prefix at all and sit in
   "Uncategorised" until something tags them.
-- **`ANSWERS` and `USED_BY` in the snapshot builder are hand-kept.**
+- **`ANSWERS`, `DASHBOARD` and `USED_BY` in the snapshot builder are hand-kept.**

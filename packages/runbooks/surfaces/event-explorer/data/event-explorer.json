@@ -34070,6 +34070,11 @@
    "clickup_task": "86akjzakk",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": {
+    "section": "Revenue",
+    "full": false,
+    "url": "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+   },
    "surfaces": [
     {
      "label": "subscription_state_of_record",
@@ -34077,6 +34082,67 @@
      "instrumented_by": null,
      "key": null,
      "state": "gap"
+    }
+   ]
+  },
+  {
+   "id": "serve_reelection",
+   "question": "Do Serve users who run again get reelected more often?",
+   "also_answers": [],
+   "coverage": "uncovered",
+   "product": "serve",
+   "stages": [
+    "results"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "No event can answer this. It needs election results joined to Serve users who ran again.",
+   "caveats": "Same selection problem as usage_to_election_outcome if it leans on self-reported results; an external results feed joined on race id is the clean source.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": null,
+   "surfaces": [
+    {
+     "label": "external_results_feed",
+     "path": "packages/gp-api/src/campaigns/services/campaigns.service.ts",
+     "instrumented_by": null,
+     "key": null,
+     "state": "gap"
+    }
+   ]
+  },
+  {
+   "id": "serve_paid_outreach",
+   "question": "What share of officials pay for report-back texts or polls beyond the free tier?",
+   "also_answers": [],
+   "coverage": "uncovered",
+   "product": "serve",
+   "stages": [
+    "revenue"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "Payments are in Stripe already; the events only say which feature the money was for.",
+   "caveats": "A poll paid for from the Polls tab fires Payment - Completed with type New Serve Poll. Report-back purchases fire Report Back Sent once the text is handed off.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": null,
+   "surfaces": [
+    {
+     "label": "serve_poll_paid",
+     "path": "packages/gp-webapp/app/dashboard/polls/create/CreatePoll.tsx",
+     "instrumented_by": "Payment - Completed",
+     "key": "Payment - Completed",
+     "state": "dead"
+    },
+    {
+     "label": "report_back_paid",
+     "path": "packages/gp-api/src/outreach/services/outreachServeSmsPurchase.service.ts",
+     "instrumented_by": "Priorities - Report Back Sent",
+     "key": "Priorities - Report Back Sent",
+     "state": "dead"
     }
    ]
   },
@@ -34096,6 +34162,7 @@
    "clickup_task": "86akjzaec",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": null,
    "surfaces": [
     {
      "label": "value_prop_feature_identity",
@@ -34122,6 +34189,7 @@
    "clickup_task": "86ak20ama",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": null,
    "surfaces": [
     {
      "label": "campaign_plan_tracker",
@@ -34155,6 +34223,7 @@
    "clickup_task": "86akjz9jt",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": null,
    "surfaces": [
     {
      "label": "abandon_point",
@@ -34188,6 +34257,11 @@
    "clickup_task": "86akjzat6",
    "answer_url": "https://claude.ai/code/artifact/f9f3474a-d05f-4dcd-90da-bc9b2ee43aac",
    "answer_label": "Win engagement report (DATA-2247)",
+   "dashboard": {
+    "section": "Results",
+    "full": true,
+    "url": "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+   },
    "surfaces": [
     {
      "label": "self_reported_outcome",
@@ -34202,6 +34276,88 @@
      "instrumented_by": null,
      "key": null,
      "state": "gap"
+    }
+   ]
+  },
+  {
+   "id": "poll_results_report_back",
+   "question": "Do officials come back to read poll results, and do they report back to the people who answered?",
+   "also_answers": [],
+   "coverage": "partial",
+   "product": "serve",
+   "stages": [
+    "retention"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "Report Back Sent is wired but has never fired, and poll results views are dormant, so this starts near zero.",
+   "caveats": "Report Back Sent fires from gp-api after the report-back text is paid for. Priority results views count as reading results too.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": null,
+   "surfaces": [
+    {
+     "label": "poll_results_viewed",
+     "path": "packages/gp-webapp/app/dashboard/outreach/v2/poll/results/PollResultsPage.tsx",
+     "instrumented_by": "Polls - Poll Results Overview Viewed",
+     "key": "Polls - Poll Results Overview Viewed",
+     "state": "dead"
+    },
+    {
+     "label": "priority_results_viewed",
+     "path": "packages/gp-webapp/app/dashboard/priorities/[priorityId]/results/components/PriorityResultsView.tsx",
+     "instrumented_by": "Priorities - Results Viewed",
+     "key": "Priorities - Results Viewed",
+     "state": "live"
+    },
+    {
+     "label": "report_back_sent",
+     "path": "packages/gp-api/src/outreach/services/outreachServeSmsPurchase.service.ts",
+     "instrumented_by": "Priorities - Report Back Sent",
+     "key": "Priorities - Report Back Sent",
+     "state": "dead"
+    }
+   ]
+  },
+  {
+   "id": "panel_to_action",
+   "question": "Do officials with a fuller civic panel act more on what they hear, by reporting back and moving priorities forward?",
+   "also_answers": [],
+   "coverage": "partial",
+   "product": "serve",
+   "stages": [
+    "results"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "Panel size is server truth, but too few panels have filled to compare yet.",
+   "caveats": "Panel balance by group is not on any event; it would come from the database. Step changes include the agent's own moves, so keep only those after a send.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": null,
+   "surfaces": [
+    {
+     "label": "panel_milestone_reached",
+     "path": "packages/gp-api/src/managedPanelWaves/managedPanelWaveJob.service.ts",
+     "instrumented_by": "Contacts - Civic Panel Milestone Reached",
+     "key": "Contacts - Civic Panel Milestone Reached",
+     "state": "live"
+    },
+    {
+     "label": "report_back_sent",
+     "path": "packages/gp-api/src/outreach/services/outreachServeSmsPurchase.service.ts",
+     "instrumented_by": "Priorities - Report Back Sent",
+     "key": "Priorities - Report Back Sent",
+     "state": "dead"
+    },
+    {
+     "label": "priority_step_moved",
+     "path": "packages/gp-api/src/priorities/services/priorityStatus.service.ts",
+     "instrumented_by": "Priorities - Step State Changed",
+     "key": "Priorities - Step State Changed",
+     "state": "live"
     }
    ]
   },
@@ -34221,6 +34377,7 @@
    "clickup_task": "86akjz9fr",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": null,
    "surfaces": [
     {
      "label": "plan_artifact_displayed",
@@ -34275,6 +34432,11 @@
    "clickup_task": "86akjz9xb",
    "answer_url": "https://claude.ai/code/artifact/f9f3474a-d05f-4dcd-90da-bc9b2ee43aac",
    "answer_label": "Win engagement report (DATA-2247)",
+   "dashboard": {
+    "section": "Retention",
+    "full": false,
+    "url": "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+   },
    "surfaces": [
     {
      "label": "dashboard_visit",
@@ -34309,6 +34471,7 @@
    "clickup_task": "86akjzank",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": null,
    "surfaces": [
     {
      "label": "compliance_block_moment",
@@ -34349,6 +34512,11 @@
    "clickup_task": "",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": {
+    "section": "Activation",
+    "full": false,
+    "url": "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+   },
    "surfaces": [
     {
      "label": "onboarding_poll_sent",
@@ -34409,6 +34577,81 @@
    ]
   },
   {
+   "id": "serve_first_poll",
+   "question": "How many officials send their first poll, and how long after starting Serve?",
+   "also_answers": [],
+   "coverage": "partial",
+   "product": "serve",
+   "stages": [
+    "activation"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "Polls fired nothing in the last 30 days, so this reads zero until polls move to the shared outreach events.",
+   "caveats": "Polls - Poll Created fires from gp-api when a poll is made. A poll sent from the Polls tab fires only the generic Payment - Completed with type New Serve Poll (DATA-2611), and SMS Poll Sent stays red until eng migrates polls to outreach events (DATA-2630).",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": null,
+   "surfaces": [
+    {
+     "label": "poll_created",
+     "path": "packages/gp-api/src/outreach/outreachServePoll.controller.ts",
+     "instrumented_by": "Polls - Poll Created",
+     "key": "Polls - Poll Created",
+     "state": "live"
+    },
+    {
+     "label": "poll_scheduled",
+     "path": "packages/gp-webapp/app/dashboard/polls/create/CreatePoll.tsx",
+     "instrumented_by": "Polls - Schedule Poll Completed",
+     "key": "Polls - Schedule Poll Completed",
+     "state": "dead"
+    }
+   ]
+  },
+  {
+   "id": "priorities_to_plan",
+   "question": "How many priorities move from created to a ready plan?",
+   "also_answers": [],
+   "coverage": "partial",
+   "product": "serve",
+   "stages": [
+    "retention"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "Creation and step moves fire from gp-api. Plan Completed is wired but has never fired.",
+   "caveats": "Steps move from the agent's tool calls and from real sends, not only from the official, so a step change is not by itself an official action.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": null,
+   "surfaces": [
+    {
+     "label": "priority_created",
+     "path": "packages/gp-api/src/priorities/services/priorities.service.ts",
+     "instrumented_by": "Priorities - Priority Created",
+     "key": "Priorities - Priority Created",
+     "state": "live"
+    },
+    {
+     "label": "priority_step_moved",
+     "path": "packages/gp-api/src/priorities/services/priorityStatus.service.ts",
+     "instrumented_by": "Priorities - Step State Changed",
+     "key": "Priorities - Step State Changed",
+     "state": "live"
+    },
+    {
+     "label": "priority_plan_completed",
+     "path": "packages/gp-api/src/priorities/services/priorityStatus.service.ts",
+     "instrumented_by": "Priorities - Plan Completed",
+     "key": "Priorities - Plan Completed",
+     "state": "dead"
+    }
+   ]
+  },
+  {
    "id": "signup_onboarding_funnel",
    "question": "Of the people who start signup, how many complete signup, how many complete onboarding, and where do the rest stop?",
    "also_answers": [],
@@ -34424,6 +34667,11 @@
    "clickup_task": "86akjz92p",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": {
+    "section": "Activation",
+    "full": true,
+    "url": "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+   },
    "surfaces": [
     {
      "label": "signup_entry",
@@ -34464,6 +34712,11 @@
    "clickup_task": "86akjza5w",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": {
+    "section": "Activation",
+    "full": true,
+    "url": "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+   },
    "surfaces": [
     {
      "label": "pro_funnel_entry",
@@ -34504,6 +34757,11 @@
    "clickup_task": "86akjz989",
    "answer_url": "https://claude.ai/code/artifact/1b812614-a5e2-41cf-a3dc-cfe9bd100553",
    "answer_label": "Who uses Win (one-pager)",
+   "dashboard": {
+    "section": "Acquisition",
+    "full": true,
+    "url": "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+   },
    "surfaces": [
     {
      "label": "utm_capture",
@@ -34518,6 +34776,142 @@
      "instrumented_by": null,
      "key": null,
      "state": "gap"
+    }
+   ]
+  },
+  {
+   "id": "briefing_before_meetings",
+   "question": "Do officials open their briefing before each meeting, and does that habit last?",
+   "also_answers": [],
+   "coverage": "covered",
+   "product": "serve",
+   "stages": [
+    "retention"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "Briefing views are tracked; whether a view came before its meeting needs the meeting date from the database.",
+   "caveats": "Join Briefing Viewed to the meeting it covers in the product database. Agenda Created and Agenda Not Created are backend outcomes, not official actions.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": null,
+   "surfaces": [
+    {
+     "label": "briefing_viewed",
+     "path": "packages/gp-webapp/app/dashboard/briefings/components/TrackBriefingViewed.tsx",
+     "instrumented_by": "Briefing Assistant - Briefing Viewed",
+     "key": "Briefing Assistant - Briefing Viewed",
+     "state": "live"
+    },
+    {
+     "label": "agenda_submitted",
+     "path": "packages/gp-webapp/app/dashboard/briefings/components/UploadAgendaModal.tsx",
+     "instrumented_by": "Briefing Assistant - Agenda Submitted",
+     "key": "Briefing Assistant - Agenda Submitted",
+     "state": "live"
+    }
+   ]
+  },
+  {
+   "id": "civic_panel_heads_up",
+   "question": "Do officials post the social heads-up before their invites go out, and does it raise the join rate?",
+   "also_answers": [],
+   "coverage": "covered",
+   "product": "serve",
+   "stages": [
+    "activation"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "The heads-up is a Chief of Staff card, so it shows as Task Viewed and Task Action Taken with cardVariant managed_heads_up.",
+   "caveats": "Whether the post itself went out is not recorded; starting the card is the closest signal. Join rate comes from Civic Panel Membership Changed per wave.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": null,
+   "surfaces": [
+    {
+     "label": "heads_up_card_acted_on",
+     "path": "packages/gp-webapp/app/dashboard/chief-of-staff/components/TaskStack.tsx",
+     "instrumented_by": "Chief Of Staff - Task Action Taken",
+     "key": "Chief Of Staff - Task Action Taken",
+     "state": "live"
+    },
+    {
+     "label": "panel_member_joined",
+     "path": "packages/gp-api/src/contactInteraction/services/contactStatus.service.ts",
+     "instrumented_by": "Contacts - Civic Panel Membership Changed",
+     "key": "Contacts - Civic Panel Membership Changed",
+     "state": "live"
+    }
+   ]
+  },
+  {
+   "id": "civic_panel_fill",
+   "question": "How fast do civic panels fill, how many reach their goal, and how many stall once every textable resident has an invite?",
+   "also_answers": [],
+   "coverage": "covered",
+   "product": "serve",
+   "stages": [
+    "retention"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "gp-api records each wave, each status move and each milestone, so the fill curve is server truth.",
+   "caveats": "Milestone Reached fires once per panel per step. A stall shows as Status Changed to the exhausted state without Civic Panel Ready.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": null,
+   "surfaces": [
+    {
+     "label": "panel_wave_sent",
+     "path": "packages/gp-api/src/managedPanelWaves/managedPanelWaveJob.service.ts",
+     "instrumented_by": "Contacts - Civic Panel Wave Sent",
+     "key": "Contacts - Civic Panel Wave Sent",
+     "state": "live"
+    },
+    {
+     "label": "panel_milestone_reached",
+     "path": "packages/gp-api/src/managedPanelWaves/managedPanelWaveJob.service.ts",
+     "instrumented_by": "Contacts - Civic Panel Milestone Reached",
+     "key": "Contacts - Civic Panel Milestone Reached",
+     "state": "live"
+    },
+    {
+     "label": "panel_status_changed",
+     "path": "packages/gp-api/src/contacts/utils/managedPanelAnalytics.util.ts",
+     "instrumented_by": "Contacts - Civic Panel Status Changed",
+     "key": "Contacts - Civic Panel Status Changed",
+     "state": "live"
+    }
+   ]
+  },
+  {
+   "id": "serve_from_win",
+   "question": "How many Serve users came from Win after winning, and do they activate faster than officials who signed up fresh?",
+   "also_answers": [],
+   "coverage": "covered",
+   "product": "serve",
+   "stages": [
+    "acquisition"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "The Win history comes from the warehouse, not an event: one user row carries both the campaign and the Serve start.",
+   "caveats": "Join on user id in mart_analytics.user_journey: a Win campaign before first_serve_activated_at marks a Win graduate. Onboarding start is the event below; activation is the Serve activation date already on the journey row.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": null,
+   "surfaces": [
+    {
+     "label": "serve_onboarding_started",
+     "path": "packages/gp-webapp/app/serve/onboarding/ServeOnboardingFlow.tsx",
+     "instrumented_by": "Serve Onboarding - Welcome Viewed",
+     "key": "Serve Onboarding - Welcome Viewed",
+     "state": "live"
     }
    ]
   },
@@ -34539,6 +34933,7 @@
    "clickup_task": "86ak209gc",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": null,
    "surfaces": [
     {
      "label": "crm_wizard_voter_file",
@@ -34609,6 +35004,7 @@
    "clickup_task": "86ak207a4",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": null,
    "surfaces": [
     {
      "label": "crm_list_detail",
@@ -34637,6 +35033,11 @@
    "clickup_task": "86ak20ac5",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": {
+    "section": "Retention",
+    "full": false,
+    "url": "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+   },
    "surfaces": [
     {
      "label": "robocall_draft_created",
@@ -34712,6 +35113,11 @@
    "clickup_task": "86akjz9q0",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": {
+    "section": "Retention",
+    "full": true,
+    "url": "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+   },
    "surfaces": [
     {
      "label": "retention_activity_export",
@@ -34745,6 +35151,7 @@
    "clickup_task": "86akjz9dy",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": null,
    "surfaces": [
     {
      "label": "outreach_funnel_entry",
@@ -34777,6 +35184,130 @@
    ]
   },
   {
+   "id": "serve_monthly_retention",
+   "question": "Of officials active in a given month, how many are still active the next month, across their term?",
+   "also_answers": [],
+   "coverage": "covered",
+   "product": "serve",
+   "stages": [
+    "retention"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "The journey dashboard has Serve cohorts already; what it lacks is a Serve definition of active beyond sending outreach.",
+   "caveats": "Settle what active means for an official first: reading a briefing, acting on a task or reaching constituents. Term month comes from the term start date in onboarding.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": {
+    "section": "Retention",
+    "full": false,
+    "url": "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+   },
+   "surfaces": [
+    {
+     "label": "serve_home_task_viewed",
+     "path": "packages/gp-webapp/app/dashboard/chief-of-staff/components/TaskStack.tsx",
+     "instrumented_by": "Chief Of Staff - Task Viewed",
+     "key": "Chief Of Staff - Task Viewed",
+     "state": "live"
+    },
+    {
+     "label": "serve_briefing_viewed",
+     "path": "packages/gp-webapp/app/dashboard/briefings/components/TrackBriefingViewed.tsx",
+     "instrumented_by": "Briefing Assistant - Briefing Viewed",
+     "key": "Briefing Assistant - Briefing Viewed",
+     "state": "live"
+    }
+   ]
+  },
+  {
+   "id": "civic_panel_setup",
+   "question": "Of officials shown the civic panel invite, how many approve it, how many dismiss it, and how long after onboarding?",
+   "also_answers": [],
+   "coverage": "covered",
+   "product": "serve",
+   "stages": [
+    "activation"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "The invite runs value prop, invite, review, then submit or dismiss in the browser, and gp-api records the approval.",
+   "caveats": "Submitted fires in the browser and Invite Approved fires from gp-api when the approval lands; count approvals off the server event. Time since onboarding needs the Serve onboarding completion date.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": null,
+   "surfaces": [
+    {
+     "label": "civic_panel_invite_viewed",
+     "path": "packages/gp-webapp/app/dashboard/chief-of-staff/components/chat/managedPanelWidgets.tsx",
+     "instrumented_by": "Contacts - Civic Panel Invite Viewed",
+     "key": "Contacts - Civic Panel Invite Viewed",
+     "state": "live"
+    },
+    {
+     "label": "civic_panel_invite_dismissed",
+     "path": "packages/gp-webapp/app/dashboard/outreach/v2/sms/SmsFlow.tsx",
+     "instrumented_by": "Contacts - Civic Panel Invite Review Dismissed",
+     "key": "Contacts - Civic Panel Invite Review Dismissed",
+     "state": "live"
+    },
+    {
+     "label": "civic_panel_invite_approved",
+     "path": "packages/gp-api/src/contacts/services/managedCivicPanel.service.ts",
+     "instrumented_by": "Contacts - Civic Panel Invite Approved",
+     "key": "Contacts - Civic Panel Invite Approved",
+     "state": "live"
+    }
+   ]
+  },
+  {
+   "id": "serve_onboarding_funnel",
+   "question": "Of officials who start Serve onboarding, how many finish, and at which step do the rest stop?",
+   "also_answers": [],
+   "coverage": "covered",
+   "product": "serve",
+   "stages": [
+    "acquisition"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "Every onboarding step fires a Viewed and a Completed, so the funnel runs from Welcome to Net New Completed.",
+   "caveats": "Steps are term dates, you represent, priorities, pledge and confirm. Office and party designation steps only show for some officials, so measure them against the officials who saw them, not everyone who started.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": {
+    "section": "Activation",
+    "full": true,
+    "url": "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+   },
+   "surfaces": [
+    {
+     "label": "serve_onboarding_started",
+     "path": "packages/gp-webapp/app/serve/onboarding/serveOnboardingAnalytics.ts",
+     "instrumented_by": "Serve Onboarding - Welcome Viewed",
+     "key": "Serve Onboarding - Welcome Viewed",
+     "state": "live"
+    },
+    {
+     "label": "serve_pledge_completed",
+     "path": "packages/gp-webapp/app/serve/onboarding/ServeOnboardingFlow.tsx",
+     "instrumented_by": "Serve Onboarding - Pledge Completed",
+     "key": "Serve Onboarding - Pledge Completed",
+     "state": "live"
+    },
+    {
+     "label": "serve_onboarding_finished",
+     "path": "packages/gp-webapp/app/serve/onboarding/serveOnboardingAnalytics.ts",
+     "instrumented_by": "Serve Onboarding - Net New Completed",
+     "key": "Serve Onboarding - Net New Completed",
+     "state": "live"
+    }
+   ]
+  },
+  {
    "id": "post_upgrade_first_week",
    "question": "What do candidates do in the first week after upgrading, and does it predict whether they stay?",
    "also_answers": [],
@@ -34792,6 +35323,11 @@
    "clickup_task": "86akjzahp",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": {
+    "section": "Activation",
+    "full": false,
+    "url": "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+   },
    "surfaces": [
     {
      "label": "upgrade_timestamp",
@@ -34825,6 +35361,11 @@
    "clickup_task": "86akjz9b3",
    "answer_url": "",
    "answer_label": "",
+   "dashboard": {
+    "section": "Activation",
+    "full": false,
+    "url": "https://claude.ai/artifact/Muqv43EvauRnX31hXRRrZW"
+   },
    "surfaces": [
     {
      "label": "first_value_export",
@@ -34852,6 +35393,88 @@
      "path": "packages/gp-webapp/app/dashboard/website",
      "instrumented_by": "Candidate Website - Published",
      "key": "Candidate Website - Published",
+     "state": "live"
+    }
+   ]
+  },
+  {
+   "id": "civic_panel_door_and_call",
+   "question": "When a civic panel runs short, do officials use door knocking or calls to reach the rest?",
+   "also_answers": [],
+   "coverage": "covered",
+   "product": "serve",
+   "stages": [
+    "retention"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "Members who join at the door or on a call show as Membership Changed with that source.",
+   "caveats": "Door and call logs fire once per person reached. Filter outreach events to Serve with the product property, which is set from 2026-09-29.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": null,
+   "surfaces": [
+    {
+     "label": "panel_member_joined",
+     "path": "packages/gp-api/src/contactInteraction/services/contactStatus.service.ts",
+     "instrumented_by": "Contacts - Civic Panel Membership Changed",
+     "key": "Contacts - Civic Panel Membership Changed",
+     "state": "live"
+    },
+    {
+     "label": "serve_door_logged",
+     "path": "packages/gp-webapp/app/dashboard/door-knocking/native/RecordKnockStepForm.tsx",
+     "instrumented_by": "Outreach - Door Knocking Door Logged",
+     "key": "Outreach - Door Knocking Door Logged",
+     "state": "live"
+    },
+    {
+     "label": "serve_call_logged",
+     "path": "packages/gp-webapp/app/dashboard/outreach/phone-banking/[listId]/PhoneBankingOutcomeStepForm.tsx",
+     "instrumented_by": "Outreach - Phone Banking Call Logged",
+     "key": "Outreach - Phone Banking Call Logged",
+     "state": "live"
+    }
+   ]
+  },
+  {
+   "id": "chief_of_staff_tasks",
+   "question": "Which Chief of Staff tasks get acted on, and which get skipped?",
+   "also_answers": [],
+   "coverage": "covered",
+   "product": "serve",
+   "stages": [
+    "retention"
+   ],
+   "asked_by": "tristan@goodparty.org",
+   "headline": "Every card shown, started, asked about or skipped is tracked, split by cardType.",
+   "caveats": "Task Viewed fires each time a card reaches the front, so count distinct cards, not views. Task Action Taken's action is start, ask or skip, and skipChoice says snooze or dismiss.",
+   "okr": "",
+   "clickup_task": "",
+   "answer_url": "",
+   "answer_label": "",
+   "dashboard": null,
+   "surfaces": [
+    {
+     "label": "task_viewed",
+     "path": "packages/gp-webapp/app/dashboard/chief-of-staff/components/TaskStack.tsx",
+     "instrumented_by": "Chief Of Staff - Task Viewed",
+     "key": "Chief Of Staff - Task Viewed",
+     "state": "live"
+    },
+    {
+     "label": "task_action_taken",
+     "path": "packages/gp-webapp/app/dashboard/chief-of-staff/components/TaskStack.tsx",
+     "instrumented_by": "Chief Of Staff - Task Action Taken",
+     "key": "Chief Of Staff - Task Action Taken",
+     "state": "live"
+    },
+    {
+     "label": "task_completed",
+     "path": "packages/gp-webapp/app/dashboard/chief-of-staff/components/TaskStack.tsx",
+     "instrumented_by": "Chief Of Staff - Task Completed",
+     "key": "Chief Of Staff - Task Completed",
      "state": "live"
     }
    ]
