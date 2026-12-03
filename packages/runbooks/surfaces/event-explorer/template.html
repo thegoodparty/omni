@@ -558,6 +558,20 @@
   .stagepanel {
     margin-top: 14px;
   }
+  .stagepanel .lbl {
+    margin: 0 0 8px;
+  }
+  .qnote {
+    margin-top: 10px;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+  .qnote summary {
+    cursor: pointer;
+  }
+  .qnote p {
+    margin: 6px 0 0;
+  }
   .stagepanel .surfaces {
     margin: 0 0 12px;
   }
@@ -1411,27 +1425,48 @@
       )
     }
 
+    // Shared events belong to both products, so picking Win or Serve keeps them.
+    function productOk(p) {
+      if (!state.products.length || state.products.indexOf(p) >= 0) return true
+      return (
+        p === 'shared' &&
+        (state.products.indexOf('win') >= 0 ||
+          state.products.indexOf('serve') >= 0)
+      )
+    }
+
     function stageOf(key) {
       return STAGES.filter(function (s) {
         return s.key === key
       })[0]
     }
-    function stageQuestions(key) {
-      return QUESTIONS.filter(function (q) {
-        return (
-          (q.stages || []).indexOf(key) >= 0 &&
-          (!state.products.length || state.products.indexOf(q.product) >= 0)
-        )
+    function stageEvents(key) {
+      return EVENTS.filter(function (e) {
+        return (e.stages || []).indexOf(key) >= 0 && productOk(e._p)
       })
     }
+    function stageAreas(key) {
+      var by = {}
+      stageEvents(key).forEach(function (e) {
+        var a = (by[e.area] = by[e.area] || {
+          name: e.area,
+          total: 0,
+          counts: {},
+        })
+        a.total++
+        a.counts[e.status] = (a.counts[e.status] || 0) + 1
+      })
+      return Object.keys(by)
+        .map(function (k) {
+          return by[k]
+        })
+        .sort(function (x, y) {
+          return y.total - x.total || (x.name < y.name ? -1 : 1)
+        })
+    }
     function stageCard(s) {
-      var n = EVENTS.filter(function (e) {
-          return (
-            (e.stages || []).indexOf(s.key) >= 0 &&
-            (!state.products.length || state.products.indexOf(e._p) >= 0)
-          )
-        }).length,
-        nq = stageQuestions(s.key).length
+      var n = stageEvents(s.key).length,
+        na = stageAreas(s.key).length
       return (
         '<button class="areacard" aria-pressed="' +
         (state.stage === s.key) +
@@ -1444,14 +1479,12 @@
         n +
         '</span></span>' +
         '<span class="dots">' +
-        (nq
-          ? nq + (nq === 1 ? ' question' : ' questions')
-          : 'no questions yet') +
+        (na ? na + (na === 1 ? ' area' : ' areas') : 'nothing here yet') +
         '</span></button>'
       )
     }
     function stagePanel(s) {
-      var qs = stageQuestions(s.key)
+      var areas = stageAreas(s.key)
       var heads = (s.headline || [])
         .map(function (n) {
           return (
@@ -1470,7 +1503,13 @@
             heads +
             '</div>'
           : '') +
-        qs.map(questionCard).join('') +
+        (areas.length
+          ? '<div class="lbl">Product areas in ' +
+            esc(s.label) +
+            '</div><div class="areagrid">' +
+            areas.map(areaCard).join('') +
+            '</div>'
+          : '') +
         '</div>'
       )
     }
@@ -1527,7 +1566,13 @@
             esc(q.answer_label || 'this') +
             ' \u2197</a>'
           : '') +
-        (q.caveats ? caveatBlock(q) : '') +
+        (q.caveats
+          ? '<details class="qnote"><summary>How to count this</summary>' +
+            (q.headline ? '<p>' + esc(q.headline) + '</p>' : '') +
+            '<p>' +
+            esc(q.caveats) +
+            '</p></details>'
+          : '') +
         (surfaces
           ? '<div class="surfaces"><div class="lbl">Where this happens</div>' +
             surfaces +
@@ -1951,8 +1996,7 @@
         if (state.area && e.area !== state.area) return false
         if (state.stage && (e.stages || []).indexOf(state.stage) < 0)
           return false
-        if (state.products.length && state.products.indexOf(e._p) < 0)
-          return false
+        if (!productOk(e._p)) return false
         if (state.origins.length && state.origins.indexOf(e._fires) < 0)
           return false
         if (
@@ -2096,6 +2140,10 @@
       var counts = {}
       EVENTS.forEach(function (e) {
         counts[e._p] = (counts[e._p] || 0) + 1
+        if (e._p === 'shared') {
+          counts.win = (counts.win || 0) + 1
+          counts.serve = (counts.serve || 0) + 1
+        }
       })
       var prow = document.getElementById('prodrow')
       prow.innerHTML =
