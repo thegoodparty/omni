@@ -3010,7 +3010,7 @@ next free C-ID and status `proposed`.
 - **Replaces today:** gp-admin's Radix-themes `PhoneMessagePreview`.
 - **Exists in DS?** No.
 - **Priority:** medium · **Status:** proposed; implementation approved by
-  Tomer for ENG-11639, team decision pending in #design-system-changes ·
+  Tomer for ENG-11639, designer decision pending ·
   ClickUp: ENG-11641
 - **Owner:** developers (design reviews the component PR)
 
@@ -3033,8 +3033,7 @@ next free C-ID and status `proposed`.
   `dashboard/outreach/v2/email/EmailWriteStep.tsx:430`. Each moves when its
   screen is next touched; the email editor uses it first.
 - **Exists in DS?** Partly (`ghost` exists only in `tertiary-dark`).
-- **Priority:** medium · **Status:** approved by Eugene 2026-11-25; Bryan and
-  Olly to confirm in #design-system-changes · ClickUp: —
+- **Priority:** medium · **Status:** approved by Eugene 2026-11-25 · ClickUp: —
 - **Owner:** design
 
 ### C-44 Button ghost in muted text
@@ -3055,8 +3054,7 @@ next free C-ID and status `proposed`.
   `dashboard/door-knocking/native/createFlow/TalkingPointsStep.tsx:177`. Each
   moves when its screen is next touched; the email editor uses it first.
 - **Exists in DS?** Partly (`ghost` exists only in `tertiary-dark`).
-- **Priority:** medium · **Status:** approved by Eugene 2026-12-01; Bryan and
-  Olly to confirm in #design-system-changes · ClickUp: —
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-01 · ClickUp: —
 - **Owner:** design
 
 ### C-45 HeightTransition
@@ -3090,8 +3088,7 @@ next free C-ID and status `proposed`.
     place moves when its screen is next touched.
 - **Exists in DS?** No: Collapsible and Accordion animate only their own open
   and close.
-- **Priority:** medium · **Status:** approved by Eugene 2026-12-01; Bryan and
-  Olly to confirm in #design-system-changes · ClickUp: —
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-01 · ClickUp: —
 - **Owner:** design
 
 ### C-46 Textarea and TokenField text styles

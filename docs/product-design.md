@@ -436,7 +436,7 @@ stand-in of your own: no new components, no hand-rolled UI, no restyled
 components. CI counts restyled components (`check:design-system` in
 gp-webapp) and fails when the count rises. Only two things raise its
 baseline, in the same PR: copying a restyled solution under step 1, with a
-note naming the screen copied, or an exception the team granted, with a note
+note naming the screen copied, or an exception recorded in Part 4, with a note
 giving its end date.
 
 **The designer decides each proposal where the work happens, and the team
