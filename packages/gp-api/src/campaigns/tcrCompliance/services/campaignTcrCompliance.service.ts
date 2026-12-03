@@ -92,7 +92,7 @@ import {
   PEERLY_NO_PAYMENT_METHOD_MESSAGE,
 } from '../../../vendors/peerly/utils/peerlyBillingError.util'
 import { PeerlyCvRejectionException } from '../../../vendors/peerly/utils/peerlyCvRejection.util'
-import { isPeerlyApiError } from '../../../vendors/peerly/utils/isPeerlyApiError.util'
+import { isPeerlyApiError } from '../../../vendors/peerly/utils/peerlyApiError.util'
 import { CampaignVerifyPinNotIssuedException } from '../utils/campaignVerifyPinNotIssued.util'
 import { CvPreSubmissionValidationException } from '../utils/cvPreSubmissionValidation.util'
 import { CvPreSubmissionValidationService } from './cvPreSubmissionValidation.service'
@@ -405,65 +405,71 @@ export class CampaignTcrComplianceService extends createPrismaBase(
 
     // Per-record Peerly failures are `warn`s (nobody is waiting on this
     // sweep), so the pass counts them itself: several in one pass is a Peerly
-    // outage and still pages, once.
-    let backgroundReadsFailed = 0
-    for (const record of candidates) {
-      signal?.throwIfAborted()
-      // Claimed in its own committed write before any Peerly call, so no
-      // connection or transaction is held open across them, and cleared
-      // after, scoped to this pass's stamp.
-      const claimedAt = new Date()
-      const claim = await this.model.updateMany({
-        where: {
-          id: record.id,
-          status: TcrComplianceStatus.submitted,
-          OR: [
-            { usecaseSubmitClaimedAt: null },
-            {
-              usecaseSubmitClaimedAt: {
-                lt: subMinutes(claimedAt, USECASE_SUBMIT_CLAIM_TTL_MINUTES),
+    // outage and still pages, once. Reported from `finally` so an aborted pass
+    // still surfaces it.
+    const failedRecordIds = new Set<string>()
+    let polled = 0
+    try {
+      for (const record of candidates) {
+        signal?.throwIfAborted()
+        // Claimed in its own committed write before any Peerly call, so no
+        // connection or transaction is held open across them, and cleared
+        // after, scoped to this pass's stamp.
+        const claimedAt = new Date()
+        const claim = await this.model.updateMany({
+          where: {
+            id: record.id,
+            status: TcrComplianceStatus.submitted,
+            OR: [
+              { usecaseSubmitClaimedAt: null },
+              {
+                usecaseSubmitClaimedAt: {
+                  lt: subMinutes(claimedAt, USECASE_SUBMIT_CLAIM_TTL_MINUTES),
+                },
               },
-            },
-          ],
-        },
-        data: { usecaseSubmitClaimedAt: claimedAt },
+            ],
+          },
+          data: { usecaseSubmitClaimedAt: claimedAt },
+        })
+        if (claim.count === 0) {
+          this.logger.info(
+            { tcrComplianceId: record.id },
+            '[TCR Compliance] Usecase submission already in progress; skipping',
+          )
+          continue
+        }
+        try {
+          // Re-read after the claim: a pass that finished since the read above
+          // has moved the record off `submitted`.
+          const current = await this.model.findUnique({
+            where: { id: record.id },
+          })
+          if (current?.status === TcrComplianceStatus.submitted) {
+            await this.submitUsecaseIfVerified(current)
+          }
+        } catch (err) {
+          if (isPeerlyApiError(err)) {
+            failedRecordIds.add(record.id)
+          }
+          this.logger.error(
+            { err, tcrComplianceId: record.id },
+            '[TCR Compliance] Failed to submit usecase for verified record',
+          )
+        } finally {
+          await this.model.updateMany({
+            where: { id: record.id, usecaseSubmitClaimedAt: claimedAt },
+            data: { usecaseSubmitClaimedAt: null },
+          })
+        }
+        polled++
+      }
+    } finally {
+      this.peerlyIdentityService.reportBackgroundReadPassFailures({
+        pass: 'TCR usecase sweep',
+        failed: failedRecordIds.size,
+        polled,
       })
-      if (claim.count === 0) {
-        this.logger.info(
-          { tcrComplianceId: record.id },
-          '[TCR Compliance] Usecase submission already in progress; skipping',
-        )
-        continue
-      }
-      try {
-        // Re-read after the claim: a pass that finished since the read above
-        // has moved the record off `submitted`.
-        const current = await this.model.findUnique({
-          where: { id: record.id },
-        })
-        if (current?.status === TcrComplianceStatus.submitted) {
-          await this.submitUsecaseIfVerified(current)
-        }
-      } catch (err) {
-        if (isPeerlyApiError(err)) {
-          backgroundReadsFailed++
-        }
-        this.logger.error(
-          { err, tcrComplianceId: record.id },
-          '[TCR Compliance] Failed to submit usecase for verified record',
-        )
-      } finally {
-        await this.model.updateMany({
-          where: { id: record.id, usecaseSubmitClaimedAt: claimedAt },
-          data: { usecaseSubmitClaimedAt: null },
-        })
-      }
     }
-    this.peerlyIdentityService.reportBackgroundReadPassFailures({
-      pass: 'TCR usecase sweep',
-      failed: backgroundReadsFailed,
-      polled: candidates.length,
-    })
   }
 
   // The tcrComplianceStatusCheck job's worker (fanOutStatusChecks sends one

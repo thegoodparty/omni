@@ -1,4 +1,4 @@
-import { BadGatewayException, NotFoundException } from '@nestjs/common'
+import { NotFoundException } from '@nestjs/common'
 import { Test, TestingModule } from '@nestjs/testing'
 import { subDays } from 'date-fns'
 import { PinoLogger } from 'nestjs-pino'
@@ -13,6 +13,7 @@ import {
   PEERLY_PROFILE_STATUS_WAITING_TO_FINALIZE,
 } from '../../../vendors/peerly/services/peerly.const'
 import { PeerlyIdentityService } from '../../../vendors/peerly/services/peerlyIdentity.service'
+import { PeerlyApiException } from '../../../vendors/peerly/utils/peerlyApiError.util'
 import { CampaignTcrComplianceService } from './campaignTcrCompliance.service'
 import { CvStatusPollService } from './cvStatusPoll.service'
 import * as sleepUtil from '@/shared/util/sleep.util'
@@ -579,8 +580,7 @@ describe('CvStatusPollService', () => {
     })
   })
   describe('background-read failure reporting', () => {
-    const peerlyApiError = () =>
-      new BadGatewayException('Peerly API error: 400')
+    const peerlyApiError = () => new PeerlyApiException('Peerly API error: 400')
 
     // The per-record lines are `warn`s now, so a Peerly outage is only still
     // visible through this one pass total.
@@ -625,6 +625,60 @@ describe('CvStatusPollService', () => {
         pass: 'CV status scan',
         scanKey: 'slot',
         failed: 0,
+        polled: 1,
+      })
+    })
+
+    // A record that reaches VERIFIED during the CV pass is profile-polled
+    // twice in one pass; counting records rather than calls keeps one failure
+    // a single failure instead of a threshold crossing.
+    it('counts a record once when it is profile-polled twice', async () => {
+      const record = scanRecord('tcr-a', 1, {
+        peerlyCvStatus: PeerlyCvVerificationStatus.APPROVED,
+      })
+      mockModel.findMany
+        .mockResolvedValueOnce([record])
+        .mockResolvedValueOnce([record])
+      mockPeerly.retrieveCampaignVerifyDetails.mockResolvedValueOnce({
+        status: PeerlyCvVerificationStatus.VERIFIED,
+        pinDelivery: null,
+      })
+      mockPeerly.getIdentityProfile.mockRejectedValue(peerlyApiError())
+
+      await service.runScan('slot')
+
+      expect(mockPeerly.getIdentityProfile).toHaveBeenCalledTimes(2)
+      expect(mockPeerly.reportBackgroundReadPassFailures).toHaveBeenCalledWith({
+        pass: 'CV status scan',
+        scanKey: 'slot',
+        failed: 1,
+        polled: 2,
+      })
+    })
+
+    // The report is the pass's only error-level line, so an aborted pass has
+    // to write it too or a shutdown during an outage pages nobody.
+    it('reports the pass total when shutdown aborts mid-pass', async () => {
+      mockModel.findMany.mockResolvedValueOnce([
+        scanRecord('tcr-a', 1),
+        scanRecord('tcr-b', 2),
+      ])
+      const shutdown = new AbortController()
+      mockPeerly.retrieveCampaignVerifyDetails.mockImplementationOnce(
+        async () => {
+          shutdown.abort()
+          throw peerlyApiError()
+        },
+      )
+
+      await expect(service.runScan('slot', shutdown.signal)).rejects.toThrow(
+        'Stopped for shutdown',
+      )
+
+      expect(mockPeerly.reportBackgroundReadPassFailures).toHaveBeenCalledWith({
+        pass: 'CV status scan',
+        scanKey: 'slot',
+        failed: 1,
         polled: 1,
       })
     })

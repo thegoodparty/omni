@@ -6,6 +6,10 @@ import {
 import type { PinoLogger } from 'nestjs-pino'
 import { describe, expect, it, vi } from 'vitest'
 import { PeerlyErrorHandlingService } from './peerlyErrorHandling.service'
+import {
+  isPeerlyApiError,
+  PeerlyApiException,
+} from '../utils/peerlyApiError.util'
 
 const TINYURL_MESSAGE =
   'Message cannot contain tinyurl.com links. Please correct your message.'
@@ -202,6 +206,34 @@ describe('PeerlyErrorHandlingService', () => {
       ).rejects.toThrow(BadGatewayException)
 
       expect(logger.warn).toHaveBeenCalledTimes(2)
+      expect(logger.error).not.toHaveBeenCalled()
+    })
+
+    // Transport failures, 5xx without a body and non-axios errors fall through
+    // to the uppercase fallback branch, which is what a Peerly outage looks
+    // like. The sweeps count failures by exception class, so that branch has
+    // to carry it or an outage stays a warn with nothing to page on.
+    it('throws the counted class from the fallback branch', async () => {
+      const { logger, asPino } = fakeLogger()
+      const config = { url: '/identities/1/getProfile', method: 'get' }
+      const timeout = Object.assign(new Error('timeout of 60000ms exceeded'), {
+        isAxiosError: true,
+        code: 'ECONNABORTED',
+        config,
+      })
+
+      const thrown = await service
+        .handleApiError({
+          error: timeout,
+          context: { backgroundRead: true },
+          logger: asPino,
+        })
+        .catch((error: unknown) => error)
+
+      expect(thrown).toBeInstanceOf(PeerlyApiException)
+      expect(isPeerlyApiError(thrown)).toBe(true)
+      expect((thrown as Error).message).toContain('Peerly API ERROR')
+      expect(logger.warn).toHaveBeenCalled()
       expect(logger.error).not.toHaveBeenCalled()
     })
 

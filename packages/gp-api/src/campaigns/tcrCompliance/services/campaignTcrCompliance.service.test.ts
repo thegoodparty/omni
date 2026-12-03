@@ -11,6 +11,7 @@ import {
 import { subMinutes } from 'date-fns'
 import { PeerlyBillingException } from '../../../vendors/peerly/utils/peerlyBillingError.util'
 import { PeerlyCvRejectionException } from '../../../vendors/peerly/utils/peerlyCvRejection.util'
+import { PeerlyApiException } from '../../../vendors/peerly/utils/peerlyApiError.util'
 import { CvPreSubmissionValidationException } from '../utils/cvPreSubmissionValidation.util'
 import {
   CommitteeType,
@@ -3950,7 +3951,7 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
     const b = { ...stuckRecord, id: 'tcr-b', campaignId: 2 }
     mockModel.findMany.mockResolvedValueOnce([a, b])
     mockPeerly.getIdentityProfile.mockRejectedValue(
-      new BadGatewayException('Peerly API error: 400'),
+      new PeerlyApiException('Peerly API error: 400'),
     )
 
     await sweep(service)
@@ -3961,6 +3962,28 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
       pass: 'TCR usecase sweep',
       failed: 2,
       polled: 2,
+    })
+  })
+
+  // The report only runs from `finally` if an aborted sweep still writes it.
+  it('reports the pass total when the sweep is aborted mid-pass', async () => {
+    const a = { ...stuckRecord, id: 'tcr-a', campaignId: 1 }
+    const b = { ...stuckRecord, id: 'tcr-b', campaignId: 2 }
+    mockModel.findMany.mockResolvedValueOnce([a, b])
+    const controller = new AbortController()
+    mockPeerly.getIdentityProfile.mockImplementationOnce(async () => {
+      controller.abort()
+      throw new PeerlyApiException('Peerly API ERROR')
+    })
+
+    await expect(
+      service.runUnsubmittedUsecaseSweep(controller.signal),
+    ).rejects.toThrow()
+
+    expect(mockPeerly.reportBackgroundReadPassFailures).toHaveBeenCalledWith({
+      pass: 'TCR usecase sweep',
+      failed: 1,
+      polled: 1,
     })
   })
 

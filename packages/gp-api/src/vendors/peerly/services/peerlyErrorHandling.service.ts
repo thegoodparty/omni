@@ -9,6 +9,7 @@ import { isAxiosError } from 'axios'
 import { PinoLogger } from 'nestjs-pino'
 import { z } from 'zod'
 import { PeerlyApiErrorContext } from '../peerly.types'
+import { PeerlyApiException } from '../utils/peerlyApiError.util'
 
 interface PeerlyApiErrorResponseData {
   error?: string
@@ -125,13 +126,16 @@ export class PeerlyErrorHandlingService {
       const parsedMessage =
         errorField || message || errorCapital || 'Unknown API error'
 
-      const ExceptionClass = context?.httpExceptionClass ?? BadGatewayException
+      const ExceptionClass = context?.httpExceptionClass ?? PeerlyApiException
       const baseMessage =
         context?.customMessage ?? `Peerly API error: ${parsedMessage}`
       throw new ExceptionClass(baseMessage + recoverySuffix, { cause: error })
     }
 
-    const ExceptionClass = context?.httpExceptionClass ?? BadGatewayException
+    // The sweep counters read this class, so the branch that covers timeouts,
+    // connection failures and 5xx without a body must carry it too — those are
+    // exactly what a Peerly outage looks like.
+    const ExceptionClass = context?.httpExceptionClass ?? PeerlyApiException
     const baseMessage = context?.customMessage ?? genericMessage
     throw new ExceptionClass(baseMessage + recoverySuffix, { cause: error })
   }
