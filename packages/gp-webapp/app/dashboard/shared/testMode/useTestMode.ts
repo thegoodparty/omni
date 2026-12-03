@@ -12,12 +12,27 @@ import {
 import type {
   CreateTestOrganizationRequest,
   ApplyTestModeRequest,
+  TestModeAccess,
   TestModeState,
 } from '@goodparty_org/contracts'
 
 export const TEST_MODE_QUERY_KEY = ['test-mode']
+// Its own root key, so the TEST_MODE_QUERY_KEY prefix never refetches it.
+export const TEST_MODE_ACCESS_QUERY_KEY = ['test-mode-access']
 
-export const useTestMode = () => {
+// gp-api answers this with TestModeGuard's own check, so it is false for an
+// impersonation even when the account on screen is staff (ENG-11800).
+export const useTestModeAccess = ({ enabled }: { enabled: boolean }) =>
+  useQuery<TestModeAccess>({
+    queryKey: TEST_MODE_ACCESS_QUERY_KEY,
+    queryFn: async () => {
+      const { data } = await clientRequest('GET /v1/test-mode/access', {})
+      return data
+    },
+    enabled,
+  })
+
+export const useTestMode = ({ enabled = true }: { enabled?: boolean } = {}) => {
   const queryClient = useQueryClient()
   const router = useRouter()
   const setSelectedSlug = useSetOrganizationSlug()
@@ -28,6 +43,7 @@ export const useTestMode = () => {
       const { data } = await clientRequest('GET /v1/test-mode', {})
       return data
     },
+    enabled,
   })
 
   const createMutation = useMutation({

@@ -2,7 +2,7 @@ import { IncomingRequest } from '@/authentication/authentication.types'
 import { ExecutionContext, ForbiddenException } from '@nestjs/common'
 import { describe, expect, it } from 'vitest'
 import { User } from '../../generated/prisma'
-import { TestModeGuard } from './TestMode.guard'
+import { canUseTestMode, TestModeGuard } from './TestMode.guard'
 
 const staff = { id: 1, email: 'staff@goodparty.org' } as User
 
@@ -45,5 +45,27 @@ describe('TestModeGuard', () => {
     expect(() =>
       guard.canActivate(contextFor({ user: staff, agentToken: true })),
     ).toThrow(ForbiddenException)
+  })
+})
+
+describe('canUseTestMode', () => {
+  it('allows an internal session user', () => {
+    expect(canUseTestMode({ user: staff } as IncomingRequest)).toBe(true)
+  })
+
+  it('denies an impersonation of an internal account', () => {
+    const user = { ...staff, impersonating: true }
+    expect(canUseTestMode({ user } as IncomingRequest)).toBe(false)
+  })
+
+  it('denies a request with an actor user', () => {
+    const actorUser = { id: 2, email: 'admin@goodparty.org' } as User
+    expect(canUseTestMode({ user: staff, actorUser } as IncomingRequest)).toBe(
+      false,
+    )
+  })
+
+  it('denies a request with no session user', () => {
+    expect(canUseTestMode({} as IncomingRequest)).toBe(false)
   })
 })

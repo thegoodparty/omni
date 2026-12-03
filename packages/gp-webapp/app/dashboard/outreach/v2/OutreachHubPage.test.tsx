@@ -24,6 +24,14 @@ const desktopTable = () => screen.getAllByRole('table')[0] as HTMLElement
 // grid and the send flows are exercised by their own test files, and
 // mounting them for real here would need a campaign/elected-office/flag
 // fixture apparatus this file has no use for.
+// `win-email-outreach`, off (and unresolved, as with no flag client) unless
+// a test turns it on.
+const emailFlag = vi.hoisted(() => ({ ready: false, enabled: false }))
+vi.mock('app/shared/experiments/winEmailOutreachFlag', () => ({
+  WIN_EMAIL_OUTREACH_FLAG_KEY: 'win-email-outreach',
+  useWinEmailOutreachFlag: () => emailFlag,
+}))
+
 vi.mock('app/dashboard/shared/DashboardLayout', () => ({
   __esModule: true,
   default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -35,20 +43,30 @@ interface SocialFlowStubProps {
   open: boolean
   prefill?: { draftText: string; purpose?: string | null }
   resumeDraft?: OutreachDetail | null
+  duplicateOf?: OutreachDetail | null
   savesDrafts?: boolean
+  source?: string
 }
 vi.mock('./social/SocialFlow', () => ({
   SocialFlow: ({
     open,
     prefill,
     resumeDraft,
+    duplicateOf,
     savesDrafts,
+    source,
   }: SocialFlowStubProps) =>
     open ? (
-      <div data-testid="social-flow" data-saves={String(savesDrafts)}>
-        {resumeDraft
-          ? `resuming ${resumeDraft.id}`
-          : (prefill?.draftText ?? 'fresh')}
+      <div
+        data-testid="social-flow"
+        data-saves={String(savesDrafts)}
+        data-source={source}
+      >
+        {duplicateOf
+          ? `duplicating ${duplicateOf.id}`
+          : resumeDraft
+            ? `resuming ${resumeDraft.id}`
+            : (prefill?.draftText ?? 'fresh')}
       </div>
     ) : null,
 }))
@@ -397,6 +415,27 @@ describe('OutreachHubPage — resuming a draft from its drawer', () => {
       '/dashboard/outreach/email?draft=55',
     )
     expect(screen.queryByTestId('sms-flow')).not.toBeInTheDocument()
+    expect(mockFetchOutreachDetail).not.toHaveBeenCalled()
+  })
+
+  it('sends a door knocking draft to the door knocking page with its id', async () => {
+    const walkDraftRow = {
+      ...robocallDraftRow,
+      id: 61,
+      outreachType: 'nativeDoorKnocking',
+      name: 'Draft walk',
+    } as HistoryRow
+    router.push?.mockClear()
+    renderHub([walkDraftRow, sentRow])
+
+    await userEvent.click(within(desktopTable()).getByText('Draft walk'))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'resume draft' }),
+    )
+
+    expect(router.push).toHaveBeenCalledWith(
+      '/dashboard/door-knocking?draftId=61',
+    )
     expect(mockFetchOutreachDetail).not.toHaveBeenCalled()
   })
 
@@ -793,6 +832,134 @@ describe('OutreachHubPage — duplicating and archiving from a row', () => {
       }),
     )
   }
+
+  it('copies an email on its own page while the email flag is on', async () => {
+    const emailType: string = 'email'
+    const sentEmail = {
+      ...doneText,
+      id: 61,
+      outreachType: emailType,
+      name: 'Meet me Saturday',
+    } as HistoryRow
+    api.mock('GET /v1/outreach', { status: 200, data: [sentEmail] })
+    emailFlag.ready = true
+    emailFlag.enabled = true
+    router.push?.mockClear()
+    try {
+      renderHub([sentEmail])
+      await openRowMenu('Meet me Saturday')
+      await userEvent.click(
+        await screen.findByRole('menuitem', { name: 'Duplicate' }),
+      )
+
+      expect(router.push).toHaveBeenCalledWith(
+        '/dashboard/outreach/email?duplicate=61',
+      )
+      expect(mockFetchOutreachDetail).not.toHaveBeenCalled()
+    } finally {
+      emailFlag.ready = false
+      emailFlag.enabled = false
+    }
+  })
+
+  it('copies a door knocking campaign on the door knocking page', async () => {
+    const walk = {
+      ...doneText,
+      id: 63,
+      outreachType: 'nativeDoorKnocking',
+      name: 'Ward walk',
+    } as HistoryRow
+    api.mock('GET /v1/outreach', { status: 200, data: [walk] })
+    router.push?.mockClear()
+    renderHub([walk])
+
+    await openRowMenu('Ward walk')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Duplicate' }),
+    )
+
+    expect(router.push).toHaveBeenCalledWith(
+      '/dashboard/door-knocking?create=1&source=duplicate&duplicate=63',
+    )
+    expect(mockFetchOutreachDetail).not.toHaveBeenCalled()
+  })
+
+  it('offers no Duplicate on a door knocking draft', async () => {
+    const walkDraft = {
+      ...doneText,
+      id: 64,
+      outreachType: 'nativeDoorKnocking',
+      name: 'Draft walk',
+      status: 'draft',
+    } as HistoryRow
+    api.mock('GET /v1/outreach', { status: 200, data: [walkDraft] })
+    renderHub([walkDraft])
+
+    await openRowMenu('Draft walk')
+    expect(await screen.findByRole('menu')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('offers no Duplicate on an email while the email flag is off', async () => {
+    const emailType: string = 'email'
+    const sentEmail = {
+      ...doneText,
+      id: 62,
+      outreachType: emailType,
+      name: 'Road work update',
+    } as HistoryRow
+    api.mock('GET /v1/outreach', { status: 200, data: [sentEmail] })
+    renderHub([sentEmail])
+
+    await openRowMenu('Road work update')
+    expect(
+      await screen.findByRole('menuitem', { name: 'Move to archive' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('opens the social flow on a copy of a post, sourced as a duplicate', async () => {
+    const donePost: HistoryRow = {
+      ...doneText,
+      id: 71,
+      outreachType: 'socialMedia',
+      name: 'Introduction posts',
+    }
+    api.mock('GET /v1/outreach', { status: 200, data: [donePost] })
+    mockFetchOutreachDetail.mockResolvedValue({ id: 71, name: donePost.name })
+    renderHub([donePost])
+
+    await openRowMenu('Introduction posts')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Duplicate' }),
+    )
+
+    const flow = await screen.findByTestId('social-flow')
+    expect(flow).toHaveTextContent('duplicating 71')
+    expect(flow).toHaveAttribute('data-source', 'duplicate')
+  })
+
+  it('offers no Duplicate on a social draft, which has no post to copy', async () => {
+    const draftPost: HistoryRow = {
+      ...doneText,
+      id: 72,
+      outreachType: 'socialMedia',
+      name: 'Draft posts',
+      status: 'draft',
+    }
+    api.mock('GET /v1/outreach', { status: 200, data: [draftPost] })
+    renderHub([draftPost])
+
+    await openRowMenu('Draft posts')
+    expect(await screen.findAllByRole('menuitem')).not.toHaveLength(0)
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
 
   it('opens the text flow on a copy of the row, sourced as a duplicate', async () => {
     api.mock('GET /v1/outreach', { status: 200, data: [doneText] })

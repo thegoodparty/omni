@@ -2172,6 +2172,49 @@ describe('CreateListFlow preselected list', () => {
     expect(draftBodies[0]).toMatchObject({ purpose: 'explain_decision' })
   })
 
+  it('opens a duplicate on its list, keeps its talking points and names it a copy', async () => {
+    let drafts = 0
+    api.mock('POST /v1/outreach/door-knocking/draft', () => {
+      drafts += 1
+      return { status: 200, data: { draft: '• Something else' } }
+    })
+    const onStepChange = vi.fn()
+    const props = {
+      ...baseProps,
+      savedLists,
+      preselectedListId: 9,
+      duplicateOf: {
+        name: 'Duplicate - Ward walk',
+        talkingPoints: '• Ask about the park',
+      },
+      onStepChange,
+    }
+
+    const { rerender } = render(<CreateListFlow {...props} step="filters" />)
+    await waitFor(() =>
+      expect(audiencePicker()).toHaveTextContent('Super voters'),
+    )
+    expect(onStepChange).not.toHaveBeenCalledWith('points')
+
+    fireEvent.click(screen.getByRole('button', { name: /^Continue/ }))
+    expect(onStepChange).toHaveBeenLastCalledWith('points')
+    const { preselectedListId: _list, ...spent } = props
+    rerender(<CreateListFlow {...spent} step="points" />)
+
+    const field = screen.getByLabelText('Talking points') as HTMLElement & {
+      editor: Editor
+    }
+    expect(field.editor.getText({ blockSeparator: '\n' })).toBe(
+      '• Ask about the park',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(onStepChange).toHaveBeenLastCalledWith('name')
+    rerender(<CreateListFlow {...spent} step="name" />)
+    expect(screen.getByLabelText('Name')).toHaveValue('Duplicate - Ward walk')
+    expect(drafts).toBe(0)
+  })
+
   // A civic panel short group's walk: the goal and the list are known, so
   // it opens on the invite's points, never drafted over, and Continue goes
   // straight to the map under the list's name.

@@ -195,6 +195,8 @@ const campaignAnchorWhere = (
   id,
   outreachType: OutreachType.nativeDoorKnocking,
   archivedAt: null,
+  // A saved draft has no turf yet, and a turf cannot join it.
+  status: { not: OutreachStatus.draft },
   // Anchors only. Without this a caller can pass a SIBLING's id: it matches
   // on scope, type and archive state, so the new turf is written pointing at
   // a sibling — and `collapseDoorKnockingCampaigns` resolves
@@ -572,6 +574,23 @@ export class DoorKnockingCreateService extends createPrismaBase(
             },
             select: { id: true },
           })
+
+          // The saved draft this campaign was finished from goes with the
+          // anchor's create. Only a door knocking draft of this scope matches.
+          if (
+            input.sourceDraftOutreachId !== undefined &&
+            input.campaignOutreachId === undefined
+          ) {
+            await tx.outreach.deleteMany({
+              where: {
+                id: input.sourceDraftOutreachId,
+                outreachType: OutreachType.nativeDoorKnocking,
+                status: OutreachStatus.draft,
+                campaignId: scope.campaignId,
+                organizationSlug: scope.organizationSlug,
+              },
+            })
+          }
 
           return { turfId: turf.id, outreachId: envelope.id }
         },

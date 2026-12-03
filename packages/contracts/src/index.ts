@@ -1227,6 +1227,7 @@ export {
   EMAIL_CLASSIC_THEMES,
   EMAIL_LAYOUTS,
   EMAIL_LETTER_THEMES,
+  EMAIL_POSTAL_ADDRESS,
   EMAIL_THEMES,
   EmailLayoutKeySchema,
   EmailThemeKeySchema,
@@ -1366,6 +1367,8 @@ export {
   type SocialDraftState,
   PhoneBankingDraftStateSchema,
   type PhoneBankingDraftState,
+  DoorKnockingDraftStateSchema,
+  type DoorKnockingDraftState,
   OutreachDraftStateSchema,
   type OutreachDraftState,
   OutreachDetailSchema,
@@ -2071,6 +2074,8 @@ export {
   type TestModeActiveOrganization,
   TestModeStateSchema,
   type TestModeState,
+  TestModeAccessSchema,
+  type TestModeAccess,
 } from './testMode/testMode.schema'
 
 export {

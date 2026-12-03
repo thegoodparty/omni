@@ -119,6 +119,7 @@ import { SmsRepliesSection } from './SmsRepliesSection'
 import { OutreachAssigneesSection } from './OutreachAssigneesSection'
 import { SocialAssetCard } from './SocialAssetCards'
 import { EmailDrawerSections } from './email/EmailDrawerSections'
+import { serveSocialPurposeLabel } from './serveSocialPurposes'
 import { socialPurposeLabel } from './socialPurposes'
 import {
   CONTINUE_LABELS,
@@ -210,9 +211,10 @@ const DRAFT_DELETE_NOUN: Record<ResumeChannel, string> = {
   sms: 'text',
   robocall: 'robocall',
   email: 'email',
-  door: 'list',
+  door: 'outreach',
   'phone-bank': 'call list',
   social: 'post',
+  poll: 'poll',
 }
 
 interface OutreachDetailsDrawerProps {
@@ -323,7 +325,11 @@ export const OutreachDetailsDrawer = ({
   )
   const isSocial = row?.outreachType === OUTREACH_TYPES.socialMedia
   const isPhoneBanking = row?.outreachType === OUTREACH_TYPES.nativePhoneBanking
-  const isDoorKnocking = row?.outreachType === OUTREACH_TYPES.nativeDoorKnocking
+  // A walk, never a saved draft: a draft has no turfs, results or progress,
+  // so every door-knocking section below stays off it.
+  const isDoorKnocking =
+    row?.outreachType === OUTREACH_TYPES.nativeDoorKnocking &&
+    row.status !== 'draft'
   const isPoll = row?.outreachType === 'poll'
   // A robocall the send chain could not deliver — the spine reads `failed`.
   const isFailedRobocall =
@@ -399,7 +405,12 @@ export const OutreachDetailsDrawer = ({
         ? clientRequest('DELETE /v1/outreach/serve/email/:id', {
             id: String(rowId),
           })
-        : isServe && (channel === 'social' || channel === 'phone-bank')
+        : isServe &&
+            (channel === 'sms' ||
+              channel === 'social' ||
+              channel === 'phone-bank' ||
+              channel === 'door' ||
+              channel === 'poll')
           ? clientRequest('DELETE /v1/outreach/serve/drafts/:id', {
               id: String(rowId),
             })
@@ -760,6 +771,11 @@ export const OutreachDetailsDrawer = ({
     turfOverlayRef.current = open
     setTurfOverlayOpen(open)
   }
+  // Duplicate in the header menu clears `row`, which unmounts that menu
+  // before it reports itself closed. Left set, the guard keeps the next
+  // drawer this one opens undismissable, so a drawer with no row has no
+  // menu open by definition.
+  if (row === null && turfOverlayOpen) setTurfOverlay(false)
   // A per-turf Done from the sibling list moves the campaign without going
   // through this drawer's own mutation, so the history row's snapshot goes
   // stale — and the footer reads that snapshot. Finishing the LAST unfinished
@@ -889,8 +905,8 @@ export const OutreachDetailsDrawer = ({
   // A saved draft (milestone 2) has one destructive act and one way forward,
   // and the way forward is named for what still stands between the row and
   // a send — the same word its status pill reads (design: the drawer's
-  // `verify` footer). Text, robocall, email, social and phone banking save
-  // one.
+  // `verify` footer). Text, robocall, email, social, phone banking and door
+  // knocking save one.
   const draftChannel: ResumeChannel = resumeChannelOf(row)
   const draftLabel = row?.status === 'draft' ? statusLabel : null
   const draftAction =
@@ -1164,10 +1180,10 @@ export const OutreachDetailsDrawer = ({
           // footer's archive shelf must not stand in for it. Delete is the
           // draft's way off the list.
           row &&
-          (isPoll
-            ? pollFooter
-            : row.status === 'draft'
-              ? draftFooter
+          (row.status === 'draft'
+            ? draftFooter
+            : isPoll
+              ? pollFooter
               : (smsFooter ?? (
                   <ListDetailsFooter
                     mode={footerMode}
@@ -1468,7 +1484,11 @@ export const OutreachDetailsDrawer = ({
                     <Metric
                       icon={<FileTextIcon />}
                       label="Purpose"
-                      value={socialPurposeLabel(social.purpose)}
+                      value={
+                        isServe
+                          ? serveSocialPurposeLabel(social.purpose)
+                          : socialPurposeLabel(social.purpose)
+                      }
                     />
                   )}
                   {isSms && (
@@ -1598,11 +1618,12 @@ export const OutreachDetailsDrawer = ({
               </DetailsSection>
             )}
 
-            {isPoll && row.message && (
+            {/* A poll draft has no composed message yet, only its question. */}
+            {isPoll && (row.message || row.script) && (
               <DetailsSection title="Message">
                 <Card className="rounded-lg p-3">
                   <p className="text-sm whitespace-pre-wrap text-foreground">
-                    {row.message}
+                    {row.message || row.script}
                   </p>
                 </Card>
               </DetailsSection>

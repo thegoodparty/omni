@@ -222,6 +222,14 @@ dormant and dispatches nothing.
   paths append through one per-campaign locked, `sourceRunId`-stamped insert, so
   a redelivery of a completed run appends nothing. Details:
   `src/campaigns/campaignTracker/AGENTS.md`.
+- **Ordinance sourcing** (`src/ordinances/`) — `find_existing_ordinances`, the
+  municipal-code lookup behind the Ordinances feature. `ordinanceDispatch`
+  dispatches it on the signup hook and on the `ordinanceRefreshDaily` cron, and
+  picks its engine from the switch. Its readers are two-way: the dispatch gates
+  and the refresh selection query both engines' run tables, so a revert cannot
+  double-dispatch, and the product's `OrdinanceCodeRecord` carries either
+  engine's provenance so its artifact read works across a flip. Details:
+  `src/ordinances/AGENTS.md`.
 
 ### Admin / bulk-dispatch surface
 
@@ -229,7 +237,12 @@ dormant and dispatches nothing.
   for any office; `useImminenceGate: true` matches the cron exactly.
 - `POST /v1/community-issues/dispatch` (`AdminOrM2MGuard`) → `dispatchForCohort`.
 - `admin/agent-runs` (`src/admin/agentRuns`, `M2MOnly`) — list, detail (incl. S3
-  artifact + `conversation.log`), and retry (`compliance_setup` only).
+  artifact + `conversation.log`), and retry (`compliance_setup` only). This
+  view reads compliance runs from both engines, including their artifacts and
+  transcripts. Staff retry checks both engines for active work before it uses
+  the current engine switch. A delayed SDK successor counts as active even
+  before its pg-boss job is due. The nightly 10DLC report resolves its run
+  pointers against both tables.
 - `admin/background-agent-runs` (`src/admin/backgroundAgentRuns`, `M2MOnly`) —
   read-only list and detail (run + its `AgentMessage` rows) for the agents that
   run on gp-api's own engine (`src/agents/AGENTS.md`).

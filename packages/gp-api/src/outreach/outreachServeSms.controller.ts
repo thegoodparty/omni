@@ -231,6 +231,18 @@ export class OutreachServeSmsController {
     ) {
       await this.assertFeatureEnabled(user, SERVE_CITIZEN_PANELS_FLAG)
     }
+    // A saved draft is the office's own text. A card's text, a report back
+    // and a priority's two rounds are written from their card, never saved.
+    if (
+      input.sourceDraftOutreachId !== undefined &&
+      (input.proposalKey !== undefined ||
+        input.reportBackForOutreachId !== undefined ||
+        input.roundTwoSize !== undefined)
+    ) {
+      throw new BadRequestException(
+        'sourceDraftOutreachId is not accepted on a card, report back or two-round text',
+      )
+    }
     // The org comes from the ElectedOffice row the guard resolved, never from
     // the body — the same posture every route on this controller takes.
     const { proposalKey, priorityId, stepId, side, ...draft } = input

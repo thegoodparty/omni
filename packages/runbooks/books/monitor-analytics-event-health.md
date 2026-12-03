@@ -37,7 +37,7 @@ skill's "latest run" download may pick it up; that is fine.
   now reads the sem files through the reviewer's own `gh` auth first, so it degrades
   only when that also has no access. `sem_anchors.py refresh-vendored` writes a committed
   copy to `instrumentation_data/sem/` on every Monday/Thursday run; the pre-merge
-  **Analytics guard** (`governance_guard.py`, DATA-2432) reads only that copy, as it stands
+  **Analytics Guard** reads only that copy, as it stands
   at the PR's merge base, never the network, so a PR check stays fast and a PR cannot edit
   away the leg it breaks.
 - **Tools**: `uv`, `git`, `ripgrep` (`rg`), a clone of the omni monorepo (this package lives in it).
@@ -54,7 +54,10 @@ metadata writes (stage 4) are the agent's and the event-metadata skill's jobs.
 The three axes:
 
 1. **Declared intent** — the `gp-meta` block parsed from the Govern description
-   (`in use` / `not in use`, `supersession`). Sparse today; where absent, fall back to code x firing.
+   (`in use` / `not in use`, `supersession`), and the `intents:` rows in
+   `monitored_events.yaml` that PRs record at merge (`intent_ledger.py`). An event's newest
+   row wins over Govern, which it is newer than until triage syncs it (Queue F). Where
+   neither says anything, fall back to code x firing.
 2. **Code** — the provenance CSV: `retired_date` empty means the instrumentation is still in code.
 3. **Firing** — the catalog (`mart_analytics.amplitude_event_catalog`) plus a trailing weekly
    aggregate of the event stream (`mart_analytics.amplitude_events`).
@@ -81,6 +84,13 @@ orphaned-firing / declared-not-in-use-still-firing · 2 call-site removed, name 
 survives (DATA-2046) · 3 anomaly drop on an active elevated event · 4
 anomaly drop on any active/system event · 5 intent divergence · 6 dormant elevated · 7
 instrumented-never-observed, past its 30-day grace · 8 dormant (collapsed to a single tail line in the digest).
+
+A recorded retirement (a pending `retire_activity` or `successor` intent, or Govern `not in use`)
+unflags ranks 2, 3, 4, 6, 7 and 8: the event went quiet on purpose. It is listed under
+"Retired on purpose" in the digest instead. Ranks 0, 1 and 5 stay flagged, because a
+latched OKR leg, firing after retirement and a Govern divergence are problems a stated
+intent does not explain. Pending dated records and legacy `intents:` rows older than 30 days are listed as "Intent rows not
+synced" until triage writes them to Govern and deletes them.
 
 ## Stage 1 — run the monitor
 
@@ -354,8 +364,8 @@ A separate weekly detector, `surface_drift.py`, flags analytics events whose lab
 `surface:` tag, or the name prefix before `" - "`) no longer matches where the code can
 fire them. It runs in the same `analytics-governance` job, right after the explorer
 snapshot (`event_explorer_snapshot.py`), because it reads that snapshot's `surface:` tags
-and `okr_metrics` and walks webapp routes through `event_reach.py`, the same module the
-PR-time guard's `surface_moved` warning uses. It writes
+and `okr_metrics` and walks webapp routes through `event_reach.py` over a `repo_snapshot.py` view of the
+working tree. It writes
 `instrumentation_data/surface_drift.json`, which the event health console's surface queue
 and the triage skill's Queue D read. Nothing here writes to Amplitude; an accepted row is
 applied through the `event-metadata` skill's Mode: RELABEL.
