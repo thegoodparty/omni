@@ -83,10 +83,10 @@ looks idle and the page re-dispatches a paid run, and after a revert the gate
 cannot see the runs gp-api left behind. Two-way reads are what make reverting this
 migration's `deploy/agentsOnGpApi.ts` lines a safe rollback
 (`docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md`).
-`opponent_research` stays on the PMF Engine. `self_research` has a gp-api agent
-too (`selfResearchAgent/`, registered as `self_research` in
-`src/agents/agents.registry.ts`), which only a preview names for now (see the
-section below).
+`opponent_research` stays on the PMF Engine. `self_research` also has a gp-api
+agent (`selfResearchAgent/`, registered as `self_research` in
+`src/agents/agents.registry.ts`), and this module's migration names it in every
+environment's list (see the section below).
 
 The chain passes output stage to stage **through the database, never through the
 engine**: a completed collection persists its items and rows replace the
@@ -138,34 +138,36 @@ Engine if a reader still sees the runs gp-api wrote across the flip, or the gate
 finds no run for an org that has one and dispatches a duplicate. The judge never
 tests a revert, so this is review's job.
 
-## `self_research` on gp-api (preview-only so far)
+## `self_research` on gp-api
 
-`SelfResearchService` dispatches through `runsOnGpApi('self_research')`, so the
-experiment runs on either engine. No dev or prod environment names it yet, so
-there the switch is off and the PMF Engine runs it; a preview names it because a
-preview is the judge's candidate arm, and an agent left out of that arm runs the
-PMF Engine on both sides (`docs/agent-evals.md`). Its judge has not run, so the
-dev and prod list lines — the migration happening — are still owed
-(`docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md`).
+`SelfResearchService` dispatches through `runsOnGpApi('self_research')`, and
+this PR names the agent in the preview, dev and prod lists, so the experiment
+runs on gp-api's engine in every environment. Reverting those list lines is the
+rollback (`docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md`).
 
-Two pieces hold on the gp-api side:
+Three pieces hold on the gp-api side:
 
 - **`selfResearchAgent/selfResearch.schema.ts` is the manifest's schemas.** The
   model never writes `generated_at`; `selfResearchArtifact` stamps it, so
   `onArtifact` hands the persist the same artifact the PMF Engine publishes.
+- **The run and the row bind together.** `start()` claims the row, then on this
+  engine creates the `AgentRun` and writes its id onto the claim in one
+  transaction, so no worker can pick the run up before the row names it.
+  `ingestAgentArtifact` persists to the row bound to that exact run id and to no
+  other: falling back to "this org's self row" would settle a pass another run
+  owns.
 - **A research row is settled from whichever engine ran it.** The persist marks
-  it `completed` on either engine's success path
-  (`RaceOpponentResearchPersistService.ingestAgentArtifact` for an `AgentRun`).
-  Nothing flips it on an `AgentRun` failure — there is no completion callback —
-  so `SelfResearchService`'s own read (`reconciledSelfRow`) settles it from the
-  run the row is bound to: a failed run reads as `failed` (the candidate can
-  retry, and the opponent gate stops 403ing), and a superseded one is followed to
-  its replacement rather than read as failed, because `supersede` starts that
-  replacement in the same transaction and reporting it as failed would show a
-  failure while it works and waste a paid retry. The read does not check
-  `runsOnGpApi`: that variable picks the engine for the *next* run, and rolling
-  it back must not strand a row bound to an `AgentRun` (an `ExperimentRun` id
-  finds no `AgentRun`, so the lookup decides).
+  it `completed` on success. Nothing flips it on an `AgentRun` failure — there is
+  no completion callback — so `SelfResearchService`'s own read
+  (`reconciledSelfRow`) settles it from the run the row is bound to, reading that
+  id in BOTH run tables, with no switch check: `runsOnGpApi` picks the engine for
+  the *next* run, and a rollback must not strand a row bound either way.
+  `superseded` is read in each engine's own vocabulary, the way
+  `raceOpponentRun.ts` and `sectionRun.ts` read it: the PMF Engine's resume sweep
+  writes it on a predecessor whose successor shares the run id, so that work is
+  still in flight, while gp-api's `supersede` starts a successor under a new id
+  nothing points this row at, so it can never land and re-dispatching is what
+  recovers it.
 - **No subagent fan-out.** The manifest has six researcher subagents; a gp-api
   run is one conversation, so the prompt works the six categories in sequence.
 

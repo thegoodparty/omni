@@ -10,7 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AgentModels } from '@/agents/agentModels'
 import { AGENTS } from '@/agents/agents.registry'
-import { AgentRunStatus, RaceOpponentResearchStatus } from '@/generated/prisma'
+import {
+  AgentRunStatus,
+  ExperimentRunStatus,
+  RaceOpponentResearchStatus,
+} from '@/generated/prisma'
 import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import { RaceOpponentResearchPersistService } from '@/raceOpponent/services/raceOpponentResearchPersist.service'
@@ -322,10 +326,14 @@ describe('self_research on gp-api agents', () => {
     expect(status.data.status).toBe(RaceOpponentResearchStatus.failed)
   })
 
-  // A shape change supersedes the run and starts its replacement. Reading the
-  // superseded run as failed would show a failure while the replacement works,
-  // and a retry would spend a run the replacement then overwrote.
-  it('follows a superseded run to its replacement instead of failing', async () => {
+  // A gp-api `supersede` starts its successor under a NEW run id that nothing
+  // points this row at, so the superseded run can never land: reading it as
+  // still running would hang the pass forever on a run that will never finish.
+  // It settles as failed and the candidate can re-dispatch. The PMF Engine's
+  // sweep, by contrast, writes `superseded` on a predecessor whose successor
+  // shares the run id, so that one stays in flight — the `settles an
+  // ExperimentRun` case below.
+  it('settles a superseded gp-api run as failed, since its successor is not bound here', async () => {
     vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
     await seedCampaign()
     stubRaceContext()
@@ -337,16 +345,6 @@ describe('self_research on gp-api agents', () => {
         status: AgentRunStatus.superseded,
         manifest: {},
         shapeHash: 'old-shape',
-        input: {},
-      },
-    })
-    const replacement = await service.prisma.agentRun.create({
-      data: {
-        agentName: 'self_research',
-        organizationSlug: orgSlug,
-        status: AgentRunStatus.running,
-        manifest: {},
-        shapeHash: 'new-shape',
         input: {},
       },
     })
@@ -366,8 +364,43 @@ describe('self_research on gp-api agents', () => {
       headers: { [ORG_SLUG_HEADER]: orgSlug },
     })
 
-    expect(status.data.status).toBe(RaceOpponentResearchStatus.running)
-    expect(status.data.research.runId).toBe(replacement.id)
+    expect(status.data.status).toBe(RaceOpponentResearchStatus.failed)
+    expect(status.data.research.runId).toBe(superseded.id)
+  })
+
+  // The row is read by the id it holds, from either run table: a row bound while
+  // the switch was on must still settle after a rollback, and one bound to an
+  // ExperimentRun must settle on this engine too.
+  it('settles an ExperimentRun-bound row from the other table', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
+    await seedCampaign()
+    stubRaceContext()
+    spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
+    const run = await service.prisma.experimentRun.create({
+      data: {
+        runId: 'pmf-run-1',
+        organizationSlug: orgSlug,
+        experimentType: 'self_research',
+        status: ExperimentRunStatus.FAILED,
+      },
+    })
+    const campaign = await service.prisma.campaign.findFirstOrThrow({
+      where: { organizationSlug: orgSlug },
+    })
+    await service.prisma.raceOpponentResearch.create({
+      data: {
+        campaignId: campaign.id,
+        kind: 'self',
+        status: RaceOpponentResearchStatus.running,
+        runId: run.runId,
+      },
+    })
+
+    const status = await service.client.get(STATUS_PATH, {
+      headers: { [ORG_SLUG_HEADER]: orgSlug },
+    })
+
+    expect(status.data.status).toBe(RaceOpponentResearchStatus.failed)
   })
 
   // The campaign-details column holds '' for a field the candidate skipped, and

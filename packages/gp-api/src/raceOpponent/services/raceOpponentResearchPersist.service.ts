@@ -164,20 +164,20 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
   // the PMF Engine's. onArtifact can run twice for one run, so a row already
   // completed is done.
   //
-  // The row is found by run id, or by the org's own campaign: start() creates
-  // the row before it dispatches and binds the run id after, so a run whose
-  // agent finishes inside that window would otherwise persist nothing.
+  // The row is the one bound to this run id, and only that row. start() binds
+  // the claim and the run in one transaction on this engine, so a run cannot be
+  // live without its row already naming it. Falling back to "this org's self
+  // row" would guess: it would write one run's artifact onto a pass some other
+  // run owns, and the row it settled would never match the run's outcome again.
   async ingestAgentArtifact(
     run: { runId: string; organizationSlug: string },
     artifact: unknown,
   ): Promise<void> {
     const research = await this.model.findFirst({
       where: {
+        runId: run.runId,
         kind: RaceOpponentFindingKind.self,
-        OR: [
-          { runId: run.runId },
-          { campaign: { organizationSlug: run.organizationSlug } },
-        ],
+        campaign: { organizationSlug: run.organizationSlug },
       },
       select: {
         id: true,
@@ -186,8 +186,14 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
         campaign: { select: { userId: true } },
       },
     })
-    if (!research || research.status === RaceOpponentResearchStatus.completed)
+    if (!research) {
+      this.logger.warn(
+        { runId: run.runId, organizationSlug: run.organizationSlug },
+        'self-research artifact has no research row bound to its run',
+      )
       return
+    }
+    if (research.status === RaceOpponentResearchStatus.completed) return
 
     const envelope = ArtifactEnvelopeSchema.parse(artifact)
     const findings = this.parseFindings(

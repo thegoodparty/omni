@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
 import { useTestService } from '@/test-service'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
@@ -10,6 +10,7 @@ import { EVENTS } from '@/vendors/segment/segment.types'
 import { RaceOpponentResearch } from '@/generated/prisma'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import {
+  AgentRunStatus,
   ExperimentRunStatus,
   RaceOpponentFindingKind,
   RaceOpponentResearchStatus,
@@ -109,6 +110,13 @@ const stubTrack = () =>
   vi
     .spyOn(service.app.get(AnalyticsService), 'track')
     .mockResolvedValue(undefined as never)
+
+// `runsOnGpApi` reads AGENTS_ON_GP_API at call time, so a case that flips the
+// switch has to put it back or every later case in this file runs on the other
+// engine.
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
 
 // start() needs the office and state the run's input carries, and the election
 // api does not exist in a test: the same degradation the real code handles, with
@@ -224,6 +232,34 @@ describe('Self-research dispatch + persist + opponent gate', () => {
           params: expect.objectContaining({ full_name: expect.any(String) }),
         }),
       )
+    })
+
+    // The switch, and only the switch, picks the engine for a NEW run.
+    it('starts a gp-api AgentRun when the switch names the agent', async () => {
+      vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
+      await seedCampaign({ isPro: true })
+      stubRaceContext()
+      const dispatchRun = vi.spyOn(
+        service.app.get(ExperimentRunsService),
+        'dispatchRun',
+      )
+
+      const result = await service.client.post(
+        START_PATH,
+        {},
+        { headers: { [ORG_SLUG_HEADER]: SLUG } },
+      )
+
+      expect(result.status).toBe(201)
+      expect(dispatchRun).not.toHaveBeenCalled()
+      const run = await service.prisma.agentRun.findFirstOrThrow({
+        where: { organizationSlug: SLUG, agentName: 'self_research' },
+      })
+      expect(result.data.research.runId).toBe(run.id)
+      const row = await service.prisma.raceOpponentResearch.findFirstOrThrow({
+        where: { kind: RaceOpponentFindingKind.self },
+      })
+      expect(row.runId).toBe(run.id)
     })
 
     it('reuses an in-flight pass instead of dispatching a duplicate', async () => {
@@ -383,6 +419,117 @@ describe('Self-research dispatch + persist + opponent gate', () => {
     })
   })
 
+  describe('RaceOpponentResearchPersistService.ingestAgentArtifact', () => {
+    // The gp-api onArtifact path. It persists to the row bound to that run id
+    // and to no other: an org can hold several campaigns, and a pass belongs to
+    // the campaign whose row names its run.
+    it('persists to the row bound to the run', async () => {
+      const campaign = await seedCampaign({ isPro: true })
+      const row = await seedSelfResearch(
+        campaign.id,
+        RaceOpponentResearchStatus.queued,
+        'agent-run-1',
+      )
+      stubReachability()
+      stubTrack()
+
+      await service.app
+        .get(RaceOpponentResearchPersistService)
+        .ingestAgentArtifact(
+          { runId: 'agent-run-1', organizationSlug: SLUG },
+          { findings: [validFinding()] },
+        )
+
+      const settled =
+        await service.prisma.raceOpponentResearch.findFirstOrThrow({
+          where: { id: row.id },
+          include: { findings: true },
+        })
+      expect(settled.status).toBe(RaceOpponentResearchStatus.completed)
+      expect(settled.findings).toHaveLength(1)
+    })
+
+    // An artifact from a run no row is bound to must not land on the org's
+    // pass: that row belongs to another run, and settling it here would make
+    // its own run's outcome unreadable.
+    it('writes nothing for a run no row is bound to', async () => {
+      const campaign = await seedCampaign({ isPro: true })
+      const unbound = await service.prisma.raceOpponentResearch.create({
+        data: {
+          campaignId: campaign.id,
+          kind: RaceOpponentFindingKind.self,
+          status: RaceOpponentResearchStatus.queued,
+          runId: null,
+        },
+      })
+      stubReachability()
+      stubTrack()
+
+      await service.app
+        .get(RaceOpponentResearchPersistService)
+        .ingestAgentArtifact(
+          { runId: 'a-run-nobody-bound', organizationSlug: SLUG },
+          { findings: [validFinding()] },
+        )
+
+      const untouched =
+        await service.prisma.raceOpponentResearch.findFirstOrThrow({
+          where: { id: unbound.id },
+          include: { findings: true },
+        })
+      expect(untouched.status).toBe(RaceOpponentResearchStatus.queued)
+      expect(untouched.findings).toHaveLength(0)
+    })
+
+    it('is idempotent when replayed for the same run', async () => {
+      const campaign = await seedCampaign({ isPro: true })
+      await seedSelfResearch(
+        campaign.id,
+        RaceOpponentResearchStatus.queued,
+        'agent-run-dup',
+      )
+      stubReachability()
+      stubTrack()
+      const persist = service.app.get(RaceOpponentResearchPersistService)
+
+      await persist.ingestAgentArtifact(
+        { runId: 'agent-run-dup', organizationSlug: SLUG },
+        { findings: [validFinding()] },
+      )
+      await persist.ingestAgentArtifact(
+        { runId: 'agent-run-dup', organizationSlug: SLUG },
+        { findings: [validFinding()] },
+      )
+
+      expect(
+        await service.prisma.raceOpponentFinding.count({
+          where: { research: { campaignId: campaign.id } },
+        }),
+      ).toBe(1)
+    })
+
+    // An artifact from a run no row is bound to must not land anywhere: not on
+    // the org's own pass, and not on a new row invented for it.
+    it('leaves a campaign with no row alone when the org has one elsewhere', async () => {
+      const campaign = await seedCampaign({ isPro: true })
+      stubReachability()
+      stubTrack()
+
+      await service.app
+        .get(RaceOpponentResearchPersistService)
+        .ingestAgentArtifact(
+          { runId: 'agent-run-unbound', organizationSlug: SLUG },
+          { findings: [validFinding()] },
+        )
+
+      expect(
+        await service.prisma.raceOpponentResearch.count({
+          where: { campaignId: campaign.id },
+        }),
+      ).toBe(0)
+    })
+  })
+
   describe('GET /self-research/status', () => {
     it('reports not_started when no pass exists', async () => {
       await seedCampaign({ isPro: true })
@@ -409,6 +556,88 @@ describe('Self-research dispatch + persist + opponent gate', () => {
 
       expect(result.status).toBe(200)
       expect(result.data.status).toBe('completed')
+    })
+
+    // The rollback half: after the switch goes back to the PMF Engine, a row
+    // bound to an AgentRun is still gp-api's and nothing else settles it.
+    it('settles an AgentRun-bound row with the switch off', async () => {
+      vi.stubEnv('AGENTS_ON_GP_API', '')
+      const campaign = await seedCampaign({ isPro: true })
+      const run = await service.prisma.agentRun.create({
+        data: {
+          agentName: 'self_research',
+          organizationSlug: SLUG,
+          status: AgentRunStatus.failed,
+          manifest: {},
+          shapeHash: 'a-shape',
+          input: {},
+        },
+      })
+      await seedSelfResearch(
+        campaign.id,
+        RaceOpponentResearchStatus.queued,
+        run.id,
+      )
+
+      const result = await service.client.get(STATUS_PATH, {
+        headers: { [ORG_SLUG_HEADER]: SLUG },
+      })
+
+      expect(result.data.status).toBe(RaceOpponentResearchStatus.failed)
+    })
+
+    // The other direction: a row the PMF Engine was still running when the
+    // switch flipped must settle here too, or it hangs `running` forever.
+    it('settles an ExperimentRun-bound row on the gp-api engine', async () => {
+      vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
+      const campaign = await seedCampaign({ isPro: true })
+      const run = await service.prisma.experimentRun.create({
+        data: {
+          runId: 'pmf-run-status',
+          organizationSlug: SLUG,
+          experimentType: 'self_research',
+          status: ExperimentRunStatus.COMPLETED,
+          artifactBucket: 'bucket',
+          artifactKey: 'pmf-run-status.json',
+        },
+      })
+      await seedSelfResearch(
+        campaign.id,
+        RaceOpponentResearchStatus.running,
+        run.runId,
+      )
+
+      const result = await service.client.get(STATUS_PATH, {
+        headers: { [ORG_SLUG_HEADER]: SLUG },
+      })
+
+      expect(result.data.status).toBe(RaceOpponentResearchStatus.completed)
+    })
+
+    it('leaves an in-flight run in flight', async () => {
+      vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
+      const campaign = await seedCampaign({ isPro: true })
+      const run = await service.prisma.agentRun.create({
+        data: {
+          agentName: 'self_research',
+          organizationSlug: SLUG,
+          status: AgentRunStatus.running,
+          manifest: {},
+          shapeHash: 'a-shape',
+          input: {},
+        },
+      })
+      await seedSelfResearch(
+        campaign.id,
+        RaceOpponentResearchStatus.queued,
+        run.id,
+      )
+
+      const result = await service.client.get(STATUS_PATH, {
+        headers: { [ORG_SLUG_HEADER]: SLUG },
+      })
+
+      expect(result.data.status).toBe(RaceOpponentResearchStatus.queued)
     })
   })
 

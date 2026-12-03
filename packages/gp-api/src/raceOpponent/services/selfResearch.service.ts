@@ -14,6 +14,7 @@ import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
 import {
   AgentRunStatus,
+  ExperimentRunStatus,
   Prisma,
   RaceOpponentFindingKind,
   RaceOpponentResearchStatus,
@@ -81,73 +82,70 @@ export class SelfResearchService extends createPrismaBase(
   // the PMF Engine's consumer would have flipped, and left queued the pass could
   // never be retried and the opponent gate would 403 forever.
   //
-  // No switch check. The env var decides where the NEXT run goes; it says
-  // nothing about which engine owns the run `row.runId` already names, and a
-  // rollback must not strand a candidate behind a row bound while the switch was
-  // on. The id lookup is what decides: an ExperimentRun's id finds no AgentRun,
-  // and the row is returned untouched.
+  // The run is read by the id the row holds, from either table, and never by the
+  // switch: `runsOnGpApi` picks the engine for the NEXT run, so checking it here
+  // would strand every row bound before a rollback. Reading both tables is what
+  // keeps this the dispatch gate across a revert too — a row bound to an
+  // ExperimentRun still settles instead of hanging `running` forever
+  // (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
   private async reconciledSelfRow(
     campaignId: number,
   ): Promise<RaceOpponentResearchRow | null> {
     const row = await this.model.findFirst({
       where: { campaignId, kind: RaceOpponentFindingKind.self },
-      include: { campaign: { select: { organizationSlug: true } } },
     })
+    if (!row?.runId) return row
     if (
-      !row?.runId ||
-      (row.status !== RaceOpponentResearchStatus.queued &&
-        row.status !== RaceOpponentResearchStatus.running)
+      row.status !== RaceOpponentResearchStatus.queued &&
+      row.status !== RaceOpponentResearchStatus.running
     ) {
       return row
     }
-    const run = await this.client.agentRun.findUnique({
-      where: { id: row.runId },
-      select: { status: true },
-    })
-    if (!run) return row
-    if (run.status === AgentRunStatus.superseded) {
-      return this.followReplacement(row, row.campaign.organizationSlug)
-    }
-    const status =
-      run.status === AgentRunStatus.completed
-        ? RaceOpponentResearchStatus.completed
-        : run.status === AgentRunStatus.failed
-          ? RaceOpponentResearchStatus.failed
-          : null
+    const status = await this.statusOfRun(row.runId)
     return status === null ? row : this.settleRow(row, status)
   }
 
-  // A shape change supersedes a run and starts its replacement in the same
-  // transaction (AgentsService.supersede), and this row holds no id for it.
-  // Reading the superseded run as failed would show the candidate a failure
-  // while the replacement works, and a retry would spend a paid run the
-  // replacement then overwrote. So rebind and judge from the replacement; if it
-  // is superseded too, the next read follows again.
-  private async followReplacement(
-    row: RaceOpponentResearchRow,
-    organizationSlug: string,
-  ): Promise<RaceOpponentResearchRow> {
-    const replacement = await this.client.agentRun.findFirst({
-      where: {
-        organizationSlug,
-        agentName: SELF_RESEARCH,
-        status: { not: AgentRunStatus.superseded },
-      },
-      orderBy: { createdAt: Prisma.SortOrder.desc },
-      select: { id: true, status: true },
+  // One run's outcome as a research status, from whichever engine ran it. Both
+  // engines mean the opposite by `superseded`: the PMF Engine's sweep writes it
+  // on a predecessor AFTER dispatching a successor that shares the run id, so
+  // that work is still live, while gp-api's `supersede` starts a successor under
+  // a new id nothing points this row at, so it can never land and re-dispatching
+  // is what recovers it — the same split `raceOpponentRun.ts` and
+  // `sectionRun.ts` read.
+  //
+  // Null means "still in flight", which leaves the row as it is.
+  private async statusOfRun(
+    runId: string,
+  ): Promise<RaceOpponentResearchStatus | null> {
+    const agentRun = await this.client.agentRun.findUnique({
+      where: { id: runId },
+      select: { status: true },
     })
-    if (!replacement) return row
-    const bound = await this.model.update({
-      where: { id: row.id },
-      data: { runId: replacement.id },
+    if (agentRun) {
+      if (agentRun.status === AgentRunStatus.completed) {
+        return RaceOpponentResearchStatus.completed
+      }
+      if (
+        agentRun.status === AgentRunStatus.failed ||
+        agentRun.status === AgentRunStatus.superseded
+      ) {
+        return RaceOpponentResearchStatus.failed
+      }
+      return null
+    }
+
+    const experimentRun = await this.client.experimentRun.findUnique({
+      where: { runId },
+      select: { status: true },
     })
-    const settled =
-      replacement.status === AgentRunStatus.failed
-        ? RaceOpponentResearchStatus.failed
-        : replacement.status === AgentRunStatus.completed
-          ? RaceOpponentResearchStatus.completed
-          : null
-    return settled === null ? bound : this.settleRow(bound, settled)
+    if (!experimentRun) return null
+    if (experimentRun.status === ExperimentRunStatus.COMPLETED) {
+      return RaceOpponentResearchStatus.completed
+    }
+    if (experimentRun.status === ExperimentRunStatus.FAILED) {
+      return RaceOpponentResearchStatus.failed
+    }
+    return null
   }
 
   private settleRow(
@@ -265,35 +263,18 @@ export class SelfResearchService extends createPrismaBase(
       }
     }
 
-    let run: { runId: string } | undefined
-    try {
-      run = await this.dispatchRun(campaign, params)
-    } catch (error) {
-      await this.rollbackClaim(claimed.id)
-      throw error
-    }
-
-    if (!run) {
-      await this.rollbackClaim(claimed.id)
-      throw new BadRequestException(
-        'Self-research is not available in this environment.',
-      )
-    }
-
-    // Bind the dispatched run to the claimed row so onExperimentRunCompleted's
-    // by-runId lookup resolves. This runs before any callback can arrive (the
-    // run is QUEUED on SQS and can't complete before we return). If the bind
-    // throws, the job is already running but the row would be stuck
-    // queued-with-null-runId — its result could never be matched back. Roll the
-    // row to failed so the user can re-trigger. Invariant after start(): the row
-    // is either queued-with-runId-bound or failed, never queued-with-null-runId.
     let bound: RaceOpponentResearchRow
     try {
-      bound = await this.model.update({
-        where: { id: claimed.id },
-        data: { runId: run.runId },
-      })
+      const dispatched = await this.dispatchRun(campaign, params, claimed)
+      if (!dispatched) {
+        throw new BadRequestException(
+          'Self-research is not available in this environment.',
+        )
+      }
+      bound = dispatched
     } catch (error) {
+      // One rollback for every way this can fail, so the claim is only ever
+      // released once.
       await this.rollbackClaim(claimed.id)
       throw error
     }
@@ -305,10 +286,15 @@ export class SelfResearchService extends createPrismaBase(
   // dispatch. The PMF Engine's dispatchRun makes the test-user and test-mode
   // check itself; run() does not, so the gp-api path makes it here, as the
   // community-issues dispatcher does.
+  //
+  // Returns the claimed row with its run bound, or undefined when dispatch
+  // declined. Invariant after this: the row is either queued-with-runId-bound or
+  // failed (the caller rolls back), never queued-with-null-runId.
   private async dispatchRun(
     campaign: CampaignWith<'user'>,
     params: PmfSelfResearchInput,
-  ): Promise<{ runId: string } | undefined> {
+    claim: RaceOpponentResearchRow,
+  ): Promise<RaceOpponentResearchRow | undefined> {
     if (!runsOnGpApi(SELF_RESEARCH)) {
       const run = await this.experimentRuns.dispatchRun({
         type: SELF_RESEARCH,
@@ -316,7 +302,10 @@ export class SelfResearchService extends createPrismaBase(
         clerkUserId: campaign.user?.clerkId ?? undefined,
         params,
       })
-      return run && { runId: run.runId }
+      // The PMF Engine's dispatch is an SQS send it cannot enlist in a
+      // transaction, so the bind follows the dispatch. Its run is QUEUED and
+      // cannot complete before this returns, so no callback can arrive first.
+      return run ? this.bindRun(claim, run.runId) : undefined
     }
     const organization = await this.client.organization.findUnique({
       where: { slug: campaign.organizationSlug },
@@ -332,21 +321,53 @@ export class SelfResearchService extends createPrismaBase(
       )
       return
     }
-    return this.agents.run(SELF_RESEARCH, {
-      organizationSlug: campaign.organizationSlug,
-      fullName: params.full_name,
-      state: params.state,
-      // The PMF Engine's manifest accepts '' for the hint fields, and the
-      // campaign-details column holds '' for one the candidate skipped. Here a
-      // hint is a URL or a place name the model should try, so an empty one is
-      // no hint: null says that, and '' would also fail the input schema.
-      city: params.city || null,
-      officeName: params.office_name,
-      priorRoles: params.prior_roles ?? [],
-      websiteUrl: params.website_url || null,
-      socialUrls: params.social_urls ?? [],
-      coverageUrls: params.coverage_urls ?? [],
-    } satisfies SelfResearchInput)
+
+    // The run and the bind land in one transaction. `run()` creates the
+    // AgentRun and queues its job on `tx`, so both become visible at the same
+    // commit: a worker that picked the job up between a separate dispatch and a
+    // separate bind would have `ingestAgentArtifact` look for a row this run
+    // owns and find none, and the pass would persist nothing while its run
+    // read `completed` (the same shape `compliance_setup`'s dispatch uses).
+    return this.client.$transaction(async (tx) => {
+      const { runId } = await this.agents.run(
+        SELF_RESEARCH,
+        {
+          organizationSlug: campaign.organizationSlug,
+          fullName: params.full_name,
+          state: params.state,
+          // The PMF Engine's manifest accepts '' for the hint fields, and the
+          // campaign-details column holds '' for one the candidate skipped.
+          // Here a hint is a URL or a place name the model should try, so an
+          // empty one is no hint: null says that, and '' would also fail the
+          // input schema.
+          city: params.city || null,
+          officeName: params.office_name,
+          priorRoles: params.prior_roles ?? [],
+          websiteUrl: params.website_url || null,
+          socialUrls: params.social_urls ?? [],
+          coverageUrls: params.coverage_urls ?? [],
+        } satisfies SelfResearchInput,
+        { tx },
+      )
+      return tx.raceOpponentResearch.update({
+        where: { id: claim.id },
+        data: { runId },
+      })
+    })
+  }
+
+  // Bind the dispatched run to the claimed row so the persist's by-runId lookup
+  // resolves. A bind that throws leaves the job running with no row to receive
+  // its result, so the caller rolls the claim back to failed and the candidate
+  // can re-trigger.
+  private bindRun(
+    claim: RaceOpponentResearchRow,
+    runId: string,
+  ): Promise<RaceOpponentResearchRow> {
+    return this.model.update({
+      where: { id: claim.id },
+      data: { runId },
+    })
   }
 
   // Scope the rollback to the exact claimed row id so a concurrent retry's

@@ -10,15 +10,6 @@
 // traffic instead. An agent added here without that bar belongs in the dev list
 // only until it has one.
 //
-// `self_research` is the one agent named in the preview list alone. Its judge
-// has not run, so dev and prod keep it on the PMF Engine; it is here because a
-// preview is the judge's candidate arm, and an agent left out of that arm runs
-// the PMF Engine on both sides (docs/agent-evals.md). Moving it into the dev and
-// prod lists is the migration happening, not a follow-up
-// (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
-// src/agents/agentsOnGpApi.test.ts asserts dev and prod each name every
-// registered agent, so those two assertions fail until this agent joins them.
-//
 // deploy/ is outside src/'s tsconfig, so this list repeats AGENTS' keys rather
 // than importing them. src/agents/agentsOnGpApi.test.ts holds the two equal;
 // it lives under src/ so the deploy tsconfig program never pulls src/ in.
@@ -54,6 +45,7 @@ export const agentsOnGpApi = (
       'race_opponent_actions',
       'race_opponent_collection',
       'race_opponent_summary',
+      'self_research',
     ].join(',')
   return [
     'trending_issues',
@@ -67,5 +59,6 @@ export const agentsOnGpApi = (
     'race_opponent_actions',
     'race_opponent_collection',
     'race_opponent_summary',
+    'self_research',
   ].join(',')
 }

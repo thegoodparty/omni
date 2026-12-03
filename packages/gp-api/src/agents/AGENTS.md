@@ -339,17 +339,25 @@ d.Residence_Addresses_State = 'IL'`), so a SELECT that reads the table may
 6. Delete its `qa/` manifest under `packages/runbooks/experiments/`. QA
    checkers are not migrated.
 7. If the agent's product row is the only place a run's outcome is read, the
-   product's own read path settles it from the `AgentRun`: nothing calls a
+   product's own read path settles it from the run table: nothing calls a
    service on completion for an `AgentRun`, so a failed run would leave the row
    `queued` forever and nothing would ever retry it. `self_research`'s
    `reconciledSelfRow` is that path (`selfResearch.service.ts`), and its
    `onArtifact` marks the row `completed` for the success half. Settle it from
    the run the row is *bound to*, not from the `runsOnGpApi` switch: the switch
    picks the engine for the next run, so checking it would strand every row
-   bound during a rollback. Follow a superseded run to its replacement rather
-   than reading it as failed, because that replacement is live and a retry
-   would spend a run it then overwrote.
-8. An agent whose manifest fans out to researcher subagents has no equivalent
+   bound during a rollback. Read that id in both run tables for the same reason,
+   and read `superseded` in each engine's own vocabulary: the PMF Engine's sweep
+   writes it on a predecessor whose successor shares the run id (still live),
+   while `supersede` here starts a successor under a new id nothing points at
+   (never lands, so re-dispatching recovers it).
+8. **Bind the run and the product row in one transaction on this engine.**
+   `run()` creates the `AgentRun` and queues its job on the `tx` it is given, so
+   a dispatch and a separate bind leave a window in which a worker persists an
+   artifact for a row that does not name its run yet — and a persist that then
+   falls back to the organization picks the wrong row. `selfResearch.service.ts`'s
+   `dispatchRun` is the pattern.
+9. An agent whose manifest fans out to researcher subagents has no equivalent
    here: a run is one long conversation
    ([`docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md`](../../../../docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md)),
    so the prompt works the categories in sequence. `self_research`'s six
