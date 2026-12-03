@@ -11,6 +11,7 @@ import {
 } from '../../generated/prisma'
 import { CHAT_INTERRUPTED_BEFORE_OUTPUT_MARKER } from '@/chats/services/chatStream.service'
 import { LlmService } from '@/llm/services/llm.service'
+import { PEOPLE_TOOL_RECEIPT } from '@/llm/tools/peopleDataReceipt'
 import { PeopleDbxStatementClient } from '@/peopleDb/databricks/peopleDbxStatement.client'
 import { PeopleDataService } from '@/peopleDb/services/peopleData.service'
 import { useTestService } from '@/test-service'
@@ -214,74 +215,114 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
     ])
   })
 
-  it('keeps people SQL and rows in model context, not SSE or AgentMessage', async ({
-    onTestFinished,
-  }) => {
-    const literal = 'SYNTHETIC_PRIVATE_SQL_LITERAL'
-    const row = 'SYNTHETIC_UNDISPLAYED_PERSON'
-    const answer = 'I found the requested constituent.'
-    const scope = vi
-      .spyOn(service.app.get(PeopleDataService), 'scope')
-      .mockResolvedValue({
-        mode: 'serve',
-        base: 'voters',
-        state: 'NC',
-        districtType: 'City',
-        districtName: 'Test City',
+  it.for(['mapped', 'fallback', 'partial', 'sentinel'] as const)(
+    'keeps people SQL and rows out of SSE and AgentMessage (%s)',
+    async (path, { onTestFinished }) => {
+      const literal = 'SYNTHETIC_PRIVATE_SQL_LITERAL'
+      const row = 'SYNTHETIC_UNDISPLAYED_PERSON'
+      const answer = 'I found the requested constituent.'
+      const interrupted = path === 'partial' || path === 'sentinel'
+      const scope = vi
+        .spyOn(service.app.get(PeopleDataService), 'scope')
+        .mockResolvedValue({
+          mode: 'serve',
+          base: 'voters',
+          state: 'NC',
+          districtType: 'City',
+          districtName: 'Test City',
+        })
+      const query = vi
+        .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
+        .mockResolvedValue({ columns: ['FirstName'], rows: [[row]] })
+      onTestFinished(() => {
+        scope.mockRestore()
+        query.mockRestore()
       })
-    const query = vi
-      .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
-      .mockResolvedValue({ columns: ['FirstName'], rows: [[row]] })
-    onTestFinished(() => {
-      scope.mockRestore()
-      query.mockRestore()
-    })
-    const { rows, history, prompts, sse } = await send(
-      [
-        {
-          calls: [
-            {
-              id: 'private-read',
-              name: 'query_people_data',
-              input: {
-                sql: `SELECT FirstName FROM people_data WHERE LastName = '${literal}'`,
+      if (path === 'fallback') {
+        const llm = service.app.get(LlmService)
+        const stream = llm.streamChatCompletion.bind(llm)
+        const spy = vi
+          .spyOn(llm, 'streamChatCompletion')
+          .mockImplementation(async (args) => ({
+            ...(await stream(args)),
+            // Force a draft mismatch without replacing the SDK messages.
+            stepUsages: Promise.resolve([]),
+          }))
+        onTestFinished(() => {
+          spy.mockRestore()
+        })
+      }
+
+      const { rows, history, prompts, sse } = await send(
+        [
+          {
+            calls: [
+              {
+                id: 'private-read',
+                name: 'query_people_data',
+                input: {
+                  sql: `SELECT FirstName FROM people_data WHERE LastName = '${literal}'`,
+                },
               },
-            },
-          ],
-        },
-        { text: answer },
-      ],
-      'Check the district records.',
-    )
-    expect(query).toHaveBeenCalledOnce()
-    expect(JSON.stringify(prompts[1])).toContain(row)
-    const parts = rows.flatMap((message) => message.parts)
-    expect(parts).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: 'tool-call',
-          toolCallId: 'private-read',
-          input: { retained: false },
-        }),
-        expect.objectContaining({
-          type: 'tool-result',
-          toolCallId: 'private-read',
-          output: { type: 'json', value: { retained: false } },
-        }),
-      ]),
-    )
-    expect(String(sse)).toContain('"type":"tool_result"')
-    expect(String(sse)).toContain('"retained":false')
-    for (const boundary of [
-      String(sse),
-      JSON.stringify(rows),
-      JSON.stringify(history),
-    ]) {
-      expect(boundary).not.toContain(literal)
-      expect(boundary).not.toContain(row)
-      expect(boundary).toContain(answer)
-    }
-  })
+            ],
+          },
+          {
+            ...(path !== 'sentinel' && { text: answer }),
+            failMidStream: interrupted,
+          },
+        ],
+        'Check the district records.',
+      )
+      expect(query).toHaveBeenCalledOnce()
+      const parts = rows.flatMap((message) => message.parts)
+      expect(rows.map((message) => message.role)).toEqual([
+        AgentMessageRole.user,
+        AgentMessageRole.assistant,
+        ...(path === 'mapped'
+          ? [AgentMessageRole.tool, AgentMessageRole.assistant]
+          : []),
+      ])
+      if (path === 'mapped') {
+        expect(JSON.stringify(prompts[1])).toContain(row)
+        expect(parts).toContainEqual(
+          expect.objectContaining({
+            type: 'tool-result',
+            toolCallId: 'private-read',
+            output: { type: 'json', value: PEOPLE_TOOL_RECEIPT },
+          }),
+        )
+      }
+      if (path !== 'sentinel') {
+        expect(parts).toContainEqual(
+          expect.objectContaining({
+            type: 'tool-call',
+            toolCallId: 'private-read',
+            input: PEOPLE_TOOL_RECEIPT,
+          }),
+        )
+        expect(parts).toContainEqual(
+          expect.objectContaining({ type: 'text', text: answer }),
+        )
+        expect(String(sse)).toContain(answer)
+      }
+      expect(history.messages[1].content).toBe(
+        path === 'sentinel' ? CHAT_INTERRUPTED_BEFORE_OUTPUT_MARKER : answer,
+      )
+      expect(String(sse)).toContain('"type":"tool_result"')
+      expect(String(sse)).toContain('"retained":false')
+      expect(String(sse)).toContain(
+        interrupted ? '"type":"error"' : '"type":"done"',
+      )
+      for (const boundary of [
+        String(sse),
+        JSON.stringify(rows),
+        JSON.stringify(history),
+      ]) {
+        expect(boundary).not.toContain(literal)
+        expect(boundary).not.toContain(row)
+      }
+    },
+  )
 
   it('stores a web search whose result arrives in the next step', async () => {
     const { rows, history } = await send(

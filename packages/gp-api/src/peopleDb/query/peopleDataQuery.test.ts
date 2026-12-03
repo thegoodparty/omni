@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  PeopleDbxTimeoutError,
+  requestAbortSignal,
+  type PeopleDbxStatementClient,
+} from '../databricks/peopleDbxStatement.client'
+import {
   buildPeopleDataStatement,
   describePeopleData,
   PEOPLE_DATA_UNAVAILABLE,
@@ -21,6 +26,73 @@ const win = { ...serve, mode: 'win', base: 'voters' } as const
 const validSql = 'SELECT FirstName FROM people_data WHERE Age >= 30 LIMIT 1'
 
 const row = (value: string) => [value]
+
+type Query = PeopleDbxStatementClient['query']
+const uploadScope = {
+  ...serve,
+  overlay: { organizationSlug: 'eo-synthetic', districtId: 'district-1' },
+}
+const reads = {
+  query: (query: Query, signal?: AbortSignal) =>
+    queryPeopleData({ client: { query }, scope: serve, signal, sql: validSql }),
+  describe: (query: Query, signal?: AbortSignal) =>
+    describePeopleData({ client: { query }, scope: serve, signal }),
+  uploadCounts: (query: Query, signal?: AbortSignal) =>
+    readUploadedContactCounts({
+      client: { query },
+      scope: uploadScope,
+      signal,
+    }),
+  districtSignals: (query: Query, signal?: AbortSignal) =>
+    readDistrictIssueSignals({ query }, win, signal),
+}
+
+describe.each(Object.entries(reads))('%s cancellation', (_, read) => {
+  it('does not start a warehouse read if the caller has already aborted', async () => {
+    const reason = new Error('synthetic caller abort')
+    const query = vi.fn<Query>().mockRejectedValue(new Error('synthetic dbx'))
+
+    await expect(read(query, AbortSignal.abort(reason))).rejects.toBe(reason)
+    expect(query).not.toHaveBeenCalled()
+  })
+
+  it('throws the caller abort instead of a warehouse diagnostic', async () => {
+    const caller = new AbortController()
+    const reason = new Error('synthetic caller abort')
+    const query = vi.fn<Query>().mockImplementation(async () => {
+      caller.abort(reason)
+      throw new Error('synthetic dbx')
+    })
+
+    await expect(read(query, caller.signal)).rejects.toBe(reason)
+    expect(query).toHaveBeenCalledOnce()
+  })
+
+  it('throws an HTTP caller abort even when the warehouse resolves', async () => {
+    const caller = new AbortController()
+    const reason = new Error('synthetic HTTP abort')
+    const query = vi.fn<Query>().mockImplementation(async () => {
+      caller.abort(reason)
+      return { columns: [], rows: [] }
+    })
+
+    await expect(
+      requestAbortSignal.run(caller.signal, () => read(query)),
+    ).rejects.toBe(reason)
+    expect(query).toHaveBeenCalledOnce()
+  })
+
+  it('returns only generic unavailability for warehouse errors and deadlines', async () => {
+    const query = vi
+      .fn<Query>()
+      .mockRejectedValueOnce(new Error('synthetic dbx'))
+      .mockRejectedValueOnce(new PeopleDbxTimeoutError(30_000))
+    const { signal } = new AbortController()
+
+    await expect(read(query, signal)).resolves.toEqual(PEOPLE_DATA_UNAVAILABLE)
+    await expect(read(query, signal)).resolves.toEqual(PEOPLE_DATA_UNAVAILABLE)
+  })
+})
 
 describe('people data read policy', () => {
   it('projects and scopes the inner relation before the row-level SELECT', () => {
@@ -140,10 +212,7 @@ describe('people data read policy', () => {
   })
 
   it('keeps the Serve upload join scoped and only exposes counts', async () => {
-    const scope = {
-      ...serve,
-      overlay: { organizationSlug: 'eo-synthetic', districtId: 'district-1' },
-    }
+    const scope = uploadScope
     const statement = buildPeopleDataStatement(validSql, scope)
     expect(statement.sql).toContain('FULL OUTER JOIN')
     expect(statement.sql).not.toContain(scope.overlay.organizationSlug)

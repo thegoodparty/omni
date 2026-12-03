@@ -7,7 +7,6 @@ import {
   userModelMessageSchema,
 } from 'ai'
 import { AgentMessageRole } from '@/generated/prisma'
-import { peopleToolReceiptPart } from '@/llm/tools/peopleDataReceipt'
 
 // One step's token usage, as the AI SDK reports it.
 export type StepUsage = {
@@ -54,13 +53,13 @@ export const stepRows = (
       message.role === 'assistant'
         ? {
             role: AgentMessageRole.assistant,
-            parts: message.content.map(peopleToolReceiptPart),
+            parts: message.content,
             model,
             ...usage,
           }
         : {
             role: AgentMessageRole.tool,
-            parts: message.content.map(peopleToolReceiptPart),
+            parts: message.content,
           },
     )
 

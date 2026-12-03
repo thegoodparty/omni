@@ -10,7 +10,6 @@ import {
 // link, turning the persisted summaries into stand-out action cards. It
 // does not have web tools.
 export const raceOpponentActionsAgent = defineAgent({
-  historyVersion: 'scoped-people-data',
   input: RaceOpponentActionsInputSchema,
   output: RaceOpponentActionsOutputSchema,
   model: 'claude-sonnet-4-6',

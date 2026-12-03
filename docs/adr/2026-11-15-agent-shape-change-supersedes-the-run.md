@@ -1,13 +1,13 @@
 ---
 title: A resumed agent run whose agent changed shape is superseded and started over
-status: active
+status: superseded
 decided_by: [swain]
 date: 2026-11-15
 code: ['#3835']
 scope:
   - packages/gp-api/src/agents/**
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-03-background-agent-fingerprints-include-tool-contracts.md
 ---
 
 # A resumed agent run whose agent changed shape is superseded and started over

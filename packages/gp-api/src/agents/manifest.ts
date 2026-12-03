@@ -1,25 +1,41 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import type { AgentDefinition } from './defineAgent'
 
-// Prompts, models and tools are not hashed. A history contract can be
-// stamped explicitly when saved results cannot be used after a cutover.
-export type AgentManifest = {
-  input: unknown
-  output: unknown
-  historyVersion?: string
-}
-
-export const agentManifest = (definition: {
-  input: z.ZodType
-  output: z.ZodType
-  historyVersion?: string
-}): AgentManifest => ({
+// Saved tool calls depend on their registered names and accepted arguments,
+// not on descriptions, prompts, models or implementation.
+export const agentManifest = (
+  definition: Pick<AgentDefinition, 'input' | 'output' | 'tools'>,
+) => ({
   input: z.toJSONSchema(definition.input, { unrepresentable: 'any' }),
   output: z.toJSONSchema(definition.output, { unrepresentable: 'any' }),
-  ...(definition.historyVersion && {
-    historyVersion: definition.historyVersion,
-  }),
+  tools: Object.entries(definition.tools)
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([name, tool]) => ({
+      name,
+      input: z.toJSONSchema(tool.input, {
+        io: 'input',
+        unrepresentable: 'any',
+        override: ({ jsonSchema }) => {
+          for (const annotation of [
+            '$comment',
+            'title',
+            'description',
+            'default',
+            'deprecated',
+            'example',
+            'examples',
+            'readOnly',
+            'writeOnly',
+          ]) {
+            Reflect.deleteProperty(jsonSchema, annotation)
+          }
+        },
+      }),
+    })),
 })
+
+export type AgentManifest = ReturnType<typeof agentManifest>
 
 // Hash of the manifest, so a run started under one shape is never resumed
 // under another.

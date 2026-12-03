@@ -1,15 +1,15 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
-import { hasPrivatePeopleToolParts } from '@/llm/tools/peopleDataReceipt'
 import type { ModelMessage } from 'ai'
 import { z } from 'zod'
 import {
   AgentMessageRole,
   type AgentRun,
   AgentRunStatus,
-  type Prisma,
+  Prisma,
 } from '@/generated/prisma'
 import type { JobRun, WorkerContext } from '@/jobs/jobs.registry'
 import { JobShutdownError, JobsService } from '@/jobs/jobs.service'
+import { isPrivatePeopleTool } from '@/llm/tools/peopleDataReceipt'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { runInputRow, toModelMessages } from './agentMessages'
 import { type AgentModel, AgentModels } from './agentModels'
@@ -95,11 +95,14 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
     // pg-boss timing the attempt out stops tools and model calls at once. A
     // deploy only asks the run to stop after its current step.
     const timedOut = new AbortController()
-    job.signal.addEventListener('abort', () => {
+    const abortExpiredAttempt = () => {
       if (!(job.signal.reason instanceof JobShutdownError)) {
         timedOut.abort(job.signal.reason)
       }
-    })
+    }
+    if (job.signal.aborted) abortExpiredAttempt()
+    else
+      job.signal.addEventListener('abort', abortExpiredAttempt, { once: true })
 
     try {
       const definition = definitionOf(run.agentName)
@@ -145,6 +148,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
                     abortSignal: timedOut.signal,
                   },
                 )
+                timedOut.signal.throwIfAborted()
                 // Inside the span and before onArtifact, so a task that dies
                 // in between finds it here and does not redo the loop.
                 await this.model.update({
@@ -315,15 +319,13 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       where: { agentRunId: run.id },
       orderBy: { index: 'asc' },
     })
-    // The receipt does not stand in for the result or authorize new claims.
-    // Start the model again from its input within the same job retry budget.
-    const replayRows = rows.some((row) => hasPrivatePeopleToolParts(row.parts))
-      ? rows.slice(0, 1)
-      : rows
-    const messages: ModelMessage[] = toModelMessages(replayRows)
-    const savedSteps = replayRows.filter(
+    const messages: ModelMessage[] = toModelMessages(rows)
+    const savedSteps = rows.filter(
       (row) => row.role === AgentMessageRole.assistant,
     ).length
+    const hasPrivatePeopleTools = Object.keys(definition.tools).some(
+      isPrivatePeopleTool,
+    )
 
     return runAgentLoop({
       agentName: run.agentName,
@@ -356,19 +358,32 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
           select: { index: true },
         })
         const start = (highest?.index ?? -1) + 1
-        await this.client.agentMessage.createMany({
-          data: newRows.map((row, offset) => ({
-            agentRunId: run.id,
-            index: start + offset,
-            role: row.role,
-            parts: toJson(row.parts),
-            model: row.model ?? null,
-            inputTokens: row.inputTokens ?? null,
-            outputTokens: row.outputTokens ?? null,
-            cacheReadTokens: row.cacheReadTokens ?? null,
-            cacheWriteTokens: row.cacheWriteTokens ?? null,
-          })),
-        })
+        try {
+          await this.client.agentMessage.createMany({
+            data: newRows.map((row, offset) => ({
+              agentRunId: run.id,
+              index: start + offset,
+              role: row.role,
+              parts: toJson(row.parts),
+              model: row.model ?? null,
+              inputTokens: row.inputTokens ?? null,
+              outputTokens: row.outputTokens ?? null,
+              cacheReadTokens: row.cacheReadTokens ?? null,
+              cacheWriteTokens: row.cacheWriteTokens ?? null,
+            })),
+          })
+        } catch (err) {
+          if (!hasPrivatePeopleTools) throw err
+          const code =
+            err instanceof Prisma.PrismaClientKnownRequestError
+              ? err.code
+              : undefined
+          const message = 'Failed to persist background agent messages'
+          throw Object.assign(
+            new Error(code ? `${message} (${code})` : message),
+            { name: 'AgentMessageWriteError', ...(code && { code }) },
+          )
+        }
       },
     })
   }

@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { agentManifest } from '@/agents/manifest'
-import {
-  CampaignTrackerTasksInputSchema,
-  CampaignTrackerTasksOutputSchema,
-} from './campaignTrackerTasks.schema'
+import { CampaignTrackerTasksInputSchema } from './campaignTrackerTasks.schema'
 import { campaignTrackerTasksAgent } from './campaignTrackerTasks.agent'
 import { listCampaignTrackerTasks } from './listCampaignTrackerTasks.tool'
 
@@ -50,10 +47,7 @@ describe('campaign_tracker_tasks agent', () => {
   })
 
   it('is expressible as a manifest, which is what a run stores', () => {
-    const manifest = agentManifest({
-      input: CampaignTrackerTasksInputSchema,
-      output: CampaignTrackerTasksOutputSchema,
-    })
+    const manifest = agentManifest(campaignTrackerTasksAgent)
     expect(manifest.input).toBeDefined()
     expect(manifest.output).toBeDefined()
   })

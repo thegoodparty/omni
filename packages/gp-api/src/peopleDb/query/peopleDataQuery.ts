@@ -4,7 +4,10 @@ import {
   PEOPLE_DBX_CATALOG,
   PEOPLE_DBX_SCHEMA,
 } from '../databricks/peopleDbx.config'
-import type { PeopleDbxStatementClient } from '../databricks/peopleDbxStatement.client'
+import {
+  type PeopleDbxStatementClient,
+  requestAbortSignal,
+} from '../databricks/peopleDbxStatement.client'
 import {
   type Bag,
   contactOverlayTable,
@@ -318,6 +321,14 @@ type ReadArgs = {
   signal?: AbortSignal
 }
 
+export const peopleDataCallerSignal = (
+  signal?: AbortSignal,
+  requestSignal?: AbortSignal,
+): AbortSignal | undefined =>
+  signal && requestSignal
+    ? AbortSignal.any([signal, requestSignal])
+    : (signal ?? requestSignal)
+
 export const PEOPLE_DATA_UNAVAILABLE = {
   ok: false,
   reason: 'people_data_unavailable',
@@ -330,6 +341,8 @@ export const readUploadedContactCounts = async ({
   scope,
   signal,
 }: ReadArgs) => {
+  const caller = peopleDataCallerSignal(signal, requestAbortSignal.getStore())
+  caller?.throwIfAborted()
   if (
     !validPeopleDataScope(scope) ||
     scope.mode !== 'serve' ||
@@ -353,6 +366,7 @@ export const readUploadedContactCounts = async ({
         agentRead: true,
       },
     )
+    caller?.throwIfAborted()
     const [uploaded, email] = rows[0] ?? []
     const uploadedContacts = Number(uploaded)
     const withEmail = Number(email)
@@ -366,6 +380,7 @@ export const readUploadedContactCounts = async ({
       ? { ok: true as const, uploadedContacts, withEmail }
       : UNAVAILABLE
   } catch {
+    caller?.throwIfAborted()
     return UNAVAILABLE
   }
 }
@@ -376,6 +391,8 @@ export const queryPeopleData = async ({
   signal,
   sql,
 }: ReadArgs & { sql: string }) => {
+  const caller = peopleDataCallerSignal(signal, requestAbortSignal.getStore())
+  caller?.throwIfAborted()
   try {
     const statement = buildPeopleDataStatement(sql, scope)
     const { columns, rows } = await client.query(statement, {
@@ -383,6 +400,7 @@ export const queryPeopleData = async ({
       rowLimit: statement.limit + 1,
       agentRead: true,
     })
+    caller?.throwIfAborted()
     if (
       columns.length !== statement.columns.length ||
       columns.some(
@@ -398,6 +416,7 @@ export const queryPeopleData = async ({
       truncated: rows.length > statement.limit,
     }
   } catch (error) {
+    caller?.throwIfAborted()
     return error instanceof RejectedPeopleQuery ? REJECTED : UNAVAILABLE
   }
 }
@@ -407,6 +426,8 @@ export const describePeopleData = async ({
   scope,
   signal,
 }: ReadArgs) => {
+  const caller = peopleDataCallerSignal(signal, requestAbortSignal.getStore())
+  caller?.throwIfAborted()
   if (!validPeopleDataScope(scope)) return UNAVAILABLE
   const allowed = columnsFor(scope)
   const { bind, params } = createBag()
@@ -427,6 +448,7 @@ export const describePeopleData = async ({
         agentRead: true,
       },
     )
+    caller?.throwIfAborted()
     const metadata = new Map(
       rows.map(([name, type, description]) => [
         name?.toLowerCase(),
@@ -440,6 +462,7 @@ export const describePeopleData = async ({
     if (columns.some(({ type }) => !type)) return UNAVAILABLE
     return { relation: PEOPLE_DATA_RELATION, columns }
   } catch {
+    caller?.throwIfAborted()
     return UNAVAILABLE
   }
 }

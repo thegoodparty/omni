@@ -12,7 +12,7 @@ conversation: no stages. Chat agents stay on `src/chats` for now.
 | `defineAgent.ts`                | `AgentDefinition` and `defineAgent`                                                                              |
 | `agents.service.ts`             | `AgentsService.run(name, input)` and the `agentRun` worker                                                       |
 | `aiSdkLoop.ts`                  | The loop: `streamText`, a row per step, `submitOutput`, nudges, budget                                           |
-| `manifest.ts`                   | The run's manifest (input and output schema) and its `shapeHash`                                                 |
+| `manifest.ts`                   | The run's manifest (agent schemas and tool contracts) and its `shapeHash`                                        |
 | `agentMessages.ts`              | `AgentMessage` rows ↔ the AI SDK's messages, both ways                                                           |
 | `agentRunSpans.ts`              | Grafana Agent Observability attributes and spans (`otel.ts` loads it)                                            |
 | `agentModels.ts`                | Model id to provider model; tests swap in a mock model here                                                      |
@@ -168,14 +168,12 @@ Only `get_district_issue_signals` can satisfy the modeled output gate.
 Metadata, row reads and suppressed or unavailable signals cannot back modeled
 claims. The model-written SELECT never sees internal score columns.
 
-Tool inputs and outputs from private people reads are not stored. A retry
-with a private receipt starts a fresh model conversation from the run input,
-without replaying the result or replenishing the job's retry budget.
-
-Replace an incompatible saved-history contract with an explicit
-`historyVersion` on the affected definition. This supersedes old attempts
-without renaming their saved tool calls or counting the results under a new
-policy. Ordinary prompt and tool edits do not change that contract.
+People-data tool calls and results are stored in `AgentMessage` like any
+other background tool. Retries replay the saved calls and results, and the
+staff-only admin run detail reads the same parts. Agent logs and telemetry
+omit private tool payloads. Prisma debug logs omit message query parameters,
+and failed writes for agents with private people tools surface a safe error
+without the payload. Chat SSE and chat history still use receipts.
 
 ## Moving a PMF Engine agent here
 
@@ -280,10 +278,14 @@ policy. Ordinary prompt and tool edits do not change that contract.
 - A deploy aborts the job's signal with `JobShutdownError`: the loop stops
   after its current step and the job is requeued without spending an
   attempt. pg-boss's timeout aborts model and tool calls at once.
-- Shape: `manifest` is the agent's input and output schemas at run start, and
-  `shapeHash` hashes it. If a retry finds a different hash, the run is marked
-  `superseded` and a fresh run with the same input starts. Prompts, tools and
-  models change freely.
+- Shape: `shapeHash` hashes the manifest's agent input and output schemas and
+  registered tool names with their JSON input schemas, sorted by tool name.
+  Tool descriptions, descriptive tool-input annotations, implementation and
+  results are not hashed, nor are the prompt and model. If an attempt finds a
+  different hash, it marks the run `superseded` and starts a fresh run with
+  the same input. Unfinished runs stamped before tool contracts were added
+  restart once on their next attempt under the new code.
+  See [the decision](../../../../docs/adr/2026-12-03-background-agent-fingerprints-include-tool-contracts.md).
 - The step budget is 120 steps per run across all attempts.
 - Ending: `completed` after `onArtifact`, or `failed` with `error` on the last
   attempt. A failure is surfaced by the `agentRun` queue's dead-letter and

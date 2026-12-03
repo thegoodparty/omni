@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type {
   LanguageModelV3CallOptions,
   LanguageModelV3GenerateResult,
@@ -15,7 +16,7 @@ import {
   vi,
 } from 'vitest'
 import { z } from 'zod'
-import { AgentMessageRole, AgentRunStatus } from '@/generated/prisma'
+import { AgentMessageRole, AgentRunStatus, Prisma } from '@/generated/prisma'
 import { JobsService } from '@/jobs/jobs.service'
 import { useTestService } from '@/test-service'
 import { AgentModels } from './agentModels'
@@ -358,14 +359,15 @@ describe('AgentsService', () => {
     expect(artifacts).toHaveLength(1)
   })
 
-  it('starts a fresh model attempt after a private tool receipt', async () => {
-    const literal = 'SYNTHETIC_JOB_SQL_LITERAL'
-    const previousScope = 'SYNTHETIC_ROW_FROM_FIRST_ATTEMPT'
-    const currentScope = 'SYNTHETIC_ROW_FROM_RETRY'
+  it('retains and replays a people tool call and result on retry', async () => {
+    const sql = "SELECT 'SYNTHETIC_JOB_SQL_LITERAL'"
+    const originalRow = 'SYNTHETIC_ROW_FROM_FIRST_ATTEMPT'
+    const nextRow = 'SYNTHETIC_ROW_FROM_NEXT_CALL'
+    const originalResult = { ok: true, rows: [[originalRow]] }
     const query = vi
       .fn()
-      .mockResolvedValueOnce({ ok: true, rows: [[previousScope]] })
-      .mockResolvedValue({ ok: true, rows: [[currentScope]] })
+      .mockResolvedValueOnce(originalResult)
+      .mockResolvedValue({ ok: true, rows: [[nextRow]] })
     const prompts: string[] = []
     const name = 'query_people_data'
     AGENTS.privatePeopleTest = {
@@ -381,27 +383,37 @@ describe('AgentsService', () => {
     try {
       const calls = scriptedModel({
         failStepOnce: 1,
-        tool: { name, input: { sql: `SELECT '${literal}'` } },
+        tool: { name, input: { sql } },
         prompts,
       })
       const { runId } = await service.app
         .get(AgentsService)
         .run('privatePeopleTest', await seedOrg('agents-private-retry'))
       await service.jobs.settle()
-      expect(calls).toEqual([0, 1, 0, 1, 2])
-      expect(query).toHaveBeenCalledTimes(3)
-      expect(prompts[1]).toContain(previousScope)
-      expect(prompts.slice(2).join(' ')).not.toContain(previousScope)
-      expect(prompts.slice(2).join(' ')).toContain(currentScope)
+      expect(calls).toEqual([0, 1, 1, 2])
+      expect(query).toHaveBeenCalledTimes(2)
+      expect(prompts[1]).toContain(originalRow)
+      expect(prompts[2]).toContain(sql)
+      expect(prompts[2]).toContain(originalRow)
+      expect(prompts[2]).not.toContain(nextRow)
       const persisted = await service.prisma.agentMessage.findMany({
         where: { agentRunId: runId },
+        orderBy: { index: Prisma.SortOrder.asc },
       })
-      const transcript = JSON.stringify(persisted)
-      expect(transcript).toContain('"retained":false')
-      expect(transcript).toContain('all about it')
-      for (const privateValue of [literal, previousScope, currentScope]) {
-        expect(transcript).not.toContain(privateValue)
-      }
+      expect(persisted[1]).toMatchObject({
+        role: AgentMessageRole.assistant,
+        parts: [{ type: 'tool-call', toolName: name, input: { sql } }],
+      })
+      expect(persisted[2]).toMatchObject({
+        role: AgentMessageRole.tool,
+        parts: [
+          {
+            type: 'tool-result',
+            toolName: name,
+            output: { type: 'json', value: originalResult },
+          },
+        ],
+      })
       expect(artifacts).toEqual([
         {
           runId,
@@ -411,6 +423,50 @@ describe('AgentsService', () => {
       ])
     } finally {
       delete AGENTS.privatePeopleTest
+    }
+  })
+
+  it('reports a people tool message write failure without its payload', async () => {
+    const payload = 'SYNTHETIC_ROW_IN_DB_ERROR'
+    const name = 'query_people_data'
+    AGENTS.privatePeopleWriteTest = {
+      ...testAgent,
+      tools: {
+        [name]: {
+          description: 'Read a synthetic row.',
+          input: z.object({}),
+          execute: async () => ({ ok: true, rows: [[payload]] }),
+        },
+      },
+    }
+    const write = vi
+      .spyOn(service.prisma.agentMessage, 'createMany')
+      .mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError(payload, {
+          code: 'P2000',
+          clientVersion: 'synthetic',
+        }),
+      )
+    try {
+      scriptedModel({ tool: { name, input: {} } })
+      const { runId } = await service.app
+        .get(AgentsService)
+        .run('privatePeopleWriteTest', await seedOrg('agents-private-write'))
+      const { deadLetters } = await service.jobs.settle({
+        allowDeadLetters: true,
+      })
+      const error = 'Failed to persist background agent messages (P2000)'
+      expect(deadLetters).toEqual([
+        { name: 'agentRun', data: { runId }, error },
+      ])
+      expect(
+        await service.prisma.agentRun.findUniqueOrThrow({
+          where: { id: runId },
+        }),
+      ).toMatchObject({ status: AgentRunStatus.failed, error })
+    } finally {
+      write.mockRestore()
+      delete AGENTS.privatePeopleWriteTest
     }
   })
 
@@ -482,16 +538,23 @@ describe('AgentsService', () => {
     expect(artifacts).toHaveLength(1)
   })
 
-  it('supersedes a run whose manifest changed and finishes a fresh one from the same input', async () => {
+  it('supersedes a pre-tool-fingerprint run and finishes a fresh one from the same input', async () => {
     const calls = scriptedModel()
     const input = await seedOrg('agents-shape')
+    const legacyManifest = z
+      .object({ input: z.json(), output: z.json() })
+      .parse(MANIFEST)
+    const legacyHash = createHash('sha256')
+      .update(JSON.stringify(legacyManifest))
+      .digest('hex')
+      .slice(0, 12)
     const stale = await service.prisma.agentRun.create({
       data: {
         agentName: 'testAgent',
         organizationSlug: input.organizationSlug,
         status: AgentRunStatus.running,
-        manifest: MANIFEST,
-        shapeHash: 'an-old-shape',
+        manifest: legacyManifest,
+        shapeHash: legacyHash,
         input,
         messages: {
           create: [
@@ -522,7 +585,7 @@ describe('AgentsService', () => {
     })
     expect(old).toMatchObject({
       status: AgentRunStatus.superseded,
-      shapeHash: 'an-old-shape',
+      shapeHash: legacyHash,
     })
     expect(old.finishedAt).not.toBeNull()
     // The superseded run keeps its messages and its artifact stays empty.
@@ -549,18 +612,10 @@ describe('AgentsService', () => {
   it('treats an input schema change as a shape change too', async () => {
     // The manifest is the input schema as well as the output one: widening what
     // an agent accepts changes what its saved rows mean, so it restarts.
-    const widened = defineAgent({
-      input: z.object({
-        organizationSlug: z.string(),
-        topic: z.string(),
-        state: z.string(),
-      }),
-      output: OutputSchema,
-      model: 'claude-sonnet-4-6',
-      prompt: 'Look the topic up twice, then summarize it.',
-      tools: {},
-      onArtifact: async () => undefined,
-    })
+    const widened = {
+      ...testAgent,
+      input: InputSchema.extend({ state: z.string() }),
+    }
     expect(manifestShapeHash(agentManifest(widened))).not.toBe(SHAPE)
   })
 

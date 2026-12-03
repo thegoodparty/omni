@@ -16,7 +16,6 @@ import {
 // The top_community_issues experiment on gp-api's own agents. The manifest's
 // model is "sonnet" with thinking off.
 export const topCommunityIssuesAgent = defineAgent({
-  historyVersion: 'scoped-people-data',
   input: TopCommunityIssuesInputSchema,
   output: TopCommunityIssuesOutputSchema,
   model: 'claude-sonnet-4-6',

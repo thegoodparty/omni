@@ -211,6 +211,7 @@ export type AgentLoopArgs = {
 export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
   const saved = submittedOutput(args.messages, args.output)
   if (saved.found) return saved.value
+  args.abortSignal.throwIfAborted()
   if (args.savedSteps >= args.maxSteps) {
     throw new RunBudgetError(args.agentName, args.maxSteps)
   }
@@ -334,6 +335,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         recordOutputs: false,
       },
       prepareStep: ({ messages: stepMessages }) => {
+        args.abortSignal.throwIfAborted()
         callsThisStep = new Map()
         return hasPrivatePeopleTools
           ? { messages: stepMessages }
@@ -354,6 +356,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
           : error
       },
       onStepFinish: async (step) => {
+        if (args.abortSignal.aborted) return
         const fresh = step.response.messages.slice(seen)
         seen = step.response.messages.length
         const rows = stepRows(fresh, stepUsage(step), args.modelId)
@@ -371,9 +374,11 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
       },
     })
     await result.consumeStream()
+    args.abortSignal.throwIfAborted()
     if (saveError !== undefined) throw saveError
     if (streamError !== undefined) throw streamError
     messages.push(...(await result.response).messages)
+    args.abortSignal.throwIfAborted()
 
     const submitted = submittedOutput(messages, args.output)
     if (submitted.found) return submitted.value

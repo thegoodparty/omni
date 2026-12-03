@@ -493,15 +493,21 @@ predicates inside the server relation. The model’s SELECT cannot add tables or
 functions; predicates use the same visible fields and bound literals. A row
 read does not require `COUNT(*)`. A read returns up to 500 rows, fetching at
 most one extra to detect truncation. The warehouse cancels at 20 seconds;
-the agent request has a 30-second deadline. The adapters do not forward
-warehouse diagnostics.
+the agent request has a 30-second deadline. Warehouse errors and deadlines
+return generic unavailability without diagnostics; chat or run cancellation
+instead rejects the read.
 
 `describe_people_data` reads column metadata for the same projection from the
 selected mart; it never samples records. `get_district_issue_signals` is a fixed
 aggregate over modeled score columns, with coverage floors and no row-level
 scores or model-selected dimensions. For Serve with the overlay,
 `get_uploaded_contact_counts` counts uploaded contacts and uploaded email
-addresses without making those fields queryable. See [the decision](../../../../docs/adr/2026-12-03-agents-share-scoped-people-data-tools.md).
+addresses without making those fields queryable.
+
+Chat SSE and stored chat messages use receipts for private people tool
+payloads. Background runs store calls and results as ordinary messages for
+retry replay and staff-only admin run detail. Agent logs and telemetry omit
+private tool payloads. See [the decision](../../../../docs/adr/2026-12-03-agents-share-scoped-people-data-tools.md).
 
 ## Testing
 

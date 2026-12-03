@@ -238,6 +238,38 @@ describe('runAgentLoop', () => {
     expect(saved).toHaveLength(2)
   })
 
+  it('does not advance to fallback output after caller cancellation', async () => {
+    const caller = new AbortController()
+    const abort = new Error('synthetic caller abort')
+    let calls = 0
+    const model = new MockLanguageModelV3({
+      doStream: async () =>
+        ++calls === 1
+          ? callTool('get_district_issue_signals', {})
+          : callTool(SUBMIT_TOOL, {
+              output: { status: 'missing', reason: 'synthetic fallback' },
+            }),
+    })
+    const saved: AgentMessageRow[] = []
+    const args = loopArgs(model, saved, {
+      abortSignal: caller.signal,
+      tools: {
+        get_district_issue_signals: {
+          description: 'Read synthetic district signals.',
+          input: z.object({}),
+          execute: async () => {
+            caller.abort(abort)
+            caller.signal.throwIfAborted()
+          },
+        },
+      },
+    })
+
+    await expect(runAgentLoop(args)).rejects.toBe(abort)
+    expect(calls).toBe(1)
+    expect(saved).toEqual([])
+  })
+
   it('fails a run that spends its step budget without submitting', async () => {
     const model = new MockLanguageModelV3({
       doStream: async () => callTool('lookUp', {}),

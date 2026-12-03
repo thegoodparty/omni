@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { PeopleDataScope } from '@/peopleDb/query/peopleDataQuery'
 import type { PeopleDataService } from '@/peopleDb/services/peopleData.service'
-import type { LlmTool } from '../services/llm.service'
+import type { LlmStreamTool, LlmTool } from '../services/llm.service'
 import { HS_SCORE_SEMANTICS } from './hsScoreSemantics'
 
 export const PEOPLE_DATA_DESCRIPTION =
@@ -57,13 +57,13 @@ export const chatPeopleTools = (
   query_people_data: {
     description: PEOPLE_DATA_DESCRIPTION,
     inputSchema: peopleQueryInput,
-    execute: ({ sql }: z.infer<typeof peopleQueryInput>) =>
-      people.query(scope, sql),
+    execute: ({ sql }: z.infer<typeof peopleQueryInput>, options) =>
+      people.query(scope, sql, options?.abortSignal),
   },
   describe_people_data: {
     description: PEOPLE_METADATA_DESCRIPTION,
     inputSchema: peopleMetadataInput,
-    execute: () => people.describe(scope),
+    execute: (_, options) => people.describe(scope, options?.abortSignal),
   },
   ...(scope.mode === 'serve' &&
     scope.overlay && {
@@ -71,12 +71,13 @@ export const chatPeopleTools = (
         description:
           'Count people on this office’s uploaded lists and people with an uploaded email address. Returns counts only.',
         inputSchema: peopleMetadataInput,
-        execute: () => people.uploadedContactCounts(scope),
-      },
+        execute: (_, options) =>
+          people.uploadedContactCounts(scope, options?.abortSignal),
+      } satisfies LlmStreamTool<typeof peopleMetadataInput>,
     }),
   get_district_issue_signals: {
     description: DISTRICT_SIGNALS_DESCRIPTION,
     inputSchema: peopleMetadataInput,
-    execute: () => people.issueSignals(scope),
+    execute: (_, options) => people.issueSignals(scope, options?.abortSignal),
   },
 })

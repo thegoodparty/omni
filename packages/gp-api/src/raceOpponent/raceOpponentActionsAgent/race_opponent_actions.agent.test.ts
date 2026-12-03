@@ -3,12 +3,9 @@ import { agentManifest, manifestShapeHash } from '@/agents/manifest'
 import { raceOpponentActionsAgent } from './race_opponent_actions.agent'
 
 describe('race opponent actions people tools', () => {
-  it('does not use old warehouse turns when resuming', () => {
+  it('changes the fingerprint when the people tools are added', () => {
     const definition = raceOpponentActionsAgent
-    const before = agentManifest({
-      input: definition.input,
-      output: definition.output,
-    })
+    const before = agentManifest({ ...definition, tools: {} })
     const after = agentManifest(definition)
     expect(manifestShapeHash(after)).not.toBe(manifestShapeHash(before))
     expect(definition.tools).not.toHaveProperty('queryDatabricks')

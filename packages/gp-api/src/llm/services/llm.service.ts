@@ -14,6 +14,7 @@ import {
   type ModelMessage,
   type PrepareStepFunction,
   type Tool,
+  type ToolCallOptions,
   type ToolCallPart,
   type ToolResultPart,
   type ToolSet,
@@ -79,12 +80,18 @@ export type LlmStreamTool<
       // Method syntax (bivariant params) so concrete-input tools stay
       // assignable to the erased `LlmTool` registry, whose inferred input is
       // `unknown` under zod v4 (it was `any` in v3).
-      execute(input: z.infer<TInput>): Promise<unknown> | unknown
+      execute(
+        input: z.infer<TInput>,
+        options?: ToolCallOptions,
+      ): Promise<unknown> | unknown
     }
   : {
       description: string
       inputSchema: z.ZodType<TInput>
-      execute(input: TInput): Promise<TOutput> | TOutput
+      execute(
+        input: TInput,
+        options?: ToolCallOptions,
+      ): Promise<TOutput> | TOutput
     }
 
 /**
@@ -831,13 +838,15 @@ export class LlmService {
       set[name] = tool<unknown, unknown>({
         description: t.description,
         inputSchema: t.inputSchema,
-        execute: async (input, { toolCallId }) => {
+        execute: async (input, options) => {
+          const { toolCallId, abortSignal } = options
           hooks.onToolCallStart?.({ name, input, toolCallId })
           const privateTool = isPrivatePeopleTool(name)
           let result: unknown
           try {
-            result = await t.execute(input)
+            result = await t.execute(input, options)
           } catch (err) {
+            if (privateTool) abortSignal?.throwIfAborted()
             const error = privateTool
               ? new Error('People data tool failed')
               : err

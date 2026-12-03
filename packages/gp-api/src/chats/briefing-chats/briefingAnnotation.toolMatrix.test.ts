@@ -149,8 +149,9 @@ const assertToolConfig = async (
 
   if (deps.district === 'resolves') {
     const people = executable(tools.query_people_data)
-    await people.execute({ sql: IN_DISTRICT_SQL }, CALL)
-    expect(deps.query).toHaveBeenCalledWith(SCOPE, IN_DISTRICT_SQL)
+    const abortSignal = new AbortController().signal
+    await people.execute({ sql: IN_DISTRICT_SQL }, { ...CALL, abortSignal })
+    expect(deps.query).toHaveBeenCalledWith(SCOPE, IN_DISTRICT_SQL, abortSignal)
     expect(executable(tools.describe_people_data)).toBeDefined()
   }
 

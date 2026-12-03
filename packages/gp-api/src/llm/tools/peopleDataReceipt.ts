@@ -34,13 +34,3 @@ export const peopleToolReceiptPart = <T>(part: T) => {
   }
   return part
 }
-
-export const hasPrivatePeopleToolParts = <T>(parts: T): boolean =>
-  Array.isArray(parts) &&
-  parts.some(
-    (part) =>
-      isRecord(part) &&
-      (part.type === 'tool-call' || part.type === 'tool-result') &&
-      typeof part.toolName === 'string' &&
-      isPrivatePeopleTool(part.toolName),
-  )

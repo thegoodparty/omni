@@ -1,6 +1,10 @@
-import type { PeopleDbxStatementClient } from '../databricks/peopleDbxStatement.client'
+import {
+  type PeopleDbxStatementClient,
+  requestAbortSignal,
+} from '../databricks/peopleDbxStatement.client'
 import { createBag } from '../databricks/databricksVoterSql.util'
 import {
+  peopleDataCallerSignal,
   PEOPLE_DATA_UNAVAILABLE,
   type PeopleDataScope,
   serverPeopleRelation,
@@ -84,6 +88,8 @@ export const readDistrictIssueSignals = async (
   scope: PeopleDataScope,
   signal?: AbortSignal,
 ) => {
+  const caller = peopleDataCallerSignal(signal, requestAbortSignal.getStore())
+  caller?.throwIfAborted()
   if (!validPeopleDataScope(scope)) return PEOPLE_DATA_UNAVAILABLE
   const floor = scope.mode === 'win' ? 25 : 100
   const { bind, params } = createBag()
@@ -111,6 +117,7 @@ export const readDistrictIssueSignals = async (
         agentRead: true,
       },
     )
+    caller?.throwIfAborted()
     const [row] = rows
     const total = Number(row?.[0])
     if (
@@ -162,6 +169,7 @@ export const readDistrictIssueSignals = async (
       ? { ok: true as const, total, topics }
       : PEOPLE_DATA_UNAVAILABLE
   } catch {
+    caller?.throwIfAborted()
     return PEOPLE_DATA_UNAVAILABLE
   }
 }

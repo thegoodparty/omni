@@ -44,6 +44,7 @@ const succeeded = (dataArray: Array<Array<string | null>>) => ({
 
 describe('PeopleDbxStatementClient', () => {
   const original = new Map<string, string | undefined>()
+  const logError = vi.fn()
   let fetchMock: Mock<(url: string, init?: RequestInit) => Promise<object>>
   let client: PeopleDbxStatementClient
 
@@ -66,11 +67,12 @@ describe('PeopleDbxStatementClient', () => {
 
     fetchMock = vi.fn(() => Promise.resolve(jsonResponse(succeeded([['1']]))))
     vi.stubGlobal('fetch', fetchMock)
+    logError.mockClear()
     client = new PeopleDbxStatementClient({
       setContext: vi.fn(),
       info: vi.fn(),
       warn: vi.fn(),
-      error: vi.fn(),
+      error: logError,
       debug: vi.fn(),
     } as never)
   })
@@ -359,18 +361,62 @@ describe('PeopleDbxStatementClient', () => {
       expect(signal?.aborted).toBe(true)
       expect(callAt(1).init?.signal).toBe(signal)
       expect(callAt(2).init?.signal).toBe(signal)
+      expect(logError).not.toHaveBeenCalled()
     })
 
-    it('redacts the response body from HTTP failures', async () => {
+    it('reports HTTP failures without their response body', async () => {
       fetchMock.mockResolvedValue({
         ok: false,
-        status: HttpStatus.BAD_REQUEST,
+        status: HttpStatus.FORBIDDEN,
         text: () => Promise.resolve('synthetic warehouse error marker'),
       })
 
       const query = client.query(stmt('SELECT 1'), { agentRead: true })
       await expect(query).rejects.toThrow(genericFailure)
       await expect(query).rejects.not.toHaveProperty('cause')
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        { category: 'unavailable', statusCode: HttpStatus.FORBIDDEN },
+        'people-db agent statement failed',
+      )
+    })
+
+    it('reports failed statements using only safe warehouse metadata', async () => {
+      const marker = 'synthetic private marker'
+      const statementId = '01234567-89ab-4def-8123-456789abcdef'
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          statement_id: statementId,
+          status: { state: 'FAILED', error: { message: marker } },
+          result: { data_array: [[marker]] },
+        }),
+      )
+
+      await expect(
+        client.query(
+          {
+            sql: `SELECT :value /* ${marker} */`,
+            params: [{ name: 'value', type: 'STRING', value: marker }],
+          },
+          { agentRead: true },
+        ),
+      ).rejects.toThrow(genericFailure)
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        { category: 'statement_failed', statementState: 'FAILED', statementId },
+        'people-db agent statement failed',
+      )
+    })
+
+    it('does not report a warehouse wait cancellation as a failure', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          status: { state: 'CANCELED', error: { message: 'synthetic marker' } },
+        }),
+      )
+
+      await expect(
+        client.query(stmt('SELECT 1'), { agentRead: true }),
+      ).rejects.toThrow(genericFailure)
+      expect(logError).not.toHaveBeenCalled()
     })
 
     it('rejects an aborted caller before submitting', async () => {
@@ -384,6 +430,7 @@ describe('PeopleDbxStatementClient', () => {
         }),
       ).rejects.toThrow(genericFailure)
       expect(fetchMock).not.toHaveBeenCalled()
+      expect(logError).not.toHaveBeenCalled()
     })
 
     it('does not return rows when the request aborts at the end of polling', async () => {
@@ -405,6 +452,7 @@ describe('PeopleDbxStatementClient', () => {
       await failure
 
       expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(logError).not.toHaveBeenCalled()
     })
   })
 

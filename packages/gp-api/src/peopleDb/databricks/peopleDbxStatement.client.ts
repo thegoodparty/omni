@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { HttpException, Injectable } from '@nestjs/common'
+import { HttpException, HttpStatus, Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 import { type Span, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api'
 import { z } from 'zod'
@@ -163,17 +163,29 @@ export class PeopleDbxStatementTooLargeError extends Error {
 // the product renders as "no constituent data for this office", so an auth or
 // connectivity failure must never be able to present as that.
 export class PeopleDbxUnavailableError extends Error {
+  readonly status?: number
+
   // Takes a cause because the failure worth classifying most often carries its
   // detail one level down: undici's `fetch failed` names nothing, and the
   // `SocketError: other side closed` underneath it is the whole diagnosis.
-  constructor(reason: string, options?: ErrorOptions) {
+  constructor(reason: string, options?: ErrorOptions & { status?: number }) {
     super(`Databricks voter data is unreachable: ${reason}`, options)
+    this.status = options?.status
+  }
+}
+
+class PeopleDbxResponseError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | 'FAILED' | 'CANCELED' | 'CLOSED',
+  ) {
+    super(message)
   }
 }
 
 const tracer = trace.getTracer('gp-api.databricks')
+const statementIdSchema = z.guid()
 
-const TERMINAL_FAILURE_STATES = new Set(['FAILED', 'CANCELED', 'CLOSED'])
 // 404 belongs here: the statement id in a poll URL comes from a submit we just
 // made, so a miss means the warehouse expired the result out from under us, not
 // that we built a bad route.
@@ -221,7 +233,6 @@ export class PeopleDbxStatementClient {
     statement: DbxStatement,
     options: { signal?: AbortSignal; rowLimit?: number; agentRead?: true } = {},
   ): Promise<PeopleDbxRows> {
-    const config = this.config()
     const signal = options.agentRead
       ? AbortSignal.any([
           AbortSignal.timeout(30_000),
@@ -231,9 +242,8 @@ export class PeopleDbxStatementClient {
         ])
       : options.signal
     return this.statementSpan(
-      config,
       'INLINE',
-      async (span) => {
+      async (span, config, submitted) => {
         const startedAt = Date.now()
         const first = await this.post(
           config,
@@ -250,8 +260,7 @@ export class PeopleDbxStatementClient {
           options.rowLimit,
           options.agentRead ? signal : undefined,
         )
-        recordStatementId(first.statement_id)
-        this.markStatementId(span, first.statement_id)
+        submitted(first.statement_id)
         const settled = await this.awaitCompletion(
           config,
           first,
@@ -281,7 +290,7 @@ export class PeopleDbxStatementClient {
         })
         return { columns, rows }
       },
-      options.agentRead,
+      options.agentRead ? signal : undefined,
     )
   }
 
@@ -290,9 +299,8 @@ export class PeopleDbxStatementClient {
   // lazily on fetch, which is what lets the download start streaming within
   // seconds of the request instead of after the whole export.
   async startCsvExport(statement: DbxStatement): Promise<PeopleDbxCsvExport> {
-    const config = this.config()
-    return this.statementSpan(config, 'EXTERNAL_LINKS', (span) =>
-      this.csvExportPlan(config, statement, span),
+    return this.statementSpan('EXTERNAL_LINKS', (span, config, submitted) =>
+      this.csvExportPlan(config, statement, span, submitted),
     )
   }
 
@@ -300,6 +308,7 @@ export class PeopleDbxStatementClient {
     config: PeopleDbxConfig,
     statement: DbxStatement,
     span: Span,
+    submitted: (statementId?: string) => void,
   ): Promise<PeopleDbxCsvExport> {
     const startedAt = Date.now()
     const first = await this.post(config, statement, {
@@ -310,8 +319,7 @@ export class PeopleDbxStatementClient {
       disposition: 'EXTERNAL_LINKS',
       wait_timeout: '0s',
     })
-    recordStatementId(first.statement_id)
-    this.markStatementId(span, first.statement_id)
+    submitted(first.statement_id)
     const settled = await this.awaitCompletion(config, first, startedAt)
     span.setAttributes({
       'databricks.row_count': settled.manifest?.total_row_count ?? 0,
@@ -364,10 +372,13 @@ export class PeopleDbxStatementClient {
   // ceiling, and span attributes are not the place for that. `statementIds` on
   // the read log remains the join key into Databricks query history.
   private statementSpan<T>(
-    config: PeopleDbxConfig,
     disposition: 'INLINE' | 'EXTERNAL_LINKS',
-    op: (span: Span) => Promise<T>,
-    redactErrors?: true,
+    op: (
+      span: Span,
+      config: PeopleDbxConfig,
+      submitted: (statementId?: string) => void,
+    ) => Promise<T>,
+    agentSignal?: AbortSignal,
   ): Promise<T> {
     return tracer.startActiveSpan(
       'databricks.statement',
@@ -375,19 +386,60 @@ export class PeopleDbxStatementClient {
         kind: SpanKind.CLIENT,
         attributes: {
           'db.system.name': 'databricks',
-          'server.address': config.hostname,
-          'databricks.warehouse_id': config.warehouseId,
           'databricks.disposition': disposition,
         },
       },
       async (span) => {
+        let statementId: string | undefined
         try {
-          const result = await op(span)
+          const config = this.config()
+          span.setAttributes({
+            'server.address': config.hostname,
+            'databricks.warehouse_id': config.warehouseId,
+          })
+          const result = await op(span, config, (id) => {
+            statementId = agentSignal
+              ? statementIdSchema.safeParse(id).data
+              : id
+            recordStatementId(statementId)
+            if (statementId) {
+              span.setAttribute('databricks.statement_id', statementId)
+            }
+          })
           span.setStatus({ code: SpanStatusCode.OK })
           return result
         } catch (err) {
-          if (redactErrors) {
-            span.setStatus({ code: SpanStatusCode.ERROR })
+          if (agentSignal) {
+            const unavailable = err instanceof PeopleDbxUnavailableError
+            const status =
+              unavailable || err instanceof PeopleDbxResponseError
+                ? err.status
+                : undefined
+            if (
+              !agentSignal.aborted &&
+              !(err instanceof PeopleDbxClientAbortedError) &&
+              !(err instanceof PeopleDbxTimeoutError) &&
+              !(err instanceof PeopleDbxStatementTooLargeError) &&
+              !(
+                err instanceof DOMException &&
+                (err.name === 'AbortError' || err.name === 'TimeoutError')
+              ) &&
+              // The warehouse uses CANCELED for our on_wait_timeout: CANCEL.
+              status !== 'CANCELED' &&
+              status !== HttpStatus.REQUEST_TIMEOUT &&
+              status !== HttpStatus.GATEWAY_TIMEOUT
+            ) {
+              span.setStatus({ code: SpanStatusCode.ERROR })
+              this.logger.error(
+                {
+                  category: unavailable ? 'unavailable' : 'statement_failed',
+                  ...(typeof status === 'number' && { statusCode: status }),
+                  ...(typeof status === 'string' && { statementState: status }),
+                  ...(statementId && { statementId }),
+                },
+                'people-db agent statement failed',
+              )
+            }
             throw new Error('People data statement failed')
           }
           span.recordException(err instanceof Error ? err : String(err))
@@ -403,10 +455,6 @@ export class PeopleDbxStatementClient {
     )
   }
 
-  private markStatementId(span: Span, statementId?: string): void {
-    if (statementId) span.setAttribute('databricks.statement_id', statementId)
-  }
-
   private async awaitCompletion(
     config: PeopleDbxConfig,
     initial: StatementResponse,
@@ -416,10 +464,12 @@ export class PeopleDbxStatementClient {
   ): Promise<StatementResponse> {
     let current = initial
     while (current.status.state !== SUCCEEDED) {
-      if (TERMINAL_FAILURE_STATES.has(current.status.state)) {
-        throw new Error(
-          `Databricks statement ${current.status.state}: ` +
-            (current.status.error?.message ?? 'no error message'),
+      const { state, error } = current.status
+      if (state === 'FAILED' || state === 'CANCELED' || state === 'CLOSED') {
+        throw new PeopleDbxResponseError(
+          `Databricks statement ${state}: ` +
+            (error?.message ?? 'no error message'),
+          state,
         )
       }
       if (signal?.aborted || requestAbortSignal.getStore()?.aborted) {
@@ -460,7 +510,9 @@ export class PeopleDbxStatementClient {
       'POST',
     ).catch((err: unknown) => {
       this.logger.warn(
-        redactErrors ? { statementId } : { err, statementId },
+        redactErrors
+          ? { statementId: statementIdSchema.safeParse(statementId).data }
+          : { err, statementId },
         'Failed to cancel dbx statement',
       )
     })
@@ -544,10 +596,12 @@ export class PeopleDbxStatementClient {
       if (UNREACHABLE_STATUSES.has(response.status)) {
         throw new PeopleDbxUnavailableError(
           `${method} ${path} returned ${response.status}: ${body}`,
+          { status: response.status },
         )
       }
-      throw new Error(
+      throw new PeopleDbxResponseError(
         `Databricks ${method} ${path} failed with ${response.status}: ${body}`,
+        response.status,
       )
     }
     return response
@@ -586,6 +640,7 @@ export class PeopleDbxStatementClient {
     if (!response.ok) {
       throw new PeopleDbxUnavailableError(
         `token request returned ${response.status}: ${await response.text()}`,
+        { status: response.status },
       )
     }
     const parsed = tokenResponseSchema.parse(await response.json())

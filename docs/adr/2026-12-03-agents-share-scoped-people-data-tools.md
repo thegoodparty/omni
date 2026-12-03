@@ -9,6 +9,9 @@ scope:
   - packages/gp-api/src/peopleDb/services/peopleDataset.service.ts
   - packages/gp-api/src/llm/tools/peopleData.tools.ts
   - packages/gp-api/src/agents/tools/peopleData.ts
+  - packages/gp-api/src/agents/agentMessages.ts
+  - packages/gp-api/src/agents/agents.service.ts
+  - packages/gp-api/src/admin/backgroundAgentRuns/**
   - packages/gp-api/src/chats/**
 supersedes: ['2026-10-29-people-data-tools-floor-on-parsed-count.md']
 superseded_by:
@@ -37,15 +40,18 @@ contact overlay; uploaded-list and email counts use a fixed aggregate over it.
 Email and upload membership are not model-queryable fields.
 
 SQL literals and raw rows go to gp-api and the warehouse for the authorized
-read, and are available to the model provider in the active turn or attempt.
-We do not request provider prompt caching for these turns. Logs, SSE and
-stored messages omit the private tool payloads; the tools leave only a safe
-receipt. The authorized assistant answer and final artifact are still stored
-as usual. Chat replay uses answer
-text, not tool data. A background retry with a private tool receipt starts a
-fresh model attempt from its original input, within the job's retry budget;
-it cannot use the receipt as evidence. Already settled artifacts are not
-regenerated. Incompatible pre-cutover runs are superseded by the manifest.
+read, and to the model provider during a chat turn or background attempt,
+including background replay. We do not request provider prompt caching for
+these turns or attempts. Agent logs and telemetry omit private tool payloads.
+Chat SSE and stored chat messages expose only a safe receipt for those tools;
+chat replay uses answer text, not tool data. The authorized assistant answer
+and final artifact are still stored as usual.
+
+Background runs store people-data tool calls and results in `AgentMessage`
+like any other tool. Retries replay the saved transcript, and the existing
+staff-only admin run detail shows those stored parts. Already settled
+artifacts are not regenerated. The [tool-contract fingerprint](2026-12-03-background-agent-fingerprints-include-tool-contracts.md)
+supersedes incompatible pre-cutover runs.
 
 ## Context
 
@@ -56,7 +62,7 @@ mart names and repeated validators made it easy for the tools to diverge.
 Agents have no shell or arbitrary networking. Registered web search and
 public URL tools (including direct HTTP reads and browser rendering where
 registered) are still outbound channels. A model could copy allowed data into a
-search query or URL despite prompt instructions; the receipt does not redact
+search query or URL despite prompt instructions; chat receipts do not redact
 what the model later writes into other tools. Accepting row-level reads
 accepts this residual risk, not browser-only isolation or an egress guarantee.
 
