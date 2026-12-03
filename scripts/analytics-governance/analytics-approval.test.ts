@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
+  changedProtectedMetrics,
   evaluateAnalyticsApproval,
   type AnalyticsReview,
 } from './analytics-approval'
 
-const evaluate = (reviews: AnalyticsReview[], changedEvents = ['Activated']) =>
+const evaluate = (
+  reviews: AnalyticsReview[],
+  changedEvents = ['Activated'],
+  changedMetrics: string[] = [],
+) =>
   evaluateAnalyticsApproval({
     changedEvents,
+    changedMetrics,
     protectedEvents: new Set(['Activated']),
     author: 'author',
     head: 'latest',
@@ -26,6 +32,8 @@ describe('analytics approval', () => {
   it('passes changes outside the protected metrics without a review', () => {
     expect(evaluate([], ['Ordinary'])).toEqual({
       required: [],
+      events: [],
+      metrics: [],
       approved: true,
       reviewer: null,
     })
@@ -36,6 +44,8 @@ describe('analytics approval', () => {
       evaluate([approved], ['Activated', 'Activated', 'Ordinary']),
     ).toEqual({
       required: ['Activated'],
+      events: ['Activated'],
+      metrics: [],
       approved: true,
       reviewer: 'Analyst',
     })
@@ -48,7 +58,13 @@ describe('analytics approval', () => {
         { ...approved, reviewer: 'author' },
         { ...approved, reviewer: 'other' },
       ]),
-    ).toEqual({ required: ['Activated'], approved: false, reviewer: null })
+    ).toEqual({
+      required: ['Activated'],
+      events: ['Activated'],
+      metrics: [],
+      approved: false,
+      reviewer: null,
+    })
   })
 
   it.each(['DISMISSED', 'CHANGES_REQUESTED'])(
@@ -74,5 +90,92 @@ describe('analytics approval', () => {
         { ...approved, reviewer: 'product', id: 3 },
       ]).reviewer,
     ).toBe('product')
+  })
+
+  it('needs a review for a governed metric definition without an event change', () => {
+    expect(evaluate([], ['Ordinary'], ['Activated'])).toEqual({
+      required: ['Activated'],
+      events: [],
+      metrics: ['Activated'],
+      approved: false,
+      reviewer: null,
+    })
+    expect(evaluate([approved], ['Ordinary'], ['Activated']).approved).toBe(
+      true,
+    )
+  })
+})
+
+const metric = (name: string, body = 'business_rule: {counts: Anyone}') => `
+metrics:
+  - name: ${name}
+    description: A governed metric.
+    config:
+      meta:
+        anchored_on:
+          - event: Activated
+        ${body}
+`
+
+const semantic = (...files: string[]) => files
+
+describe('governed metric definitions', () => {
+  it('passes an unchanged semantic layer', () => {
+    expect(
+      changedProtectedMetrics(semantic(metric('win')), semantic(metric('win'))),
+    ).toEqual([])
+  })
+
+  it('catches a re-anchor, a business-rule edit, and a dropped key metric', () => {
+    expect(
+      changedProtectedMetrics(
+        semantic(metric('win')),
+        semantic(metric('win').replace('event: Activated', 'event: Other')),
+      ),
+    ).toEqual(['win'])
+    expect(
+      changedProtectedMetrics(
+        semantic(metric('win')),
+        semantic(metric('win', 'business_rule: {counts: Candidates}')),
+      ),
+    ).toEqual(['win'])
+    expect(
+      changedProtectedMetrics(
+        semantic(metric('win'), metric('extra')),
+        semantic(metric('win')),
+      ),
+    ).toEqual(['extra'])
+  })
+
+  it('ignores a metric no watched leg anchors on', () => {
+    const ordinary = (name: string, rule: string) => `
+metrics:
+  - name: ${name}
+    config:
+      meta:
+        business_rule: {counts: ${rule}}
+`
+    expect(
+      changedProtectedMetrics(
+        semantic(ordinary('users', 'anyone')),
+        semantic(ordinary('users', 'anyone who signed up')),
+      ),
+    ).toEqual([])
+  })
+
+  it('treats a reordered mapping as unchanged', () => {
+    const reordered = `
+metrics:
+  - config:
+      meta:
+        anchored_on:
+          - event: Activated
+        business_rule: {counts: Anyone}
+    description: A governed metric.
+    name: win
+`
+    expect(
+      changedProtectedMetrics(semantic(metric('win')), semantic(reordered)),
+    ).toEqual([])
   })
 })

@@ -44,4 +44,8 @@ describe('pollPhase', () => {
     expect(pollPhase('pending')).toBe('review')
     expect(pollPhase('approved')).toBe('scheduled')
   })
+
+  it('never reads an unpaid draft as in review', () => {
+    expect(pollPhase('draft')).toBe('draft')
+  })
 })
