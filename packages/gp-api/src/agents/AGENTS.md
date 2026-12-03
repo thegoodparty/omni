@@ -21,6 +21,8 @@ conversation: no stages. Chat agents stay on `src/chats` for now.
 | `tools/fetchPage.ts`            | A web page as markdown, 10,000 characters a call (`offset` reads on), and its own published date                 |
 | `tools/checkLink.ts`            | HEAD status and final URL                                                                                        |
 | `tools/renderPage.ts`           | Last resort: a page in an AgentCore managed browser, as markdown (10,000 characters), five a run                 |
+| `tools/pdfDocument.util.ts`     | One PDF read for every agent: fetch (web or S3), parse, the process's slot, the per-run cache, paging             |
+| `tools/pdfText.util.ts`         | The off-thread PDF text parser and the memory bound every document read shares                                  |
 | `tools/agentBrowser.service.ts` | One AgentCore Browser session per render, stopped every time; one at a time and five a run                       |
 | `tools/agentWeb.service.ts`     | Plain HTTP behind the private-address guard, on every redirect hop                                               |
 | `tools/queryDatabricks.ts`      | `databricksTool({ tables, maxRows, dimensions, scope })`: one scoped, aggregate-only read off the manifest scope |
@@ -28,7 +30,8 @@ conversation: no stages. Chat agents stay on `src/chats` for now.
 
 Agents live with their product: `trending_issues` is
 `src/communityIssues/trendingIssuesAgent/`, `top_community_issues` is
-`src/communityIssues/topCommunityIssuesAgent/`, `meeting_schedule` is
+`src/communityIssues/topCommunityIssuesAgent/`, `meeting_briefing` is
+`src/meetings/meetingBriefingAgent/`, `meeting_schedule` is
 `src/meetings/meetingScheduleAgent/`, `campaign_tracker_tasks` is
 `src/campaigns/campaignTracker/campaignTrackerTasksAgent/`,
 `compliance_setup` is `src/campaigns/tcrCompliance/complianceSetupAgent/`,
@@ -112,16 +115,27 @@ every hop is checked before it is requested: its URL (http or https, no
 private or loopback IP literal, no `localhost`), and the address its
 hostname resolves to, by `ssrfSafeLookup` when the connection opens.
 `fetchPage` reads HTML and text; a PDF, a Word file or a page that needs
-JavaScript comes back as a failure value. An agent that must read a PDF builds
-its own tool for it: `find_existing_ordinances` has `readCodePdf`, which parses
-on a `worker_threads` thread inside a three-at-once process limit, because the
-byte cost of a code PDF is not what a run's conversation was sized for
-([ADR](../../../../docs/adr/2026-12-02-a-pdf-read-is-throttled-per-process.md)).
-It also returns the page's own
+JavaScript comes back as a failure value. It also returns the page's own
 `published` date, read from `article:published_time` and its kin, then
 `<time datetime>`, then JSON-LD — an agent that has to put a source inside a
 window dates it from the page, never from a search snippet. Failures are
 values, never throws, so one bad URL does not end a run.
+
+Reading a **document** is `pdfDocument.util`'s job, and every
+agent that reads one goes through it: the fetch (the public web through
+`AgentWebService`, or an S3 object), the parse on a `worker_threads` thread, the
+process's one slot, and the per-run cache. A second copy of any of those would
+be a second memory bound nothing counts. Two tools sit on it today —
+`readCodePdf` in `find_existing_ordinances` for a code published as a PDF, and
+`readAgenda` in `meeting_briefing` for the packet an official uploaded — and a
+read is sized before it takes its slot, so a 75 MB packet runs alone while
+three 50 MB code PDFs share the limit between them
+([ADR](../../../../docs/adr/2026-12-02-a-pdf-read-is-throttled-per-process.md)).
+`readAgenda` takes no URL and no key: it finds its document by the run id and
+the run's own org, so a run cannot read another office's packet, and a run its
+upload row no longer names reads nothing. Both keep the parser's own
+`-- n of m --` page markers and report `pagesTruncated` when the parse walked
+fewer pages than the document has, distinct from `no_text` for a scan.
 
 `renderPage` is the last resort for a page `fetchPage` could not read (403,
 401, a bot check, no readable text), as the PMF Engine's Chromium render was.

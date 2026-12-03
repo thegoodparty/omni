@@ -1,11 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import {
+  BadGatewayException,
   BadRequestException,
   Injectable,
   InternalServerErrorException,
 } from '@nestjs/common'
-import { ElectedOffice, UserAgendaSource } from '../../generated/prisma'
+import {
+  AgentRunStatus,
+  ElectedOffice,
+  ExperimentRunStatus,
+  UserAgendaSource,
+} from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
+import { runsOnGpApi } from '@/agents/agents.registry'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { parseIsoDateAsUTC } from '@/shared/util/date.util'
 import {
@@ -17,11 +24,16 @@ import { MeetingBriefingsService } from './meetingBriefings.service'
 
 const PRESIGN_PUT_EXPIRES_IN = 60 * 15 // 15 min — upload itself
 
-// Canonical workspace path the agent reads. The runner pre-fetches each
-// authorized input file under /workspace/input/<dest>; instruction.md tells
+// Canonical workspace path the agent reads. The PMF Engine's runner pre-fetches
+// each authorized input file under /workspace/input/<dest>; instruction.md tells
 // the agent to read from that path. Hardcoded because meeting_briefing has
-// exactly one user-supplied input (the agenda).
+// exactly one user-supplied input (the agenda). gp-api's engine takes no such
+// envelope — its run reads the object through this row.
 const AGENDA_WORKSPACE_DEST = 'agenda.pdf'
+
+// The briefing agent's name on either engine, which is what a row's run link
+// has to be resolved against.
+const BRIEFING_AGENT = 'meeting_briefing'
 
 export type UserAgendaStatus =
   | 'processing'
@@ -116,14 +128,18 @@ export class UserAgendaUploadService extends createPrismaBase(
    * Persists the upload metadata (URL paste or completed S3 upload) and
    * dispatches a fresh briefing run. The dispatch carries either
    * `agendaPacketUrl` (URL paste; agent fetches the user's own URL via the
-   * broker proxy) or `_input_files` envelope refs (UPLOAD; the runner
-   * pre-fetches via broker /inputs/read and writes to /workspace/input/
-   * before the agent boots). The previous run's MeetingBriefing row (if any)
-   * is left in place and gets overwritten by the existing upsert path when
-   * the new run completes.
+   * broker proxy) or `_input_files` envelope refs (UPLOAD; the PMF Engine's
+   * runner pre-fetches via broker /inputs/read and writes to
+   * /workspace/input/ before the agent boots). The previous run's
+   * MeetingBriefing row (if any) is left in place and gets overwritten by the
+   * existing upsert path when the new run completes.
    *
    * Idempotent on (electedOfficeId, meetingDate) — re-finalizing replaces
    * the prior upload row and dispatches a new run.
+   *
+   * On gp-api's engine the row and the run commit in one transaction and
+   * `agentRunId` is what names it: the run's own tooling reads this row by that
+   * id, so a run that exists without it would read no document at all.
    *
    * NOTE: the URL-paste path does not HEAD-check the user-supplied URL.
    * SSRF defense lives at the broker — the broker is the actual fetcher
@@ -193,98 +209,200 @@ export class UserAgendaUploadService extends createPrismaBase(
       byteSize = head.contentLength
     }
 
-    // Persist the upload row BEFORE dispatching the run. If we dispatched
-    // first and then the upsert threw, the run would be live with no
-    // tracking row — invisible to GET /meetings and impossible to clean up
-    // on re-finalize. Upsert with a null run-id, dispatch, then patch the
-    // run-id back in.
-    const upload = await this.client.userAgendaUpload.upsert({
-      where: {
-        electedOfficeId_meetingDate: {
+    // Minted once per finalize and written on the row, so a run can name the
+    // submission it read rather than the slot it read it into. The row is
+    // upserted on (office, date), so without this a re-submission would be
+    // indistinguishable from the previous one to a run still in flight.
+    const submissionId = randomUUID()
+
+    if (!runsOnGpApi(BRIEFING_AGENT)) {
+      // Persist the upload row BEFORE dispatching the run. If we dispatched
+      // first and then the upsert threw, the run would be live with no
+      // tracking row — invisible to GET /meetings and impossible to clean up
+      // on re-finalize. Upsert with a null run-id, dispatch, then patch the
+      // run-id back in.
+      const upload = await this.client.userAgendaUpload.upsert({
+        where: {
+          electedOfficeId_meetingDate: {
+            electedOfficeId: electedOffice.id,
+            meetingDate: meetingDateUtc,
+          },
+        },
+        create: {
           electedOfficeId: electedOffice.id,
           meetingDate: meetingDateUtc,
+          source,
+          sourceUrl,
+          uploadBucket,
+          uploadKey,
+          contentType,
+          byteSize,
+          uploadedByUserId: userId,
+          submissionId,
         },
-      },
-      create: {
-        electedOfficeId: electedOffice.id,
-        meetingDate: meetingDateUtc,
-        source,
-        sourceUrl,
-        uploadBucket,
-        uploadKey,
-        contentType,
-        byteSize,
-        uploadedByUserId: userId,
-        experimentRunId: null,
-      },
-      update: {
-        source,
-        sourceUrl,
-        uploadBucket,
-        uploadKey,
-        contentType,
-        byteSize,
-        uploadedByUserId: userId,
-        experimentRunId: null,
-        // A fresh submission clears the previous run's refusal so the row
-        // reads as processing again rather than carrying a stale reason.
-        refusalReason: null,
-      },
-      select: { id: true },
-    })
+        update: this.freshSubmissionFields({
+          submissionId,
+          source,
+          sourceUrl,
+          uploadBucket,
+          uploadKey,
+          contentType,
+          byteSize,
+          userId,
+        }),
+        select: { id: true },
+      })
 
-    const { runId } = await this.meetings.dispatchBriefingWithUserAgenda({
+      const { runId } = await this.meetings.dispatchBriefingWithUserAgenda({
+        electedOfficeId: electedOffice.id,
+        meetingDate,
+        ...(source === UserAgendaSource.URL && sourceUrl
+          ? { agendaPacketUrl: sourceUrl }
+          : {}),
+        ...(source === UserAgendaSource.UPLOAD && uploadBucket && uploadKey
+          ? {
+              inputFiles: [
+                {
+                  bucket: uploadBucket,
+                  key: uploadKey,
+                  dest: AGENDA_WORKSPACE_DEST,
+                },
+              ],
+            }
+          : {}),
+      })
+
+      // Conditional update: only set our runId if the row's experimentRunId
+      // is still null. A concurrent finalize call (same office + date) would
+      // have raced past us — its upsert ran AFTER ours, then it dispatched
+      // and patched the row first. In that case our run is orphan-but-bounded:
+      // it'll run to completion, FAILED, or AWAITING_RESUME timeout as normal,
+      // but won't be tracked by an upload row. We can't kill it from here
+      // (the agent's already in flight); log the orphan for observability
+      // and return the row's winning runId so the caller polls the right run.
+      const claim = await this.client.userAgendaUpload.updateMany({
+        where: { id: upload.id, experimentRunId: null },
+        data: { experimentRunId: runId },
+      })
+      if (claim.count === 0) {
+        const winner = await this.client.userAgendaUpload.findUnique({
+          where: { id: upload.id },
+          select: { experimentRunId: true },
+        })
+        this.logger.warn(
+          {
+            orphanedRunId: runId,
+            winningRunId: winner?.experimentRunId,
+            uploadId: upload.id,
+            electedOfficeId: electedOffice.id,
+            meetingDate,
+          },
+          'agenda finalize lost concurrency race; orphan run dispatched',
+        )
+        if (winner?.experimentRunId) {
+          return { experimentRunId: winner.experimentRunId }
+        }
+      }
+
+      return { experimentRunId: runId }
+    }
+
+    // gp-api's engine: the row and the run are one write. The dispatch input is
+    // resolved first, because resolving it reads the election database, and
+    // Prisma's interactive transactions have a five-second budget.
+    const prepared = await this.meetings.prepareUserAgendaBriefing({
       electedOfficeId: electedOffice.id,
       meetingDate,
+      submissionId,
       ...(source === UserAgendaSource.URL && sourceUrl
         ? { agendaPacketUrl: sourceUrl }
         : {}),
-      ...(source === UserAgendaSource.UPLOAD && uploadBucket && uploadKey
-        ? {
-            inputFiles: [
-              {
-                bucket: uploadBucket,
-                key: uploadKey,
-                dest: AGENDA_WORKSPACE_DEST,
-              },
-            ],
-          }
-        : {}),
     })
-
-    // Conditional update: only set our runId if the row's experimentRunId
-    // is still null. A concurrent finalize call (same office + date) would
-    // have raced past us — its upsert ran AFTER ours, then it dispatched
-    // and patched the row first. In that case our run is orphan-but-bounded:
-    // it'll run to completion, FAILED, or AWAITING_RESUME timeout as normal,
-    // but won't be tracked by an upload row. We can't kill it from here
-    // (the agent's already in flight); log the orphan for observability
-    // and return the row's winning runId so the caller polls the right run.
-    const claim = await this.client.userAgendaUpload.updateMany({
-      where: { id: upload.id, experimentRunId: null },
-      data: { experimentRunId: runId },
-    })
-    if (claim.count === 0) {
-      const winner = await this.client.userAgendaUpload.findUnique({
-        where: { id: upload.id },
-        select: { experimentRunId: true },
-      })
-      this.logger.warn(
-        {
-          orphanedRunId: runId,
-          winningRunId: winner?.experimentRunId,
-          uploadId: upload.id,
-          electedOfficeId: electedOffice.id,
-          meetingDate,
-        },
-        'agenda finalize lost concurrency race; orphan run dispatched',
+    if (!prepared) {
+      throw new BadGatewayException(
+        'dispatch queue not configured; briefing run was not enqueued',
       )
-      if (winner?.experimentRunId) {
-        return { experimentRunId: winner.experimentRunId }
-      }
     }
 
+    const runId = await this.client.$transaction(async (tx) => {
+      const claimed = await tx.userAgendaUpload.upsert({
+        where: {
+          electedOfficeId_meetingDate: {
+            electedOfficeId: electedOffice.id,
+            meetingDate: meetingDateUtc,
+          },
+        },
+        create: {
+          electedOfficeId: electedOffice.id,
+          meetingDate: meetingDateUtc,
+          source,
+          sourceUrl,
+          uploadBucket,
+          uploadKey,
+          contentType,
+          byteSize,
+          uploadedByUserId: userId,
+          submissionId,
+        },
+        update: this.freshSubmissionFields({
+          submissionId,
+          source,
+          sourceUrl,
+          uploadBucket,
+          uploadKey,
+          contentType,
+          byteSize,
+          userId,
+        }),
+        select: { id: true },
+      })
+      // The job insert rides this transaction too, so the run becomes workable
+      // only once the row that names it is committed.
+      const run = await this.meetings.startPreparedUserAgendaBriefing(
+        prepared,
+        tx,
+      )
+      await tx.userAgendaUpload.update({
+        where: { id: claimed.id },
+        data: { agentRunId: run.runId },
+      })
+      return run.runId
+    })
+
     return { experimentRunId: runId }
+  }
+
+  // A fresh submission's fields, and the previous run's claims cleared with
+  // them.
+  //
+  // Both provenance columns go, not just this engine's: the row's document has
+  // been replaced, so the row must stop naming a run that read the old one. The
+  // refusal it carried goes too — the row is new work now, not a rejected one.
+  // The submission id is replaced rather than cleared, because it is what the
+  // new run names.
+  private freshSubmissionFields(args: {
+    submissionId: string
+    source: UserAgendaSource
+    sourceUrl: string | null
+    uploadBucket: string | null
+    uploadKey: string | null
+    contentType: string | null
+    byteSize: number | null
+    userId: number
+  }) {
+    return {
+      submissionId: args.submissionId,
+      source: args.source,
+      sourceUrl: args.sourceUrl,
+      uploadBucket: args.uploadBucket,
+      uploadKey: args.uploadKey,
+      contentType: args.contentType,
+      byteSize: args.byteSize,
+      uploadedByUserId: args.userId,
+      experimentRunId: null,
+      agentRunId: null,
+      refusalReason: null,
+    }
   }
 
   /**
@@ -306,8 +424,10 @@ export class UserAgendaUploadService extends createPrismaBase(
       select: {
         meetingDate: true,
         experimentRunId: true,
+        agentRunId: true,
         refusalReason: true,
         experimentRun: { select: { status: true } },
+        agentRun: { select: { status: true } },
       },
     })
     const out = new Map<string, UserAgendaRowStatus>()
@@ -318,19 +438,45 @@ export class UserAgendaUploadService extends createPrismaBase(
     ) => out.set(date, { status, reason })
     for (const row of rows) {
       const date = row.meetingDate.toISOString().slice(0, 10)
-      const runStatus = row.experimentRun?.status
-      if (runStatus === 'RUNNING' || runStatus === 'AWAITING_RESUME') {
+      // The row names the run that read it, on whichever engine ran it, so the
+      // status is that run's whichever engine is switched on.
+      const runStatus =
+        row.agentRunId !== null
+          ? row.agentRun?.status
+          : row.experimentRun?.status
+      if (
+        runStatus === AgentRunStatus.running ||
+        runStatus === AgentRunStatus.queued ||
+        // A shape change retires a run and starts a successor carrying the same
+        // input and therefore the same submission, so a superseded run is work
+        // still in progress, not a dead end. Its row is gone from this read as
+        // soon as the successor names it, so this only covers the window
+        // between the two.
+        runStatus === AgentRunStatus.superseded ||
+        runStatus === ExperimentRunStatus.RUNNING ||
+        runStatus === ExperimentRunStatus.AWAITING_RESUME
+      ) {
         set(date, 'processing')
-      } else if (runStatus === 'FAILED') {
+      } else if (
+        runStatus === AgentRunStatus.failed ||
+        runStatus === ExperimentRunStatus.FAILED
+      ) {
         set(date, 'failed')
-      } else if (runStatus === 'COMPLETED' && row.refusalReason) {
+      } else if (
+        (runStatus === AgentRunStatus.completed ||
+          runStatus === ExperimentRunStatus.COMPLETED) &&
+        row.refusalReason
+      ) {
         // The run finished but gp-api declined to publish its artifact (for
         // example the pasted packet was for another meeting). The official
         // sees why and can submit again.
         set(date, 'rejected', row.refusalReason)
-      } else if (runStatus === 'COMPLETED') {
+      } else if (
+        runStatus === AgentRunStatus.completed ||
+        runStatus === ExperimentRunStatus.COMPLETED
+      ) {
         set(date, 'completed')
-      } else if (row.experimentRunId === null) {
+      } else if (row.experimentRunId === null && row.agentRunId === null) {
         // Upload row exists with no run linked: dispatch failed (or is racing
         // mid-finalize). From the user's POV the upload didn't kick off a
         // briefing, so surface as `failed` rather than `unknown` — the modal

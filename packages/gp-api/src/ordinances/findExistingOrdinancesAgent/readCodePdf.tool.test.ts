@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import type { ToolContext } from '@/agents/tools/tool'
 import { readCodePdf, releaseCodePdfCache } from './readCodePdf.tool'
-import { MAX_CACHED_RUNS, MAX_CONCURRENT_PARSES } from './pdfText.util'
+import { MAX_CACHED_RUNS } from '@/agents/tools/pdfDocument.util'
+import { MAX_CONCURRENT_PARSES } from '@/agents/tools/pdfText.util'
 
 const ctx = (runId: string): ToolContext => ({
   runId,
