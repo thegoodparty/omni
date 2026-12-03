@@ -13,6 +13,7 @@ import { useSnackbar } from '@shared/utils/Snackbar'
 import {
   reportClientError,
   reportClientInterruption,
+  reportClientMeasurement,
 } from '@shared/observability/reportClientError'
 import { useMutation } from '@tanstack/react-query'
 import {
@@ -25,7 +26,7 @@ import {
 import { useCheckoutSession } from './CheckoutSessionProvider'
 import { Spinner } from '@styleguide'
 import PromoCodeSection, { usePromoCode } from './PromoCodeSection'
-import { isCardDecline } from './isCardDecline'
+import { isBuyerFacingFailure } from './isCardDecline'
 
 interface CheckoutFormProps {
   // Fired after a successful confirm when there is a Stripe session id to act
@@ -155,14 +156,21 @@ export default function CheckoutForm({
           reportClientError(error, { location: 'checkout-form' })
         } else {
           msg = error.message || 'Unexpected payment error'
-          // A declined card is an expected outcome of taking payment, so it
+          // A failure Stripe words for the buyer — a declined card, or a field
+          // they mistyped — is an expected outcome of taking payment, so it
           // must not enter the exception stream the new-error alert pages on:
-          // filed as an exception, every decline looked like a defect we
-          // shipped (ENG-11776). Only a failure we cannot attribute to the
-          // customer is reported, and its Stripe code goes in the message so
-          // the alert groups a broken integration on its own.
-          if (isCardDecline(error)) {
-            reportClientInterruption('checkout card declined', {
+          // filed as an exception, every one of them looked like a defect we
+          // shipped (ENG-11776, ENG-11836). It also cannot be counted from the
+          // interruption log line, which prod does not store, so it is counted
+          // as a measurement. Only a failure with a code Stripe does not use
+          // for buyer-facing failures is reported as an exception, and its
+          // code goes in the message so the alert groups a broken integration
+          // on its own.
+          if (isBuyerFacingFailure(error)) {
+            reportClientInterruption('checkout payment interrupted', {
+              stripeError: error,
+            })
+            reportClientMeasurement('checkout_payment_interrupted', {
               stripeError: error,
             })
           } else {

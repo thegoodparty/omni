@@ -11,6 +11,7 @@ const {
   setError,
   reportClientError,
   reportClientInterruption,
+  reportClientMeasurement,
   paymentElementOptions,
   expressProps,
 } = vi.hoisted(() => {
@@ -33,6 +34,7 @@ const {
     setError: vi.fn(),
     reportClientError: vi.fn(),
     reportClientInterruption: vi.fn(),
+    reportClientMeasurement: vi.fn(),
     paymentElementOptions: { current: undefined as unknown },
     expressProps: {
       current: undefined as
@@ -65,6 +67,7 @@ vi.mock('@shared/utils/Snackbar', () => ({
 vi.mock('@shared/observability/reportClientError', () => ({
   reportClientError,
   reportClientInterruption,
+  reportClientMeasurement,
 }))
 
 vi.mock('./CheckoutSessionProvider', () => ({
@@ -175,11 +178,46 @@ describe('CheckoutForm', () => {
     clickSubmit()
 
     await waitFor(() => expect(reportClientInterruption).toHaveBeenCalled())
+    expect(reportClientMeasurement).toHaveBeenCalledWith(
+      'checkout_payment_interrupted',
+      { stripeError: expect.objectContaining({ code: 'paymentFailed' }) },
+    )
     expect(reportClientError).not.toHaveBeenCalled()
     // The customer still gets the same message, snackbar and inline error.
     expect(errorSnackbar).toHaveBeenCalledWith('The payment attempt failed.')
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The payment attempt failed.',
+    )
+  })
+
+  it('keeps a codeless Stripe failure the buyer can fix out of the exception stream', async () => {
+    // Stripe answers a mistyped card security code with a message and no code,
+    // rather than one of the decline codes. Filed as an exception, that typo
+    // opened a "new front-end error" alert and paged a human (ENG-11836).
+    confirmMock.mockResolvedValueOnce({
+      type: 'error',
+      error: { message: 'Your security code is incomplete.', code: null },
+    })
+
+    render(<CheckoutForm onSuccess={vi.fn()} sessionId="cs_one_time" />)
+    clickSubmit()
+
+    await waitFor(() => expect(reportClientInterruption).toHaveBeenCalled())
+    expect(reportClientInterruption).toHaveBeenCalledWith(
+      'checkout payment interrupted',
+      { stripeError: expect.objectContaining({ code: null }) },
+    )
+    // Counted as a measurement because the interruption log line is not stored.
+    expect(reportClientMeasurement).toHaveBeenCalledWith(
+      'checkout_payment_interrupted',
+      { stripeError: expect.objectContaining({ code: null }) },
+    )
+    expect(reportClientError).not.toHaveBeenCalled()
+    expect(errorSnackbar).toHaveBeenCalledWith(
+      'Your security code is incomplete.',
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Your security code is incomplete.',
     )
   })
 
@@ -201,6 +239,7 @@ describe('CheckoutForm', () => {
       ),
     )
     expect(reportClientInterruption).not.toHaveBeenCalled()
+    expect(reportClientMeasurement).not.toHaveBeenCalled()
   })
 
   it('submits on the first click even while Stripe has not yet set canConfirm', async () => {
