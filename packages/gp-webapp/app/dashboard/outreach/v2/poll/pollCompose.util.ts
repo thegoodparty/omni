@@ -37,7 +37,13 @@ export const pollQuestionFromMessage = (
   if (!sender) return body.trim()
   for (const stop of body.matchAll(/\.\s+/g)) {
     if (stop.index < sender[0].length) continue
-    if (ABBREVIATION.test(body.slice(sender[0].length, stop.index))) continue
+    // A period right after another is the one pollIntro adds after the office.
+    const afterPeriod = body[stop.index - 1] === '.'
+    if (
+      !afterPeriod &&
+      ABBREVIATION.test(body.slice(sender[0].length, stop.index))
+    )
+      continue
     return body.slice(stop.index + stop[0].length).trim()
   }
   // Better an empty question than one that sends a second greeting.

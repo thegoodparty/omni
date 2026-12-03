@@ -65,6 +65,20 @@ describe('pollQuestionFromMessage', () => {
     ).toBe('Is the park clean?')
   })
 
+  it('ends an intro it no longer matches at a dotted abbreviation', () => {
+    expect(
+      pollQuestionFromMessage(
+        composePollMessage(
+          'Is the park clean? Tell us.',
+          'Jane Doe',
+          'Mayor of Washington, D.C.',
+        ),
+        'Jane Doe',
+        'Governor',
+      ),
+    ).toBe('Is the park clean? Tell us.')
+  })
+
   it('matches a poll sent before the office loaded', () => {
     expect(
       pollQuestionFromMessage(
