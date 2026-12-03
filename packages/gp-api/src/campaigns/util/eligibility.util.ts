@@ -126,7 +126,7 @@ export const isActiveCampaign = (campaign: Campaign, now: Date): boolean => {
 // 2024-01-01), so the office is held while now < termEndDate. A null
 // termEndDate means we lack term data, so it is not "held" until the holder
 // supplies dates (the dashboard term-date modal prompts for them), unless a
-// win created it and its holder finished Serve onboarding (deriveIsActive).
+// win created it and its holder finished the warm welcome (deriveIsActive).
 export const isHeldOffice = (office: ElectedOffice, now: Date): boolean =>
   deriveIsActive(office, now)
 

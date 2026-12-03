@@ -28,9 +28,13 @@ win offices all get their first runs at the pledge.
 ## What the pledge needs of the term
 
 `PUT /:id` refuses `onboardingCompletedAt` on an office with no `campaignId`
-unless it has both term dates. A win office (`campaignId` set) finishes with
-whatever term it has, because the warm welcome has no term step
-(`docs/adr/2026-11-25-a-win-office-finishes-without-term-dates.md`). Nothing
+unless it has both term dates. A win office (`campaignId` set) that finishes
+from the warm welcome, so with `onboardingStep: 'warm-recap'`
+(`WARM_WELCOME_DONE_STEP`), finishes with whatever term it has, because the
+welcome has no term step
+(`docs/adr/2026-11-25-a-win-office-finishes-without-term-dates.md`). A win
+office finishing from the stepper still needs both dates, which the stepper
+collects. Nothing
 fills a term in for them: no term is worked out from a first meeting date, an
 election date or the seat's term length. The only prefill is the winner's own
 BallotReady office-holder record (`WinTermService.forWinner`), and that is
@@ -44,7 +48,8 @@ BallotReady dates filled in when there are any, and asks any finished office
 missing a date. The term decides when someone is up for re-election and when
 they have left office, so it is never set without the holder saying so.
 
-A finished win office with no end date reads as held: `deriveIsActive` (the
+A win office that finished the welcome with no end date reads as held:
+`deriveIsActive` (the
 API's `isActive`) and `isHeldOffice` (the org list's `status`, the order of
 `sortOrganizations`, and `EligibilityService`) all go through the same
 predicate. `sortOrganizations` still does not lead with an office whose

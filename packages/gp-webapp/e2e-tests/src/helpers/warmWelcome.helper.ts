@@ -10,6 +10,7 @@ import {
 import type { AxiosInstance } from 'axios'
 import { addDays, format } from 'date-fns'
 import { withGatewayRetry } from '@goodparty_org/test-users'
+import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
 import { setupProCampaignUser, winRaceAsPro } from 'src/helpers/organizations'
 
 // Helpers for the Serve warm welcome (app/serve/onboarding/warmWelcome), the
@@ -33,6 +34,10 @@ export type WelcomeScreen =
   | 'priorities'
   | 'priorities-picked'
   | 'recap'
+
+// The flag the welcome sits behind. Mirrors SERVE_WARM_WELCOME_FLAG_KEY in
+// app/shared/experiments/serveWarmWelcomeFlag.ts.
+export const WELCOME_FLAG_KEY = 'serve-warm-welcome'
 
 // What the candidate ran on. Three typed issues give the Priorities screen
 // its three cards without the live community issues search.
@@ -116,6 +121,8 @@ export const setupWelcomeWinner = async (
   page: Page,
   { staff }: { staff: boolean },
 ): Promise<WelcomeWinner> => {
+  // Before sign-in, so the first server render already has the flag on.
+  await setFlagOverrides(page, { [WELCOME_FLAG_KEY]: 'on' })
   const { client } = await setupProCampaignUser(
     page,
     undefined,

@@ -78,7 +78,7 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
   official, right after the office PATCH for a net-new one). The route has
   no flag of its own: the stepper calls it only while `serve-citizen-panels`
   is on (it feeds the priorities step that flag gates), and the warm welcome
-  calls it for every winner. Each call costs about $1-2, so an official whose office
+  (behind `serve-warm-welcome`) calls it for every winner it opens for. Each call costs about $1-2, so an official whose office
   already has issues they ran on (`hasWinIssues` on
   `GET /v1/elected-office/mine`, from `PrioritiesService.officesWithWinIssues`:
   the same campaign source `seedFromWin` copies) is held back until they answer

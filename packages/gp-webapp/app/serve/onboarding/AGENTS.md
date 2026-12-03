@@ -43,12 +43,23 @@ the `confirm` hub) and `net-new` (`office` then `term-dates`).
 ## The warm welcome
 
 The onboarding someone sees right after they win, from Olly Farshi's design
-(product-os, `docs/prototypes/serve-warm-welcome`). There is no flag.
-`ServeOnboardingFlow` renders `WarmWelcomeGate`, which opens the welcome for
-an office that came from a win (`campaignId`), is unfinished, and has a
-party that is not a major one (its own, else the campaign's); every other
-office gets the stepper below (`isWarmWelcomeOffice`). The welcome has no
-party step, which is why a major party or no party keeps the stepper.
+(product-os, `docs/prototypes/serve-warm-welcome`). It sits behind the
+`serve-warm-welcome` flag (`serveWarmWelcomeFlag.ts`), read in the webapp
+only. `ServeOnboardingFlow` renders `WarmWelcomeGate`. With the flag off the
+gate hands everyone the stepper below and reads nothing of its own, so
+Serve onboarding is what it was before the welcome. With it on, the gate
+opens the welcome for an office that came from a win (`campaignId`), is
+unfinished, and has a party that is not a major one (its own, else the
+campaign's); every other office gets the stepper (`isWarmWelcomeOffice`).
+The welcome has no party step, which is why a major party or no party keeps
+the stepper.
+
+gp-api reads no flag for any of this. What it does differently for the
+welcome hangs on the welcome's own data: the `warm-recap` step its Done
+stores, a stated first meeting, a saved Civic Panel plan, a focus pick. A
+winner who started the welcome and then lost the flag has a `warm-*`
+checkpoint the stepper does not know, so the stepper starts them from what
+is on the office.
 
 **It is the design's own look, not the styleguide's.** `warmWelcome.css` is
 the prototype's stylesheet carried over rule for rule and scoped under
@@ -126,7 +137,7 @@ show leaves the flow and the breadcrumb (`warmWelcomeSteps`).
 party, `onboardingCompletedAt` and `onboardingStep: 'warm-recap'`. It sends
 no `pledgedAt` and no term dates: the welcome never sets a term (a first
 meeting is not the start of one), and gp-api lets a win office finish
-without. The frame then slides closed, the stage goes dark, and it leaves
+without when the save carries `warm-recap`. The frame then slides closed, the stage goes dark, and it leaves
 through `/post-auth-redirect` like the stepper. From the next day the
 dashboard's term-dates prompt asks every winner who finished here to add
 their term, or to confirm the one BallotReady prefilled (`termConfirmed`).
@@ -161,8 +172,8 @@ A candidate whose campaign was ever Pro (`campaignWasEverPro` in
 created from the campaign org: `campaignId` set, the campaign's position on
 the new `eo-<id>` org, its party mapped to Serve's values when it has one,
 an `onboardingStep` of `confirm`, and no `onboardingCompletedAt` or term
-dates. With a party that is not a major one it opens the warm welcome
-above. Otherwise the stepper resolves the prefill branch and lands on the
+dates. With `serve-warm-welcome` on and a party that is not a major one it
+opens the warm welcome above. Otherwise the stepper resolves the prefill branch and lands on the
 term step (then `confirm`), or straight on `confirm` once dates are known;
 with no party it starts at `party`. The pledge stamps it like any other
 office.

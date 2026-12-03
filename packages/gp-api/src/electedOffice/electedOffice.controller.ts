@@ -49,7 +49,11 @@ import {
 import { SupportEstimateService } from './services/supportEstimate.service'
 import { WinTermService } from './services/winTerm.service'
 import { CrmOfficeHolderService } from './services/crmOfficeHolder.service'
-import { electedOfficeToApi, isPreparedOffice } from './util/electedOffice.util'
+import {
+  electedOfficeToApi,
+  isPreparedOffice,
+  WARM_WELCOME_DONE_STEP,
+} from './util/electedOffice.util'
 import { PrioritiesService } from '@/priorities/services/priorities.service'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import {
@@ -436,12 +440,17 @@ export class ElectedOfficeController {
     // invariant and the modal's Save gate. (This is independent of overlap
     // handling, where a null end still counts as an indefinite +Infinity term.)
     //
-    // An office a win created is the exception: a new winner often does not
-    // know their term yet, so it finishes with whatever term it has, reads as
-    // held (deriveIsActive), and that same modal asks for the dates later.
+    // An office a win created that finishes from the warm welcome is the
+    // exception: the welcome has no term step, since a new winner often does
+    // not know their term yet. It finishes with whatever term it has, reads
+    // as held (deriveIsActive), and that same modal asks for the dates later.
+    const finishesWelcome =
+      existing.campaignId !== null &&
+      (body.onboardingStep ?? existing.onboardingStep) ===
+        WARM_WELCOME_DONE_STEP
     if (
       body.onboardingCompletedAt != null &&
-      existing.campaignId === null &&
+      !finishesWelcome &&
       (!effectiveTermStart || !effectiveTermEnd)
     ) {
       throw new BadRequestException(

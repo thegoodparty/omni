@@ -34,6 +34,7 @@ import { useIsImpersonating } from '@shared/hooks/useIsImpersonating'
 import { reportClientError } from '@shared/observability/reportClientError'
 import { dismissElectionResult } from 'app/dashboard/election-result/dismissal'
 import { servePlaceOf } from 'app/dashboard/contacts/citizens-panel/managedPanelCopy'
+import { useServeWarmWelcomeFlag } from '@shared/experiments/serveWarmWelcomeFlag'
 import { composeManagedInvite } from 'app/dashboard/outreach/v2/sms/smsCompose.util'
 import { onboardingDistrictStatsQueryOptions } from 'app/onboarding/components/VoterDemographicsStep'
 import { grammarizeOfficeName } from 'app/polls/onboarding/utils/grammarizeOfficeName'
@@ -744,13 +745,21 @@ const WarmWelcomeFlow = ({
 }
 
 // Opens the warm welcome for someone who just won, and the stepper
-// onboarding (`fallback`) for every other office.
+// onboarding (`fallback`) for every other office. With serve-warm-welcome
+// off it is the stepper for everyone, and the office is not even read here,
+// so the flag is settled before either shows.
 export const WarmWelcomeGate = ({
   fallback,
 }: {
   fallback: ReactNode
 }): React.JSX.Element => {
-  const { data, isPending } = useQuery(warmWelcomeOfficeQueryOptions)
+  const flag = useServeWarmWelcomeFlag()
+  const { data, isPending } = useQuery({
+    ...warmWelcomeOfficeQueryOptions,
+    enabled: flag.enabled,
+  })
+  if (!flag.ready) return <Loading />
+  if (!flag.enabled) return <>{fallback}</>
   if (isPending) return <Loading />
   if (!data) return <>{fallback}</>
   return <WarmWelcomeFlow data={data} />

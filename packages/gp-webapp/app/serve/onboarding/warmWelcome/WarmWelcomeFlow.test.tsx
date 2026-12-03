@@ -31,6 +31,12 @@ vi.mock('@shared/experiments/serveCitizenPanelsFlag', () => ({
   useServeCitizenPanelsFlag: () => ({ ready: true, enabled: false }),
 }))
 
+const welcomeFlag = vi.hoisted(() => ({ ready: true, enabled: true }))
+vi.mock('@shared/experiments/serveWarmWelcomeFlag', () => ({
+  SERVE_WARM_WELCOME_FLAG_KEY: 'serve-warm-welcome',
+  useServeWarmWelcomeFlag: () => welcomeFlag,
+}))
+
 // The canvas and its physics are covered in confetti.test.ts. Here the flow
 // only has to ask for the right thing at the right moment.
 const confetti = vi.hoisted(() => ({
@@ -406,6 +412,8 @@ const realMatchMedia = window.matchMedia
 
 beforeEach(() => {
   focusClock.limitMs = 60_000
+  welcomeFlag.ready = true
+  welcomeFlag.enabled = true
   signedIn.firstName = 'Anna'
   trackEventMock.mockClear()
   Object.values(confetti).forEach((mock) => mock.mockClear())
@@ -1405,5 +1413,39 @@ describe('who gets the warm welcome', () => {
     mockLoad()
     renderFlow()
     expect(await heading('Well done, Anna. You won!')).toBeInTheDocument()
+  })
+
+  it('is not shown to anyone while serve-warm-welcome is off, and reads nothing of its own', async () => {
+    reduceMotion()
+    welcomeFlag.enabled = false
+    mockLoad()
+    let focusReads = 0
+    api.mock('GET /v1/priorities/onboarding/focus', () => {
+      focusReads += 1
+      return {
+        status: 200,
+        data: {
+          kind: 'community',
+          options: [],
+          searchPending: false,
+          saved: null,
+        },
+      }
+    })
+    renderFlow()
+    await stepperLoads()
+    expect(
+      screen.queryByRole('heading', { name: 'Well done, Anna. You won!' }),
+    ).not.toBeInTheDocument()
+    expect(focusReads).toBe(0)
+  })
+
+  it('shows neither flow until the flag is known', async () => {
+    reduceMotion()
+    welcomeFlag.ready = false
+    mockLoad()
+    renderFlow()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
   })
 })

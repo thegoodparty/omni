@@ -23,7 +23,9 @@ priority), `themesShared` (its top themes, at most `MAX_THEMES`) and
 ## The welcome's one focus
 
 The warm welcome's Priorities step shows a few cards and the official picks
-one as their focus for the first 60 days. It has no feature flag. The rules
+one as their focus for the first 60 days. Its routes read no feature flag:
+the welcome is behind `serve-warm-welcome` in the webapp, which is the only
+caller. The rules
 are the design's (`cardsFor`, `pickCards`, `cardKind`), run here so every
 client sees the same cards. ADRs:
 `docs/adr/2026-11-25-welcome-card-facts-are-rated-by-the-onboarding-search.md`

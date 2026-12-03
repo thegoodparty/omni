@@ -1,5 +1,5 @@
 ---
-title: A win office finishes Serve onboarding without term dates, and only the holder confirms its term
+title: A win office finishes the warm welcome without term dates, and only the holder confirms its term
 status: active
 decided_by: [agent]
 date: 2026-11-30
@@ -15,14 +15,16 @@ supersedes: []
 superseded_by:
 ---
 
-# A win office finishes Serve onboarding without term dates, and only the holder confirms its term
+# A win office finishes the warm welcome without term dates, and only the holder confirms its term
 
 ## Decision
 
 `PUT /v1/elected-office/:id` no longer needs both term dates to stamp
-`onboardingCompletedAt` on an office a win created (`campaignId` set), so the
-warm welcome, which has no term step, can finish for every winner. Offices
-that did not come from a win keep the rule: no completion without both dates.
+`onboardingCompletedAt` on an office a win created (`campaignId` set) when
+the save carries the warm welcome's last step (`onboardingStep:
+'warm-recap'`), so the welcome, which has no term step, can finish for every
+winner it opens for. Every other completion keeps the rule, a win office
+finishing from the stepper included: no completion without both dates.
 
 Nothing fills a term in for the holder. The rule from
 `2026-10-28-win-offices-start-unfinished.md` stands: no term is worked out
@@ -34,8 +36,10 @@ sessions only, both dates required). The dashboard asks every winner who
 finished the welcome until it is set, prefilled when BallotReady had the
 term, and asks any finished office missing a date.
 
-A finished win office with no end date is held: `deriveIsActive` answers for
-the API's `isActive`, the org list's status and order, and eligibility.
+A win office that finished the welcome with no end date is held:
+`deriveIsActive` answers for the API's `isActive`, the org list's status and
+order, and eligibility. It reads the stored `warm-recap` step, so an office
+that finished any other way and has no end date stays inactive, as before.
 
 This is the outcome of Bryan Levine's review of #4066 on Nov 30, 2026
 (https://github.com/thegoodparty/omni/pull/4066#pullrequestreview-6116107908).
@@ -65,6 +69,11 @@ meeting is not the start of a term.
   date that is not the start of the term.
 - **Treat a BallotReady prefill as confirmed.** It is matched by position and
   name, and the holder has not seen it.
+- **Relax the rule for every office a win created.** Built first. Once the
+  welcome went behind `serve-warm-welcome` (Olly Farshi, Dec 3, 2026) it
+  would also have changed the rule for winners without the flag, who finish
+  from the stepper, and made any finished win office with no end date read
+  as held.
 
 ## Revisit if
 

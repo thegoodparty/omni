@@ -116,13 +116,20 @@ describe('isHeldOffice', () => {
     expect(isHeldOffice(office({ termEndDate: null }), new Date())).toBe(false)
   })
 
-  it('is held with no term end once a winner finished onboarding it', () => {
+  it('is held with no term end once a winner finished the warm welcome', () => {
     const win = { termEndDate: null, campaignId: 7 }
+    const finished = { ...win, onboardingCompletedAt: new Date() }
 
     expect(isHeldOffice(office(win), new Date())).toBe(false)
     expect(
       isHeldOffice(
-        office({ ...win, onboardingCompletedAt: new Date() }),
+        office({ ...finished, onboardingStep: 'pledge' }),
+        new Date(),
+      ),
+    ).toBe(false)
+    expect(
+      isHeldOffice(
+        office({ ...finished, onboardingStep: 'warm-recap' }),
         new Date(),
       ),
     ).toBe(true)

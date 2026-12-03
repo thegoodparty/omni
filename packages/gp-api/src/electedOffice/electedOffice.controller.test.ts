@@ -1363,6 +1363,21 @@ describe('ElectedOfficeController', () => {
         })
       })
 
+      it('still needs both term dates to finish from the stepper', async () => {
+        const id = await winOfficeForRace()
+
+        const done = await service.client.put(`/v1/elected-office/${id}`, {
+          ...DONE,
+          onboardingStep: 'pledge',
+        })
+
+        expect(done.status).toBe(400)
+        const mine = await service.client.get('/v1/elected-office/mine')
+        expect(mine.data).toEqual([
+          expect.objectContaining({ onboardingCompletedAt: null }),
+        ])
+      })
+
       it('never works a term out from a start date and the seat’s term length', async () => {
         const lookup = vi.spyOn(
           service.app.get(ElectionsService),

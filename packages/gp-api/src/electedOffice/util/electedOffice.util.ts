@@ -15,6 +15,10 @@ export const isPreparedOffice = (office: {
   office.winSource === ElectedOfficeWinSource.pending &&
   office.onboardingCompletedAt === null
 
+// The warm welcome's last step. Its Done stores it with the completion stamp,
+// so it marks an office that finished onboarding through the welcome.
+export const WARM_WELCOME_DONE_STEP = 'warm-recap'
+
 /**
  * `isActive` is no longer stored — it is derived from the term end date.
  * Terms are half-open [start, end): the office is held while now < the exclusive
@@ -22,20 +26,24 @@ export const isPreparedOffice = (office: {
  * office, so it is treated as inactive (the dashboard term-date modal prompts
  * the holder to supply dates, after which it becomes active again).
  *
- * The one exception is an office a win created whose holder finished Serve
- * onboarding: a winner can finish without knowing their term, so with no end
- * date on file it is held until one says otherwise.
+ * The one exception is an office a win created whose holder finished the warm
+ * welcome, which asks for no term: with no end date on file it is held until
+ * one says otherwise. Every other onboarding collects the term before it
+ * finishes, so an office that finished one and has no end date lost its dates
+ * some other way and stays inactive.
  */
 export const deriveIsActive = (
   office: Pick<
     ElectedOffice,
-    'termEndDate' | 'campaignId' | 'onboardingCompletedAt'
+    'termEndDate' | 'campaignId' | 'onboardingCompletedAt' | 'onboardingStep'
   >,
   now: Date = new Date(),
 ): boolean =>
   office.termEndDate !== null
     ? office.termEndDate.getTime() > now.getTime()
-    : office.campaignId !== null && office.onboardingCompletedAt !== null
+    : office.campaignId !== null &&
+      office.onboardingCompletedAt !== null &&
+      office.onboardingStep === WARM_WELCOME_DONE_STEP
 
 /**
  * `termLengthDays` is no longer stored — it is derived as the calendar-day span

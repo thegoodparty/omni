@@ -125,8 +125,8 @@ export class PrioritiesController {
     await this.onboarding.set(electedOffice, body)
   }
 
-  // The welcome's Priorities step: a few cards, one pick. No feature flag,
-  // like the welcome itself.
+  // The welcome's Priorities step: a few cards, one pick. No flag is read
+  // here: the welcome is behind serve-warm-welcome in the webapp.
   @Get('onboarding/focus')
   @ResponseSchema(OnboardingFocusSchema)
   onboardingFocus(@ReqElectedOffice() electedOffice: ElectedOffice) {
