@@ -1,19 +1,14 @@
 import { randomUUID } from 'crypto'
 import { expect, test, type Page } from 'src/fixtures/test'
 import type { AxiosInstance } from 'axios'
-import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
+import { createTestUser, mintActorTicket } from '@goodparty_org/test-users'
 import { authenticateTestUser } from 'tests/utils/api-registration'
 
 // Staff Test mode (ENG-11230). The sidebar item renders only for
 // @goodparty.org emails, so the staff specs sign in a
 // qa-<uuid>+clerk_test@goodparty.org
 // user: the shape gp-api's isTestUser matches (stubbed vendors, swept by
-// sweepTestUsers) and dev's staff-test-mode segment targets. gp-api's
-// TestModeGuard evaluates the flag itself; the override cookie only reaches
-// the webapp, so these specs also rely on dev serving the flag to that
-// segment (previews read the same GoodParty Dev Amplitude project).
-
-const STAFF_TEST_MODE_FLAG = 'staff-test-mode'
+// sweepTestUsers) and gp-api's TestModeGuard admits as internal.
 
 type TestModeState = {
   organizations: { slug: string; name: string; type: string }[]
@@ -66,10 +61,6 @@ const pickOption = async (
 }
 
 test.describe('staff test mode', () => {
-  test.beforeEach(async ({ page }) => {
-    await setFlagOverrides(page, { [STAFF_TEST_MODE_FLAG]: 'on' })
-  })
-
   test('is not offered to a non-staff account', async ({ page }) => {
     await authenticateTestUser(page)
     await gotoDashboard(page)
@@ -196,6 +187,41 @@ test.describe('staff test mode', () => {
     expect(active?.families.election?.current).toBe('in_8_weeks')
 
     await client.delete(`/v1/test-mode/organizations/${slug}`)
+  })
+
+  test('is hidden while impersonating a staff account', async ({ page }) => {
+    // The actor needs a gp-api row of its own: SessionGuard resolves the
+    // token's `act.sub` to a user before it marks the request as an
+    // impersonation, so an unprovisioned actor would land as a plain session.
+    const actor = await createTestUser({
+      product: 'win',
+      email: staffEmail(),
+      skipCampaignCreation: true,
+    })
+    const subject = await createTestUser({
+      product: 'win',
+      email: staffEmail(),
+    })
+
+    // The item is hidden because gp-api's own access check refuses an
+    // impersonation, so the sheet never mounts and its state read is never
+    // sent. The access probe is expected — it is how the webapp learns the
+    // answer.
+    const stateReads: string[] = []
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname.endsWith('/v1/test-mode')) {
+        stateReads.push(request.url())
+      }
+    })
+
+    const ticket = await mintActorTicket(actor.clerkUserId, subject.clerkUserId)
+    await page.goto(`/impersonate?__clerk_ticket=${encodeURIComponent(ticket)}`)
+    await expect(page.getByTestId('user-menu-name')).toBeVisible({
+      timeout: 60_000,
+    })
+
+    await expect(page.getByRole('button', { name: 'Test mode' })).toHaveCount(0)
+    expect(stateReads).toEqual([])
   })
 
   test('refuses to rewrite a real organization', async ({ page }) => {

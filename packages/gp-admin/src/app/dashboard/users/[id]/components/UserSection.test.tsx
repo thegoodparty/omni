@@ -104,6 +104,34 @@ describe('UserSection', () => {
     )
   })
 
+  it('links the Stripe customer to the test dashboard outside prod', () => {
+    renderWithUser({ ...mockUser, metaData: { customerId: 'cus_123' } })
+
+    expect(screen.getByRole('link', { name: 'cus_123' })).toHaveAttribute(
+      'href',
+      'https://dashboard.stripe.com/test/customers/cus_123'
+    )
+  })
+
+  it('links the Stripe customer to the live dashboard in prod', () => {
+    render(
+      <UserProvider user={{ ...mockUser, metaData: { customerId: 'cus_9' } }}>
+        <UserSection isPro={false} stripeLivemode />
+      </UserProvider>
+    )
+
+    expect(screen.getByRole('link', { name: 'cus_9' })).toHaveAttribute(
+      'href',
+      'https://dashboard.stripe.com/customers/cus_9'
+    )
+  })
+
+  it('says when the user has no Stripe customer', () => {
+    renderWithUser(mockUser)
+
+    expect(screen.getByText('No Stripe customer')).toBeInTheDocument()
+  })
+
   it('shows Disabled for text notifications when false', () => {
     renderWithUser({
       ...mockUser,

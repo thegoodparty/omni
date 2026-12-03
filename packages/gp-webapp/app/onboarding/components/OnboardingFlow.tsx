@@ -102,7 +102,7 @@ const partyAffiliationOptions: ReadonlyArray<
 > = [
   {
     value: 'nonpartisan',
-    title: 'Nonpartisan Race',
+    title: 'Nonpartisan race',
     description:
       'The race itself is officially nonpartisan (most local seats).',
   },
@@ -126,7 +126,7 @@ const partyAffiliationOptions: ReadonlyArray<
 const signupGoalOptions: ReadonlyArray<RadioCardOption<SignupGoal>> = [
   {
     value: 'voter-data',
-    title: 'I need voter data for my race',
+    title: 'I need voter data for my campaign',
     description: 'Who your voters are and where they live.',
   },
   {

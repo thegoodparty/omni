@@ -255,7 +255,7 @@ describe('ListDetailSheet — the built-in civic panel list', () => {
     expect(within(dialog).getByText('Reachable by channel')).toBeInTheDocument()
     expect(
       within(dialog).getByRole('heading', {
-        name: 'Outreach campaign history',
+        name: 'Outreach history',
       }),
     ).toBeInTheDocument()
     expect(within(dialog).getByText('No outreach yet.')).toBeInTheDocument()

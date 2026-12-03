@@ -1199,13 +1199,9 @@ def test_main_no_judge_writes_empty_state_with_pending_note(tmp_path):
     assert "Judgment unavailable" in log.read_text()
 
 
-def test_gaps_urls_env_overrides_and_derivation(monkeypatch):
+def test_gaps_urls_env_overrides_and_defaults(monkeypatch):
     monkeypatch.delenv("GP_GAPS_BROWSE_URL", raising=False)
-    monkeypatch.delenv("GP_GAPS_TAB_GID", raising=False)
-    monkeypatch.setenv("GP_EVENT_STATE_SHEET_ID", "SID")
-    assert ig.gaps_browse_url() == "https://docs.google.com/spreadsheets/d/SID/edit"
-    monkeypatch.setenv("GP_GAPS_TAB_GID", "42")
-    assert ig.gaps_browse_url().endswith("#gid=42")
+    assert ig.gaps_browse_url().startswith("https://claude.ai/artifact/")
     monkeypatch.setenv("GP_GAPS_BROWSE_URL", "https://x")
     assert ig.gaps_browse_url() == "https://x"
     monkeypatch.setenv("GP_GAPS_FEEDBACK_URL", "https://fb")
@@ -1413,14 +1409,34 @@ def test_apply_seed_dispositions_skips_invalid_value(capsys):
     }
     parsed = {
         "/a": {"disposition": "dismissed", "reason": "chrome"},
-        "/b": {"disposition": "dismiss", "reason": "typo'd disposition"},  # invalid
+        "/b": {"disposition": "dismised", "reason": "typo'd disposition"},  # invalid
     }
     new_state, applied = ig.apply_seed_dispositions(state, parsed, date(2026, 7, 21))
     assert applied == 1
     assert new_state["/a"]["disposition"] == "dismissed"
     assert new_state["/b"]["disposition"] == "new"  # invalid value never applied
     err = capsys.readouterr().err
-    assert "/b" in err and "dismiss" in err
+    assert "/b" in err and "dismised" in err
+
+
+def test_load_review_reads_the_reviewer_verbs_as_written():
+    # A console handoff says accept / dismiss / defer; the artifact used to need the
+    # stored values, and a verb written as-is was dropped with only a stderr line.
+    state = {g: {"id": g, "disposition": "new", "reason": "", "first_seen": "2026-07-01"}
+             for g in ("/a", "/b", "/c")}
+    text = (
+        "## /a\n- disposition: accept\n- reason:\n\n"
+        "## /b\n- disposition: dismiss\n- reason: chrome\n\n"
+        "## /c\n- disposition: defer\n- reason:\n"
+    )
+    new_state, applied = ig.apply_seed_dispositions(
+        state, ig.parse_seed_artifact(text), date(2026, 7, 21)
+    )
+    assert applied == 3
+    assert [new_state[g]["disposition"] for g in ("/a", "/b", "/c")] == [
+        "accepted", "dismissed", "open"
+    ]
+    assert new_state["/b"]["reason"] == "chrome"
 
 
 def test_seed_artifact_round_trip_after_hand_edit():

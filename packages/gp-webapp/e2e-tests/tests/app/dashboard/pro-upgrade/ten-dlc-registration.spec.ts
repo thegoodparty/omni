@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { addDays, addYears, format } from 'date-fns'
 import { expect, test, type Page } from 'src/fixtures/test'
 import type { AxiosInstance } from 'axios'
-import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
 import {
   blockSlowScripts,
   NavigationHelper,
@@ -17,7 +16,7 @@ import {
 } from 'src/helpers/vendor-mocks.helper'
 import { uniqueEin } from 'src/helpers/pro-upgrade.helper'
 import { authenticateTestUser } from 'tests/utils/api-registration'
-import { withGatewayRetry } from 'tests/utils/headless-user'
+import { withGatewayRetry } from '@goodparty_org/test-users'
 
 // [M4] 10DLC registration, end to end against the vendor mocks (ENG-11404).
 //
@@ -334,9 +333,6 @@ const enterPin = async (page: Page, pin: string): Promise<void> => {
 
 test.describe('10DLC registration — M4 vendor mocks', () => {
   test.beforeEach(async ({ page }) => {
-    // The purchase-only wizard (filing details before payment) is the one this
-    // spec walks; pin it so the live flag rollout can't change the steps.
-    await setFlagOverrides(page, { 'outreach-pro-gating-v2': 'on' })
     await blockSlowScripts(page)
   })
 
@@ -366,13 +362,20 @@ test.describe('10DLC registration — M4 vendor mocks', () => {
     const ein = uniqueEin()
     const checkoutSessionId = captureCheckoutSessionId(page)
     await walkWizardToPayment(page, user.email, ein)
+    // Blank the contact email before the purchase completes, never after. The
+    // agent kickoff backfills a missing site contact email before it
+    // dispatches, which is what this spec can see of it: a preview has no
+    // agent queue, so the run itself is never created. Two arms can enqueue
+    // that kickoff — the Stripe `customer.subscription.created` webhook, and
+    // the webapp's `complete-checkout-session` call — and whichever lands
+    // first claims it (`kickoffSentAt`); a kickoff that already ran is
+    // claimed, so a blank written after it is never backfilled again and the
+    // record is invisible to the stranded-kickoff sweep. Blanking first makes
+    // every arm's job run against the blank site.
+    await client.put('/v1/websites/mine', { contact: { email: '' } })
     await payWithTestCard(page)
     const sessionId = checkoutSessionId()
     expect(sessionId, 'checkout session id').not.toBeNull()
-    // The agent kickoff backfills a missing site contact email before it
-    // dispatches, which is what this spec can see of it: a preview has no
-    // agent queue, so the run itself is never created.
-    await client.put('/v1/websites/mine', { contact: { email: '' } })
     await deliverStripeEvent(client, sessionId!)
     await expect
       .poll(

@@ -277,6 +277,30 @@ The stages:
    the source of truth for "what is in prod" and is what the daily release summary
    (`post_release_summary.py`) reads.
 
+A backend deploy job's exit code is not on its own a statement about what the
+service is running (ENG-11609). `Deploy (Pulumi)` waits for ECS steady state
+under a 10-minute timeout, and it writes the service's new spec *before* it
+waits, so a timed-out wait can leave the stack pointing at a task definition ECS
+never scheduled a task for — the service is then still on the previous revision
+while the only statement the run made was
+`timeout while waiting for state to become 'tfSTABLE' (last state: 'tfPENDING',
+timeout: 10m0s)`, which is word for word what a genuine crash-on-boot produces.
+`Dev gp-api` and `Promote gp-api` therefore both end in a read of the deployed
+state, `packages/gp-api/deploy/scripts/verify-deployed.sh`, on `always()` so a
+timed-out deploy is still followed by it. It exits non-zero only on a positive
+finding about the service (never scheduled a task, started and never healthy, or
+no deployment referencing the revision at all) and warns without failing when
+the ECS API or a task definition cannot be read, because a lost diagnostic is
+not evidence about the commit. Its verdicts are scoped to the deployment under
+test, so a healthy service is not reported as a stall: serving means the
+promoted image tag with at least one task up rather than a snapshot of
+`runningCount == desiredCount`, and "did any task run" comes from the tasks'
+`startedBy` and the deployment's own `rolloutState`, not from the service's
+`events` — those are service-wide, so a replacement on the previous deployment
+carries the same "has started" wording. It is diagnosis, not recovery: a rollout
+ECS never started needs a new task definition or a forced deployment, and the
+train does neither on its own.
+
 ### gp-ai specifics
 
 The Python AI services deploy by Terraform apply, not by repointing a service at
@@ -353,8 +377,8 @@ workflow that runs on every PR.
 
 Not required, on purpose: the Vercel preview `Deploy` jobs (`E2E` already fails
 when the webapp preview fails, and Dependabot PRs cannot deploy), path-filtered
-workflows (infra diffs, setup-smoke, judge schema, `@dev-only` drift), the
-shadow universal-judge `Guard`, and Cursor Bugbot.
+workflows (infra diffs, setup-smoke, `@dev-only` drift, `judge.yml`'s judge
+unit tests), and Cursor Bugbot.
 
 ### PRs with no app code
 
@@ -384,8 +408,7 @@ omni CI has two AWS roles, both owned by `thegoodparty/ops`:
 
 - **Pull-request role**, `github-actions-preview-deploy` (ARN written in the
   workflow). Every `pull_request` job that needs AWS assumes it, and so does
-  any job that runs pull request code, whatever ref starts it: the Universal
-  Judge in `judge.yml` runs from `main` but executes the branch it judges.
+  any job that runs pull request code, whatever ref starts it.
 - **Deploy role**, `github-actions-pulumi-deploy` (`vars.AWS_ROLE_ARN`). Every
   other job that runs from `main`, including jobs in the `production`
   environment, assumes it. It carries `AdministratorAccess`, so it must never
@@ -395,11 +418,6 @@ A new workflow assumes one of these. If it needs more access, widen that
 role's policy in ops. Never propose or add a role per workflow. Records:
 `docs/adr/2026-11-12-ci-assumes-shared-pull-request-or-deploy-role.md` and
 `docs/adr/2026-11-12-ci-jobs-running-pr-code-assume-pull-request-role.md`.
-
-One exception is left, to consolidate, not to copy: `gp-ai.yml`'s pull
-request Terraform plan assumes the read-only plan role
-(`vars.AWS_PLAN_ROLE_ARN`), which carries `ReadOnlyAccess` plus denies that
-the pull-request role does not have.
 
 ### Credentials and the `production` environment
 
@@ -416,9 +434,9 @@ a pull request run cannot read it.
 Two things to check before adding the environment to a job. It changes the
 job's OIDC subject from `ref:refs/heads/main` to `environment:production`, so
 every role or federation policy the job authenticates to must accept that
-subject (the pull-request role's trust for `judge.yml` and the Databricks
-federation policy in `analytics-governance.yml` are pinned to the ref and do
-not). And a secret the
+subject (the pull-request role's trust in `thegoodparty/ops`, and the
+Databricks federation policy in `analytics-governance.yml`, are pinned to the
+ref and do not). And a secret the
 job reads must not also be read on a pull request, or moving it breaks that run.
 
 PR preview deploys read only `VERCEL_PREVIEW_TOKEN`, with no fallback: it
@@ -446,24 +464,39 @@ locks, and a retry on top of a half-applied run is not idempotent (see
 
 ### Analytics guard
 
-`.github/workflows/analytics-guard.yml` runs `governance_guard.py` (DATA-2432) on every
-PR, with no path filter, and posts or updates one PR comment naming the exact fix. The
-workflow's top-level `env:` sets `GOVERNANCE_GUARD_MODE` (`block` | `warn` | `off`),
-whether a blocking finding fails the check or only warns, and `GOVERNANCE_GUARD_ALERT`,
-who gets cc'd in the comment when the guard itself errors. Changing either is a one-line
-PR; that PR runs against its own edited workflow, so the guard never blocks the change
-that turns it down. The job never fails a
-PR for a mechanical reason: a failed uv setup or `uv sync` makes the guard report that it
-could not run and skips the runbooks suite with a warning, a comment-posting failure only
-warns, and `off` prints a warning and checks nothing. The full report (or the error)
-always goes to the job summary too, because the comment is capped at 60,000 characters.
-OKR legs come from the vendored sem copy at the PR's merge base, not the PR's own copy. A
-stacked PR whose base branch was deleted (because the PR under it merged) is compared
-against the base commit GitHub recorded on the PR, fetched by SHA, instead of erroring out
-unchecked. The
-runbooks suite (only when `packages/runbooks` changed) runs in the same job; its guard
-replay tests fail, rather than skip, when the Actions checkout is missing the history
-they replay against, since a skipped acceptance test would otherwise read as a pass.
+`Analytics Intent` runs the deterministic TypeScript guard from `main`. It reads the
+PR's Git objects without checking out or running PR code. It requires a new
+human-confirmed [intent file](analytics-intents/README.md) for each detected event change
+and retains the existing OKR and dead-listing protections. Missing documentation and
+evaluation errors are failures. The guard puts the result in its job summary and may
+also comment on the PR.
+
+`Analytics Governance Tests` and `Runbooks Tests` still run in a read-only PR workflow.
+Keep the existing required `Analytics Guard` until `Analytics Intent` has reported on a
+live PR. When switching, require the two test jobs separately to preserve coverage.
+The scheduled Python monitoring workflow and its report builders are independent of
+these checks.
+
+### Analytics approval
+
+The default-branch approval workflow evaluates PRs to `main` on open and update. An
+unprivileged review signal requests reevaluation on approval or dismissal; the workflow
+reads the actual reviews from GitHub and counts only designated reviewers on the current
+commit. Ordinary changes pass without an extra review. `ANALYTICS_APPROVERS` lists the
+approved GitHub logins.
+
+The repository Actions policy permits `pull_request_target` for the two default-branch
+workflows. This keeps PR edits from changing an evaluator or its workflow definition for
+that PR. GitHub's required status rules still identify a check by its name and provider,
+not its workflow file. Ordinary review must catch another workflow using the same name.
+
+To enable Slack notices, set `ANALYTICS_APPROVAL_SLACK_CHANNEL` to the destination's Slack
+channel ID and `ANALYTICS_APPROVAL_SLACK_USERS` to a JSON object mapping each designated
+GitHub login to their Slack user ID. The workflow uses the existing `SLACK_APP_BOT_TOKEN`.
+It reserves one notification per PR in a bot-authored PR comment before posting, then
+records the Slack message ID there. Later commits and retries do not tag reviewers again.
+If a send has an ambiguous result, the workflow retains the reservation rather than risk
+a duplicate ping.
 
 ### Dependency caching
 

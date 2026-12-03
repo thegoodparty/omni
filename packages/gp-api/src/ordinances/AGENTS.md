@@ -32,8 +32,9 @@ state bill back into ordinance style.
 | `services/ordinanceQualityLoop.types.ts` | Start input/result, trigger, Segment event props |
 | `services/ordinanceQualityReport.service.ts` | Six-check QC judge; returns `{ report, degradedCheckIds }`; exports `qualityReportInputHash` |
 | `services/ordinanceDraftRevision.service.ts` | Reviser (editor-not-author): fixes only flagged checks, strict output schema, ≥50%-length guard → `OrdinanceRevisionGuardError`, resolves `sourceIdsToAdd` against on-record sources only |
-| `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` agent experiments (sourcing), for offices that finished Serve onboarding |
-| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist/read municipal-code records from experiment artifacts |
+| `findExistingOrdinancesAgent/` | `find_existing_ordinances` on gp-api's own engine: the definition, the prompt and `readCodePdf` |
+| `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` (sourcing) for offices that finished Serve onboarding. Reads **both** engines' run tables and picks its engine from `runsOnGpApi` |
+| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist municipal-code records from either engine's run; read a record's artifact (the TOC) from whichever store its provenance names |
 | `services/ordinanceExport.service.ts` | PDF/DOCX draft export |
 
 Cost tracking: the Ordinance record carries three per-draft token counters,
@@ -55,6 +56,65 @@ handler's position-resolution substrate, the terminal best-restore source,
 and the offline eval corpus; the webapp shows no outcome/history UI — per
 the design, the quality report card is the only quality surface, so the
 `quality-iterations` endpoint currently has no webapp consumer).
+
+## Sourcing: one record, two engines (`find_existing_ordinances`)
+
+`OrdinanceCodeRecord` holds either engine's provenance: a nullable `agentRunId`
+beside the nullable `experimentRunId`, and nullable `artifactBucket`/`artifactKey`
+because a gp-api run keeps its output on the `AgentRun` row and publishes nothing
+to S3 (`docs/adr/2026-12-02-ordinance-agent-runs-on-gp-api.md`).
+
+- **Readers ask the record which engine wrote it.** `readArtifactToc` reads the
+  TOC from S3 when the record has coordinates and from `AgentRun.artifact`
+  otherwise, so the chat tool's TOC read works across a flip and a revert.
+- **The gates read both tables.** `onElectedOfficeCreated`, the refresh job's
+  in-flight check and `selectOrgsNeedingRun` all query `AgentRun` **and**
+  `ExperimentRun` by org and agent name, which is what
+  [ADR-2026-11-25](../../../../docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md)
+  requires: a one-table gate finds nothing after a revert and dispatches a
+  duplicate paid run.
+- **The agent is the instruction with this engine's runtime.** Input in the first
+  message, the shared `webSearch` / `fetchPage` / `checkLink` / `renderPage`,
+  `submitOutput` instead of the output file, no workspace. The access kit cannot
+  be written here, so `code_capture` is always `{saved: false, files: []}`, the
+  output schema refuses anything else, and `code_capture.note` carries the kit's
+  value.
+- **No codifier has a usable API here.** `api.municode.com` answers every
+  request with Cloudflare's challenge, so Municode is reached through the same
+  search as every other host, by its indexed library pages.
+- **Two searches is a prompt rule, not a tool.** The shared `webSearch` is
+  unchanged, so this agent gets the same result width as every other one.
+- **`readCodePdf` is the one added capability.** `fetchPage` refuses binary
+  content, and a consolidated code is often a PDF on the town's own site. It
+  fetches through `AgentWebService` (same private-address guard on every hop) at
+  a 50 MB cap and parses the text layer on a `worker_threads` thread, because
+  pdfjs disables its own worker on Node. A scan with no text layer is `no_text`,
+  never OCR'd.
+- **Three PDF reads at once per process, and that is a memory bound, not an
+  agent cap.** `agentRun`'s fleet-wide 100 counts runs to hold token flow
+  against provider rate limits, on the assumption that a running run costs
+  memory only for its conversation. A PDF read costs more: across 1002 real code
+  PDFs the largest is 38 MB (p99 16.7 MB), and one read of it peaked near 281 MB
+  of RSS. So `fetchAndParse` — the fetch included, not just the parse, because
+  the body is most of that memory — runs inside `p-limit(3)`, the buffer is
+  transferred to the worker instead of copied twice, and the worker gets a
+  512 MB heap ceiling so a pathological file fails its own read rather than the
+  task. `pdfText.concurrency.test.ts` counts live workers against the limit and
+  `readCodePdf.tool.test.ts` proves the fetch is inside the slot; a third test
+  fails if the limit times the measured worst read stops fitting the task's
+  budget. Revisit with
+  [ADR-2026-11-19](../../../../docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md)
+  if code PDFs start arriving far larger or a task still OOMs.
+- **The per-run document cache is bounded, not just released.** A second read of
+  the same URL must be a slice rather than a re-fetch, so parsed documents are
+  kept per run. But the engine calls `onFailure` only on a run's last attempt, so
+  an attempt that failed with retries left releases nothing, and pg-boss may hand
+  the retry to another task — leaving that entry for the process's life. So the
+  store is capped at `MAX_CACHED_RUNS` entries and drops anything idle past 15
+  minutes, evicting on each read rather than on a timer.
+- **The guards did not move.** The advisory lock, the same-run replay no-op, the
+  older-run-wins guard (across both engines' links), never-regress and the
+  `verifiedAt` clamp live in `persistRecord`, reached from either engine.
 
 ## Two state machines — do not conflate them
 

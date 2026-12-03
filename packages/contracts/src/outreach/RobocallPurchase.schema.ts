@@ -114,3 +114,12 @@ export const RobocallPromoStateResponseSchema = z.object({
 export type RobocallPromoStateResponse = z.infer<
   typeof RobocallPromoStateResponseSchema
 >
+
+// Leaving checkout unpaid hands the robocall back as a saved draft. `returned`
+// is false once money has touched it (a card, hold or charge): it stays put.
+export const RobocallReturnToDraftResponseSchema = z.object({
+  returned: z.boolean(),
+})
+export type RobocallReturnToDraftResponse = z.infer<
+  typeof RobocallReturnToDraftResponseSchema
+>

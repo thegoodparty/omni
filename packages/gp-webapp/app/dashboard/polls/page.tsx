@@ -13,7 +13,11 @@ const fetchOutreachPolls = async (): Promise<Outreach[]> => {
     {},
     { ignoreResponseError: true },
   )
-  return ok ? data.filter((row) => row.outreachType === 'poll') : []
+  return ok
+    ? data.filter(
+        (row) => row.outreachType === 'poll' && row.status !== 'draft',
+      )
+    : []
 }
 
 export const metadata = pageMetaData({

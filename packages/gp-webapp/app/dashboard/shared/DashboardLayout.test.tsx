@@ -58,6 +58,9 @@ vi.mock('@shared/organization-picker', () => ({
 }))
 vi.mock('./DashboardMenu', () => ({ default: () => null }))
 vi.mock('./ProUpgradePrompt', () => ({ ProUpgradePrompt: () => null }))
+vi.mock('../plans/PlansSheet', () => ({
+  PlansSheetProvider: ({ children }: { children: React.ReactNode }) => children,
+}))
 vi.mock('@shared/user/ImpersonationBanner', () => ({ default: () => null }))
 vi.mock('./membership/MembershipChip', () => ({
   MembershipChip: () => null,
@@ -257,6 +260,7 @@ describe('DashboardLayout unfinished winner redirect', () => {
     campaignId: 7,
     hasWinIssues: false,
     campaignWasEverPro: true,
+    prepared: false,
     ...overrides,
   })
 
@@ -296,6 +300,17 @@ describe('DashboardLayout unfinished winner redirect', () => {
     await waitFor(() =>
       expect(router.push).toHaveBeenCalledWith('/serve/onboarding'),
     )
+  })
+
+  it('leaves the holder of an office prepared ahead of a result alone', async () => {
+    api.mock('GET /v1/elected-office/mine', {
+      status: 200,
+      data: [winOffice({ prepared: true })],
+    })
+    renderLayout()
+    await screen.findByText('dashboard content')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(router.push).not.toHaveBeenCalled()
   })
 
   it('leaves a winner who finished onboarding, and a Serve lead, alone', async () => {
