@@ -15,4 +15,4 @@ Use `added` for a new event, `changed` for ordinary changes such as adding a pro
 
 Do not edit, delete, or rename old records to justify a new change. Add another file. The legacy `intents:` in `packages/runbooks/scripts/python/monitored_events.yaml` are historical; do not append new rows there. Product-area metadata corrections continue to use `relabels:`.
 
-Every detected event change needs an intent record. Only changes to events tied to active key metrics need the separate **Analytics Approval** review.
+Every detected event change needs an intent record. Only changes to events tied to active key metrics need the separate **Analytics Approval** review. The scheduled OKR follow-up reads dated records that name a metric so it can surface any needed semantic-layer update.

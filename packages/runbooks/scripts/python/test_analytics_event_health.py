@@ -2295,6 +2295,39 @@ def test_run_monitor_reports_alignment_findings(tmp_path):
     assert "### Registry vs semantic layer" in digest
 
 
+def test_run_monitor_reads_dated_intents_for_each_watched_metric(tmp_path, monkeypatch):
+    intent_dir = tmp_path / "analytics-intents"
+    intent_dir.mkdir()
+    monkeypatch.setattr(eh, "INTENT_DIR", intent_dir)
+    record = "2026-12-03-101500-campaign-tracker-viewed.yaml"
+    (intent_dir / record).write_text(
+        f'event: "{_TRACKER}"\n'
+        f'metrics: [{_METRIC}, other_metric, historical_metric]\n'
+        'intent: successor\nsuccessor: "Campaign Plan - Tracker Opened"\n'
+        'reason: "Replace the tracker view with the new event."\ndate: "2026-12-03"\n'
+    )
+    (intent_dir / "2026-12-03-101501-tracker-moved.yaml").write_text(
+        f'event: "{_TRACKER}"\nmetric: {_METRIC}\nintent: moved\n'
+        'to: new.tsx\nreason: "Move a call without changing the metric."\ndate: "2026-12-03"\n'
+    )
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": _TRACKER, "call_site_count": 3}],
+        latches={}, watchlist="intents: []\n")
+    result, _ = eh.run_monitor(
+        _fake_query([_cat(_TRACKER, "win_dashboard", "Tracker.", cnt30=8)], []),
+        today=TODAY, csv_path=csv_path, watchlist_path=wl_path, state_path=state_path,
+        anchors={_METRIC: [sa.Leg(_TRACKER)], "other_metric": [sa.Leg(_TRACKER)],
+                 "historical_metric": [sa.Leg(_TRACKER, era="historical")]})
+
+    findings = [f for f in result["anchor_alignment"] if "intent_file" in f["evidence"]]
+    assert [(f["metric"], f["suggested"], f["evidence"]["intent_file"]) for f in findings] == [
+        (_METRIC, "Campaign Plan - Tracker Opened", record),
+        ("other_metric", "Campaign Plan - Tracker Opened", record),
+    ]
+    assert all(f["kind"] == "declared_leg_changed_by_pr" for f in findings)
+    assert not any(f["kind"] == "intent_row_resolved" for f in result["anchor_alignment"])
+
+
 def test_a_partial_sem_read_does_not_accuse_a_correct_metric_pointer(tmp_path, monkeypatch):
     # One sem file read, the other failed. A behavior pointing into the file that failed
     # still has a correct pointer, and the read failure is already reported red in

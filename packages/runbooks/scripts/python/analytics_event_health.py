@@ -55,6 +55,7 @@ CATALOG_TABLE = f"{CATALOG}.mart_analytics.amplitude_event_catalog"
 STREAM_TABLE = f"{CATALOG}.mart_analytics.amplitude_events"
 HERE = Path(__file__).resolve().parent
 DATA_DIR = HERE / "instrumentation_data"
+INTENT_DIR = HERE.parents[3] / "docs" / "analytics-intents"
 
 # Code axis (provenance): the authoritative, kept-current CSV produced by
 # amplitude_event_provenance_backfill.py, in this package's instrumentation_data/.
@@ -1433,7 +1434,7 @@ def run_monitor(
         latches=latches, today=today,
         dismissed=aa.load_dismissals(watchlist_path),
         partial_read=bool(read_problems),
-    ) + aa.intent_findings(watchlist_path, anchors)
+    ) + aa.intent_findings(watchlist_path, anchors, intent_dir=INTENT_DIR)
 
     # Walk `records`, not `flagged`: a latched break is by construction one whose
     # detect_anomaly has gone quiet, so its record already ranks 99 and has dropped out of
