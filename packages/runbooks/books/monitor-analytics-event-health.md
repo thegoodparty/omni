@@ -354,8 +354,8 @@ A separate weekly detector, `surface_drift.py`, flags analytics events whose lab
 `surface:` tag, or the name prefix before `" - "`) no longer matches where the code can
 fire them. It runs in the same `analytics-governance` job, right after the explorer
 snapshot (`event_explorer_snapshot.py`), because it reads that snapshot's `surface:` tags
-and `okr_metrics` and walks webapp routes through `event_reach.py`, the same module the
-PR-time guard's `surface_moved` warning uses. It writes
+and `okr_metrics` and walks webapp routes through `event_reach.py` over a `repo_snapshot.py` view of the
+working tree. It writes
 `instrumentation_data/surface_drift.json`, which the event health console's surface queue
 and the triage skill's Queue D read. Nothing here writes to Amplitude; an accepted row is
 applied through the `event-metadata` skill's Mode: RELABEL.

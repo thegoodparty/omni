@@ -77,8 +77,8 @@ Business questions live in the `behaviors:` block of `scripts/python/monitored_e
 The pre-merge guard is `scripts/analytics-governance/governance-guard.ts` at the repo root.
 It requires a new human-confirmed intent for each detected event change and checks
 OKR call sites and dead `EVENTS` keys. It runs in the local edit hook and in the
-required `Analytics Guard` check. Scheduled reporting is separate and still uses the
-Python snapshot and reach functions.
+required `Analytics Guard` check. Scheduled reporting is separate: `surface_drift.py` reads the
+working tree through `scripts/python/repo_snapshot.py` and `event_reach.py`.
 
 To inspect event changes locally, run `npx tsx scripts/analytics-event-diff.ts <base> <head>`
 from the repo root. Use the PR merge base for `<base>`. The TypeScript detector reports
