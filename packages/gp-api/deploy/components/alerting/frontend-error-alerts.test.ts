@@ -1,10 +1,12 @@
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { alertQueryModel, alertTimeRange } from '../grafana'
 import {
   DOM_MUTATION_MESSAGES,
   FRONTEND_ERROR_ALERTS,
   NETWORK_FAILURE_MESSAGES,
-  SHIPPED_CODE_FRAMES,
+  OUR_CODE_FRAMES,
 } from './frontend-error-alerts'
 import { provisionedAlertSlugs } from './provisioned-alerts'
 
@@ -66,10 +68,10 @@ describe('front-end error alerts', () => {
   })
 
   // What keeps a browser-injected script out of the ticket queue is that no
-  // frame of it is in the bundle we shipped. Both rules have to carry it.
-  it('count only an exception with a frame in the build we ship', () => {
+  // frame of it is in code we wrote. Both rules have to carry it.
+  it('count only an exception with a frame in code we wrote', () => {
     for (const alert of FRONTEND_ERROR_ALERTS) {
-      expect(alert.expr, alert.slug).toContain(`|~ "${SHIPPED_CODE_FRAMES}"`)
+      expect(alert.expr, alert.slug).toContain(`|~ \`${OUR_CODE_FRAMES}\``)
     }
   })
 
@@ -153,14 +155,21 @@ describe('front-end error noise', () => {
   })
 
   // The line filter, as Loki applies it: a search of the whole line, so one
-  // frame in our build anywhere in the stack is enough.
-  const shipped = new RegExp(SHIPPED_CODE_FRAMES)
+  // frame in code we wrote anywhere in the stack is enough.
+  const isOurCode = (line: string) => new RegExp(OUR_CODE_FRAMES).test(line)
 
   it.each([
     'at ? (https://app.goodparty.org/_next/static/chunks/2wzp7ubb6f37q.js:2:299639)',
     'at ? (turbopack:///[project]/packages/gp-webapp/gpApi/typed-request.ts:116:19)',
-  ])('keeps %j, a frame in the build we ship', (frame) => {
-    expect(shipped.test(frame)).toBe(true)
+    // A stale chunk names itself in the message, and a line filter reads the
+    // message: its stack has no frame of ours.
+    'Error: Failed to load chunk /_next/static/chunks/2410.8f2c9d1e.js from module 73504',
+    // A hydration mismatch frames only in react-dom, inside the package's own
+    // tree, and names its code in the message (28 lines in the 14 days to
+    // 2026-12-03, the largest group these rules count).
+    'Error: Minified React error #418; visit https://react.dev/errors/418 for the full message\n  at throwOnHydrationMismatch (turbopack:///[project]/packages/gp-webapp/node_modules/next/dist/compiled/react-dom/cjs/react-dom-client.production.js:2979:14)',
+  ])('keeps %j, a frame in code we wrote', (frame) => {
+    expect(isOurCode(frame)).toBe(true)
   })
 
   it.each([
@@ -173,8 +182,50 @@ describe('front-end error noise', () => {
     'at n (chrome-extension://abcdef/content.js:1:200)',
     // A third-party tag runtime, framing at its own bundle.
     'at o.onerror (webpack://Destination/../browser-destination-runtime/dist/esm/load-script.js:33:19)',
-  ])('drops %j, no frame in the build we ship', (stack) => {
-    expect(shipped.test(stack)).toBe(false)
+    // A library's own throw. This is ENG-11833's line, and the case the
+    // build-wide test counted as ours: the message is Clerk's wording, and
+    // both frames are dependencies, one nested inside the other.
+    'Error: Clerk: Failed to load Clerk JS, failed to load script: https://clerk.goodparty.org/npm/@clerk/clerk-js@6/dist/clerk.browser.js (code="failed_to_load_clerk_js")\n  at e (https://clerk.goodparty.org/npm/@clerk/clerk-js@6/dist/clerk.browser.js:0:0)\n  at ? (turbopack:///[project]/node_modules/@clerk/react/node_modules/@clerk/shared/src/loadClerkJsScript.ts:135:4)\n  at ? (turbopack:///[project]/node_modules/@clerk/react/node_modules/@clerk/shared/src/loadClerkJsScript.ts:172:11)',
+    // Next's compiled react-dom sits in the PACKAGE's node_modules, so naming
+    // `packages/gp-webapp/` alone would count it as ours again.
+    'at throwOnHydrationMismatch (turbopack:///[project]/packages/gp-webapp/node_modules/next/dist/compiled/react-dom/cjs/react-dom-client.production.js:2979:14)',
+  ])('drops %j, no frame in code we wrote', (stack) => {
+    expect(isOurCode(stack)).toBe(false)
+  })
+
+  /**
+   * The source roots are named one by one because RE2 has no lookahead, so
+   * `node_modules` cannot be excluded the other way round. That makes the list
+   * silent-rot-shaped in the one direction that matters: a new top-level
+   * directory of app code would ship, frame there, and have its errors dropped
+   * without anyone noticing. This walks the real tree, so adding one fails here
+   * until it is named.
+   */
+  it('name every directory of gp-webapp that compiles into the bundle', () => {
+    const webapp = join(__dirname, '../../../../gp-webapp')
+    // Not compiled into the browser bundle: markdown docs, the Playwright
+    // suite, static files served as they are, and the npm tasks' node scripts.
+    const NOT_SHIPPED = new Set(['docs', 'e2e-tests', 'public', 'scripts'])
+    const frameIn = (dir: string) =>
+      `at ? (turbopack:///[project]/packages/gp-webapp/${dir}/Component.tsx:1:1)`
+
+    const dirs = readdirSync(webapp, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+      .map((entry) => entry.name)
+
+    // A moved or renamed gp-webapp would otherwise read as "every directory
+    // passes" while the list says nothing about the app.
+    expect(dirs).toContain('app')
+    for (const dir of dirs) {
+      if (NOT_SHIPPED.has(dir)) {
+        expect(isOurCode(frameIn(dir)), dir).toBe(false)
+      } else {
+        expect(
+          isOurCode(frameIn(dir)),
+          `${dir} is missing from OUR_CODE_FRAMES`,
+        ).toBe(true)
+      }
+    }
   })
 
   // Wrapped the way Loki matches a label regex, which is against the whole

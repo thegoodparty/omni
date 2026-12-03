@@ -287,8 +287,20 @@ E2E or QA test user is signed in.
   `error_type` and `error_message`, which is what a ticket is deduplicated
   on. Both rules also drop network failures (`Failed to fetch`, `Load failed`
   and the like), and — the filter that does most of the work — they count only
-  an exception with a stack frame in the bundle we shipped: a frame at
-  `/_next/static/…`, or at the `turbopack:///…` path Faro source-maps it to.
+  an exception with a stack frame in code we wrote: a frame at the
+  `turbopack:///[project]/packages/gp-webapp/<source dir>/…` path Faro
+  source-maps our own source to, a frame at `/_next/static/…`, or a React
+  hydration mismatch, which frames in react-dom and names itself in the
+  message.
+
+  The test used to ask only whether a frame was in the bundle we shipped, and
+  the bundle contains every dependency, so a library's own throw counted as
+  ours: ENG-11833 (2026-12-02) was a ticket on Clerk's script loader failing to
+  fetch a script from Clerk's own CDN, thrown entirely inside `node_modules`.
+  Naming the source roots is what fixes that; another message filter would not
+  have. `frontend-error-alerts.test.ts` walks `packages/gp-webapp`'s top-level
+  directories and fails when one that compiles into the bundle is missing from
+  the pattern, so a new one cannot silently drop out of the alerts.
 
   That one condition is why a browser-injected script cannot page a human. A
   script the browser or an extension injects runs in the page's own context,
@@ -303,7 +315,10 @@ E2E or QA test user is signed in.
   network failures — so the 9 that reached a group were real app errors.
 
   The cost: an error thrown by inline script in our own HTML has no chunk
-  frame and is dropped with them. gp-webapp's app code is all chunks.
+  frame and is dropped with them, and so is a frame in one of gp-webapp's
+  root-level entry files (`instrumentation-client.ts`, `appEnv.ts`), which the
+  pattern does not name. gp-webapp's app code is all chunks, and no line in the
+  14 days to 2026-12-03 framed at one of those files.
 
   They also drop a DOM `NotFoundError` whose message is the standard's "is not
   a child of this node": `insertBefore` or `removeChild` failing because
