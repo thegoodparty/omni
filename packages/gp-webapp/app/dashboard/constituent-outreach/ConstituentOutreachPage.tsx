@@ -440,6 +440,12 @@ const ConstituentOutreachContent = () => {
   const [duplicateSocial, setDuplicateSocial] = useState<OutreachDetail | null>(
     null,
   )
+  const [duplicatePoll, setDuplicatePoll] = useState<{
+    message: string
+    question?: string
+    imageUrl?: string
+    listId?: number
+  } | null>(null)
   const [duplicatePhoneBanking, setDuplicatePhoneBanking] = useState<{
     name: string
     script: string
@@ -455,6 +461,7 @@ const ConstituentOutreachContent = () => {
     (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking &&
       row.status !== 'draft') ||
     (smsMounted && row.outreachType === OUTREACH_TYPES.text) ||
+    (pollsMounted && row.outreachType === 'poll' && row.status !== 'draft') ||
     (emailMounted && isEmailRow(row))
   const handleDuplicate = (row: HistoryRow) => {
     if (!canDuplicate(row) || openingDuplicateRef.current) return
@@ -489,6 +496,17 @@ const ConstituentOutreachContent = () => {
         openingDuplicateRef.current = false
         setDuplicateSocial(detail)
         setSocialFlowOpen(true)
+        return
+      }
+      if (row.outreachType === 'poll') {
+        openingDuplicateRef.current = false
+        setDuplicatePoll({
+          message: detail.message ?? '',
+          question: detail.script ?? undefined,
+          imageUrl: detail.imageUrl ?? undefined,
+          listId: detail.voterFileFilterId ?? undefined,
+        })
+        setPollFlowOpen(true)
         return
       }
       if (row.outreachType === OUTREACH_TYPES.text) {
@@ -716,12 +734,20 @@ const ConstituentOutreachContent = () => {
           onClose={() => {
             setPollFlowOpen(false)
             setPollResumeDraft(null)
+            setDuplicatePoll(null)
           }}
           onScheduled={refetchOutreaches}
           savesDrafts
           resumeDraft={pollResumeDraft}
+          duplicateOf={duplicatePoll}
           onDraftSaved={refetchOutreaches}
-          source={pollResumeDraft ? 'draft' : 'outreach_page'}
+          source={
+            pollResumeDraft
+              ? 'draft'
+              : duplicatePoll
+                ? 'duplicate'
+                : 'outreach_page'
+          }
         />
       )}
       <OutreachHistoryTable
