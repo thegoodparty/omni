@@ -1,7 +1,7 @@
 # Runbooks
 
-Reusable runbooks, slash commands, and PMF experiment manifests for AI agents.
-Lives in omni as `packages/runbooks`. `books/` and `commands/` are still written
+Reusable runbooks, the scripts behind omni's ClickUp skills, and PMF experiment manifests for AI agents.
+Lives in omni as `packages/runbooks`. `books/` is still written
 to be portable (clone-anywhere, no paths outside this package); `experiments/` is
 coupled to omni — its `manifest.json` schemas drive TS codegen in `gp-api` and
 `gp-webapp` (`scripts/generate-agent-job-types.ts`).
@@ -11,12 +11,10 @@ coupled to omni — its `manifest.json` schemas drive TS codegen in `gp-api` and
 ```
 runbooks/
 ├── books/               # Procedures and reference docs (markdown) — read-only-when-asked
-│   ├── INDEX.md         # Routing table — read this first to find the right procedure (covers books/ AND commands/)
+│   ├── INDEX.md         # Routing table — read this first to find the right procedure (also routes to the runbooks skills)
 │   ├── .env.example     # Non-sensitive config (paths, regions, org names)
 │   └── .env             # AI agents MAY read this
-├── commands/            # Procedures that ALSO register as Claude Code slash commands via install.sh
-│                        # Same shape as books/; difference is invocation surface, not content
-├── agents/              # Claude Code subagent definitions dispatched BY commands (installed via install.sh)
+├── agents/              # Claude Code subagent definitions dispatched BY the runbooks skills (installed via install.sh)
 │                        # e.g. /work-on-clickup's gp-reviewer + gp-ui-tester
 ├── scripts/
 │   ├── INDEX.md         # Script inventory — what each script does and which procedure uses it
@@ -24,11 +22,11 @@ runbooks/
 │   ├── .env             # AI agents MUST NOT read this
 │   ├── python/          # Python scripts — managed by uv (pyproject.toml)
 │   └── shell/           # Shell scripts — no runtime manager
-├── install.sh           # Symlinks (or copies) commands/*.md AND agents/*.md into a Claude Code config dir
+├── install.sh           # Symlinks (or copies) agents/*.md into a Claude Code config dir
 └── AGENTS.md
 ```
 
-When given a task, start by reading `books/INDEX.md` to find the relevant procedure. The index routes to both `books/` and `commands/` — the agent should treat both the same way when reading.
+When given a task, start by reading `books/INDEX.md` to find the relevant procedure. The index routes to books and to the runbooks skills.
 
 ## CAP agent skills (authoring + cost)
 
@@ -39,15 +37,11 @@ Two top-level Claude Code skills (auto-discovered, in `.claude/skills/`) own the
 
 ## Analytics governance surfaces
 
-The event-state spreadsheet is generated, never hand-edited. `scripts/python/event_state_gsheet.py` writes every tab: `refresh` (events), `refresh-gaps` (gaps), `refresh-questions` (questions). The scheduled `analytics-governance` workflow runs all three.
+The consumer surface is the analytics-event explorer, a browsable page over the governed event data (DATA-2506). `scripts/python/event_explorer_snapshot.py` builds its one JSON from `event_state_assembler.assemble()`. The scheduled workflow runs it and commits the result; a scheduled cloud routine rebuilds the page from that commit and republishes the shared artifact, which is the only thing that makes the live page move. Page detail, including its own tracking and feedback, is in `surfaces/event-explorer/README.md`.
 
-The one exception is the sheet's `README` tab: a hand-maintained column dictionary for all three data tabs, which no script writes. Adding or renaming a column in `event_state_assembler.COLUMNS`, `GAPS_COLUMNS` or `QUESTIONS_COLUMNS` means updating that tab and the "Analytics event state" wiki page in the same change, or the dictionary silently goes wrong.
-
-There is a second consumer surface beside the sheet: the analytics-event explorer, a browsable page over the same data (DATA-2506). `scripts/python/event_explorer_snapshot.py` builds its one JSON from `event_state_assembler.assemble()` rather than from the sheet, so the page and the sheet cannot disagree and no Google identity is needed. The scheduled workflow runs it and commits the result; a scheduled cloud routine rebuilds the page from that commit and republishes the shared artifact, which is the only thing that makes the live page move. Page detail, including its own tracking and feedback, is in `surfaces/event-explorer/README.md`.
-
-A third surface sits beside those two, for the operator rather than the consumer: the
+A second surface sits beside it, for the operator rather than the consumer: the
 event health console in `surfaces/governance-console/` (DATA-2546). It shows the catalog
-rollup, what changed since the previous run, and every open decision from all five
+rollup, what changed since the previous run, and every open decision from all six
 governance queues in one ranked list, with the flagged set grouped by cause rather than
 by event. `scripts/python/governance_console_snapshot.py` builds its one JSON from the
 health report, `instrumentation_gaps.json`, `surface_drift.json` and the explorer snapshot, which is why it
@@ -58,12 +52,17 @@ a verb per row; it writes nothing itself, and leaves as a plain-text handoff pas
 elicitation half of that skill and none of the application half. Detail in
 `surfaces/governance-console/README.md`.
 
-A fourth, the product map in `surfaces/product-map/` (DATA-2547), shows the same events
+A third, the product map in `surfaces/product-map/` (DATA-2547), shows the same events
 laid over the product's flows and pages, with the steps where nothing fires. It is the
 explorer's audience and the explorer's data, organised the way people remember using the
 site. It is the explorer's own template rendered with the map's tree (`map.js`) in place
-of the events table, so both pages share search, filters and cards; the node model is
-hand-authored in `map.js` for now.
+of the events table, so both pages share search, filters and cards. Its areas come from
+the app's own `productMap.ts` at build time (DATA-2835), so a released area appears on its
+own; the steps inside a flow are hand-drawn in `map.js`, and an area nobody has drawn
+lists its events instead. Each build checks every drawing against its flow's code
+(`drift.py` over `sources.json`, DATA-2586) and marks one whose steps changed "changed
+since drawn" on the page; drift fails nothing, a drawing with no `sources.json` entry
+fails the runbooks tests.
 
 `surfaces/` is where pages built from committed governance data live. The three published
 pages (explorer, map, console) are one epic, DATA-2580, and share `surfaces/shared/`: the
@@ -73,30 +72,44 @@ it in one template. Every `build.py` must stay dependency-free because the repub
 routines run them with a bare interpreter, and `partials.py` fails a build that leaves a
 placeholder unfilled.
 
-Questions are not intaken from the spreadsheet. The source of truth is the ClickUp Analytics Questions list: `scripts/python/question_intake.py` reads accepted questions into `scripts/python/monitored_events.yaml`, and `event_state_gsheet.py writeback-questions` pushes each question's answer state and last-checked date back onto its ClickUp task. See `books/refresh-event-state-surface.md`.
+Business questions live in the `behaviors:` block of `scripts/python/monitored_events.yaml`, edited by hand, each with the user journey `stages:` it belongs to. The explorer groups every live event by those stages, by the rules in `scripts/python/journey_stages.yaml`; questions are reached by search, not listed under a stage. Each behavior's instrument is watched by the health monitor.
 
-A fifth consumer of the same committed sem data is pre-merge, not scheduled:
-`scripts/python/governance_guard.py` (DATA-2432) reads `scripts/python/instrumentation_data/sem/`
-to block a PR that drops a call site of an OKR-watched event or leaves a dead `EVENTS` key, run
-by a local hook and the `Analytics guard` CI check on every PR. See `books/monitor-analytics-event-health.md`.
+The pre-merge guard is `scripts/analytics-governance/governance-guard.ts` at the repo root.
+It requires a new human-confirmed [intent file](../../docs/analytics-intents/README.md)
+for each detected event change and checks OKR call sites and dead `EVENTS` keys.
+It runs in the local edit hook and in the
+required `Analytics Guard` check. Scheduled reporting is separate: `surface_drift.py` reads the
+working tree through `scripts/python/repo_snapshot.py` and `event_reach.py`.
 
-`scripts/python/event_reach.py` (DATA-2531) maps where a webapp event can fire, shared by
-that guard (a `surface_moved` warning) and by the weekly `scripts/python/surface_drift.py`
-detector, which flags an event whose label no longer matches where the code reaches and
+To inspect event changes locally, run `npx tsx scripts/analytics-event-diff.ts <base> <head>`
+from the repo root. Use the PR merge base for `<base>`. The TypeScript detector reports
+registry edits, direct call changes and changed counts of other static `EVENTS` references
+by file. It does not resolve aliased or destructured event references, computed event
+names, values produced outside a call, or changes to which routes render a component.
+Run the merge guard's suite with `nice -n 10 npm run test:analytics-governance`. It runs local
+fixtures and replays merged PRs; it fails if the required commits are missing. CI runs the
+same suite when the detector or its tooling changes. `scripts/analytics-event-diff-replays.json`
+records the 35 cases from [the Product Analytics handoff](https://app.clickup.com/90132012119/v/dc/2ky4jq2q-180493/2ky4jq2q-212453),
+with expected events from the provenance CSV checked against the merged source. For #2321,
+the test expects the name that merged, not the name replaced mid-PR; for #2343, it retains
+the trailing space present in the source. The cases pin known changes, not all changes in each PR.
+
+`scripts/python/event_reach.py` (DATA-2531) maps where a webapp event can fire for
+`scripts/python/surface_drift.py`, which flags an event whose label no longer matches where the code reaches and
 writes `instrumentation_data/surface_drift.json` for the console's surface queue and the
 triage skill's Queue D. See `books/monitor-analytics-event-health.md`.
 
-## Used by the delegate worker
+## Runbooks skills
 
-The `ops/delegate/worker` (in the separate `ops` repo) clones omni at boot via the GitHub App token with a partial + sparse checkout of just this package, and sets `RUNBOOKS_DIR=/app/omni/packages/runbooks` in the agent environment. Updates to `commands/*.md` propagate to the bot on the next agent run with no `ops` redeploy — the clone is fresh each boot. See `ops/delegate/worker/entrypoint.ts` for the clone step and `ops/delegate/README.md` for the operator runbook.
+`clickup-epic-create`, `clickup-epic-edit`, `work-on-clickup`, `work-on-epic` and `validate-feature` are omni skills in `.claude/skills/<name>/SKILL.md`, loaded by Claude Code and gp-pi from the checkout. Their scripts, `.env` files and subagents stay here, so each skill opens with a `resolve-runbooks-dir` block that `cd`s into this package (`$RUNBOOKS_DIR` if set, else `<repo root>/packages/runbooks`). Keep those blocks identical across the five skills.
 
-This is the only first-party consumer that pins specific paths into this package's content. Keep individual `books/`/`commands/` procedures portable — don't reference paths outside this package.
+The gp-ai autopilot image (`packages/gp-ai/autopilot/Dockerfile`) bakes a copy of this package at `/opt/runbooks`, sets `RUNBOOKS_DIR` to it, and runs `install.sh` for the subagents; the skills reach it with the omni checkout. It only picks up changes here on its next image build.
 
 ## Rules
 
 ### Standalone Project
 
-Procedures and references in `books/` and `commands/` are self-contained. Do not reference or link to external repositories, file paths outside this repo, or project-specific directories from those documents. Users clone this repo wherever they want — never assume a specific path.
+Procedures and references in `books/` are self-contained. Do not reference or link to external repositories, file paths outside this repo, or project-specific directories from those documents. Users clone this repo wherever they want — never assume a specific path.
 
 Exception: the top-level `AGENTS.md` may include a dedicated "Used by" section that names first-party consumers (e.g., bots and services that clone this repo at boot), so maintainers know where the runbooks are read from. Keep individual procedures clean.
 
@@ -126,29 +139,15 @@ Books are markdown files in `books/`. There are two types:
 - Books can reference other books (`see books/vpn.md`) but should still work standalone
 - Avoid deep reference chains — if book A requires B which requires C, something's wrong
 
-### Commands
-
-Commands are markdown procedures in `commands/` that _also_ register as Claude Code slash commands via `install.sh`. Same shape as books — the difference is invocation surface, not content.
-
-- A `commands/<name>.md` file is invokable as `/<name>` after the user runs `./install.sh`
-- Without install, agents read `commands/<name>.md` directly the same way they read books
-- All **shared rules for books** above apply to commands as well — one-line summary, kebab-case naming, self-explanatory, no deep reference chains
-- Commands are usually procedures (`proc`); they should not be references (`ref`)
-- Commands run from arbitrary working directories (the user invoked `/<name>` from some other project), so each command must include a "Where this runs" block at the top that resolves the runbooks repo path via `$RUNBOOKS_DIR` (with fallbacks)
-- Add a row to `books/INDEX.md` under `Procedure: commands/<name>.md` with trigger keywords, same as for books
-- When adding a new command, no `install.sh` change is required — it picks up `commands/*.md` automatically
-- Commands header convention: start the file with `<!-- v<N> — <YYYY-MM-DD> -->` so reviewers can spot major revisions in the file itself
-- The "Where this runs" / `$RUNBOOKS_DIR` resolution block is duplicated by design (slash commands run with only their own file in context, so a shared helper file would create a chicken-and-egg dependency). Each copy is wrapped in `<!-- BEGIN: resolve-runbooks-dir -->` … `<!-- END: resolve-runbooks-dir -->` markers so future bulk-edits across `commands/*.md` are mechanical — keep them in sync
-
 ### Agents
 
-Subagent definitions in `agents/` are Claude Code `.md` files (YAML frontmatter — `name`, `description`, `tools` — plus a system-prompt body) that **commands dispatch by name**. They are not invoked directly by users; a command (e.g. `commands/work-on-clickup.md`) spawns them via the subagent mechanism.
+Subagent definitions in `agents/` are Claude Code `.md` files (YAML frontmatter — `name`, `description`, `tools` — plus a system-prompt body) that **the runbooks skills dispatch by name**. They are not invoked directly by users; a skill (e.g. `work-on-clickup`) spawns them via the subagent mechanism.
 
 - One agent per file, kebab-case, named for its role (`gp-reviewer.md`, `gp-ui-tester.md`). Prefix shared GoodParty agents with `gp-` so they don't collide with generic agents in a user's config dir.
-- `install.sh` installs `agents/*.md` into `$CLAUDE_CONFIG_DIR/agents` (or `./.claude/agents` for `project` scope) the same way it installs commands. **Subagents only resolve after a session restart** — say so wherever a command depends on one.
+- `install.sh` installs `agents/*.md` into `$CLAUDE_CONFIG_DIR/agents` (or `./.claude/agents` for `project` scope). **Subagents only resolve after a session restart** — say so wherever a skill depends on one.
 - Keep the `tools:` allowlist tight and intentional. It gates **MCP tools too** — a UI agent that needs Playwright must name the `mcp__playwright__*` tools explicitly; omitting them silently denies access. "Read-only" reviewers omit `Edit`/`Write`.
-- A command that dispatches an agent must **degrade gracefully** when it isn't installed (skip it with a note, or fall back to inline) — don't assume the user ran `install.sh`.
-- Same portability rules as books/commands: self-contained, no paths outside this repo. Pass repo-specific paths (convention files, diffs, output files) in at dispatch time rather than hardcoding them.
+- A skill that dispatches an agent must **degrade gracefully** when it isn't installed (skip it with a note, or fall back to inline) — don't assume the user ran `install.sh`.
+- Same portability rules as books: self-contained, no paths outside this repo. Pass repo-specific paths (convention files, diffs, output files) in at dispatch time rather than hardcoding them.
 
 ### Scripts
 
@@ -210,13 +209,12 @@ Subagent definitions in `agents/` are Claude Code `.md` files (YAML frontmatter 
 - Procedures: name by the action (`query-voter-data.md`, `debug-peerly-errors.md`)
 - References: name by the topic (`platform-overview.md`, `aws-infrastructure.md`)
 
-### Adding a New Book or Command
+### Adding a New Book
 
-1. Create the markdown file in `books/` (read-when-asked) **or** `commands/` (also `/<name>`-invokable) following the appropriate template below
-2. Add a row to `books/INDEX.md` with type, trigger keywords, path (`books/...` or `commands/...`), and description
+1. Create the markdown file in `books/` following the appropriate template below (a procedure people should invoke as `/<name>` is an omni skill instead, with a `resolve-runbooks-dir` block like the others)
+2. Add a row to `books/INDEX.md` with type, trigger keywords, path, and description
 3. If it references a new script, create it in the appropriate `scripts/` subdirectory and add it to `scripts/INDEX.md`
 4. If it needs new env vars, add them to the appropriate `.env.example`
-5. Commands only: prepend the `<!-- v1 — <YYYY-MM-DD> -->` header and include the "Where this runs" block that resolves `$RUNBOOKS_DIR`
 
 **Procedure template:**
 

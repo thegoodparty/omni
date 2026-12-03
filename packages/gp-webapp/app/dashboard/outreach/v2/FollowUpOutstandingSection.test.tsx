@@ -79,9 +79,7 @@ describe('<FollowUpOutstandingSection>', () => {
     expect(await screen.findByText('3')).toBeInTheDocument()
     expect(screen.getByText('Asked for follow-up')).toBeInTheDocument()
     expect(
-      screen.getByText(
-        'People who requested a follow-up during this outreach campaign',
-      ),
+      screen.getByText('People who asked for a follow-up during this outreach'),
     ).toBeInTheDocument()
   })
 
@@ -101,9 +99,7 @@ describe('<FollowUpOutstandingSection>', () => {
     // The zero state differs from the non-zero one ONLY by the missing
     // buttons — pinned because the doc and the code drifted here once.
     expect(
-      screen.getByText(
-        'People who requested a follow-up during this outreach campaign',
-      ),
+      screen.getByText('People who asked for a follow-up during this outreach'),
     ).toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })

@@ -215,7 +215,7 @@ describe('signup-goal step', () => {
     const continueButton = screen.getByRole('button', { name: 'Continue' })
     expect(continueButton).toBeDisabled()
 
-    fireEvent.click(screen.getByLabelText(/voter data for my race/i))
+    fireEvent.click(screen.getByLabelText(/voter data for my campaign/i))
     expect(continueButton).toBeEnabled()
   })
 

@@ -8,7 +8,7 @@ sees is text already pasted into that string. The book's text has to be concaten
 which is what this module does.
 
 It matters because both judges rule BEFORE any human sees the digest. A judge that does not
-know "zero call sites while firing normally is our blind counter, not a dead event" will
+know "a blank call-site count is not zero" will
 confidently confirm a gap or tier a finding red on a premise the book already refutes, and
 the human then triages a verdict that was wrong upstream.
 

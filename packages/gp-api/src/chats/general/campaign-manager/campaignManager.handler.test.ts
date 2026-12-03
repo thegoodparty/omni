@@ -1094,10 +1094,10 @@ describe('CampaignManagerHandler — CRM contact tools gating', () => {
     it('refuses a text card and a text sample when texting is closed', async () => {
       const { present, size } = outreachTools('closed')
       expect(await present.execute({ ...proposal, channel: 'text' })).toEqual({
-        error: expect.stringContaining('Texting is closed for this race'),
+        error: expect.stringContaining('Texting is closed for this campaign'),
       })
       expect(await size.execute({ audience: 50_000 })).toEqual({
-        error: expect.stringContaining('Texting is closed for this race'),
+        error: expect.stringContaining('Texting is closed for this campaign'),
       })
       for (const channel of ['phoneBanking', 'doorKnocking', 'social']) {
         expect(await present.execute({ ...proposal, channel })).toMatchObject({

@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
 import {
+  AgentMessageRole,
   ChatFeedbackKind,
-  ChatMessageFeedback,
   ChatMessageRole,
   ChatScope,
 } from '../../../generated/prisma'
@@ -10,7 +10,11 @@ import {
   START_MANAGED_CIVIC_PANEL_MESSAGE,
   type ChatMessageFeedback as ChatMessageFeedbackDTO,
 } from '@goodparty_org/contracts'
-import { ChatMessageFeedbackService } from '@/chats/services/chatMessageFeedback.prisma'
+import {
+  type RatedFeedback,
+  ChatMessageFeedbackService,
+} from '@/chats/services/chatMessageFeedback.prisma'
+import { cannedReplyId } from '@/chats/services/chatAgentMessages.util'
 import {
   ChatMessageWithSegments,
   ChatStoreService,
@@ -19,7 +23,6 @@ import {
   ChatStreamChunk,
   ChatStreamService,
 } from '@/chats/services/chatStream.service'
-import { judgeSweepIdFromOrgSlug } from '@/judge/judgeTelemetry.util'
 import { ChatScopeRegistry } from './chatScopeRegistry.service'
 import { GeneralChatStoreService } from './generalChatStore.prisma'
 import {
@@ -44,7 +47,7 @@ export interface LoadedConversation {
   title: string | null
   messages: ChatMessageWithSegments[]
   // The caller's own ratings on this thread, keyed by message id.
-  feedbackByMessageId: Map<string, ChatMessageFeedback>
+  feedbackByMessageId: Map<string, RatedFeedback>
 }
 
 export interface MessageFeedbackScope {
@@ -62,7 +65,7 @@ export interface SendMessageArgs {
   organizationSlug: string | null
   userMessage: string
   signal?: AbortSignal
-  clientMessageId?: string
+  userMessageId?: string
   attachmentIds?: string[]
   pagePath?: string
 }
@@ -275,11 +278,11 @@ export class GeneralChatsService {
 
       const canned = handler.maybeCannedReply?.(args.userMessage, ctx) ?? null
       if (canned !== null) {
-        if (!args.clientMessageId) {
+        if (!args.userMessageId) {
           yield {
             type: 'error',
             code: 'internal',
-            message: 'clientMessageId is required for this request.',
+            message: 'A message id is required for this request.',
             retryable: false,
           }
           return
@@ -287,14 +290,23 @@ export class GeneralChatsService {
         // Persist the user (sentinel) turn BEFORE the canned assistant reply
         // so history alternates user/assistant. Anthropic rejects two
         // consecutive assistant turns on the candidate's next real message.
-        // The user turn dedups on clientMessageId; the assistant reply carries
-        // a derived idempotency key so a retry with the same clientMessageId
-        // re-streams the same reply without appending a second assistant row.
+        // A retry finds the reply already stored under its derived id and
+        // replays it instead of appending a second one.
+        const reply = await self.chatStore.replayedReplyTo({
+          userMessageId: args.userMessageId,
+          conversationId: args.conversationId,
+          ownerUserId: args.userId,
+        })
+        if (reply) {
+          yield { type: 'text', delta: reply.content }
+          yield { type: 'done', assistantMessageId: reply.id }
+          return
+        }
         const userTurn = await self.chatStore.appendUserMessageIfAlive({
           conversationId: args.conversationId,
           ownerUserId: args.userId,
           content: args.userMessage,
-          clientMessageId: args.clientMessageId,
+          id: args.userMessageId,
         })
         if (!userTurn) {
           yield {
@@ -309,9 +321,15 @@ export class GeneralChatsService {
           conversationId: args.conversationId,
           role: ChatMessageRole.assistant,
           content: canned,
-          clientMessageId: `${args.clientMessageId}:assistant`,
-          inputTokens: 0,
-          outputTokens: 0,
+          agentMessages: [
+            {
+              id: cannedReplyId(args.userMessageId),
+              role: AgentMessageRole.assistant,
+              parts: [{ type: 'text', text: canned }],
+              inputTokens: 0,
+              outputTokens: 0,
+            },
+          ],
         })
         yield { type: 'text', delta: canned }
         yield { type: 'done', assistantMessageId: saved.id }
@@ -334,11 +352,6 @@ export class GeneralChatsService {
       const tools = handler.buildTools(ctx)
 
       const finalizing = hasFinalizeAssistantText(handler) ? handler : null
-      // Null for every conversation a real official owns, and on a prod
-      // deploy without reading the slug at all.
-      const judgeSweepId = judgeSweepIdFromOrgSlug(
-        conversation.organizationSlug,
-      )
       const inner = self.chatStream.stream({
         conversationId: args.conversationId,
         ownerUserId: args.userId,
@@ -350,9 +363,8 @@ export class GeneralChatsService {
         scope: handler.scope,
         ...(handler.maxSteps && { maxSteps: handler.maxSteps }),
         ...(args.signal && { signal: args.signal }),
-        ...(args.clientMessageId && { clientMessageId: args.clientMessageId }),
+        ...(args.userMessageId && { userMessageId: args.userMessageId }),
         ...(args.attachmentIds && { attachmentIds: args.attachmentIds }),
-        ...(judgeSweepId !== null && { judgeSweepId }),
         ...(handler.onTurnUsage && {
           onUsage: (usage, model) => handler.onTurnUsage!(ctx, usage, model),
         }),

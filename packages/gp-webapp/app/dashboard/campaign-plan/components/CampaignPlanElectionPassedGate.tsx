@@ -25,12 +25,12 @@ const CampaignPlanElectionPassedGate = ({
         </h2>
         <p className="text-muted-foreground">
           This campaign is set up for an election on {formatted}. Update your
-          race to the election you&apos;re running in now and we&apos;ll build
-          your Campaign Plan and tracker around it.
+          campaign to the election you&apos;re running in now and we&apos;ll
+          build your Campaign Plan and tracker around it.
         </p>
       </div>
       <Button asChild>
-        <Link href="/dashboard/campaign-details">Update my race</Link>
+        <Link href="/dashboard/campaign-details">Update campaign details</Link>
       </Button>
     </Card>
   )

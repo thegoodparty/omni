@@ -4,6 +4,7 @@ import { FetchError } from 'ofetch'
 import {
   checkSmsStandards,
   findSmsRestrictedWords,
+  findSmsUrlIssues,
   SMS_COMPOSED_MAX_LENGTH,
   type OutreachDetail,
 } from '@goodparty_org/contracts'
@@ -39,7 +40,7 @@ interface EditSmsMessageSheetProps {
 // The committee the saved script already names. The drawer has no
 // verification record to read it from, and the script is the one place the
 // line the candidate must keep is spelled out.
-const savedCommitteeOf = (script: string): string | null =>
+export const savedCommitteeOf = (script: string): string | null =>
   script.match(/Paid for by (.+?)\.(?=\s+Reply\b|\s*$)/im)?.[1]?.trim() ?? null
 
 export const EditSmsMessageSheet = ({
@@ -147,26 +148,46 @@ export const EditSmsMessageSheet = ({
               </p>
             )}
             {step === 'compose' ? (
-              <Button
-                size="large"
-                className="w-full"
-                disabled={paidForByRemoved}
-                onClick={handleContinue}
-              >
-                Continue
-              </Button>
+              <div className="flex w-full flex-row-reverse items-center gap-3">
+                <Button
+                  size="large"
+                  className="min-w-0 flex-1"
+                  disabled={paidForByRemoved}
+                  onClick={handleContinue}
+                >
+                  Continue
+                </Button>
+                <Button
+                  size="large"
+                  variant="ghost"
+                  className="shrink-0"
+                  onClick={onClose}
+                >
+                  Cancel
+                </Button>
+              </div>
             ) : (
-              <Button
-                size="large"
-                className="w-full"
-                disabled={saveMutation.isPending || paidForByRemoved}
-                onClick={() => saveMutation.mutate()}
-              >
-                {saveMutation.isPending && (
-                  <Loader2Icon className="size-4 animate-spin" />
-                )}
-                Save message
-              </Button>
+              <div className="flex w-full flex-row-reverse items-center gap-3">
+                <Button
+                  size="large"
+                  className="min-w-0 flex-1"
+                  disabled={saveMutation.isPending || paidForByRemoved}
+                  onClick={() => saveMutation.mutate()}
+                >
+                  {saveMutation.isPending && (
+                    <Loader2Icon className="size-4 animate-spin" />
+                  )}
+                  Save changes
+                </Button>
+                <Button
+                  size="large"
+                  variant="ghost"
+                  className="shrink-0"
+                  onClick={() => setStep('compose')}
+                >
+                  Back
+                </Button>
+              </div>
             )}
           </div>
         </div>
@@ -180,6 +201,7 @@ export const EditSmsMessageSheet = ({
           onToneChange={() => undefined}
           standardsFailures={standardsFailures}
           restrictedWords={findSmsRestrictedWords(message)}
+          urlIssues={findSmsUrlIssues(message)}
           unfilledBrackets={brackets}
           identificationExample={intro}
           paidForByText={committee ? `Paid for by ${committee}.` : null}
@@ -207,7 +229,6 @@ export const EditSmsMessageSheet = ({
           script={withSampleFirstName(message)}
           imageUrl={imageUrl}
           senderName={committee ?? candidateName}
-          onEdit={() => setStep('compose')}
         />
       )}
     </ListDetailsSheetShell>

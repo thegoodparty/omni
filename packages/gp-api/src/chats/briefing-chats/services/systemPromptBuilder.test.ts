@@ -24,6 +24,7 @@ const briefing: MeetingBriefing = {
   meetingTime: '7:00 PM',
   meetingTimezone: 'America/Los_Angeles',
   experimentRunId: 'run-abc',
+  agentRunId: null,
   artifactBucket: 'briefing-artifacts',
   artifactKey: 'office-123/2026-05-14.md',
   createdAt: new Date('2026-05-10T12:00:00.000Z'),
