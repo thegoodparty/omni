@@ -25,6 +25,10 @@ import { PeerlyErrorHandlingService } from './peerlyErrorHandling.service'
 import { PeerlyHttpService } from './peerlyHttp.service'
 import { PeerlyIdentityService } from './peerlyIdentity.service'
 import {
+  isPeerlyApiError,
+  PeerlyBrandProbeException,
+} from '../utils/peerlyApiError.util'
+import {
   PeerlyBillingException,
   PEERLY_NO_PAYMENT_METHOD_MESSAGE,
 } from '../utils/peerlyBillingError.util'
@@ -1402,12 +1406,17 @@ describe('PeerlyIdentityService', () => {
         response: { data: {} },
       })
 
-      await expect(
-        service.submitCampaignVerifyTokenToBrand(tcr, 'cv-token-1', {
+      // The class is how the sweep tells a failed probe (skip the record, retry
+      // next pass) from a failed write (park it in `error`).
+      const thrown = await service
+        .submitCampaignVerifyTokenToBrand(tcr, 'cv-token-1', {
           backgroundRead: true,
-        }),
-      ).rejects.toThrow('Peerly API error')
+        })
+        .catch((error: unknown) => error)
 
+      expect(thrown).toBeInstanceOf(PeerlyBrandProbeException)
+      // Still counted as a Peerly failure by the class the sweeps match on.
+      expect(isPeerlyApiError(thrown)).toBe(true)
       expect(logger.warn).toHaveBeenCalledWith(
         expect.anything(),
         expect.stringContaining('Peerly API ERROR'),

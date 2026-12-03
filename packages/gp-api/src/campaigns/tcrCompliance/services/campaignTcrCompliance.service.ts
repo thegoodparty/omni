@@ -92,7 +92,10 @@ import {
   PEERLY_NO_PAYMENT_METHOD_MESSAGE,
 } from '../../../vendors/peerly/utils/peerlyBillingError.util'
 import { PeerlyCvRejectionException } from '../../../vendors/peerly/utils/peerlyCvRejection.util'
-import { isPeerlyApiError } from '../../../vendors/peerly/utils/peerlyApiError.util'
+import {
+  isPeerlyApiError,
+  PeerlyBrandProbeException,
+} from '../../../vendors/peerly/utils/peerlyApiError.util'
 import { CampaignVerifyPinNotIssuedException } from '../utils/campaignVerifyPinNotIssued.util'
 import { CvPreSubmissionValidationException } from '../utils/cvPreSubmissionValidation.util'
 import { CvPreSubmissionValidationService } from './cvPreSubmissionValidation.service'
@@ -650,6 +653,18 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         { backgroundRead: true },
       )
     } catch (err) {
+      // A failed probe is a read, not a write: the record has not been touched
+      // at the vendor, so leave it `submitted` for the next pass and count it,
+      // instead of parking it in `error` where nothing re-reads it and only a
+      // warn was logged.
+      if (err instanceof PeerlyBrandProbeException) {
+        onBackgroundReadFailure?.()
+        throw err
+      }
+      // On approve failure, mark the record `error` so the sweep's `submitted`
+      // filter stops re-selecting it every hour (each retry re-fires the
+      // bot10DlcCompliance alert from handleApiError). `error` is retryable — a
+      // re-submit through createAgentic resets it.
       await this.model.update({
         where: { id: tcrCompliance.id },
         data: { status: TcrComplianceStatus.error },

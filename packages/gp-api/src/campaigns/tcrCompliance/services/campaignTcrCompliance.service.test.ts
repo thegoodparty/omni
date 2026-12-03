@@ -11,7 +11,10 @@ import {
 import { subMinutes } from 'date-fns'
 import { PeerlyBillingException } from '../../../vendors/peerly/utils/peerlyBillingError.util'
 import { PeerlyCvRejectionException } from '../../../vendors/peerly/utils/peerlyCvRejection.util'
-import { PeerlyApiException } from '../../../vendors/peerly/utils/peerlyApiError.util'
+import {
+  PeerlyApiException,
+  PeerlyBrandProbeException,
+} from '../../../vendors/peerly/utils/peerlyApiError.util'
 import { CvPreSubmissionValidationException } from '../utils/cvPreSubmissionValidation.util'
 import {
   CommitteeType,
@@ -3989,6 +3992,30 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
     ).toHaveBeenCalledExactlyOnceWith({
       pass: 'TCR usecase sweep',
       failed: 0,
+      polled: 1,
+    })
+  })
+
+  // The profile probe inside submitCampaignVerifyTokenToBrand runs before any
+  // brand write, so its failure must not park the record in `error`: a warn was
+  // its only trace, and an `error` record leaves the sweep set for good.
+  it('leaves the record submitted when the pre-approve probe fails', async () => {
+    mockModel.findMany.mockResolvedValueOnce([{ ...stuckRecord }])
+    mockPeerly.submitCampaignVerifyTokenToBrand.mockRejectedValueOnce(
+      new PeerlyBrandProbeException('Peerly API ERROR'),
+    )
+
+    await sweep(service)
+
+    expect(mockModel.update).not.toHaveBeenCalledWith({
+      where: { id: 'tcr-stuck' },
+      data: { status: TcrComplianceStatus.error },
+    })
+    expect(
+      mockPeerly.reportBackgroundReadPassFailures,
+    ).toHaveBeenCalledExactlyOnceWith({
+      pass: 'TCR usecase sweep',
+      failed: 1,
       polled: 1,
     })
   })

@@ -9,5 +9,13 @@ import { BadGatewayException } from '@nestjs/common'
 // timeouts, connection failures and 5xx without a body), the class does not.
 export class PeerlyApiException extends BadGatewayException {}
 
+// A failed read of the idempotency probe that precedes the 10DLC brand writes
+// (`submitCampaignVerifyTokenToBrand`). Its own class because a caller treats
+// it differently from a failed write: nothing has been sent to the vendor yet,
+// so a sweep skips the record and re-reads it on the next pass instead of
+// parking it in `error`, and counts it as a background read on the pass total.
+// Still a `PeerlyApiException`, so `isPeerlyApiError` matches it too.
+export class PeerlyBrandProbeException extends PeerlyApiException {}
+
 export const isPeerlyApiError = (error: unknown): boolean =>
   error instanceof PeerlyApiException

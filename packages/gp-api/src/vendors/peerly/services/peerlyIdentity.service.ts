@@ -74,6 +74,10 @@ import {
 } from '../utils/peerlyCvRejection.util'
 import { isPeerlyCvPinRejection } from '../utils/peerlyCvPinRejection.util'
 import {
+  PeerlyApiException,
+  PeerlyBrandProbeException,
+} from '../utils/peerlyApiError.util'
+import {
   isPeerlyCvTaxExemptBrandRejection,
   PeerlyCvTaxExemptBrandException,
 } from '../utils/peerlyCvTaxExemptBrand.util'
@@ -557,10 +561,12 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
       // waiting on it, so a failure is theirs to see (a 502) and stays at
       // `error` — only the Slack duplicate is suppressed. The usecase sweep
       // passes `backgroundRead`, the flag that also drops the log level and the
-      // Slack post: nobody is waiting, and a probe failure leaves the record
-      // `submitted`, so the next pass re-reads it. The writes BELOW it are not
-      // background: a brand approval that fails strands the record in `error`
-      // with no retry, so that one keeps the error line and the Slack post.
+      // Slack post: nobody is waiting, and the probe failure is rethrown as
+      // `PeerlyBrandProbeException`, so the sweep leaves the record
+      // `submitted` for the next pass instead of parking it in `error`. The
+      // writes BELOW it are not background: a brand approval that fails
+      // strands the record in `error` with no retry, so that one keeps the
+      // error line and the Slack post.
       const profile = await this.getIdentityProfile(
         peerlyIdentityId,
         campaign,
@@ -572,8 +578,14 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
       profileStatus = profile?.profile?.status
     } catch (error) {
       // A missing/orphaned identity 404s here; fall through to approve, which
-      // surfaces the real error. Anything else is unexpected — rethrow.
+      // surfaces the real error. Anything else is a failed read of the guard
+      // that precedes the writes, and it is rethrown as its own class so the
+      // caller can skip the record and retry it (see
+      // PeerlyBrandProbeException) rather than react as if the write had failed.
       if (!(error instanceof NotFoundException)) {
+        if (error instanceof PeerlyApiException) {
+          throw new PeerlyBrandProbeException(error.message, { cause: error })
+        }
         throw error
       }
     }
