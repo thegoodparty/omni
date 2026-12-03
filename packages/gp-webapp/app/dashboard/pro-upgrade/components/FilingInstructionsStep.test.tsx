@@ -4,7 +4,10 @@ import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { router } from 'helpers/test-utils/router-mocking'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
+import { noop } from '@shared/utils/noop'
+import { EMPTY_PRO_UPGRADE_CARRY } from '../proUpgradePlanParams'
 import FilingInstructionsStep from './FilingInstructionsStep'
+import { ProUpgradeCarryContext } from './proUpgradeCarryContext'
 import { useProUpgradeWizard } from './ProUpgradeWizard'
 
 vi.mock('./ProUpgradeWizard', () => ({
@@ -49,7 +52,6 @@ describe('FilingInstructionsStep', () => {
     vi.clearAllMocks()
     mockUseProUpgradeWizard.mockReturnValue({
       currentStep: 'filing-instructions',
-      purchaseOnly: false,
       channel: null,
       goToStep: vi.fn(),
       goToNextStep: vi.fn(),
@@ -59,6 +61,25 @@ describe('FilingInstructionsStep', () => {
     })
     api.mock(CONTENT_ROUTE, { status: 200, data: fullContent })
     api.mock(EMAIL_ROUTE, { status: 200, data: { success: true } })
+  })
+
+  it('names Pro in the heading by default and Team for the Team plan', () => {
+    const { unmount } = render(<FilingInstructionsStep />)
+    expect(
+      screen.getByRole('heading', { name: /not eligible for Pro yet/ }),
+    ).toBeInTheDocument()
+    unmount()
+
+    render(
+      <ProUpgradeCarryContext.Provider
+        value={{ ...EMPTY_PRO_UPGRADE_CARRY, plan: 'team', markFromPro: noop }}
+      >
+        <FilingInstructionsStep />
+      </ProUpgradeCarryContext.Provider>,
+    )
+    expect(
+      screen.getByRole('heading', { name: /not eligible for Team yet/ }),
+    ).toBeInTheDocument()
   })
 
   it('fires the viewed analytics event on mount', () => {
@@ -140,38 +161,12 @@ describe('FilingInstructionsStep', () => {
     expect(router.push).not.toHaveBeenCalled()
   })
 
-  it('is a dead-end: offers a dashboard exit and no payment CTA', async () => {
-    render(<FilingInstructionsStep />)
-    await screen.findByText('June 1, 2026 – June 30, 2026')
-
-    expect(
-      screen.getByRole('button', { name: 'Continue to dashboard' }),
-    ).toBeInTheDocument()
-    expect(screen.queryByText(/payment/i)).not.toBeInTheDocument()
-    expect(screen.queryByText(/continue to payment/i)).not.toBeInTheDocument()
-  })
-
-  it('exits the wizard when the exit is clicked', async () => {
-    render(<FilingInstructionsStep />)
-    await screen.findByText('June 1, 2026 – June 30, 2026')
-
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Continue to dashboard' }),
-    )
-
-    expect(exit).toHaveBeenCalledTimes(1)
-    expect(router.push).not.toHaveBeenCalled()
-    expect(trackEvent).toHaveBeenCalledWith(
-      EVENTS.ProUpgrade.Compliance.FilingInstructionsExit,
-    )
-  })
-
   it('stacks the footer buttons full-width on mobile and rows them at sm+', async () => {
     render(<FilingInstructionsStep />)
     await screen.findByText('June 1, 2026 – June 30, 2026')
 
     const back = screen.getByRole('button', { name: 'Back' })
-    const exit = screen.getByRole('button', { name: 'Continue to dashboard' })
+    const exit = screen.getByRole('button', { name: 'Finish later' })
 
     // The shared footer stacks vertically on mobile, becomes a row at sm+ —
     // this is what keeps the two large buttons inside the mobile viewport.
@@ -216,35 +211,20 @@ describe('FilingInstructionsStep', () => {
     expect(successSnackbar).not.toHaveBeenCalled()
   })
 
-  describe('purchase-only', () => {
-    beforeEach(() => {
-      mockUseProUpgradeWizard.mockReturnValue({
-        currentStep: 'filing-instructions',
-        purchaseOnly: true,
-        channel: null,
-        goToStep: vi.fn(),
-        goToNextStep: vi.fn(),
-        goToPreviousStep,
-        exit,
-        complete: vi.fn(),
-      })
-    })
+  it('exits the flow from the "Finish later" CTA', async () => {
+    render(<FilingInstructionsStep />)
+    await screen.findByText('June 1, 2026 – June 30, 2026')
 
-    it('exits the flow from the "Finish later" CTA', async () => {
-      render(<FilingInstructionsStep />)
-      await screen.findByText('June 1, 2026 – June 30, 2026')
+    expect(
+      screen.queryByRole('button', { name: 'Continue to dashboard' }),
+    ).not.toBeInTheDocument()
 
-      expect(
-        screen.queryByRole('button', { name: 'Continue to dashboard' }),
-      ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Finish later' }))
 
-      fireEvent.click(screen.getByRole('button', { name: 'Finish later' }))
-
-      expect(exit).toHaveBeenCalledTimes(1)
-      expect(router.push).not.toHaveBeenCalled()
-      expect(trackEvent).toHaveBeenCalledWith(
-        EVENTS.ProUpgrade.Compliance.FilingInstructionsExit,
-      )
-    })
+    expect(exit).toHaveBeenCalledTimes(1)
+    expect(router.push).not.toHaveBeenCalled()
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.ProUpgrade.Compliance.FilingInstructionsExit,
+    )
   })
 })

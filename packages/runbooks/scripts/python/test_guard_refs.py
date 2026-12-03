@@ -1,4 +1,4 @@
-"""Reference extraction for the pre-merge governance guard (DATA-2432)."""
+"""Reference extraction for repo_snapshot.py."""
 
 import guard_refs as gr
 

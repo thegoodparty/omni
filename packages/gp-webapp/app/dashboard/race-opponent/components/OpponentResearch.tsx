@@ -251,7 +251,7 @@ const OpponentResearch = ({
           {opponentNames.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               We couldn&apos;t find opponents on your race&apos;s roster yet.
-              Check back once your race details are complete.
+              Check back once your campaign details are complete.
             </p>
           ) : (
             <RadioGroup

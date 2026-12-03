@@ -8,6 +8,12 @@ import {
   VERCEL_ORDER_STATUS,
   VercelOrderStateSchema,
 } from '@/vendors/vercel/schemas/vercelMock.schema'
+import {
+  SCALE_TO_WIN_MOCK_KIND,
+  ScaleToWinMockCampaignState,
+} from '@/vendors/scaleToWin/schemas/scaleToWinMock.schema'
+import { ScaleToWinCampaignStatus } from '@/vendors/scaleToWin/schemas/scaleToWinCampaign.schema'
+import { ScaleToWinLoadResult } from '@/vendors/scaleToWin/schemas/scaleToWinContacts.schema'
 
 const MAX_REQUESTS = 10
 const ROUTE_FAIL_KIND = 'route_fail'
@@ -635,6 +641,59 @@ export class VendorMockRecordService extends createPrismaBase(
       )
     }
     return this.patchState(VendorMockVendor.peerly, kind, identityId, patch)
+  }
+
+  async setScaleToWinCampaignStatus(
+    campaignId: string,
+    status: ScaleToWinCampaignStatus,
+  ) {
+    return this.patchState(
+      VendorMockVendor.scale_to_win,
+      SCALE_TO_WIN_MOCK_KIND.campaign,
+      campaignId,
+      { status },
+    )
+  }
+
+  // A template campaign for copy to read its texting hours from, as a
+  // person sets one up in the Scale to Win UI.
+  async seedScaleToWinTemplate(
+    templateId: string,
+    hours: { timezone: string; start: string; end: string },
+  ) {
+    const state: ScaleToWinMockCampaignState = {
+      name: `{Serve-Civic Panel} TEMPLATE ${hours.timezone}`,
+      status: 'DRAFT',
+      scriptVariants: [{ script: 'Template placeholder' }],
+      sendingPhoneNumber: '+18334237349',
+      contactFields: [],
+      textingHoursTimezone: hours.timezone,
+      textingHoursStart: hours.start,
+      textingHoursEnd: hours.end,
+      startedAt: null,
+      loadJob: null,
+      scriptedLoadResult: null,
+      startJob: null,
+    }
+    return this.upsert(
+      VendorMockVendor.scale_to_win,
+      SCALE_TO_WIN_MOCK_KIND.campaign,
+      templateId,
+      state,
+    )
+  }
+
+  // Stands in for the skip counts Scale to Win reports once a load finishes.
+  async setScaleToWinLoadResult(
+    campaignId: string,
+    result: ScaleToWinLoadResult,
+  ) {
+    return this.patchState(
+      VendorMockVendor.scale_to_win,
+      SCALE_TO_WIN_MOCK_KIND.campaign,
+      campaignId,
+      { scriptedLoadResult: result },
+    )
   }
 
   // Fail-closed to the known non-prod deploys, 404 rather than 403 so the

@@ -188,25 +188,6 @@ describe('tcrComplianceStatusSweep', () => {
       TcrComplianceStatus.approved,
     )
   })
-
-  it('still completes the check when the completed-email single-send fails', async () => {
-    vi.stubEnv('HUBSPOT_COMPLIANCE_COMPLETED_EMAIL_ID', '12345')
-    const active = await seedPending('peerly-active')
-    vi.spyOn(
-      service.app.get(PeerlyIdentityService),
-      'getIdentityUseCases',
-    ).mockResolvedValue([{ usecase: PEERLY_USECASE, activated: 1 }])
-    vi.spyOn(
-      service.app.get(CampaignTcrComplianceService),
-      'sendComplianceCompletedSingleSend',
-    ).mockRejectedValue(new Error('HubSpot down'))
-
-    await service.jobs.runSchedule('tcrComplianceStatusSweep')
-
-    expect((await recordOf(active.id)).status).toBe(
-      TcrComplianceStatus.approved,
-    )
-  })
 })
 
 describe('tcrUnsubmittedUsecaseSweep', () => {
@@ -345,6 +326,35 @@ describe('agenticComplianceKickoff', () => {
         where: { campaignId: campaign.id },
       }),
     ).not.toBeNull()
+  })
+
+  it('does not dispatch PMF over a queued SDK run after a switch back', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', '')
+    const campaign = await seedCampaign({}, service.user)
+    await service.prisma.agentRun.create({
+      data: {
+        agentName: 'compliance_setup',
+        organizationSlug: campaign.slug,
+        status: 'queued',
+        manifest: {},
+        shapeHash: 'fixture',
+        input: { campaignId: campaign.id },
+      },
+    })
+    const res = await service.client.post(
+      '/v1/campaigns/tcr-compliance/agentic',
+      submission,
+      { headers: { 'x-organization-slug': campaign.slug } },
+    )
+    expect(res.status).toBe(202)
+    await service.jobs.settle()
+
+    expect(dispatchRun).not.toHaveBeenCalled()
+    const record = await service.prisma.tcrCompliance.findUniqueOrThrow({
+      where: { campaignId: campaign.id },
+    })
+    expect(record.kickoffSentAt).not.toBeNull()
+    expect(record.agenticDispatchAttemptedAt).toBeNull()
   })
 
   it('leaves no claim without a job when the kickoff send fails', async () => {

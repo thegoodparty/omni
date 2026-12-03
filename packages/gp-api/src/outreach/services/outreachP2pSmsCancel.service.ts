@@ -125,7 +125,7 @@ export class OutreachP2pSmsCancelService extends createPrismaBase(
     // captured and refundable. Never cancel a charge in the middle of being taken.
     if (satellite.settleState === P2pSmsSettleState.capturing) {
       throw new BadRequestException(
-        'The payment for this campaign is still being processed. ' +
+        'The payment for this text is still being processed. ' +
           'Try canceling again in a moment.',
       )
     }
@@ -171,7 +171,7 @@ export class OutreachP2pSmsCancelService extends createPrismaBase(
       spine.status !== OutreachStatus.pending_payment &&
       !cancelableInProgress
     ) {
-      throw new BadRequestException('Only scheduled campaigns can be canceled')
+      throw new BadRequestException('Only scheduled texts can be canceled')
     }
     if (!byAdmin) {
       // A candidate's cancel is available up to the send, not through it: a
@@ -179,7 +179,7 @@ export class OutreachP2pSmsCancelService extends createPrismaBase(
       // guard). An unbooked row past its date never sends and stays cancelable.
       if (bookedToSend && spine.date && !isBefore(new Date(), spine.date)) {
         throw new BadRequestException(
-          'This campaign has reached its send time and can no longer be ' +
+          'This text has reached its send time and can no longer be ' +
             'canceled',
         )
       }
@@ -202,13 +202,13 @@ export class OutreachP2pSmsCancelService extends createPrismaBase(
               'unbooked',
           )
           throw new BadGatewayException(
-            'Could not confirm with the texting vendor that this campaign ' +
+            'Could not confirm with the texting vendor that this text ' +
               'is not booked to send. Try canceling again.',
           )
         }
         if (hasPeerlyCanvassersBooked(job)) {
           throw new BadRequestException(
-            'This campaign has reached its send time and can no longer be ' +
+            'This text has reached its send time and can no longer be ' +
               'canceled',
           )
         }
@@ -247,7 +247,7 @@ export class OutreachP2pSmsCancelService extends createPrismaBase(
       if (current.status === OutreachStatus.canceled) {
         return { outreach: current, refunded: false }
       }
-      throw new BadRequestException('Only scheduled campaigns can be canceled')
+      throw new BadRequestException('Only scheduled texts can be canceled')
     }
 
     // Delete the vendor job first so a cancel can never leave a live Peerly job
@@ -397,7 +397,7 @@ export class OutreachP2pSmsCancelService extends createPrismaBase(
         if (resolution === 'refunded') return { refunded: true }
         if (resolution === 'stranded') {
           throw new ServiceUnavailableException(
-            'The refund for this campaign is still processing. ' +
+            'The refund for this text is still processing. ' +
               'Check back shortly.',
           )
         }
@@ -412,7 +412,7 @@ export class OutreachP2pSmsCancelService extends createPrismaBase(
         // retryable refusal (revert the denial) apart from a failure that may
         // have moved money (keep the denial committed).
         throw new HoldStillSettlingException(
-          'The payment for this campaign is still being processed. ' +
+          'The payment for this text is still being processed. ' +
             'Try again in a moment.',
         )
       }
@@ -852,9 +852,9 @@ export class OutreachP2pSmsCancelService extends createPrismaBase(
       !isBefore(new Date(), spine.date)
     throw new BadRequestException(
       bookedPastSendTime
-        ? 'This campaign has reached its send time and can no longer be ' +
+        ? 'This text has reached its send time and can no longer be ' +
             'canceled'
-        : 'Only scheduled campaigns can be canceled',
+        : 'Only scheduled texts can be canceled',
     )
   }
 

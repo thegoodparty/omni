@@ -5,8 +5,7 @@ import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import type { ProUpgradeAttribution } from '../proUpgradeAttribution'
 import {
   PRO_UPGRADE_STEP,
-  PRO_UPGRADE_STEP_ORDER_PURCHASE_ONLY,
-  proUpgradeStepOrder,
+  PRO_UPGRADE_STEP_ORDER,
   type ProUpgradeStep,
 } from '../proUpgradeStep'
 import {
@@ -35,11 +34,13 @@ interface ProUpgradeFlowProps {
   // Where the wizard is, for a host that draws the stepper in its own
   // header (the outreach sheet). Must be referentially stable.
   onPositionChange?: (position: ProUpgradeFlowPosition) => void
+  // Where Back off the guidance step goes when the host has a pitch of its
+  // own to return to. Without it Back shows the wizard's inline interstitial.
+  onFirstStepBack?: () => void
 }
 
 // State-driven twin of the route-based ProUpgradeWizard, for mounting the
-// same step components inside another surface (the outreach sheet). Always
-// purchase-only: it only exists under outreach-pro-gating-v2.
+// same step components inside another surface (the outreach sheet).
 export const ProUpgradeFlow = ({
   initialStep,
   channel,
@@ -47,6 +48,7 @@ export const ProUpgradeFlow = ({
   onExit,
   onComplete,
   onPositionChange,
+  onFirstStepBack,
 }: ProUpgradeFlowProps): React.JSX.Element => {
   const [currentStep, setCurrentStep] = useState<ProUpgradeStep>(initialStep)
 
@@ -57,7 +59,7 @@ export const ProUpgradeFlow = ({
     flowStartedRef.current = true
     trackEvent(EVENTS.ProUpgrade.Compliance.FlowStarted, attribution)
   }, [attribution])
-  const stepOrder = proUpgradeStepOrder(true)
+  const stepOrder = PRO_UPGRADE_STEP_ORDER
   const orderIndex = stepOrder.indexOf(currentStep)
 
   useEffect(() => {
@@ -76,13 +78,13 @@ export const ProUpgradeFlow = ({
         ? PRO_UPGRADE_STEP.STATUS
         : currentStep
     onPositionChange({
-      currentStep: PRO_UPGRADE_STEP_ORDER_PURCHASE_ONLY.indexOf(anchor) + 1,
-      totalSteps: PRO_UPGRADE_STEP_ORDER_PURCHASE_ONLY.length,
+      currentStep: PRO_UPGRADE_STEP_ORDER.indexOf(anchor) + 1,
+      totalSteps: PRO_UPGRADE_STEP_ORDER.length,
     })
   }, [currentStep, onPositionChange])
 
   const goToNextStep = useCallback(() => {
-    // INTERSTITIAL has no place in the purchase-only order (it's only ever
+    // INTERSTITIAL has no place in the step order (it's only ever
     // an initialStep, never derived or ordered), so it can't resolve by
     // index — the wizard always continues from it into guidance.
     if (currentStep === PRO_UPGRADE_STEP.INTERSTITIAL) {
@@ -101,6 +103,10 @@ export const ProUpgradeFlow = ({
     // Inside an outreach flow the pitch stands in front of the wizard, so
     // Back off its first step returns to it; "Maybe later" there is the exit.
     if (currentStep === PRO_UPGRADE_STEP.GUIDANCE && channel) {
+      if (onFirstStepBack) {
+        onFirstStepBack()
+        return
+      }
       setCurrentStep(PRO_UPGRADE_STEP.INTERSTITIAL)
       return
     }
@@ -110,12 +116,11 @@ export const ProUpgradeFlow = ({
     }
     if (orderIndex > 0) setCurrentStep(stepOrder[orderIndex - 1]!)
     else onExit()
-  }, [currentStep, orderIndex, stepOrder, onExit, channel])
+  }, [currentStep, orderIndex, stepOrder, onExit, onFirstStepBack, channel])
 
   const value = useMemo<ProUpgradeWizardContextValue>(
     () => ({
       currentStep,
-      purchaseOnly: true,
       channel: channel ?? null,
       goToStep: setCurrentStep,
       goToNextStep,

@@ -8,6 +8,7 @@ import {
   vi,
 } from 'vitest'
 import {
+  OutreachHandoffApiStep,
   OutreachHandoffHandler,
   OutreachHandoffStatus,
   OutreachStatus,
@@ -120,6 +121,24 @@ describe('OutreachTextHandoffService.markOverdue', () => {
     expect(slackMessage).not.toHaveBeenCalled()
   })
 
+  it('flags an api row Scale to Win never sent', async () => {
+    const { outreach, row } = await handoff({
+      handler: OutreachHandoffHandler.api,
+      mode: 'shadow',
+      apiStep: OutreachHandoffApiStep.checked,
+      apiCampaignId: 'campaign-1',
+    })
+
+    expect(await handoffs().markOverdue(minutesPastCutoff(1))).toEqual([
+      outreach.id,
+    ])
+
+    const after = await reload(row.id)
+    expect(after.needsHumanReason).toBe('overdue')
+    expect(after.apiStep).toBe(OutreachHandoffApiStep.checked)
+    expect(slackMessage).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves manual rows alone', async () => {
     const { row } = await handoff({ handler: OutreachHandoffHandler.manual })
 
@@ -165,6 +184,39 @@ describe('needs_human alarm count', () => {
     await service.prisma.outreachTextHandoff.update({
       where: { id: row.id },
       data: { status: OutreachHandoffStatus.replies_submitted },
+    })
+    counter.mockClear()
+    await handoffs().markOverdue(minutesPastCutoff(60))
+    expect(counter).toHaveBeenCalledWith('needs_human', 0)
+  })
+
+  it('stops counting a row once its wave closed without the replies', async () => {
+    const counter = vi.mocked(recordManagedPanelHandoffAlarm)
+    const enrollment = await service.prisma.managedCivicPanel.create({
+      data: {
+        organizationSlug: slug,
+        inviteMessage: 'Reply JOIN to share your perspectives.',
+        consentVersion: '2026-10-22',
+        approvedAt: new Date(),
+        goalMembers: 3,
+      },
+    })
+    const wave = await service.prisma.managedPanelWave.create({
+      data: { enrollmentId: enrollment.id, wave: 1 },
+    })
+    const { row } = await handoff()
+    await service.prisma.outreach.update({
+      where: { id: row.outreachId },
+      data: { managedPanelWaveId: wave.id },
+    })
+
+    counter.mockClear()
+    await handoffs().markOverdue(minutesPastCutoff(30))
+    expect(counter).toHaveBeenCalledWith('needs_human', 1)
+
+    await service.prisma.managedPanelWave.update({
+      where: { id: wave.id },
+      data: { closedAt: minutesPastCutoff(30) },
     })
     counter.mockClear()
     await handoffs().markOverdue(minutesPastCutoff(60))

@@ -23,6 +23,7 @@ const OUTREACH_TYPE_TO_CHANNEL: Record<string, TaskChannel> = {
   nativePhoneBanking: 'phoneBanking',
   socialMedia: 'socialMedia',
   directMail: 'directMail',
+  email: 'email',
   events: 'event',
   // The flow shell, the audience hook and the gate each named the channels
   // themselves before this vocabulary existed, so a text send had four
@@ -73,6 +74,8 @@ export type OutreachFlowSource =
   | 'navigation'
   | 'door_knocking_page'
   | 'deep_link'
+  // Copied from a row in the outreach history (its Duplicate action).
+  | 'duplicate'
 
 // Which agent surface launched the outreach, when one did: a priority card
 // that answered Get answers, any other priority card, or a card in the

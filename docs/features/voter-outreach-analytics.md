@@ -67,6 +67,7 @@ disagree in five places: `p2p` → `text`, `nativeDoorKnocking` → `doorKnockin
 | `doorKnocking` | one-to-one  | a turf is completed (`turfLifecycle.ts`)        | required†        | omitted  |
 | `phoneBanking` | one-to-one  | the last entry in a call list is called         | required†        | omitted  |
 | `directMail`   | one-to-many | the manual log modal submits                    | required         | omitted  |
+| `email`        | one-to-many | confirm takes the card (`EmailFlow`)            | required         | required |
 | `event`        | one-to-many | the manual log modal submits                    | required         | omitted  |
 | `awareness`    | —           | no outreach surface; tracker-only               | n/a              | n/a      |
 | `general`      | —           | no outreach surface; tracker-only               | n/a              | n/a      |
@@ -81,6 +82,22 @@ Completed fires when the poll's payment settles (`PollFlow`) and carries the
 setup choices below. A poll fires no `Outreach - Campaign Created`: gp-api's
 `Polls - Poll Created` covers that moment, and fires on each re-entry to
 review, so it counts drafts rather than sends.
+
+**An email Completed fires at the moment gp-api fires `Email - Send
+Completed`**: confirm moved the send out of draft with the card held, paid
+now or scheduled. Its `recipientCount` is the cap confirm froze (the people
+it will actually go to, not the whole audience), `price` the frozen cap's
+price, and `sendDate` the scheduled day, or the confirm day for a send-now.
+A declined card or an abandoned draft fires nothing. Email has no campaign
+name, so `campaignName` is omitted. `Email - Send Completed` keeps firing
+beside it and lands in Amplitude like any other event, but the activation
+metrics (`win_activated_users`, `activated_serve_users`) count only Created
+and Completed, so this is what counts email toward Win and Serve activation.
+
+**`email` is a value on `TaskChannelSchema`** for the same reason as
+`socialMedia` below: analytics needed an honest value, and `general` would
+have hidden email inside the tracker-only bucket. No tracker task carries it
+yet.
 
 **`socialMedia` is a new value on `TaskChannelSchema`.** The enum had no social
 value: the three social tracker tasks (`schedule-social-posts`,
@@ -238,10 +255,11 @@ These are poll-only and sit beside the shared properties, not in
 An SMS Completed (Win and Serve) also says whose words went out. Like the
 poll's, these sit beside the shared properties, not in `outreachEventProps`:
 
-| Property            | Type                                                                       | Notes                                                                                                                                                                                         |
-| ------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `messageSource`     | `'ai' \| 'ai_edited' \| 'seeded' \| 'seeded_edited' \| 'resumed' \| 'own'` | the sent text is the AI's last draft as it was, edited from it, a carried-in message (chat card, task, Know Your Opponent) as it was or edited, a saved draft resumed, or the candidate's own |
-| `usedImproveWithAi` | boolean                                                                    | Improve with AI ran at least once, a tone pill on the candidate's own words included                                                                                                          |
+| Property            | Type                                                                       | Notes                                                                                                                                                                                                                                                                                                                     |
+| ------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `messageSource`     | `'ai' \| 'ai_edited' \| 'seeded' \| 'seeded_edited' \| 'resumed' \| 'own'` | the sent text is the AI's last draft as it was, edited from it, a carried-in message (chat card, task, Know Your Opponent) as it was or edited, a saved draft resumed, or the candidate's own                                                                                                                             |
+| `usedImproveWithAi` | boolean                                                                    | Improve with AI ran at least once, a tone pill on the candidate's own words included                                                                                                                                                                                                                                      |
+| `draftTemplate`     | string                                                                     | Win, when the text started from an AI draft (not a resumed one): the template that draft used (`standard` is the Candidate Success structure; the rest are in gp-api `smsDraftTemplates.util.ts`). Whether it was edited is `messageSource`; the AI draft and the sent text are on the outreach row (`aiDraft`, `script`) |
 
 The AI's draft itself is stored on the row as `outreach.ai_draft` whenever the
 flow's AI wrote into the field. Diff it against what was sent to see how people
@@ -309,8 +327,9 @@ channel-shaped hole in it:
 | `socialMedia`  | Save — the same press as Completed, immediately before |
 | `doorKnocking` | per turf, on the create flow's press                   |
 | `phoneBanking` | the call list is created                               |
+| `email`        | the draft's first save (look step, or an upload)       |
 
-A **gated** candidate (`outreach-pro-gating-v2`, milestone 2) never reaches the
+A **gated** candidate (milestone 2) never reaches the
 review or pay step, so for text and robocall the event fires off the `draft`
 row the gate saves instead — that row IS the campaign, existing and having
 reached nobody, which is what this event reports. Resuming that draft converts
@@ -347,15 +366,15 @@ knocking joined text, robocall and social, and Serve polls report `channel:
 poll` with `medium: text`. Both events add two properties, plus `mode` on a
 step reused by more than one flow variant (the text preview step: `create`).
 
-| Property | Values                                                                                                         |
-| -------- | -------------------------------------------------------------------------------------------------------------- |
-| `source` | `outreach_page`, `draft`, `campaign_plan`, `campaign_manager`, `voter_data`, `door_knocking_page`, `deep_link` |
-| `locked` | `true` when this attempt started behind the Pro wall, `false` when it started on an unlocked channel           |
-| `mode`   | `create` on the text preview step; omitted elsewhere                                                           |
+| Property | Values                                                                                                                      |
+| -------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `source` | `outreach_page`, `draft`, `campaign_plan`, `campaign_manager`, `voter_data`, `door_knocking_page`, `deep_link`, `duplicate` |
+| `locked` | `true` when this attempt started behind the Pro wall, `false` when it started on an unlocked channel                        |
+| `mode`   | `create` on the text preview step; omitted elsewhere                                                                        |
 
 `source` is `OutreachFlowSource` in `outreachAnalytics.ts`, worked out once
-per open by whatever opened the flow: the hub for its tiles, draft rows and
-compose links, the door knocking page for its create flow. A compose link's
+per open by whatever opened the flow: the hub for its tiles, draft rows,
+compose links and a row's Duplicate (`duplicate`), the door knocking page for its create flow. A compose link's
 `campaign_tracker` reads as `campaign_plan` here and only here;
 `Outreach - Click Create` keeps the old value so its history does not split.
 `locked` is frozen once per open (`useLockedAtOpen`), so every stage of an
@@ -480,10 +499,10 @@ the baseline only sees post-cutover rows.
 
 Before merge, the SMS, robocall and email send specs assert that Created and
 Completed fire with the `purpose` the spec picked (`expectEvent`,
-`packages/gp-webapp/e2e-tests/AGENTS.md`). It runs in shadow mode until
+`packages/gp-webapp/e2e-tests/AGENTS.md`); the email spec also asserts
+`medium: email`. It runs in shadow mode until
 `E2E_EVENT_ASSERTIONS` in `.github/workflows/gp-webapp.yml` is set to `block`.
-The email flow fires neither event yet, so its assertion reports a miss. No
-spec drives phone banking, door knocking, social or polls to Created.
+No spec drives phone banking, door knocking, social or polls to Created.
 
 Not built:
 

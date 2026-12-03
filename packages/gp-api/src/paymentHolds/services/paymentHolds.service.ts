@@ -8,7 +8,9 @@ import {
   ServiceUnavailableException,
   Type,
 } from '@nestjs/common'
+import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { ModuleRef } from '@nestjs/core'
+import { EMAIL_MIN_CHARGE_CENTS } from '@goodparty_org/contracts'
 import { addDays, addHours, isAfter, subMinutes } from 'date-fns'
 import Stripe from 'stripe'
 import {
@@ -17,6 +19,7 @@ import {
   OutreachStatus,
   OutreachType,
 } from '@/generated/prisma'
+import { OutreachCreditsService } from '@/outreachCredits/services/outreachCredits.service'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { isUniqueConstraintError } from 'src/prisma/util/prismaErrors.util'
 import { UsersService } from 'src/users/services/users.service'
@@ -79,6 +82,7 @@ export class PaymentHoldsService
     private readonly orphanedHolds: OutreachOrphanedHoldService,
     private readonly events: PaymentHoldEventsService,
     private readonly moduleRef: ModuleRef,
+    private readonly credits: OutreachCreditsService,
   ) {
     super()
   }
@@ -178,7 +182,16 @@ export class PaymentHoldsService
   ): Promise<SaveCardAndPlanResult> {
     const row = await this.model.findUnique({
       where: { outreachId },
-      include: { outreach: { select: { date: true } } },
+      include: {
+        outreach: {
+          select: {
+            date: true,
+            campaignId: true,
+            organizationSlug: true,
+            email: { select: { recipientCap: true } },
+          },
+        },
+      },
     })
     if (!row || row.state !== OutreachHoldState.placing) {
       throw new ConflictException('This payment hold is not being placed')
@@ -201,6 +214,7 @@ export class PaymentHoldsService
       throw new BadRequestException('This send has no scheduled time')
     }
     const sendAt = row.outreach.date
+    const { campaignId, organizationSlug } = row.outreach
 
     let held: { paymentIntentId: string; captureBefore: Date }
     try {
@@ -215,7 +229,19 @@ export class PaymentHoldsService
           outreachId: String(outreachId),
           holdAttempt: String(row.holdAttempt),
           channel: row.channel,
+          ...(campaignId != null ? { campaignId: String(campaignId) } : {}),
+          ...(organizationSlug != null ? { organizationSlug } : {}),
         },
+        // Read from the row, so a replay of this attempt sends the same
+        // parameters and Stripe honors its idempotency key.
+        description:
+          row.channel === OutreachType.email &&
+          row.outreach.email?.recipientCap != null
+            ? outreachPaymentDescription(
+                'email',
+                row.outreach.email.recipientCap,
+              )
+            : 'Outreach',
       })
     } catch (err) {
       if (err instanceof StripeOutreachHoldDeclinedError) {
@@ -861,7 +887,28 @@ export class PaymentHoldsService
       )
     }
 
-    const amountCents = Math.min(report.amountCents, authorizedCents)
+    // Only a send that drew outreach credit has a reserve. Credit pays first,
+    // so the card is capped at what the send cost beyond it. Credit settles
+    // before the capture, not after: settle is idempotent and a recovery
+    // re-entering here recomputes the same split from the persisted reserve.
+    const { creditReservedCents } =
+      await this.client.outreach.findUniqueOrThrow({
+        where: { id: outreachId },
+        select: { creditReservedCents: true },
+      })
+    let cardDueCents = report.amountCents
+    if (creditReservedCents > 0) {
+      const { cardCents } = await this.credits.settle(
+        outreachId,
+        report.amountCents,
+      )
+      // Confirm forgives a card remainder under the minimum charge, so settle
+      // does too: a send that sent fewer than planned can leave 1 to 49 cents
+      // that Stripe would refuse to capture.
+      cardDueCents = cardCents < EMAIL_MIN_CHARGE_CENTS ? 0 : cardCents
+    }
+
+    const amountCents = Math.min(cardDueCents, authorizedCents)
     if (amountCents === 0) {
       await this.voidHold(paymentIntentId, outreachId)
       await this.model.updateMany({

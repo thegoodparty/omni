@@ -65,7 +65,7 @@ Single trunk: `main` is the one long-lived branch and the default branch; all PR
 
 `appEnv.ts` exports all env-derived constants: `API_ROOT`, `APP_BASE`, `APP_SHARE_BASE`, `IS_PROD`, `IS_LOCAL`, etc. Defaults point to dev API when env vars are unset.
 
-**`APP_BASE` vs `APP_SHARE_BASE`.** In prod they are different hosts. `APP_BASE` is the marketing origin (`goodparty.org`) — correct for canonical/OG metadata (`metadataBase`), and nothing else. `APP_SHARE_BASE` is the origin this app is served from (`app.goodparty.org`), and is what any link back into our own routes must use — the marketing host is a separate deployment that does not serve them. This matters most for `/api/v1/*` URLs, which only `middleware.ts` on the app origin proxies to gp-api.
+**`APP_BASE` vs `APP_SHARE_BASE`.** In prod they are different hosts. `APP_BASE` is the marketing origin (`goodparty.org`) — correct for canonical/OG metadata (`metadataBase`), and nothing else. `APP_SHARE_BASE` is the origin this app is served from (`app.goodparty.org`), and is what any link back into our own routes must use — the marketing host is a separate deployment that does not serve them. Both are build-time constants that read `undefined` on dev when `NEXT_PUBLIC_VERCEL_BRANCH_URL` is unset, so a URL handed to a third party (Stripe `return_url`) must be built from `window.location.origin` at call time. This matters most for `/api/v1/*` URLs, which only `middleware.ts` on the app origin proxies to gp-api.
 
 (Auth, providers, API clients, and module shape live in `docs/architecture.md` and the per-area `AGENTS.md` files — see the pointer table below.)
 
@@ -117,6 +117,7 @@ Other patterns (`mockOrdered`, dynamic handlers): `docs/testing.md`.
 - **Never** commit env files. `.env.example` only.
 - **Never** push to `main` directly — open a PR.
 - **Ask first** before adding new utilities to `helpers/` (it is already a 50+ file dumping ground; check whether the helper exists). See `gpApi/AGENTS.md` for fetch-helper rules.
+- **A WebGL map is optional, and one browser that cannot draw it must cost the map and not the page.** Build the instance through `createMap` (`app/dashboard/shared/mapCanvas.ts`), which answers null instead of throwing, and render `MAP_UNAVAILABLE_MESSAGE` in its place. Where the browser refuses a WebGL context (a GPU path that is off or sandboxed), a bare `new maplibregl.Map()` started from an effect throws in React's commit phase and the route's error boundary replaces the whole page: that is how the civic panel list went down (ENG-11720). The serve onboarding basemap is the one surface that loads maplibre dynamically instead, so it keeps its construction inside a promise it catches.
 - **Deploys** are automatic via Vercel on push to `main` (dev); prod is reached only via the release train (`release.yml`). There is no manual deploy command.
 - **Never** add a tracker, analytics call or third-party script that runs on `/email/*`. `app/layout.tsx` renders those pages without them because their URLs carry a token that holds the recipient's address (`docs/adr/2026-10-29-email-public-pages-render-without-trackers.md`).
 
@@ -141,6 +142,7 @@ When the active step or view changes in a multi-step flow, always reset scroll p
 | Writing a unit/component test                                | `docs/testing.md`                                                |
 | Reproducing a front-end error locally                        | `docs/debugging.md`                                              |
 | State / providers / React Query patterns                     | `docs/state-management.md`                                       |
+| Changing how an organization switch affects client state     | `docs/adr/2026-11-23-switching-organization-remounts-and-clears-client-state.md` |
 | Adding or removing a feature flag                            | `docs/feature-flags.md`                                          |
 | Adding or changing analytics instrumentation                 | `.claude/skills/instrument-analytics-event/SKILL.md` (repo root) |
 | Working inside a dashboard feature                           | `app/dashboard/<feature>/AGENTS.md`                              |
@@ -166,7 +168,7 @@ Before building UI, read three files:
 
 - **`packages/styleguide/COMPONENTS.md`**: every component and when to use it. Pick from it before you write markup.
 - **`docs/design-memory/learned.md`**: design rules earned from real corrections (no overlines, borders not shadows, 14px body text, one badge per card, and more). Designers' sessions follow it, so build to it too.
-- **`docs/product-design.md`**: how flows, pages, states, layout, color and mobile work, the whole file. §7 is the order to pick in (reuse the earlier solution for the same job, then a component as it ships, then a proposal the team approves in #tmp-design-agent). No new components, no hand-rolled UI, no restyled components.
+- **`docs/product-design.md`**: how flows, pages, states, layout, color and mobile work, the whole file. §7 is the order to pick in (reuse the earlier solution for the same job, then a component as it ships, then a new component the designer decides in its PR, which #design-system-changes hears about). No new components, no hand-rolled UI, no restyled components.
 
 `npm run check:design-system` fails when a change adds a raw `<button>`, `<input>`, `<select>` or `<textarea>`, a hex color class like `bg-[#2563eb]`, a file importing straight from `lucide-react`, or a styleguide component restyled through `className` (color, border, radius, shadow, type, or a sized control's height and padding; layout is fine). Existing uses are grandfathered at their count. When you remove some, lower the baseline in `scripts/check-design-system-count.mjs`. `--list-restyled` lists every restyled component.
 

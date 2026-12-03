@@ -215,6 +215,9 @@ model OutreachRobocall {
   promoRedeemedAt        DateTime?           @map("promo_redeemed_at")
   promoCoversTotal       Boolean             @default(false) @map("promo_covers_total")
   settleState            RobocallSettleState @default(pending_payment) @map("settle_state")
+  // When the pay step converted a saved draft into this checkout. Only such a
+  // checkout, left unpaid, goes back to being a draft; cleared when it does.
+  convertedFromDraftAt   DateTime?           @map("converted_from_draft_at")
 
   @@map("outreach_robocall")
 }

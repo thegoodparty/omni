@@ -31,8 +31,9 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   card), else `start` at 0 members, else `building`.
 - **Hero** (`CivicPanelHero`): the stage's title and line
   (`COPY.hero`; building names the place, "{members} {place} residents
-  are ready to share their views, on the way to {goal}."; ready names it
-  too, "Ask them what they think whenever you want to hear from all of
+  are ready to share their views, on the way to {goal}."; ready counts the
+  members, never the goal, "{members} {place} residents are on your civic
+  panel. Ask them what they think whenever you want to hear from all of
   {place}.", never only before a vote), the goal as 100 seats from `lg`
   (`sourceSeats`: filled is members over goal as in `plainSeats`, split by
   how members joined, text then door then phone, each in its color) with a
@@ -48,6 +49,12 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   with no members is left out of the legend. Then the four milestones, First
   yes, `PANEL_MIN_MEMBERS_FOR_BALANCE` members, Halfway and Full civic panel
   (`milestones`, from `progress.goal`, never a fixed number).
+- **Short of its goal**: while `exhausted`, an info `Alert` under the hero
+  says `COPY.shortOfGoal` ("Your civic panel is short of its goal" / "What
+  you hear may not reflect all of {place}."), the one warning also on the
+  Constituents section (which reads `managedCivicPanelQueryOptions` for it),
+  Where this stands, the priority results page and the home card. It can
+  still be asked (`docs/adr/2026-11-23-a-short-civic-panel-can-be-asked.md`).
 - **Who joins first** (`CivicPanelFirstJoin`) at 0 members: the first
   wave's day (`firstSendDate`, only while `wavesSent` is 0; without a
   managed panel the sentence is dropped) and what the page will show.
@@ -82,14 +89,22 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   a note to mark a yes, which the knock and call forms' join question
   records as a door or phone join. A 422 says nobody there is left to
   reach that way.
+- **Your members by age, gender and race** (`CivicPanelMakeup`, in `CivicPanelNext.tsx`)
+  with a composition once the stage is `ready`, in place of Who we're
+  inviting next: every age, gender and race group of the composition (never
+  places, which stay on the seats chart) under Age, Gender and Race, each
+  "{have} of 100 seats" (`memberShare` times 100) with a bar of the same
+  share. No comparison with the district: a full panel shows only its own
+  makeup.
 - **Rail**: the Invites card (`ManagedPanelControls`, only with a managed
-  panel that is not stopped): one status line, while building Next invites
+  panel that is not stopped and a stage that is not `ready`, so it goes as
+  soon as members reach the goal, before the wave job turns the status):
+  one status line, while building Next invites
   (`managedPanelNextInvitesAt`: `nextWaveAt`, else `firstSendDate` before
   the first wave) and Ready around (`readyWeekOf`, dropped once that week
   has passed), and Pause invites while building or Resume invites while
   paused through `PATCH /v1/contacts/civic-panel/managed` (ready and
-  exhausted have no button). Pause is the official's only way to hold
-  invites: the card never sends `stop`. A 409 from it (the
+  exhausted have no button). Pause is the only way to hold invites. A 409 from it (the
   status moved since the page loaded, like a ready civic panel that can't
   resume) reads the enrollment again and redraws the card in its real
   state, with no Try again; any other failure shows the error. Then Members,
@@ -104,8 +119,9 @@ pads `var(--chat-dock-height)` plus 8rem so the last card clears the bar.
   this page's question, `COPY.chatPlaceholder` ("Ask who still needs to
   join your civic panel", with "civic panel" held together), or
   `COPY.chatPlaceholderFull` once the stage is `ready` (no one left to
-  recruit), or `COPY.chatPlaceholderExhausted` ("Ask how to reach the
-  rest") while `exhausted`; a page placeholder may wrap to two lines on a phone instead of
+  recruit), or `COPY.chatPlaceholderExhausted` ("Ask what your civic panel
+  should weigh in on, or how to reach the rest") while `exhausted`, since it
+  can still be asked; a page placeholder may wrap to two lines on a phone instead of
   being cut off.
 - **Analytics.** The page fires `Contacts - Civic Panel Viewed` once per visit
   (members, goal, expected answers, `howCloseStatus` from the summary's
