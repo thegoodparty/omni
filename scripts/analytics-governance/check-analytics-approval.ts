@@ -202,7 +202,7 @@ const main = async () => {
     json: null,
     markdown: null,
     summary: null,
-    policyBase: BASE_SHA,
+    policyBase: 'origin/main',
   })
   if (report.warns.some(({ rule }) => rule === 'surface_check_failed')) {
     throw new Error(
