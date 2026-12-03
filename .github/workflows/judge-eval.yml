@@ -1,0 +1,363 @@
+name: Judge eval
+
+# `/judge-eval <suites>` on a PR, or Run workflow. The framework in
+# packages/judge compares two URLs and writes a job summary: dev running main (base)
+# against this PR's gp-api preview (candidate), three attempts a side.
+#
+# ONE PROCESS THAT HOLDS TWO URLS AND NOTHING ELSE
+# (docs/adr/2026-11-19-the-judge-reaches-agents-only-through-a-base-url.md).
+# The sweep it replaced (two arm worktrees, S3 staging, SQS dispatch, page
+# replay) is deleted; this workflow is how every agent is judged now.
+#
+# BOTH ARMS ARE gp-api ORIGINS, which is what makes a migration PR judge itself:
+# dev's task definition leaves `AGENTS_ON_GP_API` unset for an agent still on the
+# PMF Engine, and a preview names every agent gp-api has, so the two arms run the
+# two engines on the same input. `packages/judge/src/apiRoot.ts` is what lets a
+# gp-api origin be an arm at all: it serves `/v1` at its own root, where the
+# webapp proxies gp-api at `/api`.
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: PR number to judge
+        required: true
+        type: string
+      suites:
+        description: >-
+          One suite name, several comma-separated, or `all`. A suite's name is
+          its agent id (see packages/gp-api/src/**/*.eval.ts).
+        required: false
+        default: all
+        type: string
+
+run-name: 'Judge eval: PR #${{ github.event.issue.number || inputs.pr_number }}'
+
+# One slot per PR, cancelled by a newer request: a re-request compares a newer
+# push, and letting both run spends twice on the one that no longer matches.
+#
+# ONLY A PLAUSIBLE REQUEST SHARES THAT SLOT. GitHub applies workflow-level
+# concurrency when it creates the run, before the `gate` job's `if:` is
+# evaluated, and this workflow triggers on every `issue_comment`. Keyed on the
+# PR number alone, any comment — a teammate's "LGTM", or, since omni is public,
+# anyone's — would cancel an eval that has been spending for up to two hours and
+# leave the PR with no summary. Every other comment gets its own group, which
+# cancels nothing. The conditions here are a deliberate copy of `gate`'s: they
+# have to run before the job does, so they cannot BE the job's `if:`.
+concurrency:
+  group: >-
+    ${{ (github.event_name == 'workflow_dispatch'
+    || (github.event.issue.pull_request != null
+    && startsWith(github.event.comment.body, '/judge-eval')
+    && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)))
+    && format('judge-eval-pr-{0}', github.event.issue.number || inputs.pr_number)
+    || format('judge-eval-noop-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  # Only a plausible request from someone who can push reaches the spend.
+  # `issue_comment` runs this file from the default branch with the
+  # repository's secrets and omni is public, so the gate is here, before a
+  # runner is assigned, and not inside the job that spends.
+  gate:
+    name: Gate the request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event.issue.pull_request != null
+      && startsWith(github.event.comment.body, '/judge-eval')
+      && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
+    outputs:
+      pr_number: ${{ steps.request.outputs.pr_number }}
+      suites: ${{ steps.request.outputs.suites }}
+    steps:
+      # `author_association` above is a free pre-filter, not the check that
+      # decides: MEMBER means "in the org", which includes people with no access
+      # to omni. This lookup is the one that answers, and a lookup that errors
+      # denies — a question that cannot be answered must not spend.
+      - name: Check push permission
+        id: perm
+        if: github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ACTOR: ${{ github.event.comment.user.login }}
+        run: |
+          set -euo pipefail
+          if ! perm="$(gh api "repos/$GH_REPO/collaborators/$ACTOR/permission" \
+            --jq .permission 2>"$RUNNER_TEMP/perm-error")"; then
+            cat "$RUNNER_TEMP/perm-error" >&2
+            echo "::error::Could not read @$ACTOR's permission on $GH_REPO; nothing will run."
+            echo "allowed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$perm" in
+            admin|maintain|write) echo "allowed=true" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::notice::@$ACTOR has '$perm' on this repository; a judge eval spends on the organisation's model account and needs write."
+              echo "allowed=false" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+      # The comment body reaches bash through `env` and never into the script
+      # text: it is the most untrusted string in this file. What it names is
+      # validated here, and again when the job resolves the name
+      # against the suites the checkout actually has.
+      - name: Read the request
+        id: request
+        env:
+          EVENT: ${{ github.event_name }}
+          BODY: ${{ github.event.comment.body }}
+          INPUT_PR: ${{ inputs.pr_number }}
+          INPUT_SUITES: ${{ inputs.suites }}
+          COMMENT_PR: ${{ github.event.issue.number }}
+          ALLOWED: ${{ steps.perm.outputs.allowed }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            pr="$INPUT_PR"
+            suites="$INPUT_SUITES"
+          else
+            if [ "${ALLOWED:-}" != "true" ]; then
+              echo "pr_number=" >> "$GITHUB_OUTPUT"
+              echo "suites=" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            pr="$COMMENT_PR"
+            # Only the first line counts, so quoting somebody else's
+            # `/judge-eval` in a reply starts nothing.
+            line="${BODY%%$'\n'*}"
+            rest="${line#/judge-eval}"
+            suites="$(printf '%s' "$rest" | tr -d '[:space:]')"
+          fi
+          case "$pr" in
+            ''|*[!0-9]*)
+              echo "::error::No PR number ('$pr')."
+              exit 1
+              ;;
+          esac
+          # `all`, or comma-separated agent ids. Anything else is refused here
+          # rather than reaching a runner.
+          if ! [[ "$suites" =~ ^(all|[a-z0-9_]+(,[a-z0-9_]+)*)$ ]]; then
+            echo "::error::Suites are 'all' or comma-separated agent ids; got '$suites'."
+            exit 1
+          fi
+          echo "pr_number=$pr" >> "$GITHUB_OUTPUT"
+          echo "suites=$suites" >> "$GITHUB_OUTPUT"
+
+  judge:
+    name: Judge the two arms
+    needs: gate
+    if: needs.gate.outputs.pr_number != ''
+    runs-on: ubuntu-latest
+    # Two arms x three attempts per case, plus grading calls. A background
+    # run is minutes; this is a ceiling for a wedged suite. A case that
+    # regresses is run a second time, so a slow one can take twice as long.
+    timeout-minutes: 180
+    steps:
+      # THE PR HEAD, not the merge commit: the suites are TypeScript in this
+      # checkout and Vitest collects `packages/gp-api/src/**/*.eval.ts`
+      # from it. Nothing in the checkout is deployed; the arms are two URLs.
+      #
+      # AFFIRMATIVE, and for a reason worth keeping:
+      # omni is public, so a fork's PR carries no secrets, and the steps below it
+      # run `npm ci` and Vitest from this checkout with ours, plus every
+      # `*.eval.ts` the PR added. Written as "stop unless it is exactly false",
+      # so a null, a renamed field or a `gh` that changed its JSON reads as stop.
+      # The commit it returns is what gets checked out, so the commit the wait
+      # step confirms is the commit that actually runs.
+      - name: Refuse a fork, and pin the commit
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # `gh` resolves the repository from the git remote by default, and
+          # there is no checkout yet: this is the job's first step.
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.gate.outputs.pr_number }}
+        run: |
+          set -euo pipefail
+          pr="$(gh pr view "$PR_NUMBER" --json isCrossRepository,headRefOid)"
+          fork="$(jq -r '.isCrossRepository' <<<"$pr")"
+          sha="$(jq -r '.headRefOid' <<<"$pr")"
+          if [ "$fork" != "false" ]; then
+            echo "::error::isCrossRepository is '$fork', and only an explicit 'false' means this PR is on the repository itself. omni is public, so a fork carries no secrets and this workflow will not check out or run fork code with ours. Push the branch to this repository to judge it."
+            exit 1
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::headRefOid '$sha' is not a 40-character commit SHA."
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the PR
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ steps.pin.outputs.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up the workspace
+        uses: ./.github/actions/setup-node-workspace
+        with:
+          app: judge-eval
+          build-contracts: 'true'
+
+      # Polls the same `/v1/version` contract gp-api.yml's own verify step
+      # uses, against the same 10-minute budget, because a first preview
+      # deploy runs every migration before the app starts.
+      #
+      # EITHER SHA COUNTS, and that is not laxity. The PR's head is the commit
+      # checked out above, but gp-api tags a preview image with `github.sha`,
+      # which on a `pull_request` event is the MERGE commit, so the two are never
+      # equal and comparing only against the head would time out on every run.
+      # The merge commit is re-read each poll because it moves when the base
+      # does.
+      - name: Wait for the candidate's preview to serve the PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.gate.outputs.pr_number }}
+          HEAD_SHA: ${{ steps.pin.outputs.sha }}
+          CANDIDATE: https://pr-${{ needs.gate.outputs.pr_number }}.preview.goodparty.org
+        run: |
+          set -euo pipefail
+          echo "Confirming $CANDIDATE is serving $HEAD_SHA or its merge commit"
+          deadline=$((SECONDS + 600))
+          got=""
+          merge=""
+          while [ $SECONDS -lt $deadline ]; do
+            got="$(curl -fsS --max-time 8 "$CANDIDATE/v1/version" 2>/dev/null | jq -r '.commit // empty' 2>/dev/null || true)"
+            merge="$(gh pr view "$PR_NUMBER" --json potentialMergeCommit --jq '.potentialMergeCommit.oid // empty' 2>/dev/null || true)"
+            if [ -n "$got" ] && { [ "$got" = "$HEAD_SHA" ] || { [ -n "$merge" ] && [ "$got" = "$merge" ]; }; }; then
+              echo "preview serving $got after ${SECONDS}s"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::The candidate's preview is serving ${got:-nothing}, which is neither $HEAD_SHA nor its merge commit ${merge:-unknown}, after 600s. A run against it would judge the previous commit, or compare the branch with itself."
+          exit 1
+
+      # The base is dev, which runs main. It is not waited on: it is already
+      # up, and if it is not, the runner's own probe refuses before spending.
+      - name: Judge
+        env:
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SUITES: ${{ needs.gate.outputs.suites }}
+          JUDGE_BASE_URL: https://gp-api-dev.goodparty.org
+          JUDGE_CANDIDATE_URL: https://pr-${{ needs.gate.outputs.pr_number }}.preview.goodparty.org
+          JUDGE_MODEL: anthropic/claude-sonnet-5-5
+          JUDGE_REQUIRE_PAIRWISE: 'true'
+          JUDGE_RESULTS_FILE: ${{ runner.temp }}/judge-eval-results.json
+          JUDGE_TABLE_FILE: ${{ runner.temp }}/judge-eval-verdicts.md
+          # Where a suite file leaves the reason it stopped the invocation, so a
+          # file still queued in the same Vitest run starts nothing. Outside the
+          # workspace, so it is not mistaken for a result to upload.
+          JUDGE_STOP_FILE: ${{ runner.temp }}/judge-stopped.json
+        run: |
+          set -euo pipefail
+          mapfile -t pairwise < <(git grep -l 'definePairwiseAgentEvalSuite' -- 'packages/gp-api/src/*.eval.ts')
+          filters=()
+          if [ "$SUITES" = all ]; then
+            filters=("${pairwise[@]#packages/gp-api/}")
+          else
+            IFS=, read -ra requested <<< "$SUITES"
+            for suite in "${requested[@]}"; do
+              found=false
+              for file in "${pairwise[@]}"; do
+                if [ "${file##*/}" = "$suite.eval.ts" ]; then
+                  filters+=("${file#packages/gp-api/}")
+                  found=true
+                fi
+              done
+              if [ "$found" = false ]; then
+                echo "::error::Unknown pairwise suite: $suite"
+                exit 1
+              fi
+            done
+          fi
+          if [ "${#filters[@]}" = 0 ]; then
+            echo '::error::No pairwise suites found'
+            exit 1
+          fi
+          npm run eval -w packages/gp-api -- "${filters[@]}" \
+            --reporter=github-actions --reporter=../judge/src/reporter.ts
+
+      # How an agent reads a verdict. The job summary is a web page the API
+      # cannot fetch, and the per-attempt readings are printed only by Vitest's
+      # default reporter, so neither reaches a reader from a log or a check run.
+      # `if: always()` because a run that failed part-way still judged what it
+      # judged, and that is the run whose results a reader most needs.
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: judge-eval-results
+          path: ${{ runner.temp }}/judge-eval-results.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # One comment per PR, upserted by marker AND author: on a public
+      # repository anyone can post the marker, and this token can edit any
+      # user's comment, so matching the marker alone would have the bot adopt a
+      # stranger's comment and rewrite it from then on.
+      #
+      # `!cancelled()` because a failed run is the one whose reader most needs
+      # the note saying so; a cancelled run is a superseded push, which the
+      # newer run covers.
+      #
+      # The verdict table rides in the comment as well as the link, so reading
+      # a PR is enough to see the verdicts.
+      - name: Post the verdicts
+        if: '!cancelled()'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          PR_NUMBER: ${{ needs.gate.outputs.pr_number }}
+          TABLE_FILE: ${{ runner.temp }}/judge-eval-verdicts.md
+        with:
+          script: |
+            const fs = require('fs')
+            const marker = '<!-- judge-eval-results -->'
+            const issue_number = Number(process.env.PR_NUMBER)
+            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            const full = fs.existsSync(process.env.TABLE_FILE)
+              ? fs.readFileSync(process.env.TABLE_FILE, 'utf8').trim()
+              : ''
+            // GitHub caps a comment body at 65536 characters, and a run with
+            // many not-judged attempts gets there. A truncated table would
+            // misread, so an oversized one leaves the summary to say it.
+            const table =
+              full.length > 60000
+                ? `The verdict table is too long for a comment; see the job summary.`
+                : full
+            const link = `[Judge eval job summary](${url}#summary)`
+            const body = `${marker}\n\n${link}${table ? `\n${table}` : ''}`
+
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              { ...context.repo, issue_number, per_page: 100 },
+            )
+            const mine = comments.find(
+              (comment) =>
+                comment.user?.login === 'github-actions[bot]' &&
+                comment.body?.includes(marker),
+            )
+            if (mine) {
+              await github.rest.issues.updateComment({
+                ...context.repo,
+                comment_id: mine.id,
+                body,
+              })
+            } else {
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number,
+                body,
+              })
+            }

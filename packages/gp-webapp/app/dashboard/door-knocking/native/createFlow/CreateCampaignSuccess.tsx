@@ -77,7 +77,7 @@ export const CreateCampaignSuccess = ({
           </ConfettiBurst>
         </div>
         <div>
-          <h2 className="text-2xl font-semibold">Your campaign is ready</h2>
+          <h2 className="text-2xl font-semibold">Your outreach is ready</h2>
           <p className="mt-1 text-base font-medium">{campaignName}</p>
           {/* The figures they just made, as one line. Per-turf counts are on
               each row below, so this is the total and nothing else. */}

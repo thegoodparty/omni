@@ -4,7 +4,7 @@
 // Serve users are elected officials. They have constituents, an office and a
 // term. They do not have voters, an election, a candidacy or a ballot, and
 // "campaign" in the run-for-office sense is not theirs either. The full rule,
-// including the two senses of "campaign", is `docs/product-vocabulary.md` —
+// including when "campaign" is allowed at all, is `docs/product-vocabulary.md` —
 // read that before changing anything here.
 //
 // This module is the shared logic behind all three enforcement layers:
@@ -140,11 +140,13 @@ const PANEL_NAME_PATTERNS: readonly { word: string; pattern: RegExp }[] = [
   { word: 'constituent panel', pattern: /\bconstituents?\s+panels?\b/gi },
 ]
 
-// The outreach-campaign sense, which Serve is welcome to use: a campaign is a
-// thing the official SENDS. Matched against a window around the occurrence, so
-// "Any phone banking campaign" passes and "Checking your campaign tone" does
-// not. Extend this list when a legitimate outreach-campaign phrasing is
-// flagged; do not reach for it to let a run-for-office phrase through.
+// The outreach-campaign sense: a campaign as a thing the official SENDS.
+// Product copy now calls that "outreach" or its channel noun, in Win and Serve
+// alike, but older strings still say campaign in this sense, so the gate lets
+// them through while they are renamed rather than failing every surface at
+// once. Matched against a window around the occurrence, so "Any phone banking
+// campaign" passes and "Checking your campaign tone" does not. Do not extend
+// this list: new copy should not say campaign for a send at all.
 const OUTREACH_CAMPAIGN_SENSE: readonly RegExp[] = [
   // Modified by the channel that sends it.
   /\b(?:outreach|phone[\s-]?bank(?:ing)?|text(?:ing)?|sms|robocall|voicemail|social|email|door[\s-]?knock(?:ing)?|canvass(?:ing)?)\s+campaigns?\b/i,
@@ -547,9 +549,10 @@ argument — never by renaming the Win string, which must not change. Models:
   app/dashboard/door-knocking/native/statusPresentation.ts      (sparse override)
   app/dashboard/outreach/v2/phone-banking/PhoneBankingFlow.tsx  (spread over Win)
 
-"campaign" is fine when it means an outreach campaign ("Campaign name",
-"Outreach campaign history") and wrong when it means a run for office
-("your campaign tone", "Campaign Manager"). Full rule, and the escape hatch
+"campaign" means a run for office ("your campaign tone", "Campaign Manager"),
+which a Serve user does not have. Call a send "outreach" or its channel noun
+("Name", "Outreach history", "Any phone banking"); "campaign verification"
+(texting registration) is the one exception. Full rule, and the escape hatch
 for a legitimate use: docs/product-vocabulary.md
 
 The panel residents join is the "civic panel" ("Civic panel" at the start of

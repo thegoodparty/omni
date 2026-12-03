@@ -296,9 +296,8 @@ export const buildFilterSummary = (
     const channelLabel = channelMeta?.label ?? condition.outreachType
     const campaignPhrase =
       condition.outreachId != null
-        ? 'a specific campaign'
-        : (channelMeta?.anyLabel.toLowerCase() ??
-          `any ${channelLabel} campaign`)
+        ? 'a specific outreach'
+        : (channelMeta?.anyLabel.toLowerCase() ?? `any ${channelLabel}`)
     const actionLabels = (condition.actions ?? []).map(
       (action) => ACTIVITY_CONDITION_ACTION_LABELS[action] ?? action,
     )

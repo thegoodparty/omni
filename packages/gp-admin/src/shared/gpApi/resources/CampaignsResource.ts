@@ -1,4 +1,10 @@
 import type {
+  AdminCampaignPayments,
+  AdminExtendPlan,
+  AdminPlanRefundEligibility,
+  AdminRefundPlanResponse,
+  AdminSetPlan,
+  CampaignPlanState,
   ComplianceStateOutput,
   ListCampaignsPagination,
   PaginatedList,
@@ -104,4 +110,30 @@ export class CampaignsResource extends BaseResource {
         '/filing-url',
       input
     )
+
+  setPlan = (id: number, input: AdminSetPlan): Promise<CampaignPlanState> =>
+    this.postRequest<CampaignPlanState>(`/admin/campaigns/${id}/plan`, input)
+
+  extendPlan = (
+    id: number,
+    input: AdminExtendPlan
+  ): Promise<CampaignPlanState> =>
+    this.postRequest<CampaignPlanState>(
+      `/admin/campaigns/${id}/plan/extend`,
+      input
+    )
+
+  refundPlan = (id: number): Promise<AdminRefundPlanResponse> =>
+    this.postRequest<AdminRefundPlanResponse>(
+      `/admin/campaigns/${id}/plan/refund`,
+      {}
+    )
+
+  getRefundEligibility = (id: number): Promise<AdminPlanRefundEligibility> =>
+    this.getRequest<AdminPlanRefundEligibility>(
+      `/admin/campaigns/${id}/plan/refund-eligibility`
+    )
+
+  listPayments = (id: number): Promise<AdminCampaignPayments> =>
+    this.getRequest<AdminCampaignPayments>(`/admin/campaigns/${id}/payments`)
 }

@@ -36,6 +36,13 @@ const manyOptions = (count: number) =>
   )
 
 describe('PrecinctFilter', () => {
+  it('explains precincts without election words on Serve', () => {
+    renderFilter([option('Laramie', '12')], { isServe: true })
+
+    expect(screen.getByText(/leave out constituents/)).toBeInTheDocument()
+    expect(screen.queryByText(/election|voters/)).not.toBeInTheDocument()
+  })
+
   it('labels a pill with its county so a repeated precinct name is distinguishable', () => {
     renderFilter([
       option('GLOUCESTER', 'MONROE TWP 1-07'),

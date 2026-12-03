@@ -535,6 +535,7 @@ describe('PATCH :id', () => {
     expect(result.data.item.question).toBe(EDITED)
     const row = await readPoll(poll.id)
     expect(row.message).toBe(compose(EDITED))
+    expect(row.script).toBe(EDITED)
     expect(row.adminEditedBy).toBe('staffer@goodparty.org')
     expect(row.adminEditedAt).not.toBeNull()
   })

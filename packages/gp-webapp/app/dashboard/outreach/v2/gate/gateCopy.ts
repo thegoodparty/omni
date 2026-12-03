@@ -1,3 +1,7 @@
+import {
+  SEE_ALL_PLANS_LABEL,
+  type PlanPitch,
+} from 'app/dashboard/shared/plan/planPitch'
 import { SMS_CUTOFF_COPY } from 'app/dashboard/campaign-verification/verificationCopy'
 
 // Shared copy for the Pro-and-verification "gate" that blocks an outreach
@@ -53,6 +57,54 @@ export const PRO_COPY: Record<
   },
 }
 
+// Voter data (the CRM) is walled like a channel but sends nothing, so it has
+// a pitch panel and no noun, resume step or verification card.
+export type PitchChannel = GateChannel | 'voter-data' | 'general'
+
+export const VOTER_DATA_PRO_COPY: {
+  headline: string
+  bullets: [string, string, string]
+} = {
+  headline: 'Unlock voter data and build targeted lists',
+  bullets: [
+    '$10 per month, cancel anytime',
+    'Voter names, addresses and phone numbers',
+    'Lists ready for texts, robocalls and door knocking',
+  ],
+}
+
+export const voterDataGateTitle = (planName: string): string =>
+  `Join ${planName} to unlock voter data`
+
+// The session-count auto-popup (ProUpgradePrompt) stands in front of no
+// feature, so it sells Pro as a whole: voter data and every channel.
+export const GENERAL_PRO_COPY: {
+  headline: string
+  bullets: [string, string, string]
+} = {
+  headline: 'Unlock voter data and outreach tools',
+  bullets: [
+    '$10 per month, cancel anytime',
+    'Voter names, addresses and phone numbers',
+    'Texts, robocalls, phone banking and door knocking',
+  ],
+}
+
+export const GENERAL_PRO_COPY_SMS_CLOSED: {
+  headline: string
+  bullets: [string, string, string]
+} = {
+  headline: GENERAL_PRO_COPY.headline,
+  bullets: [
+    GENERAL_PRO_COPY.bullets[0],
+    GENERAL_PRO_COPY.bullets[1],
+    'Robocalls, phone banking and door knocking',
+  ],
+}
+
+export const generalGateTitle = (planName: string): string =>
+  `Join ${planName} to reach your voters`
+
 // The sms pitch once texting has closed for the race: Pro can no longer
 // unlock texting, so it sells the channels that still reach voters.
 export const PRO_COPY_SMS_CLOSED: {
@@ -77,20 +129,64 @@ export const PITCH_PANEL_COPY = {
   verifyRows: [
     'We register your campaign',
     'You receive a PIN to verify your identity',
-    'Start sending SMS campaigns once approved',
+    'Start sending texts once approved',
   ],
   verifyFeePill: 'We cover the $120 registration fee',
 }
 
 export const INTERSTITIAL_COPY = {
-  title: 'Join Pro to send this campaign',
   cta: 'Join Pro',
   dismiss: 'Maybe later',
 }
 
-// A channel a saved draft resumes into. Email has no gate of its own, but
-// its draft takes the same way back.
-export type ResumeChannel = GateChannel | 'email'
+// Flag on (win_per_campaign_pricing): the plan name and price come from the
+// PlanPitch, never literals. Flag off keeps the strings above. The dialog is
+// dismissed with its X only, so there is no "Maybe later" here, and "See all
+// plans" is its own stacked button under the CTA. The title is the channel's
+// own explainer title, so the pitch reads like the button that opened it.
+export const planInterstitialCopy = (
+  pitch: PlanPitch,
+  channel: GateChannel,
+): { title: string; cta: string; seeAllPlans: string } => ({
+  title: EXPLAINER_COPY.titleFree(channel, pitch.name),
+  cta: `Join ${pitch.name} for ${pitch.price}`,
+  seeAllPlans: SEE_ALL_PLANS_LABEL,
+})
+
+export const planPriceBullet = (pitch: PlanPitch): string =>
+  `Pay ${pitch.price} once for your plan, good for your whole campaign`
+
+export const planCreditBullet = (pitch: PlanPitch): string =>
+  `${pitch.credit} outreach credit to get started`
+
+// The grey pill on the credit row: the credit is a bonus on top of the plan.
+export const PLAN_BONUS_PILL = 'Bonus'
+
+// Flag on, a pitch has four rows: the plan's price line, the channel's two
+// own bullets, and the credit bonus.
+export interface PlanGateCopy {
+  headline: string
+  bullets: [string, string, string, string]
+}
+
+// The pitch's first bullet is the price line and a fourth is the credit
+// bonus; flag on swaps the first and adds the last.
+export const withPlanPriceBullet = (
+  copy: { headline: string; bullets: [string, string, string] },
+  pitch: PlanPitch,
+): PlanGateCopy => ({
+  headline: copy.headline,
+  bullets: [
+    planPriceBullet(pitch),
+    copy.bullets[1],
+    copy.bullets[2],
+    planCreditBullet(pitch),
+  ],
+})
+
+// A channel a saved draft resumes into. Email, social and polls have no gate
+// of their own, but their drafts take the same way back.
+export type ResumeChannel = GateChannel | 'email' | 'social' | 'poll'
 
 // Post-upgrade resume copy (design: sgNextNoun / sgNextLine / proResumeCta).
 export const RESUME_COPY: Record<
@@ -113,14 +209,24 @@ export const RESUME_COPY: Record<
     cta: 'Schedule email',
   },
   door: {
-    nextNoun: 'build your walk list',
-    nextLine: 'Build the route, then save your walk list and start knocking.',
-    cta: 'Continue',
+    nextNoun: 'finish your outreach',
+    nextLine: 'Draw your turfs, then create your outreach.',
+    cta: 'Finish outreach',
   },
   'phone-bank': {
     nextNoun: 'download your call list',
     nextLine: 'Download your call list, then start calling.',
-    cta: 'Continue',
+    cta: 'Finish outreach',
+  },
+  social: {
+    nextNoun: 'finish your post',
+    nextLine: 'Pick where to share it, then copy your posts.',
+    cta: 'Finish post',
+  },
+  poll: {
+    nextNoun: 'schedule your poll',
+    nextLine: 'Pick a date, then review and pay.',
+    cta: 'Schedule poll',
   },
 }
 
@@ -141,6 +247,21 @@ export const REVIEW_GATE_CTA: Record<
   closed: SMS_CUTOFF_COPY.closedLabel,
 }
 
+// Flag on, a free campaign's review button names what it does: it saves the
+// draft and opens the Pro gate over the review.
+export const planReviewGateCta = (pitch: PlanPitch): string =>
+  `Join ${pitch.name} to send`
+
+// The same button on the list channels, which name what Pro unlocks the way
+// their explainer titles do.
+export const planListGateCta = (
+  channel: Extract<GateChannel, 'door' | 'phone-bank'>,
+  pitch: PlanPitch,
+): string =>
+  channel === 'door'
+    ? `Join ${pitch.name} to start knocking`
+    : `Join ${pitch.name} to call this list`
+
 export const BANNER_COPY = {
   twoStepFree: (noun: string): string =>
     `Two things are needed before this ${noun} can send.`,
@@ -159,12 +280,12 @@ export const EXPLAINER_COPY = {
   // The two list channels name what Pro unlocks (design update 2026-09-24:
   // the "phone banking ad" and "door knocking ad" cards); the sending
   // channels keep the export's title.
-  titleFree: (channel: GateChannel): string =>
+  titleFree: (channel: GateChannel, planName = 'Pro'): string =>
     channel === 'door'
-      ? 'Join Pro to start knocking'
+      ? `Join ${planName} to start knocking`
       : channel === 'phone-bank'
-        ? 'Join Pro to call this list'
-        : 'Join Pro to send this campaign',
+        ? `Join ${planName} to call this list`
+        : `Join ${planName} to send this ${channel === 'robocall' ? 'robocall' : 'text'}`,
   titleVerify: (noun: string): string =>
     `One more step before this ${noun} can send`,
   titleInReview: 'Your campaign verification is in review',
@@ -173,6 +294,8 @@ export const EXPLAINER_COPY = {
   bodyInReview:
     'Phone carriers are reviewing your campaign, usually 1 to 2 weeks. We will tell you when it clears.',
   ctaJoin: 'Join Pro',
+  planCtaJoin: (planName: string, price: string): string =>
+    `Join ${planName} for ${price}`,
   ctaVerify: 'Start verification',
   ctaPin: 'Enter your PIN',
   dismissPro: 'Later',

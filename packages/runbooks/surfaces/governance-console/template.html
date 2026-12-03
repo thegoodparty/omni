@@ -1062,7 +1062,7 @@
 
   // Ranks come from analytics_event_health.rank_record. 0-2 is "something is wrong now",
   // 3-6 is "worth a look", 7+ is the long tail. The queues with no health rank
-  // (proposals, alignment) sort below all of them and read as low.
+  // (proposals, alignment, surface, labels) sort below all of them and read as low.
   const severity = (rank) => (rank <= 2 ? 'crit' : rank <= 6 ? 'warn' : 'low')
 
   const QUEUE_META = {
@@ -1090,6 +1090,11 @@
       title: 'Labels that no longer match',
       note: 'events firing somewhere other than where their label says',
       empty: 'No relabels waiting. Every event fires where its label says.',
+    },
+    labels: {
+      title: 'Product labels',
+      note: 'events with no Win or Serve tag, or with tags that disagree',
+      empty: 'No label findings. Every new event says which product it belongs to.',
     },
   }
 
@@ -1404,6 +1409,7 @@
     last_seen: 'Last seen',
     family: 'Family',
     first_seen_date: 'First seen',
+    finding: 'Finding',
   }
 
   const cell = (key, value) => {
@@ -1643,10 +1649,6 @@
 
   const REASON_REQUIRED =
     'Required: a dismissal never expires, so say why or nobody can audit the silence.'
-  // Events picked out of a cause have nowhere to be silenced (see `dismiss:event`), so
-  // their prompt must not claim the ruling is permanent.
-  const EVENT_REASON_REQUIRED =
-    'Required: say why these are fine. Nothing is silenced; they come back next run.'
 
   // `govern` is the one verb that leaves this repo. It writes prod Amplitude, and what
   // it usually writes is "this event is dead", which every consumer downstream then
@@ -2063,12 +2065,6 @@
     repainters.push(paintSummary)
 
     const apply = (verdict) => {
-      if (NEEDS_REASON.has(verdict) && !reason.value.trim()) {
-        reason.classList.add('required')
-        reason.placeholder = EVENT_REASON_REQUIRED
-        reason.focus()
-        return
-      }
       // Picking events out of a cause and retiring just those is still a retirement,
       // so it carries the same proof. One commit covers the set it deleted.
       if (NEEDS_PROOF.has(verdict) && !isProof(proof.value)) {
@@ -2207,17 +2203,14 @@
           'Dismissed: ' + (item.dismissed.reason || 'no reason recorded'),
         ),
       )
-    } else if (!item.dismissable) {
+    } else if (!item.dismissable && item.queue !== 'flags') {
       add(
         body,
         el(
           'p',
           'locked',
-          item.queue === 'flags'
-            ? 'This cause cannot be dismissed. A dismissal would be ignored and ' +
-                'reported, so it has to be fixed rather than waved through.'
-            : 'This finding cannot be dismissed. omni is the side that is wrong here, ' +
-                'so it is ours to fix.',
+          'This finding cannot be dismissed. omni is the side that is wrong here, ' +
+            'so it is ours to fix.',
         ),
       )
     }
@@ -2282,7 +2275,7 @@
     )
     add(section, head)
 
-    // Four of the five queues derive every row from the same detector, so the caveat
+    // Every queue but flags derives every row from the same detector, so the caveat
     // is a property of the queue, not of the item. Printed once above the list rather
     // than seven times inside it -- a warning repeated on every row stops being read.
     // Flags keep theirs on the row, where each cause has a different signal.
@@ -2353,9 +2346,9 @@
   const openJudgments = () => Object.values(judgments).filter((j) => !j.applied_at)
 
   const buildHandoff = () => {
-    // Applied judgments are left out. Sending one again would add a second `cause:`
-    // row for a decision already recorded, and a YAML list has no idempotency to save
-    // it the way the gap state does.
+    // Applied judgments are left out. Sending one again would add a second YAML row
+    // for a decision already recorded, and a YAML list has no idempotency to save it
+    // the way the gap state does.
     const rows = openJudgments()
     const lines = [
       'DATA-2546 triage handoff',
@@ -2363,7 +2356,7 @@
       'judgments: ' + rows.length,
       '',
     ]
-    const queues = ['flags', 'gaps', 'proposals', 'alignment', 'surface']
+    const queues = ['flags', 'gaps', 'proposals', 'alignment', 'surface', 'labels']
     queues.forEach((queue) => {
       const inQueue = rows.filter((row) => row.queue === queue)
       if (!inQueue.length) return

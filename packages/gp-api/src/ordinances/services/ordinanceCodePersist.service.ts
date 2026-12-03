@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { isBefore, min, parseISO } from 'date-fns'
+import { formatISO, isBefore, min, parseISO } from 'date-fns'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import {
   ExperimentRun,
@@ -15,6 +15,10 @@ import {
   OrdinanceArtifact,
   OrdinanceArtifactSchema,
 } from '../schemas/ordinanceArtifact.schema'
+import {
+  FindExistingOrdinancesOutput,
+  findExistingOrdinancesArtifact,
+} from '../findExistingOrdinancesAgent/findExistingOrdinances.schema'
 
 const DATA_QUALITY_BY_ARTIFACT: Record<
   OrdinanceArtifact['data_quality'],
@@ -72,6 +76,46 @@ const mapCodeSource = (source: OrdinanceArtifact['code_source']) =>
 // together) must not interleave the ordering/never-regress guards.
 const ORDINANCE_PERSIST_ADVISORY_LOCK_KEY = 71_882_301
 
+// One producing run, whichever engine ran it. The two tables' ids share one
+// namespace here because both columns exist at once and a replay of either is
+// "the run this record already reflects".
+type ProducingRun = {
+  runId: string
+  organizationSlug: string
+  createdAt: Date
+  // The published artifact's coordinates. Absent on a gp-api run, whose
+  // artifact is the AgentRun row's own JSON.
+  artifactBucket?: string | null
+  artifactKey?: string | null
+  agentRunId: string | null
+  experimentRunId: string | null
+}
+
+// A record can carry BOTH links. A revert deploys code that writes
+// `experimentRunId` and never touches `agent_run_id`, so after a roll-forward
+// the old agent link is still set. Reading the pair as one provenance cannot
+// assume either is current, so it takes the later dispatch — the same rule the
+// older-run guard applies.
+const laterProducingRun = (existing: {
+  agentRunId: string | null
+  agentRun: { createdAt: Date } | null
+  experimentRunId: string | null
+  experimentRun: { createdAt: Date } | null
+}): { runId: string; createdAt: Date } | null =>
+  [
+    ...(existing.agentRunId !== null && existing.agentRun
+      ? [{ runId: existing.agentRunId, createdAt: existing.agentRun.createdAt }]
+      : []),
+    ...(existing.experimentRunId !== null && existing.experimentRun
+      ? [
+          {
+            runId: existing.experimentRunId,
+            createdAt: existing.experimentRun.createdAt,
+          },
+        ]
+      : []),
+  ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null
+
 @Injectable()
 export class OrdinanceCodePersistService extends createPrismaBase(
   MODELS.OrdinanceCodeRecord,
@@ -108,10 +152,16 @@ export class OrdinanceCodePersistService extends createPrismaBase(
       if (!raw) throw new Error('artifact is missing or empty')
       const artifact = OrdinanceArtifactSchema.parse(JSON.parse(raw))
       await this.persistRecord(
-        run,
+        {
+          runId: run.runId,
+          organizationSlug: run.organizationSlug,
+          createdAt: run.createdAt,
+          artifactBucket: run.artifactBucket,
+          artifactKey: run.artifactKey,
+          agentRunId: null,
+          experimentRunId: run.runId,
+        },
         artifact,
-        run.artifactBucket,
-        run.artifactKey,
       )
     } catch (error) {
       this.logger.error(
@@ -130,59 +180,113 @@ export class OrdinanceCodePersistService extends createPrismaBase(
     }
   }
 
+  // gp-api's engine: `onArtifact` for `find_existing_ordinances`. The artifact
+  // is completed here rather than by the model, and the record keeps the run's
+  // own row as its provenance instead of S3 coordinates — nothing is published
+  // to a bucket on this engine.
+  //
+  // `onArtifact` can run twice for one run (a crash after it, before the run is
+  // marked complete), and the same-run replay guard below is what makes the
+  // second call a no-op.
+  async onAgentArtifact(
+    run: { runId: string; organizationSlug: string },
+    output: FindExistingOrdinancesOutput,
+  ): Promise<void> {
+    const agentRun = await this.client.agentRun.findUnique({
+      where: { id: run.runId },
+      select: { createdAt: true, organizationSlug: true },
+    })
+    if (!agentRun) {
+      throw new Error(`no agent run ${run.runId} to persist an ordinance for`)
+    }
+    // The org is the row's, not the input's: a run whose stored input names
+    // another org is a bug upstream, and writing its record under that org
+    // would hand one org another org's code.
+    if (agentRun.organizationSlug !== run.organizationSlug) {
+      throw new Error(
+        `run ${run.runId} belongs to org ${agentRun.organizationSlug}, ` +
+          `not ${run.organizationSlug}`,
+      )
+    }
+    const artifact = findExistingOrdinancesArtifact(output, {
+      runId: run.runId,
+      organizationSlug: agentRun.organizationSlug,
+      generatedAt: formatISO(new Date()),
+    })
+    await this.persistRecord(
+      {
+        runId: run.runId,
+        organizationSlug: agentRun.organizationSlug,
+        createdAt: agentRun.createdAt,
+        agentRunId: run.runId,
+        experimentRunId: null,
+      },
+      artifact,
+    )
+  }
+
   private async persistRecord(
-    run: ExperimentRun,
+    source: ProducingRun,
     artifact: OrdinanceArtifact,
-    artifactBucket: string,
-    artifactKey: string,
   ): Promise<void> {
     // An artifactKey pointing at another run's or org's artifact must never
     // write this org's record, so refuse to persist unless the artifact was
     // generated for exactly this run and org.
-    if (artifact.organization_slug !== run.organizationSlug) {
+    if (artifact.organization_slug !== source.organizationSlug) {
       throw new Error(
         `artifact org ${artifact.organization_slug} does not match ` +
-          `run org ${run.organizationSlug}`,
+          `run org ${source.organizationSlug}`,
       )
     }
     // the experiment contract sanctions 'unknown' when the runner env lacks
     // RUN_ID; only a concrete mismatching id indicates a mispointed artifact
     if (
       artifact.generated_for_run_id !== 'unknown' &&
-      artifact.generated_for_run_id !== run.runId
+      artifact.generated_for_run_id !== source.runId
     ) {
       throw new Error(
         `artifact run ${artifact.generated_for_run_id} does not match ` +
-          `run ${run.runId}`,
+          `run ${source.runId}`,
       )
     }
 
     await this.client.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${ORDINANCE_PERSIST_ADVISORY_LOCK_KEY}::integer, hashtext(${run.organizationSlug})::integer)`
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${ORDINANCE_PERSIST_ADVISORY_LOCK_KEY}::integer, hashtext(${source.organizationSlug})::integer)`
       const existing = await tx.ordinanceCodeRecord.findUnique({
-        where: { organizationSlug: run.organizationSlug },
-        include: { experimentRun: { select: { createdAt: true } } },
+        where: { organizationSlug: source.organizationSlug },
+        include: {
+          agentRun: { select: { createdAt: true } },
+          experimentRun: { select: { createdAt: true } },
+        },
       })
 
-      // SQS redelivery replays a result the record already reflects.
-      if (existing?.experimentRunId === run.runId) return
-
-      // An older run's late result must never overwrite what a newer run
-      // already verified. Compare dispatch times run-to-run — verifiedAt is
-      // agent-authored content time and lives on a different clock (the FK is
-      // SetNull, so a pruned producing run simply allows the write).
-      const producingRunCreatedAt = existing?.experimentRun?.createdAt
+      // A redelivery, or a second onArtifact, replays a result the record
+      // already reflects. Checked on the run id alone, not on which column
+      // holds it: a revert-era write leaves the other engine's link set too.
       if (
         existing &&
-        producingRunCreatedAt &&
-        isBefore(run.createdAt, producingRunCreatedAt)
+        (existing.agentRunId === source.runId ||
+          existing.experimentRunId === source.runId)
+      ) {
+        return
+      }
+
+      // An older run’s late result must never overwrite what a newer run
+      // already verified. Compare dispatch times run-to-run — verifiedAt is
+      // agent-authored content time and lives on a different clock (the FKs are
+      // SetNull, so a pruned producing run simply allows the write).
+      const producingRun = existing ? laterProducingRun(existing) : null
+      if (
+        existing &&
+        producingRun &&
+        isBefore(source.createdAt, producingRun.createdAt)
       ) {
         this.logger.info(
           {
-            runId: run.runId,
-            organizationSlug: run.organizationSlug,
-            runCreatedAt: run.createdAt,
-            recordRunCreatedAt: producingRunCreatedAt,
+            runId: source.runId,
+            organizationSlug: source.organizationSlug,
+            runCreatedAt: source.createdAt,
+            recordRunCreatedAt: producingRun.createdAt,
           },
           'ordinance persist skipped: run older than current record',
         )
@@ -194,11 +298,11 @@ export class OrdinanceCodePersistService extends createPrismaBase(
       // that actually found the code.
       if (existing?.codeFound && !artifact.code_found) {
         const supersededNote =
-          `run ${run.runId} at ${artifact.generated_at} concluded ` +
+          `run ${source.runId} at ${artifact.generated_at} concluded ` +
           `${artifact.data_quality}; record retained`
         if (existing.supersededNote === supersededNote) return
         await tx.ordinanceCodeRecord.update({
-          where: { organizationSlug: run.organizationSlug },
+          where: { organizationSlug: source.organizationSlug },
           data: { supersededNote },
         })
         return
@@ -212,18 +316,23 @@ export class OrdinanceCodePersistService extends createPrismaBase(
         place: artifact.jurisdiction.place,
         state: artifact.jurisdiction.state,
         verifiedEvidence: artifact.jurisdiction.verified_evidence,
-        artifactBucket,
-        artifactKey,
+        artifactBucket: source.artifactBucket ?? null,
+        artifactKey: source.artifactKey ?? null,
         // Clamp to now: an agent-authored future timestamp must not freeze the
         // org out of its refresh cycle by pushing verifiedAt past every cutoff.
         verifiedAt: min([parseISO(artifact.generated_at), new Date()]),
-        experimentRunId: run.runId,
+        // Exactly one engine's link survives a write: a revert-era build writes
+        // experimentRunId and leaves agentRunId alone, so naming this run's own
+        // column and clearing the other is what keeps every reader pointed at
+        // the run that actually wrote this record.
+        agentRunId: source.agentRunId,
+        experimentRunId: source.experimentRunId,
         supersededNote: null,
       }
 
       await tx.ordinanceCodeRecord.upsert({
-        where: { organizationSlug: run.organizationSlug },
-        create: { organizationSlug: run.organizationSlug, ...data },
+        where: { organizationSlug: source.organizationSlug },
+        create: { organizationSlug: source.organizationSlug, ...data },
         update: data,
       })
     })
