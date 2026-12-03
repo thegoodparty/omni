@@ -131,22 +131,22 @@ jobs:
       - name: Rerun the Check for the PR's Current Commit
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_path }}
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
+          event="$GITHUB_EVENT_PATH"
           # A review belongs to exactly one PR: one is the normal answer, so take one. The
           # whole relay is then about fifty API calls and minutes of waiting, not hundreds.
           numbers=$(jq -r --arg repo "$repo" '
             .workflow_run
             | (.pull_requests // [])[]
             | select(.base.ref == "main" and .base.repo.full_name == $repo)
-            | .number' "$EVENT" | sort -un | head -1)
+            | .number' "$event" | sort -un | head -1)
           if [ -z "$numbers" ]; then
             # Review runs do not always carry pull_requests. The head repo and branch name
             # the PR exactly, fork included; every fact below still comes from the API.
-            owner=$(jq -r '.workflow_run.head_repository.owner.login // empty' "$EVENT")
-            branch=$(jq -r '.workflow_run.head_branch // empty' "$EVENT")
+            owner=$(jq -r '.workflow_run.head_repository.owner.login // empty' "$event")
+            branch=$(jq -r '.workflow_run.head_branch // empty' "$event")
             [ -n "$owner" ] && [ -n "$branch" ] || exit 0
             numbers=$(gh api --method GET "repos/$repo/pulls" \
               -f state=open -f head="$owner:$branch" -F per_page=10 \
