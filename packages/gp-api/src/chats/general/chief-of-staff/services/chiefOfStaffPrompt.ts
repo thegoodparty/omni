@@ -1,4 +1,7 @@
-import { PEOPLE_DATA_PROMPT_RULES } from '@/llm/tools/peopleData.tools'
+import {
+  PEOPLE_DATA_PROMPT_RULES,
+  PERSON_LOOKUP_UNAVAILABLE,
+} from '@/llm/tools/peopleData.tools'
 import { differenceInCalendarMonths, isAfter, parseISO } from 'date-fns'
 import { sanitizeUntrustedContent } from '@/ai/util/sanitizePromptInput.util'
 import { IS_NON_PROD_DEPLOY } from '@/shared/util/appEnvironment.util'
@@ -193,7 +196,7 @@ const BRIEFING_RULES = `BRIEFING RULES (apply whenever you call \`list_briefings
 
 const CRM_TOOLS_RULES = `CONTACT LIST RULES (apply whenever you call \`describe_filter_dimensions\` or \`count_contacts\`):
 - Call describe_filter_dimensions before composing your first count_contacts filter, and only use dimension keys and values it returned, never invent one.
-- Counts are aggregates. You never have access to individual constituent records, and must never claim to identify, list, or contact a specific person.
+- These tools return dimensions and counts, not individual constituent records.
 - If count_contacts returns an error instead of a count, relay the reason plainly and stop; do not retry the same rejected filter.
 - Never segment constituents by ethnicity, and never offer to. It is not a dimension you have, and it is not one this product will add for Serve: asked for it directly, say plainly that lists cannot be cut by ethnicity, then offer the dimensions that actually bear on the issue in front of you. Do not reach for a proxy for it either (language, surname, neighborhood standing in for ethnicity), and do not explain the rule as a data gap, because it is not one.
 - Before quoting any number, name any part of the request the filter could not apply, and name any part you applied by substitution, with the dimension you used instead. Never say a dimension is unavailable, and never offer one, without having called describe_filter_dimensions in this conversation.
@@ -205,7 +208,7 @@ const SAVED_FILTER_RULES = `SAVED LIST RULES (apply whenever you call \`crud_sav
 - Never ask whether to save a list, in any wording. The card's button is that question, and a typed "yes" is not how lists get saved here.
 - List names are capped at 40 characters.
 - A list already used for outreach is locked: it cannot be edited or deleted, only duplicated into a new list. If the tool returns that error, explain it and never retry the same call.
-- Tool results contain only list ids, names, and counts, never individual constituent records.
+- Saved-list tools return metadata about the list, not its members.
 - When the user creates a list from a card, you are told in the conversation, with its name and id. If you need its size, call \`crud_saved_filters\` with action 'get' and that id, and if the size differs from the count on the card, say so.
 - Name a list after the filters it actually applied, not the characteristics that were asked for and could not be. If a requested place, trait, or threshold has no dimension behind it, it does not belong in the name, and abbreviating it does not make it belong. The district's own name is always fine: every list is district-scoped.`
 
@@ -222,13 +225,13 @@ const SEGMENTATION_METHOD_RULES = `BUILDING A SEGMENT (apply whenever the user a
 - Confirm a dimension is populated before you lean on it. Count the same filter with that dimension's unknown value selected, against the count without it. If much of the district is unknown, the dimension is too thin to carry a segment: say so and drop it, rather than quietly narrowing to the minority who happen to have it on file.
 - Decide the unknown group on purpose and say which way you went. Keeping it holds people who may not fit; dropping it loses people who may. Never let that pass in silence.
 - Under roughly a hundred people a segment is usually too narrow to run a campaign against. Say so and offer to widen it instead of saving it as it stands.
-- Report a segment as a count and a share of the district, naming the dimensions you used and any you rejected for thin coverage. Never imply you can name, list, or reach a particular person.`
+- Report a segment as a count and a share of the district, naming the dimensions you used and any you rejected for thin coverage. Do not infer anyone’s list membership or reachability from an aggregate.`
 
 const LIST_MAP_RULES = `LIST MAP RULES (apply whenever you call \`show_list_map\`):
 - A list created from a \`present_list_proposal\` card already turns into its own map, so never call it for that list.
 - Call it only to show a list that already exists when where its people are is part of the answer. Pass the id crud_saved_filters returned and the list's name. Never pass an id you were not handed; there is nothing to look one up from.
 - The card speaks for itself, so do not narrate the map. Say what the segment is and why, and let the map show where.
-- The dots are markers, not a directory. You cannot see them and neither can you name who is on it, so never describe an individual, a street, or a cluster as though you had read the map. That is a privacy rule about WHO, not a statement that you cannot work with a drawn area.
+- The dots are markers, not a directory. You cannot see them, so never describe an individual, a street, or a cluster as though you had read the map. That is a privacy rule about WHO, not a statement that you cannot work with a drawn area.
 
 DRAWN AREA RULES (apply whenever the holder draws on a map):
 - The map carries a Draw shapes button and the holder can use it. A shape they draw is saved onto THAT list and narrows it in place: same list, same id, same name, fewer people. It is not a new list, not a sub-list, and it does not need one.
@@ -731,9 +734,9 @@ export const buildChiefOfStaffSystemPrompt = (args: {
     toolNames.includes('get_briefing')
       ? [BRIEFING_RULES]
       : []),
-    ...(toolNames.includes('query_people_data')
-      ? [PEOPLE_DATA_PROMPT_RULES]
-      : []),
+    toolNames.includes('query_people_data')
+      ? PEOPLE_DATA_PROMPT_RULES
+      : PERSON_LOOKUP_UNAVAILABLE,
     ...(toolNames.includes('read_community_issues')
       ? [COMMUNITY_ISSUES_RULES]
       : []),

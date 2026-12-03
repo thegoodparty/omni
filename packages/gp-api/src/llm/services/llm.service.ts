@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common'
 import { isPrivatePeopleTool } from '../tools/peopleDataReceipt'
+import { isRecord } from '../tools/util/isRecord.util'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import {
   generateObject as realGenerateObject,
@@ -646,8 +647,20 @@ export class LlmService {
             // stream) — log them so a mid-generation provider failure is not
             // silently lost.
             onError: (event) => {
+              const status =
+                hasPrivatePeopleTools && isRecord(event.error)
+                  ? [event.error.status, event.error.statusCode].find(
+                      (value) =>
+                        typeof value === 'number' &&
+                        Number.isInteger(value) &&
+                        value >= 100 &&
+                        value < 600,
+                    )
+                  : undefined
               const error = hasPrivatePeopleTools
-                ? new Error('Model generation failed')
+                ? Object.assign(new Error('Model generation failed'), {
+                    ...(status !== undefined && { status }),
+                  })
                 : event.error
               this.logger.error(
                 { err: error, userId, model: currentModel },

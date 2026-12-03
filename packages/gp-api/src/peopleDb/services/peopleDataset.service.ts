@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, NotFoundException } from '@nestjs/common'
 import { SERVE_IMPORT_CONTACTS_FLAG } from '@goodparty_org/contracts'
 import { FeaturesService } from '@/features/services/features.service'
 import { PositionsService } from '@/electionDb/positions/positions.service'
@@ -61,7 +61,13 @@ export class PeopleDatasetService {
           )?.district?.id
         : null)
     if (!districtId) return null
-    const district = await this.districts.findDistrictById(districtId)
+    const district = await this.districts
+      .findDistrictById(districtId)
+      .catch((error) => {
+        if (error instanceof NotFoundException) return null
+        throw error
+      })
+    if (!district) return null
     const [base, includeOverlay] = await Promise.all([
       this.resolveBase(organization),
       product === 'serve' && this.shouldJoinOverlay(organization),

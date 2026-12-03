@@ -17,12 +17,8 @@ export class PeopleDataService {
     private readonly client: PeopleDbxStatementClient,
   ) {}
 
-  async scope(organizationSlug: string, mode?: PeopleDataScope['mode']) {
-    try {
-      return await this.datasets.resolveAgentScope(organizationSlug, mode)
-    } catch {
-      return null
-    }
+  scope(organizationSlug: string, mode?: PeopleDataScope['mode']) {
+    return this.datasets.resolveAgentScope(organizationSlug, mode)
   }
 
   query(scope: PeopleDataScope | null, sql: string, signal?: AbortSignal) {

@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
+import { NotFoundException } from '@nestjs/common'
 import { SERVE_IMPORT_CONTACTS_FLAG } from '@goodparty_org/contracts'
 import type { FeaturesService } from '@/features/services/features.service'
 import type { PositionsService } from '@/electionDb/positions/positions.service'
 import type { PrismaService } from '@/prisma/prisma.service'
 import type { ElectionDistrictService } from './electionDistrict.service'
+import { PeopleDataService } from './peopleData.service'
 import {
   PeopleDatasetService,
   SERVE_CONSUMER_DATA_FLAG,
@@ -200,5 +202,38 @@ describe('PeopleDatasetService.resolveAgentScope', () => {
       service.resolveAgentScope(organization.slug, product),
     ).resolves.toBeNull()
     expect(findDistrictById).not.toHaveBeenCalled()
+  })
+})
+
+describe('PeopleDataService.scope', () => {
+  it('returns no scope for a missing organization', async () => {
+    const { service, findUnique } = setup([])
+    findUnique.mockResolvedValue(null)
+    const people = new PeopleDataService(service, {} as never)
+
+    await expect(people.scope(ORG.slug, 'serve')).resolves.toBeNull()
+  })
+
+  it('returns no scope when the district mapping no longer exists', async () => {
+    const { service, findUnique, findDistrictById } = setup([])
+    findUnique.mockResolvedValue({
+      ...ORG,
+      electedOffice: { winSource: null },
+    })
+    findDistrictById.mockRejectedValue(
+      new NotFoundException('missing district'),
+    )
+    const people = new PeopleDataService(service, {} as never)
+
+    await expect(people.scope(ORG.slug, 'serve')).resolves.toBeNull()
+  })
+
+  it('propagates a scope infrastructure failure instead of denying access', async () => {
+    const { service, findUnique } = setup([])
+    const error = new Error('synthetic lookup failure')
+    findUnique.mockRejectedValue(error)
+    const people = new PeopleDataService(service, {} as never)
+
+    await expect(people.scope(ORG.slug, 'serve')).rejects.toBe(error)
   })
 })

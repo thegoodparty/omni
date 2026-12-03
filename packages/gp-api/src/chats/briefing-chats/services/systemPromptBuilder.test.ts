@@ -6,6 +6,7 @@ import {
   AnnotationResourceType,
 } from '../../../generated/prisma'
 import { BriefingSchema } from '@/chats/briefing-chats/types/briefing.schema'
+import { PERSON_LOOKUP_UNAVAILABLE } from '@/llm/tools/peopleData.tools'
 import type { HighlightSnippet } from './extractHighlight'
 import { guardrailLine } from '@/chats/general/services/guardrailLines'
 import { SUPPORT_EMAIL } from '@/chats/general/product-knowledge/productKnowledgePrompt'
@@ -288,12 +289,14 @@ describe('buildSystemPrompt', () => {
       ...baseArgs,
       availableToolNames: ['get_artifacts', 'query_people_data'],
     })
-    expect(withPeople).toContain('Do not copy any nonpublic people data')
+    expect(withPeople).toContain('PEOPLE DATA RULES:')
+    expect(withPeople).not.toContain(PERSON_LOOKUP_UNAVAILABLE)
     const without = buildSystemPrompt({
       ...baseArgs,
       availableToolNames: ['get_artifacts'],
     })
-    expect(without).not.toContain('Do not copy any nonpublic people data')
+    expect(without).not.toContain('PEOPLE DATA RULES:')
+    expect(without).toContain(PERSON_LOOKUP_UNAVAILABLE)
   })
 
   describe('web_search rules block', () => {

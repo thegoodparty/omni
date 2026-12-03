@@ -23,10 +23,12 @@ Chat and background agents use the same TypeScript `query_people_data` and
 organization, district and base mart; missing district data is not permission
 to read the state. The model may name only `people_data` and product-visible
 columns. The server reconstructs a flat read-only SELECT over its own fixed
-projection and bound jurisdiction. A single row is a valid read; there is no
-mandatory aggregate or count. The existing gp-api identity executes a bounded
-statement with a warehouse timeout. There are no grant changes. Describe uses
-the selected mart's metadata without reading rows or satisfying any data gate.
+projection and bound jurisdiction. A single product-visible row is a valid
+read. Neither rows nor counts over this projection have a small-count floor
+or require aggregation; this replaces the parsed-count floor. The existing
+gp-api identity executes a bounded statement with a warehouse timeout. There
+are no grant changes. Describe uses the selected mart's metadata without
+reading rows or satisfying any data gate.
 
 Product features that use hidden score columns get fixed district aggregates
 with coverage floors, not a second model-authored SQL interface. Only that

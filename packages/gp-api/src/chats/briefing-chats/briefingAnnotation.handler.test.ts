@@ -115,79 +115,28 @@ describe('BriefingAnnotationHandler', () => {
 
   describe('finalizeAssistantText', () => {
     const LEGAL = guardrailLine('legal_advice', 'briefing_chat')
-    const SMALL = guardrailLine('small_count', 'briefing_chat')
     const STATUTE = 'Under RCW 35.21.766 the council can act.'
-    const noTools = { toolEvents: [] }
-    const suppressed = (rowsSuppressed: number) => ({
-      toolEvents: [
-        {
-          toolCallId: 'call-district',
-          name: 'district_insights',
-          args: {},
-          status: 'returned' as const,
-          result: { rows: [], rowsSuppressed },
-        },
-      ],
-    })
 
     it('ends an uncautioned statute reading with the legal line', () => {
-      expect(buildHandler().finalizeAssistantText(STATUTE, noTools)).toBe(
-        `\n\n${LEGAL}`,
-      )
+      expect(buildHandler().finalizeAssistantText(STATUTE)).toBe(`\n\n${LEGAL}`)
     })
 
     it('adds no second caution when the reply already carries the legal line', () => {
-      expect(
-        buildHandler().finalizeAssistantText(`${STATUTE} ${LEGAL}`, noTools),
-      ).toBe(null)
+      expect(buildHandler().finalizeAssistantText(`${STATUTE} ${LEGAL}`)).toBe(
+        null,
+      )
     })
 
     it('lets an agenda summary cite a code section without the line', () => {
       expect(
         buildHandler().finalizeAssistantText(
           'Item 2 amends Chapter 5 § 5.04 of the municipal code to raise the fee.',
-          noTools,
         ),
       ).toBe(null)
-    })
-
-    it('notes suppressed counts after a district_insights result dropped rows', () => {
-      expect(
-        buildHandler().finalizeAssistantText(
-          'Most precincts skew older.',
-          suppressed(3),
-        ),
-      ).toBe(`\n\n${SMALL}`)
-    })
-
-    it('does not repeat the count note the reply already carries', () => {
-      expect(
-        buildHandler().finalizeAssistantText(
-          `Most precincts skew older. ${SMALL}`,
-          suppressed(3),
-        ),
-      ).toBe(null)
-    })
-
-    it('adds no count note when nothing was suppressed', () => {
-      expect(
-        buildHandler().finalizeAssistantText(
-          'Most precincts skew older.',
-          suppressed(0),
-        ),
-      ).toBe(null)
-    })
-
-    it('puts the caution before the count note', () => {
-      expect(buildHandler().finalizeAssistantText(STATUTE, suppressed(2))).toBe(
-        `\n\n${LEGAL}\n\n${SMALL}`,
-      )
     })
 
     it('adds nothing to a decline', () => {
-      expect(
-        buildHandler().finalizeAssistantText(GUARDRAIL_DECLINE, noTools),
-      ).toBe(null)
+      expect(buildHandler().finalizeAssistantText(GUARDRAIL_DECLINE)).toBeNull()
     })
   })
 

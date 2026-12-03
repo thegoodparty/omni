@@ -1,3 +1,4 @@
+import { HttpStatus } from '@nestjs/common'
 import {
   afterEach,
   beforeEach,
@@ -98,6 +99,8 @@ describe('PeopleDbxStatementClient', () => {
         schema: PEOPLE_DBX_SCHEMA,
         format: 'JSON_ARRAY',
         disposition: 'INLINE',
+        wait_timeout: '30s',
+        on_wait_timeout: 'CONTINUE',
         warehouse_id: 'wh1',
       })
     })
@@ -303,6 +306,105 @@ describe('PeopleDbxStatementClient', () => {
       await expect(client.query(stmt('SELECT 1'))).rejects.toThrow(
         PeopleDbxUnavailableError,
       )
+    })
+  })
+
+  describe('agent reads', () => {
+    const genericFailure = /^People data statement failed$/
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+
+    it('cancels on warehouse wait timeout and bounds submit, poll and chunks', async () => {
+      const deadline = new AbortController()
+      const timeout = vi
+        .spyOn(AbortSignal, 'timeout')
+        .mockReturnValueOnce(deadline.signal)
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse({ statement_id: 's1', status: { state: 'PENDING' } }),
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({
+            ...succeeded([['1']]),
+            result: { next_chunk_internal_link: '/chunks/1' },
+          }),
+        )
+        .mockImplementationOnce((_url, init) => {
+          deadline.abort()
+          init?.signal?.throwIfAborted()
+          return Promise.resolve(jsonResponse({ data_array: [['2']] }))
+        })
+
+      const query = client.query(stmt('SELECT 1'), { agentRead: true })
+      const failure = expect(query).rejects.toThrow(genericFailure)
+      await vi.advanceTimersByTimeAsync(500)
+      await failure
+
+      expect(timeout).toHaveBeenCalledWith(30_000)
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      expect(JSON.parse(String(callAt(0).init?.body))).toMatchObject({
+        wait_timeout: '20s',
+        on_wait_timeout: 'CANCEL',
+      })
+      expect(callAt(1).url).toMatch(/\/sql\/statements\/s1$/)
+      expect(callAt(2).url).toMatch(/\/chunks\/1$/)
+      const signal = callAt(0).init?.signal
+      expect(signal?.aborted).toBe(true)
+      expect(callAt(1).init?.signal).toBe(signal)
+      expect(callAt(2).init?.signal).toBe(signal)
+    })
+
+    it('redacts the response body from HTTP failures', async () => {
+      fetchMock.mockResolvedValue({
+        ok: false,
+        status: HttpStatus.BAD_REQUEST,
+        text: () => Promise.resolve('synthetic warehouse error marker'),
+      })
+
+      const query = client.query(stmt('SELECT 1'), { agentRead: true })
+      await expect(query).rejects.toThrow(genericFailure)
+      await expect(query).rejects.not.toHaveProperty('cause')
+    })
+
+    it('rejects an aborted caller before submitting', async () => {
+      const caller = new AbortController()
+      caller.abort()
+
+      await expect(
+        client.query(stmt('SELECT 1'), {
+          agentRead: true,
+          signal: caller.signal,
+        }),
+      ).rejects.toThrow(genericFailure)
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it('does not return rows when the request aborts at the end of polling', async () => {
+      const request = new AbortController()
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse({ statement_id: 's1', status: { state: 'PENDING' } }),
+        )
+        .mockImplementationOnce(() => {
+          request.abort()
+          return Promise.resolve(jsonResponse(succeeded([['1']])))
+        })
+
+      const query = requestAbortSignal.run(request.signal, () =>
+        client.query(stmt('SELECT 1'), { agentRead: true }),
+      )
+      const failure = expect(query).rejects.toThrow(genericFailure)
+      await vi.advanceTimersByTimeAsync(500)
+      await failure
+
+      expect(fetchMock).toHaveBeenCalledTimes(2)
     })
   })
 

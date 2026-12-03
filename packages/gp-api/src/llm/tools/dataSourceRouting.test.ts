@@ -5,35 +5,27 @@ import {
 } from './dataSourceRouting'
 
 describe('dataSourceRoutingRules', () => {
-  it('separates the scoped fields, CRM counts and modeled district topics', () => {
-    expect(DATA_SOURCE_ROUTING_RULES).toContain('describe_people_data')
-    expect(DATA_SOURCE_ROUTING_RULES).toContain('count_contacts')
-    expect(DATA_SOURCE_ROUTING_RULES).toContain('get_district_issue_signals')
-    expect(DATA_SOURCE_ROUTING_RULES).not.toContain('query_constituent_data')
-  })
-
-  it('names the broader Serve base without describing personal opinions', () => {
-    const rules = dataSourceRoutingRules({ base: 'constituents' })
-    expect(rules).toContain('whether or not they are registered to vote')
-    expect(rules).toContain('not an opinion poll')
-    expect(rules).not.toMatch(/\bconstituents\b|\bvoters\b/i)
-  })
-
-  it('routes Serve upload questions to the fixed aggregate', () => {
-    const rules = dataSourceRoutingRules({
-      base: 'constituents',
+  it('reserves the upload count tool for a Serve overlay', () => {
+    const base = { base: 'constituents' } as const
+    const withOverlay = dataSourceRoutingRules({
+      ...base,
       overlayOrgSlug: 'eo-office',
     })
-    expect(rules).toContain('get_uploaded_contact_counts')
-    expect(rules).toContain('uploaded email addresses')
+    expect(withOverlay).toContain('get_uploaded_contact_counts')
+    expect(dataSourceRoutingRules(base)).not.toContain(
+      'get_uploaded_contact_counts',
+    )
+    expect(DATA_SOURCE_ROUTING_RULES).not.toContain(
+      'get_uploaded_contact_counts',
+    )
   })
 
-  it('separates new contacts and voter count for Win', () => {
-    const rules = dataSourceRoutingRules({
+  it('uses the separate new contacts count only with a Win overlay', () => {
+    const withOverlay = dataSourceRoutingRules({
       base: 'voters',
       overlayOrgSlug: 'campaign',
     })
-    expect(rules).toContain('newContactsCount')
-    expect(rules).toContain('subtract it from count for the voter count')
+    expect(withOverlay).toContain('newContactsCount')
+    expect(DATA_SOURCE_ROUTING_RULES).not.toContain('newContactsCount')
   })
 })

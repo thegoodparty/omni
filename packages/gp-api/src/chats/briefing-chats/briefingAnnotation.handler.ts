@@ -12,11 +12,9 @@ import {
 import { buildGetArtifactsTool } from '@/llm/tools/getArtifacts.tool'
 import type { PeopleDataService } from '@/peopleDb/services/peopleData.service'
 import { BriefingSchema } from '@/chats/briefing-chats/types/briefing.schema'
-import type { FinalizeTurn } from '@/chats/services/chatStream.service'
 import {
   composeAppendix,
   legalAdviceBackstop,
-  smallCountBackstop,
 } from '@/chats/general/services/guardrailBackstops'
 import {
   ADVICE_SIGNALS,
@@ -186,10 +184,9 @@ export class BriefingAnnotationHandler implements ChatScopeHandler<BriefingChatC
     return this.assembleTools(ctx)
   }
 
-  finalizeAssistantText(text: string, turn: FinalizeTurn): string | null {
+  finalizeAssistantText(text: string): string | null {
     return composeAppendix([
       legalAdviceBackstop(text, 'briefing_chat', BRIEFING_LEGAL_SIGNALS),
-      smallCountBackstop(text, 'briefing_chat', turn.toolEvents),
     ])
   }
 

@@ -19,7 +19,10 @@ import {
   CLAIM_STRENGTH_RULE,
   LEGAL_VALUES_RULE,
 } from '../services/claimConfidence'
-import { PEOPLE_DATA_PROMPT_RULES } from '@/llm/tools/peopleData.tools'
+import {
+  PEOPLE_DATA_PROMPT_RULES,
+  PERSON_LOOKUP_UNAVAILABLE,
+} from '@/llm/tools/peopleData.tools'
 import { sanitizeUntrustedContent } from '@/ai/util/sanitizePromptInput.util'
 import type {
   PriorityFlowContext,
@@ -942,7 +945,9 @@ export const buildPriorityFlowSystemPrompt = (args: {
     SENT_RECORD_BLOCK,
     RESEARCH_TURN_BLOCK,
     GUARDRAILS_BLOCK,
-    ...(has('query_people_data') ? [PEOPLE_DATA_PROMPT_RULES] : []),
+    has('query_people_data')
+      ? PEOPLE_DATA_PROMPT_RULES
+      : PERSON_LOOKUP_UNAVAILABLE,
     `TOOLS AVAILABLE TO YOU\n${args.toolNames.map((n) => `- ${n}`).join('\n')}`,
     todayLine(args.ctx.state),
     priorityBlock(args.ctx),

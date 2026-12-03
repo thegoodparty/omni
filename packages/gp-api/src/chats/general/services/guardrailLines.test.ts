@@ -20,7 +20,6 @@ const ASSIGNMENTS: Record<GuardrailId, readonly GuardrailChat[]> = {
   handoff_draft: ['chief_of_staff'],
   legal_advice: GUARDRAIL_CHATS,
   professional_advice: GUARDRAIL_CHATS,
-  small_count: GUARDRAIL_CHATS,
 }
 
 describe('guardrailLine', () => {

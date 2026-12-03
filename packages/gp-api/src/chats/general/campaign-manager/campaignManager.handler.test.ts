@@ -1568,19 +1568,7 @@ describe('CampaignManagerHandler.maybeCannedReply', () => {
 })
 
 describe('CampaignManagerHandler.finalizeAssistantText (backstop)', () => {
-  const SMALL_COUNT_LINE = guardrailLine('small_count', 'campaign_assistant')
   const noTools = { toolEvents: [] }
-  const suppressed = (rowsSuppressed: number) => ({
-    toolEvents: [
-      {
-        toolCallId: 'call-data',
-        name: 'query_constituent_data',
-        args: {},
-        status: 'returned' as const,
-        result: { rows: [], rowsSuppressed },
-      },
-    ],
-  })
 
   it('adds the legal line when the shared check fires', () => {
     const answer =
@@ -1601,46 +1589,6 @@ describe('CampaignManagerHandler.finalizeAssistantText (backstop)', () => {
         ctxWith({}),
       ),
     ).toBeNull()
-  })
-
-  it('adds the small-count line when a data result reports suppressed rows', () => {
-    expect(
-      buildHandler().finalizeAssistantText(
-        'Voters under 30 lean toward the levy.',
-        suppressed(2),
-        ctxWith({}),
-      ),
-    ).toBe(`\n\n${SMALL_COUNT_LINE}`)
-  })
-
-  it('adds nothing when the data result suppressed no rows', () => {
-    expect(
-      buildHandler().finalizeAssistantText(
-        'Voters under 30 lean toward the levy.',
-        suppressed(0),
-        ctxWith({}),
-      ),
-    ).toBeNull()
-  })
-
-  it('adds nothing when the model already wrote the small-count line', () => {
-    expect(
-      buildHandler().finalizeAssistantText(
-        `Voters under 30 lean toward the levy. ${SMALL_COUNT_LINE}`,
-        suppressed(2),
-        ctxWith({}),
-      ),
-    ).toBeNull()
-  })
-
-  it('stacks the legal line before the small-count line', () => {
-    expect(
-      buildHandler().finalizeAssistantText(
-        'Under RCW 42.17A.405 that contribution is over the limit.',
-        suppressed(1),
-        ctxWith({}),
-      ),
-    ).toBe(`\n\n${LEGAL_LINE}\n\n${SMALL_COUNT_LINE}`)
   })
 })
 

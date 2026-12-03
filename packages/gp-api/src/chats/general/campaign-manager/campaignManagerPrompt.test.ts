@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { SOCIAL_PURPOSE_VALUES } from '@goodparty_org/contracts'
+import { PERSON_LOOKUP_UNAVAILABLE } from '@/llm/tools/peopleData.tools'
 import { StrategicLandscapeFailedReasonSchema } from '@/campaignStrategy/schemas/strategicLandscape.schema'
 import {
   buildCampaignManagerSystemPrompt,
@@ -716,24 +717,32 @@ describe('buildCampaignManagerSystemPrompt', () => {
     expect(prompt).toContain('has not been generated yet')
   })
 
-  it('advertises the scoped tools only when authorized', () => {
-    expect(buildCampaignManagerSystemPrompt(ctx())).not.toContain(
-      'query_people_data',
-    )
-    const on = buildCampaignManagerSystemPrompt(
-      ctx({
-        peopleScope: {
-          mode: 'win',
-          base: 'voters',
-          state: 'CA',
-          districtType: 'City',
-          districtName: 'EXAMPLE',
-        },
-      }),
-    )
+  it('advertises scoped reads only with scope and a registered row tool', () => {
+    const peopleTools = ['query_people_data', 'describe_people_data']
+    const scoped = ctx({
+      peopleScope: {
+        mode: 'win',
+        base: 'voters',
+        state: 'CA',
+        districtType: 'City',
+        districtName: 'EXAMPLE',
+      },
+    })
+    const on = buildCampaignManagerSystemPrompt(scoped, peopleTools)
     expect(on).toContain('query_people_data')
     expect(on).toContain('describe_people_data')
-    expect(on).toContain('Do not copy any nonpublic people data')
+    expect(on).toContain('PEOPLE DATA RULES:')
+    expect(on).not.toContain(PERSON_LOOKUP_UNAVAILABLE)
+
+    for (const off of [
+      buildCampaignManagerSystemPrompt(ctx(), peopleTools),
+      buildCampaignManagerSystemPrompt(scoped),
+    ]) {
+      expect(off).not.toContain('query_people_data')
+      expect(off).not.toContain('describe_people_data')
+      expect(off).not.toContain('PEOPLE DATA RULES:')
+      expect(off).toContain(PERSON_LOOKUP_UNAVAILABLE)
+    }
   })
 
   it('advertises the CRM contact tools only when they are registered', () => {

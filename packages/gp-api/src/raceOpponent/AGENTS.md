@@ -116,9 +116,11 @@ The chain's agents live next to this module: `raceOpponentCollectionAgent/`,
 are web-tools-only. Actions has no web tools. It uses
 `get_district_issue_signals` for modeled topic evidence: one predetermined
 aggregate over the authorized Win district, returning only covered topics and
-threshold pairs that pass the cell-size floor. If either threshold is
-suppressed the card stays numberless. The model cannot name the
-underlying columns or use its input's district fields to widen the read.
+threshold pairs that pass the cell-size floor. A threshold share is the share
+of active voter records clearing a modeled cutoff, not a share who hold the
+view. If either threshold is suppressed the card stays numberless. The model
+cannot name the underlying columns or use its input's district fields to
+widen the read.
 Only the fixed aggregate counts as evidence; numberless cards
 can still use the existing no-district or no-coverage carve-outs.
 

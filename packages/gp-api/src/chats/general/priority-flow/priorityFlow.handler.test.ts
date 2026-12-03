@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BadRequestException, NotFoundException } from '@nestjs/common'
+import { PERSON_LOOKUP_UNAVAILABLE } from '@/llm/tools/peopleData.tools'
 import {
   HIGH_CONFIDENCE_MIN_REPLIES,
   HIGH_CONFIDENCE_MIN_SHARE,
@@ -40,6 +41,7 @@ import {
 import { PriorityFlowOutreachService } from './services/priorityFlowOutreach.service'
 import { HELD_BACK_NOTE } from '../chat-tools/readOutreachFeedback.tool'
 import {
+  buildPriorityFlowSystemPrompt,
   PRIORITY_CIVIC_PANEL_LEAD,
   SHORT_CIVIC_PANEL_WARNING,
 } from './priorityFlow.prompt'
@@ -471,6 +473,21 @@ describe('PriorityFlowHandler', () => {
       expect(withCrm).toContain(section)
       expect(without).not.toContain(section)
     }
+  })
+
+  it('gates scoped person lookup independently of outreach counts', () => {
+    const ctx = baseCtx()
+    const crmTools = ['describe_filter_dimensions', 'count_contacts']
+    const without = buildPriorityFlowSystemPrompt({ ctx, toolNames: crmTools })
+    const withPeople = buildPriorityFlowSystemPrompt({
+      ctx,
+      toolNames: [...crmTools, 'query_people_data', 'describe_people_data'],
+    })
+
+    expect(withPeople).toContain('PEOPLE DATA RULES:')
+    expect(withPeople).not.toContain(PERSON_LOOKUP_UNAVAILABLE)
+    expect(without).not.toContain('PEOPLE DATA RULES:')
+    expect(without).toContain(PERSON_LOOKUP_UNAVAILABLE)
   })
 
   it('holds claims and legal readings to the shared confidence rules', () => {

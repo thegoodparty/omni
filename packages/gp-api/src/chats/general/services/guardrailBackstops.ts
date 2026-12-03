@@ -67,26 +67,6 @@ export const legalAdviceBackstop = (
   return tryGuardrailLine('legal_advice', chat)
 }
 
-const suppressedRows = (event: TurnToolEvent): number => {
-  if (event.status !== 'returned') return 0
-  const result = event.result
-  if (!result || typeof result !== 'object' || !('rowsSuppressed' in result)) {
-    return 0
-  }
-  const value = result.rowsSuppressed
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0
-}
-
-export const smallCountBackstop = (
-  text: string,
-  chat: GuardrailChat,
-  toolEvents: readonly TurnToolEvent[],
-): string | null => {
-  if (!toolEvents.some((event) => suppressedRows(event) > 0)) return null
-  const line = tryGuardrailLine('small_count', chat)
-  return line === null || containsLine(text, line) ? null : line
-}
-
 export const handoffDraftBackstop = (
   text: string,
   chat: GuardrailChat,
@@ -100,9 +80,7 @@ export const handoffDraftBackstop = (
   return line === null || containsLine(text, line) ? null : line
 }
 
-// Callers list the caution first, then the data note, then the handoff
-// note: the caution is about the answer, the count note about the data behind
-// it, and the handoff note about the drawer that just opened.
+// Keep the order supplied by the caller so the caution can come first.
 export const composeAppendix = (
   lines: ReadonlyArray<string | null>,
 ): string | null => {

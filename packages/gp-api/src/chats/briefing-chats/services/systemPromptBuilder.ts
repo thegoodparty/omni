@@ -1,4 +1,7 @@
-import { PEOPLE_DATA_PROMPT_RULES } from '@/llm/tools/peopleData.tools'
+import {
+  PEOPLE_DATA_PROMPT_RULES,
+  PERSON_LOOKUP_UNAVAILABLE,
+} from '@/llm/tools/peopleData.tools'
 import { formatInTimeZone } from 'date-fns-tz'
 import type { Annotation, MeetingBriefing } from '../../../generated/prisma'
 import { z } from 'zod'
@@ -257,7 +260,7 @@ Today is ${today}.`
     ...(userOfficeBlock ? [userOfficeBlock] : []),
     annotationBlock(highlight),
     toolBlock(availableToolNames),
-    ...(includeDistrictRules ? [PEOPLE_DATA_PROMPT_RULES] : []),
+    includeDistrictRules ? PEOPLE_DATA_PROMPT_RULES : PERSON_LOOKUP_UNAVAILABLE,
     ...(includeWebSearchRules ? [WEB_SEARCH_RULES] : []),
     ...(notesHintBlock ? [notesHintBlock] : []),
     INSTRUCTIONS_BLOCK,

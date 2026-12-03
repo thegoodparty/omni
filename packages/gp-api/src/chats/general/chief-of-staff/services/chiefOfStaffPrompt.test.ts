@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { FILTER_DIMENSION_PROVENANCE_RULES } from '@/contacts/filterDimensions.catalog'
+import { PERSON_LOOKUP_UNAVAILABLE } from '@/llm/tools/peopleData.tools'
 import {
   MANAGED_CIVIC_PANEL_EXHAUSTED_MESSAGE,
   PICKED_NEXT_STEPS_LEAD,
@@ -472,12 +473,22 @@ describe('buildChiefOfStaffSystemPrompt', () => {
     expect(prompt).not.toContain('any rewording of it')
   })
 
-  it('includes people-data rules when the shared tools are available', () => {
-    const prompt = buildChiefOfStaffSystemPrompt({
+  it('gates person lookup separately from CRM count tools', () => {
+    const crmTools = ['describe_filter_dimensions', 'count_contacts']
+    const withPeople = buildChiefOfStaffSystemPrompt({
       ctx: baseCtx(),
-      toolNames: ['query_people_data', 'describe_people_data'],
+      toolNames: [...crmTools, 'query_people_data', 'describe_people_data'],
     })
-    expect(prompt).toContain('Do not copy any nonpublic people data')
+    const without = buildChiefOfStaffSystemPrompt({
+      ctx: baseCtx(),
+      toolNames: crmTools,
+    })
+    expect(withPeople).toContain('CONTACT LIST RULES')
+    expect(withPeople).toContain('PEOPLE DATA RULES:')
+    expect(withPeople).not.toContain(PERSON_LOOKUP_UNAVAILABLE)
+    expect(without).toContain('CONTACT LIST RULES')
+    expect(without).not.toContain('PEOPLE DATA RULES:')
+    expect(without).toContain(PERSON_LOOKUP_UNAVAILABLE)
   })
 
   it('imports the provenance rules when count_contacts is registered', () => {

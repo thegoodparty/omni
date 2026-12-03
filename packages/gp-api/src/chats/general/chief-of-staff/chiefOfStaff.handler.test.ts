@@ -872,7 +872,6 @@ describe('ChiefOfStaffHandler', () => {
 
   describe('finalizeAssistantText (guardrail backstops)', () => {
     const LEGAL = guardrailLine('legal_advice', 'chief_of_staff')
-    const SMALL = guardrailLine('small_count', 'chief_of_staff')
     const HANDOFF = guardrailLine('handoff_draft', 'chief_of_staff')
     const noTools = { toolEvents: [] }
     const returned = (name: string, result: unknown) => ({
@@ -929,15 +928,6 @@ describe('ChiefOfStaffHandler', () => {
       ).toBeNull()
     })
 
-    it('adds the small-count line when a data result reports suppressed rows', () => {
-      expect(
-        handler().finalizeAssistantText(
-          'Residents under 30 lean toward the levy.',
-          returned('query_constituent_data', { rows: [], rowsSuppressed: 2 }),
-        ),
-      ).toBe(`\n\n${SMALL}`)
-    })
-
     it('adds the handoff line when compose_handoff returned', () => {
       expect(
         handler().finalizeAssistantText(
@@ -947,16 +937,10 @@ describe('ChiefOfStaffHandler', () => {
       ).toBe(`\n\n${HANDOFF}`)
     })
 
-    it('stacks legal, then small count, then handoff', () => {
-      const turn = {
-        toolEvents: [
-          ...returned('query_constituent_data', { rows: [], rowsSuppressed: 1 })
-            .toolEvents,
-          ...returned('compose_handoff', { ok: true }).toolEvents,
-        ],
-      }
+    it('puts the legal line before the handoff line', () => {
+      const turn = returned('compose_handoff', { ok: true })
       expect(handler().finalizeAssistantText(legalAnswer, turn)).toBe(
-        `\n\n${LEGAL}\n\n${SMALL}\n\n${HANDOFF}`,
+        `\n\n${LEGAL}\n\n${HANDOFF}`,
       )
     })
   })

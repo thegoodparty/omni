@@ -1,4 +1,7 @@
-import { PEOPLE_DATA_PROMPT_RULES } from '@/llm/tools/peopleData.tools'
+import {
+  PEOPLE_DATA_PROMPT_RULES,
+  PERSON_LOOKUP_UNAVAILABLE,
+} from '@/llm/tools/peopleData.tools'
 import { differenceInCalendarDays, format, isValid, parseISO } from 'date-fns'
 import {
   SAMPLE_TARGET_REPLIES,
@@ -751,13 +754,16 @@ const partyWord = (state: string | null | undefined): string => {
   return source && source !== 'registration' ? 'Party' : 'Party registration'
 }
 
-const dataBlock = (ctx: CampaignManagerContext): string | null =>
-  ctx.peopleScope
+const dataBlock = (
+  ctx: CampaignManagerContext,
+  toolNames: readonly string[],
+): string =>
+  ctx.peopleScope && toolNames.includes('query_people_data')
     ? PEOPLE_DATA_PROMPT_RULES +
       ' These records are voters, not imported contacts or constituents. Use ' +
       partyWord(ctx.districtState) +
       ' accurately when describing party.'
-    : null
+    : PERSON_LOOKUP_UNAVAILABLE
 
 // Only for a campaign whose people reads join its imported contacts. The
 // people-data tools' routing rules say how to count them apart; this keeps
@@ -777,12 +783,11 @@ const newContactsBlock = (ctx: CampaignManagerContext): string | null =>
 const crmToolsBlock = (ctx: CampaignManagerContext): string | null => {
   if (!ctx.crmToolsEnabled || !ctx.organization) return null
   const readGuidance =
-    'You can explore the voter file in aggregate: call ' +
-    'describe_filter_dimensions to see every filterable dimension and its ' +
-    'allowed values, then count_contacts to count the voters matching a ' +
-    'filter. Always describe before your first count, and only use ' +
-    'dimensions and values the describe call returned. Counts are ' +
-    'aggregate only; never claim to identify or list an individual voter. ' +
+    'For contact counts, call describe_filter_dimensions to see every ' +
+    'filterable dimension and its allowed values, then count_contacts to ' +
+    'count the voters matching a filter. Always describe before your first ' +
+    'count, and only use dimensions and values the describe call returned. ' +
+    'Count and saved-list tools do not return individual voter records. ' +
     'Before quoting any number, name any part of the request the filter ' +
     'could not apply, and name any part you applied by substitution, with ' +
     'the dimension you used instead. Never say a dimension is ' +
@@ -1169,7 +1174,7 @@ export const buildCampaignManagerSystemPrompt = (
     storyBlock(ctx),
     planBlock(ctx),
     tasksBlock(ctx),
-    dataBlock(ctx),
+    dataBlock(ctx, toolNames),
     crmToolsBlock(ctx),
     newContactsBlock(ctx),
     listMapBlock(toolNames),

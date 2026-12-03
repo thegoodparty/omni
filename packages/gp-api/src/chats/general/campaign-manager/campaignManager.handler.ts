@@ -28,7 +28,6 @@ import type { FinalizeTurn } from '@/chats/services/chatStream.service'
 import {
   composeAppendix,
   legalAdviceBackstop,
-  smallCountBackstop,
 } from '../services/guardrailBackstops'
 import { dateCheckFindings, dateCheckLine } from '../services/dateChecks'
 import {
@@ -794,9 +793,7 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
   // finish-time check decides whether a reply is shaped like legal advice (a
   // statute citation, liability language, complaint filing) and carries no
   // caution; when it is, the candidate gets the same registry line the prompt
-  // asks for, so the wording does not depend on which path supplied it. The
-  // small-count line rides the same hook: a data result that reports
-  // suppressed rows gets the disclosure whether or not the model wrote it.
+  // asks for, so the wording does not depend on which path supplied it.
   // The date check rides the same hook. It reads the reply for a weekday
   // that does not match its date and for a day missing from a day-by-day
   // schedule, both of which the model has produced with the right anchors
@@ -810,7 +807,6 @@ export class CampaignManagerHandler implements ChatScopeHandler<CampaignManagerC
   ): string | null {
     return composeAppendix([
       legalAdviceBackstop(text, 'campaign_assistant'),
-      smallCountBackstop(text, 'campaign_assistant', turn.toolEvents),
       this.dateCheckBackstop(text, turn, ctx),
     ])
   }

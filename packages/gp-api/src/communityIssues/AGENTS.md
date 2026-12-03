@@ -172,8 +172,9 @@ accepted.
   scores or model-written SQL. Missing scope does not fall back to the state;
   the run can report `insufficient_signal`. The shared people tools use the
   same organization policy, but neither metadata nor ordinary reads can back
-modeled claims. `districtDescriptor` is only prose for web
-  research, never a warehouse scope override.
+  modeled claims. Topic scores are within-state percentile ranks; a threshold
+  count is not a headcount of people with that view. `districtDescriptor` is
+  only prose for web research, never a warehouse scope override.
 - Signup's `HIGH` priority is not carried over.
 - `onArtifact` is the same `ingestAgentArtifact` path: the upsert with
   archive-by-omission, carried `existing_issue_id`s (so a priority made from

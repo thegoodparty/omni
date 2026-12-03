@@ -14,7 +14,6 @@ import {
   composeAppendix,
   handoffDraftBackstop,
   legalAdviceBackstop,
-  smallCountBackstop,
 } from '../services/guardrailBackstops'
 import {
   ADVICE_SIGNALS,
@@ -233,12 +232,11 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
   // Finish-time backstops for the lines the prompt asks for. The bare section
   // sign is left out of the legal signals, as the briefing chat does: this
   // chat summarizes the same agendas and briefings, where a section number in
-  // a summary is not a legal reading. The small-count and handoff lines are
-  // decided from the turn's tool events, not the text.
+  // a summary is not a legal reading. The handoff line is decided from the
+  // turn's tool events, not the text.
   finalizeAssistantText(text: string, turn: FinalizeTurn): string | null {
     return composeAppendix([
       legalAdviceBackstop(text, 'chief_of_staff', COS_LEGAL_SIGNALS),
-      smallCountBackstop(text, 'chief_of_staff', turn.toolEvents),
       handoffDraftBackstop(text, 'chief_of_staff', turn.toolEvents),
     ])
   }
