@@ -47,6 +47,7 @@ export const SMS_STANDARDS_RULE_VALUES = [
   'length',
   'link_shortener',
   'restricted_word',
+  'invalid_url',
 ] as const
 export const SmsStandardsRuleSchema = z.enum(SMS_STANDARDS_RULE_VALUES)
 export type SmsStandardsRule = z.infer<typeof SmsStandardsRuleSchema>
@@ -107,6 +108,15 @@ const LINK_SHORTENER_PATTERN = new RegExp(
   'i',
 )
 
+// Bold and italic in a text are Unicode lookalike letters (the compose bar
+// writes them), which no plain-text test matches. The word, link and name
+// rules read the message through this, so a styled restricted word cannot
+// slip past and a styled name still counts; the opt-out and disclaimer are
+// checked as sent. Only that block is folded: NFKC on the whole
+// message would also rewrite characters the candidate typed on purpose.
+export const toPlainSmsText = (script: string): string =>
+  script.replace(/[\u{1D400}-\u{1D7FF}]/gu, (char) => char.normalize('NFKC'))
+
 // Words the texting vendor refuses outright. Like the shortener hosts above,
 // the vendor checks this only at job creation, after the candidate has paid:
 // "Message cannot contain the content-restricted word(s): 'sexual'" put a
@@ -126,9 +136,112 @@ export const SMS_RESTRICTED_WORDS = ['sexual', 'stop2end', 'transfer'] as const
 export const findSmsRestrictedWords = (script: string): string[] =>
   SMS_RESTRICTED_WORDS.filter((word) =>
     new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, 'iu').test(
-      script,
+      toPlainSmsText(script),
     ),
   )
+
+// A link the texting vendor cannot deliver: a period or comma typed straight
+// after it (the vendor keeps it as part of the address), or an address that
+// is not well formed ("htps://", "https:/", "goodparty..org"). Like the
+// shortener check, the vendor only fails these after the candidate has paid.
+export type SmsUrlIssueKind = 'trailing_punctuation' | 'malformed'
+
+export interface SmsUrlIssue {
+  url: string
+  issue: SmsUrlIssueKind
+  // What to write instead: the address without its trailing punctuation.
+  fixed?: string
+}
+
+// Bare domains are only read as links under these endings, so "St. Louis",
+// "e.g." and "U.S." are never mistaken for one.
+const BARE_DOMAIN_TLDS = [
+  'com',
+  'org',
+  'net',
+  'gov',
+  'edu',
+  'us',
+  'io',
+  'co',
+  'info',
+  'vote',
+  'app',
+  'me',
+  'biz',
+  'site',
+  'page',
+  'link',
+  'ly',
+]
+
+const BARE_DOMAIN_PATTERN = new RegExp(
+  `^[a-z0-9-]+(?:\\.[a-z0-9-]*)*\\.(?:${BARE_DOMAIN_TLDS.join('|')})(?=$|[^a-z0-9-])`,
+  'i',
+)
+const SCHEME_LIKE_PATTERN = /^[a-z]+:\/|^[a-z]+\/\//i
+const VALID_SCHEME_PATTERN = /^https?:\/\/(?!\/)/i
+// Whatever ends the token after the address: punctuation, a closing bracket
+// or quote, in any order ("(see janedoe.com).").
+const TRAILING_CHARS = /[.,!?;:)\]"'”’>]+$/
+const LEADING_WRAPPERS = /^[(\["'“‘<]+/
+
+const isWellFormedHost = (host: string): boolean => {
+  if (!/^[a-z0-9.-]+$/i.test(host)) return false
+  const labels = host.split('.')
+  if (labels.length < 2) return false
+  if (labels.some((label) => !label || /^-|-$/.test(label))) return false
+  return /^[a-z]{2,}$/i.test(labels[labels.length - 1] ?? '')
+}
+
+const isLinkLike = (token: string): boolean =>
+  SCHEME_LIKE_PATTERN.test(token) ||
+  /^www\./i.test(token) ||
+  BARE_DOMAIN_PATTERN.test(token)
+
+// Where each link sits in the message, so the composer can keep bold and
+// italic off it.
+export const findSmsLinks = (
+  script: string,
+): { start: number; end: number }[] =>
+  [...script.matchAll(/\S+/g)].flatMap((match) => {
+    const lead = LEADING_WRAPPERS.exec(match[0])?.[0].length ?? 0
+    const token = toPlainSmsText(match[0].slice(lead))
+    if (token === '' || token.includes('@') || !isLinkLike(token)) return []
+    const start = match.index + lead
+    return [{ start, end: match.index + match[0].length }]
+  })
+
+export const findSmsUrlIssues = (script: string): SmsUrlIssue[] =>
+  script
+    .split(/\s+/)
+    .map((token) => token.replace(LEADING_WRAPPERS, ''))
+    .filter((token) => token !== '' && !token.includes('@'))
+    .flatMap((styled): SmsUrlIssue[] => {
+      const token = toPlainSmsText(styled)
+      const schemeLike = SCHEME_LIKE_PATTERN.test(token)
+      if (!isLinkLike(token)) return []
+      // A styled link is not a link a phone can open.
+      if (token !== styled) return [{ url: styled, issue: 'malformed' }]
+      const tail = TRAILING_CHARS.exec(token)?.[0] ?? ''
+      const url = token.slice(0, token.length - tail.length)
+      // Only punctuation typed right after the address breaks it; a bracket
+      // or quote first, then a period, is how sentences end.
+      const unwrapped = url + (/^[.,!?;:]+/.exec(tail)?.[0] ?? '')
+      const address = url.replace(/^https?:\/\//i, '')
+      const host = address.split(/[/?#:]/)[0] ?? ''
+      if (
+        (schemeLike && !VALID_SCHEME_PATTERN.test(url)) ||
+        !isWellFormedHost(host) ||
+        // "www.janedoe" has no ending of its own, so `www` alone is not one.
+        (/^www\./i.test(host) && host.split('.').length < 3)
+      ) {
+        return [{ url: unwrapped, issue: 'malformed' }]
+      }
+      return url === unwrapped
+        ? []
+        : [{ url: unwrapped, issue: 'trailing_punctuation', fixed: url }]
+    })
 
 // A name's words of 3+ letters, in their original case. Whole-word
 // matching (`findWords`) is already case-insensitive, and lowercasing first
@@ -148,17 +261,20 @@ const nameTokensOf = (names: (string | null | undefined)[]): string[] =>
   nameWordsOf(names).map((token) => token.toLowerCase())
 
 export const checkSmsStandards = (
-  script: string,
+  message: string,
   context: { candidateNames?: string[]; committeeName?: string | null } = {},
 ): SmsStandardsVerdict => {
+  const script = toPlainSmsText(message)
   const failures: SmsStandardsRule[] = []
-  const lower = script.toLowerCase()
+  // The opt-out and the disclaimer are checked as sent: a carrier reads the
+  // lookalike letters, not the plain ones they fold to.
+  const lower = message.toLowerCase()
 
   // Whole word, as deriveSmsProtectedParts matches it: "reply stoppage"
   // must fail here rather than pass with nothing for Improve to keep.
   // A quoted STOP ("Reply "STOP" to opt out") is the same instruction, so a
   // person retyping the line is not held to our exact punctuation.
-  if (!/reply\s+["'“”‘’]?stop\b/i.test(script)) {
+  if (!/reply\s+["'“”‘’]?stop\b/i.test(message)) {
     failures.push('opt_out_line')
   }
   if (!script.includes('{first_name}')) {
@@ -181,14 +297,14 @@ export const checkSmsStandards = (
     failures.push('candidate_name')
   }
   const committeeTokens = nameTokensOf([context.committeeName])
-  const hasPaidForBy = /paid\s+for\s+by/i.test(script)
+  const hasPaidForBy = /paid\s+for\s+by/i.test(message)
   const hasCommitteeToken =
     committeeTokens.length === 0 ||
     committeeTokens.some((token) => lower.includes(token))
   if (!hasPaidForBy || !hasCommitteeToken) {
     failures.push('paid_for_by')
   }
-  if (script.length > P2P_SCRIPT_MAX_LENGTH) {
+  if (message.length > P2P_SCRIPT_MAX_LENGTH) {
     failures.push('length')
   }
   if (LINK_SHORTENER_PATTERN.test(script)) {
@@ -196,6 +312,9 @@ export const checkSmsStandards = (
   }
   if (findSmsRestrictedWords(script).length > 0) {
     failures.push('restricted_word')
+  }
+  if (findSmsUrlIssues(message).length > 0) {
+    failures.push('invalid_url')
   }
 
   return { passed: failures.length === 0, failures }

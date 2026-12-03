@@ -29,7 +29,7 @@ describe('SERVE_SMS_PURPOSES', () => {
     expect(serveSmsPurposeLabel('explain_decision')).toBe(
       'Explain a recent decision',
     )
-    expect(serveSmsPurposeLabel('persuade_voters')).toBe('Text campaign')
+    expect(serveSmsPurposeLabel('persuade_voters')).toBe('Text message')
   })
 })
 
@@ -42,7 +42,7 @@ describe('SERVE_SMS_PURPOSE_NAME_SUGGESTIONS', () => {
       'Introduction texts',
     )
     expect(serveSmsPurposeNameSuggestion('persuade_voters')).toBe(
-      'Text campaign',
+      'Text message',
     )
   })
 

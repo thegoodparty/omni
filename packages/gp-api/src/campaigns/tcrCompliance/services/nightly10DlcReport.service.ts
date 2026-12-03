@@ -15,7 +15,6 @@ import { formatInTimeZone } from 'date-fns-tz'
 import {
   Campaign,
   Domain,
-  ExperimentRun,
   Prisma,
   TcrCompliance,
   TcrComplianceStatus,
@@ -47,6 +46,7 @@ import {
 } from '../../../vendors/peerly/services/peerly.const'
 import { wouldBePublishableAfterFallbacks } from '../../../websites/services/websites.service'
 import { PEERLY_BILLING_BLOCK_COOLDOWN_MINUTES } from './campaignTcrCompliance.service'
+import { findComplianceRunStatuses } from '../../../shared/util/complianceRuns.util'
 import { REGISTRANT_STAMPING_UNIVERSAL_FROM } from './complianceState.service'
 // Internal staff/test records would page as real incidents — exclude them.
 import { INTERNAL_EMAIL_SUFFIXES } from '../../../users/util/users.util'
@@ -648,14 +648,9 @@ export class Nightly10DlcReportService extends createPrismaBase(
     const runIds = stuckSubmissions
       .map((record) => record.agenticRunId)
       .filter((runId): runId is string => runId !== null)
-    const runs = runIds.length
-      ? await this.client.experimentRun.findMany({
-          where: { runId: { in: runIds } },
-        })
-      : []
-    const runStatusById = new Map(
-      runs.map((run: ExperimentRun) => [run.runId, run.status]),
-    )
+    // agenticRunId holds whichever engine minted the run, so the status read
+    // covers both tables.
+    const runStatusById = await findComplianceRunStatuses(this.client, runIds)
     const stuckSubmissionsWithRun = stuckSubmissions.map((record) => ({
       record,
       runStatus: record.agenticRunId

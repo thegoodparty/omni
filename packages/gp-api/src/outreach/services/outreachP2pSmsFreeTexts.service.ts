@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
+import { OutreachCreditsService } from 'src/outreachCredits/services/outreachCredits.service'
 
 // The free-texts (5,000) offer restore for a Win p2p SMS hold that is unwound
 // before it bills — a void (the hold released, nothing captured) or a refund
@@ -20,10 +21,27 @@ import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 export class OutreachP2pSmsFreeTextsService extends createPrismaBase(
   MODELS.OutreachP2pSms,
 ) {
+  constructor(private readonly credits: OutreachCreditsService) {
+    super()
+  }
+
   // Idempotent. Returns true when it restored (or had already restored this
   // send's offer), false when this send never consumed the offer so there is
   // nothing to hand back.
   async restore(outreachId: number): Promise<boolean> {
+    // Credit goes back with the offer, even when the offer restore throws:
+    // the reserve of a send that never billed, or the credit a captured send
+    // used when its card portion was refunded. Each is a no-op for a send the
+    // other case describes.
+    try {
+      return await this.restoreOffer(outreachId)
+    } finally {
+      await this.credits.release(outreachId)
+      await this.credits.refundUsed(outreachId)
+    }
+  }
+
+  private async restoreOffer(outreachId: number): Promise<boolean> {
     const sms = await this.model.findUnique({
       where: { outreachId },
       select: {

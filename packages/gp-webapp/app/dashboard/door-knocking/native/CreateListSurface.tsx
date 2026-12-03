@@ -26,6 +26,7 @@ import type {
 } from './createFlow/CreateListFlow'
 import type {
   DoorKnockingTurf,
+  OutreachDetail,
   ProposalLink,
   RecommendedListVariant,
   VotedStatus,
@@ -357,8 +358,14 @@ export interface CreateListSurfaceProps {
   initialQuestion?: string
   // The talking points a civic panel short group's walk opens on.
   initialTalkingPoints?: string
+  // A campaign copied from its history row. Threaded straight through.
+  duplicateOf?: { name: string; talkingPoints: string }
   // The agent surface that opened the flow. Threaded straight through.
   launchSource?: OutreachLaunchSource
+  // A paid campaign's flow saves as a draft, and the draft it reopens.
+  // Threaded straight through; the voted pills are the one part held here.
+  savesDrafts?: boolean
+  resumeDraft?: OutreachDetail | null
 }
 
 // Stable identity, so the page's effect does not refire every render.
@@ -405,7 +412,10 @@ export default function CreateListSurface({
   initialPurpose,
   initialQuestion,
   initialTalkingPoints,
+  duplicateOf,
   launchSource,
+  savesDrafts,
+  resumeDraft,
 }: CreateListSurfaceProps) {
   // The who step's list picker. Both reads are the page's own queries by key,
   // so this costs nothing: the saved lists are already warm (the rail resolves
@@ -436,7 +446,11 @@ export default function CreateListSurface({
   // The who step's "Voted in election" pills. Held here rather than on the
   // page beside precincts because nothing outside the flow reads it: the map
   // cannot shade by it, and this surface unmounts when the flow closes.
-  const [votedStatus, setVotedStatus] = useState<VotedStatus[]>([])
+  const [votedStatus, setVotedStatus] = useState<VotedStatus[]>(
+    resumeDraft?.draftState?.channel === 'doorKnocking'
+      ? resumeDraft.draftState.votedStatus
+      : [],
+  )
   // Stable, so the flow's own report effect isn't re-run by this component
   // re-rendering. The flow memoises the criteria object it hands over, so
   // both setters bail out when nothing has actually changed.
@@ -619,6 +633,7 @@ export default function CreateListSurface({
       {...(initialPurpose && { initialPurpose })}
       {...(initialQuestion && { initialQuestion })}
       {...(initialTalkingPoints && { initialTalkingPoints })}
+      {...(duplicateOf && { duplicateOf })}
       onSelectedListChange={handleSelectedListChange}
       siblingTurfs={siblingTurfs}
       campaignOutreachId={campaignOutreachId}
@@ -631,6 +646,8 @@ export default function CreateListSurface({
       onSelectDraft={onSelectDraft}
       onRemoveDraft={onRemoveDraft}
       launchSource={launchSource}
+      savesDrafts={savesDrafts}
+      resumeDraft={resumeDraft}
     />
   )
 }

@@ -145,6 +145,9 @@ const CreateDoorKnockingTurfFields = z.object({
   // predates the multi-turf flow sends one turf and means it to title the
   // campaign, which is exactly what the fallback does.
   campaignName: z.string().min(1).max(120).optional(),
+  // The saved draft this campaign was finished from, sent on the anchor turf
+  // only. Deleted in the anchor's own transaction.
+  sourceDraftOutreachId: z.number().int().positive().optional(),
 })
 
 // Both walk settings or neither. They are one decision — how this turf
@@ -173,6 +176,19 @@ const questionTravelsWithPurpose = (input: {
   (input.purpose === COMMUNITY_INPUT_PURPOSE) ===
   (input.communityInputQuestion !== undefined)
 
+// A draft becomes one campaign, so only the turf that starts it names one.
+const draftOnlyOnAnchor = (input: {
+  campaignOutreachId?: number
+  sourceDraftOutreachId?: number
+}): boolean =>
+  input.sourceDraftOutreachId === undefined ||
+  input.campaignOutreachId === undefined
+
+const DRAFT_ON_ANCHOR_MESSAGE = {
+  message: 'sourceDraftOutreachId is only accepted on a new campaign',
+  path: ['sourceDraftOutreachId'],
+}
+
 const QUESTION_MESSAGE = {
   message:
     'communityInputQuestion is required for community_input and refused otherwise',
@@ -187,6 +203,7 @@ export const CreateDoorKnockingTurfSchema = CreateDoorKnockingTurfFields.extend(
   .strict()
   .refine(walkSettingsTogether, WALK_SETTINGS_MESSAGE)
   .refine(questionTravelsWithPurpose, QUESTION_MESSAGE)
+  .refine(draftOnlyOnAnchor, DRAFT_ON_ANCHOR_MESSAGE)
 
 export type CreateDoorKnockingTurf = z.infer<
   typeof CreateDoorKnockingTurfSchema
@@ -199,6 +216,7 @@ export const CreateServeDoorKnockingTurfSchema =
     .strict()
     .refine(walkSettingsTogether, WALK_SETTINGS_MESSAGE)
     .refine(questionTravelsWithPurpose, QUESTION_MESSAGE)
+    .refine(draftOnlyOnAnchor, DRAFT_ON_ANCHOR_MESSAGE)
 
 export type CreateServeDoorKnockingTurf = z.infer<
   typeof CreateServeDoorKnockingTurfSchema

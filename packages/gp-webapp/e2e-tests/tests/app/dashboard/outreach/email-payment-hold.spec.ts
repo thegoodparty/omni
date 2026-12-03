@@ -15,7 +15,7 @@ import {
   timeTravel,
 } from 'src/helpers/vendor-mocks.helper'
 import { eventually } from 'tests/utils/eventually'
-import { withGatewayRetry } from 'tests/utils/headless-user'
+import { withGatewayRetry } from '@goodparty_org/test-users'
 
 // The payment hold sweeps (gp-api src/paymentHolds/), end to end against
 // real Stripe test-mode holds. An email send scheduled more than 3 days out
@@ -116,7 +116,10 @@ const scheduleEmailSendInFiveDays = async (
   page: Page,
   cardNumber: string,
 ): Promise<{ client: AxiosInstance; outreachId: number }> => {
-  await setFlagOverrides(page, { 'win-email-outreach': 'on' })
+  await setFlagOverrides(page, {
+    'win-email-outreach': 'on',
+    'win-email-photo-letter-editor': 'off',
+  })
   await page.route('**/v1/outreach/email/draft', (route) =>
     route.fulfill({ json: AI_DRAFT }),
   )
