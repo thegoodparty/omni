@@ -136,16 +136,9 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
       // Self-research completion is server truth (the browser only sees the job
       // start), so fire it here after the pass is persisted completed. Opponent
       // runs reach completed through this same path but are not the funnel's
-      // self-research step, so they don't fire it. Fire-and-forget telemetry: a
-      // Segment hiccup must not fail the persist or requeue the message.
+      // self-research step, so they don't fire it.
       if (kind === RaceOpponentFindingKind.self) {
-        void this.analytics
-          .track(
-            research.campaign.userId,
-            EVENTS.RaceOpponent.SelfResearchCompleted,
-            { campaignId: research.campaignId, findingCount: reachable.length },
-          )
-          .catch(() => undefined)
+        this.trackSelfResearchCompleted(research, reachable)
       } else if (kind === RaceOpponentFindingKind.opponent) {
         await this.generateContrasts(research.campaignId)
       }
@@ -203,6 +196,17 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
     )
     const reachable = await this.dropUnreachable(findings)
     await this.replaceFindings(research.id, reachable)
+    this.trackSelfResearchCompleted(research, reachable)
+  }
+
+  // The pass completed, on whichever engine ran it: the one emission, so both
+  // completion paths can never drift in the event, its properties or its
+  // timing. Fire-and-forget telemetry: a Segment hiccup must not fail the
+  // persist or requeue the message.
+  private trackSelfResearchCompleted(
+    research: { campaignId: number; campaign: { userId: number } },
+    reachable: ReachableFinding[],
+  ): void {
     void this.analytics
       .track(
         research.campaign.userId,
