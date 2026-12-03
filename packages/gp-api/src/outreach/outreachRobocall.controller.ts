@@ -17,6 +17,8 @@ import {
   type RobocallPromoApplyRequest,
   RobocallPromoStateResponseSchema,
   type RobocallPromoStateResponse,
+  RobocallReturnToDraftResponseSchema,
+  type RobocallReturnToDraftResponse,
   RobocallComplianceRequest,
   RobocallComplianceRequestSchema,
   RobocallComplianceVerdict,
@@ -56,6 +58,7 @@ import { OutreachRobocallGenerationService } from './services/outreachRobocallGe
 import { OutreachRobocallService } from './services/outreachRobocall.service'
 import { OutreachRobocallPromoService } from './services/outreachRobocallPromo.service'
 import { OutreachRobocallHoldService } from './services/outreachRobocallHold.service'
+import { OutreachRobocallReturnToDraftService } from './services/outreachRobocallReturnToDraft.service'
 import { RobocallComplianceService } from './services/robocallCompliance.service'
 import { RobocallComplianceResultService } from './services/robocallComplianceResult.service'
 import { OutreachComposeContextService } from './services/outreachComposeContext.service'
@@ -80,6 +83,7 @@ export class OutreachRobocallController {
     private readonly robocallService: OutreachRobocallService,
     private readonly holdService: OutreachRobocallHoldService,
     private readonly promos: OutreachRobocallPromoService,
+    private readonly returnToDraft: OutreachRobocallReturnToDraftService,
     private readonly compliance: RobocallComplianceService,
     private readonly complianceResults: RobocallComplianceResultService,
     private readonly composeContext: OutreachComposeContextService,
@@ -310,6 +314,19 @@ export class OutreachRobocallController {
       outreachId,
       input.paymentMethodId,
     )
+  }
+
+  // The candidate left checkout unpaid: the robocall goes back to their
+  // saved drafts. Campaign-scoped like the siblings.
+  @Post('robocall/:outreachId/return-to-draft')
+  @ResponseSchema(RobocallReturnToDraftResponseSchema)
+  async returnToDraftAtCheckout(
+    @ReqCampaign() campaign: Campaign,
+    @Param('outreachId', ParseIntPipe) outreachId: number,
+  ): Promise<RobocallReturnToDraftResponse> {
+    return {
+      returned: await this.returnToDraft.returnToDraft(campaign.id, outreachId),
+    }
   }
 
   // Remembers a reward promotion code on the pending draft and returns the

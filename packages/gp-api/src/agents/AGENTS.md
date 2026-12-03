@@ -31,9 +31,12 @@ Agents live with their product: `trending_issues` is
 `src/communityIssues/topCommunityIssuesAgent/`, `meeting_schedule` is
 `src/meetings/meetingScheduleAgent/`, `campaign_tracker_tasks` is
 `src/campaigns/campaignTracker/campaignTrackerTasksAgent/`,
-`opposition_research` is `src/campaignStrategy/oppositionResearch/`, and
+`compliance_setup` is `src/campaigns/tcrCompliance/complianceSetupAgent/`,
+`find_existing_ordinances` is `src/ordinances/findExistingOrdinancesAgent/`,
+`opposition_research` is `src/campaignStrategy/oppositionResearch/`,
 `opportunities_and_challenges` is
-`src/campaignStrategy/opportunitiesAndChallengesAgent/`.
+`src/campaignStrategy/opportunitiesAndChallengesAgent/`, and `self_research` is
+`src/raceOpponent/selfResearchAgent/`.
 
 ## Adding an agent
 
@@ -77,8 +80,14 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   complete), so make it an upsert. It also runs BEFORE the run is marked
   complete, so a re-chain it triggers still sees its own row as `running`: an
   in-flight dedup has to exclude `run.runId`.
-- `onFailure` is optional and runs only when the run ends `failed` — the last
-  attempt threw and it was not a deploy shutdown — after the row says so. An
+- An agent can return a `completion` directive to mark an accepted output as a
+  product failure or start a delayed successor. The runner marks the predecessor
+  superseded and queues the successor in one transaction. The successor starts
+  a new conversation from its input and reads product state again. This is for
+  waits on external state, not multiple stages within one agent run.
+- `onFailure` is optional and runs only when the run ends `failed` after a
+  completion decision or an exhausted attempt, after the row says so. A deploy
+  shutdown does not invoke it. An
   agent whose product chains off its completion needs it, or a failed link
   leaves the next one waiting on a run that never lands. It gets
   `{ runId, input, error }`, and a hook that throws is logged without changing
@@ -103,7 +112,12 @@ every hop is checked before it is requested: its URL (http or https, no
 private or loopback IP literal, no `localhost`), and the address its
 hostname resolves to, by `ssrfSafeLookup` when the connection opens.
 `fetchPage` reads HTML and text; a PDF, a Word file or a page that needs
-JavaScript comes back as a failure value. It also returns the page's own
+JavaScript comes back as a failure value. An agent that must read a PDF builds
+its own tool for it: `find_existing_ordinances` has `readCodePdf`, which parses
+on a `worker_threads` thread inside a three-at-once process limit, because the
+byte cost of a code PDF is not what a run's conversation was sized for
+([ADR](../../../../docs/adr/2026-12-02-a-pdf-read-is-throttled-per-process.md)).
+It also returns the page's own
 `published` date, read from `article:published_time` and its kin, then
 `<time datetime>`, then JSON-LD — an agent that has to put a source inside a
 window dates it from the page, never from a search snippet. Failures are
@@ -324,6 +338,36 @@ d.Residence_Addresses_State = 'IL'`), so a SELECT that reads the table may
    [Writing agent evals](../../../../docs/agent-evals.md).
 6. Delete its `qa/` manifest under `packages/runbooks/experiments/`. QA
    checkers are not migrated.
+7. If the agent's product row is the only place a run's outcome is read, the
+   product's own read path settles it from the run table: `onArtifact` marks the
+   row `completed`, and only a definition that declares `onFailure` flips it on a
+   failed run — one that does not, or whose hook does not touch the row, leaves it
+   `queued` forever and nothing would ever retry it. `self_research`'s
+   `reconciledSelfRow` is that read path (`selfResearch.service.ts`), for an agent
+   whose row its `onArtifact` owns but no `onFailure` does. Settle it from
+   the run the row is *bound to*, not from the `runsOnGpApi` switch: the switch
+   picks the engine for the next run, so checking it would strand every row
+   bound during a rollback. Read that id in both run tables for the same reason,
+   and read `superseded` in each engine's own vocabulary: the PMF Engine's sweep
+   writes it on a predecessor whose successor shares the run id (still live),
+   while `supersede` here starts a successor under a new id nothing links. Follow
+   it to that successor and rebind the row, and have the successor's `onArtifact`
+   adopt the row too, or a paid replacement's findings are dropped.
+   Settle only on the status the writing engine sets AFTER its persist: an
+   `AgentRun` is `completed` after `onArtifact` returns, but a PMF
+   `ExperimentRun` is `COMPLETED` before its consumer persists, so a read that
+   settled on that would open the product's gate on a pass with no findings.
+8. **Bind the run and the product row in one transaction on this engine.**
+   `run()` creates the `AgentRun` and queues its job on the `tx` it is given, so
+   a dispatch and a separate bind leave a window in which a worker persists an
+   artifact for a row that does not name its run yet — and a persist that then
+   falls back to the organization picks the wrong row. `selfResearch.service.ts`'s
+   `dispatchRun` is the pattern.
+9. An agent whose manifest fans out to researcher subagents has no equivalent
+   here: a run is one long conversation
+   ([`docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md`](../../../../docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md)),
+   so the prompt works the categories in sequence. `self_research`'s six
+   categories are that rewrite.
 
 ## How a run works
 
@@ -427,8 +471,9 @@ GET  /v1/agents/runs/:runId             -> { status, artifact, error }
   because a judge run is never resumed: the resume loop re-dispatches through
   the test-user guard that only `POST` bypasses, so a parked judge run can only
   cycle the sweep until `MAX_RESUME_ATTEMPTS` fails it. The error says so.
-- **`compliance_setup` is refused by name**: it buys domains and submits to
-  Peerly, so a judge run of it spends real money.
+- **`compliance_setup`** can be started by test users for an organization they
+  own. Its pairwise suite uses a synthetic campaign per arm and the existing
+  Vercel and Peerly mocks in dev and previews.
 - **A suite writes one input, in the manifest's snake_case shape**, which is
   the shape every agent has. The route converts the keys to gp-api's
   camelCase when it dispatches to gp-api and fills `today` when the definition

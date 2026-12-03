@@ -107,7 +107,7 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
     if (smsCompliance === SmsComplianceWindow.closed) {
       throw new ConflictException({
         message:
-          'Texting is closed for this race because it is too close to ' +
+          'Texting is closed for this campaign because it is too close to ' +
           'the general election to finish verification.',
         errorCode: SMS_COMPLIANCE_CUTOFF_ERROR_CODE,
       })
@@ -407,7 +407,7 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
       throw new BadRequestException(
         `This list reaches over ${MAX_AUDIENCE_RECIPIENTS.toLocaleString(
           'en-US',
-        )} people, which is more than one text campaign can send to. ` +
+        )} people, which is more than one text can send to. ` +
           'Narrow your filters and try again.',
       )
     }

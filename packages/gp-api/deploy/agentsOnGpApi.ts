@@ -15,12 +15,15 @@
 // it lives under src/ so the deploy tsconfig program never pulls src/ in.
 export const PREVIEW_AGENTS_ON_GP_API = [
   'campaign_tracker_tasks',
+  'compliance_setup',
+  'find_existing_ordinances',
   'meeting_schedule',
   'opportunities_and_challenges',
   'opposition_research',
   'race_opponent_actions',
   'race_opponent_collection',
   'race_opponent_summary',
+  'self_research',
   'top_community_issues',
   'trending_issues',
 ]
@@ -35,21 +38,27 @@ export const agentsOnGpApi = (
       'top_community_issues',
       'meeting_schedule',
       'campaign_tracker_tasks',
+      'compliance_setup',
+      'find_existing_ordinances',
       'opportunities_and_challenges',
       'opposition_research',
       'race_opponent_actions',
       'race_opponent_collection',
       'race_opponent_summary',
+      'self_research',
     ].join(',')
   return [
     'trending_issues',
     'top_community_issues',
     'meeting_schedule',
     'campaign_tracker_tasks',
+    'compliance_setup',
+    'find_existing_ordinances',
     'opportunities_and_challenges',
     'opposition_research',
     'race_opponent_actions',
     'race_opponent_collection',
     'race_opponent_summary',
+    'self_research',
   ].join(',')
 }

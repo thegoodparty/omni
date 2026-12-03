@@ -4,7 +4,6 @@ import {
   EmailBodyBlock,
   EmailColumnImage,
   EmailFilledButton,
-  EmailFooter,
   EmailLetterHeadline,
   EmailParagraph,
   EmailSignature,
@@ -12,12 +11,14 @@ import {
 } from '../components'
 
 const PART_GAP = 32
+// The card's corners; renderEmailTemplate rounds the shell's card to match.
+export const LETTER_RADIUS = 16
 
 // The fixed letter: the schema already holds the blocks to photo, headline,
 // text, photo, text, button, signature, so this draws them in order. The
 // container alone spaces the parts; no part carries an outer margin. The
 // template color tints only the button and the profile link.
-export const PhotoLetterLayout = ({ colors, blocks, context }: LayoutProps) => {
+export const PhotoLetterLayout = ({ colors, blocks }: LayoutProps) => {
   const parts = blocks.flatMap((block): ReactElement[] => {
     switch (block.type) {
       case 'image':
@@ -70,6 +71,7 @@ export const PhotoLetterLayout = ({ colors, blocks, context }: LayoutProps) => {
       <EmailBodyBlock
         colors={colors}
         padding={`${LETTER_GUTTER}px ${LETTER_GUTTER}px`}
+        radius={LETTER_RADIUS}
       >
         <table
           role="presentation"
@@ -90,7 +92,6 @@ export const PhotoLetterLayout = ({ colors, blocks, context }: LayoutProps) => {
           </tbody>
         </table>
       </EmailBodyBlock>
-      <EmailFooter colors={colors} context={context} />
     </>
   )
 }

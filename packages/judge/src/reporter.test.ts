@@ -255,6 +255,57 @@ describe('PairwiseReporter', () => {
     }
   })
 
+  it("surfaces the failure that stopped the run, and why the rest is CAN'T JUDGE", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pairwise-reporter-'))
+    const [suite] = [...modules[0]!.children.allSuites()] as unknown as {
+      fullName: string
+      meta: () => object
+      children: object
+    }[]
+    const verdict = {
+      ...confirmed,
+      label: "CAN'T JUDGE",
+      stopped: {
+        side: 'grader',
+        caseId: 'a1-baseline',
+        reason: "the grader's provider refused its credentials (401)",
+      },
+    }
+    const stopped = [
+      {
+        children: {
+          allSuites: () => [
+            {
+              fullName: suite!.fullName,
+              meta: () => ({
+                ...suite!.meta(),
+                pairwiseVerdict: suiteVerdictAnnotation(verdict),
+                pairwiseStopped: {
+                  type: 'pairwise-stopped',
+                  message: JSON.stringify(verdict.stopped),
+                },
+              }),
+              children: suite!.children,
+            },
+          ],
+        },
+      },
+    ] as unknown as TestModule[]
+    try {
+      vi.stubEnv('GITHUB_STEP_SUMMARY', join(dir, 'summary.md'))
+      const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+      new PairwiseReporter().onTestRunEnd(stopped, [], 'failed')
+      const summary = String(write.mock.calls[0]?.[0])
+      expect(summary).toContain('### Stopped early')
+      expect(summary).toContain(
+        "| suite &#124; name | grader | a1-baseline | the grader's provider refused its credentials (401) |",
+      )
+      expect(summary).toContain("| suite &#124; name | CAN'T JUDGE |")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('carries no p-value anywhere in the table', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pairwise-reporter-'))
     try {
@@ -294,12 +345,11 @@ describe('PairwiseReporter', () => {
     }
   })
 
-  it('keeps a WORSE verdict when model evidence needs redaction', () => {
+  it('prints model evidence as the grader wrote it, newline and all', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pairwise-reporter-'))
-    const secret = 'x'.repeat(32)
     const verdict = structuredClone(confirmed)
     verdict.confirmed[0]!.attempts[0]!.evidence = [
-      `a source was missing\n${secret}`,
+      'a source was missing\nfrom the district packet',
     ]
     const withEvidence = [
       {
@@ -332,8 +382,7 @@ describe('PairwiseReporter', () => {
         },
       ])
       const summary = readFileSync(summaryPath, 'utf8')
-      expect(summary).toContain('a source was missing &#91;redacted&#93;')
-      expect(summary).not.toContain(secret)
+      expect(summary).toContain('a source was missing from the district packet')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

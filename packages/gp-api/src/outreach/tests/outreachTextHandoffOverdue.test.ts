@@ -8,6 +8,7 @@ import {
   vi,
 } from 'vitest'
 import {
+  OutreachHandoffApiStep,
   OutreachHandoffHandler,
   OutreachHandoffStatus,
   OutreachStatus,
@@ -118,6 +119,24 @@ describe('OutreachTextHandoffService.markOverdue', () => {
 
     expect((await reload(row.id)).needsHumanAt).toBeNull()
     expect(slackMessage).not.toHaveBeenCalled()
+  })
+
+  it('flags an api row Scale to Win never sent', async () => {
+    const { outreach, row } = await handoff({
+      handler: OutreachHandoffHandler.api,
+      mode: 'shadow',
+      apiStep: OutreachHandoffApiStep.checked,
+      apiCampaignId: 'campaign-1',
+    })
+
+    expect(await handoffs().markOverdue(minutesPastCutoff(1))).toEqual([
+      outreach.id,
+    ])
+
+    const after = await reload(row.id)
+    expect(after.needsHumanReason).toBe('overdue')
+    expect(after.apiStep).toBe(OutreachHandoffApiStep.checked)
+    expect(slackMessage).toHaveBeenCalledTimes(1)
   })
 
   it('leaves manual rows alone', async () => {

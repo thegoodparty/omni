@@ -23,6 +23,16 @@ const RowsSchema = z.array(
       candidate: z.array(z.string()),
     }),
     possible: z.number().int().nonnegative().optional(),
+    // Why the invocation stopped, when it did. A plain object, so an unknown
+    // field here is dropped rather than refusing the whole file: a row this
+    // cannot read would read as a crash and hide every verdict in it.
+    stopped: z
+      .object({
+        side: z.enum(['grader', 'suite']),
+        caseId: z.string(),
+        reason: z.string(),
+      })
+      .optional(),
   }),
 )
 
@@ -31,10 +41,16 @@ const writeOutput = (path: string, key: string, value: string): void => {
   appendFileSync(path, `${key}<<${delimiter}\n${value}\n${delimiter}\n`, 'utf8')
 }
 
+// Exported so a test reads a row the reporter actually writes, rather than a
+// hand-built one that would pass with the field the schema drops.
+export const parseRows = (text: string): SuiteVerdictRow[] | undefined => {
+  const parsed = RowsSchema.safeParse(JSON.parse(text))
+  return parsed.success ? parsed.data : undefined
+}
+
 const readRows = (path: string): SuiteVerdictRow[] | undefined => {
   if (!existsSync(path)) return undefined
-  const parsed = RowsSchema.safeParse(JSON.parse(readFileSync(path, 'utf8')))
-  return parsed.success ? parsed.data : undefined
+  return parseRows(readFileSync(path, 'utf8'))
 }
 
 export const main = (): void => {

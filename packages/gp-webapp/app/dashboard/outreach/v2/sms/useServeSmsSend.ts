@@ -128,6 +128,11 @@ export interface UseServeSmsSendInput {
   // later, from the same criteria. The server settles the count and date.
   roundTwoSize?: number
   launchSource?: OutreachLaunchSource
+  // The saved draft this send is built from, deleted once the send is paid.
+  sourceDraftOutreachId: number | null
+  // The draft's last save, or a reopened draft's image, is still landing.
+  // The send waits: it reads the image and the draft id.
+  holdForDraft: boolean
   create: ServeSmsCreateFn | undefined
   setStepId: (step: 'compose') => void
   setDraftOutreachId: (id: number) => void
@@ -169,6 +174,8 @@ export const useServeSmsSend = ({
   reportBackForOutreachId,
   roundTwoSize,
   launchSource,
+  sourceDraftOutreachId,
+  holdForDraft,
   create,
   setStepId,
   setDraftOutreachId,
@@ -224,6 +231,7 @@ export const useServeSmsSend = ({
     if (stepId !== 'review' || !open || scheduled) return
     if (draftOutreachId || isDraftCreatingRef.current) return
     if (!selectedListId || !scheduledAt) return
+    if (holdForDraft) return
     isDraftCreatingRef.current = true
     setDraftCreateError(false)
     const generation = draftGenerationRef.current
@@ -255,6 +263,7 @@ export const useServeSmsSend = ({
             reportBackForOutreachId,
           }),
           ...(roundTwoSize !== undefined && { roundTwoSize }),
+          ...(sourceDraftOutreachId !== null && { sourceDraftOutreachId }),
         })
         // A create that started before the draft was discarded (Back off
         // review) must not resurrect its id — checkout would then charge for
@@ -327,6 +336,8 @@ export const useServeSmsSend = ({
     name,
     image,
     purpose,
+    sourceDraftOutreachId,
+    holdForDraft,
     create,
     setDraftOutreachId,
     setDraftCreateError,

@@ -48,6 +48,26 @@ describe('resolveGuardVerdict', () => {
     expect(verdict.note).toContain('- `b`: WORSE')
   })
 
+  it("names the failure that stopped the run, and stays CAN'T JUDGE", () => {
+    const verdict = resolveGuardVerdict(
+      ['a'],
+      [
+        {
+          ...row('a', "CAN'T JUDGE"),
+          stopped: {
+            side: 'grader',
+            caseId: 'a1-baseline',
+            reason: "the grader's provider refused its credentials (401)",
+          },
+        },
+      ],
+    )
+    expect(verdict.outcome).toBe("CAN'T JUDGE")
+    expect(verdict.note).toContain(
+      "The run stopped at grader on `a1-baseline`: the grader's provider refused its credentials (401), so the rest of the invocation never ran.",
+    )
+  })
+
   it('never echoes a commit that is not a SHA', () => {
     const verdict = resolveGuardVerdict(
       ['a'],

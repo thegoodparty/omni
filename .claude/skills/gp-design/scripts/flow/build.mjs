@@ -82,6 +82,9 @@ writeFileSync(
 const realPortal = req
   .resolve('@radix-ui/react-portal')
   .replace(/index\.js$/, 'index.mjs')
+const realPopper = req
+  .resolve('@radix-ui/react-popper')
+  .replace(/index\.js$/, 'index.mjs')
 const shims = (server) => ({
   name: 'gp-flow',
   setup(b) {
@@ -103,6 +106,10 @@ const shims = (server) => ({
       path: path.join(runtime, 'portal.tsx'),
     }))
     b.onResolve({ filter: /^gp-radix-portal$/ }, () => ({ path: realPortal }))
+    b.onResolve({ filter: /^@radix-ui\/react-popper$/ }, () => ({
+      path: path.join(runtime, 'popper.tsx'),
+    }))
+    b.onResolve({ filter: /^gp-radix-popper$/ }, () => ({ path: realPopper }))
     b.onResolve({ filter: /^react-remove-scroll$/ }, () => ({
       path: path.join(runtime, 'remove-scroll.tsx'),
     }))

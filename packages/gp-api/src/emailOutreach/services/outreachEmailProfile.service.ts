@@ -6,6 +6,7 @@ import {
 import { format } from 'date-fns'
 import { PublicProfileAddressService } from '@/personProfiles/services/public-profile-address.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { SENDER_PROFILE_TIMEOUT_MS } from '../senderProfileTimeout.const'
 
 // The signature's "My public profile" link is the organization owner's
 // public profile page, never what a client sent: gp-api fills it at save,
@@ -44,6 +45,33 @@ export class OutreachEmailProfileService extends createPrismaBase(
       blocks: content.blocks.map((block) =>
         block.type === 'signature' ? { ...block, profileUrl } : block,
       ),
+    }
+  }
+
+  // For reads that show the link before anything is saved, like the sender
+  // view: same rules as the signature, null instead of empty, never throws
+  // on an election-api outage, and null once SENDER_PROFILE_TIMEOUT_MS
+  // passes. Prisma cannot cancel the election-db read, so a timed-out lookup
+  // runs on in the background; when it lands it still fills the address
+  // cache, so the next open gets the link.
+  async profileUrl(organizationSlug: string): Promise<string | null> {
+    let timer: NodeJS.Timeout | undefined
+    const timedOut = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        this.logger.warn(
+          { organizationSlug, timeoutMs: SENDER_PROFILE_TIMEOUT_MS },
+          'Sender profile link lookup timed out',
+        )
+        resolve(null)
+      }, SENDER_PROFILE_TIMEOUT_MS)
+    })
+    const lookup = this.profileUrlFor(organizationSlug, false).then(
+      (url) => url || null,
+    )
+    try {
+      return await Promise.race([lookup, timedOut])
+    } finally {
+      clearTimeout(timer)
     }
   }
 

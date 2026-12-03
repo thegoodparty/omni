@@ -41,6 +41,7 @@ import { voterDataGateTitle } from 'app/dashboard/outreach/v2/gate/gateCopy'
 import { buildPlanPitch } from '../plan/planPitch'
 import { useContextualPlanPitch } from '../plan/usePlanPitch'
 import { SEE_ALL_PLANS_LABEL } from '../plan/planPitch'
+import { useSeeAllPlans } from '../plan/useSeeAllPlans'
 import { usePlan } from './deriveMembershipState'
 import {
   MEMBERSHIP_COPY,
@@ -100,6 +101,7 @@ export const ProPitchDialog = ({
   invite = false,
 }: ProPitchDialogProps): React.JSX.Element => {
   const router = useRouter()
+  const { onLinkClick } = useSeeAllPlans()
   const { smsCompliance, smsCutoffDate } = useSmsCompliance()
   const smsClosed = smsCompliance === 'closed'
   // The dialog pitches Pro, except the Invite pitch, which sells Team.
@@ -325,7 +327,9 @@ export const ProPitchDialog = ({
             <Button variant="ghost" asChild className="w-full">
               <Link
                 href={planPitch.allPlansHref}
-                onClick={() => onOpenChange(false)}
+                onClick={onLinkClick(planPitch.allPlansHref, () =>
+                  onOpenChange(false),
+                )}
               >
                 {SEE_ALL_PLANS_LABEL}
               </Link>

@@ -144,14 +144,14 @@ describe('ScaleToWinHttpService', () => {
     expect(http.get).toHaveBeenCalledTimes(1)
   })
 
-  it('stringifies a numeric error code', async () => {
+  it('keeps the status when the error body has no code', async () => {
     http.post.mockReturnValue(
-      throwError(() => axiosError(409, { message: 'busy', code: 4091 })),
+      throwError(() => axiosError(500, { message: 'Internal error' })),
     )
 
     await expect(service.post('/x', 'endpoint')).rejects.toMatchObject({
-      vendorStatus: 409,
-      code: '4091',
+      vendorStatus: 500,
+      code: undefined,
     })
   })
 

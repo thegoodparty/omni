@@ -131,26 +131,37 @@ describe('ScaleToWinContactsService', () => {
   })
 
   it('reads a finished load job with its counts', async () => {
+    const counts = {
+      nContacts: 9800,
+      nInvalid: 50,
+      nDuplicates: 20,
+      nOptOuts: 30,
+      nNotSubscribed: 0,
+      nLandlines: 100,
+      nFilteredOut: 0,
+      importedFieldNames: ['first_name', 'last_name'],
+    }
     const recorded = {
       status: 'DONE',
-      error: null,
-      result: {
-        nContacts: 9800,
-        nInvalid: 50,
-        nDuplicates: 20,
-        nOptOuts: 30,
-        nNotSubscribed: 0,
-        nLandlines: 100,
-        nFilteredOut: 0,
-        importedFieldNames: ['first_name', 'last_name'],
-      },
+      result: { importType: 'CAMPAIGN_CONTACT_UPLOAD', ...counts },
     }
     http.get.mockReturnValue(of(ok(recorded)))
 
     const job = await service.getLoadJob(CAMPAIGN_ID)
 
     expect(http.get.mock.calls[0]?.[0]).toBe(CONTACTS)
-    expect(job).toEqual(recorded)
+    expect(job).toEqual({ status: 'DONE', result: counts })
+  })
+
+  it('reads a failed load job with its error message', async () => {
+    http.get.mockReturnValue(
+      of(ok({ status: 'FAILED', error: 'Missing column cellPhone' })),
+    )
+
+    await expect(service.getLoadJob(CAMPAIGN_ID)).resolves.toEqual({
+      status: 'FAILED',
+      error: 'Missing column cellPhone',
+    })
   })
 
   it('reads a load job that has not run yet', async () => {

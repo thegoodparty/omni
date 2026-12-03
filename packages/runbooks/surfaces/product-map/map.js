@@ -1373,7 +1373,7 @@ var ProductMap = (function () {
     steps: [
       {
         id: 'interstitial',
-        t: 'Join Pro to send this campaign',
+        t: 'Join Pro to send this text',
         state: 'ok',
         evs: [
           'Pro Upgrade - Upgrade Interstitial Viewed',

@@ -1,5 +1,5 @@
 import { PublicAccess } from '@/authentication/decorators/PublicAccess.decorator'
-import { VENDOR_MODE, vendorBaseUrl } from '@/shared/util/appEnvironment.util'
+import { isVendorLive, vendorBaseUrl } from '@/shared/util/appEnvironment.util'
 import { VendorMockVendor } from '@/generated/prisma'
 import {
   Body,
@@ -52,14 +52,23 @@ const MAX_CSV_BYTES = 64 * 1024 * 1024
 
 const CAMPAIGN_PATH = 'subaccounts/:subaccountId/campaigns/:id'
 
-// Scale to Win's error body is `{ message, code, issues? }`, so the mock's
-// errors use it too and exercise the client's error mapping.
+// Scale to Win's error body is `{ message, code, issues? }`, each issue a
+// `{ message }`, so the mock's errors use it too and exercise the client's
+// error mapping.
 const vendorError = (
   status: HttpStatus,
   message: string,
   code: string,
   issues?: z.core.$ZodIssue[],
-) => new HttpException({ message, code, issues }, status)
+) =>
+  new HttpException(
+    {
+      message,
+      code,
+      issues: issues?.map((issue) => ({ message: issue.message })),
+    },
+    status,
+  )
 
 const parseBody = <T extends z.ZodType>(schema: T, body: object) => {
   const parsed = schema.safeParse(body)
@@ -88,7 +97,7 @@ export class ScaleToWinMockController {
     // live API where no route expects one.
     const fastify = httpAdapterHost.httpAdapter.getInstance<FastifyInstance>()
     if (
-      VENDOR_MODE === 'mock' &&
+      !isVendorLive('scaleToWin') &&
       !fastify.hasContentTypeParser(MimeTypes.IMAGE_CSV)
     ) {
       fastify.addContentTypeParser(
@@ -109,6 +118,16 @@ export class ScaleToWinMockController {
     this.assertMockMode()
     this.assertAuth(auth)
     const input = parseBody(CopyCampaignBodySchema, body)
+    // Scale to Win copies the source's texting hours. A template a test
+    // seeded is copied the same way; an unknown one copies none.
+    const template = await this.vendorMockRecord.findOne(
+      VendorMockVendor.scale_to_win,
+      SCALE_TO_WIN_MOCK_KIND.campaign,
+      templateId,
+    )
+    const hours = template
+      ? ScaleToWinMockCampaignStateSchema.parse(template.state)
+      : null
     const id = randomUUID()
     const state: ScaleToWinMockCampaignState = {
       name: input.name,
@@ -116,9 +135,9 @@ export class ScaleToWinMockController {
       scriptVariants: input.scriptVariants,
       sendingPhoneNumber: input.sendingPhoneNumber,
       contactFields: input.contactFields,
-      textingHoursTimezone: null,
-      textingHoursStart: null,
-      textingHoursEnd: null,
+      textingHoursTimezone: hours?.textingHoursTimezone ?? null,
+      textingHoursStart: hours?.textingHoursStart ?? null,
+      textingHoursEnd: hours?.textingHoursEnd ?? null,
       startedAt: null,
       loadJob: null,
       scriptedLoadResult: null,
@@ -154,10 +173,29 @@ export class ScaleToWinMockController {
   ) {
     this.assertMockMode()
     this.assertAuth(auth)
-    parseBody(PreviewMessagesBodySchema, body)
-    await this.loadCampaign(id)
+    const input = parseBody(PreviewMessagesBodySchema, body)
+    const campaign = await this.loadCampaign(id)
+    await this.vendorMockRecord.patchState(
+      VendorMockVendor.scale_to_win,
+      SCALE_TO_WIN_MOCK_KIND.campaign,
+      id,
+      {},
+      { route: 'preview-messages' },
+    )
+    // One message per script variant, with no delivery report yet, as a POST
+    // returns them.
     return {
-      messages: [{ status: 'SENT', providerErrorCode: null }],
+      messages: campaign.scriptVariants.map((variant) => ({
+        id: randomUUID(),
+        campaignScriptVariantId: null,
+        contactPhoneNumber: input.phoneNumber,
+        text: variant.script,
+        segments: 1,
+        type: 'SMS',
+        deliveryReportAt: null,
+        status: null,
+        providerErrorCode: null,
+      })),
       errors: [],
     }
   }
@@ -269,16 +307,18 @@ export class ScaleToWinMockController {
     if (!loadJob) return { status: 'NOT_RUNNING' }
     return {
       status: loadJob.status,
-      error: null,
-      result: scriptedLoadResult ?? {
-        nContacts: loadJob.rowCount,
-        nInvalid: 0,
-        nDuplicates: 0,
-        nOptOuts: 0,
-        nNotSubscribed: 0,
-        nLandlines: 0,
-        nFilteredOut: 0,
-        importedFieldNames: [],
+      result: {
+        importType: 'CAMPAIGN_CONTACT_UPLOAD',
+        ...(scriptedLoadResult ?? {
+          nContacts: loadJob.rowCount,
+          nInvalid: 0,
+          nDuplicates: 0,
+          nOptOuts: 0,
+          nNotSubscribed: 0,
+          nLandlines: 0,
+          nFilteredOut: 0,
+          importedFieldNames: [],
+        }),
       },
     }
   }
@@ -317,9 +357,7 @@ export class ScaleToWinMockController {
     this.assertMockMode()
     this.assertAuth(auth)
     const { startJob } = await this.loadCampaign(id)
-    return startJob
-      ? { status: startJob.status, error: null }
-      : { status: 'NOT_RUNNING' }
+    return { status: startJob?.status ?? 'NOT_RUNNING' }
   }
 
   @Post(`${CAMPAIGN_PATH}/send-full`)
@@ -388,12 +426,12 @@ export class ScaleToWinMockController {
       startedAt: state.startedAt,
       contactCount: loaded,
       sendingPhoneNumber: state.sendingPhoneNumber,
-      adminUrl: null,
+      adminUrl: `${vendorBaseUrl('scaleToWin', S2W_API_BASE_URL)}/admin/${id}`,
     }
   }
 
   private assertMockMode() {
-    if (VENDOR_MODE !== 'mock') throw new NotFoundException()
+    if (isVendorLive('scaleToWin')) throw new NotFoundException()
   }
 
   // Mock routes are internet-facing on previews, so only the fixed mock

@@ -116,12 +116,35 @@ const EventCard = (() => {
           'Never seen',
           'Recorded as being in the code, but Amplitude has never received it. Either the instrumentation is broken or the code axis is wrong.',
         ]
-      case 'code_unknown':
+      case 'code_unknown': {
+        const src = card.code_source
+        if (src && src.kind === 'repo')
+          return [
+            'low',
+            'Code in ' + src.label,
+            'Sent from the ' +
+              src.label +
+              ' repo, which we do not scan, so we cannot tell when it was added or removed.',
+          ]
+        if (src && src.kind === 'vendor')
+          return [
+            'low',
+            'Sent by ' + src.label,
+            src.label +
+              ' sends this itself. There is no code of ours to track.',
+          ]
+        if (src && src.kind === 'outside')
+          return [
+            'low',
+            'Outside our code',
+            'Sent from outside our code. No GoodParty repo fires it, so a tool or service must send it to Amplitude directly.',
+          ]
         return [
           'low',
           'Unknown',
           'We cannot tell whether this is still in the code. Usually auto-tracked, or too new to have a provenance record.',
         ]
+      }
       case 'system':
         return [
           'low',

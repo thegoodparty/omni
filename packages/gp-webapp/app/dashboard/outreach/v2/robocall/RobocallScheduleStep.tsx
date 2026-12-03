@@ -82,7 +82,7 @@ export const RobocallScheduleStep = ({
       />
 
       <div className="space-y-2">
-        <Label htmlFor="robocall-campaign-name">Campaign name</Label>
+        <Label htmlFor="robocall-campaign-name">Name</Label>
         <Input
           id="robocall-campaign-name"
           value={campaignName}
@@ -91,7 +91,7 @@ export const RobocallScheduleStep = ({
           maxLength={60}
         />
         <p className="text-sm text-muted-foreground">
-          Internal name to identify this campaign in your history.
+          Only you see this name, in your outreach history.
         </p>
       </div>
 

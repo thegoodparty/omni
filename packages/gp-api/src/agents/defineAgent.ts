@@ -2,6 +2,10 @@ import type { z } from 'zod'
 import type { WorkerContext } from '@/jobs/jobs.registry'
 import type { AgentTool } from './tools/tool'
 
+type AgentCompletion<I> =
+  | { status: 'failed'; error: string }
+  | { status: 'continue'; input: I; startAfter: Date }
+
 export type AgentDefinition<
   I extends z.ZodType<{ organizationSlug: string }> = z.ZodType<{
     organizationSlug: string
@@ -35,8 +39,12 @@ export type AgentDefinition<
     run: { runId: string; input: z.infer<I> },
     context: WorkerContext,
   ) => Promise<void>
-  // A run that ended `failed` (its last attempt threw and is not a deploy
-  // shutdown). An agent whose product chains off its completion needs this:
+  completion?: (
+    artifact: z.infer<O>,
+    input: z.infer<I>,
+  ) => AgentCompletion<z.infer<I>> | undefined
+  // A run that ended `failed` after a completion decision or its last attempt.
+  // An agent whose product chains off its completion needs this:
   // without it a failed link leaves the next one waiting on a run that never
   // lands, and the page polls a chain that will never settle. Runs after the
   // failure is recorded and never on a requeue, so one failure is one call.
@@ -55,7 +63,7 @@ export const defineAgent = <
 >(
   definition: AgentDefinition<I, O>,
 ): AgentDefinition => {
-  const { onFailure, ...rest } = definition
+  const { completion, onFailure, ...rest } = definition
   return {
     ...rest,
     onArtifact: async (artifact, run, context) =>
@@ -64,6 +72,13 @@ export const defineAgent = <
         { runId: run.runId, input: definition.input.parse(run.input) },
         context,
       ),
+    ...(completion && {
+      completion: (artifact, input) =>
+        completion(
+          definition.output.parse(artifact),
+          definition.input.parse(input),
+        ),
+    }),
     ...(onFailure && {
       onFailure: async (run, context) =>
         onFailure(

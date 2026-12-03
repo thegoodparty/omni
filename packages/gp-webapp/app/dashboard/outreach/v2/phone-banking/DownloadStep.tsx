@@ -87,9 +87,9 @@ export const DownloadStep = ({
       {response?.hasMore && (
         <Alert variant="destructive">
           <AlertDescription>
-            More reachable contacts remain in this list. Create another phone
-            banking campaign with this same list to call the rest — it picks up
-            where this one left off.
+            More reachable contacts remain in this list. Make another call list
+            from this list to call the rest. It picks up where this one left
+            off.
           </AlertDescription>
         </Alert>
       )}

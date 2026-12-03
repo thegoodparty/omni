@@ -422,7 +422,7 @@ const composeAndAuthorizeRobocall = async (
   await page.getByRole('button', { name: 'Continue' }).click()
 
   // ── 10. Review step ───────────────────────────────────────────────────────
-  await expect(stepHeading(page, 'Review your campaign')).toBeVisible({
+  await expect(stepHeading(page, 'Ready to send your robocall?')).toBeVisible({
     timeout: 15_000,
   })
 
@@ -541,14 +541,14 @@ test.describe('Robocall send — M2 mock pipeline', () => {
     //
     // The footer button and the confirm dialog's action share the label, so
     // scope the second to the dialog.
-    const cancelButton = page.getByRole('button', { name: 'Cancel campaign' })
+    const cancelButton = page.getByRole('button', { name: 'Cancel robocall' })
     await expect(async () => {
       if (!(await cancelButton.isVisible())) await row.click({ timeout: 2_000 })
       await expect(cancelButton).toBeVisible({ timeout: 3_000 })
     }).toPass({ timeout: 30_000 })
     await cancelButton.click()
     const confirmDialog = page.getByRole('alertdialog')
-    await expect(confirmDialog).toContainText('Cancel this campaign?')
+    await expect(confirmDialog).toContainText('Cancel this robocall?')
     const cancelRequest = page.waitForResponse(
       (res) =>
         res.request().method() === 'POST' &&
@@ -557,7 +557,7 @@ test.describe('Robocall send — M2 mock pipeline', () => {
         ),
     )
     await confirmDialog
-      .getByRole('button', { name: 'Cancel campaign', exact: true })
+      .getByRole('button', { name: 'Cancel robocall', exact: true })
       .click()
     expect((await cancelRequest).ok()).toBe(true)
 
@@ -607,7 +607,7 @@ test.describe('Robocall send — M2 mock pipeline', () => {
       page.getByRole('button', { name: 'Move to archive' }),
     ).toBeVisible({ timeout: 15_000 })
     await expect(
-      page.getByRole('button', { name: 'Cancel campaign' }),
+      page.getByRole('button', { name: 'Cancel robocall' }),
     ).toHaveCount(0)
   })
   test('failure: CallHub broadcast create fails, staging reverts to authorized and recovers on the next sweep', async ({

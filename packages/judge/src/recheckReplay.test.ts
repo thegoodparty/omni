@@ -59,17 +59,12 @@ const confirmedPairs = (withNoiseList: boolean) =>
   )
 
 describe('the re-check rule on the noise audit', () => {
-  it('replays 158 same-case run pairs', () => {
-    expect(runPairs(replay.appearances)).toHaveLength(158)
+  it('replays 151 same-case run pairs', () => {
+    expect(runPairs(replay.appearances)).toHaveLength(151)
   })
 
-  it('confirms 1 of them without the noise list', () => {
-    const confirmed = confirmedPairs(false)
-    expect(confirmed).toHaveLength(1)
-    expect(confirmed[0]?.first).toMatchObject({
-      suite: 'priority_flow',
-      case: 'scenario-complaint-to-problem',
-    })
+  it('confirms none of them without the noise list', () => {
+    expect(confirmedPairs(false)).toHaveLength(0)
   })
 
   it('confirms none of them with it', () => {

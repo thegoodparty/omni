@@ -1,5 +1,21 @@
 import { Logger } from '@nestjs/common'
 import { bootstrap } from './app'
+import {
+  IS_PROD,
+  LIVE_VENDORS,
+  OTEL_SERVICE_ENVIRONMENT,
+  VENDOR_MODE,
+  assertVendorModeBoot,
+} from './shared/util/appEnvironment.util'
+
+assertVendorModeBoot({
+  // IS_PROD is NODE_ENV=production, which every Docker build pins and a local
+  // process does not (see its caution in appEnvironment.util.ts).
+  isDeployed: IS_PROD,
+  otelServiceEnvironment: OTEL_SERVICE_ENVIRONMENT,
+  vendorMode: VENDOR_MODE,
+  liveVendors: LIVE_VENDORS,
+})
 
 const APP_LISTEN_CONFIG = {
   port: Number(process.env.PORT) || 3000,

@@ -18,7 +18,7 @@ import {
 
 const parts = (agentId: string): DraftPromptParts => ({
   agentId,
-  fixtureDescription: 'A Win account in Judge City, WA.',
+  fixtureDescription: 'A Win account in Cheyenne, WY.',
   currentConditions: '(none yet)',
   recentProposals: '(none in the last 30 days)',
   maxCaseId: 80,

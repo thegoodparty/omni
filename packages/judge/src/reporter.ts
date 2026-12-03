@@ -11,6 +11,7 @@ import {
   type RecheckSkip,
   type SuiteVerdict,
 } from './stats'
+import type { SuiteStop } from './stop'
 
 // A cell's text is run- or model-derived, and the table is rendered as markdown
 // in a job summary and in a PR comment. Escaping the HTML entities alone leaves
@@ -48,6 +49,7 @@ type SuiteMeta = {
   pairwiseNotJudged?: ReturnType<typeof suiteVerdictAnnotation>
   pairwiseArms?: ArmsSeen
   pairwiseVoid?: boolean
+  pairwiseStopped?: { message: string }
 }
 
 export const VOID_LABEL = 'VOID'
@@ -65,6 +67,7 @@ const SKIP_WORDS: Record<RecheckSkip, string> = {
   base_unreadable: 'base commit could not be read',
   candidate_changed: 'the candidate changed',
   too_few_pairs: 'fewer than two pairs judged',
+  stopped: 'the run stopped before the second pass',
 }
 
 const possibleWords = ({
@@ -110,11 +113,31 @@ export const renderPairwiseVerdicts = (
   const caseRows: string[] = []
   const notJudgedRows: string[] = []
   const armRows: string[] = []
+  const stopRows: string[] = []
   let anyVoid = false
   for (const module of modules) {
     for (const suite of module.children.allSuites()) {
-      const { pairwiseVerdict, pairwiseNotJudged, pairwiseArms, pairwiseVoid } =
-        suite.meta() as SuiteMeta
+      const {
+        pairwiseVerdict,
+        pairwiseNotJudged,
+        pairwiseArms,
+        pairwiseVoid,
+        pairwiseStopped,
+      } = suite.meta() as SuiteMeta
+      if (pairwiseStopped) {
+        const stopped = parseJson(pairwiseStopped.message) as
+          | SuiteStop
+          | undefined
+        if (stopped)
+          stopRows.push(
+            [
+              escapeCell(suite.fullName),
+              escapeCell(stopped.side),
+              escapeCell(stopped.caseId ?? 'none'),
+              escapeCell(stopped.reason),
+            ].join(' | '),
+          )
+      }
       if (pairwiseNotJudged) {
         let attempts: NotJudgedAttempt[] = []
         try {
@@ -292,6 +315,18 @@ export const renderPairwiseVerdicts = (
           '',
         ]
       : []),
+    ...(stopRows.length
+      ? [
+          '### Stopped early',
+          '',
+          "The run stopped scheduling work at its first configuration failure. Its label is CAN'T JUDGE whatever it had graded by then.",
+          '',
+          '| Suite | Failed at | Case | Reason |',
+          '| --- | --- | --- | --- |',
+          ...stopRows.map((row) => `| ${row} |`),
+          '',
+        ]
+      : []),
     ...(notJudgedRows.length
       ? [
           '## Not judged attempts',
@@ -340,8 +375,8 @@ export type PairwiseSuiteResult = {
   notJudged: NotJudgedAttempt[]
 }
 
-// An annotation is JSON that already went through `redactSecrets`, so one can
-// come back unreadable; a report that threw would lose the whole run's results.
+// An annotation is JSON this reporter writes, but a run can hand it one it
+// cannot parse, so a report that threw would lose the whole run's results.
 const parseJson = (message: string): unknown => {
   try {
     return JSON.parse(message)
@@ -441,6 +476,10 @@ export default class PairwiseReporter implements Reporter {
         label,
         arms,
         possible: verdict.possible?.length ?? 0,
+        // Why the invocation stopped, when it did. The guard names it in the
+        // PR comment, so a reader does not have to open the run to learn which
+        // side failed.
+        ...(verdict.stopped === undefined ? {} : { stopped: verdict.stopped }),
       }))
       writeFileSync(verdictsFile, JSON.stringify(verdicts))
     }
