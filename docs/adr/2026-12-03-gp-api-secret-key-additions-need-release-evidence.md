@@ -3,7 +3,7 @@ title: gp-api secret key additions need release evidence before merge
 status: active
 decided_by: [agent]
 date: 2026-12-03
-code: []
+code: ['#4255']
 scope:
   - .github/workflows/gp-api.yml
   - .github/workflows/release.yml
