@@ -111,6 +111,18 @@ vi.mock('@shared/experiments/emailPhotoLetterEditorFlag', () => ({
   useEmailPhotoLetterEditorFlag: () => ({ ...emailLetterFlag }),
 }))
 
+// `serve-self-serve-polls`, off unless a test turns it on.
+const pollsFlag = vi.hoisted(() => ({ ready: true, enabled: false }))
+vi.mock(
+  '@shared/experiments/serveSelfServePollsFlag',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('@shared/experiments/serveSelfServePollsFlag')
+    >()),
+    useServeSelfServePollsFlag: () => pollsFlag,
+  }),
+)
+
 // `serve-citizen-panels`, off unless a test turns it on.
 const panelsFlag = vi.hoisted(() => ({ ready: true, enabled: false }))
 vi.mock('@shared/experiments/serveCitizenPanelsFlag', () => ({
@@ -1150,6 +1162,65 @@ describe('ConstituentOutreachPage — text drafts', () => {
     )
 
     await waitFor(() => expect(deleted).toBe('52'))
+  })
+})
+
+describe('ConstituentOutreachPage — poll drafts', () => {
+  const pollDraftRow = [
+    {
+      id: 55,
+      date: null,
+      outreachType: 'poll',
+      name: 'Public safety poll',
+      status: 'draft',
+    },
+  ] as unknown as HistoryRow[]
+
+  const pollDraft = {
+    ...savedDetail,
+    id: 55,
+    outreachType: 'poll' as const,
+    name: 'Public safety poll',
+    status: 'draft' as const,
+    social: undefined,
+    draftState: {
+      channel: 'poll' as const,
+      step: 'schedule' as const,
+      topic: 'public_safety' as const,
+      tone: 'Neutral' as const,
+      drafted: true,
+      question: 'Do you feel safe walking at night?',
+      audience: { kind: 'sample' as const, size: 2767 },
+    },
+  }
+
+  beforeEach(() => {
+    pollsFlag.enabled = true
+    api.mock('GET /v1/outreach/serve/:id', { status: 200, data: pollDraft })
+  })
+
+  afterEach(() => {
+    pollsFlag.enabled = false
+  })
+
+  it('reads Draft and reopens in the poll flow from Schedule poll', async () => {
+    render(<ConstituentOutreachPage outreaches={pollDraftRow} />)
+
+    expect(within(desktopTable()).getAllByText('Draft').length).toBeGreaterThan(
+      0,
+    )
+    const row = within(desktopTable())
+      .getByText('Public safety poll')
+      .closest('tr')
+    await user.click(row as HTMLElement)
+    const drawer = await screen.findByRole('dialog')
+    await user.click(
+      await within(drawer).findByRole('button', { name: 'Schedule poll' }),
+    )
+
+    expect(
+      (await screen.findAllByText('When do you want to send it?')).length,
+    ).toBeGreaterThan(0)
   })
 })
 

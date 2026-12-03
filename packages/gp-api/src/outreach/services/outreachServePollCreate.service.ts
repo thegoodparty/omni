@@ -123,6 +123,22 @@ export class OutreachServePollCreateService extends createPrismaBase(
       )
     }
 
+    // Only this office's saved poll is linked. The purchase deletes it once
+    // the poll is paid for, so an abandoned checkout keeps it.
+    const sourceDraft =
+      input.sourceDraftOutreachId === undefined
+        ? null
+        : await this.model.findFirst({
+            where: {
+              id: input.sourceDraftOutreachId,
+              organizationSlug,
+              campaignId: null,
+              outreachType: OutreachType.poll,
+              status: OutreachStatus.draft,
+            },
+            select: { id: true },
+          })
+
     const topic = POLL_TOPICS.find((candidate) => candidate.id === input.topic)
     const outreach = await this.model.create({
       data: {
@@ -136,6 +152,7 @@ export class OutreachServePollCreateService extends createPrismaBase(
         scheduledLocalDate: input.scheduledLocalDate,
         voterFileFilterId,
         textCount,
+        sourceDraftOutreachId: sourceDraft?.id ?? null,
         pollDetails: {
           create: {
             topic: input.topic,

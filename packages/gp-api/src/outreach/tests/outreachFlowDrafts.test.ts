@@ -12,7 +12,8 @@
  */
 
 import { HttpStatus } from '@nestjs/common'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { FeaturesService } from '@/features/services/features.service'
 import { useTestService } from '@/test-service'
 import {
   OutreachStatus,
@@ -84,6 +85,20 @@ const phoneBankingDraft = (script = 'Hi, this is Jane calling about...') => ({
     ownWords: false,
     instructions: '',
     sheetCount: 1,
+  },
+})
+
+const pollDraft = (question = 'What would make our parks better?') => ({
+  outreachType: 'poll',
+  name: 'Parks and recreation poll',
+  draftState: {
+    channel: 'poll',
+    step: 'question',
+    topic: 'parks_recreation',
+    tone: 'Neutral',
+    drafted: true,
+    question,
+    audience: { kind: 'sample', size: 400 },
   },
 })
 
@@ -358,5 +373,84 @@ describe('Serve social and phone banking drafts', () => {
     expect(
       await service.prisma.outreach.count({ where: { id: foreign.data.id } }),
     ).toBe(1)
+  })
+})
+
+describe('Serve poll drafts', () => {
+  const isFeatureEnabled = vi.fn()
+  const postServeDraft = (body: object) =>
+    service.client.post('/v1/outreach/serve/drafts', body, headers(eoOrgSlug))
+
+  beforeEach(() => {
+    isFeatureEnabled.mockReset().mockResolvedValue(true)
+    vi.spyOn(
+      service.app.get(FeaturesService),
+      'isFeatureEnabled',
+    ).mockImplementation(isFeatureEnabled)
+  })
+
+  it('404s with self-serve polls off', async () => {
+    isFeatureEnabled.mockResolvedValue(false)
+
+    const res = await postServeDraft(pollDraft())
+
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+  })
+
+  it('saves a poll draft on the org with its question', async () => {
+    const res = await postServeDraft(pollDraft())
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    expect(res.data).toMatchObject({
+      outreachType: OutreachType.poll,
+      status: OutreachStatus.draft,
+      campaignId: null,
+      script: 'What would make our parks better?',
+      draftState: { channel: 'poll', topic: 'parks_recreation' },
+    })
+  })
+
+  it('keeps the planned send day for the history row', async () => {
+    const plannedSendAt = '2026-12-15T19:00:00.000Z'
+    const res = await postServeDraft({ ...pollDraft(), plannedSendAt })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const row = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: res.data.id },
+    })
+    expect(row.plannedSendAt?.toISOString()).toBe(plannedSendAt)
+  })
+
+  it('keeps a question still being written', async () => {
+    const res = await postServeDraft(pollDraft('Parks?'))
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    expect(res.data.draftState).toMatchObject({ question: 'Parks?' })
+  })
+
+  it('updates the draft in place', async () => {
+    const created = await postServeDraft(pollDraft())
+    const res = await service.client.put(
+      `/v1/outreach/serve/drafts/${created.data.id}`,
+      pollDraft('What should the city fix first in our parks?'),
+      headers(eoOrgSlug),
+    )
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.id).toBe(created.data.id)
+    expect(res.data.script).toBe('What should the city fix first in our parks?')
+  })
+
+  it('refuses a poll draft on the Win route', async () => {
+    const res = await service.client.post(
+      '/v1/outreach/drafts',
+      pollDraft(),
+      headers(winOrgSlug),
+    )
+
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(JSON.stringify(res.data)).toContain(
+      'Poll drafts are saved on the Serve route',
+    )
   })
 })

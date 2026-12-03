@@ -238,10 +238,13 @@ export class OutreachDraftController {
   }
 }
 
-// A campaign's text is `p2p`; `text` is an elected official's, saved on the
-// Serve route.
+// A campaign's text is `p2p`; `text` and `poll` are an elected official's,
+// saved on the Serve route.
 const refuseServeOnlyType = (body: CreateOutreachDraftRequest): void => {
   if (body.outreachType === 'text') {
     throw new BadRequestException('Texting drafts here are p2p')
+  }
+  if (body.outreachType === 'poll') {
+    throw new BadRequestException('Poll drafts are saved on the Serve route')
   }
 }
