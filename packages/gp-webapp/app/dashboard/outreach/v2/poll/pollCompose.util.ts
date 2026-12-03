@@ -16,7 +16,7 @@ export const pollFooter = OPT_OUT_LINE
 // "St.", "Jr." or "Rep.", and dotted initials such as "U.S.". A bare state
 // code such as "DC" does end it.
 const ABBREVIATION =
-  /(?:^|[\s,])(?:St|Ste|Mt|Ft|Dr|Jr|Sr|Mr|Mrs|Ms|No|Rep|Sen|Gov|Hon|Lt|Co|Twp|Ave|[A-Za-z]\.[A-Za-z.]*)$/
+  /(?:^|[\s,])(?:St|Ste|Mt|Ft|Dr|Jr|Sr|Mr|Mrs|Ms|No|Rep|Sen|Gov|Hon|Lt|Co|Twp|Ave|[A-Z]|[A-Za-z]\.[A-Za-z.]*)$/
 
 // A sent poll keeps only its composed text, so a copy cuts the question back
 // out. The intro is matched as this official writes it now; one sent under

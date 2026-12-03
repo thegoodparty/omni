@@ -79,6 +79,16 @@ describe('pollQuestionFromMessage', () => {
     ).toBe('Is the park clean? Tell us.')
   })
 
+  it('keeps a middle initial inside an intro it no longer matches', () => {
+    expect(
+      pollQuestionFromMessage(
+        composePollMessage('Do you support X?', 'Jane Q. Doe', 'Mayor'),
+        'Jane Doe',
+        'Governor',
+      ),
+    ).toBe('Do you support X?')
+  })
+
   it('matches a poll sent before the office loaded', () => {
     expect(
       pollQuestionFromMessage(
