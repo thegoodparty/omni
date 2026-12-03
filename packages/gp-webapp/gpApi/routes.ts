@@ -414,6 +414,10 @@ export const apiRoutes = {
       path: '/outreach/drafts',
       method: 'POST',
     },
+    serveDrafts: {
+      path: '/outreach/serve/drafts',
+      method: 'POST',
+    },
     list: {
       path: '/outreach',
       method: 'GET',

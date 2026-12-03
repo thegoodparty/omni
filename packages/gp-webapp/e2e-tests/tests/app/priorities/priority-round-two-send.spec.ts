@@ -16,7 +16,7 @@ import {
   timeTravel,
 } from 'src/helpers/vendor-mocks.helper'
 import { eventually } from 'tests/utils/eventually'
-import { withGatewayRetry } from 'tests/utils/headless-user'
+import { withGatewayRetry } from '@goodparty_org/test-users'
 
 // A priority text is one purchase in two rounds. Round 1 goes out on the
 // date picked. Round 2 is paid for in the same checkout and held, with a
@@ -62,7 +62,7 @@ const relayS3ImageUploads = async (page: Page): Promise<void> => {
 const fillStripeCard = async (page: Page): Promise<void> => {
   const frame = page
     .frameLocator('iframe[title="Secure payment input frame"]')
-    .first()
+    .last()
   const cardInput = frame.locator('#payment-numberInput')
   await expect(cardInput).toBeVisible({ timeout: 30_000 })
   await expect(cardInput).toBeEditable({ timeout: 30_000 })
@@ -216,7 +216,11 @@ test.describe('priority round 2 text', () => {
     let roundTwoId: number | null = null
     await page.route(/\/api\/v1\/outreach\/serve\/sms$/, async (route) => {
       if (route.request().method() !== 'POST') return route.continue()
-      const body = route.request().postDataJSON() as Record<string, unknown>
+      // The plain flow saved a draft and names it, but a priority's text
+      // never comes from a draft, and the create refuses one beside a round 2.
+      const { sourceDraftOutreachId: _draft, ...body } = route
+        .request()
+        .postDataJSON() as Record<string, unknown>
       const response = await route.fetch({
         postData: JSON.stringify({
           ...body,
@@ -260,7 +264,7 @@ test.describe('priority round 2 text', () => {
     })
     const stripeFrame = page
       .frameLocator('iframe[title="Secure payment input frame"]')
-      .first()
+      .last()
     // Stripe mounts only once the create returns, which may take its 90s.
     await expect(stripeFrame.locator('#payment-numberInput')).toBeVisible({
       timeout: 90_000,

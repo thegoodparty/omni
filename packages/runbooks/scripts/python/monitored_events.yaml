@@ -91,7 +91,6 @@ events:
   - {event: "Pro Upgrade - Filing Details Submit Error", product: win, family: win_pro_upgrade, floor: null, owner: TBD}
   - {event: "Community Issues - Ask AI Started", product: serve, family: serve, floor: null, owner: TBD}
   - {event: "Serve Onboarding - Confirm Viewed", product: serve, family: serve, floor: null, owner: TBD}
-  - {event: "Pro Upgrade - Value Prop: Click Get Pro", product: win, family: win_pro_upgrade, floor: null, owner: TBD}
   - {event: "Pro Upgrade - EIN: Click continue", product: win, family: win_pro_upgrade, floor: null, owner: TBD}
   - {event: "Org Switcher - Run For Office Clicked", product: serve, family: serve, floor: null, owner: TBD}
   - {event: "Briefing Assistant - Agenda Not Created", product: serve, family: serve, floor: null, owner: TBD}
@@ -131,7 +130,7 @@ events:
 #
 #   id:            stable snake_case key
 #   question:      the plain-English thing this behavior lets us answer
-#   question_ref:  ClickUp task id in the Analytics Questions list (the intake identity)
+#   question_ref:  optional ClickUp task id where the question was first asked
 #   answers:       optional extra questions this behavior contributes to (composite questions)
 #   product:       win | serve | both
 #   metric:        optional sem metric name(s) this behavior answers (string or list). A
@@ -145,6 +144,8 @@ events:
 #   headline:      what the caveat means for the number, in one plain sentence; this is what
 #                  a non-engineer reads, so no event internals, file names or ticket ids
 #   caveats:       optional note that travels with the answer (a known data-quality defect)
+#   stages:        the user journey stage(s) the question belongs to, one or more of acquisition,
+#                  activation, retention, revenue, referral, results; the explorer groups by it
 #   asked_by:      who wants this answered; review nudges route here
 #   review:        interval_days, last_reviewed, reviewed_by
 behaviors:
@@ -154,6 +155,7 @@ behaviors:
     answers:
       - "Are people creating and downloading lists but never doing outreach on our platform?"
     product: win
+    stages: [retention]
     asked_by: nate@goodparty.org
     headline: >-
       Count exports from Voter Data - List Exported alone. A second event fires on the same
@@ -181,53 +183,54 @@ behaviors:
     answers:
       - "Are people creating and downloading lists but never doing outreach on our platform?"
     product: win
+    stages: [retention]
     asked_by: nate@goodparty.org
     headline: >-
-      Treat this as a floor. Six paths create a voter file and only one of them is counted here.
+      Since November 2, every way of saving a voter list is counted by one event, which also
+      records where the list was made. Earlier counts cover the list builder only.
     caveats: >-
-      No single event answers this question as asked. `Voter Data - List Created` covers the
-      wizard's voter-file branch only; five other paths create a real saved list and emit a
-      different event or nothing, so a count off one event is a narrower question than the one
-      posed (DATA-2343 sweep). Two further defects: the outreach flow may create a list on every
-      abandoned attempt, so a raw count overstates intent (DATA-2308); and both wizard events sit
-      behind an `isWinContextReady` gate that DROPS the event rather than misattributing it when
-      the mode has not settled, so the wizard's own count has an unmeasured loss rate.
+      Before 2026-11-02 only the CRM wizard fired List Created, so counts across that date are
+      not comparable. DATA-2307 (#3513) routed every save through `trackListCreated`, with a scan
+      test that fails when a new save site skips it; the 2026-11-11 data check accounted for 24
+      of 24 user lists. A list is saved only on an explicit save, so the old worry that outreach
+      made one list per abandoned attempt no longer applies. System-made civic panel batches
+      have no List Created; exclude `civic_panel_invite`. The wizard still gates its events on
+      `isWinContextReady`, but its create button stays disabled until the mode settles, so the
+      loss should be near zero (not measured).
     surfaces:
-      # Every path that produces a saved list, enumerated 2026-09-16. Four different events and
-      # one silence — the inventory is the answer to "across every path", not any one row.
+      # Every path that produces a saved list, re-checked 2026-11-17. All fire List Created
+      # through trackListCreated; some also fire their own path event.
       - path: packages/gp-webapp/app/dashboard/contacts/crm/wizard/CreateListWizard.tsx
         label: crm_wizard_voter_file
-        instrumented_by: "Voter Data - List Created"
+        instrumented_by: "Voter Data - List Created"          # source=crmWizard
       - path: packages/gp-webapp/app/dashboard/contacts/crm/wizard/CreateListWizard.tsx
         label: crm_wizard_activity
-        instrumented_by: "Voter Data - Activity List Created"
+        instrumented_by: "Voter Data - List Created"          # also Activity List Created
       - path: packages/gp-webapp/app/dashboard/contacts/crm/lists/useDuplicateList.ts
         label: crm_list_duplicate
-        instrumented_by: "Contacts - Segment Created"
-      # DATA-2307, relocated: the ticket names components/tasks/flows/AudienceStep.tsx, which the
-      # v2 rewrite deleted. The gap moved with the surface and got worse — building an audience is
-      # mandatory in every v2 channel flow, so this is now the majority creation path. A
-      # recommendation-driven create fires Outreach - Recommended List Accepted; a hand-built one
-      # fires nothing.
+        instrumented_by: "Voter Data - List Created"          # source=duplicate
       - path: packages/gp-webapp/app/dashboard/outreach/v2/audience/useOutreachAudience.ts
         label: outreach_v2_audience_step
-        instrumented_by: null          # DATA-2307
+        instrumented_by: "Voter Data - List Created"          # source=outreachBuilder, recommendedList, ...
       - path: packages/gp-webapp/app/dashboard/door-knocking/native/createFlow/CreateListFlow.tsx
         label: door_knocking_list
-        instrumented_by: "Door Knocking - List Created"
+        instrumented_by: "Voter Data - List Created"          # also Outreach - Door Knocking List Created
       - path: packages/gp-webapp/app/dashboard/outreach/v2/phone-banking/PhoneBankingFlow.tsx
         label: phone_banking_call_list
-        instrumented_by: "Voter Outreach - Phone Banking Call List Created"
+        instrumented_by: "Voter Data - List Created"          # saved via useOutreachAudience
+      - path: packages/gp-webapp/app/dashboard/chief-of-staff/components/chat/ChatListProposal.tsx
+        label: ai_chat_list_proposal
+        instrumented_by: "Voter Data - List Created"          # source=aiProposal
     superseded:
       - "Custom Voter file created"
-    review: {interval_days: 90, last_reviewed: 2026-08-13, reviewed_by: tristan@goodparty.org}
-
+    review: {interval_days: 90, last_reviewed: 2026-11-17, reviewed_by: tristan@goodparty.org}
   - id: voter_outreach_scheduled
     question: "How many candidates schedule voter outreach, by channel?"
     question_ref: 86ak20ac5
     answers:
       - "Are people creating and downloading lists but never doing outreach on our platform?"
     product: win
+    stages: [activation]
     metric: win_activated_users
     asked_by: nate@goodparty.org
     headline: >-
@@ -289,13 +292,14 @@ behaviors:
         instrumented_by: "Outreach - Campaign Completed"
       - path: packages/gp-webapp/app/dashboard/door-knocking/native/createFlow/CreateListFlow.tsx
         label: door_knocking_list_created
-        instrumented_by: "Door Knocking - List Created"
+        instrumented_by: "Outreach - Door Knocking List Created"
     review: {interval_days: 90, last_reviewed: 2026-08-13, reviewed_by: tristan@goodparty.org}
 
   - id: campaign_plan_viewed
     question: "Do candidates open their campaign plan, and do they read it to the end?"
     question_ref: 86ak20ama
     product: win
+    stages: [retention]
     asked_by: nate@goodparty.org
     headline: >-
       Treat this as a floor. A candidate looking at a plan that has not been generated yet is
@@ -322,6 +326,7 @@ behaviors:
   - id: serve_constituent_outreach
     question: "How many elected officials have reached their constituents through the product?"
     product: serve
+    stages: [activation]
     metric: activated_serve_users
     asked_by: bryan@goodparty.org
     headline: >-
@@ -376,6 +381,7 @@ behaviors:
     question: "Of the people who start signup, how many complete signup, how many complete onboarding, and where do the rest stop?"
     question_ref: 86akjz92p
     product: win
+    stages: [acquisition]
     asked_by: bryan@goodparty.org
     headline: >-
       Nothing marks onboarding as finished, so the last step is a stand-in. Count people rather
@@ -403,6 +409,7 @@ behaviors:
     question: "Which acquisition sources produce candidates who actually activate, not just sign up?"
     question_ref: 86akjz989
     product: win
+    stages: [acquisition]
     asked_by: bryan@goodparty.org
     headline: >-
       The tracking is in place but has never been seen working end to end. Watch one real signup
@@ -424,6 +431,7 @@ behaviors:
     question: "What share of new candidates reach their first real piece of value, and how long does it take?"
     question_ref: 86akjz9b3
     product: win
+    stages: [retention]
     asked_by: bryan@goodparty.org
     headline: >-
       Nothing is missing from the data. Nobody has decided what first value means, and until
@@ -452,6 +460,7 @@ behaviors:
     question: "Of candidates who start an outreach flow, what share actually send, and where do the rest stop?"
     question_ref: 86akjz9dy
     product: win
+    stages: [activation]
     asked_by: nate@goodparty.org
     headline: >-
       The funnel closes for every channel that has a send. The first step still fires twice,
@@ -482,6 +491,7 @@ behaviors:
     question: "Do the AI-generated Win artifacts get opened and acted on, or just generated?"
     question_ref: 86akjz9fr
     product: win
+    stages: [retention]
     asked_by: bryan@goodparty.org
     headline: >-
       Opens are counted for all four artifacts, acting on one for two of them. The campaign plan
@@ -513,6 +523,7 @@ behaviors:
     question: "Do candidates who abandon onboarding ever come back, or are they gone?"
     question_ref: 86akjz9jt
     product: win
+    stages: [retention]
     asked_by: bryan@goodparty.org
     headline: >-
       The data is there. It needs a decision first on what counts as abandoning and what counts
@@ -534,6 +545,7 @@ behaviors:
     question: "Of candidates who activate in a given month, how many are still active the next month, and the one after?"
     question_ref: 86akjz9q0
     product: win
+    stages: [retention]
     asked_by: bryan@goodparty.org
     headline: >-
       The data is there, waiting on two definitions: what activate means and what active means.
@@ -556,6 +568,7 @@ behaviors:
     question: "How many candidates are active in a given week, and what actions does active mean?"
     question_ref: 86akjz9xb
     product: win
+    stages: [retention]
     metric: win_active_candidates_30d
     asked_by: bryan@goodparty.org
     headline: >-
@@ -584,6 +597,7 @@ behaviors:
     question: "What share of candidates who see the Pro value prop convert, and at which step do the rest drop?"
     question_ref: 86akjza5w
     product: win
+    stages: [revenue]
     asked_by: bryan@goodparty.org
     headline: >-
       Treat conversions as a floor. Stripe is the number of record, and the people who saw the
@@ -612,6 +626,7 @@ behaviors:
     question: "Which Pro feature is the one people actually came for?"
     question_ref: 86akjzaec
     product: win
+    stages: [revenue]
     asked_by: bryan@goodparty.org
     headline: >-
       We cannot answer this. The events record that someone saw the Pro offer, never which
@@ -633,6 +648,7 @@ behaviors:
     question: "What do candidates do in the first week after upgrading, and does it predict whether they stay?"
     question_ref: 86akjzahp
     product: win
+    stages: [revenue]
     asked_by: bryan@goodparty.org
     headline: >-
       This covers paid upgrades only. Candidates given Pro by staff are not in it, because nothing
@@ -658,6 +674,7 @@ behaviors:
     question: "Do Pro subscribers churn, and when?"
     question_ref: 86akjzakk
     product: win
+    stages: [revenue]
     asked_by: bryan@goodparty.org
     headline: >-
       Answered already, from Stripe rather than from events. Leave out failed checkouts, and do
@@ -680,6 +697,7 @@ behaviors:
     question: "How many candidates are blocked by 10DLC compliance, and how long are they stuck?"
     question_ref: 86akjzank
     product: win
+    stages: [activation, revenue]
     asked_by: bryan@goodparty.org
     headline: >-
       How many are blocked is answerable. How long they stay blocked is not, because nothing
@@ -706,6 +724,7 @@ behaviors:
     question: "Do candidates who use more of the product do better in the real outcome?"
     question_ref: 86akjzat6
     product: win
+    stages: [results]
     asked_by: zak@goodparty.org
     headline: >-
       Expect a positive result whether or not it is real. Only candidates who come back after
@@ -728,28 +747,6 @@ behaviors:
         instrumented_by: null
     review: {interval_days: 90, last_reviewed: 2026-09-16, reviewed_by: tristan@goodparty.org}
 
-  - id: ab_test_readout
-    question: "Can we read out an A/B test on any of these surfaces today?"
-    question_ref: 86akjzavc
-    product: win
-    asked_by: bryan@goodparty.org
-    headline: >-
-      Yes. Assignment and exposure both fire, so a test on these surfaces can be read out today.
-    caveats: >-
-      Not blocked on instrumentation: assignment and exposure both fire, and Flags Enabled moved 0 to
-      1 during the walk. Kept despite being marked Drop on the question list, because the Win
-      engagement report's next move is testing hypotheses rather than mining history, and that only
-      works if these are readable.
-    surfaces:
-      # Both events are emitted by the Amplitude Experiment SDK itself, not by a trackEvent call,
-      # so the surface is where variants are resolved rather than a fire site in app code.
-      - path: packages/gp-webapp/app/shared/experiments/getFlagVariants.ts
-        label: experiment_assignment
-        instrumented_by: "Assignment"
-      - path: packages/gp-webapp/app/shared/experiments/FeatureFlagsProvider.tsx
-        label: experiment_exposure
-        instrumented_by: "Exposure"
-    review: {interval_days: 90, last_reviewed: 2026-09-16, reviewed_by: tristan@goodparty.org}
 
 # Removal proposals a human rejected go under a top-level `kept:` list, same row shape
 # ({event, reason, date}); the monitor then stops proposing that row's removal.
@@ -762,20 +759,8 @@ behaviors:
 #   event:  exact Amplitude event_type
 #   reason: why it was dismissed (e.g. "UI micro-interaction, not a funnel milestone")
 #   date:   YYYY-MM-DD the decision was made
-#
-# A row carrying `cause:` instead of `event:` dismisses a whole digest cluster in one
-# decision -- the deploy, not each event it stranded. The string is the cause key the
-# digest prints (e.g. "call_site_removed@2026-09-01", "orphaned_firing"). Dismissed
-# causes are struck through and still counted in the digest, never dropped, so a cluster
-# that keeps growing after someone waved it through stays visible.
-#   cause:  digest cause key
-#   reason: why the whole cluster is settled
-#   date:   YYYY-MM-DD the decision was made
-# `okr_anchor_dormant` and `counter_blind_spot` are refused: a latched OKR anchor clears
-# on recovery or on an upstream anchored_on change, and a counter blind spot is our own
-# tooling. A row naming either is ignored and reported in the digest.
 dismissed:
-  - {metric: win_activated_users, event: "Door Knocking - List Created", reason: "building a walk list is preparation to reach voters, not outreach; the finished turf fires Outreach - Campaign Completed and each knocked door fires Outreach - Door Knocking Door Logged, which are the legs", date: "2026-09-24"}
+  - {metric: win_activated_users, event: "Outreach - Door Knocking List Created", reason: "building a walk list is preparation to reach voters, not outreach; the finished turf fires Outreach - Campaign Completed and each knocked door fires Outreach - Door Knocking Door Logged, which are the legs", date: "2026-09-24"}
   - {metric: win_activated_users, event: "Robocall - Scheduled", reason: "fires at robocall draft-create on an unpaid row; activation counts the pay commit, which the shared Voter Outreach - Campaign Scheduled terminal emits", date: "2026-09-24"}
   - {event: "Briefing Assistant - Attachment Clicked", reason: "UI micro-interaction, not a funnel milestone", date: "2026-08-06"}
   - {event: "Pro Upgrade - Texting Setup Banner Viewed", reason: "step impression; the paired '* Completed' event carries the funnel signal", date: "2026-08-06"}
@@ -867,19 +852,20 @@ dismissed:
   - {event: "Briefing Assistant - TOC Item Clicked", reason: "UI micro-interaction, not a funnel milestone", date: "2026-08-06"}
   - {event: "Briefing Assistant - List Viewed", reason: "step impression; the paired '* Completed' event carries the funnel signal", date: "2026-08-06"}
 
-# Intent rows (DATA-2432). The pre-merge guard blocks a change that removes, moves or
-# unmounts a call site of an event an OKR counts. A row here, added in the same PR, says
-# what is happening to that activity and clears the block. One line per metric:
-#   - {metric: <sem metric>, event: "<event>", intent: <kind>, reason: "<why>", date: "YYYY-MM-DD"}
-# kind: retire_activity (stop counting it) | successor (+ successor: "<event>") |
-#       relocated (+ route: "/path") | not_a_change (the guard was wrong; say why)
-# A not_a_change row with no metric: reports a dead listing the guard got wrong (the
-# event still fires in a way it cannot see) and clears that block; triage treats it as a guard bug.
-# A call moved into another file is one line, no metric, checked against the code (the file
-# must gain a call site in that change and be imported); Queue C skips it:
-#   - {event: "<event>", intent: moved, to: "<file>", reason: "<why>", date: "YYYY-MM-DD"}
-# Queue C turns each row into the gp-data-platform anchored_on change, then deletes it.
-# Empty most of the time. Leave the key bare (not `intents: []`) so a row can be appended.
+# Intent rows (DATA-2432, widened in #4215). The Analytics Guard
+# (scripts/analytics-governance/governance-guard.ts) blocks a PR that adds, edits, renames,
+# moves or removes an analytics event until a row added in that PR says what the change is
+# and why, in the words of the person who asked for it. The guard validates the rows and
+# its PR comment gives the exact row to paste:
+#   - {event: "<event>", intent: <kind>, reason: "<why>", date: "YYYY-MM-DD"}
+# kind: added | changed | moved (+ to: "<file>") | successor (+ successor: "<event>") |
+#       retire_activity | relocated (+ route: "/path") | not_a_change (the guard was wrong)
+# Add metric: <sem metric> when the event feeds an OKR; Queue C turns that row into the
+# gp-data-platform anchored_on change.
+# This block is an inbox. The health monitor reads it (intent_ledger.py): a quiet event
+# with a retire_activity or successor row is not flagged. Triage Queue F writes each row
+# into Amplitude Govern, then deletes it. Leave the key bare (not `intents: []`) so a row
+# can be appended.
 #
 # Surface drift (DATA-2531):
 #   flow_prefixes: name prefixes that name a flow, not a place. The surface drift
@@ -917,6 +903,8 @@ relabels:
   - {event: "Win - Opponent Upgrade Viewed", surface: "know-your-opponent", display_name: "Know Your Opponent - Opponent Upgrade Viewed", reason: "Product name in the prefix; fires only on Know Your Opponent", date: "2026-10-03"}
   - {event: "Win - Opponents Manually Added", surface: "know-your-opponent", display_name: "Know Your Opponent - Opponents Manually Added", reason: "Product name in the prefix; fires only on Know Your Opponent", date: "2026-10-03"}
 intents:
+  - {event: "Outreach - Draft Saved", intent: changed, reason: "Serve poll drafts now fire it, so draft saves count polls with the other channels", date: "2026-12-03"}
+  - {event: "Outreach - Draft Resumed", intent: changed, reason: "Serve poll drafts now fire it, so draft resumes count polls with the other channels", date: "2026-12-03"}
   - {event: "Outreach - Door Knocking Door Logged", intent: moved, to: "packages/gp-webapp/app/dashboard/door-knocking/native/RecordKnockStepForm.tsx", reason: "RecordKnockForm became a switch on the issue-capture flag; the event fires the same way from the step drawer form (flag on) and RecordKnockFormLegacy.tsx (flag off, removed with the flag)", date: "2026-10-15"}
   - {event: "Outreach - Phone Banking Call Logged", intent: moved, to: "packages/gp-webapp/app/dashboard/outreach/phone-banking/[listId]/PhoneBankingOutcomeStepForm.tsx", reason: "PhoneBankingOutcomeForm became a switch on the issue-capture flag; the event fires the same way from the step drawer form (flag on) and PhoneBankingOutcomeFormLegacy.tsx (flag off, removed with the flag)", date: "2026-10-15"}
   - {event: "Outreach - Campaign Completed", intent: moved, to: "packages/gp-webapp/app/dashboard/campaign-plan/components/campaignStrategy/useCompleteTrackerTask.tsx", reason: "The voter-count window is now shared by the plan and Home's next-task card through useCompleteTrackerTask; same activity, same event", date: "2026-10-08"}

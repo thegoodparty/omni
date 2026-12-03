@@ -6,6 +6,7 @@ import {
   type EmailSend,
   type PaymentHoldCardResponse,
 } from '@goodparty_org/contracts'
+import { CAMPAIGN_QUERY_KEY } from '@shared/hooks/CampaignProvider'
 import { PaymentHoldCard } from 'app/dashboard/shared/payment-hold/PaymentHoldCard'
 import { Intro } from '../social/Intro'
 import {
@@ -16,6 +17,10 @@ import {
 } from './emailApi'
 import { isBlockError } from './emailForm.util'
 import { formatDollars } from './emailFlow.util'
+import {
+  creditLines,
+  useOutreachCredit,
+} from 'app/dashboard/outreach/util/outreachCredit'
 import type { EmailSurface } from './emailSurface'
 
 const PAYMENT_REQUIRED = 402
@@ -45,6 +50,7 @@ export const EmailPayStep = ({
 }: EmailPayStepProps) => {
   const queryClient = useQueryClient()
   const { data: send } = useEmailSend(surface.isServe, draftId)
+  const outreachCredit = useOutreachCredit()
   const confirmedRef = useRef<EmailSend | null>(null)
 
   // Every card, the first and each one after a decline, goes through confirm.
@@ -89,6 +95,7 @@ export const EmailPayStep = ({
   const paid = () => {
     const confirmed = confirmedRef.current
     if (!confirmed) return
+    void queryClient.invalidateQueries({ queryKey: CAMPAIGN_QUERY_KEY })
     queryClient.setQueryData(
       emailSendQueryKey(surface.isServe, draftId),
       confirmed,
@@ -104,7 +111,16 @@ export const EmailPayStep = ({
       />
       {send?.estimate && (
         <p className="text-sm text-foreground" data-testid="email-pay-price">
-          Up to {formatDollars(send.estimate.priceCents)}
+          Up to{' '}
+          {formatDollars(
+            outreachCredit.active && !surface.isServe
+              ? send.estimate.priceCents -
+                  creditLines(
+                    send.estimate.priceCents,
+                    outreachCredit.balanceCents,
+                  ).creditCents
+              : send.estimate.priceCents,
+          )}
         </p>
       )}
       <PaymentHoldCard

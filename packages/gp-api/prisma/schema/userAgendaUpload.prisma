@@ -21,8 +21,14 @@ model UserAgendaUpload {
   uploadedByUserId Int  @map("uploaded_by_user_id")
   uploadedByUser   User @relation(fields: [uploadedByUserId], references: [id], onDelete: Restrict)
 
+  /// The run this upload dispatched, on whichever engine ran it. The row
+  /// binds the upload's object to its run so a briefing run can read the file
+  /// without the model ever naming a bucket or key.
   experimentRunId String?        @map("experiment_run_id")
   experimentRun   ExperimentRun? @relation(fields: [experimentRunId], references: [runId], onDelete: SetNull)
+
+  agentRunId String?   @map("agent_run_id")
+  agentRun   AgentRun? @relation(fields: [agentRunId], references: [id], onDelete: SetNull)
 
   /// Why this run's artifact did not become a briefing row, as a short
   /// machine string: agenda_unavailable:<value>, packet_date_mismatch:
@@ -37,5 +43,6 @@ model UserAgendaUpload {
 
   @@unique([electedOfficeId, meetingDate])
   @@index([uploadedByUserId])
+  @@index([agentRunId])
   @@map("user_agenda_upload")
 }

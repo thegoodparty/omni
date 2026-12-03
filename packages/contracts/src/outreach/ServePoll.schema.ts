@@ -65,14 +65,18 @@ export const ServePollAudienceSchema = z.discriminatedUnion('kind', [
 ])
 export type ServePollAudience = z.infer<typeof ServePollAudienceSchema>
 
+const ScheduledLocalDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+
 export const ServePollCreateSchema = z.object({
   topic: PollTopicSchema,
   tone: PollToneSchema.optional(),
   question: PollQuestionSchema,
   imageUrl: z.string().url().optional(),
   audience: ServePollAudienceSchema,
-  scheduledLocalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  scheduledLocalDate: ScheduledLocalDateSchema,
   biasOverridden: z.boolean(),
+  // The saved draft this poll was finished from. Payment deletes it.
+  sourceDraftOutreachId: z.number().int().positive().optional(),
 })
 export type ServePollCreate = z.infer<typeof ServePollCreateSchema>
 
@@ -106,3 +110,20 @@ export const ReplyFlagUpdateSchema = z.object({
   read: z.boolean().optional(),
 })
 export type ReplyFlagUpdate = z.infer<typeof ReplyFlagUpdateSchema>
+
+// A poll saved before it is paid for, from the question step on. Nothing is
+// counted or priced: the create does that when the official reaches review.
+export const PollDraftStateSchema = z.object({
+  channel: z.literal('poll'),
+  step: z.enum(['question', 'schedule']),
+  topic: PollTopicSchema,
+  tone: PollToneSchema,
+  // The question came from the draft endpoint, so its tone is reported.
+  drafted: z.boolean(),
+  // Still being written, so it can be short of the minimum.
+  question: z.string().max(POLL_QUESTION_MAX_LENGTH),
+  imageUrl: z.string().url().optional(),
+  audience: ServePollAudienceSchema,
+  scheduledLocalDate: ScheduledLocalDateSchema.optional(),
+})
+export type PollDraftState = z.infer<typeof PollDraftStateSchema>

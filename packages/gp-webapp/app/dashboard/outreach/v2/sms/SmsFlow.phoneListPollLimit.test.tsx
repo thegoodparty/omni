@@ -16,6 +16,23 @@ import { SmsFlow } from './SmsFlow'
 // PHONE_LIST_BUILD_POLL_LIMIT is sized in minutes so it never cuts off a
 // legitimately long async build; stubbed small here so this file doesn't
 // have to wait out the real bound to prove the ceiling fires.
+// The gate has its own tests; here the flow's own path is under test, so the
+// hook is the shared ungated stand-in.
+// A paid flow saves its draft as it goes; these tests are about the send.
+vi.mock('helpers/createOutreachDraft', () => ({
+  createOutreachDraft: vi.fn(async () => ({
+    draft: { id: 77 },
+    conflictId: null,
+  })),
+  updateOutreachDraft: vi.fn(async () => ({ id: 77 })),
+}))
+
+vi.mock('../gate/useOutreachGate', async () => {
+  const { useMockOutreachGate } =
+    await import('../gate/testing/mockReactiveGate')
+  return { useOutreachGate: useMockOutreachGate }
+})
+
 vi.mock('./smsPhoneListPollLimit', () => ({
   PHONE_LIST_BUILD_POLL_LIMIT: 3,
 }))

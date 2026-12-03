@@ -38,6 +38,7 @@ import type {
   DoorKnockingTalkingPointsDraftResponse,
   DoorKnockingTalkingPointsPurpose,
   OutreachEventDetails,
+  DoorKnockingCampaignResults,
   DoorKnockingTurf,
   GeoJsonPolygon,
   GeoJsonShape,
@@ -90,10 +91,12 @@ import type {
   CandidateSmsTestRequest,
   CandidateSmsTestResponse,
   CreateOutreachDraftRequest,
+  UpdateOutreachDraftRequest,
   OutreachArchiveRequest,
   OutreachArchiveResponse,
   OutreachDetail,
   OutreachReceipt,
+  PlanReceipt,
   ProReceipt,
   SmsOutreachReplies,
   SmsOutreachResults,
@@ -142,6 +145,7 @@ import type {
   RobocallAuthorizeResponse,
   RobocallPromoApplyRequest,
   RobocallPromoStateResponse,
+  RobocallReturnToDraftResponse,
   PhoneBankingCreate,
   PhoneBankingCreateResponse,
   PeoplePrecinctsResponse,
@@ -157,6 +161,7 @@ import type {
   MyAssignmentsResponse,
   TrackerTaskSkipReason,
   TestModeState,
+  TestModeAccess,
   CreateTestOrganizationRequest,
   ApplyTestModeRequest,
   PriorityResults,
@@ -194,9 +199,11 @@ import {
 import type {
   CampaignStory,
   CampaignStoryRewrite,
+  CampaignVoterContacts,
   RaceOpponentThreatTier,
   OrganizationRole,
   SetChatMessageFeedbackRequest,
+  InviteBlockReason,
 } from '@goodparty_org/contracts'
 import type { ContactsStats } from 'app/dashboard/polls/shared/queries'
 import type { GetPollIssuesResponse } from 'app/dashboard/polls/shared/serverApiCalls'
@@ -222,7 +229,7 @@ import type {
   UpdateCivicPanelInput,
 } from 'app/dashboard/contacts/crm/shared/contacts-types'
 import type { ActivityConditionInput } from 'app/dashboard/contacts/crm/shared/activityConditionOptions'
-import type { AnnotationAnchor, ChatMessage } from 'app/shared/briefings/types'
+import type { AnnotationAnchor } from 'app/shared/briefings/types'
 import type { Outreach } from 'app/dashboard/outreach/hooks/OutreachContext'
 import type {
   ChatConversationListResponse,
@@ -302,6 +309,8 @@ export type CampaignTrackerTask = {
   // gp-api always sends them.
   skipReason?: TrackerTaskSkipReason | null
   snoozedUntil?: string | null
+  // Set when the candidate picked the task's date (reschedule).
+  rescheduledAt?: string | null
 }
 
 /** Request/response shapes for the user-agenda-upload flow. */
@@ -437,6 +446,16 @@ export type APIEndpoints = {
   // `{ existingId }`: the campaign already holds a draft of that type.
   'POST /v1/outreach/drafts': {
     Request: CreateOutreachDraftRequest
+    Response: OutreachDetail
+  }
+
+  // Save an existing DRAFT again (a paid flow saves on every step and on
+  // Exit): a full replace, guarded on the row still being a draft, so 409
+  // once it has become a send and 404 for another campaign's row. A texting
+  // draft sends multipart (a new image rides along, or none to keep its own)
+  // through gpApi/outreachDraft.api.ts; a robocall draft sends JSON.
+  'PUT /v1/outreach/drafts/:id': {
+    Request: UpdateOutreachDraftRequest
     Response: OutreachDetail
   }
 
@@ -758,6 +777,23 @@ export type APIEndpoints = {
     Response: OutreachDetail
   }
 
+  // An official's saved social and phone banking drafts: org-scoped with no
+  // campaign, never capped. 404 for a row that isn't this org's Serve draft.
+  'POST /v1/outreach/serve/drafts': {
+    Request: CreateOutreachDraftRequest
+    Response: OutreachDetail
+  }
+
+  'PUT /v1/outreach/serve/drafts/:id': {
+    Request: UpdateOutreachDraftRequest
+    Response: OutreachDetail
+  }
+
+  'DELETE /v1/outreach/serve/drafts/:id': {
+    Request: {}
+    Response: undefined
+  }
+
   // Serve's org-scoped list/detail reads (ENG-10970): siblings of
   // `GET /v1/outreach` / `GET /v1/outreach/:id`, scoped by organizationSlug
   // rather than campaignId. Empty array is a valid response (a fresh org has
@@ -972,6 +1008,11 @@ export type APIEndpoints = {
     Response: RobocallPromoStateResponse
   }
 
+  'POST /v1/outreach/robocall/:outreachId/return-to-draft': {
+    Request: {}
+    Response: RobocallReturnToDraftResponse
+  }
+
   'DELETE /v1/outreach/robocall/:outreachId/promo': {
     Request: {}
     Response: RobocallPromoStateResponse
@@ -1152,6 +1193,11 @@ export type APIEndpoints = {
     Response: CampaignVersions
   }
 
+  'GET /v1/campaigns/mine/voter-contacts': {
+    Request: {}
+    Response: CampaignVoterContacts
+  }
+
   'GET /v1/campaigns/mine/story': {
     Request: {}
     Response: CampaignStory
@@ -1294,6 +1340,18 @@ export type APIEndpoints = {
 
   'DELETE /v1/campaigns/tracker-tasks/skip/:id': {
     Request: { id: string }
+    Response: CampaignTrackerTask
+  }
+
+  // Moves a task to a day the candidate picks (YYYY-MM-DD). gp-api refuses
+  // tasks dated by the election, done tasks, past days, sends under 48 hours
+  // out and days after Election Day.
+  'PUT /v1/campaigns/tracker-tasks/reschedule/:id': {
+    Request: {
+      id: string
+      date: string
+      source?: 'campaign_plan' | 'campaign_manager'
+    }
     Response: CampaignTrackerTask
   }
 
@@ -1962,6 +2020,11 @@ export type APIEndpoints = {
     Request: {}
     Response: DoorKnockingTurf[]
   }
+  // The campaign's outcomes across every turf, counted by door.
+  'GET /v1/door-knocking/campaigns/:anchorId/results': {
+    Request: {}
+    Response: DoorKnockingCampaignResults
+  }
   // One turf, org-scoped and NOT surface-scoped — which is what the two print
   // surfaces need it for. They hold an id they already fetched a route with,
   // so the rail's surface filter would only be able to hide a list they are
@@ -2348,12 +2411,10 @@ export type APIEndpoints = {
     Response: Race
   }
 
-  // Briefing chat routes — cross-repo contract with gp-api PR #1607.
-  // Request/response shapes mirror gp-api's createBriefingChatSchema,
-  // getConversationResponseSchema, and sendMessageSchema. SSE message
-  // streaming is intentionally not modeled here because clientRequest
-  // can't consume an SSE body — see chat-api.ts streamMessage for the
-  // raw fetch path.
+  // The annotation-keyed half of briefing chat. Turns and history are
+  // conversation-keyed and go through the shared `/v1/chats/:id` routes (see
+  // app/dashboard/shared/agent-chat/chatClient.ts); SSE streaming is not
+  // modeled here because clientRequest can't consume an SSE body.
   'POST /v1/briefing-chats': {
     Request: {
       meetingDate: string
@@ -2362,13 +2423,6 @@ export type APIEndpoints = {
     Response: {
       annotationId: string
       conversationId: string
-    }
-  }
-  'GET /v1/briefing-chats/:annotationId': {
-    Request: {}
-    Response: {
-      conversationId: string
-      messages: ChatMessage[]
     }
   }
   'DELETE /v1/briefing-chats/:annotationId': {
@@ -2399,6 +2453,14 @@ export type APIEndpoints = {
   'GET /v1/payments/purchase/pro-receipt': {
     Request: {}
     Response: ProReceipt
+  }
+
+  // The plan success screen's "Your receipt", amounts in CENTS. 404 when the
+  // campaign has no paid plan purchase. Card fields and receiptUrl are null
+  // when a promo code covered the plan in full.
+  'GET /v1/payments/purchase/plan-receipt': {
+    Request: {}
+    Response: PlanReceipt
   }
 
   'GET /v1/community-issues': {
@@ -2497,7 +2559,7 @@ export type APIEndpoints = {
 
   'POST /v1/community-issues/onboarding': {
     Request: {}
-    Response: { starterIssueCount: number }
+    Response: { queued: boolean }
   }
 
   // Self-serve landing catch-up: called client-side after landing on the
@@ -2648,6 +2710,13 @@ export type APIEndpoints = {
   }
 
   // Test mode — staff-only endpoints gated by TestModeGuard on gp-api.
+  // /access is the exception: any session may ask, and it answers with the
+  // guard's own check.
+  'GET /v1/test-mode/access': {
+    Request: {}
+    Response: TestModeAccess
+  }
+
   'GET /v1/test-mode': {
     Request: {}
     Response: TestModeState
@@ -3200,6 +3269,7 @@ export type PendingInvite = {
 export type TeamResponse = {
   members: TeamMember[]
   pendingInvites: PendingInvite[]
+  invites?: { allowed: boolean; reason: InviteBlockReason | null }
 }
 
 export type InviteMemberResponse =

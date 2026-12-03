@@ -81,6 +81,7 @@ const userId = 7
 const email = 'buyer@example.com'
 const priceId = 'price_test_pro'
 const storedCustomerId = 'cus_stored_123'
+const campaignId = 111
 
 const proUser = {
   id: userId,
@@ -114,6 +115,7 @@ describe('StripeService Pro subscription checkout', () => {
 
       const result = await service.createEmbeddedProSubscriptionCheckoutSession(
         proUser,
+        campaignId,
         'https://app.test/dashboard/pro-upgrade?session_id={CHECKOUT_SESSION_ID}',
       )
 
@@ -125,7 +127,10 @@ describe('StripeService Pro subscription checkout', () => {
         'https://app.test/dashboard/pro-upgrade?session_id={CHECKOUT_SESSION_ID}',
       )
       expect(args.success_url).toBeUndefined()
-      expect(args.metadata).toEqual({ userId })
+      expect(args.metadata).toEqual({ userId, campaignId })
+      expect(args.subscription_data).toEqual({
+        metadata: { userId, campaignId },
+      })
       expect(args.line_items).toEqual([{ price: priceId, quantity: 1 }])
 
       expect(result).toEqual({
@@ -141,24 +146,37 @@ describe('StripeService Pro subscription checkout', () => {
       })
 
       await expect(
-        service.createEmbeddedProSubscriptionCheckoutSession(proUser),
+        service.createEmbeddedProSubscriptionCheckoutSession(
+          proUser,
+          campaignId,
+        ),
       ).rejects.toThrow(BadGatewayException)
     })
 
-    it('carries the same userId metadata as the redirect subscription session', async () => {
+    it('carries the same metadata as the redirect subscription session', async () => {
       sessionsCreate.mockResolvedValue({
         id: 'cs_test',
         client_secret: 'cs_test_secret',
         url: 'https://stripe.test/checkout',
       })
 
-      await service.createCheckoutSession(proUser)
+      await service.createCheckoutSession(proUser, campaignId)
       const redirectArgs = firstOrThrow(sessionsCreate.mock.calls)[0]
 
-      await service.createEmbeddedProSubscriptionCheckoutSession(proUser)
+      await service.createEmbeddedProSubscriptionCheckoutSession(
+        proUser,
+        campaignId,
+      )
       const embeddedArgs = nthOrThrow(sessionsCreate.mock.calls, 1)[0]
 
       expect(embeddedArgs.metadata).toEqual(redirectArgs.metadata)
+      expect(embeddedArgs.subscription_data.metadata).toEqual({
+        userId,
+        campaignId,
+      })
+      expect(embeddedArgs.subscription_data).toEqual(
+        redirectArgs.subscription_data,
+      )
       expect(embeddedArgs.mode).toBe(redirectArgs.mode)
       expect(embeddedArgs.line_items).toEqual(redirectArgs.line_items)
       expect(embeddedArgs.customer).toBe(redirectArgs.customer)
@@ -174,7 +192,7 @@ describe('StripeService Pro subscription checkout', () => {
         url: 'https://stripe.test/checkout',
       })
 
-      await service.createCheckoutSession(proUser)
+      await service.createCheckoutSession(proUser, campaignId)
 
       const args = firstOrThrow(sessionsCreate.mock.calls)[0]
       expect(args.customer).toBe(storedCustomerId)
@@ -191,7 +209,7 @@ describe('StripeService Pro subscription checkout', () => {
       })
 
       const newUser = { ...proUser, metaData: null } as unknown as User
-      await service.createCheckoutSession(newUser)
+      await service.createCheckoutSession(newUser, campaignId)
 
       expect(setCustomerIdIfAbsent).toHaveBeenCalledWith(userId, 'cus_new_456')
       const args = firstOrThrow(sessionsCreate.mock.calls)[0]
@@ -212,7 +230,7 @@ describe('StripeService Pro subscription checkout', () => {
       })
 
       const newUser = { ...proUser, metaData: null } as unknown as User
-      await service.createCheckoutSession(newUser)
+      await service.createCheckoutSession(newUser, campaignId)
 
       expect(customersDel).toHaveBeenCalledWith('cus_orphan')
       const args = firstOrThrow(sessionsCreate.mock.calls)[0]
@@ -225,9 +243,9 @@ describe('StripeService Pro subscription checkout', () => {
       findUser.mockResolvedValue(null)
 
       const newUser = { ...proUser, metaData: null } as unknown as User
-      await expect(service.createCheckoutSession(newUser)).rejects.toThrow(
-        BadGatewayException,
-      )
+      await expect(
+        service.createCheckoutSession(newUser, campaignId),
+      ).rejects.toThrow(BadGatewayException)
       expect(customersDel).toHaveBeenCalledWith('cus_orphan')
       expect(sessionsCreate).not.toHaveBeenCalled()
     })
@@ -316,6 +334,7 @@ describe('StripeService.createOffSessionCharge', () => {
     amountInCents: 450,
     robocallId: 42,
     metadata: { outreachId: '42' },
+    description: '100 calls',
   }
 
   it('charges off-session with a stable idempotency key and returns the intent id', async () => {
@@ -456,6 +475,7 @@ describe('StripeService.createManualCaptureHold', () => {
     robocallId: 42,
     attempt: 0,
     metadata: { outreachId: '42' },
+    description: '100 calls',
   }
 
   it('places a manual-capture hold and returns the capture deadline', async () => {
@@ -552,6 +572,7 @@ describe('StripeService.createOutreachManualCaptureHold', () => {
     holdAttempt: 2,
     offSession: false,
     metadata: { outreachId: '42', holdAttempt: '2' },
+    description: '5,000 emails',
   }
 
   it('places an on-session hold under the outreach hold key', async () => {
@@ -580,6 +601,7 @@ describe('StripeService.createOutreachManualCaptureHold', () => {
       capture_method: 'manual',
       confirm: true,
       automatic_payment_methods: { enabled: true, allow_redirects: 'never' },
+      description: '5,000 emails',
       metadata: { outreachId: '42', holdAttempt: '2' },
       expand: ['latest_charge'],
     })
@@ -940,17 +962,131 @@ describe('StripeService.cancelSubscription', () => {
   })
 })
 
+const firstTimeBuyer = { ...proUser, metaData: null } as unknown as User
+
 describe('StripeService.createCustomCheckoutSession', () => {
   let service: StripeService
+  let setCustomerIdIfAbsent: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
+    setCustomerIdIfAbsent = vi.fn().mockResolvedValue(true)
+    customersCreate.mockResolvedValue({ id: 'cus_new_checkout' })
     service = new StripeService(
       {
-        setCustomerIdIfAbsent: vi.fn(),
+        setCustomerIdIfAbsent,
         findUser: vi.fn(),
       } as unknown as UsersService,
       createMockLogger(),
     )
+  })
+
+  // An email-only session minted a new Stripe customer per checkout, so one
+  // payer's history was scattered across many customers.
+  it('creates and stores a customer for a first-time buyer and pins it', async () => {
+    sessionsCreate.mockResolvedValue({
+      id: 'cs_test_first',
+      client_secret: 'cs_test_first_secret',
+      amount_total: 1092,
+    })
+
+    await service.createCustomCheckoutSession(firstTimeBuyer, {
+      type: PaymentType.OUTREACH_PURCHASE,
+      purchaseType: PurchaseType.TEXT,
+      amount: 1092,
+      productName: 'SMS Outreach',
+      returnUrl: 'https://app.test/dashboard/purchase/complete',
+    })
+
+    expect(customersCreate).toHaveBeenCalledTimes(1)
+    expect(setCustomerIdIfAbsent).toHaveBeenCalledWith(
+      userId,
+      'cus_new_checkout',
+    )
+    const args = firstOrThrow(sessionsCreate.mock.calls)[0]
+    expect(args.customer).toBe('cus_new_checkout')
+    expect(args.customer_email).toBeUndefined()
+    expect(args.customer_creation).toBeUndefined()
+    expect(args.customer_update).toEqual({ name: 'auto', address: 'auto' })
+  })
+
+  it('pins the stored customer without creating one', async () => {
+    sessionsCreate.mockResolvedValue({
+      id: 'cs_test_stored',
+      client_secret: 'cs_test_stored_secret',
+      amount_total: 1092,
+    })
+
+    await service.createCustomCheckoutSession(proUser, {
+      type: PaymentType.OUTREACH_PURCHASE,
+      purchaseType: PurchaseType.TEXT,
+      amount: 1092,
+      productName: 'SMS Outreach',
+      returnUrl: 'https://app.test/dashboard/purchase/complete',
+    })
+
+    expect(customersCreate).not.toHaveBeenCalled()
+    const args = firstOrThrow(sessionsCreate.mock.calls)[0]
+    expect(args.customer).toBe(storedCustomerId)
+  })
+
+  // The admin campaign payments search and refund/dispute reads only see
+  // the PaymentIntent, never the session.
+  it('stamps the GP ids on the PaymentIntent', async () => {
+    sessionsCreate.mockResolvedValue({
+      id: 'cs_test_ids',
+      client_secret: 'cs_test_ids_secret',
+      amount_total: 1092,
+    })
+
+    await service.createCustomCheckoutSession(proUser, {
+      type: PaymentType.OUTREACH_PURCHASE,
+      purchaseType: PurchaseType.TEXT,
+      amount: 1092,
+      productName: 'SMS Outreach',
+      returnUrl: 'https://app.test/dashboard/purchase/complete',
+      metadata: {
+        campaignId,
+        organizationSlug: 'campaign-111',
+        outreachId: 5,
+      },
+    })
+
+    const args = firstOrThrow(sessionsCreate.mock.calls)[0]
+    expect(args.payment_intent_data.metadata).toEqual({
+      userId: String(userId),
+      campaignId: String(campaignId),
+      organizationSlug: 'campaign-111',
+      purchaseType: PurchaseType.TEXT,
+    })
+    expect(args.metadata).toMatchObject({
+      userId: String(userId),
+      campaignId: String(campaignId),
+      outreachId: '5',
+    })
+  })
+
+  it('leaves out the ids a Serve checkout does not have', async () => {
+    sessionsCreate.mockResolvedValue({
+      id: 'cs_test_serve',
+      client_secret: 'cs_test_serve_secret',
+      amount_total: 1092,
+    })
+
+    await service.createCustomCheckoutSession(proUser, {
+      type: PaymentType.OUTREACH_PURCHASE,
+      purchaseType: PurchaseType.SERVE_TEXT,
+      amount: 1092,
+      productName: 'SMS Outreach',
+      returnUrl: 'https://app.test/dashboard/purchase/complete',
+      metadata: { campaignId: undefined, organizationSlug: 'eo-org' },
+    })
+
+    const args = firstOrThrow(sessionsCreate.mock.calls)[0]
+    expect(args.payment_intent_data.metadata).toEqual({
+      userId: String(userId),
+      organizationSlug: 'eo-org',
+      purchaseType: PurchaseType.SERVE_TEXT,
+    })
   })
 
   // A bank debit completes checkout 'unpaid' and settles days later, which
@@ -963,16 +1099,13 @@ describe('StripeService.createCustomCheckoutSession', () => {
       amount_total: 1092,
     })
 
-    await service.createCustomCheckoutSession(
-      { id: userId, email, customerId: undefined },
-      {
-        type: PaymentType.OUTREACH_PURCHASE,
-        purchaseType: PurchaseType.TEXT,
-        amount: 1092,
-        productName: 'SMS Outreach',
-        returnUrl: 'https://app.test/dashboard/purchase/complete',
-      },
-    )
+    await service.createCustomCheckoutSession(proUser, {
+      type: PaymentType.OUTREACH_PURCHASE,
+      purchaseType: PurchaseType.TEXT,
+      amount: 1092,
+      productName: 'SMS Outreach',
+      returnUrl: 'https://app.test/dashboard/purchase/complete',
+    })
 
     const args = firstOrThrow(sessionsCreate.mock.calls)[0]
     expect(args.payment_method_types).toEqual(['card', 'amazon_pay'])
@@ -987,20 +1120,18 @@ describe('StripeService.createCustomCheckoutSession', () => {
       amount_total: 10500,
     })
 
-    await service.createCustomCheckoutSession(
-      { id: userId, email, customerId: undefined },
-      {
-        type: PaymentType.OUTREACH_PURCHASE,
-        purchaseType: PurchaseType.TEXT,
-        amount: 10500,
-        productName: 'SMS Outreach',
-        returnUrl: 'https://app.test/dashboard/purchase/complete',
-        manualCapture: true,
-      },
-    )
+    await service.createCustomCheckoutSession(proUser, {
+      type: PaymentType.OUTREACH_PURCHASE,
+      purchaseType: PurchaseType.TEXT,
+      amount: 10500,
+      productName: 'SMS Outreach',
+      returnUrl: 'https://app.test/dashboard/purchase/complete',
+      manualCapture: true,
+    })
 
     const args = firstOrThrow(sessionsCreate.mock.calls)[0]
-    expect(args.payment_intent_data).toEqual({
+    expect(args.payment_intent_data).toMatchObject({
+      description: 'SMS Outreach',
       receipt_email: email,
       capture_method: 'manual',
     })
@@ -1013,19 +1144,139 @@ describe('StripeService.createCustomCheckoutSession', () => {
       amount_total: 1092,
     })
 
-    await service.createCustomCheckoutSession(
-      { id: userId, email, customerId: undefined },
-      {
-        type: PaymentType.OUTREACH_PURCHASE,
-        purchaseType: PurchaseType.TEXT,
-        amount: 1092,
-        productName: 'SMS Outreach',
-        returnUrl: 'https://app.test/dashboard/purchase/complete',
-      },
-    )
+    await service.createCustomCheckoutSession(proUser, {
+      type: PaymentType.OUTREACH_PURCHASE,
+      purchaseType: PurchaseType.TEXT,
+      amount: 1092,
+      productName: 'SMS Outreach',
+      returnUrl: 'https://app.test/dashboard/purchase/complete',
+    })
 
     const args = firstOrThrow(sessionsCreate.mock.calls)[0]
-    expect(args.payment_intent_data).toEqual({ receipt_email: email })
+    expect(args.payment_intent_data.receipt_email).toBe(email)
+    expect(args.payment_intent_data.capture_method).toBeUndefined()
+    expect(args.payment_intent_data.description).toBe('SMS Outreach')
+  })
+})
+
+describe('StripeService.createCustomCheckoutSession for plans', () => {
+  let service: StripeService
+
+  beforeEach(() => {
+    service = new StripeService(
+      {
+        setCustomerIdIfAbsent: vi.fn().mockResolvedValue(true),
+        findUser: vi.fn(),
+      } as unknown as UsersService,
+      createMockLogger(),
+    )
+    sessionsCreate.mockResolvedValue({
+      id: 'cs_plan',
+      client_secret: 'cs_plan_secret',
+      amount_total: 29900,
+    })
+  })
+
+  const planPayload = {
+    type: PaymentType.OUTREACH_PURCHASE,
+    purchaseType: PurchaseType.PLAN,
+    amount: 29900,
+    productName: 'Pro plan',
+    returnUrl: 'https://app.test/dashboard/purchase/complete',
+  }
+
+  it('offers Afterpay and an invoice, on a customer made before the session', async () => {
+    customersCreate.mockResolvedValue({ id: 'cus_plan_buyer' })
+
+    await service.createCustomCheckoutSession(firstTimeBuyer, planPayload)
+
+    const args = firstOrThrow(sessionsCreate.mock.calls)[0]
+    expect(args.payment_method_types).toEqual(['card', 'afterpay_clearpay'])
+    expect(args.customer).toBe('cus_plan_buyer')
+    expect(args.customer_creation).toBeUndefined()
+    expect(args.invoice_creation).toEqual({ enabled: true })
+  })
+
+  it('reuses the stored customer instead of creating one', async () => {
+    await service.createCustomCheckoutSession(proUser, planPayload)
+
+    const args = firstOrThrow(sessionsCreate.mock.calls)[0]
+    expect(customersCreate).not.toHaveBeenCalled()
+    expect(args.customer).toBe(storedCustomerId)
+    expect(args.customer_creation).toBeUndefined()
+    expect(args.invoice_creation).toEqual({ enabled: true })
+  })
+
+  it.each([
+    PurchaseType.TEXT,
+    PurchaseType.POLL,
+    PurchaseType.DOMAIN_REGISTRATION,
+  ])(
+    'keeps %s on card and Amazon Pay with no invoice',
+    async (purchaseType) => {
+      await service.createCustomCheckoutSession(proUser, {
+        ...planPayload,
+        purchaseType,
+      })
+
+      const args = firstOrThrow(sessionsCreate.mock.calls)[0]
+      expect(args.payment_method_types).toEqual(['card', 'amazon_pay'])
+      expect(args.invoice_creation).toBeUndefined()
+      expect(args.customer_creation).toBeUndefined()
+    },
+  )
+})
+
+describe('StripeService.searchPaymentIntentsByCampaign', () => {
+  let service: StripeService
+
+  beforeEach(() => {
+    paymentIntentsSearch.mockReset()
+    service = new StripeService(
+      {} as unknown as UsersService,
+      createMockLogger(),
+    )
+  })
+
+  it('follows the pages until Stripe has no more', async () => {
+    paymentIntentsSearch
+      .mockResolvedValueOnce({
+        data: [{ id: 'pi_1' }],
+        has_more: true,
+        next_page: 'page_2',
+      })
+      .mockResolvedValueOnce({
+        data: [{ id: 'pi_2' }],
+        has_more: false,
+        next_page: null,
+      })
+
+    const found = await service.searchPaymentIntentsByCampaign(campaignId, 3)
+
+    expect(found.intents.map(({ id }) => id)).toEqual(['pi_1', 'pi_2'])
+    expect(found.hasMore).toBe(false)
+    const [first, second] = paymentIntentsSearch.mock.calls.map(
+      ([params]) => params,
+    )
+    expect(first).toEqual({
+      query: `metadata['campaignId']:'${campaignId}'`,
+      limit: 100,
+    })
+    expect(second).toMatchObject({ page: 'page_2' })
+  })
+
+  it('stops at the page cap and says there is more', async () => {
+    paymentIntentsSearch.mockResolvedValue({
+      data: [{ id: 'pi_page' }],
+      has_more: true,
+      next_page: 'page_next',
+    })
+
+    const found = await service.searchPaymentIntentsByCampaign(campaignId, 2)
+
+    expect(paymentIntentsSearch).toHaveBeenCalledTimes(2)
+    expect(found.intents).toHaveLength(2)
+    expect(found.hasMore).toBe(true)
   })
 })
 

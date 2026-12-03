@@ -1,6 +1,6 @@
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { Test, TestingModule } from '@nestjs/testing'
-import { Campaign, User } from '../../generated/prisma'
+import { Campaign, CampaignPlanLevel, User } from '../../generated/prisma'
 import { PinoLogger } from 'nestjs-pino'
 import { StripeService } from 'src/vendors/stripe/services/stripe.service'
 import { FeaturesService } from '@/features/services/features.service'
@@ -121,6 +121,12 @@ describe('PurchaseService', () => {
     completedTaskIds: [],
     hasFreeTextsOffer: true,
     freeTextsOfferRedeemedAt: null,
+    plan: CampaignPlanLevel.free,
+    planPricingModel: null,
+    planPaidAt: null,
+    planEndsAtOverride: null,
+    planEndedAt: null,
+    outreachCreditCents: 0,
   }
 
   // Defaults OFF (pre-feature behavior, matching the old env var's default);
@@ -193,7 +199,7 @@ describe('PurchaseService', () => {
       expect(
         mockStripeService.createCustomCheckoutSession,
       ).toHaveBeenCalledWith(
-        { id: mockUser.id, email: mockUser.email, customerId: undefined },
+        mockUser,
         expect.objectContaining({
           purchaseType: PurchaseType.TEXT,
           amount: 5000,
@@ -208,6 +214,11 @@ describe('PurchaseService', () => {
       )
       expect(result.id).toBe('cs_test_abc123')
       expect(result.clientSecret).toBe('cs_secret_xyz')
+      // Named after pricing, with the amount, so it can say what was bought.
+      expect(mockHandler.getProductName).toHaveBeenCalledWith(
+        expect.objectContaining({ contactCount: 500, campaignId: 111 }),
+        5000,
+      )
     })
 
     // Win SMS hold billing: a p2p TEXT checkout under the flag asks the Stripe
@@ -365,7 +376,7 @@ describe('PurchaseService', () => {
       expect(
         mockStripeService.createCustomCheckoutSession,
       ).toHaveBeenCalledWith(
-        { id: mockUser.id, email: mockUser.email, customerId: undefined },
+        mockUser,
         expect.objectContaining({
           type: PaymentType.OUTREACH_PURCHASE,
           purchaseType: PurchaseType.SERVE_TEXT,
@@ -418,7 +429,7 @@ describe('PurchaseService', () => {
       expect(
         mockStripeService.createCustomCheckoutSession,
       ).toHaveBeenCalledWith(
-        { id: mockUser.id, email: mockUser.email, customerId: undefined },
+        mockUser,
         expect.objectContaining({
           productName: 'Poll Credits',
         }),

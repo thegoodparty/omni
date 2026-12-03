@@ -4,6 +4,7 @@ import { FetchError } from 'ofetch'
 import {
   checkSmsStandards,
   findSmsRestrictedWords,
+  findSmsUrlIssues,
   SMS_COMPOSED_MAX_LENGTH,
   type OutreachDetail,
 } from '@goodparty_org/contracts'
@@ -200,6 +201,7 @@ export const EditSmsMessageSheet = ({
           onToneChange={() => undefined}
           standardsFailures={standardsFailures}
           restrictedWords={findSmsRestrictedWords(message)}
+          urlIssues={findSmsUrlIssues(message)}
           unfilledBrackets={brackets}
           identificationExample={intro}
           paidForByText={committee ? `Paid for by ${committee}.` : null}

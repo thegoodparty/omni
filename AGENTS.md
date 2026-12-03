@@ -16,8 +16,9 @@ everything.
 ## How to use this file
 
 This is the map, not the manual. It carries repo-wide conventions and points you at
-the right detailed doc. The detail lives in per-package `AGENTS.md` files (loaded on
-demand when you open files in that package) and in `docs/`. Follow the pointers.
+the right detailed doc. The detail lives in per-package `AGENTS.md` files and in
+`docs/`. Follow the pointers, and check the path yourself — nested docs do not load
+the same way on every harness (see "Progressive disclosure" below).
 
 `AGENTS.md` is the single source of truth. Claude Code reads `CLAUDE.md`, so every
 directory with an `AGENTS.md` also carries a `CLAUDE.md` symlink pointing at it —
@@ -35,6 +36,8 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | `packages/candidate-sites` | Per-candidate static sites                                        | Next.js           | 4001 |
 | `packages/styleguide`      | `@goodparty_org/styleguide` — shared design system (Radix/shadcn) | TypeScript        | —    |
 | `packages/contracts`       | `@goodparty_org/contracts` — Zod schemas/types                    | TypeScript        | —    |
+| `packages/test-users`      | `@goodparty_org/test-users` — signed-in test users via the API    | TypeScript        | —    |
+| `packages/judge`           | `@goodparty_org/judge` — pairwise eval runner for agents          | TypeScript        | —    |
 | `packages/runbooks`        | Agent runbooks, PMF experiments                                   | Markdown + Python | —    |
 | `packages/vercel-config`   | Vercel project settings (gp-ui, candidate-sites, gp-marketing)    | Pulumi            | —    |
 
@@ -46,6 +49,8 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | Understanding the system / service map | `docs/architecture.md`                        |
 | Our AI agent platform (CAP) — overview | `docs/cap.md`                                 |
 | Background agents / PMF Engine / evals | `docs/cap-background-agents.md`               |
+| Writing or running an agent eval (pairwise judge or expected-result) | `docs/agent-evals.md` |
+| Judging an agent change (pairwise eval) | `packages/judge/AGENTS.md`                   |
 | Interactive AI chat (the `ai` SDK)     | `docs/cap-interactive-agents.md`              |
 | The Python AI services + their infra   | `packages/gp-ai/AGENTS.md`                    |
 | **Writing any user-facing copy**       | **`docs/product-copy.md`**                    |
@@ -53,7 +58,6 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | **Shipping a user-facing feature**     | **`docs/product-knowledge.md`** (add it to the assistants' product map) |
 | Setting up / running locally           | `docs/development.md`                         |
 | Writing or fixing a test               | `docs/testing.md`                             |
-| Writing a query, loop or list over voters, contacts or people | `docs/scale.md` |
 | Adding a scheduled job (pg-boss only)  | `docs/scheduled-jobs.md`                      |
 | Adding a background job               | `packages/gp-api/src/jobs/AGENTS.md`          |
 | Deploys, branches, CI                  | `docs/deployment.md`                          |
@@ -64,10 +68,12 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | Which MCP tools exist + their env vars | `docs/mcp.md`                                 |
 | **Building UI: which component to use** | **`packages/styleguide/COMPONENTS.md`** + **`docs/product-design.md`** |
 | **Any design work (mockup, canvas, prototype): invent nothing, only existing patterns and components** | **`docs/product-design.md`** + `docs/design-memory/learned.md`; run it through the `gp-design` skill |
+| Checking UI you just made (branch, PR, prototype) against the design system | `.claude/skills/design-check/` |
 | Design rules + fixtures for Claude Design | `docs/design-memory/`                      |
 | Product briefs, one-pagers, customer quotes | `product-brief`, `product-one-pager`, `voice-of-customer` skills (data stays in private `product-os`) |
 | Querying analytics data / Databricks   | `docs/databricks.md`                          |
 | Proposing how to build a feature (options, before any detailed design) | `.claude/skills/build-shape/` |
+| Delegate reviewer blocked a correct PR or missed a bug, and you want it fixed | Hill-climb it from Slack: `docs/hill-climbing.md` in the `thegoodparty/ops` repo |
 | Product-analytics question (Amplitude) | `.claude/skills/query-analytics-data/SKILL.md` |
 | **Changing or making an architecture decision** | **`docs/adr/`** (see below) |
 
@@ -76,10 +82,16 @@ tables and terse, high-signal sections. Each app and most feature folders carry 
 
 ## Progressive disclosure — don't load everything
 
-Top-level agent docs load at launch; nested ones load only when you open files in
-their directory. So: when you start work in an area, open its nearest `AGENTS.md`
-and follow its pointers. Don't try to hold the whole monorepo in context to make one
-change. Read what the task touches.
+Top-level agent docs load at launch. Nested ones do not load the same way on every
+harness: Claude Code reads a directory's `AGENTS.md` when a tool touches a file in it,
+pi reads only the working directory and its parents at launch and so never sees a doc
+below it. Do not rely on either.
+
+**Before you read or write a file, check its directory and every parent up to the repo
+root for an `AGENTS.md`, and read any you have not read yet this session.** That check
+costs one `ls`; skipping it costs a doc that changes how you write the code. Then open
+the nearest doc and follow its pointers. Don't try to hold the whole monorepo in
+context to make one change. Read what the task touches.
 
 ## Architecture decisions (`docs/adr/`)
 
@@ -159,6 +171,10 @@ packages; uv owns those subtrees. `packages/gp-ai` has no `package.json`, so the
   `npm run check:serve-vocabulary -w packages/gp-webapp`.
 - **WET over premature DRY.** Don't extract a helper used in one place. Prefer the
   simplest approach first; don't over-engineer.
+- **Analytics event intent:** When a PR changes analytics events, ask the human
+  who requested the change what it does and why. Add one new dated YAML file per
+  modification in [`docs/analytics-intents/`](docs/analytics-intents/README.md), in
+  the same PR. Do not invent a reason. The Analytics Guard lists missing records.
 - **Validation:** Zod everywhere. API responses validated at runtime via response
   schemas; never `.passthrough()` input schemas.
 - **Secrets:** never commit or print a plaintext secret, and never ask for AWS
@@ -183,13 +199,11 @@ packages; uv owns those subtrees. `packages/gp-ai` has no `package.json`, so the
 - **Commits/PRs:** explain _why_, not _what_, in PR bodies. No "test plan" section.
   No `Co-Authored-By: Claude` and no "Created by Claude" footers. Never commit when
   lint/verify is failing for code you touched.
-- **A PR is not delivered until its checks are green.** Opening one and
-  reporting "CI is pending" is an unfinished turn, not a status update. Open
-  PRs through the `ship-pr` skill, whose last phase already requires every
-  non-skipped check to be green; if you open one directly, arm a watch on
-  `gh pr checks` before you stop. Make that watch emit on **failure** and on
-  all-checks-complete, not only on success, because silence from a
-  success-only filter looks exactly like still running.
+- **A PR is not delivered until Delegate approves, all non-skipped checks are
+  green, and it has no merge conflicts with `main`, all at the same HEAD.** Open
+  PRs through the `ship-pr` skill. Use `scripts/pr-ready-wait.sh` in the background
+  after each push, even if you opened the PR directly. It reports the first
+  blocker it sees or confirms that all three gates passed.
 - **Clear a red check, never re-run it.** First establish whether `main` is
   green and whether your diff could plausibly cause the failure; say which.
   A failure your change did not cause is still yours to clear before merging,

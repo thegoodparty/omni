@@ -32,6 +32,7 @@ import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
 import { ContactStatusService } from '@/contactInteraction/services/contactStatus.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { assertServeSmsLockedLines } from '@/outreach/util/serveSmsLockedLines.util'
+import { assertManagedFirstSendDateAllowed } from '@/outreach/services/outreachServeSmsCreate.service'
 import {
   CENSUS_COMPOSITION_SOURCE,
   type CensusCompositionSource,
@@ -68,17 +69,10 @@ type Action = UpdateManagedCivicPanelInput['action']
 const DISTRICT_PLACE_TTL_HOURS = 24
 
 // Which statuses each action may leave from. A ready or exhausted panel has
-// nothing left to send, so there is nothing to pause or resume, but it can
-// still be stopped.
+// nothing left to send, so there is nothing to pause or resume.
 const ALLOWED_FROM: Record<Action, ManagedCivicPanelStatus[]> = {
   pause: [ManagedCivicPanelStatus.building],
   resume: [ManagedCivicPanelStatus.paused],
-  stop: [
-    ManagedCivicPanelStatus.building,
-    ManagedCivicPanelStatus.paused,
-    ManagedCivicPanelStatus.ready,
-    ManagedCivicPanelStatus.exhausted,
-  ],
 }
 
 // The civic panel GoodParty builds for an office in the official's name.
@@ -122,6 +116,9 @@ export class ManagedCivicPanelService extends createPrismaBase(
   ): Promise<ManagedCivicPanelResponse> {
     assertServeOrg(organization)
     assertManagedPanelInvite(input.inviteMessage)
+    if (input.firstSendDate !== undefined) {
+      assertManagedFirstSendDateAllowed(input.firstSendDate)
+    }
     const existing = await this.model.findUnique({
       where: { organizationSlug: organization.slug },
       select: { status: true },
@@ -134,6 +131,7 @@ export class ManagedCivicPanelService extends createPrismaBase(
       inviteMessage: input.inviteMessage,
       consentVersion: input.consentVersion,
       approvedAt: new Date(),
+      firstSendDate: input.firstSendDate ?? null,
       approvedByUserId: userId,
       goalMembers: panelGoalMembers(
         await this.districtAnswersNeeded(organization),
@@ -332,9 +330,7 @@ export class ManagedCivicPanelService extends createPrismaBase(
     const data: Prisma.ManagedCivicPanelUpdateManyMutationInput =
       action === 'pause'
         ? { status: ManagedCivicPanelStatus.paused, pausedAt: now }
-        : action === 'resume'
-          ? { status: ManagedCivicPanelStatus.building, pausedAt: null }
-          : { status: ManagedCivicPanelStatus.stopped, stoppedAt: now }
+        : { status: ManagedCivicPanelStatus.building, pausedAt: null }
     // Conditional on the status read, so a transition never lands on a
     // status that changed underneath it.
     const { count } = await this.model.updateMany({
@@ -415,6 +411,7 @@ export class ManagedCivicPanelService extends createPrismaBase(
           row.approvedAt,
           row.waves.find((w) => w.wave === 1)?.outreach?.scheduledLocalDate ??
             null,
+          row.firstSendDate,
         ),
       },
     }

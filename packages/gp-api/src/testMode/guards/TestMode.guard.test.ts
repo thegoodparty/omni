@@ -1,9 +1,8 @@
 import { IncomingRequest } from '@/authentication/authentication.types'
-import { FeaturesService } from '@/features/services/features.service'
 import { ExecutionContext, ForbiddenException } from '@nestjs/common'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { User } from '../../generated/prisma'
-import { STAFF_TEST_MODE_FLAG, TestModeGuard } from './TestMode.guard'
+import { canUseTestMode, TestModeGuard } from './TestMode.guard'
 
 const staff = { id: 1, email: 'staff@goodparty.org' } as User
 
@@ -13,60 +12,60 @@ const contextFor = (req: Partial<IncomingRequest>): ExecutionContext =>
   }) as unknown as ExecutionContext
 
 describe('TestModeGuard', () => {
-  let isFeatureEnabled: ReturnType<typeof vi.fn>
-  let guard: TestModeGuard
+  const guard = new TestModeGuard()
 
-  beforeEach(() => {
-    isFeatureEnabled = vi.fn().mockResolvedValue(true)
-    guard = new TestModeGuard({
-      isFeatureEnabled,
-    } as unknown as FeaturesService)
+  it('admits an internal session user', () => {
+    expect(guard.canActivate(contextFor({ user: staff }))).toBe(true)
   })
 
-  it('admits an internal session user with the flag on', async () => {
-    await expect(guard.canActivate(contextFor({ user: staff }))).resolves.toBe(
-      true,
-    )
-    expect(isFeatureEnabled).toHaveBeenCalledWith({
-      user: staff,
-      feature: STAFF_TEST_MODE_FLAG,
-    })
-  })
-
-  it('refuses a non-internal email', async () => {
+  it('refuses a non-internal email', () => {
     const user = { ...staff, email: 'candidate@example.com' } as User
-    await expect(guard.canActivate(contextFor({ user }))).rejects.toThrow(
+    expect(() => guard.canActivate(contextFor({ user }))).toThrow(
       ForbiddenException,
     )
-    expect(isFeatureEnabled).not.toHaveBeenCalled()
   })
 
-  it('refuses an impersonating admin even when the target is internal', async () => {
+  it('refuses an impersonating admin even when the target is internal', () => {
     const user = { ...staff, impersonating: true }
     const actorUser = { id: 2, email: 'admin@goodparty.org' } as User
-    await expect(
-      guard.canActivate(contextFor({ user, actorUser })),
-    ).rejects.toThrow(ForbiddenException)
+    expect(() => guard.canActivate(contextFor({ user, actorUser }))).toThrow(
+      ForbiddenException,
+    )
   })
 
-  it('refuses an M2M token, which carries no session user', async () => {
-    await expect(
+  it('refuses an M2M token, which carries no session user', () => {
+    expect(() =>
       guard.canActivate(
         contextFor({ m2mToken: {} as IncomingRequest['m2mToken'] }),
       ),
-    ).rejects.toThrow(ForbiddenException)
+    ).toThrow(ForbiddenException)
   })
 
-  it('refuses an agent token', async () => {
-    await expect(
+  it('refuses an agent token', () => {
+    expect(() =>
       guard.canActivate(contextFor({ user: staff, agentToken: true })),
-    ).rejects.toThrow(ForbiddenException)
+    ).toThrow(ForbiddenException)
+  })
+})
+
+describe('canUseTestMode', () => {
+  it('allows an internal session user', () => {
+    expect(canUseTestMode({ user: staff } as IncomingRequest)).toBe(true)
   })
 
-  it('refuses when the flag is off', async () => {
-    isFeatureEnabled.mockResolvedValue(false)
-    await expect(
-      guard.canActivate(contextFor({ user: staff })),
-    ).rejects.toThrow(ForbiddenException)
+  it('denies an impersonation of an internal account', () => {
+    const user = { ...staff, impersonating: true }
+    expect(canUseTestMode({ user } as IncomingRequest)).toBe(false)
+  })
+
+  it('denies a request with an actor user', () => {
+    const actorUser = { id: 2, email: 'admin@goodparty.org' } as User
+    expect(canUseTestMode({ user: staff, actorUser } as IncomingRequest)).toBe(
+      false,
+    )
+  })
+
+  it('denies a request with no session user', () => {
+    expect(canUseTestMode({} as IncomingRequest)).toBe(false)
   })
 })

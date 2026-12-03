@@ -1,6 +1,6 @@
 ---
 name: gp-design
-description: The one way in for design work in omni. Takes a task in plain words or a ClickUp ticket and returns either one design or three options to pick from, built only from the design system and checked against the rulebook. Use when someone asks to design, mock up, prototype or explore a screen, flow or feature, with or without a ticket.
+description: The one way in for design work in omni. Takes a task in plain words or a ClickUp ticket and returns either one design or three options to pick from, built only from the design system and checked against the rulebook. Draws with the real styleguide components. Use when someone asks to design, mock up, prototype or explore a screen, flow or feature, with or without a ticket; prefer it over ux-review-options for any design a person asks for.
 ---
 
 # GP design
@@ -10,10 +10,14 @@ decides what to make, sends the work to the right place, and checks the result
 against the docs that own the rules.
 
 Every run goes in this order: prototype (read the task, rules, code and prior
-art, write the brief), design (build the clickable phone and desktop flows
+art, write how we read the task), design (build the clickable phone and desktop flows
 from the design system and pass the checks), review (the senior design
 review), fix (apply its findings), present (hand it back per §4). Pattern
 research across other products is a separate skill, not part of this one.
+
+Prototypes draw with the real styleguide components, never a hand copy of
+them. Why, and what not to bring back:
+`docs/adr/2026-11-17-gp-design-draws-with-real-styleguide-components.md`.
 
 ## The rules come from the repo
 
@@ -29,6 +33,55 @@ doc, so a change there reaches the next design with no edit to this skill.
 - `docs/product-copy.md` and `docs/product-vocabulary.md`: copy, and Win vs Serve
   words.
 
+## 0. Set up the machine
+
+The build runs node scripts on the repo's own packages, so check before
+anything else, from the repo root, and fix what is missing without asking:
+
+- **First, before anything else:** where to publish. When the person said
+  where (publish as Claude artifacts, don't use Vercel, don't publish), do
+  that, whatever login this machine has: a cloud or headless session can
+  find an old `vercel login` that isn't theirs to use. Skip the Vercel check,
+  and say in the first lines of the hand-back where it published and that
+  the person asked for it. Otherwise, check that publishing works:
+  `VERCEL_TOKEN` is set,
+  or `npx -y vercel@latest whoami --scope good-party` prints a user. A cloud
+  session has neither unless the person added `VERCEL_TOKEN` to the cloud
+  environment's variables. If neither works, ask the person right away, and
+  wait for the answer:
+  1. Connect Vercel: add `VERCEL_TOKEN` to this environment, as
+     `docs/development.md` "Cloud sessions" says, and start again.
+  2. Continue without Vercel: the clickable page and the overview are
+     published only as Claude artifacts, private at first; they share the
+     links from claude.ai, and reviewers comment there, not on Vercel.
+
+  With no one to ask, take 2. When the session has no Claude Artifact tool,
+  say so in the question; 2 then means nothing is published, and the
+  hand-back gives the local paths.
+
+- `node -v` is the major version in the root `package.json` `engines`. If not,
+  switch with `nvm use` (the repo has an `.nvmrc`); if nvm is missing, stop and
+  tell the user to install that node version.
+- `ls node_modules/esbuild node_modules/@tailwindcss/postcss node_modules/playwright node_modules/axe-core`
+  finds all four in this checkout's own `node_modules`. `require.resolve` is
+  not enough: in a worktree nested under the main checkout it finds the
+  parent's copies, and the build only reads this checkout's. If one is
+  missing, run `npm ci` (in a worktree, `scripts/worktree-setup.sh`
+  instead). Tell the user it takes a few minutes.
+- `npx playwright install chromium` has been run once, so screenshots work.
+  Any script you write to render the page launches it the way
+  `scripts/flow/shoot.mjs` does, `chromium.launch({ channel: 'chromium' })`:
+  a plain `launch()` looks for a headless shell that this install skips.
+- Subagents can start: the senior review needs two fresh reviewers. If the
+  session can't start them, tell the person now and use the fallback in
+  `reference/senior-review.md`.
+- When this run is itself a subagent and can't message the person mid-run,
+  "tell the person now" means the first lines of the hand-back: what step 0
+  found missing, before anything else.
+- Optional: the `amp` CLI or the Amplitude MCP for the baseline
+  (`.claude/skills/query-analytics-data/SKILL.md`). Without either, the
+  baseline is "Unknown" and the run goes on.
+
 ## 1. Take the task
 
 The user gives a ClickUp ticket, a plain description, or both, plus anything
@@ -42,9 +95,11 @@ that helps. A ticket is never required. Use each kind of input for what it is:
   direction. Rebuild it from the design system; every difference goes in
   What changes from today, and every part with no component is a gap.
 - **Examples from other products:** a pattern to borrow, never a look to copy.
-  The brief says what was taken from each and why.
+  The summary says what was taken from each and why.
 - **Findings from another skill** (pattern research, a product brief, an
-  earlier audit): read them before the brief and cite them in it.
+  earlier audit): read them before How we read the task and cite them in it. The
+  summary is not a product brief: when the ticket has a product brief or
+  one-pager, build on it rather than restating it.
 
 Make one design unless the ask says options, explore or compare, or the
 trigger is a ticket moved to Committed; then make three options. Ask only when
@@ -54,29 +109,32 @@ Ask only what you can't find in the ticket, the code or the docs, in one message
 
 - **Win, Serve or both?** The answer goes on the page's `<main>` as
   `data-product="win"`, `"serve"` or `"both"` ("Win and Serve" in
-  `.claude/skills/ux-review-options/reference/wireframe-build.md`). When the
+  `reference/wireframe-build.md`). When the
   answer is one product but the code is shared with the other (a component
-  both mount), the brief states what the change does to the other product.
+  both mount), How we read the task states what the change does to the other product.
 - **Where does the user start?** The screen and the thing they tap.
 
-Never ask the user for the measurement baseline: `ux-review-options` step 4
-says where it comes from.
+Never ask the user for the measurement baseline: step 4 of
+`reference/options-workflow.md` says where it comes from.
 
 ## 2. Make it
 
-Run the `ux-review-options` skill
-(`.claude/skills/ux-review-options/SKILL.md`) with the ticket or the
-description, through step 9, then publish and post back per §4 here.
+Follow `reference/options-workflow.md` with the ticket or the description,
+through step 9, then publish and post back per §4 here. It is this skill's own
+copy of the `ux-review-options` pipeline and draws with the real styleguide
+components ("The flow file" in `reference/wireframe-build.md`). Never run or
+edit the `ux-review-options` skill from here: it is a separate skill with its
+own owner.
 
 - **Options.** Steps 1 to 9 as written: three different approaches on one
   clickable page.
 - **One design.** As its "One design" section says, which lists the
   three-option rules that don't apply. Steps 1 to 4 as written; step 5 for
   the one design; steps 6 to 9 with
-  `.claude/skills/ux-review-options/assets/page-template-one.html`.
+  `assets/page-template-one.html`.
 
 Every design has a phone flow and a desktop flow: "Phone first" in
-`.claude/skills/ux-review-options/reference/wireframe-build.md`.
+`reference/wireframe-build.md`.
 
 When the user wants it in the product instead (a working prototype in
 gp-webapp), build it there and follow `packages/gp-webapp/AGENTS.md`. The same
@@ -85,32 +143,44 @@ props.
 
 ## 3. Check before showing
 
-These checks run inside steps 1 to 8 of `ux-review-options`, against the docs
+These checks run inside steps 1 to 8 of `reference/options-workflow.md`, against the docs
 above, not your memory of them:
 
-- Step 1: list `docs/adr/`, active and superseded records.
-- Steps 4 and 5: every ticket claim checked against the code, and each clause
-  of the designer's direction mapped to the screen that delivers it.
-- Step 8, the reviewer: every element has a source, copy, people and data
-  from `fixtures.md`, and every rule in `learned.md`.
+- Step 1: list `docs/adr/`, active and superseded records. An active record
+  a person decided is a constraint: an option reverses it only when a quoted
+  task clause asks for that change.
+- Steps 4 and 5: every ticket claim checked against the code, and every
+  clause of the task (ticket, scope, meeting notes, the designer's
+  direction) in `<work>/notes/coverage.md`, either drawn on a named screen or
+  asked under Decisions needed. Nothing drawn beyond the task: extra scope is
+  a question under Decisions needed.
+- Step 7: `check.py` holds every line of `coverage.md` to a screen, a
+  block or a question, and the fixtures to `.example` emails and future
+  dates; `shoot.mjs` runs axe on every screen, walks every exported path
+  and crops each new control at rest, hover and focus; every accessibility
+  line on markup the design adds is fixed.
 - Where a rulebook vs code conflict goes: "Existing screens" item 2 in
-  `.claude/skills/ux-review-options/reference/wireframe-build.md`.
-- After step 9, always: the senior design review in
-  `reference/senior-review.md`. A fresh subagent reviews the page once; fix
-  its findings right away, without asking and without a second review.
-  Nothing is published or shown before the fixes are in.
+  `reference/wireframe-build.md`.
+- Step 8, always: the senior design review in
+  `reference/senior-review.md`: the fit to the task, the rules, copy,
+  `learned.md`, states and accessibility. Two fresh subagents review the page once, at the same time (task and
+  rules); fix their findings
+  right away, without asking and without a second review, then build the
+  build shapes (step 9). Nothing is published or shown before the fixes are in.
 
 ## 4. Hand it back
 
-After step 9 and the senior design review, publish the page per `ux-review-options` step 10 and give the
-links: the page, `?view=phone` and `?view=desktop`. The main page shows the
-phone preview with a Desktop preview button that opens the desktop flow in a
-new tab; the desktop flow is never embedded in the page. If the person asked not to
+After the senior design review and step 9, publish the page per step 10 of `reference/options-workflow.md` and give the
+links: the page, `?view=desktop`, `?view=build` and the overview (every
+screen on one page, step 10). The page shows the flow in a
+phone frame, with a Desktop preview button that opens the same flow at the
+window's width in a new tab, and Show how it's built, which opens the build
+shape in a new tab. If the person asked not to
 publish, give the local path to `index.html` instead (for a prototype in gp-webapp, the branch and route). Add one line on
 what it is, the gaps and proposed components (or "None"), and every open
 question for a person. Add what the review found and fixed, anything left
 unfixed and why, and its "Skill feedback". What goes in `#questions` and how it is ranked:
-`ux-review-options` step 4. When there is a ticket, post back per step 11,
+step 4 of `reference/options-workflow.md`. When there is a ticket, post back per its step 11,
 unless the person asked not to post.
 
 ## When someone corrects the design
@@ -122,5 +192,5 @@ that owns it, not to this skill: `docs/product-design.md`, `learned.md`,
 
 ## When you change this skill
 
-After any change to this skill or to `ux-review-options`, rerun the fixed
+After any change to this skill, rerun the fixed
 tasks in `reference/eval-tasks.md` and compare with the last run, as it says.
