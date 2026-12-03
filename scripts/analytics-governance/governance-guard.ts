@@ -40,18 +40,28 @@ import {
   type Tree,
 } from './guard-inputs'
 import {
+  INTENT_MARKER,
+  addedIntentRows,
   applyIntents,
   applyRelabels,
   finding,
+  intentEra,
+  intentFileFindings,
   intentProblems,
-  intentRows,
-  rowKey,
+  inIntentDir,
+  readRecords,
+  recordName,
+  recordPath,
   loadWatchlist,
   movedProblems,
   serializeReport,
   surfacePaths,
+  type Era,
   type Examined,
   type Finding,
+  type LedgerPolicy,
+  type LedgerSnapshot,
+  type Level,
   type Report as LedgerReport,
   type Row,
   type Watchlist,
@@ -216,6 +226,9 @@ export type Snapshot = {
   provenanceProducts: Map<string, string>
   pageRoutes: Set<string>
   watchlistError: string | null
+  hasMarker: boolean
+  intentFiles: Map<string, string>
+  intentLinks: Set<string>
   routeTexts: Map<string, string>
   productMap: string
   assertedEvents: Set<string>
@@ -248,6 +261,8 @@ export const buildSnapshot = (tree: Tree): Snapshot => {
     WATCHLIST,
     PROVENANCE,
     PRODUCT_MAP,
+    INTENT_MARKER,
+    ...[...paths].filter((path) => inIntentDir(path)).sort(),
   ])
   const apiText = texts.get(API_REGISTRY) ?? ''
   const provenance = parseProvenance(texts.get(PROVENANCE) ?? '')
@@ -266,6 +281,14 @@ export const buildSnapshot = (tree: Tree): Snapshot => {
     }
   }
   const loaded = loadWatchlist(texts.get(WATCHLIST) ?? '')
+  const links = tree.links()
+  const intentFiles = new Map<string, string>()
+  for (const path of [...paths].sort()) {
+    if (!inIntentDir(path) || links.has(path) || path === INTENT_MARKER)
+      continue
+    const text = texts.get(path)
+    if (text !== undefined) intentFiles.set(path, text)
+  }
 
   const files = new Map<string, FileRefs>()
   for (const path of scan) {
@@ -349,6 +372,9 @@ export const buildSnapshot = (tree: Tree): Snapshot => {
     provenanceProducts: provenance.products,
     pageRoutes,
     watchlistError: loaded.error,
+    hasMarker: texts.has(INTENT_MARKER),
+    intentFiles,
+    intentLinks: new Set([...links].filter((path) => inIntentDir(path))),
     routeTexts,
     productMap: texts.get(PRODUCT_MAP) ?? '',
     assertedEvents: new Set(
@@ -367,15 +393,34 @@ export const buildSnapshot = (tree: Tree): Snapshot => {
   }
 }
 
-export const RETIRE_FIX =
+const RETIRE_HEAD =
   'Delete its key from the EVENTS registry in this PR, then follow the ' +
   "instrument-analytics-event skill's 'When a change removes an event' steps " +
   '(provenance upsert --direction retire, event-metadata RETIRE). If the event still ' +
-  'fires in a way the guard cannot see, add ' +
-  '`- {event: "<name>", intent: not_a_change, reason: "<why>", date: "YYYY-MM-DD"}` ' +
-  'to intents: instead; triage reviews it as a guard bug.'
+  'fires in a way the guard cannot see, '
 
-export const deadListings = (base: Snapshot, head: Snapshot): Finding[] => {
+const RETIRE_ESCAPE =
+  'add `- {event: "<name>", intent: not_a_change, reason: "<why>", date: "YYYY-MM-DD"}` ' +
+  'to intents: instead'
+
+const RETIRE_FILE_ESCAPE =
+  'add one record file under docs/analytics-intents/ holding `event: "<name>"`, ' +
+  '`intent: not_a_change`, the reason and the date'
+
+export const RETIRE_FIX =
+  RETIRE_HEAD + RETIRE_ESCAPE + '; triage reviews it as a guard bug.'
+
+const RETIRE_FILE_FIX =
+  RETIRE_HEAD + RETIRE_FILE_ESCAPE + '; triage reviews it as a guard bug.'
+
+const retireFix = (era: Era) => (era === 'files' ? RETIRE_FILE_FIX : RETIRE_FIX)
+
+export const deadListings = (
+  base: Snapshot,
+  head: Snapshot,
+  policy?: LedgerPolicy,
+): Finding[] => {
+  const era = intentEra(base, policy)
   const out: Finding[] = []
   for (const name of [...head.registered()].sort()) {
     if (base.count(name) >= 1 && head.count(name) === 0) {
@@ -385,7 +430,7 @@ export const deadListings = (base: Snapshot, head: Snapshot): Finding[] => {
         detail +=
           ' HubSpot workflows use this event; check them before merging.'
       }
-      out.push(finding('dead_listing', 'block', name, detail, RETIRE_FIX))
+      out.push(finding('dead_listing', 'block', name, detail, retireFix(era)))
     }
   }
   return out
@@ -444,16 +489,51 @@ export const CHOOSE_INTENT =
   '<relocated|not_a_change|successor|retire_activity>'
 
 /** Suggests retire_activity only when nothing sends the event any more. While it still
- * fires elsewhere the right kind is a judgment, so the row carries a placeholder that
+ * fires elsewhere the right kind is a judgment, so the record carries a placeholder that
  * validation refuses until someone picks one. When another file gained a call site, the
- * likeliest story is a refactor, so the one-line moved row is offered first. */
+ * likeliest story is a refactor, so the one-line moved record is offered first. */
 export const intentFix = (
   event: string,
   metrics: readonly string[],
   headCount: number,
   gained: readonly string[] = [],
+  era: Era = 'legacy',
 ) => {
   const kind = headCount === 0 ? 'retire_activity' : CHOOSE_INTENT
+  const moveTo =
+    gained.length === 1
+      ? gained[0]
+      : gained.length
+        ? '<one of: ' + gained.join(', ') + '>'
+        : null
+  const tail =
+    'intent is one of: retire_activity (stop counting it), successor (add successor: ' +
+    '"<event>"), relocated (the page moved; add route: "/path"), not_a_change (the guard ' +
+    'is wrong; say why). If you removed it by mistake, restoring it clears this.'
+  if (era === 'files') {
+    const metricLine = !metrics.length
+      ? ''
+      : metrics.length === 1
+        ? `metric: ${metrics[0]}\n`
+        : `metrics: [${metrics.join(', ')}]\n`
+    const move = moveTo ? `to: "${moveTo}"\n` : ''
+    const body =
+      `event: "${event}"\n${metricLine}intent: ${moveTo ? 'moved' : kind}\n${move}` +
+      'reason: "<why>"\ndate: "YYYY-MM-DD"\n'
+    const why = moveTo
+      ? 'Moved the call into another file (a hook, a shared component) and it still fires ' +
+        'the same way? Say so in one record file, and leave the metric keys out:\n'
+      : metrics.length
+        ? 'This event counts toward an OKR, so say what is happening to the activity. Add ' +
+          'one record file:\n'
+        : 'Say what is happening to this event. Add one record file:\n'
+    return (
+      `${why}${recordPath(event).path}\n\`\`\`yaml\n${body}\`\`\`\n` +
+      'The file holds exactly one record. Name it with the UTC date and time you write it ' +
+      'and repeat that date in date:. ' +
+      tail
+    )
+  }
   // A changed event that feeds no metric still needs a row; one without `metric:` is the
   // only shape validation accepts there, so the fix cannot offer the per-metric template.
   const row = (metric: string | null) =>
@@ -462,14 +542,12 @@ export const intentFix = (
       : `  - {metric: ${metric}, event: "${event}", intent: ${kind}, reason: "<why>", date: "YYYY-MM-DD"}`
   const rows = (metrics.length ? metrics : [null]).map(row).join('\n')
   let lead: string
-  if (gained.length) {
-    const to =
-      gained.length === 1 ? gained[0] : '<one of: ' + gained.join(', ') + '>'
+  if (moveTo) {
     lead =
       'Moved the call into another file (a hook, a shared component) and it still fires ' +
       'the same way? Add this one line to the intents: block of packages/runbooks/scripts/' +
       `python/monitored_events.yaml:\n\`\`\`yaml\n  - {event: "${event}", intent: moved, ` +
-      `to: "${to}", reason: "<why>", date: "YYYY-MM-DD"}\n\`\`\`\n` +
+      `to: "${moveTo}", reason: "<why>", date: "YYYY-MM-DD"}\n\`\`\`\n` +
       'Otherwise, say what is happening to the activity with one line per metric:\n'
   } else if (metrics.length) {
     lead =
@@ -481,12 +559,7 @@ export const intentFix = (
       'Say what is happening to this event. Add this row to the intents: block of ' +
       'packages/runbooks/scripts/python/monitored_events.yaml:\n'
   }
-  return (
-    `${lead}\`\`\`yaml\n${rows}\n\`\`\`\n` +
-    'intent is one of: retire_activity (stop counting it), successor (add successor: ' +
-    '"<event>"), relocated (the page moved; add route: "/path"), not_a_change (the guard ' +
-    'is wrong; say why). If you removed it by mistake, restoring it clears this.'
-  )
+  return `${lead}\`\`\`yaml\n${rows}\n\`\`\`\n` + tail
 }
 
 export const okrFindings = (
@@ -495,17 +568,20 @@ export const okrFindings = (
   eventLegs: Map<string, string[]>,
   pathLegs: Map<[string, string], string[]>,
   renames: Map<string, string>,
+  policy?: LedgerPolicy,
 ): Finding[] => {
+  const era = intentEra(base, policy)
   const out: Finding[] = []
   for (const [event, metrics] of [...eventLegs].sort()) {
     const before = base.filesFor(event)
     const after = head.filesFor(event)
-    const fix = intentFix(event, metrics, head.count(event))
+    const fix = intentFix(event, metrics, head.count(event), [], era)
     const lostFix = intentFix(
       event,
       metrics,
       head.count(event),
       gainedFiles(before, after, renames),
+      era,
     )
     for (const [path, count] of [...before].sort()) {
       const next = renames.get(path) ?? path
@@ -555,7 +631,7 @@ export const okrFindings = (
           'block',
           event,
           `The page for ${route} was removed or moved; this OKR counts '${event}' on that path.`,
-          intentFix(event, metrics, head.count(event)),
+          intentFix(event, metrics, head.count(event), [], era),
           metrics,
         ),
       )
@@ -731,6 +807,11 @@ const GROUPED_TITLES: Record<string, string> = {
   stale_surface_path: 'Registry points at a deleted file',
   watchlist_unparseable: 'monitored_events.yaml does not parse',
   invalid_intent: 'Intent row is not valid',
+  invalid_intent_file: 'Intent record file is not valid',
+  intent_file_removed: 'Registered intent record was removed or renamed',
+  intent_file_edited: 'Registered intent record was edited',
+  intent_file_symlink: 'Intent record is a symbolic link',
+  intent_ledger_removed: 'Intent ledger marker was removed',
   intent_unused: 'Intent row clears nothing',
   hubspot_event_removed: 'HubSpot event removed',
   naming: 'Event name',
@@ -1016,6 +1097,7 @@ export const evaluate = (
   anchors: Record<string, readonly AnchorLeg[]>,
   semDate: string | null,
   renames: Map<string, string> = new Map(),
+  policy: LedgerPolicy = base,
 ): LedgerReport => {
   const { events: eventLegs, paths: pathLegs } = watchedLegs(anchors)
   if (!eventLegs.size && !pathLegs.size) {
@@ -1024,8 +1106,8 @@ export const evaluate = (
     )
   }
   let found = [
-    ...okrFindings(base, head, eventLegs, pathLegs, renames),
-    ...deadListings(base, head),
+    ...okrFindings(base, head, eventLegs, pathLegs, renames, policy),
+    ...deadListings(base, head, policy),
     ...staleSurfacePaths(base, head),
     ...watchlistFindings(base, head),
     ...hubspotWarnings(base, head),
@@ -1091,14 +1173,26 @@ export const evaluate = (
       ? diffAnalyticsEvents(base.ref, head.ref, base.cwd)
       : []
   const changedEvents = new Set(changes.map(({ event }) => event))
-  const applied = applyIntents(found, base, head, renames, changedEvents)
+  const applied = applyIntents(
+    found,
+    base,
+    head,
+    renames,
+    changedEvents,
+    policy,
+  )
   const missingIntent = missingIntentRows(
     base,
     head,
     changes,
     applied.remaining.filter(({ level }) => level === 'block'),
     renames,
+    policy,
   )
+  const intentFiles = [
+    ...intentFileFindings(base, head, policy),
+    ...intentRecordFindings(base, head),
+  ]
   // A path leg whose route matches no page is silently unguarded by okrFindings (which only
   // reacts to a route disappearing between base and head), so surface it explicitly: a
   // disabled check must not look like a passing one.
@@ -1115,7 +1209,7 @@ export const evaluate = (
     surface_traced: traced,
     changed_events: [...changedEvents].sort(),
   }
-  const remaining = [...applied.remaining, ...missingIntent]
+  const remaining = [...applied.remaining, ...missingIntent, ...intentFiles]
   return {
     blocks: remaining.filter((item) => item.level === 'block'),
     warns: remaining.filter((item) => item.level === 'warn'),
@@ -1131,6 +1225,39 @@ const CHANGE_LABELS: Record<string, string> = {
   references: 'a static reference to it changed',
 }
 
+/** A record file that cannot be registered must not read as one that registered nothing:
+ * its author meant it as this change's decision, so a broken one arrives with the change
+ * and blocks. One that was already broken on the base is reported, but as a warning, the
+ * same way a watchlist that main already breaks is. This reads the files whether or not
+ * the marker is on the base, so the PR that first adds records gets told when one of them
+ * cannot register. */
+export const intentRecordFindings = (
+  base: LedgerSnapshot,
+  head: LedgerSnapshot,
+): Finding[] => {
+  const out: Finding[] = []
+  for (const [path, problems] of readRecords(head).problems) {
+    const level: Level =
+      base.intentFiles.get(path) === head.intentFiles.get(path)
+        ? 'warn'
+        : 'block'
+    out.push(
+      ...problems.map((problem) =>
+        finding(
+          'invalid_intent_file',
+          level,
+          recordName(path),
+          problem,
+          'Fix the record file under docs/analytics-intents/. One file holds one ' +
+            'record, its name carries the UTC date and time the decision was made, and ' +
+            'its date: is the date in that name.',
+        ),
+      ),
+    )
+  }
+  return out
+}
+
 /** DATA-2432 keeps the OKR and dead-listing rules; this is the wider net beside them.
  * Every event the detector says this PR changed needs a human intent saying what happened
  * to it, whether or not it feeds a metric. A dead listing and an OKR block already carry
@@ -1141,13 +1268,36 @@ export const missingIntentRows = (
   changes: readonly Change[],
   explained: readonly Finding[],
   renames: Map<string, string>,
+  policy?: LedgerPolicy,
 ): Finding[] => {
   if (!changes.length) return []
   // Only a row this change adds is a decision about this change, the same rule the OKR
   // blocks use: a row left on main would pre-approve every later change of that event.
-  const onBase = new Set(intentRows(base).map(rowKey))
-  const rows = intentRows(head).filter((row) => !onBase.has(rowKey(row)))
+  const era = intentEra(base, policy)
+  const rows = addedIntentRows(base, head, policy)
   const covered = new Set(explained.map((item) => item.event))
+  const record = (event: string) => {
+    if (era !== 'files') {
+      return (
+        'Ask the human who requested the change what it does and why. Add a row to ' +
+        '`intents:` in `packages/runbooks/scripts/python/monitored_events.yaml`.\n' +
+        '```yaml\n' +
+        `  - {event: ${JSON.stringify(event)}, intent: <added|changed|moved|successor|retire_activity|relocated|not_a_change>, ` +
+        'reason: "<human-confirmed reason>", date: "YYYY-MM-DD"}\n```'
+      )
+    }
+    const { path, date } = recordPath(event)
+    return (
+      'Ask the human who requested the change what it does and why, then add this file ' +
+      `(one record, and it must keep the name and the date it is committed with):\n${path}\n` +
+      '```yaml\n' +
+      `event: ${JSON.stringify(event)}\n` +
+      'intent: <added|changed|moved|successor|retire_activity|relocated|not_a_change>\n' +
+      'reason: "<human-confirmed reason>"\n' +
+      `date: "${date}"\n` +
+      '```'
+    )
+  }
   return changes
     .filter((change) => !covered.has(change.event))
     .filter(
@@ -1163,12 +1313,8 @@ export const missingIntentRows = (
           .map((kind) => CHANGE_LABELS[kind] ?? kind)
           .join(
             ', ',
-          )}) and no row in this change says what is happening to it.`,
-        'Ask the human who requested the change what it does and why. Add a row to ' +
-          '`intents:` in `packages/runbooks/scripts/python/monitored_events.yaml`.\n' +
-          '```yaml\n' +
-          `  - {event: ${JSON.stringify(change.event)}, intent: <added|changed|moved|successor|retire_activity|relocated|not_a_change>, ` +
-          'reason: "<human-confirmed reason>", date: "YYYY-MM-DD"}\n```',
+          )}) and no record in this change says what is happening to it.`,
+        record(change.event),
       ),
     )
 }
@@ -1201,11 +1347,30 @@ export type CliOptions = {
   json: string | null
   markdown: string | null
   summary: string | null
+  /** The trusted base-branch tip, which decides whether the ledger is already files.
+   * Separate from --base, which stays the merge base every comparison is made against. */
+  policyBase: string | null
 }
 
-export const runCheck = async (
-  options: CliOptions,
-): Promise<LedgerReport> => {
+/** Read off the ref the workflow supplies, never off the head under review: an older
+ * branch cannot keep the pre-files ledger after the base branch moved on, and cannot
+ * switch ledgers by editing its own tree. A ref that does not resolve is an error, not a
+ * quiet fall back to the old ledger. */
+export const ledgerPolicyOf = (repo: string, ref: string): LedgerPolicy => {
+  try {
+    git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
+  } catch {
+    throw new GuardError(`the trusted policy base ${ref} is not a commit`)
+  }
+  try {
+    git(repo, ['cat-file', '-e', `${ref}:${INTENT_MARKER}`])
+    return { hasMarker: true }
+  } catch {
+    return { hasMarker: false }
+  }
+}
+
+export const runCheck = async (options: CliOptions): Promise<LedgerReport> => {
   const repo = options.repo
   const baseTree = new GitTree(repo, options.base)
   const [anchors, semDate] = loadBaseAnchors(baseTree)
@@ -1214,17 +1379,21 @@ export const runCheck = async (
     ? new GitTree(repo, options.head)
     : new WorkTree(repo)
   const head = buildSnapshot(headTree)
+  const policy = options.policyBase
+    ? ledgerPolicyOf(repo, options.policyBase)
+    : { hasMarker: base.hasMarker }
   return evaluate(
     base,
     head,
     anchors,
     semDate,
     gitRenames(repo, options.base, options.head),
+    policy,
   )
 }
 
 const USAGE =
-  'Usage: tsx scripts/analytics-governance/governance-guard.ts check --base <ref> [--head <ref>] [--markdown out.md] [--summary full.md] [--json out.json]'
+  'Usage: tsx scripts/analytics-governance/governance-guard.ts check --base <ref> [--head <ref>] [--policy-base <ref>] [--markdown out.md] [--summary full.md] [--json out.json]'
 
 const parseArgs = (argv: string[]): CliOptions => {
   const [command, ...rest] = argv
@@ -1236,6 +1405,7 @@ const parseArgs = (argv: string[]): CliOptions => {
     json: null,
     markdown: null,
     summary: null,
+    policyBase: null,
   }
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i]!
@@ -1252,6 +1422,7 @@ const parseArgs = (argv: string[]): CliOptions => {
     else if (arg === '--json') options.json = value()
     else if (arg === '--markdown') options.markdown = value()
     else if (arg === '--summary') options.summary = value()
+    else if (arg === '--policy-base') options.policyBase = value()
     // Accepted and ignored: the model-judged choice warning is not part of the
     // deterministic merge gate. CI still passes the flag, so it must not be an error.
     else if (arg === '--judge-choices') continue

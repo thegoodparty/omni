@@ -745,8 +745,15 @@ export const EmailFooter = ({
     textAlign: align,
   }
   // On the tint the footer reads in body color: meta on bg falls below AA
-  // on some themes (emailThemeContrast.test.ts).
-  const pageText = { ...textStyle, color: colors.body }
+  // on some themes (emailThemeContrast.test.ts). 12/16 with 4px between
+  // lines, the agreed letter prototype's footer.
+  const pageText = {
+    ...textStyle,
+    margin: '0 0 4px',
+    fontSize: 12,
+    lineHeight: '16px',
+    color: colors.body,
+  }
   const lines = (
     <>
       {context.paidForBy ? (
