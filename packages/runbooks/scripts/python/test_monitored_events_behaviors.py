@@ -110,6 +110,6 @@ def test_committed_registry_has_no_case_1_drift_against_the_okr_copy():
 
 def test_intents_block_present():
     # Row validation lives in scripts/analytics-governance/ledger.ts, which checks each
-    # row a PR adds; the Python guard's older rules reject kinds that ledger accepts.
+    # row a PR adds.
     doc = yaml.safe_load(aeh.WATCHLIST.read_text())
     assert "intents" in doc, "the intents: block is the guard's acknowledgement channel"
