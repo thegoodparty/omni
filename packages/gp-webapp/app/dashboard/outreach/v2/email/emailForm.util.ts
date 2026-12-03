@@ -198,27 +198,31 @@ const fromLetterContent = (
   content: EmailContentView | EmailContentDraft,
 ): Omit<EmailComposeState, 'pristine'> => {
   const state = initialLetterCompose()
-  let texts = 0
+  const { structure } = EMAIL_LAYOUT_PRESETS[LETTER_LAYOUT]
+  // Walks the slots the way the schema's `followsStructure` does, so a saved
+  // draft that skips a part (no first text, no top photo) keeps every block
+  // in its own slot instead of shifting into the one before it.
+  let slot = 0
   for (const block of content.blocks) {
+    while (slot < structure.length && structure[slot] !== block.type) slot += 1
+    if (slot === structure.length) break
     if (block.type === 'image') {
-      if (texts === 0) state.photoUrl ||= block.url
-      else state.photo2Url ||= block.url
+      if (slot === 0) state.photoUrl = block.url
+      else state.photo2Url = block.url
     } else if (block.type === 'heading') {
-      if (!state.title) state.title = block.text
+      state.title = block.text
     } else if (block.type === 'paragraph') {
-      if (texts === 0) state.message = block.text
-      else if (texts === 1) state.message2 = block.text
-      texts += 1
+      if (slot === 2) state.message = block.text
+      else state.message2 = block.text
     } else if (block.type === 'button') {
-      if (!state.buttonLabel && !state.buttonUrl) {
-        state.buttonLabel = block.label
-        state.buttonUrl = block.url
-      }
+      state.buttonLabel = block.label
+      state.buttonUrl = block.url
     } else if (block.type === 'signature') {
       state.signatureName = block.name
       state.signatureOffice = block.office
       state.signatureImageUrl = block.imageUrl
     }
+    slot += 1
   }
   return { ...state, theme: content.theme, subject: content.subject }
 }

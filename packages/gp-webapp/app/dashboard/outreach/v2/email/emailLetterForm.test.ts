@@ -101,6 +101,38 @@ describe('photo_letter form', () => {
     expect(back.message2).toBe('Later')
   })
 
+  it('reads a draft without its first text into the right slots', () => {
+    const twoPhotos = fromContent({
+      ...toContent(initialLetterCompose()),
+      blocks: [
+        { type: 'image', url: PHOTO, alt: '' },
+        { type: 'image', url: PHOTO2, alt: '' },
+        { type: 'paragraph', text: 'Later' },
+      ],
+    })
+    expect(twoPhotos.photoUrl).toBe(PHOTO)
+    expect(twoPhotos.photo2Url).toBe(PHOTO2)
+    expect(twoPhotos.message).toBe('')
+    expect(twoPhotos.message2).toBe('Later')
+
+    const afterHeading = fromContent({
+      ...toContent(initialLetterCompose()),
+      blocks: [
+        { type: 'heading', text: 'Ward 2 update', level: 1 },
+        { type: 'image', url: PHOTO2, alt: '' },
+        { type: 'paragraph', text: 'Later' },
+      ],
+    })
+    expect(afterHeading.photoUrl).toBe('')
+    expect(afterHeading.photo2Url).toBe(PHOTO2)
+    expect(afterHeading.message2).toBe('Later')
+    expect(
+      toContent({ ...initialLetterCompose(), ...afterHeading }).blocks.map(
+        (b) => b.type,
+      ),
+    ).toEqual(['heading', 'paragraph', 'image', 'paragraph'])
+  })
+
   it('reads its own blocks back into the same form', () => {
     const state = full()
     const { pristine: _pristine, ...expected } = state
