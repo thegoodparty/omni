@@ -25,7 +25,10 @@ list, and the check that enforces it: **`docs/product-vocabulary.md`**.
 Every history row ends in a More actions menu (`OutreachHistoryTable`'s
 `rowActions`), and the details drawer has a Duplicate menu beside its close
 (`ListDetailsSheetShell`'s `headerActions`); its other actions stay in its
-footer. Duplicate copies a text, robocall
+footer. While that menu is open the sheet is not dismissible. Duplicate
+clears the drawer's row, which unmounts the menu before it reports itself
+closed, so the drawer drops that guard whenever it has no row; otherwise the
+next drawer opened could not be closed. Duplicate copies a text, robocall
 or phone banking list into a new one of the same kind: the hub reads the row's
 detail (and, for phone banking, its call list for the script) and opens the
 channel's flow seeded from it. `SmsFlow` and `RobocallFlow` take
