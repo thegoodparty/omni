@@ -161,6 +161,10 @@ Three pieces hold on the gp-api side:
   (`reconciledSelfRow`) settles it from the run the row is bound to, reading that
   id in BOTH run tables, with no switch check: `runsOnGpApi` picks the engine for
   the *next* run, and a rollback must not strand a row bound either way.
+  A completed pass is settled only off the write that persists its findings: an
+  `AgentRun` is `completed` after `onArtifact` returns, while the PMF Engine
+  writes `COMPLETED` before its consumer persists, so that branch leaves the row
+  in flight and lets the consumer set it.
   `superseded` is read in each engine's own vocabulary, the way
   `raceOpponentRun.ts` and `sectionRun.ts` read it. The PMF Engine's resume sweep
   writes it on a predecessor whose successor shares the run id, so that work is

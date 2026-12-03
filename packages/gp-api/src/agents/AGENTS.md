@@ -339,11 +339,12 @@ d.Residence_Addresses_State = 'IL'`), so a SELECT that reads the table may
 6. Delete its `qa/` manifest under `packages/runbooks/experiments/`. QA
    checkers are not migrated.
 7. If the agent's product row is the only place a run's outcome is read, the
-   product's own read path settles it from the run table: nothing calls a
-   service on completion for an `AgentRun`, so a failed run would leave the row
+   product's own read path settles it from the run table: `onArtifact` marks the
+   row `completed`, and only a definition that declares `onFailure` flips it on a
+   failed run — one that does not, or whose hook does not touch the row, leaves it
    `queued` forever and nothing would ever retry it. `self_research`'s
-   `reconciledSelfRow` is that path (`selfResearch.service.ts`), and its
-   `onArtifact` marks the row `completed` for the success half. Settle it from
+   `reconciledSelfRow` is that read path (`selfResearch.service.ts`), for an agent
+   whose row its `onArtifact` owns but no `onFailure` does. Settle it from
    the run the row is *bound to*, not from the `runsOnGpApi` switch: the switch
    picks the engine for the next run, so checking it would strand every row
    bound during a rollback. Read that id in both run tables for the same reason,
@@ -352,6 +353,10 @@ d.Residence_Addresses_State = 'IL'`), so a SELECT that reads the table may
    while `supersede` here starts a successor under a new id nothing links. Follow
    it to that successor and rebind the row, and have the successor's `onArtifact`
    adopt the row too, or a paid replacement's findings are dropped.
+   Settle only on the status the writing engine sets AFTER its persist: an
+   `AgentRun` is `completed` after `onArtifact` returns, but a PMF
+   `ExperimentRun` is `COMPLETED` before its consumer persists, so a read that
+   settled on that would open the product's gate on a pass with no findings.
 8. **Bind the run and the product row in one transaction on this engine.**
    `run()` creates the `AgentRun` and queues its job on the `tx` it is given, so
    a dispatch and a separate bind leave a window in which a worker persists an

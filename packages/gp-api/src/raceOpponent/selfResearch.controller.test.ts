@@ -685,9 +685,13 @@ describe('Self-research dispatch + persist + opponent gate', () => {
       expect(result.data.status).toBe(RaceOpponentResearchStatus.failed)
     })
 
-    // The other direction: a row the PMF Engine was still running when the
-    // switch flipped must settle here too, or it hangs `running` forever.
-    it('settles an ExperimentRun-bound row on the gp-api engine', async () => {
+    // The other direction: a row the PMF Engine was still running when the switch
+    // flipped must settle here too, or it hangs `running` forever.
+    //
+    // But NOT off the run's own COMPLETED, which the consumer writes before it
+    // persists the findings. Settling there sees `completed` with no findings and
+    // opens the opponent gate on an empty report.
+    it('leaves a COMPLETED ExperimentRun in flight until its findings land', async () => {
       vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
       const campaign = await seedCampaign({ isPro: true })
       const run = await service.prisma.experimentRun.create({
@@ -706,11 +710,80 @@ describe('Self-research dispatch + persist + opponent gate', () => {
         run.runId,
       )
 
-      const result = await service.client.get(STATUS_PATH, {
+      const status = await service.client.get(STATUS_PATH, {
         headers: { [ORG_SLUG_HEADER]: SLUG },
       })
+      // Still running, so the gate must still refuse.
+      expect(status.data.status).toBe(RaceOpponentResearchStatus.running)
+      const gate = await service.client.post(
+        IDENTIFY_PATH,
+        {},
+        { headers: { [ORG_SLUG_HEADER]: SLUG } },
+      )
+      expect(gate.status).toBe(403)
 
-      expect(result.data.status).toBe(RaceOpponentResearchStatus.completed)
+      // The consumer's persist is what completes the pass. An artifact whose
+      // every finding is dropped is still a real "empty result", not a miss.
+      stubArtifact([validFinding({ source_url: UNREACHABLE })])
+      stubReachability()
+      stubTrack()
+      await service.app
+        .get(RaceOpponentResearchPersistService)
+        .onExperimentRunCompleted(run)
+
+      const settled = await service.client.get(STATUS_PATH, {
+        headers: { [ORG_SLUG_HEADER]: SLUG },
+      })
+      expect(settled.data.status).toBe(RaceOpponentResearchStatus.completed)
+      expect(
+        await service.prisma.raceOpponentFinding.count({
+          where: { research: { campaignId: campaign.id } },
+        }),
+      ).toBe(0)
+      const openGate = await service.client.post(
+        IDENTIFY_PATH,
+        {},
+        { headers: { [ORG_SLUG_HEADER]: SLUG } },
+      )
+      // The gate let the request through, which is the assertion: what identify
+      // answers afterwards is the dispatch's business, not this pass's.
+      expect(openGate.status).not.toBe(403)
+    })
+
+    it('settles a COMPLETED ExperimentRun with its findings once they persist', async () => {
+      vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
+      const campaign = await seedCampaign({ isPro: true })
+      const run = await service.prisma.experimentRun.create({
+        data: {
+          runId: 'pmf-run-findings',
+          organizationSlug: SLUG,
+          experimentType: 'self_research',
+          status: ExperimentRunStatus.COMPLETED,
+          artifactBucket: 'bucket',
+          artifactKey: 'pmf-run-findings.json',
+        },
+      })
+      await seedSelfResearch(
+        campaign.id,
+        RaceOpponentResearchStatus.running,
+        run.runId,
+      )
+      stubArtifact([validFinding()])
+      stubReachability()
+      stubTrack()
+
+      await service.app
+        .get(RaceOpponentResearchPersistService)
+        .onExperimentRunCompleted(run)
+
+      const report = await service.client.get(REPORT_PATH, {
+        headers: { [ORG_SLUG_HEADER]: SLUG },
+      })
+      expect(report.status).toBe(200)
+      expect(report.data.research.status).toBe(
+        RaceOpponentResearchStatus.completed,
+      )
+      expect(report.data.research.findings).toHaveLength(1)
     })
 
     it('leaves an in-flight run in flight', async () => {

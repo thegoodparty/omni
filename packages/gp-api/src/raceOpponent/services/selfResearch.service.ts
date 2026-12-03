@@ -179,15 +179,21 @@ export class SelfResearchService extends createPrismaBase(
       select: { status: true },
     })
     if (!experimentRun) return null
-    if (experimentRun.status === ExperimentRunStatus.COMPLETED) {
-      return { status: RaceOpponentResearchStatus.completed, runId }
-    }
     if (experimentRun.status === ExperimentRunStatus.FAILED) {
       return { status: RaceOpponentResearchStatus.failed, runId }
     }
-    // The PMF Engine's resume sweep writes `superseded` on a predecessor AFTER
-    // dispatching a successor that shares this run id, so that work is live
-    // (`raceOpponentRun.ts` reads it the same way).
+    // COMPLETED is the PMF Engine's run status, not this pass's: the consumer
+    // that writes it persists the findings afterwards, and that persist sets the
+    // row `completed` itself. Settling here would mark the pass complete in the
+    // window between the two — a `/self-research/status` read or `start()` would
+    // see `completed` with no findings yet, and `assertSelfResearchComplete`
+    // would open every opponent route on an empty report.
+    //
+    // So COMPLETED leaves the row in flight, and `superseded` too: the PMF
+    // Engine's resume sweep writes that on a predecessor whose successor shares
+    // this run id, so that work is live (`raceOpponentRun.ts` reads it the same
+    // way). Only the agent path above can settle a completed pass on read,
+    // because `AgentsService` marks a run `completed` after `onArtifact` returns.
     return { status: null, runId }
   }
 
