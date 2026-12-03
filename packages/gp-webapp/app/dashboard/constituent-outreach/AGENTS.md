@@ -77,8 +77,9 @@ byte-identical when they're omitted):
   phone banking,
   texts only while the SMS flow is mounted, and emails only while the email
   flow is: an email copy reads `GET /v1/outreach/serve/email/:id` and mounts
-  its own `EmailFlow` with `duplicateOf`, refusing a `photo_letter` send with
-  a snackbar as the draft resume does. Door knocking copies on its own page, as on Win. A sent poll (while
+  its own `EmailFlow` with `duplicateOf`, refusing with a snackbar, as the
+  draft resume does, a `photo_letter` send while Serve's letter editor flag
+  is off. Door knocking copies on its own page, as on Win. A sent poll (while
   `serve-self-serve-polls` mounts `PollFlow`) copies through `PollFlow`'s
   `duplicateOf`: its text, image and list, opening on the audience step under
   the `custom` topic. The question comes from the row's `script`; a poll sent

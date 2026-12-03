@@ -42,6 +42,7 @@ const buttonVariants = cva(
         small: 'h-8 px-4 py-2 text-sm tracking-wide has-[>svg]:px-3',
         medium: 'h-10 px-5 py-2.5 text-base tracking-wide has-[>svg]:px-4',
         large: 'h-12 px-6 py-3 text-base tracking-wide has-[>svg]:px-5',
+        inline: 'h-auto px-1 py-2 text-sm tracking-wide',
       },
       iconPosition: {
         left: '',
@@ -72,7 +73,9 @@ interface ButtonProps
  * action in the primary or destructive color (Regenerate, Remove), use
  * `ghostPrimary` or `ghostDestructive`, never `ghost` or `link` with a color
  * className. For a quiet tool beside the content, in muted text (Add photo,
- * Improve with AI), use `ghostMuted`.
+ * Improve with AI), use `ghostMuted`. For a `link` that sits in a line of text
+ * or ends a summary row (Undo, a review value that opens its step), use size
+ * `inline`: small text with only a 4px inset, so it lines up with plain text.
  *
  * @summary Use for any action with a text label, like saving or sending. For an
  * icon-only action, use IconButton; for an on/off choice, use ToggleGroup.
