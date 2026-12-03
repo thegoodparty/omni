@@ -483,6 +483,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   async approve10DLCBrand(
     { committeeName, peerlyIdentityId, campaignId }: TcrCompliance,
     campaignVerifyToken: string,
+    options?: { backgroundRead?: boolean },
   ): Promise<BrandApprovalResult | undefined> {
     // Approving with an empty token finalizes the brand WITHOUT a Campaign
     // Verify token, which strands it in Peerly's MNO review queue (they must
@@ -526,6 +527,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
       return await this.handleApiError(error, {
         campaign,
         ...(peerlyIdentityId ? { peerlyIdentityId } : {}),
+        backgroundRead: options?.backgroundRead,
         ...taxExemptBrandRejectionContext(error),
       })
     }
@@ -542,25 +544,28 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   async submitCampaignVerifyTokenToBrand(
     tcrCompliance: TcrCompliance,
     campaignVerifyToken: string,
+    options?: { backgroundRead?: boolean },
   ): Promise<BrandApprovalResult | undefined> {
     const { peerlyIdentityId, campaignId } = tcrCompliance
     if (!peerlyIdentityId) {
-      return this.approve10DLCBrand(tcrCompliance, campaignVerifyToken)
+      return this.approve10DLCBrand(tcrCompliance, campaignVerifyToken, options)
     }
     const campaign = await this.campaignsService.findFirstOrThrow({
       where: { id: campaignId },
     })
     let profileStatus: string | undefined
     try {
-      // The candidate is waiting on this PIN entry, so the failure below is
-      // theirs to see (a 502) and stays at `error` — only the Slack duplicate
-      // is suppressed. A background sweep would pass `backgroundRead` instead,
-      // which is the flag that also drops the log level.
+      // Two callers reach this probe. On the PIN-entry route the candidate is
+      // waiting on it, so a failure is theirs to see (a 502) and stays at
+      // `error` — only the Slack duplicate is suppressed. The usecase sweep
+      // passes `backgroundRead`, the flag that also drops the log level and the
+      // Slack post: nobody is waiting, and the next pass re-reads the record.
       const profile = await this.getIdentityProfile(
         peerlyIdentityId,
         campaign,
         {
           suppressSlackAlert: true,
+          backgroundRead: options?.backgroundRead,
         },
       )
       profileStatus = profile?.profile?.status
@@ -576,13 +581,15 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
         peerlyIdentityId,
         campaignVerifyToken,
         campaign,
+        options,
       )
     }
     const brand = await this.approve10DLCBrand(
       tcrCompliance,
       campaignVerifyToken,
+      options,
     )
-    await this.finalizeBrand(peerlyIdentityId, campaign)
+    await this.finalizeBrand(peerlyIdentityId, campaign, options)
     return brand
   }
 
@@ -593,6 +600,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
     peerlyIdentityId: string,
     campaignVerifyToken: string,
     campaign: Campaign,
+    options?: { backgroundRead?: boolean },
   ): Promise<void> {
     try {
       const response =
@@ -609,6 +617,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
       await this.handleApiError(error, {
         campaign,
         peerlyIdentityId,
+        backgroundRead: options?.backgroundRead,
         ...taxExemptBrandRejectionContext(error),
       })
     }
@@ -623,6 +632,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   private async finalizeBrand(
     peerlyIdentityId: string,
     campaign: Campaign,
+    options?: { backgroundRead?: boolean },
   ): Promise<void> {
     try {
       await this.peerlyHttpService.get<string>(
@@ -634,6 +644,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
       await this.handleApiError(error, {
         campaign,
         peerlyIdentityId,
+        backgroundRead: options?.backgroundRead,
       }).catch(() => undefined)
     }
   }
@@ -1104,6 +1115,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   async createCampaignVerifyToken(
     peerlyIdentityId: string,
     campaign: Campaign,
+    options?: { backgroundRead?: boolean },
   ) {
     try {
       this.logger.debug(
@@ -1121,7 +1133,11 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
       const { campaign_verify_token: campaignVerifyToken } = data
       return campaignVerifyToken
     } catch (e) {
-      return await this.handleApiError(e, { campaign, peerlyIdentityId })
+      return await this.handleApiError(e, {
+        campaign,
+        peerlyIdentityId,
+        backgroundRead: options?.backgroundRead,
+      })
     }
   }
 

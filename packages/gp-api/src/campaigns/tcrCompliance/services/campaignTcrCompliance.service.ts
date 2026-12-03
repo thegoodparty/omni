@@ -603,10 +603,14 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       return
     }
 
+    // One record's create_cv_token failure is this background pass's failure,
+    // not an incident: `backgroundRead` keeps it at `warn` (no Slack post) and
+    // the pass total below is what still pages when Peerly is down.
     const campaignVerifyToken =
       await this.peerlyIdentityService.createCampaignVerifyToken(
         peerlyIdentityId,
         campaign,
+        { backgroundRead: true },
       )
     if (!campaignVerifyToken) {
       return
@@ -621,6 +625,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       approveResult = await this.submitCampaignVerifyToken(
         tcrCompliance,
         campaignVerifyToken,
+        { backgroundRead: true },
       )
     } catch (err) {
       await this.model.update({
@@ -3162,6 +3167,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
   async submitCampaignVerifyToken(
     tcrCompliance: TcrCompliance,
     campaignVerifyToken: string,
+    options?: { backgroundRead?: boolean },
   ) {
     // Synthetic rows hold the bypass token, never a real Peerly PIN; posting
     // it to the brand would send a fake token to the vendor.
@@ -3171,6 +3177,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     return this.peerlyIdentityService.submitCampaignVerifyTokenToBrand(
       tcrCompliance,
       campaignVerifyToken,
+      options,
     )
   }
 }

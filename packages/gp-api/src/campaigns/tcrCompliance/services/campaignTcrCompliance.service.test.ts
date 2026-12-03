@@ -3276,9 +3276,12 @@ describe('CampaignTcrComplianceService - PIN submission', () => {
         'token',
       )
       expect(result).toEqual({ brand: 'ok' })
+      // The PIN-entry route passes no background flag: the candidate is waiting,
+      // so its Peerly failures stay at error level.
       expect(mockPeerly.submitCampaignVerifyTokenToBrand).toHaveBeenCalledWith(
         tcrCompliance,
         'token',
+        undefined,
       )
     })
   })
@@ -3809,13 +3812,18 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
       await submitUsecaseIfVerified(service, stuckRecord)
     })
 
+    // The sweep is a background pass, so every Peerly call it makes carries
+    // `backgroundRead`: a single record's failure is a warn plus the pass
+    // total, never a page (ENG-11834).
     expect(mockPeerly.createCampaignVerifyToken).toHaveBeenCalledWith(
       'peerly-stuck',
       campaign,
+      { backgroundRead: true },
     )
     expect(mockPeerly.submitCampaignVerifyTokenToBrand).toHaveBeenCalledWith(
       stuckRecord,
       'cv-token-1',
+      { backgroundRead: true },
     )
     expect(mockModel.update).toHaveBeenCalledWith({
       where: { id: 'tcr-stuck' },
@@ -3941,6 +3949,26 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
     expect(mockModel.update).toHaveBeenCalledWith({
       where: { id: 'tcr-b' },
       data: { status: TcrComplianceStatus.pending },
+    })
+  })
+
+  // One failed record in a pass never pages on its own: the per-record line is
+  // a `warn` and the counter reports the single failure without the pass total
+  // crossing the page threshold.
+  it('counts a single failed record without paging', async () => {
+    mockModel.findMany.mockResolvedValueOnce([{ ...stuckRecord }])
+    mockPeerly.getIdentityProfile.mockRejectedValueOnce(
+      new PeerlyApiException('Peerly API ERROR'),
+    )
+
+    await sweep(service)
+
+    expect(
+      mockPeerly.reportBackgroundReadPassFailures,
+    ).toHaveBeenCalledExactlyOnceWith({
+      pass: 'TCR usecase sweep',
+      failed: 1,
+      polled: 1,
     })
   })
 
