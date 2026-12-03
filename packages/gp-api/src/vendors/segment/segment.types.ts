@@ -140,6 +140,14 @@ export const EVENTS = {
   CampaignPlan: {
     //  ⚠️  DO NOT MODIFY - Used by HubSpot workflows for weekly task digest emails
     WeeklyTasksDigest: 'Campaign Plan - Weekly Tasks Digest',
+    // The candidate picked a new date for a plan task. Carries the task id
+    // and both dates so HubSpot nudges can follow the new date.
+    TaskRescheduled: 'Campaign Plan - Task Rescheduled',
+    // A text or robocall plan send is coming up (or just passed) and nothing
+    // has been scheduled for it. One per send per stage (`threeDaysBefore`,
+    // `dayOf`, `dayAfter`), at most one per campaign a day; HubSpot sends
+    // the nudge email off it. Replaces the ClickUp reminder automation.
+    SendReminderTriggered: 'Campaign Plan - Send Reminder Triggered',
   },
   // Server-side generation for the V2 onboarding campaign plan. The strategic
   // landscape (CAP/PMF engine) fans out into two independent agent jobs, so it

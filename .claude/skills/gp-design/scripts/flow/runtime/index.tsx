@@ -25,7 +25,7 @@ export type Screens = { entry: Screen } & Record<string, Screen>
 export type FlowValues = Record<string, unknown>
 export type Paths = Record<
   string,
-  Array<string | { click: string } | { wait: string }>
+  Array<string | { click: string } | { wait: string } | { key: string }>
 >
 export type States = Record<
   string,

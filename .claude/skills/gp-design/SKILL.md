@@ -38,16 +38,46 @@ doc, so a change there reaches the next design with no edit to this skill.
 The build runs node scripts on the repo's own packages, so check before
 anything else, from the repo root, and fix what is missing without asking:
 
+- **First, before anything else:** where to publish. When the person said
+  where (publish as Claude artifacts, don't use Vercel, don't publish), do
+  that, whatever login this machine has: a cloud or headless session can
+  find an old `vercel login` that isn't theirs to use. Skip the Vercel check,
+  and say in the first lines of the hand-back where it published and that
+  the person asked for it. Otherwise, check that publishing works:
+  `VERCEL_TOKEN` is set,
+  or `npx -y vercel@latest whoami --scope good-party` prints a user. A cloud
+  session has neither unless the person added `VERCEL_TOKEN` to the cloud
+  environment's variables. If neither works, ask the person right away, and
+  wait for the answer:
+  1. Connect Vercel: add `VERCEL_TOKEN` to this environment, as
+     `docs/development.md` "Cloud sessions" says, and start again.
+  2. Continue without Vercel: the clickable page and the overview are
+     published only as Claude artifacts, private at first; they share the
+     links from claude.ai, and reviewers comment there, not on Vercel.
+
+  With no one to ask, take 2. When the session has no Claude Artifact tool,
+  say so in the question; 2 then means nothing is published, and the
+  hand-back gives the local paths.
+
 - `node -v` is the major version in the root `package.json` `engines`. If not,
   switch with `nvm use` (the repo has an `.nvmrc`); if nvm is missing, stop and
   tell the user to install that node version.
-- `node -e "require.resolve('esbuild');require.resolve('@tailwindcss/postcss');require.resolve('playwright');require.resolve('axe-core')"`
-  succeeds. If not, run `npm ci` (in a worktree, `scripts/worktree-setup.sh`
+- `ls node_modules/esbuild node_modules/@tailwindcss/postcss node_modules/playwright node_modules/axe-core`
+  finds all four in this checkout's own `node_modules`. `require.resolve` is
+  not enough: in a worktree nested under the main checkout it finds the
+  parent's copies, and the build only reads this checkout's. If one is
+  missing, run `npm ci` (in a worktree, `scripts/worktree-setup.sh`
   instead). Tell the user it takes a few minutes.
 - `npx playwright install chromium` has been run once, so screenshots work.
   Any script you write to render the page launches it the way
   `scripts/flow/shoot.mjs` does, `chromium.launch({ channel: 'chromium' })`:
   a plain `launch()` looks for a headless shell that this install skips.
+- Subagents can start: the senior review needs two fresh reviewers. If the
+  session can't start them, tell the person now and use the fallback in
+  `reference/senior-review.md`.
+- When this run is itself a subagent and can't message the person mid-run,
+  "tell the person now" means the first lines of the hand-back: what step 0
+  found missing, before anything else.
 - Optional: the `amp` CLI or the Amplitude MCP for the baseline
   (`.claude/skills/query-analytics-data/SKILL.md`). Without either, the
   baseline is "Unknown" and the run goes on.
@@ -141,7 +171,8 @@ above, not your memory of them:
 ## 4. Hand it back
 
 After the senior design review and step 9, publish the page per step 10 of `reference/options-workflow.md` and give the
-links: the page, `?view=desktop` and `?view=build`. The page shows the flow in a
+links: the page, `?view=desktop`, `?view=build` and the overview (every
+screen on one page, step 10). The page shows the flow in a
 phone frame, with a Desktop preview button that opens the same flow at the
 window's width in a new tab, and Show how it's built, which opens the build
 shape in a new tab. If the person asked not to

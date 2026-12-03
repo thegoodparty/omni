@@ -105,7 +105,10 @@ Anything else is a single screen.
   something the user may have to go find, like an EIN or filing details. That
   kind of flow saves each step's answers on the server when the step is
   completed, so leaving and coming back loses nothing. Outreach drafts are a
-  separate, intentional pattern for free accounts.
+  separate, intentional pattern: a free account saves one draft per channel
+  to finish after upgrading, and a paid account's outreach saves as a draft
+  from the message on and on Exit, the way email does, so it can be built
+  ahead of time.
 - **Payment happens inside the step,** like a checkout: what they're buying, the
   total, and the pay button together. There's no separate review step.
 - **Every flow ends on a success view,** never a toast. It shows:
@@ -425,23 +428,29 @@ Stop at the first that fits:
    styleguide components themselves; in a `ux-review-options` canvas, the
    styleguide is `.claude/skills/ux-review-options/assets/gp-ui.css`.
 3. **Propose a new component or variant,** only if it replaces hand-rolled or
-   modified UI in two or more places, or two or more flows need it. Until
-   the team approves it, build from the closest fit.
+   modified UI in two or more places, or two or more flows need it. The
+   designer decides it as below.
 
 If none fits yet, build from the closest one and list the gap. Never a
 stand-in of your own: no new components, no hand-rolled UI, no restyled
 components. CI counts restyled components (`check:design-system` in
 gp-webapp) and fails when the count rises. Only two things raise its
 baseline, in the same PR: copying a restyled solution under step 1, with a
-note naming the screen copied, or an exception the team granted, with a note
+note naming the screen copied, or an exception recorded in Part 4, with a note
 giving its end date.
 
-**Every component proposal, new or extending one, comes first in the design
-or PR description, and its author posts the link in #tmp-design-agent in
-Slack.** An agent that can't post asks its human to. Bryan, Olly and Eugene
-decide there, in the thread: use an existing component, add the new one, or
-allow a one-time exception with an end date. Nothing in it is built until
-they decide. Record the decision in the proposal's Part 4 entry. First check Part 4 (Components) of `product-design-gaps.md`, a list
+**The designer decides each proposal where the work happens, and the team
+hears about it; nothing waits for a vote.** The designer (or whoever runs the
+design check on the branch or PR) picks: use an existing component, add the
+new one, or allow a one-time exception with an end date. The decision goes
+into the proposal's Part 4 entry in the same PR, as `approved by <name>
+<date>`, `rejected: <why>` or `exception until <date>`. A PR that changes
+styleguide components or tokens, or `docs/product-design-gaps.md`, posts
+itself to #design-system-changes in Slack when it opens or is marked ready
+(`.github/workflows/design-system-proposal.yml`). That post is a notice, not a
+vote: silence keeps the decision, and an objection in the thread becomes a
+fast-follow PR that changes or removes the component and updates its Part 4
+status. First check Part 4 (Components) of `product-design-gaps.md`, a list
 of proposals, not rules, and read nothing else in that file. If the component
 is already there, add your places to its entry. If it was rejected, don't
 propose it. Otherwise add it there as a new entry with status `proposed`. The
@@ -585,8 +594,10 @@ change in the styleguide reaches every screen at once.
   `packages/styleguide/src/tailwind-theme.css`. CI counts hex classes.
 - **Neutral by default.** Content is `text-foreground`, secondary text is
   `text-muted-foreground` (on `bg-card` too), edges are `border-border`
-  (borders, not shadows: `design-memory/learned.md` #21). A quiet panel or
-  highlight is `bg-muted`. There is no yellow highlight.
+  (borders, not shadows: `design-memory/learned.md` #21). `muted` is the
+  one quiet gray: the page behind the cards, and a quiet panel or highlight.
+  The layout sets the page's `bg-muted` once; a Win page never sets its own.
+  There is no yellow highlight.
 - **Blue means "you can act here."** `primary` is for the one primary action
   (section 5), links, focus, and a checked control (checkbox, switch,
   radio). Never decoration.
@@ -627,7 +638,8 @@ change in the styleguide reaches every screen at once.
   color; phone banking is red because every other hue is taken.
 - **Don't use the `secondary` variant** of `Button` or `Badge` (lavender)
   in the product. A quieter button is `outline` or `ghost`; a quiet action in
-  blue or red (Regenerate, Remove) is `ghostPrimary` or `ghostDestructive`.
+  blue or red (Regenerate, Remove) is `ghostPrimary` or `ghostDestructive`;
+  a quiet tool in muted text (Add photo, Improve with AI) is `ghostMuted`.
 - **Charts use the styleguide's `BarChart`, `BarList`, `DonutChart` or
   `PieChart`,** which color series from `data-chart-1` to `-7` in order.
   Never hand-color a chart.

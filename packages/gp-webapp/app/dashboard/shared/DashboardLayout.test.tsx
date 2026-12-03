@@ -58,6 +58,9 @@ vi.mock('@shared/organization-picker', () => ({
 }))
 vi.mock('./DashboardMenu', () => ({ default: () => null }))
 vi.mock('./ProUpgradePrompt', () => ({ ProUpgradePrompt: () => null }))
+vi.mock('../plans/PlansSheet', () => ({
+  PlansSheetProvider: ({ children }: { children: React.ReactNode }) => children,
+}))
 vi.mock('@shared/user/ImpersonationBanner', () => ({ default: () => null }))
 vi.mock('./membership/MembershipChip', () => ({
   MembershipChip: () => null,

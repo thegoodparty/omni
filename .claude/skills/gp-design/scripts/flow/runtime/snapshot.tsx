@@ -1,5 +1,7 @@
-// Build-time snapshot of every screen and state as static HTML, at phone width, for
-// check.py's copy and markup scans. Overlays render in place (portal.tsx). With both
+// Build-time snapshot of every screen and state as static HTML, at phone width and
+// again at 1280 between <!--gp-1280--> comments, for check.py's copy and markup scans:
+// chrome that only a desktop rail shows (an organization picker, a banner) counts
+// as drawn. Overlays render in place (portal.tsx). With both
 // products, the Win copy renders inside data-product="win" so the Serve vocabulary
 // check skips it.
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -15,12 +17,17 @@ import {
   type Product,
 } from './index'
 
-const render = (Screen: ComponentType, product: Product, values?: FlowValues) =>
+const render = (
+  Screen: ComponentType,
+  product: Product,
+  values: FlowValues | undefined,
+  width: number,
+) =>
   renderToStaticMarkup(
     <ProductContext.Provider value={product}>
       <StoreContext.Provider value={makeStore(values)}>
         <GoContext.Provider value={() => {}}>
-          <StaticFrame width={375}>
+          <StaticFrame width={width}>
             <Screen />
           </StaticFrame>
         </GoContext.Provider>
@@ -34,11 +41,12 @@ const both = (
   values?: FlowValues,
 ) =>
   products
-    .map((p) =>
-      p === 'win' && products.length > 1
-        ? `<div data-product="win">${render(Screen, p, values)}</div>`
-        : render(Screen, p, values),
-    )
+    .map((p) => {
+      const html = `${render(Screen, p, values, 375)}<!--gp-1280-->${render(Screen, p, values, 1280)}<!--/gp-1280-->`
+      return p === 'win' && products.length > 1
+        ? `<div data-product="win">${html}</div>`
+        : html
+    })
     .join('')
 
 export const snapshot = (

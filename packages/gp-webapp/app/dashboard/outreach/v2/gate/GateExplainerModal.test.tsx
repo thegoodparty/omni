@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
-import { PLAN_PRICING } from '@goodparty_org/contracts'
 import { CampaignContext } from '@shared/hooks/CampaignProvider'
 import type { Campaign } from 'helpers/types'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
@@ -86,9 +85,7 @@ describe('GateExplainerModal', () => {
       />,
     )
 
-    expect(
-      screen.getByText('Join Pro to send this campaign'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('Join Pro to send this text')).toBeInTheDocument()
     expect(screen.getByText(PRO_COPY.sms.headline)).toBeInTheDocument()
     PRO_COPY.sms.bullets.forEach((bullet) => {
       expect(screen.getByText(bullet)).toBeInTheDocument()
@@ -131,14 +128,14 @@ describe('GateExplainerModal', () => {
     )
   })
 
-  it('pitches Pro, never Team, on a race over the Team threshold', () => {
+  it('pitches Pro, never Team, in a large race', () => {
     planFlag.enabled = true
     render(
       <CampaignContext.Provider
         value={[
           {
             raceTargetMetrics: {
-              registeredVoters: PLAN_PRICING.teamRecommendVoterThreshold + 1,
+              registeredVoters: 10_001,
             },
           } as unknown as Campaign,
         ]}
@@ -152,9 +149,7 @@ describe('GateExplainerModal', () => {
       </CampaignContext.Provider>,
     )
 
-    expect(
-      screen.getByText('Join Pro to send this campaign'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('Join Pro to send this text')).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/Team|\$399/)
   })
 
@@ -169,7 +164,7 @@ describe('GateExplainerModal', () => {
     )
 
     expect(
-      screen.getByText('Join Pro to send this campaign'),
+      screen.getByText('Join Pro to send this robocall'),
     ).toBeInTheDocument()
     expect(screen.getByText(PRO_COPY.robocall.headline)).toBeInTheDocument()
     expect(screen.queryByText(PITCH_PANEL_COPY.verifyTitle)).toBeNull()
@@ -449,7 +444,7 @@ describe('GateExplainerModal', () => {
 
       expect(
         screen.getByText(
-          'Pay $299 once for your plan, good for your whole race',
+          'Pay $299 once for your plan, good for your whole campaign',
         ),
       ).toBeInTheDocument()
       expect(
@@ -554,7 +549,7 @@ describe('GateExplainerModal', () => {
 
       expect(
         await screen.findByRole('dialog', {
-          name: 'Join Pro to send this campaign',
+          name: 'Join Pro to send this text',
         }),
       ).toHaveAttribute('data-slot', 'drawer-content')
       expect(

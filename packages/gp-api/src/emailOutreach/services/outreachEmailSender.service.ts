@@ -33,7 +33,11 @@ export class OutreachEmailSenderService extends createPrismaBase(
     super()
   }
 
-  toView(sender: OutreachEmailSender, reservedBySends: number): EmailSender {
+  toView(
+    sender: OutreachEmailSender,
+    reservedBySends: number,
+    profileUrl: string | null,
+  ): EmailSender {
     return {
       localPart: sender.localPart,
       address: `${sender.localPart}@${EMAIL_OUTREACH_DOMAIN}`,
@@ -45,6 +49,7 @@ export class OutreachEmailSenderService extends createPrismaBase(
         0,
         warmingCapFor(sender.warmingStep) - reservedBySends,
       ),
+      profileUrl,
     }
   }
 

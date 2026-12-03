@@ -310,11 +310,15 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   CALLHUB_HTTP_TIMEOUT: { tier: 'optional', default: '30000' },
   CALLHUB_VB_CALLS_PER_MINUTE: { tier: 'optional', default: '120' },
 
-  // Scale to Win Text API. Prod only: dev and preview always use the vendor
-  // mock, so the client asserts these at first use, never at boot.
+  // Scale to Win Text API. Dev only, for the S2W sandbox account, until the
+  // main account has API access. Prod, preview and tests run without them,
+  // so the client asserts these at first use, never at boot.
   S2W_API_KEY_ID: { tier: 'optional' },
   S2W_API_KEY_SECRET: { tier: 'optional' },
   S2W_SUBACCOUNT_ID: { tier: 'optional' },
+  // The staff phone a built panel wave's preview text goes to. Not secret.
+  // Unset skips the preview.
+  S2W_PREVIEW_PHONE: { tier: 'optional' },
 
   ENABLE_DOMAIN_PURCHASE: { tier: 'optional', default: 'false' },
 
@@ -376,7 +380,6 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
     default: 'win_agent_contact_overlay',
   },
 
-  STRIPE_PRO_INVOICE_ONLY: { tier: 'optional', default: 'false' },
   CAMPAIGN_TRACKER_AUTOMATION_ENABLED: { tier: 'optional' },
   MEETINGS_AUTOMATION_ENABLED: { tier: 'optional' },
   // Experiment ids that run on gp-api's own agents (src/agents) instead of
@@ -420,9 +423,14 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   // Routes vendor HTTP clients at in-process mocks instead of live APIs.
   // Accepted values: 'live' | 'mock'. Default logic lives in
   // appEnvironment.util.ts — absent (local/test), 'preview', or 'dev' →
-  // mock; 'prod' → always live (never overridable). VENDOR_MODE=live on
-  // dev is the rollback lever (see docs/vendor-mock-dev.md).
+  // mock; 'prod' → always live (never overridable). A Docker-built dev or
+  // preview refuses 'live' at startup (assertVendorModeBoot), so only a
+  // local process sets it (see docs/vendor-mock-dev.md).
   VENDOR_MODE: { tier: 'optional' },
+  // Comma list of vendors that call their live API while VENDOR_MODE is
+  // mock. Read on dev only, so a preview or test never reaches a vendor.
+  // peerly, vercel and route53 are refused at startup on a Docker-built dev.
+  LIVE_VENDORS: { tier: 'optional' },
   // One known approved Peerly identity id for the nightly vendor drift probe's
   // get_usecases call (vendors/vendorDriftProbe.service.ts). An id, not a
   // credential. Unset skips that one probe with a note.

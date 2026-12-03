@@ -3,7 +3,6 @@
 from types import SimpleNamespace
 
 import choice_judge as cj
-import governance_guard as gg
 
 DIFF = """diff --git a/packages/gp-webapp/app/x/PurposeStep.tsx b/packages/gp-webapp/app/x/PurposeStep.tsx
 new file mode 100644
@@ -101,39 +100,6 @@ def test_truncated_response_is_a_status_not_an_exception():
     factory, _ = _client([_verdict("a.tsx")], stop="max_tokens")
     verdicts, status = cj.judge([{"id": "a.tsx"}], api_key="k", client_factory=factory)
     assert verdicts == {} and "truncated" in status
-
-
-def test_guard_turns_verdicts_into_warnings_and_reports_a_skip(monkeypatch):
-    monkeypatch.setattr(cj, "run", lambda *a, **k: (
-        [_verdict("packages/gp-webapp/app/x/PurposeStep.tsx")], "ok", 1))
-    examined: dict = {}
-    found = gg.choice_findings(None, "b", "h", None, examined)
-    assert [(f.rule, f.level, f.event) for f in found] == [
-        ("choice_not_recorded", "warn", "purpose")]
-    assert "x/PurposeStep.tsx" in found[0].detail
-    assert examined["choice_judge"] == {"status": "ok", "candidates": 1}
-
-    monkeypatch.setattr(cj, "run", lambda *a, **k: ([], "skipped: ANTHROPIC_API_KEY unset", 3))
-    report = gg.Report(blocks=[], warns=[], cleared=[], examined={
-        "events_compared": 0, "okr_legs": 0, "files_scanned": 0, "sem_copy_date": None,
-        "unmatched_path_legs": []})
-    report.warns += gg.choice_findings(None, "b", "h", None, report.examined)
-    assert "Choice check did not run" in gg.render_markdown(report)
-
-
-def test_guard_only_judges_when_asked(monkeypatch):
-    calls = []
-    monkeypatch.setattr(gg, "choice_findings", lambda *a, **k: calls.append(1) or [])
-    monkeypatch.setattr(gg, "evaluate", lambda *a, **k: gg.Report([], [], [], {}))
-    monkeypatch.setattr(gg, "load_base_anchors", lambda _t: ({}, None))
-    monkeypatch.setattr(gg, "build_snapshot", lambda _t: None)
-    monkeypatch.setattr(gg, "GitTree", lambda *_a: None)
-    monkeypatch.setattr(gg, "git_renames", lambda *_a: {})
-    base = dict(repo=".", base="b", head="h", extra_leg=[])
-    gg._run(SimpleNamespace(**base, judge_choices=False))
-    assert calls == []
-    gg._run(SimpleNamespace(**base, judge_choices=True))
-    assert calls == [1]
 
 
 def test_tracking_lines_include_gp_api_wrappers():

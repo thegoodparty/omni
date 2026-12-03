@@ -24,6 +24,14 @@ export const ALL_PLANS_PATH = '/dashboard/plans'
 export const ALL_PLANS_HIGHLIGHT_PARAM = 'highlight'
 export const SEE_ALL_PLANS_LABEL = 'See all plans'
 
+// The plan a plans link highlights, read back off its own href.
+export const planFromAllPlansHref = (href: string): PitchedPlan =>
+  new URL(href, 'http://plans.invalid').searchParams.get(
+    ALL_PLANS_HIGHLIGHT_PARAM,
+  ) === 'team'
+    ? 'team'
+    : 'pro'
+
 export const formatPlanCents = (cents: number): string => {
   const whole = cents % 100 === 0
   return new Intl.NumberFormat('en-US', {
@@ -37,14 +45,14 @@ export const formatPlanCents = (cents: number): string => {
 export const buildPlanPitch = (
   ready: boolean,
   enabled: boolean,
-  recommendTeam: boolean,
+  pitchTeam: boolean,
   // The page the pitch is on, so Back on the plans page returns to it. Pages
   // the plans page does not return to are dropped.
   backTo?: string | null,
 ): PlanPitch => {
-  const plan: PitchedPlan = recommendTeam ? 'team' : 'pro'
+  const plan: PitchedPlan = pitchTeam ? 'team' : 'pro'
   const params = new URLSearchParams()
-  if (recommendTeam) params.set(ALL_PLANS_HIGHLIGHT_PARAM, 'team')
+  if (pitchTeam) params.set(ALL_PLANS_HIGHLIGHT_PARAM, 'team')
   const origin = parsePlansBackTo(backTo)
   if (origin) params.set(PLANS_BACK_TO_PARAM, origin)
   const query = params.toString()

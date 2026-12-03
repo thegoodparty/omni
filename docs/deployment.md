@@ -377,7 +377,8 @@ workflow that runs on every PR.
 
 Not required, on purpose: the Vercel preview `Deploy` jobs (`E2E` already fails
 when the webapp preview fails, and Dependabot PRs cannot deploy), path-filtered
-workflows (infra diffs, setup-smoke, `@dev-only` drift), and Cursor Bugbot.
+workflows (infra diffs, setup-smoke, `@dev-only` drift, `judge.yml`'s judge
+unit tests), and Cursor Bugbot.
 
 ### PRs with no app code
 
@@ -463,28 +464,39 @@ locks, and a retry on top of a half-applied run is not idempotent (see
 
 ### Analytics guard
 
-`.github/workflows/analytics-guard.yml` runs `governance_guard.py` (DATA-2432) on every
-PR, with no path filter, and posts or updates one PR comment naming the exact fix. The
-workflow's top-level `env:` sets `GOVERNANCE_GUARD_MODE` (`block` | `warn` | `off`),
-whether a blocking finding fails the check or only warns, and `GOVERNANCE_GUARD_ALERT`,
-who gets cc'd in the comment when the guard itself errors. Changing either is a one-line
-PR; that PR runs against its own edited workflow, so the guard never blocks the change
-that turns it down. The job never fails a
-PR for a mechanical reason: a failed uv setup or `uv sync` makes the guard report that it
-could not run and skips the runbooks suite with a warning, a comment-posting failure only
-warns, and `off` prints a warning and checks nothing. The full report (or the error)
-always goes to the job summary too, because the comment is capped at 60,000 characters.
-The guard step also passes `--judge-choices` and `ANTHROPIC_PRODUCT_ANALYTICS_API_KEY`
-(as `ANTHROPIC_API_KEY`) for the model-judged choice check (`choice_judge.py`), which only
-ever warns. Without the key (fork and Dependabot PRs) it says in the comment footer that it
-was skipped, rather than reading as clean.
-OKR legs come from the vendored sem copy at the PR's merge base, not the PR's own copy. A
-stacked PR whose base branch was deleted (because the PR under it merged) is compared
-against the base commit GitHub recorded on the PR, fetched by SHA, instead of erroring out
-unchecked. The
-runbooks suite (only when `packages/runbooks` changed) runs in the same job; its guard
-replay tests fail, rather than skip, when the Actions checkout is missing the history
-they replay against, since a skipped acceptance test would otherwise read as a pass.
+`Analytics Intent` runs the deterministic TypeScript guard from `main`. It reads the
+PR's Git objects without checking out or running PR code. It requires a new
+human-confirmed [intent file](analytics-intents/README.md) for each detected event change
+and retains the existing OKR and dead-listing protections. Missing documentation and
+evaluation errors are failures. The guard puts the result in its job summary and may
+also comment on the PR.
+
+`Analytics Governance Tests` and `Runbooks Tests` still run in a read-only PR workflow.
+Keep the existing required `Analytics Guard` until `Analytics Intent` has reported on a
+live PR. When switching, require the two test jobs separately to preserve coverage.
+The scheduled Python monitoring workflow and its report builders are independent of
+these checks.
+
+### Analytics approval
+
+The default-branch approval workflow evaluates PRs to `main` on open and update. An
+unprivileged review signal requests reevaluation on approval or dismissal; the workflow
+reads the actual reviews from GitHub and counts only designated reviewers on the current
+commit. Ordinary changes pass without an extra review. `ANALYTICS_APPROVERS` lists the
+approved GitHub logins.
+
+The repository Actions policy permits `pull_request_target` for the two default-branch
+workflows. This keeps PR edits from changing an evaluator or its workflow definition for
+that PR. GitHub's required status rules still identify a check by its name and provider,
+not its workflow file. Ordinary review must catch another workflow using the same name.
+
+To enable Slack notices, set `ANALYTICS_APPROVAL_SLACK_CHANNEL` to the destination's Slack
+channel ID and `ANALYTICS_APPROVAL_SLACK_USERS` to a JSON object mapping each designated
+GitHub login to their Slack user ID. The workflow uses the existing `SLACK_APP_BOT_TOKEN`.
+It reserves one notification per PR in a bot-authored PR comment before posting, then
+records the Slack message ID there. Later commits and retries do not tag reviewers again.
+If a send has an ambiguous result, the workflow retains the reservation rather than risk
+a duplicate ping.
 
 ### Dependency caching
 

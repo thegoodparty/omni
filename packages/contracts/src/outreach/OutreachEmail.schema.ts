@@ -131,6 +131,11 @@ export const EmailSenderSchema = z.object({
   // The warming cap less what the sender's unfinished sends reserved: the
   // most a new send can reach, as confirm will cap it.
   availableCap: z.number().int().nonnegative(),
+  // The organization owner's live public profile, the link gp-api puts in a
+  // photo_letter signature at save, so the editor can show it before then.
+  // Null while there is no live profile or the lookup fails. gp-api always
+  // sends it; optional only so clients built before it still type-check.
+  profileUrl: z.string().nullable().optional(),
 })
 export type EmailSender = z.infer<typeof EmailSenderSchema>
 
@@ -197,6 +202,13 @@ const EmailBlockViewSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('image'), url: z.string(), alt: z.string() }),
   z.object({ type: z.literal('button'), label: z.string(), url: z.string() }),
   z.object({ type: z.literal('divider') }),
+  z.object({
+    type: z.literal('signature'),
+    name: z.string(),
+    office: z.string(),
+    imageUrl: z.string(),
+    profileUrl: z.string(),
+  }),
 ])
 
 export const EmailContentViewSchema = z.object({
@@ -307,6 +319,15 @@ export const EmailAiDraftFieldsSchema = z.object({
   subject: z.string().trim().min(1).max(EMAIL_SUBJECT_MAX_LENGTH),
   headline: z.string().trim().min(1).max(EMAIL_HEADLINE_MAX_LENGTH).nullable(),
   body: z.string().trim().min(1).max(EMAIL_BODY_MAX_LENGTH),
+  // The second text of a photo_letter, written with `body` in one request.
+  // Left out for every other layout.
+  body2: z
+    .string()
+    .trim()
+    .min(1)
+    .max(EMAIL_BODY_MAX_LENGTH)
+    .nullable()
+    .optional(),
   buttonLabel: z
     .string()
     .trim()
@@ -315,6 +336,13 @@ export const EmailAiDraftFieldsSchema = z.object({
     .nullable(),
 })
 export type EmailAiDraftFields = z.infer<typeof EmailAiDraftFieldsSchema>
+
+// The author's draft sent to Improve. Its subject may still be empty: the
+// model then writes one, so the answer always has a subject.
+export const EmailAiCurrentDraftSchema = EmailAiDraftFieldsSchema.extend({
+  subject: z.string().trim().max(EMAIL_SUBJECT_MAX_LENGTH),
+})
+export type EmailAiCurrentDraft = z.infer<typeof EmailAiCurrentDraftSchema>
 
 export const EmailAiDraftRequestSchema = z
   .object({
@@ -325,7 +353,7 @@ export const EmailAiDraftRequestSchema = z
     layout: z.union([EmailLayoutPresetKeySchema, EmailLayoutKeySchema]),
     // The theme `content` carries. Defaults to the preset's own.
     theme: EmailThemeKeySchema.optional(),
-    currentDraft: EmailAiDraftFieldsSchema.optional(),
+    currentDraft: EmailAiCurrentDraftSchema.optional(),
   })
   .strict()
 export type EmailAiDraftRequest = z.infer<typeof EmailAiDraftRequestSchema>

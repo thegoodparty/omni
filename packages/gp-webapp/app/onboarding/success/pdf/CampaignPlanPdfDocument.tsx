@@ -949,7 +949,7 @@ export const CampaignPlanPdfDocument = ({
         intro="This is the whole plan in one view. If you read nothing else, read this."
         transition="The race is mapped by your opponents, your projected votes needed to win, and your timeline. What shapes everything else is you. Continue to your Campaign Manager and we'll help rebuild this plan around you specifically."
       >
-        <Text style={styles.h3}>The Race</Text>
+        <Text style={styles.h3}>The race</Text>
         <Text style={styles.para}>{theRaceCopy(plan)}</Text>
 
         <Text style={styles.h3}>Projected Votes Needed to Win</Text>
@@ -1134,8 +1134,8 @@ export const CampaignPlanPdfDocument = ({
           </Text>{' '}
           sounds like real money. For most candidates at this level, it comes
           from a surprisingly small number of people, typically 20 to 40 donors
-          giving $25 to $100 each. For a race like yours, the default starting
-          fundraising mix looks like this:
+          giving $25 to $100 each. For a campaign like yours, the default
+          starting fundraising mix looks like this:
         </Text>
         <PlanTable
           columns={[
@@ -1171,7 +1171,7 @@ export const CampaignPlanPdfDocument = ({
         plan={plan}
         onSectionPage={onSectionPage}
         intro="Dates below are the hard gates the campaign must hit. Each is followed by an internal working deadline (one week earlier wherever possible) to preserve a buffer."
-        transition="The key dates you need to know about your race have been established. Share your launch event, fundraising rollout, and issue moments in Campaign Manager and we'll turn this into a working plan."
+        transition="The key dates for your campaign are set. Share your launch event, fundraising rollout, and issue moments in Campaign Manager and we'll turn this into a working plan."
       >
         <PlanTable
           columns={[

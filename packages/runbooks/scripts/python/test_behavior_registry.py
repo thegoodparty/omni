@@ -9,6 +9,7 @@ VALID = {
     "question": "How many candidates export a voter file each week?",
     "question_ref": "86ak1111",
     "product": "win",
+    "stages": ["retention"],
     "surfaces": [
         {"path": "a/b/One.tsx", "label": "crm", "instrumented_by": "Voter Data - List Exported"},
         {"path": "a/b/Two.tsx", "label": "outreach", "instrumented_by": None},
@@ -146,3 +147,16 @@ def test_empty_string_instrumented_by_is_rejected_not_read_as_a_gap():
 
 def test_instrumenting_events_skips_nulls():
     assert br.instrumenting_events(VALID) == ["Voter Data - List Exported"]
+
+
+def test_stages_must_be_named_journey_stages():
+    assert _errs(VALID) == []
+    for bad in (None, [], ["funnel"], "retention"):
+        row = {**VALID, "stages": bad}
+        if bad is None:
+            del row["stages"]
+        assert any("stages must be" in e for e in _errs(row)), bad
+
+
+def test_a_question_can_sit_in_two_stages():
+    assert _errs({**VALID, "stages": ["activation", "revenue"]}) == []

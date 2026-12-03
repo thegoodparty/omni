@@ -5,6 +5,7 @@ import { createChatAttachmentsBucket } from './components/chat-attachments-bucke
 import { createContactUploadsBucket } from './components/contact-uploads-bucket'
 import { createCampaignPlanSharesBucket } from './components/campaign-plan-shares-bucket'
 import { createDatabricksFederation } from './components/databricks-federation'
+import { createDatabricksReplication } from './components/databricks-replication'
 import { createAssetsBucket } from './components/assets-bucket'
 import { createAssetsRouter } from './components/assets-router'
 import { createGrafanaResources } from './components/grafana'
@@ -53,7 +54,7 @@ export = async () => {
 
   const imageUri = config.require('imageUri')
 
-  // Prod-only value: the probe itself runs wherever VENDOR_MODE is live.
+  // Prod-only value: the Peerly probe runs only where Peerly is live.
   const driftProbePeerlyIdentityId =
     environment === 'prod'
       ? config.get('driftProbePeerlyIdentityId')
@@ -256,6 +257,25 @@ export = async () => {
       })
     : undefined
 
+  // The Lakeflow Connect CDC pipeline's path into Aurora: its own NLB, because
+  // RDS Proxy cannot carry replication. Dev only for now. See
+  // components/databricks-replication.ts.
+  const databricksReplicationName = select({
+    preview: undefined,
+    dev: 'gp-api-db-dev-replication',
+    prod: undefined,
+  })
+
+  // Created ahead of the RDS security group, whose inline ingress names it.
+  const databricksReplicationNlbSecurityGroup = databricksReplicationName
+    ? new aws.ec2.SecurityGroup('databricksReplicationNlbSecurityGroup', {
+        name: `${databricksReplicationName}-nlb`,
+        description:
+          'Databricks replication NLB, open to Databricks serverless',
+        vpcId,
+      })
+    : undefined
+
   // With the shared preview DB the per-PR cluster is skipped, so its security
   // group and subnet group would be orphaned — skip them too.
   const rdsSecurityGroup = skipPerPrRds
@@ -306,6 +326,17 @@ export = async () => {
                   toPort: 5432,
                   description: 'databricks serverless via federation rds proxy',
                   securityGroups: [databricksFederationProxySecurityGroup.id],
+                },
+              ]
+            : []),
+          ...(databricksReplicationNlbSecurityGroup
+            ? [
+                {
+                  protocol: 'tcp',
+                  fromPort: 5432,
+                  toPort: 5432,
+                  description: 'databricks serverless via replication nlb',
+                  securityGroups: [databricksReplicationNlbSecurityGroup.id],
                 },
               ]
             : []),
@@ -468,6 +499,21 @@ export = async () => {
           proxySecurityGroup: databricksFederationProxySecurityGroup,
           rdsSecurityGroupId: rdsSecurityGroup.id,
           clusterIdentifier: rdsCluster.clusterIdentifier,
+        })
+      : undefined
+
+  const databricksReplication =
+    databricksReplicationName &&
+    databricksReplicationNlbSecurityGroup &&
+    rdsSecurityGroup &&
+    rdsCluster
+      ? createDatabricksReplication({
+          name: databricksReplicationName,
+          vpcId,
+          publicSubnetIds: vpcSubnetIds.public,
+          nlbSecurityGroup: databricksReplicationNlbSecurityGroup,
+          rdsSecurityGroupId: rdsSecurityGroup.id,
+          writerEndpoint: rdsCluster.endpoint,
         })
       : undefined
 
@@ -711,13 +757,18 @@ export = async () => {
       HOST: '0.0.0.0',
       LOG_LEVEL: 'debug',
       OTEL_SERVICE_ENVIRONMENT: environment,
-      // Explicit so the running value is visible in the task definition
-      // and rollback is a one-line diff (set dev to 'live').
+      // Explicit so the running value is visible in the task definition.
+      // dev and preview refuse anything but 'mock' at boot; a live vendor
+      // there comes from LIVE_VENDORS alone
+      // (shared/util/appEnvironment.util.ts: assertVendorModeBoot).
       VENDOR_MODE: select({
         preview: 'mock',
         dev: 'mock',
         prod: 'live',
       }),
+      // Dev sends Scale to Win calls to the S2W sandbox account while every
+      // other vendor stays mocked. gp-api ignores LIVE_VENDORS outside dev.
+      ...(environment === 'dev' ? { LIVE_VENDORS: 'scaleToWin' } : {}),
       CORS_ORIGIN: productDomain,
       AWS_REGION: 'us-west-2',
       PYROSCOPE_ENABLED: select({
@@ -848,9 +899,6 @@ jwIDAQAB
         dev: 'robocall-free-offer-2026-11',
         prod: 'robocall-free-offer-2026-11',
       }),
-      STRIPE_PRO_INVOICE_ONLY: String(
-        config.getBoolean('stripeProInvoiceOnly') ?? true,
-      ),
       // The nightly case scout (src/caseScout/AGENTS.md). On in dev and prod.
       // The bucket belongs to gp-ai's case-scout module. Dev and prod send
       // each night's handoff to Delegate; previews never run it or send, and
@@ -1149,5 +1197,6 @@ jwIDAQAB
   return {
     serviceUrl: service.url,
     databricksFederationHost: databricksFederation?.nlb.dnsName,
+    databricksReplicationHost: databricksReplication?.nlb.dnsName,
   }
 }

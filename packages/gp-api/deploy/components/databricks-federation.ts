@@ -4,7 +4,7 @@ import * as pulumi from '@pulumi/pulumi'
 // Databricks serverless outbound ranges for aws us-west-2 (type "outbound") in
 // https://www.databricks.com/networking/v1/ip-ranges.json, read 2026-10-26.
 // Every Databricks customer's serverless compute in the region shares them.
-const DATABRICKS_SERVERLESS_OUTBOUND_CIDRS = [
+export const DATABRICKS_SERVERLESS_OUTBOUND_CIDRS = [
   '18.246.106.0/24',
   '3.42.138.0/25',
   '44.234.192.32/28',

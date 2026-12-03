@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { encodePrecinctPair } from '@goodparty_org/contracts'
 import { formatAudienceLabels } from './formatAudienceLabels.util'
 
 describe('formatAudienceLabels', () => {
@@ -66,5 +67,27 @@ describe('formatAudienceLabels', () => {
         genderFemale: true,
       }),
     ).toEqual(['Unknown Voters', 'Independent', '65+', 'Female'])
+  })
+
+  it("names a list's precincts beside its other filters", () => {
+    expect(
+      formatAudienceLabels({
+        partyDemocrat: true,
+        precincts: [
+          encodePrecinctPair('LARAMIE', '12'),
+          encodePrecinctPair('LARAMIE', ''),
+        ],
+      }),
+    ).toEqual(['Democrat', 'Laramie 12', 'Laramie (no precinct)'])
+  })
+
+  it('counts precincts past the list summary limit', () => {
+    expect(
+      formatAudienceLabels({
+        precincts: ['1', '2', '3', '4', '5', '6'].map((p) =>
+          encodePrecinctPair('LARAMIE', p),
+        ),
+      }),
+    ).toEqual(['6 precincts'])
   })
 })

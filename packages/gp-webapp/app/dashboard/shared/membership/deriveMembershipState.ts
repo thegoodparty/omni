@@ -1,4 +1,3 @@
-import { PLAN_PRICING } from '@goodparty_org/contracts'
 import type {
   CampaignPlanName,
   PinDelivery,
@@ -96,9 +95,6 @@ export interface PlanState {
   onSubscription: boolean
   planEndsAt: Date | null
   creditCents: number
-  // True above the race-size threshold, where Team is the pitched plan. Stays
-  // false when the voter count is missing, so pitches fall back to Pro.
-  recommendTeam: boolean
 }
 
 // Mirrors onLiveSubscription in gp-api's campaignPlanPurchase.service, which
@@ -134,7 +130,6 @@ export const usePlan = (): PlanState => {
       : campaign?.isPro
         ? 'pro'
         : 'free'
-  const voters = campaign?.raceTargetMetrics?.registeredVoters
   return {
     plan,
     heldPlan: campaign?.planEndedAt ? 'free' : (campaign?.plan ?? 'free'),
@@ -142,8 +137,5 @@ export const usePlan = (): PlanState => {
     onSubscription: onLiveSubscription(campaign),
     planEndsAt: campaign?.planEndsAt ? new Date(campaign.planEndsAt) : null,
     creditCents: campaign?.outreachCreditCents ?? 0,
-    recommendTeam:
-      typeof voters === 'number' &&
-      voters > PLAN_PRICING.teamRecommendVoterThreshold,
   }
 }

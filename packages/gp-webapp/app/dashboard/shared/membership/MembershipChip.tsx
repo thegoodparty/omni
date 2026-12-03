@@ -26,6 +26,7 @@ import {
   MEMBERSHIP_SCHEDULE_HREF,
   resolveMembershipAction,
 } from './MembershipBanner'
+import { useSeeAllPlans } from 'app/dashboard/shared/plan/useSeeAllPlans'
 
 const CHIP_CLASS_NAME =
   'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full bg-info-50 px-2.5 text-xs font-semibold text-primary'
@@ -58,6 +59,7 @@ export const MembershipChip = (): React.JSX.Element | null => {
   const { ready, state, tcrCompliance } = useMembershipState()
   const { smsCompliance, smsCutoffDate } = useSmsCompliance()
   const planPitch = usePlanPitch()
+  const seeAllPlans = useSeeAllPlans()
   const [pitchOpen, setPitchOpen] = useState(false)
   const [pinOpen, setPinOpen] = useState(false)
 
@@ -82,7 +84,7 @@ export const MembershipChip = (): React.JSX.Element | null => {
     if (action === 'pitch') {
       // Flag on, the chip opens the plan comparison page instead of the pitch
       // dialog.
-      if (planPitch.enabled) router.push(planPitch.allPlansHref)
+      if (planPitch.enabled) seeAllPlans.go(planPitch.allPlansHref)
       else setPitchOpen(true)
     } else if (action === 'verify') router.push(CAMPAIGN_VERIFICATION_PATH)
     else if (action === 'pin') setPinOpen(true)

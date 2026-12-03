@@ -4,7 +4,7 @@ import { PinoLogger } from 'nestjs-pino'
 import type { JobRun, ScheduleData } from '@/jobs/jobs.registry'
 import { JobsService } from '@/jobs/jobs.service'
 import { PrismaService } from '@/prisma/prisma.service'
-import { OutreachStatus } from '../../generated/prisma'
+import { OutreachStatus, Prisma } from '../../generated/prisma'
 import { OutreachDraftService } from './outreachDraft.service'
 
 export const DRAFT_RETENTION_DAYS = 90
@@ -12,6 +12,15 @@ export const DRAFT_RETENTION_DAYS = 90
 // A candidate who cannot send yet may still build and abandon several
 // drafts; this bounds how long an abandoned draft (and its S3 image/audio)
 // sits around unused.
+//
+// Abandoned means untouched for the window, not created that long ago: a paid
+// candidate builds election-day sends months ahead and keeps editing them. A
+// draft planned for a day still to come is kept however old it is.
+const expiredDraftWhere = (now: Date): Prisma.OutreachWhereInput => ({
+  status: OutreachStatus.draft,
+  updatedAt: { lt: subDays(now, DRAFT_RETENTION_DAYS) },
+  OR: [{ plannedSendAt: null }, { plannedSendAt: { lt: now } }],
+})
 @Injectable()
 export class OutreachDraftExpiryService {
   constructor(
@@ -28,10 +37,7 @@ export class OutreachDraftExpiryService {
   // dev-only draft pile-up is exactly what it exists to prevent.
   async fanOut(job: JobRun<ScheduleData>): Promise<void> {
     const rows = await this.prisma.outreach.findMany({
-      where: {
-        status: OutreachStatus.draft,
-        createdAt: { lt: subDays(new Date(), DRAFT_RETENTION_DAYS) },
-      },
+      where: expiredDraftWhere(new Date()),
       select: { id: true },
     })
     await this.jobs.sendMany(
@@ -48,11 +54,7 @@ export class OutreachDraftExpiryService {
   async expireDraft(job: JobRun<{ outreachId: number }>): Promise<void> {
     const { outreachId } = job.data
     const row = await this.prisma.outreach.findFirst({
-      where: {
-        id: outreachId,
-        status: OutreachStatus.draft,
-        createdAt: { lt: subDays(new Date(), DRAFT_RETENTION_DAYS) },
-      },
+      where: { id: outreachId, ...expiredDraftWhere(new Date()) },
       include: { robocall: true, email: { select: { imageUrl: true } } },
     })
     if (!row) return

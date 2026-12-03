@@ -118,6 +118,30 @@ describe('standardsFailureCopy', () => {
     }
   })
 
+  it('names the trailing punctuation on a link and the fixed link', () => {
+    const copy = standardsFailureCopy('invalid_url', {
+      ...context,
+      urlIssues: [
+        {
+          url: 'janedoe.com.',
+          issue: 'trailing_punctuation',
+          fixed: 'janedoe.com',
+        },
+      ],
+    })
+    expect(copy.problem).toBe('Invalid URL, remove the trailing period.')
+    expect(copy.line).toBe('janedoe.com')
+  })
+
+  it('shows a malformed link as typed', () => {
+    const copy = standardsFailureCopy('invalid_url', {
+      ...context,
+      urlIssues: [{ url: 'htps://janedoe.com', issue: 'malformed' }],
+    })
+    expect(copy.problem).toBe('Invalid URL, the URL is malformed.')
+    expect(copy.line).toBe('htps://janedoe.com')
+  })
+
   it('names only the restricted words the message contains', () => {
     const copy = standardsFailureCopy('restricted_word', {
       identificationExample: INTRO,

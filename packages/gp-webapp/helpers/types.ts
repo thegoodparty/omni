@@ -325,6 +325,8 @@ export interface VoterFileFilters {
   homeownerLikely?: boolean
   homeownerNo?: boolean
   homeownerUnknown?: boolean
+  // Encoded county and precinct pairs (contracts' encodePrecinctPair).
+  precincts?: string[]
   voterCount?: number
 }
 
