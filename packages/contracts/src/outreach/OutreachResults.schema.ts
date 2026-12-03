@@ -9,6 +9,12 @@ export const SmsOutreachResultsSchema = z.object({
   contacts: z.number(),
   responded: z.number(),
   optedOut: z.number(),
+  // Recipients estimated not to have received the text: Peerly's failed share
+  // of receipts (counted per message, for the whole job) applied to the
+  // people texted, never more than those with no reply and no opt-out. Null
+  // when no delivery receipts were read for the send: every Serve text, and
+  // a Win send the inbound sweep has not reached.
+  notDelivered: z.number().nullable(),
 })
 export type SmsOutreachResults = z.infer<typeof SmsOutreachResultsSchema>
 
@@ -34,6 +40,17 @@ export const SmsOutreachReplySchema = z.object({
   content: z.string(),
   receivedAt: z.string(),
   isOptOut: z.boolean(),
+  // Per-viewer state from OutreachReplyFlag; absent on surfaces that do not
+  // read it.
+  favorited: z.boolean().optional(),
+  read: z.boolean().optional(),
+  // Contact-level display fields only, never raw voter-file columns.
+  crm: z
+    .object({
+      contactId: z.string(),
+      statusLabel: z.string().nullable(),
+    })
+    .optional(),
 })
 export type SmsOutreachReply = z.infer<typeof SmsOutreachReplySchema>
 
@@ -48,3 +65,21 @@ export const SmsOutreachRepliesSchema = z.object({
   replies: z.array(SmsOutreachReplySchema),
 })
 export type SmsOutreachReplies = z.infer<typeof SmsOutreachRepliesSchema>
+
+export const SmsOutreachRepliesFilterSchema = z.enum([
+  'all',
+  'unread',
+  'favorited',
+])
+export type SmsOutreachRepliesFilter = z.infer<
+  typeof SmsOutreachRepliesFilterSchema
+>
+
+export const SmsOutreachRepliesQuerySchema = z.object({
+  themeId: z.string().optional(),
+  nonClustered: z.boolean().optional(),
+  filter: SmsOutreachRepliesFilterSchema.default('all'),
+})
+export type SmsOutreachRepliesQuery = z.infer<
+  typeof SmsOutreachRepliesQuerySchema
+>

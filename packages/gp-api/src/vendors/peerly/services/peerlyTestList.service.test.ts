@@ -1,6 +1,6 @@
-import { ConflictException } from '@nestjs/common'
+import { BadRequestException, ConflictException } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { PhoneListState } from '../peerly.types'
 import { PeerlyPhoneListService } from './peerlyPhoneList.service'
@@ -21,6 +21,10 @@ describe('PeerlyTestListService', () => {
     list_state: PhoneListState.ACTIVE,
     suppress_cell_phones: 6,
   }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   beforeEach(() => {
     vi.useFakeTimers()
@@ -70,6 +74,20 @@ describe('PeerlyTestListService', () => {
         phone: '5551234567',
       }),
     ).resolves.toBe(169614)
+  })
+
+  it('stops when Peerly says the number is not a cell', async () => {
+    phoneLists.listPhoneLists.mockResolvedValue([activeTestList])
+    phoneLists.addContactToPhoneList.mockRejectedValue(
+      new BadRequestException('not a cell'),
+    )
+
+    await expect(
+      service.resolveTestListId({
+        identityId: 'identity-1',
+        phone: '5551234567',
+      }),
+    ).rejects.toThrow(BadRequestException)
   })
 
   it('creates the identity first test list and waits for it', async () => {

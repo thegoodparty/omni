@@ -7,10 +7,7 @@ import {
   useDoorKnockingOfficeName,
   useDoorKnockingServeMode,
 } from './doorKnockingSurface'
-import {
-  composeTalkingPointsBullets,
-  parseTalkingPoints,
-} from './talkingPointsCard'
+import { readTalkingPoints, type TalkingPoint } from './talkingPointsCard'
 import { useOrganizationRole } from '@shared/organization-picker'
 import {
   buildIntro,
@@ -18,6 +15,7 @@ import {
   buildServeIntro,
   buildTeamMemberIntro,
   buildVolunteerIntro,
+  speakerName,
   type ScriptIssue,
 } from './doorScriptContent'
 
@@ -26,9 +24,10 @@ export interface DoorScriptCard {
   // The candidate's own issue stances, from the campaign issues editor. The
   // fallback card, for a list frozen before the wizard had a points step.
   issues: ScriptIssue[]
-  // The stored card's bullets. Non-empty and `issues` empty, or the reverse —
-  // never both, because two lists of advice at one door is neither.
-  points: string[]
+  // The stored card's lines, shown as written. Non-empty and
+  // `issues` empty, or the reverse, never both: two lists of advice at one
+  // door is neither.
+  points: TalkingPoint[]
 }
 
 // The campaign and the surface are read here rather than prop-drilled through
@@ -64,11 +63,12 @@ export const useDoorScript = (
   const role = useOrganizationRole()
   const campaignId = campaign?.id
 
-  // Null for a list with no stored card, and for a stored value this version
-  // cannot read — both mean "fall back to the static build", which is what
-  // every list created before this shipped needs.
-  const lines = parseTalkingPoints(storedPoints)
-  const points = lines ? composeTalkingPointsBullets(lines) : []
+  // Null for a list with no stored card, which means "fall back to the static
+  // build": what every list created before the points step needs.
+  const points = readTalkingPoints(storedPoints) ?? []
+  // A stored card is shown as written: the composed introduction is only for
+  // a list with nothing stored, where it would otherwise be an empty card.
+  const hasStoredCard = points.length > 0
 
   const positionsQuery = useQuery({
     queryKey: ['campaign-positions', campaignId],
@@ -93,19 +93,26 @@ export const useDoorScript = (
   // Serve gets an opener and nothing under it. That is not a gap waiting to be
   // filled: the issue list is the candidate's own stances from the campaign
   // issues editor, and an elected official has no campaign to have written
-  // them in. The card is worth drawing on one line, because the line an
-  // official's canvasser most needs is the one that says whose door-knocker
-  // they are — a volunteer for a sitting member opens by naming the seat, and
-  // that sentence is exactly the one the Win rail was building and Serve was
-  // getting blank.
-  // Before the surface branch, not inside it: a volunteer walks both rails, and
-  // the sentence they need differs from the candidate's on each. Reaching the
-  // Serve branch below as a volunteer would introduce them, by their own name,
-  // as the office holder — the same class of false claim `buildServeIntro`
-  // exists to prevent on the other side.
+  // them in. Serve has no volunteers, so the opener is always the official
+  // speaking in the first person. A route payload still marked as a
+  // volunteer's names the official through `representing`, never the person
+  // holding the phone.
+  if (serveMode) {
+    const officialName = canvasser.isVolunteer
+      ? canvasser.representing?.name
+      : speakerName(user)
+    return {
+      intro: hasStoredCard ? '' : buildServeIntro(officialName, officeName),
+      issues: [],
+      points,
+    }
+  }
+
   if (canvasser.isVolunteer) {
     return {
-      intro: buildVolunteerIntro(user, canvasser.representing, serveMode),
+      intro: hasStoredCard
+        ? ''
+        : buildVolunteerIntro(user, canvasser.representing),
       // The stances under the opener are the candidate's own, read from an
       // endpoint a volunteer cannot call — which is the whole reason the
       // stored points ride the route payload instead. A volunteer on a list
@@ -116,13 +123,10 @@ export const useDoorScript = (
     }
   }
 
-  if (serveMode) {
-    return { intro: buildServeIntro(user, officeName), issues: [], points }
-  }
-
   return {
-    intro:
-      role && role !== 'owner'
+    intro: hasStoredCard
+      ? ''
+      : role && role !== 'owner'
         ? buildTeamMemberIntro(user, {
             name: campaign?.ownerName ?? '',
             office: campaign?.positionName ?? campaign?.office ?? '',

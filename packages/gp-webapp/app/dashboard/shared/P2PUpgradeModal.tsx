@@ -9,6 +9,9 @@ import Image from 'next/image'
 import { useEffect } from 'react'
 import { PRO_UPGRADE_ENTRY_PATH } from '@shared/experiments/proUpgrade3Flag'
 import { EVENTS, trackEvent, buildTrackingAttrs } from 'helpers/analyticsHelper'
+import { useContextualPlanPitch } from 'app/dashboard/shared/plan/usePlanPitch'
+import { SeeAllPlansLink } from 'app/dashboard/shared/plan/SeeAllPlansLink'
+import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
 
 export type P2PModalVariant = 'ProFreeTextsNonCompliant' | 'NonProUpgrade'
 
@@ -42,6 +45,16 @@ export function P2PUpgradeModal({
   onUpgradeLinkClick,
   trackingAttrs = {},
 }: P2PUpgradeModalProps): React.JSX.Element {
+  // Every line of this modal sells texting, which Pro cannot unlock once the
+  // window has closed for the race.
+  const { smsCompliance } = useSmsCompliance()
+  const shown = open && smsCompliance !== 'closed'
+  const planPitch = useContextualPlanPitch()
+  const textsItem = planPitch.enabled ? (
+    <>Text voters with {planPitch.credit} in outreach credit</>
+  ) : (
+    <>Send 5,000 free texts to voters</>
+  )
   const isProFreeTextsNonCompliant =
     variant === P2P_MODAL_VARIANTS.ProFreeTextsNonCompliant
 
@@ -49,9 +62,9 @@ export function P2PUpgradeModal({
     ? {
         title: 'Text voters. Win your race.',
         image: '/images/messaging.png',
-        imageAlt: 'Text messaging campaign illustration',
+        imageAlt: 'Text messaging illustration',
         items: [
-          <>Send 5,000 free texts to voters</>,
+          textsItem,
           <>Target the right voters</>,
           <>Craft your message and image</>,
         ],
@@ -64,24 +77,26 @@ export function P2PUpgradeModal({
         image: '/images/features.png',
         imageAlt: 'Campaign features illustration',
         items: [
-          <>Send 5,000 free texts to voters</>,
+          textsItem,
           <>Target the right voters</>,
           <>Craft your message and image</>,
         ],
-        highlight: 'Join today for just $10/month.',
+        highlight: planPitch.enabled
+          ? `Join today for ${planPitch.price}.`
+          : 'Join today for just $10/month.',
         cta: 'Upgrade now',
         href: PRO_UPGRADE_ENTRY_PATH,
       }
 
   useEffect(() => {
-    if (open) {
+    if (shown) {
       trackEvent(EVENTS.P2PUpgrade.Modal.Shown, {
         variant,
         modalType: 'P2PUpgrade',
         ...trackingAttrs,
       })
     }
-  }, [open, variant, trackingAttrs])
+  }, [shown, variant, trackingAttrs])
 
   const handleClose = (): void => {
     trackEvent(EVENTS.P2PUpgrade.Modal.Exit, {
@@ -108,7 +123,7 @@ export function P2PUpgradeModal({
 
   return (
     <Modal
-      open={open}
+      open={shown}
       closeCallback={handleClose}
       preventBackdropClose
       preventEscClose
@@ -166,6 +181,14 @@ export function P2PUpgradeModal({
               <Link href={content.href}>{content.cta}</Link>
             </Button>
           </div>
+          {planPitch.enabled && !isProFreeTextsNonCompliant && (
+            <div className="flex justify-center">
+              <SeeAllPlansLink
+                href={planPitch.allPlansHref}
+                onClick={handleClose}
+              />
+            </div>
+          )}
         </div>
       </div>
     </Modal>

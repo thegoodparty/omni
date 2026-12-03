@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api, mswServer } from 'helpers/test-utils/api-mocking'
+import { router } from 'helpers/test-utils/router-mocking'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { useContactsTable } from '../ContactsTableProvider'
@@ -29,6 +30,9 @@ vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
 // timer/cookie mechanics — those are already covered by
 // useContactsDownload.test.ts. Other describe blocks in this file never
 // click Download, so this has no effect on them.
+vi.mock('../map/ListMapSection', () => ({
+  default: () => <div data-testid="list-map-section" />,
+}))
 vi.mock('../shared/useContactsDownload', () => ({
   useContactsDownload: vi.fn(),
 }))
@@ -44,7 +48,7 @@ vi.mock('../shared/channelPicker/ChannelPickerProvider', () => ({
 // Everything else in the barrel (Drawer, Dialog, AlertDialog, Button, …)
 // stays real, so the sheet + DeleteListDialog interactions
 // are exercised for real.
-vi.mock('@styleguide', async (importOriginal) => {
+vi.mock('@styleguide/components/ui/dropdown-menu', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   return {
     ...actual,
@@ -113,6 +117,7 @@ const emptyDetailResponse = {
     robocall: 100,
     phoneBanking: 100,
     doorKnocking: 100,
+    email: 0,
     polls: 100,
   },
   outreachHistory: [],
@@ -286,11 +291,39 @@ describe('ListDetailSheet — Lovable stat tiles', () => {
       await screen.findByRole('heading', { name: 'Voter list details' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('heading', { name: 'Outreach campaign history' }),
+      screen.getByRole('heading', { name: 'Outreach history' }),
     ).toBeInTheDocument()
     expect(screen.getByText('Phone banking')).toBeInTheDocument()
     expect(screen.getByText('Door knocking')).toBeInTheDocument()
     expect(screen.getByText('Polls')).toBeInTheDocument()
+  })
+
+  it('shows a Pro candidate the list map', async () => {
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [{ id: 42, name: 'GOTV text list' }],
+    })
+
+    render(<ListDetailSheet listId="42" onClose={vi.fn()} />)
+
+    expect(await screen.findByTestId('list-map-section')).toBeInTheDocument()
+  })
+
+  // A deep link opens the sheet without the Details button's upsell, and the
+  // map's GET /v1/contacts is Pro-gated server-side.
+  it('shows a non-Pro candidate no list map', async () => {
+    setContext({ canUseProFeatures: false })
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [{ id: 42, name: 'GOTV text list' }],
+    })
+
+    render(<ListDetailSheet listId="42" onClose={vi.fn()} />)
+
+    expect(
+      await screen.findByRole('heading', { name: 'Voter list details' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('list-map-section')).not.toBeInTheDocument()
   })
 
   it('reads "Constituent list details" in Serve mode', async () => {
@@ -423,7 +456,7 @@ describe('ListDetailSheet — universe mode (ENG-10778)', () => {
       screen.queryByRole('button', { name: 'Edit list' }),
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByRole('heading', { name: 'Outreach campaign history' }),
+      screen.queryByRole('heading', { name: 'Outreach history' }),
     ).not.toBeInTheDocument()
     // ENG-10809: the universe row's own card carries Send outreach — the
     // sheet footer must never duplicate it, unlike the saved-list branch.
@@ -1137,5 +1170,36 @@ describe('ListDetailSheet — request gating', () => {
     await flush()
 
     expect(onRequest).not.toHaveBeenCalled()
+  })
+})
+
+// The free robocall offer has ended, so its saved list is a plain list.
+describe('ListDetailSheet — the free robocall offer list', () => {
+  const mockOfferList = () =>
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [
+        {
+          id: 42,
+          name: 'Promotional robocall: landline voters in selected precincts',
+          recommendedVariant: 'freeOfferElectionEveRobocall',
+        },
+      ],
+    })
+
+  it('asks for a channel', async () => {
+    mockOfferList()
+
+    render(<ListDetailSheet listId="42" onClose={vi.fn()} />)
+
+    await screen.findByText(
+      'Promotional robocall: landline voters in selected precincts',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Send outreach' }))
+    expect(openChannelPicker).toHaveBeenCalledWith({
+      kind: 'list',
+      segment: expect.objectContaining({ id: 42 }),
+    })
+    expect(router.push).not.toHaveBeenCalled()
   })
 })

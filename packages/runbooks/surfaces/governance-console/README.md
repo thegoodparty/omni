@@ -14,7 +14,7 @@ Design doc: `docs/superpowers/specs/2026-09-28-event-health-console-design.md`
 ## How you act on a row
 
 Rule on a row with the buttons. Each queue has its own verbs, in its own words: a flag
-can be fixed in Govern, dismissed, ticketed or looked into; a gap can be accepted,
+can be fixed in Govern, ticketed or looked into; a gap can be accepted,
 dismissed or deferred. The judgment is recorded the moment you click, in this browser,
 keyed by the run it was made against. Nothing is submitted, and a half-finished session
 loses nothing.
@@ -24,7 +24,17 @@ says. A row arrives with "Relabel it" suggested only when every check agrees: th
 reaches one area, the commit that removed the old mount is named, and the page people
 were on matches. Otherwise there is no suggestion and the evidence is yours to read.
 Accepting writes a new `surface:` tag, `fires_on` and display name through
-`event-metadata`; the raw event name never changes.
+`event-metadata`; the raw event name never changes. Each row opens with the label as it
+is now and the label an accept would write. An event that fires from several areas has
+no single proposal, so "Relabel it" becomes one "Relabel to <area>" button per area and
+the handoff carries the pick as an `area:` line.
+
+**The labels queue** lists the health report's `label_findings`, the same rows as the
+digest's Labels section: a new, firing event with no Govern `product:` tag, or any event
+whose product tags disagree. A missing tag is offered "Label it", a conflict "Fix the
+label", and both can be dismissed. Labelling and fixing go through `event-metadata`; a
+dismissal is a `dismissed:` row, the same list watchlist proposals use, so it hides the
+event from both.
 
 **A button label names the control; hovering it names the consequence.** "Fix in
 Govern" tells you which thing you are touching. The tooltip, and the review panel, say
@@ -44,11 +54,8 @@ accepted-gap routing between a ClickUp ticket and `instrument-analytics-event`, 
 `ship-pr`. The handoff's header carries `run_date`, which is the skill's fourth entry
 point beside a bare date, a Slack permalink, and no argument at all.
 
-One thing that does not survive the trip untranslated: this page's Queue A verbs are the
-reviewer's words (`accept`, `dismiss`, `defer`), and the gap state stores `accepted`,
-`dismissed`, `open`. `apply_seed_dispositions` skips an unrecognised value with only a
-stderr warning, so the mapping is not optional and its absence fails silently. It lives
-in the skill's Queue A table.
+Every verb this page offers must be named in that skill's file for its queue; a test in
+`test_governance_console_snapshot.py` fails when one is not.
 
 The failure mode is deliberately visible: if you never paste the handoff, nothing
 happened, and Thursday's digest says so. A background sync would fail more quietly.
@@ -79,7 +86,7 @@ looking and rule on the evidence in front of you.
 None of this text is a fact of its own. Every entry is a row in
 `books/analytics-governance-gotchas.md`, which is where one gets added when it is found
 and deleted when it is fixed. The caveats are the path from that file to the person
-ruling. Four of the five queues judge every row the same way, so their caveat prints
+ruling. Every queue but flags judges every row the same way, so its caveat prints
 once above the list; flags print theirs per row, because each cause rests on different
 evidence.
 
@@ -165,6 +172,11 @@ So a `govern` verdict is held until the box carries code-removal proof: a commit
 commit or PR URL, or `#1234`. Prose is refused, because "the code is gone, I checked" is
 exactly the unevidenced claim the rule exists to stop. Absent data is not removal.
 
+The accepted shapes are printed under the box, not only in its placeholder, because a
+placeholder disappears the moment you type. While the text matches none of them the line
+turns red and starts "Not one of these yet". A bare `323` is the usual miss: it needs the
+`#`.
+
 **Why there is a second accepted answer.** "Fix in Govern" is not always a retirement,
 and `intent_divergence` is where that bites. One cause covers two opposite situations:
 
@@ -238,7 +250,8 @@ A cause is normally one ruling, but some causes hold more than one decision. On 
 row with more than one event, the evidence table takes checkboxes and a row of
 quick-select chips built from that cause's own data: `all`, `none`, one per distinct
 provenance state, and `older than 30d` where it applies. Pick a set, then apply a verb
-to just those events.
+to just those events. Picking every event is the whole cause, so the per-event boxes
+stay hidden and the page points you at the cause-level ruling instead.
 
 Use it when the evidence columns split a cause into more than one decision, for example
 when the provenance chips show some events were never found in code and others were.
@@ -253,7 +266,7 @@ to files that already exist and are already read back. Per-event review needs
 this ticket and is not built. Until it is, a reviewed flag is a note in the handoff and
 the digest will raise it again.
 
-The same gap covers `dismiss` and `ticket` on events picked out of a cause. The only silencing write is a `cause:` row, which quiets every event under that cause, now and later, so a subset cannot be quieted without quieting the rest. The page says so in the tooltip and in the review panel (`dismiss:event` and `ticket:event` in `VERB_EFFECTS`), and the skill applies neither as a file write. They are raised again next run, and an event leaves the cause on its own once the cause stops applying to it.
+The same gap covers `ticket` on events picked out of a cause. Nothing silences a flag: the page says so in the tooltip and in the review panel (`ticket:event` in `VERB_EFFECTS`), and the skill applies it as a ticket, not a file write. The events are raised again next run, and an event leaves the cause on its own once the cause stops applying to it.
 
 Judgments live in `localStorage`, so they are per-browser and can be lost by clearing
 site data. That is deliberate for now: the artifact database only exists on a published
@@ -300,17 +313,18 @@ yaml, pandas and the Databricks SDK.
 
 ## Where each queue's decisions live
 
-The page shows a queue; these files own what you decide about it. All five are read back
+The page shows a queue; these files own what you decide about it. All six are read back
 by the twice-weekly run, which is why a decision recorded in one of them stops the
 digest raising the item again.
 
 | Queue | Decision goes to |
 | --- | --- |
-| Flagged causes | a `cause:` row in `monitored_events.yaml` |
+| Flagged causes | Amplitude Govern through `event-metadata`, a ClickUp ticket, or an `events:` row removed from `monitored_events.yaml` |
 | Instrumentation gaps | `instrumentation_gaps.json` |
-| Watchlist proposals | an `event:` row in `monitored_events.yaml` |
-| Registry vs semantic layer | a `metric:` row in `monitored_events.yaml` |
+| Watchlist proposals | an `events:` row added or removed, a `dismissed:` row, or a `kept:` row in `monitored_events.yaml` |
+| Registry vs semantic layer | a behavior edit or a `dismissed:` row with `metric:` in `monitored_events.yaml`, or a gp-data-platform PR |
 | Surface relabels | `instrumentation_data/surface_drift.json`, applied to Amplitude through `event-metadata` |
+| Product labels | the `product:` tag in Amplitude Govern through `event-metadata`, or a `dismissed:` row in `monitored_events.yaml` |
 
 Per-event "I looked at this one and it is fine" has no home yet. That file is phase 2
 and is the only genuinely new mechanism in the whole ticket.
@@ -340,13 +354,10 @@ ambiguity the card's fields resolve, and the explorer's copy should probably fol
   because that is the rule that makes the Slack digest post it red every run
   (`digest_triage.is_okr_break`, shared by both). By rank alone, a dormant OKR event (rank
   6) sat tenth of twelve while the digest called it the one thing to act on.
-- **Two causes can never be dismissed.** `okr_anchor_dormant` means a number the company
-  steers by is wrong right now; `counter_blind_spot` means our call-site counter is
-  blind, not that the event is dead. `load_cause_dismissals` refuses both and the digest
-  prints the refusal, so the page shows a note instead of an affordance.
-- **The cause key is shown verbatim** under each flag row (`call_site_removed@2026-09-01`).
-  That exact string is what a dismissal row has to carry, qualifier included, or it
-  silently matches nothing.
+- **A flag cannot be dismissed.** It clears when its cause stops applying. Triage
+  rules event by event, and a whole-cause silence was never used.
+- **The cause key is shown verbatim** under each flag row (`call_site_removed@2026-09-01`),
+  the same string the digest prints, so the two can be matched by eye.
 - **The snapshot is its own prior state.** Each build reads the file it is about to
   replace and takes `prior_flagged` from it. There is no second state file. A first
   build therefore reports every flag as new, which is correct and not a bug.

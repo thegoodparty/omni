@@ -6,6 +6,7 @@ import { EVENTS } from 'helpers/analyticsHelper'
 import { PRO_UPGRADE_STEP } from '../proUpgradeStep'
 import PaymentStep from './PaymentStep'
 import { useProUpgradeWizard } from './ProUpgradeWizard'
+import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
 
 const {
   confirmMock,
@@ -34,6 +35,12 @@ const {
     trackEventMock: vi.fn(),
   }
 })
+
+// The per-campaign flag decides the checkout; the plan checkout has its own
+// spec (PlanPaymentStep.test.tsx), so this file pins the legacy side.
+vi.mock('app/shared/experiments/winPerCampaignPricingFlag', () => ({
+  useWinPerCampaignPricingFlag: () => ({ ready: true, enabled: false }),
+}))
 
 vi.mock('./ProUpgradeWizard', () => ({
   useProUpgradeWizard: vi.fn(),
@@ -64,11 +71,16 @@ vi.mock('@shared/utils/Snackbar', () => ({
   useSnackbar: () => ({ errorSnackbar, successSnackbar }),
 }))
 
-vi.mock('app/shared/sentry', () => ({
-  reportErrorToSentry: vi.fn(),
+vi.mock('@shared/observability/reportClientError', () => ({
+  reportClientError: vi.fn(),
+}))
+
+vi.mock('app/dashboard/shared/smsCutoff/useSmsCompliance', () => ({
+  useSmsCompliance: vi.fn(),
 }))
 
 const mockUseProUpgradeWizard = vi.mocked(useProUpgradeWizard)
+const mockUseSmsCompliance = vi.mocked(useSmsCompliance)
 const goToStep = vi.fn()
 const goToPreviousStep = vi.fn()
 
@@ -80,13 +92,17 @@ describe('PaymentStep', () => {
     confirmMock.mockResolvedValue({ type: 'success' })
     mockUseProUpgradeWizard.mockReturnValue({
       currentStep: 'payment',
-      purchaseOnly: false,
       channel: null,
       goToStep,
       goToNextStep: vi.fn(),
       goToPreviousStep,
       exit: vi.fn(),
       complete: vi.fn(),
+    })
+    mockUseSmsCompliance.mockReturnValue({
+      smsCompliance: 'open',
+      smsCutoffDate: null,
+      generalElectionDate: null,
     })
   })
 
@@ -118,7 +134,9 @@ describe('PaymentStep', () => {
     ).toBeInTheDocument()
 
     expect(requestBody?.embedded).toBe(true)
-    expect(requestBody?.returnUrl).toMatch(/\/dashboard\/pro-upgrade\/success$/)
+    expect(requestBody?.returnUrl).toBe(
+      `${window.location.origin}/dashboard/pro-upgrade/success`,
+    )
 
     // Order summary reads the live amount from the session, not a hardcode.
     expect(screen.getByText('Pro subscription')).toBeInTheDocument()
@@ -126,6 +144,7 @@ describe('PaymentStep', () => {
 
     expect(trackEventMock).toHaveBeenCalledWith(
       EVENTS.ProUpgrade.Compliance.PaymentViewed,
+      { plan: 'free' },
     )
   })
 
@@ -220,5 +239,75 @@ describe('PaymentStep', () => {
     expect(
       await screen.findByText(/already have an active pro subscription/i),
     ).toBeInTheDocument()
+  })
+
+  describe('verification line under the price', () => {
+    const VERIFICATION_LINE =
+      'Verification starts when you pay. Texting usually opens 1 to 2 weeks later.'
+    const CLOSING_LINE =
+      'Finish your upgrade by Oct. 15 to text before your election.'
+
+    const launchFrom = (channel: 'sms' | 'robocall' | null) =>
+      mockUseProUpgradeWizard.mockReturnValue({
+        currentStep: 'payment',
+        channel,
+        goToStep,
+        goToNextStep: vi.fn(),
+        goToPreviousStep,
+        exit: vi.fn(),
+        complete: vi.fn(),
+      })
+
+    const windowIs = (smsCompliance: 'open' | 'closing' | 'closed') =>
+      mockUseSmsCompliance.mockReturnValue({
+        smsCompliance,
+        smsCutoffDate: '2026-10-15',
+        generalElectionDate: '2026-11-03',
+      })
+
+    beforeEach(() => {
+      api.mock(CHECKOUT_SESSION_ROUTE, {
+        status: 200,
+        data: { clientSecret: 'cs_test_123' },
+      })
+    })
+
+    it.each(['sms', null] as const)(
+      'says verification starts at payment when open (channel %s)',
+      (channel) => {
+        launchFrom(channel)
+        windowIs('open')
+        render(<PaymentStep />)
+
+        expect(screen.getByText(VERIFICATION_LINE)).toBeInTheDocument()
+        expect(screen.queryByText(CLOSING_LINE)).not.toBeInTheDocument()
+      },
+    )
+
+    it('names the cutoff in the closing week', () => {
+      launchFrom(null)
+      windowIs('closing')
+      render(<PaymentStep />)
+
+      expect(screen.getByText(CLOSING_LINE)).toBeInTheDocument()
+      expect(screen.queryByText(VERIFICATION_LINE)).not.toBeInTheDocument()
+    })
+
+    it('says nothing about verification once texting has closed', () => {
+      launchFrom('sms')
+      windowIs('closed')
+      render(<PaymentStep />)
+
+      expect(screen.queryByText(VERIFICATION_LINE)).not.toBeInTheDocument()
+      expect(screen.queryByText(CLOSING_LINE)).not.toBeInTheDocument()
+    })
+
+    it('leaves the line off for a non-texting launch', () => {
+      launchFrom('robocall')
+      windowIs('open')
+      render(<PaymentStep />)
+
+      expect(screen.queryByText(VERIFICATION_LINE)).not.toBeInTheDocument()
+    })
   })
 })

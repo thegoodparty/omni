@@ -1,9 +1,21 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'helpers/test-utils/render'
-import { fireEvent, screen } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Priority } from '@goodparty_org/contracts'
 import type { CommunityIssueCard } from 'gpApi/api-endpoints'
+import { router } from 'helpers/test-utils/router-mocking'
 import PrioritiesHub from './PrioritiesHub'
+import {
+  listPriorities,
+  prioritizeCommunityIssue,
+} from '../data/priorities-api'
+
+vi.mock('../data/priorities-api', () => ({
+  listPriorities: vi.fn(),
+  archivePriority: vi.fn(),
+  prioritizeCommunityIssue: vi.fn(),
+  createPriority: vi.fn(),
+}))
 
 const priority = (overrides: Partial<Priority> = {}): Priority => ({
   id: 'p1',
@@ -34,6 +46,47 @@ const issue = (
 })
 
 describe('PrioritiesHub', () => {
+  beforeEach(() => {
+    vi.mocked(listPriorities).mockReturnValue(
+      new Promise<Priority[]>(() => undefined),
+    )
+  })
+
+  it('replaces a list restored from cache with the current one', async () => {
+    vi.mocked(listPriorities).mockResolvedValue([
+      priority({ currentStep: 'evidence' }),
+      priority({ id: 'p2', title: 'Added since' }),
+    ])
+    render(<PrioritiesHub priorities={[priority()]} seedIssues={[]} />)
+    expect(await screen.findByText('Added since')).toBeInTheDocument()
+    expect(screen.getByText('What we know')).toBeInTheDocument()
+  })
+
+  it('does not add a priority twice when the re-read already has it', async () => {
+    const added = priority({ id: 'p2', title: 'Sidewalk gaps' })
+    vi.mocked(listPriorities).mockResolvedValue([priority(), added])
+    vi.mocked(prioritizeCommunityIssue).mockResolvedValue(added)
+    render(<PrioritiesHub priorities={[priority()]} seedIssues={[issue()]} />)
+    await screen.findByText('Sidewalk gaps')
+    fireEvent.click(screen.getByText('Make this a priority'))
+    await waitFor(() =>
+      expect(prioritizeCommunityIssue).toHaveBeenCalledWith('i1'),
+    )
+    await waitFor(() =>
+      expect(screen.getAllByText('Sidewalk gaps')).toHaveLength(1),
+    )
+  })
+
+  it('opens the new priority conversation after adding it', async () => {
+    const added = priority({ id: 'p2', title: 'Sidewalk gaps' })
+    vi.mocked(prioritizeCommunityIssue).mockResolvedValue(added)
+    render(<PrioritiesHub priorities={[priority()]} seedIssues={[issue()]} />)
+    fireEvent.click(screen.getByText('Make this a priority'))
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith('/dashboard/priorities/p2'),
+    )
+  })
+
   it('tells the user what to do when they hold no priorities', () => {
     render(<PrioritiesHub priorities={[]} seedIssues={[]} />)
     expect(
@@ -69,7 +122,7 @@ describe('PrioritiesHub', () => {
     expect(screen.queryByText('Already mine')).not.toBeInTheDocument()
   })
 
-  it('badges each row with the lane it came from', () => {
+  it('names the lane only in the filter chips, not on each row', () => {
     render(
       <PrioritiesHub
         priorities={[
@@ -79,10 +132,10 @@ describe('PrioritiesHub', () => {
         seedIssues={[]}
       />,
     )
-    // The lane chips carry a count, the row badges do not, so the badge is the
-    // bare label.
-    expect(screen.getByText('From your community')).toBeInTheDocument()
-    expect(screen.getByText('Yours')).toBeInTheDocument()
+    expect(screen.getByText('From your community (1)')).toBeInTheDocument()
+    expect(screen.getByText('Yours (1)')).toBeInTheDocument()
+    expect(screen.queryByText('From your community')).not.toBeInTheDocument()
+    expect(screen.queryByText('Yours')).not.toBeInTheDocument()
   })
 
   it('filters to one lane and empties honestly when it holds nothing', () => {
@@ -138,6 +191,32 @@ describe('PrioritiesHub', () => {
     )
     expect(screen.getByText('What we know')).toBeInTheDocument()
     expect(screen.getByText('Plan ready')).toBeInTheDocument()
+  })
+
+  it('gives the title two lines on a phone and puts the step chip under it', () => {
+    render(
+      <PrioritiesHub
+        priorities={[
+          priority({
+            title: 'One-Year Moratorium on Data Center Construction',
+            source: 'community_issue',
+            currentStep: 'define',
+          }),
+        ]}
+        seedIssues={[]}
+      />,
+    )
+    const title = screen.getByText(
+      'One-Year Moratorium on Data Center Construction',
+    )
+    expect(title).toHaveClass('line-clamp-2', 'sm:line-clamp-1')
+    expect(title).not.toHaveClass('truncate')
+
+    const step = screen.getByText('The problem')
+    const stack = step.parentElement?.parentElement
+    expect(stack).toContainElement(title)
+    expect(stack).toHaveClass('flex-col', 'sm:flex-row')
+    expect(step).not.toHaveClass('hidden')
   })
 
   it('gives every row its own archive control', () => {

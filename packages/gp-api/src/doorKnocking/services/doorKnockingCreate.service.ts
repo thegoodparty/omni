@@ -76,7 +76,7 @@ const CREATE_TX_TIMEOUT_MS = 120_000
 // What one create cost, kept split by API until the metric records it that
 // way and totalled for everything else. The two rates have nothing in common,
 // so a single number here would be a number nobody could take apart again.
-type RouteCredits = Record<GeoapifyApi, number>
+type RouteCredits = Record<Exclude<GeoapifyApi, 'reverse_geocode'>, number>
 
 // Geoapify rejects a WALKING request whose locations span more than this, with
 // a 400 that our client would otherwise re-raise as a 502 — blaming the vendor
@@ -185,6 +185,32 @@ export type DoorKnockingOutreachScope = {
   organizationSlug: string
 }
 
+// A live door-knocking campaign anchor in this scope (Win same campaign,
+// Serve same org), so a client can't glue a new turf onto a stranger's
+// campaign or an archived one.
+const campaignAnchorWhere = (
+  scope: DoorKnockingOutreachScope,
+  id: number,
+): Prisma.OutreachWhereInput => ({
+  id,
+  outreachType: OutreachType.nativeDoorKnocking,
+  archivedAt: null,
+  // A saved draft has no turf yet, and a turf cannot join it.
+  status: { not: OutreachStatus.draft },
+  // Anchors only. Without this a caller can pass a SIBLING's id: it matches
+  // on scope, type and archive state, so the new turf is written pointing at
+  // a sibling — and `collapseDoorKnockingCampaigns` resolves
+  // `campaignOutreachId ?? id` to an id with no anchor row in the result set,
+  // so the turf surfaces as a broken solo campaign instead of joining the one
+  // it asked for. The webapp always sends the anchor, so this closes an
+  // API-only hole rather than a reachable bug, and it corrupts silently
+  // rather than erroring.
+  campaignOutreachId: null,
+  ...(scope.campaignId !== null
+    ? { campaignId: scope.campaignId }
+    : { campaignId: null, organizationSlug: scope.organizationSlug }),
+})
+
 // Two ways into the same purchase, and the difference is when it happens.
 //
 // `create` writes the turf and its Outreach envelope, and buys a route in the
@@ -251,6 +277,45 @@ export class DoorKnockingCreateService extends createPrismaBase(
     return {}
   }
 
+  // A turf joining a campaign is cut for the audience, purpose, question and
+  // talking points the campaign already has, read off the anchor rather than
+  // trusted off the wire. Every turf in a campaign shares them, and the
+  // campaign's details view describes them once for all of its turfs, so a
+  // turf added later must not walk a different list or read a different card.
+  private async withCampaignSettings(
+    scope: DoorKnockingOutreachScope,
+    input: CreateDoorKnockingTurf,
+  ): Promise<CreateDoorKnockingTurf> {
+    if (input.campaignOutreachId === undefined) return input
+    const anchor = await this.client.outreach.findFirst({
+      where: campaignAnchorWhere(scope, input.campaignOutreachId),
+      select: {
+        script: true,
+        doorKnockingTurf: {
+          select: {
+            voterFileFilterId: true,
+            purpose: true,
+            communityInputQuestion: true,
+          },
+        },
+      },
+    })
+    if (!anchor?.doorKnockingTurf) {
+      throw new BadRequestException(
+        'Campaign anchor outreach not found in this scope',
+      )
+    }
+    const { voterFileFilterId, purpose, communityInputQuestion } =
+      anchor.doorKnockingTurf
+    return {
+      ...input,
+      voterFileFilterId,
+      purpose: purpose ?? undefined,
+      communityInputQuestion: communityInputQuestion ?? undefined,
+      talkingPoints: anchor.script ?? undefined,
+    }
+  }
+
   // A Serve org's scope is no longer a reason to skip the envelope — it is
   // written scoped by organization alone. That conditional envelope is what
   // forced the list lifecycle onto the turf in the first place, since a Serve
@@ -258,23 +323,25 @@ export class DoorKnockingCreateService extends createPrismaBase(
   async create(
     organization: Organization,
     scope: DoorKnockingOutreachScope,
-    input: CreateDoorKnockingTurf,
+    requested: CreateDoorKnockingTurf,
     actorUserId: number,
     link: ProposalOutreachLink = {},
   ): Promise<DoorKnockingTurf> {
+    const input = await this.withCampaignSettings(scope, requested)
+
     // Which product's words a create failure speaks in. The `eo-` prefix is
     // the whole rule, the same way every other Serve answer resolves it.
     const isServe = organization.slug.startsWith('eo-')
 
     // Runs the same eligibility gate as every other voter-data read — a
     // Win campaign without downloadable voter data can't knock either.
-    const districtId =
-      await this.contacts.resolveEligibleDistrictId(organization)
+    const { districtId, dataset } =
+      await this.contacts.resolveEligibleDistrict(organization)
 
-    // ADR 0007 and ADR 0008. Read outside the transaction because they touch a
-    // different table and would otherwise add two round trips to a critical
-    // section that already contains a vendor call. Both sets are the org's own
-    // flagged people, small by construction.
+    // Do-not-knock and not-a-voter. Read outside the transaction because they
+    // touch a different table and would otherwise add two round trips to a
+    // critical section that already contains a vendor call. Both sets are the
+    // org's own flagged people, small by construction.
     //
     // One exclusion list, because evaluation has one job either way: leave
     // this person's door out of the route. Deduped because a person told
@@ -339,10 +406,15 @@ export class DoorKnockingCreateService extends createPrismaBase(
     // connection across this call was the only thing that made it possible.
     const { people } = await this.peopleApi.evaluate({
       districtId,
+      dataset,
       bbox: polygonBbox(input.geoPoly),
       filters: resolved.filters,
       idOverrides: resolved.idOverrides,
       contactsMadeIdOverrides: resolved.contactsMadeIdOverrides,
+      affinityColumn: await this.contacts.affinityColumnFor(
+        organization,
+        resolved.filters,
+      ),
       excludePersonIds,
     })
     const stops = this.buildStops(people, input.geoPoly, isServe)
@@ -381,27 +453,7 @@ export class DoorKnockingCreateService extends createPrismaBase(
           let anchorCampaignName: string | null = null
           if (input.campaignOutreachId !== undefined) {
             const anchor = await tx.outreach.findFirst({
-              where: {
-                id: input.campaignOutreachId,
-                outreachType: OutreachType.nativeDoorKnocking,
-                archivedAt: null,
-                // Anchors only. Without this a caller can pass a SIBLING's id:
-                // it matches on scope, type and archive state, so the new turf
-                // is written pointing at a sibling — and
-                // `collapseDoorKnockingCampaigns` resolves
-                // `campaignOutreachId ?? id` to an id with no anchor row in the
-                // result set, so the turf surfaces as a broken solo campaign
-                // instead of joining the one it asked for. The webapp always
-                // sends the anchor, so this closes an API-only hole rather than
-                // a reachable bug, and it corrupts silently rather than erroring.
-                campaignOutreachId: null,
-                ...(scope.campaignId !== null
-                  ? { campaignId: scope.campaignId }
-                  : {
-                      campaignId: null,
-                      organizationSlug: scope.organizationSlug,
-                    }),
-              },
+              where: campaignAnchorWhere(scope, input.campaignOutreachId),
               select: { id: true, name: true },
             })
             if (!anchor) {
@@ -410,6 +462,24 @@ export class DoorKnockingCreateService extends createPrismaBase(
               )
             }
             anchorCampaignName = anchor.name
+            // A campaign is finished once every turf in it is, so a finished
+            // anchor alone is not refused: its siblings can still be live.
+            // The drawer offers Add turf on exactly this condition. Counted
+            // here rather than before the transaction, so the last turf
+            // finishing while this one is set up cannot slip one in.
+            const openTurfs = await tx.outreach.count({
+              where: {
+                OR: [
+                  { id: input.campaignOutreachId },
+                  { campaignOutreachId: input.campaignOutreachId },
+                ],
+                archivedAt: null,
+                status: { not: OutreachStatus.completed },
+              },
+            })
+            if (openTurfs === 0) {
+              throw new BadRequestException('Campaign is already done')
+            }
           }
 
           // The turf is inserted before the vendor call so the spend ledger can
@@ -428,6 +498,10 @@ export class DoorKnockingCreateService extends createPrismaBase(
               // talking-points step existed has none, and because the wizard
               // does not require a purpose to route a walk.
               purpose: input.purpose,
+              // Set only on a `community_input` effort, which the contract
+              // enforces both ways. It is what gives issue capture's extraction
+              // its context at every door on this turf.
+              communityInputQuestion: input.communityInputQuestion,
             },
           })
 
@@ -467,6 +541,7 @@ export class DoorKnockingCreateService extends createPrismaBase(
               ...scope,
               outreachType: OutreachType.nativeDoorKnocking,
               status: OutreachStatus.in_progress,
+              trackerTaskId: input.trackerTaskId,
               // The CAMPAIGN's title, not this turf's — history surfaces read
               // the anchor envelope and never a sibling, so this column is
               // where a campaign is named. Written on every sibling too, so
@@ -499,6 +574,23 @@ export class DoorKnockingCreateService extends createPrismaBase(
             },
             select: { id: true },
           })
+
+          // The saved draft this campaign was finished from goes with the
+          // anchor's create. Only a door knocking draft of this scope matches.
+          if (
+            input.sourceDraftOutreachId !== undefined &&
+            input.campaignOutreachId === undefined
+          ) {
+            await tx.outreach.deleteMany({
+              where: {
+                id: input.sourceDraftOutreachId,
+                outreachType: OutreachType.nativeDoorKnocking,
+                status: OutreachStatus.draft,
+                campaignId: scope.campaignId,
+                organizationSlug: scope.organizationSlug,
+              },
+            })
+          }
 
           return { turfId: turf.id, outreachId: envelope.id }
         },
@@ -761,7 +853,7 @@ export class DoorKnockingCreateService extends createPrismaBase(
     stops: RoutableStop[],
     request: BuildDoorKnockingRoute,
   ): Promise<{ id: number; plan: RoutePlannerPlan }> {
-    const plan = await this.planStops(stops, request)
+    const plan = await this.planStops(stops, request, organizationSlug)
 
     // Priced off what the vendor was actually sent, not off stops.length:
     // the anchors are billed locations, the Route Planner's rate is
@@ -941,6 +1033,7 @@ export class DoorKnockingCreateService extends createPrismaBase(
   private async planStops(
     stops: RoutableStop[],
     request: BuildDoorKnockingRoute,
+    organizationSlug: string,
   ): Promise<RoutePlannerPlan> {
     const faces = groupIntoBlockFaces(stops)
 
@@ -964,7 +1057,7 @@ export class DoorKnockingCreateService extends createPrismaBase(
       plan =
         faces.length < 2
           ? SINGLE_FACE_PLAN
-          : await this.orderFaces(faces, stops, request)
+          : await this.orderFaces(faces, stops, request, organizationSlug)
     } catch (error) {
       // A refusal is about these coordinates and will be the same refusal
       // tomorrow, so it becomes a 400 naming the addresses rather than a 502
@@ -1033,6 +1126,7 @@ export class DoorKnockingCreateService extends createPrismaBase(
     const path = await this.geoapify.routeThrough({
       mode: request.mode,
       waypoints: walked,
+      organizationSlug,
     })
 
     // Totals are re-derived rather than passed through: the vendor's are for
@@ -1146,6 +1240,7 @@ export class DoorKnockingCreateService extends createPrismaBase(
     faces: BlockFace[],
     stops: RoutableStop[],
     request: BuildDoorKnockingRoute,
+    organizationSlug: string,
   ): Promise<RoutePlannerPlan> {
     const representatives = faces.map((face) => representativeOf(face, stops))
     const jobs = representatives.map((stopIndex, faceIndex) => ({
@@ -1229,6 +1324,7 @@ export class DoorKnockingCreateService extends createPrismaBase(
       // doors. planStops buys the path through the doors instead, once their
       // order is known.
       fetchGeometry: false,
+      organizationSlug,
     })
   }
 }

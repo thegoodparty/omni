@@ -12,7 +12,14 @@ import { segmentToVoterFileFilters } from 'app/dashboard/contacts/crm/shared/vot
 import type { ProposedAudience } from 'app/dashboard/outreach/v2/audience/useOutreachAudience'
 import { MAX_SEGMENT_NAME_LENGTH } from 'app/dashboard/contacts/crm/shared/segments.util'
 
-const SERVE_OUTREACH_HUB = '/dashboard/constituent-outreach'
+// Which product a card renders in. Campaign Manager is Win, Chief of Staff
+// and the priority workspace are Serve.
+export type CardMode = 'win' | 'serve'
+
+const OUTREACH_HUB: Record<CardMode, string> = {
+  win: '/dashboard/outreach',
+  serve: '/dashboard/constituent-outreach',
+}
 
 // The proposal vocabulary is the chat's, the badge vocabulary is outreach's.
 // One map rather than a second copy of the channel labels, so a card and a
@@ -30,6 +37,18 @@ export const SERVE_PROPOSAL_CTA: Record<ProposalChannel, string> = {
   phoneBanking: 'Start the calls',
   social: 'Start the post',
   doorKnocking: 'Start the walk',
+}
+
+export const WIN_PROPOSAL_CTA: Record<ProposalChannel, string> = {
+  text: 'Start the text',
+  phoneBanking: 'Start the calls',
+  social: 'Start the post',
+  doorKnocking: 'Start the walk',
+}
+
+export const PROPOSAL_CTA: Record<CardMode, Record<ProposalChannel, string>> = {
+  win: WIN_PROPOSAL_CTA,
+  serve: SERVE_PROPOSAL_CTA,
 }
 
 const SENT_CHANNEL: Record<ProposalChannel, string> = {
@@ -79,9 +98,18 @@ export const proposedAudienceOf = (
     | 'count'
     | 'sampleSize'
     | 'widensOutreachIds'
+    | 'reportBackForOutreachId'
+    | 'areaTarget'
+    | 'purpose'
   >,
+  // The priority the card was offered on, which an unreached area belongs to.
+  priorityId?: string,
 ): ProposedAudience | undefined => {
-  const filters = proposal.audienceFilters
+  // A report back is everyone one send reached, with no criteria of its own.
+  const filters =
+    proposal.reportBackForOutreachId !== undefined
+      ? {}
+      : proposal.audienceFilters
   if (!filters || proposal.savedFilterId) return undefined
   const sample = proposalListSample(proposal)
   const list = (value: boolean | string[] | undefined): string[] =>
@@ -95,14 +123,25 @@ export const proposedAudienceOf = (
     precincts: list(filters.precincts),
     name: proposalListName(proposal),
     ...(sample && { sample }),
+    ...(proposal.areaTarget === 'unreached' &&
+      priorityId !== undefined && { unreachedAreaOfPriorityId: priorityId }),
   }
 }
 
-export const outreachDetailHref = (outreachId: number): string =>
-  `${SERVE_OUTREACH_HUB}?outreachId=${outreachId}`
+export const outreachDetailHref = (
+  outreachId: number,
+  mode: CardMode = 'serve',
+): string => `${OUTREACH_HUB[mode]}?outreachId=${outreachId}`
 
-export const peopleCount = (count: number): string =>
-  count === 1 ? '1 constituent' : `${count.toLocaleString()} constituents`
+const PEOPLE: Record<CardMode, { one: string; many: string }> = {
+  win: { one: 'voter', many: 'voters' },
+  serve: { one: 'constituent', many: 'constituents' },
+}
+
+export const peopleCount = (count: number, mode: CardMode = 'serve'): string =>
+  count === 1
+    ? `1 ${PEOPLE[mode].one}`
+    : `${count.toLocaleString()} ${PEOPLE[mode].many}`
 
 // A sample smaller than its audience is the only kind that changes who gets
 // it: the list and the server both read anything bigger as the whole thing.
@@ -123,25 +162,31 @@ const widens = (proposal: { widensOutreachIds?: number[] }): boolean =>
   (proposal.widensOutreachIds?.length ?? 0) > 0
 
 /**
- * "Text 4,000 of 58,520, picked at random", or null for the whole list. A
- * widen is never called random: once everyone not yet asked fits in it, the
- * list holds all of them, so it says who it reaches instead.
+ * "Text 4,000 of 58,520", or null for the whole list. A widen says who it
+ * reaches instead: once everyone not yet asked fits in it, the list holds all
+ * of them.
  */
 export const proposalSampleLine = (proposal: {
   channel: ProposalChannel
   count: number
   sampleSize?: number
+  roundTwoSize?: number
   widensOutreachIds?: number[]
 }): string | null => {
   const verb = SAMPLE_VERB[proposal.channel]
   const of = proposal.count.toLocaleString()
+  // One purchase in two rounds: the total, then how it splits.
+  if (proposal.roundTwoSize !== undefined && isSampled(proposal)) {
+    const total = proposal.sampleSize + proposal.roundTwoSize
+    return `${verb} ${total.toLocaleString()} of ${of}: ${proposal.sampleSize.toLocaleString()} now, ${proposal.roundTwoSize.toLocaleString()} two weeks later`
+  }
   if (widens(proposal)) {
     return isSampled(proposal)
       ? `${verb} up to ${proposal.sampleSize.toLocaleString()} of the ${of} not asked yet`
       : `${verb} everyone of the ${of} not asked yet`
   }
   return isSampled(proposal)
-    ? `${verb} ${proposal.sampleSize.toLocaleString()} of ${of}, picked at random`
+    ? `${verb} ${proposal.sampleSize.toLocaleString()} of ${of}`
     : null
 }
 
@@ -156,7 +201,17 @@ export const proposalListSample = (proposal: {
   count: number
   sampleSize?: number
   widensOutreachIds?: number[]
+  reportBackForOutreachId?: number
 }): ListSample | undefined => {
+  // Frozen to the people the earlier send reached, minus anyone who opted
+  // out since: no live filter can say who that was.
+  if (proposal.reportBackForOutreachId !== undefined) {
+    return {
+      size: Math.min(Math.max(proposal.count, 1), MAX_LIST_SAMPLE_SIZE),
+      seedKey: proposal.proposalKey,
+      recipientsOfOutreachId: proposal.reportBackForOutreachId,
+    }
+  }
   if (widens(proposal)) {
     return {
       size: Math.min(

@@ -26,6 +26,10 @@ import { extractApiErrorInfo } from 'helpers/extractApiErrorInfo'
 import { PaymentPortalButton } from '@shared/PaymentPortalButton'
 import PromoCodeSection from 'app/dashboard/purchase/components/PromoCodeSection'
 import { NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY } from 'appEnv'
+import {
+  useCreditUsedCents,
+  useOutreachCredit,
+} from 'app/dashboard/outreach/util/outreachCredit'
 import { Intro } from '../social/Intro'
 import { CHANNEL_META } from '../channelMeta'
 import { timeZoneShortLabel } from './scheduleTimeZone'
@@ -123,6 +127,9 @@ interface RobocallPayStepProps {
   // A tracker/manager task's due date, persisted on the draft this step
   // creates so a robocall started from a task carries it like p2p does.
   campaignPlanDueDate?: string
+  // The campaign-plan task this robocall was started from, persisted on the
+  // draft so the task list marks it done once the robocall is scheduled.
+  trackerTaskId?: string
   // Read back on the success screen (never sent — the summary mirrors the
   // pre-pay review the candidate just saw).
   audienceName: string
@@ -133,6 +140,12 @@ interface RobocallPayStepProps {
   // result instead of re-running create-draft + a fresh SetupIntent and
   // re-showing the Authorize form after the hold was already placed.
   outcome: RobocallAuthorizeResponse | null
+  // The settled draft's id, lifted with the outcome: the local draft is gone
+  // after Back then Forward, and the credit lines read the row by this id.
+  settledOutreachId?: number | null
+  // The credit balance before this send, so the success screen can say what
+  // is left without reading a balance the refetch may not have updated yet.
+  creditBeforeCents?: number
   // The draft's outreach id rides the settled outcome so the flow can put it
   // on the completion event — the draft is created inside this step, so it is
   // the only thing that knows the id.
@@ -166,9 +179,12 @@ export const RobocallPayStep = ({
   script,
   campaignName,
   campaignPlanDueDate,
+  trackerTaskId,
   audienceName,
   reachCount,
   outcome,
+  settledOutreachId = null,
+  creditBeforeCents = 0,
   onOutcome,
   onDraftCreated,
 }: RobocallPayStepProps) => {
@@ -179,6 +195,11 @@ export const RobocallPayStep = ({
   // otherwise drop the already-created draft and leave the pay form spinning.
   // The client secret below is kept in state for the same reason.
   const [draft, setDraft] = useState<RobocallDraftCreateResponse | null>(null)
+  const outreachCredit = useOutreachCredit()
+  const creditUsedCents = useCreditUsedCents(
+    draft?.outreachId ?? settledOutreachId,
+    outreachCredit.active && outcome?.status === 'authorized',
+  )
   const startedRef = useRef(false)
   const [promoCode, setPromoCode] = useState('')
   const [promoError, setPromoError] = useState<string | null>(null)
@@ -207,6 +228,7 @@ export const RobocallPayStep = ({
         ...(script.trim() ? { script } : {}),
         ...(campaignName.trim() ? { name: campaignName } : {}),
         ...(campaignPlanDueDate ? { campaignPlanDueDate } : {}),
+        ...(trackerTaskId ? { trackerTaskId } : {}),
         ...(draftOutreachId ? { draftOutreachId } : {}),
       })
       return data
@@ -387,7 +409,7 @@ export const RobocallPayStep = ({
                 {CHANNEL_META.robocall.label}
               </p>
               <p className="truncate text-sm text-muted-foreground">
-                {campaignName || 'Untitled campaign'}
+                {campaignName || 'Untitled robocall'}
               </p>
             </div>
           </div>
@@ -407,12 +429,38 @@ export const RobocallPayStep = ({
               </span>
             </div>
           )}
+          {creditUsedCents > 0 && (
+            <div className="flex justify-between border-t border-border p-4 text-sm">
+              <span className="text-muted-foreground">
+                Outreach credit used
+              </span>
+              <span className="text-foreground">
+                -${formatCents(creditUsedCents)}
+              </span>
+            </div>
+          )}
+          {creditUsedCents > 0 && (
+            <div className="flex justify-between border-t border-border p-4 text-sm">
+              <span className="text-muted-foreground">
+                Outreach credit left after
+              </span>
+              <span className="text-foreground">
+                ${formatCents(Math.max(creditBeforeCents - creditUsedCents, 0))}
+              </span>
+            </div>
+          )}
           {authorizedCents !== null && (
             <div className="flex justify-between border-t border-border p-4">
               <span className="font-medium text-foreground">Authorized</span>
               <span className="font-semibold text-foreground">
                 ${formatCents(authorizedCents)}
               </span>
+            </div>
+          )}
+          {creditUsedCents > 0 && (
+            <div className="flex justify-between border-t border-border p-4">
+              <span className="font-medium text-foreground">Charged today</span>
+              <span className="font-semibold text-foreground">$0.00</span>
             </div>
           )}
         </Card>

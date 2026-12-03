@@ -1,5 +1,5 @@
 'use client'
-import { createContext, useMemo } from 'react'
+import { createContext, useMemo, useRef } from 'react'
 import { Campaign } from 'helpers/types'
 import { useQuery } from '@tanstack/react-query'
 import { clientRequest } from 'gpApi/typed-request'
@@ -40,18 +40,31 @@ export const CampaignProvider = ({
   // Query retries into repeated console 403s (ENG-11072). A volunteer never
   // has a campaign, so skip the request outright.
   const isActiveOrgVolunteer = activeOrg?.role === 'volunteer'
+  // An elected-office (Serve) org has its own slug, never a campaign's, so
+  // /campaigns/mine always 404s for it (ENG-11308).
+  const hasNoCampaign =
+    isActiveOrgVolunteer || Boolean(activeOrg?.electedOfficeId)
 
+  // The server's campaign is the one for the org the page was rendered for, as
+  // it was when the page loaded. Once the org has changed it is wrong for any
+  // org, including the first one if the user comes back to it, because the
+  // cache has moved on since: so the seed is dropped for good at the first
+  // change.
+  const seededFor = useRef(activeOrg?.slug)
+  const seedDropped = useRef(false)
+  if (activeOrg?.slug !== seededFor.current) seedDropped.current = true
   const query = useQuery({
     queryKey: CAMPAIGN_QUERY_KEY,
     queryFn: fetchCampaign,
-    initialData: initCampaign ?? undefined,
-    enabled: !isActiveOrgVolunteer,
+    initialData: seedDropped.current ? undefined : (initCampaign ?? undefined),
+    enabled: !hasNoCampaign,
   })
 
   // enabled:false blocks refetches but not the cache: after an owner-org →
-  // volunteer-org switch the picker's invalidateQueries leaves the prior
-  // org's campaign in query.data, so short-circuit it for a volunteer.
-  const campaign = isActiveOrgVolunteer ? null : (query.data ?? null)
+  // volunteer/Serve-org switch the org list re-read leaves this query disabled
+  // with the prior query.data still in the cache, so short-circuit it for a
+  // volunteer.
+  const campaign = hasNoCampaign ? null : (query.data ?? null)
   const contextValue = useMemo<CampaignContextValue>(
     () => [campaign],
     [campaign],

@@ -1,4 +1,33 @@
 import type {
+  AcceptSuggestedMatchesResponse,
+  ContactSourcesResponse,
+  ContactUpload,
+  ContactUploadUndoPreview,
+  PresignContactUploadFile,
+  PresignContactUploadFileResponse,
+  ListContactUploadRowsQuery,
+  ListContactUploadRowsResponse,
+  ListContactUploadsResponse,
+  SetContactUploadRowMatch,
+  EmailConfirmRequest,
+  EmailConfirmResponse,
+  EmailDraft,
+  EmailDraftSave,
+  EmailForwardConfirmState,
+  EmailSend,
+  EmailTokenRequest,
+  EmailUnsubscribeState,
+  EmailAiDraftRequest,
+  EmailAiDraftResponse,
+  EmailImagePresignRequest,
+  EmailPreviewRequest,
+  EmailPreviewResponse,
+  EmailImagePresignResponse,
+  EmailTestSendResponse,
+  EmailSender,
+  EmailSenderUpdate,
+  EmailAudienceCountsRequest,
+  EmailAudienceCountsResponse,
   CreateDoorKnockingTurf,
   CreateServeDoorKnockingTurf,
   DoorKnockingAddressPreviewResponse,
@@ -9,10 +38,26 @@ import type {
   DoorKnockingTalkingPointsDraftResponse,
   DoorKnockingTalkingPointsPurpose,
   OutreachEventDetails,
+  DoorKnockingCampaignResults,
   DoorKnockingTurf,
   GeoJsonPolygon,
   GeoJsonShape,
+  GeoShapeLabels,
   ServeDoorKnockingTalkingPointsPurpose,
+  AudioUploadUrlRequest,
+  AudioUploadUrlResponse,
+  ConfirmConstituentFeedback,
+  ConstituentFeedbackListResponse,
+  ConstituentFeedbackRecord,
+  FeedbackReportResponse,
+  FeedbackThemeDetail,
+  IssueTag,
+  IssueTagListResponse,
+  IssueTagStatus,
+  RecordConstituentFeedback,
+  RecordConstituentFeedbackResponse,
+  SynthesisRun,
+  UpdateIssueTag,
   RecordDoorKnockInteraction,
   RecordDoorKnockInteractionResponse,
   SetDoNotKnock,
@@ -31,9 +76,10 @@ import type {
   UpdateOrdinanceRequest,
   Priority,
   CreatePriorityInput,
+  OnboardingPriorityOptions,
+  SetOnboardingPrioritiesInput,
   UpdatePriorityInput,
   PriorityStatus,
-  OutreachProposal,
   ChatAnchor,
   RaceOpponentSourceType,
   RaceOpponentCollectionStatus,
@@ -41,11 +87,16 @@ import type {
   RaceOpponentFindingKind,
   SummarySource,
   CancelOutreachResponse,
+  CandidateEditSmsScriptRequest,
+  CandidateSmsTestRequest,
+  CandidateSmsTestResponse,
   CreateOutreachDraftRequest,
+  UpdateOutreachDraftRequest,
   OutreachArchiveRequest,
   OutreachArchiveResponse,
   OutreachDetail,
   OutreachReceipt,
+  PlanReceipt,
   ProReceipt,
   SmsOutreachReplies,
   SmsOutreachResults,
@@ -54,6 +105,16 @@ import type {
   SocialGenerateRequest,
   SocialGenerateResponse,
   SocialSaveRequest,
+  ServePollCreate,
+  ServePollExpansionCreate,
+  ServePollExpansionCreateResponse,
+  PollResults,
+  ReplyFlag,
+  ReplyFlagUpdate,
+  SmsOutreachRepliesFilter,
+  ServePollCreateResponse,
+  ServePollDraftRequest,
+  ServePollDraftResponse,
   ServeSmsCreateRequest,
   ServeSmsCreateResponse,
   ServeSmsDraftRequest,
@@ -77,10 +138,14 @@ import type {
   RobocallDraftCreateRequest,
   RobocallDraftCreateResponse,
   RobocallSaveCardIntentResponse,
+  PaymentHoldCardIntentResponse,
+  PaymentHoldCardRequest,
+  PaymentHoldCardResponse,
   RobocallAuthorizeRequest,
   RobocallAuthorizeResponse,
   RobocallPromoApplyRequest,
   RobocallPromoStateResponse,
+  RobocallReturnToDraftResponse,
   PhoneBankingCreate,
   PhoneBankingCreateResponse,
   PeoplePrecinctsResponse,
@@ -92,7 +157,24 @@ import type {
   RecommendedListIntent,
   RecommendedListsResponse,
   RecommendedListVariant,
+  RobocallFreeOfferResponse,
   MyAssignmentsResponse,
+  TrackerTaskSkipReason,
+  TestModeState,
+  TestModeAccess,
+  CreateTestOrganizationRequest,
+  ApplyTestModeRequest,
+  PriorityResults,
+  PriorityThemeComments,
+  PriorityReadStatus,
+  CivicPanelSummary,
+  CIVIC_PANEL_SEGMENT,
+  ApproveManagedCivicPanelInput,
+  ManagedCivicPanelResponse,
+  UpdateManagedCivicPanelInput,
+  CivicPanelReachList,
+  CivicPanelReachOptions,
+  CreateCivicPanelReachListInput,
 } from '@goodparty_org/contracts'
 import type { Race } from 'app/onboarding/[slug]/[step]/components/ballotOffices/types'
 import type {
@@ -117,9 +199,11 @@ import {
 import type {
   CampaignStory,
   CampaignStoryRewrite,
+  CampaignVoterContacts,
   RaceOpponentThreatTier,
   OrganizationRole,
   SetChatMessageFeedbackRequest,
+  InviteBlockReason,
 } from '@goodparty_org/contracts'
 import type { ContactsStats } from 'app/dashboard/polls/shared/queries'
 import type { GetPollIssuesResponse } from 'app/dashboard/polls/shared/serverApiCalls'
@@ -130,19 +214,22 @@ import type {
   ListDetailContactsResponse,
   GetConstituentIssuesResponse,
   GetIndividualActivitiesResponse,
+  GetPersonPriorityAnswersResponse,
   ContactNote,
   ContactNoteInput,
   ContactNoteListResponse,
   ContactStatuses,
   FollowUpStatusResponse,
+  CivicPanelStatusResponse,
   LogContactInteractionInput,
   LogContactInteractionResponse,
   SupportStatusRollup,
   UpdateContactStatusInput,
   UpdateFollowUpInput,
+  UpdateCivicPanelInput,
 } from 'app/dashboard/contacts/crm/shared/contacts-types'
 import type { ActivityConditionInput } from 'app/dashboard/contacts/crm/shared/activityConditionOptions'
-import type { AnnotationAnchor, ChatMessage } from 'app/shared/briefings/types'
+import type { AnnotationAnchor } from 'app/shared/briefings/types'
 import type { Outreach } from 'app/dashboard/outreach/hooks/OutreachContext'
 import type {
   ChatConversationListResponse,
@@ -169,9 +256,19 @@ export interface MeetingsListItemDto {
    * gp-api's MeetingsListItemDto.userAgendaStatus.
    */
   userAgendaStatus?: UserAgendaStatus | null
+  /**
+   * Why gp-api declined to publish the user's agenda run, when
+   * userAgendaStatus is 'rejected'. Machine string; null otherwise.
+   */
+  userAgendaReason?: string | null
 }
 
-export type UserAgendaStatus = 'processing' | 'failed' | 'completed' | 'unknown'
+export type UserAgendaStatus =
+  | 'processing'
+  | 'failed'
+  | 'rejected'
+  | 'completed'
+  | 'unknown'
 
 // A row of campaign_position with its relations included. `description` is the
 // candidate's own wording; `position.name` is the catalog stance it was chosen
@@ -207,6 +304,13 @@ export type CampaignTrackerTask = {
   // false for the dynamic tasks + events the CAP run produces. Lets the client
   // tell "still generating" (only static present) from "done".
   isDefaultTask: boolean
+  // Set when the candidate put the task off ('later', until snoozedUntil) or
+  // set it aside ('notForMe'). Optional only so older fixtures still build;
+  // gp-api always sends them.
+  skipReason?: TrackerTaskSkipReason | null
+  snoozedUntil?: string | null
+  // Set when the candidate picked the task's date (reschedule).
+  rescheduledAt?: string | null
 }
 
 /** Request/response shapes for the user-agenda-upload flow. */
@@ -306,6 +410,13 @@ export type APIEndpoints = {
     Response: User
   }
 
+  // Copies the user's verified Clerk primary email onto the user row. The
+  // body is empty on purpose: email only changes through Clerk.
+  'POST /v1/users/me/sync-email': {
+    Request: {}
+    Response: User
+  }
+
   // Submits the HubSpot registration form with the visitor's hubspotutk so
   // the contact gets web/paid original-source attribution instead of the
   // "offline sources" Segment's server-side destination would assign.
@@ -338,6 +449,16 @@ export type APIEndpoints = {
     Response: OutreachDetail
   }
 
+  // Save an existing DRAFT again (a paid flow saves on every step and on
+  // Exit): a full replace, guarded on the row still being a draft, so 409
+  // once it has become a send and 404 for another campaign's row. A texting
+  // draft sends multipart (a new image rides along, or none to keep its own)
+  // through gpApi/outreachDraft.api.ts; a robocall draft sends JSON.
+  'PUT /v1/outreach/drafts/:id': {
+    Request: UpdateOutreachDraftRequest
+    Response: OutreachDetail
+  }
+
   // Discard a saved DRAFT (milestone 2): 404 when the row isn't this
   // campaign's, 409 once it is no longer a draft. Never reaches a scheduled
   // or sent campaign — those cancel or archive instead.
@@ -362,6 +483,21 @@ export type APIEndpoints = {
     Response: CancelOutreachResponse
   }
 
+  // The candidate's own edit of a text staff have not approved yet. 404 when
+  // the rollout flag is off, 409 once the text is approved, booked or being
+  // edited elsewhere.
+  'PATCH /v1/outreach/:id/sms/script': {
+    Request: CandidateEditSmsScriptRequest
+    Response: OutreachDetail
+  }
+
+  // Win candidate's test text to up to five numbers. 409 until the vendor
+  // job exists; 404 when the flag is off.
+  'POST /v1/outreach/:id/sms/test': {
+    Request: CandidateSmsTestRequest
+    Response: CandidateSmsTestResponse
+  }
+
   // Live Stripe receipt for a paid SMS campaign (success screen + details
   // drawer's "View receipt"). Amount is in DOLLARS. 404 on free-texts rows
   // (no checkout session recorded); 502 when Stripe is unreachable.
@@ -375,6 +511,16 @@ export type APIEndpoints = {
   'GET /v1/outreach/:id/results': {
     Request: {}
     Response: SmsOutreachResults
+  }
+
+  // Win sibling of Serve's replies list: the reply text of a sent text, read
+  // from the same rows. 404 while `win-sms-preview-edit-results` is off.
+  'GET /v1/outreach/:id/replies': {
+    Request: {
+      limit?: number
+      offset?: number
+    }
+    Response: SmsOutreachReplies
   }
 
   // Team-accounts assignments (ENG-11048/ENG-11056), org-scoped, manager+ by
@@ -443,6 +589,167 @@ export type APIEndpoints = {
     Response: ServeSmsCreateResponse
   }
 
+  // Win email. The draft save is a full replace: omitted optional fields are
+  // cleared.
+  'GET /v1/outreach/email/sender': {
+    Request: {}
+    Response: EmailSender
+  }
+
+  'PATCH /v1/outreach/email/sender': {
+    Request: EmailSenderUpdate
+    Response: EmailSender
+  }
+
+  'POST /v1/outreach/email/audience-counts': {
+    Request: EmailAudienceCountsRequest
+    Response: EmailAudienceCountsResponse
+  }
+
+  'POST /v1/outreach/email': {
+    Request: EmailDraftSave
+    Response: EmailDraft
+  }
+
+  'GET /v1/outreach/email/:id': {
+    Request: {}
+    Response: EmailSend
+  }
+
+  'POST /v1/outreach/email/:id/confirm': {
+    Request: EmailConfirmRequest
+    Response: EmailConfirmResponse
+  }
+
+  'POST /v1/outreach/email/:id/cancel': {
+    Request: {}
+    Response: EmailSend
+  }
+
+  'POST /v1/outreach/email/draft': {
+    Request: EmailAiDraftRequest
+    Response: EmailAiDraftResponse
+  }
+
+  'POST /v1/outreach/email/preview': {
+    Request: EmailPreviewRequest
+    Response: EmailPreviewResponse
+  }
+
+  'POST /v1/outreach/email/images/presign': {
+    Request: EmailImagePresignRequest
+    Response: EmailImagePresignResponse
+  }
+
+  'POST /v1/outreach/email/:id/test': {
+    Request: {}
+    Response: EmailTestSendResponse
+  }
+
+  // Public pages behind the links in outreach email (no login). The
+  // unsubscribe token rides in the query because it is too long for a path.
+  'GET /v1/email/unsubscribe': {
+    Request: { t: string }
+    Response: EmailUnsubscribeState
+  }
+
+  'POST /v1/email/unsubscribe': {
+    Request: EmailTokenRequest
+    Response: EmailUnsubscribeState
+  }
+
+  'POST /v1/email/unsubscribe/undo': {
+    Request: EmailTokenRequest
+    Response: EmailUnsubscribeState
+  }
+
+  'GET /v1/email/forward-confirm/:token': {
+    Request: {}
+    Response: EmailForwardConfirmState
+  }
+
+  'POST /v1/email/forward-confirm': {
+    Request: EmailTokenRequest
+    Response: EmailForwardConfirmState
+  }
+
+  // Serve email: the same routes, scoped to the elected office.
+  'POST /v1/outreach/serve/email/audience-counts': {
+    Request: EmailAudienceCountsRequest
+    Response: EmailAudienceCountsResponse
+  }
+
+  'GET /v1/outreach/serve/email/sender': {
+    Request: {}
+    Response: EmailSender
+  }
+
+  'PATCH /v1/outreach/serve/email/sender': {
+    Request: EmailSenderUpdate
+    Response: EmailSender
+  }
+
+  'POST /v1/outreach/serve/email': {
+    Request: EmailDraftSave
+    Response: EmailDraft
+  }
+
+  'GET /v1/outreach/serve/email/:id': {
+    Request: {}
+    Response: EmailSend
+  }
+
+  // An office has no campaign, so its email drafts can't go through
+  // DELETE /v1/outreach/:id. Same 404 and 409 rules.
+  'DELETE /v1/outreach/serve/email/:id': {
+    Request: {}
+    Response: undefined
+  }
+
+  'POST /v1/outreach/serve/email/:id/confirm': {
+    Request: EmailConfirmRequest
+    Response: EmailConfirmResponse
+  }
+
+  'POST /v1/outreach/serve/email/:id/cancel': {
+    Request: {}
+    Response: EmailSend
+  }
+
+  'POST /v1/outreach/serve/email/draft': {
+    Request: EmailAiDraftRequest
+    Response: EmailAiDraftResponse
+  }
+
+  'POST /v1/outreach/serve/email/preview': {
+    Request: EmailPreviewRequest
+    Response: EmailPreviewResponse
+  }
+
+  'POST /v1/outreach/serve/email/images/presign': {
+    Request: EmailImagePresignRequest
+    Response: EmailImagePresignResponse
+  }
+
+  'POST /v1/outreach/serve/email/:id/test': {
+    Request: {}
+    Response: EmailTestSendResponse
+  }
+
+  // Serve self-serve polls, behind `serve-self-serve-polls`. The draft
+  // returns only the question: the greeting and opt-out line are composed by
+  // the create. The create writes the pending_payment row the SERVE_TEXT
+  // checkout then bills.
+  'POST /v1/outreach/serve/poll/draft': {
+    Request: ServePollDraftRequest
+    Response: ServePollDraftResponse
+  }
+
+  'POST /v1/outreach/serve/poll': {
+    Request: ServePollCreate
+    Response: ServePollCreateResponse
+  }
+
   // Persists the social campaign atomically (spine row + satellite +
   // assets). Response is the created row so the hub updates without a
   // refetch.
@@ -468,6 +775,23 @@ export type APIEndpoints = {
   'POST /v1/outreach/serve/social': {
     Request: ServeSocialSaveRequest
     Response: OutreachDetail
+  }
+
+  // An official's saved social and phone banking drafts: org-scoped with no
+  // campaign, never capped. 404 for a row that isn't this org's Serve draft.
+  'POST /v1/outreach/serve/drafts': {
+    Request: CreateOutreachDraftRequest
+    Response: OutreachDetail
+  }
+
+  'PUT /v1/outreach/serve/drafts/:id': {
+    Request: UpdateOutreachDraftRequest
+    Response: OutreachDetail
+  }
+
+  'DELETE /v1/outreach/serve/drafts/:id': {
+    Request: {}
+    Response: undefined
   }
 
   // Serve's org-scoped list/detail reads (ENG-10970): siblings of
@@ -500,8 +824,35 @@ export type APIEndpoints = {
   // `total` is every reply on the send, so "Show all {n} responses" can name
   // a number it has not fetched.
   'GET /v1/outreach/serve/:id/replies': {
-    Request: { limit?: number; offset?: number }
+    Request: {
+      limit?: number
+      offset?: number
+      // Poll results: narrow to one theme, or to the replies no theme took.
+      themeId?: string
+      nonClustered?: boolean
+      filter?: SmsOutreachRepliesFilter
+    }
     Response: SmsOutreachReplies
+  }
+
+  // Serve poll results (ENG-11288): counts, confidence, themes and the
+  // expansions the official has paid for. Confidence is the server's call.
+  'GET /v1/outreach/serve/:id/poll-results': {
+    Request: {}
+    Response: PollResults
+  }
+
+  // The session user's own favourite and read marks on one reply.
+  'PUT /v1/outreach/serve/:id/replies/:replyId/flags': {
+    Request: ReplyFlagUpdate
+    Response: ReplyFlag
+  }
+
+  // Gather more feedback (ENG-11287): writes a pending_payment expansion the
+  // checkout then pays for by `expansionId`.
+  'POST /v1/outreach/serve/poll/:id/expansions': {
+    Request: ServePollExpansionCreate
+    Response: ServePollExpansionCreateResponse
   }
 
   // Team-accounts (ENG-11048/ENG-11053): the caller's own assignment rows
@@ -540,6 +891,13 @@ export type APIEndpoints = {
   // typed the way `POST /v1/door-knocking/address-preview` types the same
   // unsaved-draft grammar, since the schema lives in gp-api; the response is
   // a contracts schema. 502 on model failure.
+  //
+  // `communityInputQuestion` rides both this and the Serve sibling below, for
+  // the one purpose that asks a question (Win's "Hear from voters", Serve's
+  // community input). The question is what the effort exists to ask, so the
+  // talking points are written to put it to the resident rather than a
+  // generic what-matters-to-you question. Sent rather than read server-side because
+  // the turf does not exist at draft time; refused on any other purpose.
   'POST /v1/outreach/door-knocking/draft': {
     Request: {
       purpose: DoorKnockingTalkingPointsPurpose
@@ -547,6 +905,7 @@ export type APIEndpoints = {
       currentDraft?: string
       previousDraft?: string
       instructions?: string
+      communityInputQuestion?: string
       event?: OutreachEventDetails
     }
     Response: DoorKnockingTalkingPointsDraftResponse
@@ -559,6 +918,7 @@ export type APIEndpoints = {
       currentDraft?: string
       previousDraft?: string
       instructions?: string
+      communityInputQuestion?: string
       event?: OutreachEventDetails
     }
     Response: DoorKnockingTalkingPointsDraftResponse
@@ -604,6 +964,26 @@ export type APIEndpoints = {
     Response: RobocallDraftCreateResponse
   }
 
+  'POST /v1/outreach/holds/card-intent': {
+    Request: Record<string, never>
+    Response: PaymentHoldCardIntentResponse
+  }
+
+  'POST /v1/outreach/holds/:outreachId/card': {
+    Request: PaymentHoldCardRequest
+    Response: PaymentHoldCardResponse
+  }
+
+  'POST /v1/outreach/serve/holds/card-intent': {
+    Request: Record<string, never>
+    Response: PaymentHoldCardIntentResponse
+  }
+
+  'POST /v1/outreach/serve/holds/:outreachId/card': {
+    Request: PaymentHoldCardRequest
+    Response: PaymentHoldCardResponse
+  }
+
   // Vaults the card off-session: returns a Stripe SetupIntent clientSecret the
   // pay step mounts a Payment Element against, plus the Stripe customerId.
   // Pro-gated. Empty request body.
@@ -626,6 +1006,11 @@ export type APIEndpoints = {
   'POST /v1/outreach/robocall/:outreachId/promo': {
     Request: RobocallPromoApplyRequest
     Response: RobocallPromoStateResponse
+  }
+
+  'POST /v1/outreach/robocall/:outreachId/return-to-draft': {
+    Request: {}
+    Response: RobocallReturnToDraftResponse
   }
 
   'DELETE /v1/outreach/robocall/:outreachId/promo': {
@@ -808,6 +1193,11 @@ export type APIEndpoints = {
     Response: CampaignVersions
   }
 
+  'GET /v1/campaigns/mine/voter-contacts': {
+    Request: {}
+    Response: CampaignVoterContacts
+  }
+
   'GET /v1/campaigns/mine/story': {
     Request: {}
     Response: CampaignStory
@@ -943,6 +1333,28 @@ export type APIEndpoints = {
     Response: CampaignTrackerTask
   }
 
+  'PUT /v1/campaigns/tracker-tasks/skip/:id': {
+    Request: { id: string; reason: TrackerTaskSkipReason }
+    Response: CampaignTrackerTask
+  }
+
+  'DELETE /v1/campaigns/tracker-tasks/skip/:id': {
+    Request: { id: string }
+    Response: CampaignTrackerTask
+  }
+
+  // Moves a task to a day the candidate picks (YYYY-MM-DD). gp-api refuses
+  // tasks dated by the election, done tasks, past days, sends under 48 hours
+  // out and days after Election Day.
+  'PUT /v1/campaigns/tracker-tasks/reschedule/:id': {
+    Request: {
+      id: string
+      date: string
+      source?: 'campaign_plan' | 'campaign_manager'
+    }
+    Response: CampaignTrackerTask
+  }
+
   // Manual generation override, non-prod only (gp-api 404s it in prod). Fire to
   // dispatch a tracker run for the current campaign on demand.
   'POST /v1/campaigns/tracker-tasks/generate': {
@@ -957,7 +1369,7 @@ export type APIEndpoints = {
 
   'GET /v1/elected-office/mine': {
     Request: {}
-    Response: ElectedOffice[]
+    Response: MyElectedOffice[]
   }
 
   'POST /v1/elected-office': {
@@ -994,12 +1406,32 @@ export type APIEndpoints = {
     Response: void
   }
 
+  'PUT /v1/dashboard/cards/:id/complete': {
+    Request: {}
+    Response: void
+  }
+
+  'PUT /v1/dashboard/cards/:id/snooze': {
+    Request: {}
+    Response: void
+  }
+
+  'PUT /v1/dashboard/cards/:id/restore': {
+    Request: {}
+    Response: void
+  }
+
   'GET /v1/dashboard/onboarding-cards': {
     Request: {}
     Response: OnboardingCardsResponse
   }
 
   'PUT /v1/dashboard/onboarding-cards/:key/skip': {
+    Request: {}
+    Response: void
+  }
+
+  'PUT /v1/dashboard/onboarding-cards/:key/complete': {
     Request: {}
     Response: void
   }
@@ -1157,6 +1589,16 @@ export type APIEndpoints = {
     Response: Priority
   }
 
+  'GET /v1/priorities/onboarding': {
+    Request: {}
+    Response: OnboardingPriorityOptions
+  }
+
+  'PUT /v1/priorities/onboarding': {
+    Request: SetOnboardingPrioritiesInput
+    Response: void
+  }
+
   'GET /v1/priorities/:id': {
     Request: {}
     Response: Priority
@@ -1181,16 +1623,27 @@ export type APIEndpoints = {
     }
   }
 
-  // A proposal key names the outreach a chat card WOULD create. A 404 is the
-  // normal "not sent yet" answer, and the PUT is an idempotent create, so a
-  // double click cannot send twice.
-  'GET /v1/outreach/by-proposal-key/:proposalKey': {
+  'GET /v1/priorities/:id/results': {
     Request: {}
-    Response: OutreachDetail
+    Response: PriorityResults
   }
 
-  'PUT /v1/outreach/by-proposal-key/:proposalKey': {
-    Request: Omit<OutreachProposal, 'proposalKey'> & { priorityId?: string }
+  // Words only, no person details. 404 with serve-citizen-panels off.
+  'GET /v1/priorities/:id/results/themes/:themeId/comments': {
+    Request: {}
+    Response: PriorityThemeComments
+  }
+
+  // 404 with serve-citizen-panels off.
+  'GET /v1/priorities/:id/read-status': {
+    Request: {}
+    Response: PriorityReadStatus
+  }
+
+  // A proposal key names the outreach a chat card WOULD create. A 404 is the
+  // normal "not sent yet" answer.
+  'GET /v1/outreach/by-proposal-key/:proposalKey': {
+    Request: {}
     Response: OutreachDetail
   }
 
@@ -1341,13 +1794,19 @@ export type APIEndpoints = {
 
   // `geoPoly` narrows the saved list by a drawn boundary. Null clears one; on
   // the PUT, omitting it keeps whatever the row already holds, like every
-  // other key of this partial update.
+  // other key of this partial update. `geoPolyLabels` names and colours each
+  // part, aligned by index, and is only read beside `geoPoly`.
+  // `unreachedAreaOfPriorityId` has gp-api draw the boundary instead: the
+  // parts of the district that priority's answers have barely reached.
   'POST /v1/voters/voter-file/filter': {
     Request: {
       name?: string
       activityConditions?: ActivityConditionInput[]
       supportStatus?: SupportStatusRollup[]
+      contactUploadIds?: string[]
       geoPoly?: GeoJsonShape | null
+      geoPolyLabels?: GeoShapeLabels | null
+      unreachedAreaOfPriorityId?: string
     } & Record<string, unknown>
     Response: SegmentResponse
   }
@@ -1356,8 +1815,16 @@ export type APIEndpoints = {
       name?: string
       activityConditions?: ActivityConditionInput[]
       supportStatus?: SupportStatusRollup[]
+      contactUploadIds?: string[]
       geoPoly?: GeoJsonShape | null
+      geoPolyLabels?: GeoShapeLabels | null
     } & Record<string, unknown>
+    Response: SegmentResponse
+  }
+  // The list a chat card created, by the key the card derives. 404 means
+  // the card has not been pressed yet.
+  'GET /v1/voters/voter-file/filter/by-proposal-key/:proposalKey': {
+    Request: { proposalKey: string }
     Response: SegmentResponse
   }
   'GET /v1/voters/voter-file/filters': {
@@ -1374,6 +1841,13 @@ export type APIEndpoints = {
       variant?: RecommendedListVariant
     }
     Response: RecommendedListsResponse
+  }
+  // Whether the campaign gets the free election-eve robocall right now, and
+  // the size of its offer list. The first call for an eligible campaign
+  // assigns its precincts.
+  'GET /v1/campaigns/mine/robocall-offer': {
+    Request: {}
+    Response: RobocallFreeOfferResponse
   }
   'DELETE /v1/voters/voter-file/filter/:id': {
     Request: {}
@@ -1397,6 +1871,43 @@ export type APIEndpoints = {
     Request: UpdateFollowUpInput
     Response: FollowUpStatusResponse
   }
+  'PATCH /v1/contacts/:personId/civic-panel': {
+    Request: UpdateCivicPanelInput
+    Response: CivicPanelStatusResponse
+  }
+  // Serve's civic panel as a whole. 404s with serve-citizen-panels off and
+  // 400s for a Win org.
+  'GET /v1/contacts/civic-panel': {
+    Request: {}
+    Response: CivicPanelSummary
+  }
+  // The panel GoodParty builds for the office. GET is { panel: null } before
+  // the official approves; POST approves the invite in their name.
+  'GET /v1/contacts/civic-panel/managed': {
+    Request: {}
+    Response: ManagedCivicPanelResponse
+  }
+  'POST /v1/contacts/civic-panel/managed': {
+    Request: ApproveManagedCivicPanelInput
+    Response: ManagedCivicPanelResponse
+  }
+  'PATCH /v1/contacts/civic-panel/managed': {
+    Request: UpdateManagedCivicPanelInput
+    Response: ManagedCivicPanelResponse
+  }
+  // A list of a group still short of its civic panel seats that a text
+  // cannot reach, for door knocking or phone banking. 422 when nobody is
+  // left to reach that way.
+  // The short groups the Chief of Staff offers once a managed civic panel
+  // is exhausted, each with the one way that reaches the most of it.
+  'GET /v1/contacts/civic-panel/reach-options': {
+    Request: {}
+    Response: CivicPanelReachOptions
+  }
+  'POST /v1/contacts/civic-panel/reach-lists': {
+    Request: CreateCivicPanelReachListInput
+    Response: CivicPanelReachList
+  }
   'GET /v1/contacts/:id': {
     Request: {}
     Response: Person
@@ -1405,6 +1916,7 @@ export type APIEndpoints = {
     Request: {
       activityConditions?: ActivityConditionInput[]
       supportStatus?: SupportStatusRollup[]
+      contactUploadIds?: string[]
     } & Record<string, unknown>
     Response: { count: number }
   }
@@ -1508,6 +2020,11 @@ export type APIEndpoints = {
     Request: {}
     Response: DoorKnockingTurf[]
   }
+  // The campaign's outcomes across every turf, counted by door.
+  'GET /v1/door-knocking/campaigns/:anchorId/results': {
+    Request: {}
+    Response: DoorKnockingCampaignResults
+  }
   // One turf, org-scoped and NOT surface-scoped — which is what the two print
   // surfaces need it for. They hold an id they already fetched a route with,
   // so the rail's surface filter would only be able to hide a list they are
@@ -1575,16 +2092,18 @@ export type APIEndpoints = {
     Request: {}
     Response: DoorKnockingRoutePayload
   }
-  // ADR 0010. The exact in-ring audience for a shape being drawn, addresses
-  // included — the knock's own evaluation without the billed vendor call. The
-  // filter half of the request is the same unsaved-draft grammar
-  // `POST /v1/voters/voter-file/filter` takes (no filter row exists yet at
-  // draw time), so it is typed here the way that endpoint is rather than
-  // restated as a contract; the response is a contracts schema.
+  // Draw-time address preview. The exact in-ring audience for a shape being
+  // drawn, addresses included — the knock's own evaluation without the
+  // billed vendor call. The filter half of the request is the same
+  // unsaved-draft grammar `POST /v1/voters/voter-file/filter` takes (no
+  // filter row exists yet at draw time), so it is typed here the way that
+  // endpoint is rather than restated as a contract; the response is a
+  // contracts schema.
   'POST /v1/door-knocking/address-preview': {
     Request: {
       geoPoly: GeoJsonPolygon
       filters: Record<string, unknown>
+      voterFileFilterId?: number
     }
     Response: DoorKnockingAddressPreviewResponse
   }
@@ -1600,23 +2119,71 @@ export type APIEndpoints = {
     Request: RecordDoorKnockInteraction
     Response: RecordDoorKnockInteractionResponse
   }
-  // ADR 0007. Separate from the interaction write because a do-not-knock is
+  // Do-not-knock. Separate from the interaction write because a do-not-knock is
   // recordable with no outcome to log, and reversible on its own.
   'POST /v1/door-knocking/do-not-knock': {
     Request: SetDoNotKnock
     Response: SetDoNotKnockResponse
   }
-  // ADR 0008. The reason behind a `not_a_voter` outcome, asked as a follow-up
-  // and written separately: the interaction row is replay-idempotent on
-  // clientKey, so a correction made on a later visit could never reach it.
+  // Not-a-voter. The reason behind a `not_a_voter` outcome, asked as a
+  // follow-up and written separately: the interaction row is replay-idempotent
+  // on clientKey, so a correction made on a later visit could never reach it.
   'POST /v1/door-knocking/not-a-voter': {
     Request: SetNotAVoter
     Response: SetNotAVoterResponse
   }
+  // Serve issue capture. Separate from the interaction write because the
+  // knock has to save first — the memo resolves its knock by the clientKey
+  // that write persisted — and because a dead-zone failure here must never
+  // cost the canvasser the knock they already logged.
+  'POST /v1/constituent-feedback': {
+    Request: RecordConstituentFeedback
+    Response: RecordConstituentFeedbackResponse
+  }
+  'PATCH /v1/constituent-feedback/:id/confirm': {
+    Request: ConfirmConstituentFeedback
+    Response: ConstituentFeedbackRecord
+  }
+  'GET /v1/constituent-feedback': {
+    Request: { personId: string }
+    Response: ConstituentFeedbackListResponse
+  }
+  // Offline memos. Where the phone puts a recording it held with no signal;
+  // the memo then posts the key to POST /v1/constituent-feedback in place of
+  // a transcript.
+  'POST /v1/constituent-feedback/audio-upload-url': {
+    Request: AudioUploadUrlRequest
+    Response: AudioUploadUrlResponse
+  }
+  // The effort's report: what the "What we heard" page renders, and what
+  // the turf and phone entry rows read their two counts from.
+  'GET /v1/constituent-feedback/efforts/:outreachId/report': {
+    Request: {}
+    Response: FeedbackReportResponse
+  }
+  // 422 `{ confirmed, required }` under the floor, 429 inside the cooldown,
+  // 409 while a run is in flight.
+  'POST /v1/constituent-feedback/efforts/:outreachId/synthesize': {
+    Request: {}
+    Response: SynthesisRun
+  }
+  'GET /v1/constituent-feedback/themes/:id': {
+    Request: {}
+    Response: FeedbackThemeDetail
+  }
+  // Owner and manager only: a volunteer gets 403.
+  'GET /v1/constituent-feedback/tags': {
+    Request: { status?: IssueTagStatus }
+    Response: IssueTagListResponse
+  }
+  'PATCH /v1/constituent-feedback/tags/:id': {
+    Request: UpdateIssueTag
+    Response: IssueTag
+  }
   'GET /v1/contacts/list-detail': {
     // Omitted segment = the universe row's detail (ENG-10778): the whole
-    // unfiltered district.
-    Request: { segment?: number }
+    // unfiltered district. 'civicPanel' = Serve's built-in panel list.
+    Request: { segment?: number | typeof CIVIC_PANEL_SEGMENT }
     Response: ListDetailContactsResponse
   }
   // The same payload for a filter that has not been saved (a recommended
@@ -1663,6 +2230,58 @@ export type APIEndpoints = {
   'GET /v1/contact-engagement/:id/activities': {
     Request: { take?: number; after?: string; lalVoterId?: string }
     Response: GetIndividualActivitiesResponse
+  }
+  'GET /v1/contact-engagement/:id/priority-answers': {
+    Request: {}
+    Response: GetPersonPriorityAnswersResponse
+  }
+
+  // Import contacts (Serve, behind serve-import-contacts). The file never goes
+  // through /api: presign creates the upload, the browser PUTs the file to the
+  // returned URL, then confirms it landed.
+  'POST /v1/contact-uploads/presign': {
+    Request: PresignContactUploadFile
+    Response: PresignContactUploadFileResponse
+  }
+  'POST /v1/contact-uploads/:id/uploaded': {
+    Request: {}
+    Response: ContactUpload
+  }
+  'GET /v1/contact-uploads': {
+    Request: {}
+    Response: ListContactUploadsResponse
+  }
+  'GET /v1/contact-uploads/:id': {
+    Request: {}
+    Response: ContactUpload
+  }
+  'GET /v1/contact-uploads/:id/rows': {
+    Request: ListContactUploadRowsQuery
+    Response: ListContactUploadRowsResponse
+  }
+  'PUT /v1/contact-uploads/:id/rows/:rowId/match': {
+    Request: SetContactUploadRowMatch
+    Response: ContactUpload
+  }
+  'POST /v1/contact-uploads/:id/accept-suggested': {
+    Request: {}
+    Response: AcceptSuggestedMatchesResponse
+  }
+  'POST /v1/contact-uploads/:id/retry': {
+    Request: {}
+    Response: ContactUpload
+  }
+  'GET /v1/contact-uploads/:id/undo-preview': {
+    Request: {}
+    Response: ContactUploadUndoPreview
+  }
+  'DELETE /v1/contact-uploads/:id': {
+    Request: {}
+    Response: void
+  }
+  'GET /v1/contacts/:personId/sources': {
+    Request: {}
+    Response: ContactSourcesResponse
   }
 
   'GET /v1/meetings': {
@@ -1792,12 +2411,10 @@ export type APIEndpoints = {
     Response: Race
   }
 
-  // Briefing chat routes — cross-repo contract with gp-api PR #1607.
-  // Request/response shapes mirror gp-api's createBriefingChatSchema,
-  // getConversationResponseSchema, and sendMessageSchema. SSE message
-  // streaming is intentionally not modeled here because clientRequest
-  // can't consume an SSE body — see chat-api.ts streamMessage for the
-  // raw fetch path.
+  // The annotation-keyed half of briefing chat. Turns and history are
+  // conversation-keyed and go through the shared `/v1/chats/:id` routes (see
+  // app/dashboard/shared/agent-chat/chatClient.ts); SSE streaming is not
+  // modeled here because clientRequest can't consume an SSE body.
   'POST /v1/briefing-chats': {
     Request: {
       meetingDate: string
@@ -1806,13 +2423,6 @@ export type APIEndpoints = {
     Response: {
       annotationId: string
       conversationId: string
-    }
-  }
-  'GET /v1/briefing-chats/:annotationId': {
-    Request: {}
-    Response: {
-      conversationId: string
-      messages: ChatMessage[]
     }
   }
   'DELETE /v1/briefing-chats/:annotationId': {
@@ -1843,6 +2453,14 @@ export type APIEndpoints = {
   'GET /v1/payments/purchase/pro-receipt': {
     Request: {}
     Response: ProReceipt
+  }
+
+  // The plan success screen's "Your receipt", amounts in CENTS. 404 when the
+  // campaign has no paid plan purchase. Card fields and receiptUrl are null
+  // when a promo code covered the plan in full.
+  'GET /v1/payments/purchase/plan-receipt': {
+    Request: {}
+    Response: PlanReceipt
   }
 
   'GET /v1/community-issues': {
@@ -1937,6 +2555,11 @@ export type APIEndpoints = {
         title: string
       }>
     }
+  }
+
+  'POST /v1/community-issues/onboarding': {
+    Request: {}
+    Response: { queued: boolean }
   }
 
   // Self-serve landing catch-up: called client-side after landing on the
@@ -2074,6 +2697,44 @@ export type APIEndpoints = {
   'DELETE /v1/phone-banking/lists/:id': {
     Request: {}
     Response: void
+  }
+
+  // Races by zip — election-api via gp-api proxy. Filters to general-election
+  // races; callers that want only future races pass timeframe: 'future'.
+  'GET /v1/elections/races-by-year': {
+    Request: {
+      zipcode: string
+      timeframe: 'future' | 'past' | 'all'
+    }
+    Response: Race[]
+  }
+
+  // Test mode — staff-only endpoints gated by TestModeGuard on gp-api.
+  // /access is the exception: any session may ask, and it answers with the
+  // guard's own check.
+  'GET /v1/test-mode/access': {
+    Request: {}
+    Response: TestModeAccess
+  }
+
+  'GET /v1/test-mode': {
+    Request: {}
+    Response: TestModeState
+  }
+
+  'POST /v1/test-mode/organizations': {
+    Request: CreateTestOrganizationRequest
+    Response: TestModeState
+  }
+
+  'POST /v1/test-mode/apply': {
+    Request: ApplyTestModeRequest
+    Response: TestModeState
+  }
+
+  'DELETE /v1/test-mode/organizations/:slug': {
+    Request: {}
+    Response: TestModeState
   }
 }
 
@@ -2608,6 +3269,7 @@ export type PendingInvite = {
 export type TeamResponse = {
   members: TeamMember[]
   pendingInvites: PendingInvite[]
+  invites?: { allowed: boolean; reason: InviteBlockReason | null }
 }
 
 export type InviteMemberResponse =
@@ -2700,10 +3362,22 @@ export type ElectedOffice = {
   onboardingStep: string | null
   // The campaign this office was created from, when the holder reached office by
   // winning a GoodParty.org campaign (the "I won" flow). Null for a net-new serve
-  // lead (sales/magic-link/BallotReady) who was never a candidate. Marks a
-  // win-origin official who already onboarded as a candidate, so post-auth
-  // routing must NOT send them into serve onboarding for a missing term/date.
+  // lead (sales/magic-link/BallotReady) who was never a candidate. Sign-in
+  // routing never sends a win-origin office into serve onboarding; the
+  // dashboard does for a Pro campaign, while its onboardingCompletedAt is
+  // still null.
   campaignId: number | null
+}
+
+// `GET /v1/elected-office/mine` adds whether the office's linked Win campaign
+// gave it issues they ran on, which the Serve onboarding priorities step shows,
+// whether that campaign was ever Pro, which DashboardLayout needs to send an
+// unfinished winner back to Serve onboarding, and whether the office is only
+// prepared ahead of a result, which Serve onboarding sends to report instead.
+export type MyElectedOffice = ElectedOffice & {
+  hasWinIssues: boolean
+  campaignWasEverPro: boolean
+  prepared: boolean
 }
 
 export type ElectedOfficeInput = {

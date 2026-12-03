@@ -2,6 +2,7 @@ import { GLOBAL_ALERTS } from '../alerts'
 import { RecordingRule } from './alerts.types'
 import { routeErrorAlerts } from './route-alerts'
 import { DOOR_KNOCKING_SPEND_RECORDING_RULE } from './door-knocking-spend'
+import { FRONTEND_ERROR_ALERTS } from './frontend-error-alerts'
 
 const LOKI_DATASOURCE_UID = 'grafanacloud-logs'
 
@@ -10,9 +11,9 @@ const LOKI_DATASOURCE_UID = 'grafanacloud-logs'
  * alert rule.
  *
  * WHY THEY ARE ENUMERATED IN ONE PLACE, and why the enumeration is checked. A
- * Loki-backed rule re-reads its whole fetch window on every evaluation, and
- * only the stream selector and that window decide the bytes — so a rule's daily
- * read volume, as a multiple of what we ingest, is exactly `window ÷ interval`.
+ * Loki-backed rule re-reads its range vectors on every evaluation, and only the
+ * stream selector and those vectors decide the bytes, so a rule's daily read
+ * volume, as a multiple of the stream, is the sum of its vectors ÷ interval.
  * The plan includes log queries up to 100x ingest, and that allowance is
  * shared: by every rule, by both environments, and by whatever a human types
  * into Explore. A limit that is only ever applied one rule at a time therefore
@@ -141,4 +142,5 @@ export const recordingRuleExpression = (
 export const provisionedAlertSlugs = (): string[] => [
   ...GLOBAL_ALERTS.map((alert) => alert.slug),
   ...routeErrorAlerts().map((alert) => alert.slug),
+  ...FRONTEND_ERROR_ALERTS.map((alert) => alert.slug),
 ]

@@ -56,8 +56,8 @@ Its values are the canonical `TaskChannelSchema`
 outreach event and a campaign-tracker task join on one value.
 `outreachChannel()` in `app/dashboard/outreach/util/outreachAnalytics.ts` is the
 whole cross-walk from `OutreachType`, and it exists because the two vocabularies
-disagree in four places: `p2p` → `text`, `nativeDoorKnocking` → `doorKnocking`,
-`nativePhoneBanking` → `phoneBanking`, `events` → `event`.
+disagree in five places: `p2p` → `text`, `nativeDoorKnocking` → `doorKnocking`,
+`nativePhoneBanking` → `phoneBanking`, `events` → `event`, `poll` → `text`.
 
 | `medium`       | Fanout      | Completion fires when                           | `recipientCount` | `price`  |
 | -------------- | ----------- | ----------------------------------------------- | ---------------- | -------- |
@@ -67,12 +67,37 @@ disagree in four places: `p2p` → `text`, `nativeDoorKnocking` → `doorKnockin
 | `doorKnocking` | one-to-one  | a turf is completed (`turfLifecycle.ts`)        | required†        | omitted  |
 | `phoneBanking` | one-to-one  | the last entry in a call list is called         | required†        | omitted  |
 | `directMail`   | one-to-many | the manual log modal submits                    | required         | omitted  |
+| `email`        | one-to-many | confirm takes the card (`EmailFlow`)            | required         | required |
 | `event`        | one-to-many | the manual log modal submits                    | required         | omitted  |
 | `awareness`    | —           | no outreach surface; tracker-only               | n/a              | n/a      |
 | `general`      | —           | no outreach surface; tracker-only               | n/a              | n/a      |
 
 † On a one-to-one channel it is the people actually contacted when the list
 finished, not the list size.
+
+**A Serve poll is `medium: text`.** A poll is an SMS send, so it counts
+wherever a text does, and `outreachType: 'poll'` is what tells it apart: a
+chart of plain texts filters it out, a chart of polls filters on it. Its
+Completed fires when the poll's payment settles (`PollFlow`) and carries the
+setup choices below. A poll fires no `Outreach - Campaign Created`: gp-api's
+`Polls - Poll Created` covers that moment, and fires on each re-entry to
+review, so it counts drafts rather than sends.
+
+**An email Completed fires at the moment gp-api fires `Email - Send
+Completed`**: confirm moved the send out of draft with the card held, paid
+now or scheduled. Its `recipientCount` is the cap confirm froze (the people
+it will actually go to, not the whole audience), `price` the frozen cap's
+price, and `sendDate` the scheduled day, or the confirm day for a send-now.
+A declined card or an abandoned draft fires nothing. Email has no campaign
+name, so `campaignName` is omitted. `Email - Send Completed` keeps firing
+beside it and lands in Amplitude like any other event, but the activation
+metrics (`win_activated_users`, `activated_serve_users`) count only Created
+and Completed, so this is what counts email toward Win and Serve activation.
+
+**`email` is a value on `TaskChannelSchema`** for the same reason as
+`socialMedia` below: analytics needed an honest value, and `general` would
+have hidden email inside the tracker-only bucket. No tracker task carries it
+yet.
 
 **`socialMedia` is a new value on `TaskChannelSchema`.** The enum had no social
 value: the three social tracker tasks (`schedule-social-posts`,
@@ -184,22 +209,74 @@ different features and their `channel` is not an outreach channel.
 
 The campaign reached voters. One event, every channel.
 
-| Property             | Type                                    | Required                                                                            |
-| -------------------- | --------------------------------------- | ----------------------------------------------------------------------------------- |
-| `medium`             | `TaskChannel`                           | always                                                                              |
-| `fanout`             | `'one-to-many' \| 'one-to-one'`         | always                                                                              |
-| `product`            | `'win' \| 'serve'`                      | always                                                                              |
-| `recipientCount`     | number                                  | always **except** `socialMedia`, where it is omitted entirely (never 0, never null) |
-| `voterContacts`      | number                                  | mirrors `recipientCount` exactly, including its omission                            |
-| `sendDate`           | ISO date `YYYY-MM-DD`                   | always                                                                              |
-| `price`              | number (dollars actually paid)          | paid channels only; **omitted** on social, phone banking and door knocking          |
-| `outreachCampaignId` | number                                  | when the client holds the envelope id                                               |
-| `listId`             | number                                  | the parent list — the turf, the call list, or the audience list                     |
-| `trackerTaskId`      | string (cuid)                           | when launched from a tracker task                                                   |
-| `phase`              | `preLaunch \| launch \| active \| gotv` | with `trackerTaskId`, never alone                                                   |
-| `audienceSource`     | `'recommended' \| 'savedList'`          | when the audience step ran                                                          |
-| `campaignName`       | string                                  | the name the candidate gave it; **omitted** where nothing is named                  |
-| `method`             | `'manual' \| 'turf' \| 'campaign'`      | on the paths that need disambiguating                                               |
+| Property               | Type                                                                          | Required                                                                            |
+| ---------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `medium`               | `TaskChannel`                                                                 | always                                                                              |
+| `fanout`               | `'one-to-many' \| 'one-to-one'`                                               | always                                                                              |
+| `product`              | `'win' \| 'serve'`                                                            | always                                                                              |
+| `recipientCount`       | number                                                                        | always **except** `socialMedia`, where it is omitted entirely (never 0, never null) |
+| `voterContacts`        | number                                                                        | mirrors `recipientCount` exactly, including its omission                            |
+| `sendDate`             | ISO date `YYYY-MM-DD`                                                         | always                                                                              |
+| `price`                | number (dollars actually paid)                                                | paid channels only; **omitted** on social, phone banking and door knocking          |
+| `outreachCampaignId`   | number                                                                        | when the client holds the envelope id                                               |
+| `listId`               | number                                                                        | the parent list — the turf, the call list, or the audience list                     |
+| `trackerTaskId`        | string (cuid)                                                                 | when launched from a tracker task                                                   |
+| `phase`                | `preLaunch \| launch \| active \| gotv`                                       | with `trackerTaskId`, never alone                                                   |
+| `audienceSource`       | `'recommended' \| 'savedList' \| 'sample'`                                    | when the audience step ran; `sample` is a poll's random sample. See below           |
+| `campaignName`         | string                                                                        | the name the candidate gave it; **omitted** where nothing is named                  |
+| `method`               | `'manual' \| 'turf' \| 'campaign'`                                            | on the paths that need disambiguating                                               |
+| `purpose`              | purpose slug (`introduce_myself`, `build_citizens_panel`, `report_back`, ...) | every channel's Created and Completed, when the picker set one                      |
+| `priorityId`           | string (cuid)                                                                 | when a priority's chat card opened the flow                                         |
+| `asksToJoinCivicPanel` | boolean                                                                       | Serve texts only                                                                    |
+| `launchSource`         | agent surface slug, below                                                     | when an agent surface launched it; never on robocall                                |
+| `outreachType`         | `'poll'`                                                                      | Serve polls only; omitted on every other send                                       |
+
+`audienceSource` comes from `useOutreachAudience`, which remembers the list a
+recommendation became. Before DATA-2307 (2026-11) text, robocall, phone banking
+and polls read `savedList` for nearly every recommended list, because a saved
+recommendation is selected as a plain list; only door knocking reported
+`recommended`. For earlier rows, join `listId` to `voter_file_filter.recommended_variant`.
+A list built inside the flow still reads `savedList`; its `List Created` event
+(`source: outreachBuilder`, same `listId`) says it was made there.
+
+A poll's Completed also carries what the official picked while setting it up.
+These are poll-only and sit beside the shared properties, not in
+`outreachEventProps`:
+
+| Property         | Type                                    | Notes                                                                                          |
+| ---------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `pollTopic`      | `PollTopic` slug, or `custom`           | always                                                                                         |
+| `pollTone`       | `Neutral \| Warm \| Direct \| Friendly` | only when the AI drafted the question; the official's own words have no tone                   |
+| `sampleSize`     | number                                  | when `audienceSource` is `sample`; a list sends `listId` instead                               |
+| `questionSource` | `'ai' \| 'ai_edited' \| 'own'`          | the sent question is the AI's last words as they were, edited from them, or the official's own |
+| `hasImage`       | boolean                                 | always                                                                                         |
+| `biasOverridden` | boolean                                 | the bias check flagged the question and it was sent anyway                                     |
+
+An SMS Completed (Win and Serve) also says whose words went out. Like the
+poll's, these sit beside the shared properties, not in `outreachEventProps`:
+
+| Property            | Type                                                                       | Notes                                                                                                                                                                                                                                                                                                                     |
+| ------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `messageSource`     | `'ai' \| 'ai_edited' \| 'seeded' \| 'seeded_edited' \| 'resumed' \| 'own'` | the sent text is the AI's last draft as it was, edited from it, a carried-in message (chat card, task, Know Your Opponent) as it was or edited, a saved draft resumed, or the candidate's own                                                                                                                             |
+| `usedImproveWithAi` | boolean                                                                    | Improve with AI ran at least once, a tone pill on the candidate's own words included                                                                                                                                                                                                                                      |
+| `draftTemplate`     | string                                                                     | Win, when the text started from an AI draft (not a resumed one): the template that draft used (`standard` is the Candidate Success structure; the rest are in gp-api `smsDraftTemplates.util.ts`). Whether it was edited is `messageSource`; the AI draft and the sent text are on the outreach row (`aiDraft`, `script`) |
+
+The AI's draft itself is stored on the row as `outreach.ai_draft` whenever the
+flow's AI wrote into the field. Diff it against what was sent to see how people
+edit what the AI writes: `script` on a Win p2p row, whose `message` keeps the
+CRLF line endings multipart encoding adds, and `message` on a Serve row.
+
+`launchSource` names the agent surface that launched the outreach:
+`expand_panel` is a priority card that answers the hidden Get answers turn
+(read from the user turn before it, so it survives a reload), `priorities`
+any other priority card, and `chief_of_staff` / `campaign_manager` a card in
+those chats. It rides on Campaign Created and Completed for text, phone
+banking and door knocking, on `Call List Created`, and on social when a card
+opened it. Analytics only: it is a flow prop (door knocking reads one
+`?launchSource=` param), never part of `ProposalLink` or a server payload.
+Door knocking and phone banking complete on another page, so the source is
+kept per list in `localStorage` (`rememberLaunchSource`); a list finished on
+another browser reports none.
 
 `sendDate` is the scheduled or actual send date, **not** the event timestamp —
 paid sends are scheduled days ahead.
@@ -213,6 +290,22 @@ name for the reason in Naming above, and `outreachProduct(isServe)` is the one
 place it is derived — the one required input on `OutreachEventInput`, so a
 shared surface that forgets it fails the typecheck rather than reporting every
 Serve campaign as Win.
+
+`purpose`, `priorityId` and `asksToJoinCivicPanel` let Serve count civic
+panel invites and a priority's asks without joining on the outreach row.
+`purpose` is the picker's slug on both products; `priorityId` rides the card's
+`proposalLink` (door knocking completes on another page, so its Completed
+reads `priorityId` off the turf response, which carries the anchor's); `asksToJoinCivicPanel` is whether the composed text carries
+the locked JOIN line, which no text created through the flow does (only the
+managed invite asks, and it has no Outreach row from the flow). Phone banking's `Call List Created` carries `purpose`
+and `priorityId` too.
+
+`purpose` is on Created and Completed for every channel, so the two agree and
+"what kind of message" can be cut by channel without inferring it from the
+script. The completions that happen on another page read it off what they
+load: phone banking off the call list, door knocking off the turf response.
+A resumed robocall reports none: its row does not keep the purpose, and the
+flow's `custom` on resume is a stand-in, not the candidate's pick.
 
 `campaignName` carries the title the candidate gave the campaign: the flow's
 own name field on text, robocall, social and phone banking, and the turf name
@@ -234,8 +327,9 @@ channel-shaped hole in it:
 | `socialMedia`  | Save — the same press as Completed, immediately before |
 | `doorKnocking` | per turf, on the create flow's press                   |
 | `phoneBanking` | the call list is created                               |
+| `email`        | the draft's first save (look step, or an upload)       |
 
-A **gated** candidate (`outreach-pro-gating-v2`, milestone 2) never reaches the
+A **gated** candidate (milestone 2) never reaches the
 review or pay step, so for text and robocall the event fires off the `draft`
 row the gate saves instead — that row IS the campaign, existing and having
 reached nobody, which is what this event reports. Resuming that draft converts
@@ -268,16 +362,19 @@ per-voter completion signal; the campaign event fires once for the whole list.
 ### `Voter Outreach - Flow Step Viewed` / `Flow Step Completed` (extended)
 
 The per-stage funnel, now fired by every channel flow: phone banking and door
-knocking joined text, robocall and social. Both events add two properties.
+knocking joined text, robocall and social, and Serve polls report `channel:
+poll` with `medium: text`. Both events add two properties, plus `mode` on a
+step reused by more than one flow variant (the text preview step: `create`).
 
-| Property | Values                                                                                                         |
-| -------- | -------------------------------------------------------------------------------------------------------------- |
-| `source` | `outreach_page`, `draft`, `campaign_plan`, `campaign_manager`, `voter_data`, `door_knocking_page`, `deep_link` |
-| `locked` | `true` when this attempt started behind the Pro wall, `false` when it started on an unlocked channel           |
+| Property | Values                                                                                                                      |
+| -------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `source` | `outreach_page`, `draft`, `campaign_plan`, `campaign_manager`, `voter_data`, `door_knocking_page`, `deep_link`, `duplicate` |
+| `locked` | `true` when this attempt started behind the Pro wall, `false` when it started on an unlocked channel                        |
+| `mode`   | `create` on the text preview step; omitted elsewhere                                                                        |
 
 `source` is `OutreachFlowSource` in `outreachAnalytics.ts`, worked out once
-per open by whatever opened the flow: the hub for its tiles, draft rows and
-compose links, the door knocking page for its create flow. A compose link's
+per open by whatever opened the flow: the hub for its tiles, draft rows,
+compose links and a row's Duplicate (`duplicate`), the door knocking page for its create flow. A compose link's
 `campaign_tracker` reads as `campaign_plan` here and only here;
 `Outreach - Click Create` keeps the old value so its history does not split.
 `locked` is frozen once per open (`useLockedAtOpen`), so every stage of an
@@ -399,6 +496,13 @@ daily. The grouping is the point: one channel dropping to zero alerts instead
 of hiding inside a flat total. This is the check that would have caught the
 August break in a day rather than a month. The chart starts at 2026-09-30, so
 the baseline only sees post-cutover rows.
+
+Before merge, the SMS, robocall and email send specs assert that Created and
+Completed fire with the `purpose` the spec picked (`expectEvent`,
+`packages/gp-webapp/e2e-tests/AGENTS.md`); the email spec also asserts
+`medium: email`. It runs in shadow mode until
+`E2E_EVENT_ASSERTIONS` in `.github/workflows/gp-webapp.yml` is set to `block`.
+No spec drives phone banking, door knocking, social or polls to Created.
 
 Not built:
 

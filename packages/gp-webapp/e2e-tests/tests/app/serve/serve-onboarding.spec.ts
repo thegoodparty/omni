@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from 'src/fixtures/test'
 import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import {
   createServeLeadUser,
@@ -15,12 +15,12 @@ import { wait } from 'tests/utils/eventually'
  * flow. Both branches the flow supports are exercised:
  *
  *  - **net-new**  — a brand-new lead with no prefill redeems the ticket, then
- *    enters everything fresh: welcome → inOffice → party → office → term-dates →
- *    constituents → pledge.
+ *    enters everything fresh: welcome → inOffice → party → office → term-dates
+ *    → pledge.
  *  - **prefill**  — a lead whose `ElectedOffice` is pre-seeded (office + term
  *    dates, no `selfReported` marker) gets the "Does this look right?" Confirm
  *    hub instead of the office picker: welcome → inOffice → party → confirm →
- *    constituents → pledge.
+ *    pledge.
  *
  * The ticket is minted directly with the Clerk test-instance secret (see
  * `src/helpers/serve.helper.ts`) rather than via the admin/M2M magic-link
@@ -68,7 +68,7 @@ async function completeInOfficeStep(page: Page): Promise<void> {
   await expect(
     page.getByRole('heading', { level: 1, name: /already in office/i }),
   ).toBeVisible()
-  await page.getByRole('button', { name: /i'm an elected official/i }).click()
+  await page.getByRole('radio', { name: /i'm an elected official/i }).click()
   await clickContinue(page)
 }
 
@@ -88,13 +88,13 @@ async function completePartyStep(
   ).toBeVisible()
 
   if (assertMajorPartyBlock) {
-    await page.getByRole('button', { name: /serving as a democrat/i }).click()
+    await page.getByRole('radio', { name: /serving as a democrat/i }).click()
     await expect(page.getByText(MAJOR_PARTY_BLOCK_SUBSTRING)).toBeVisible()
     await expect(continueButton(page)).toBeDisabled()
   }
 
   await page
-    .getByRole('button', { name: /independent \/ non-major party/i })
+    .getByRole('radio', { name: /independent \/ non-major party/i })
     .click()
   await expect(page.getByText(MAJOR_PARTY_BLOCK_SUBSTRING)).toBeHidden()
   await clickContinue(page)
@@ -103,7 +103,10 @@ async function completePartyStep(
 async function completeOfficeStep(page: Page): Promise<void> {
   console.log('Serve step: office (net-new picker)')
   await expect(
-    page.getByRole('heading', { level: 1, name: /what office do you/i }),
+    page.getByRole('heading', {
+      level: 1,
+      name: /what office were you elected to/i,
+    }),
   ).toBeVisible()
 
   await page.getByLabel(/zip code/i).fill(OFFICE_ZIP)
@@ -165,21 +168,10 @@ async function completeTermDatesStep(page: Page): Promise<void> {
   await clickContinue(page)
 }
 
-async function completeConstituentsStep(page: Page): Promise<void> {
-  console.log('Serve step: constituents')
-  await expect(
-    page.getByRole('heading', {
-      level: 1,
-      name: /everything to know about your constituents/i,
-    }),
-  ).toBeVisible({ timeout: 30_000 })
-  await clickContinue(page)
-}
-
 async function completePledgeStep(page: Page): Promise<void> {
   console.log('Serve step: pledge')
   await expect(
-    page.getByRole('heading', { level: 1, name: /take our pledge/i }),
+    page.getByRole('heading', { level: 1, name: /people first pledge/i }),
   ).toBeVisible()
   const submit = page.getByRole('button', { name: /agree & continue/i })
   await expect(submit).toBeEnabled({ timeout: 15_000 })
@@ -200,7 +192,6 @@ test('serve onboarding — net-new branch via magic link', async ({ page }) => {
   await completePartyStep(page, { assertMajorPartyBlock: true })
   await completeOfficeStep(page)
   await completeTermDatesStep(page)
-  await completeConstituentsStep(page)
   await completePledgeStep(page)
 
   expect(page.url()).toMatch(/\/dashboard(\/|$)/)
@@ -237,7 +228,6 @@ test('serve onboarding — prefilled confirm branch via magic link', async ({
   await expect(page.getByText('Governor of Maryland')).toBeVisible()
   await clickContinue(page)
 
-  await completeConstituentsStep(page)
   await completePledgeStep(page)
 
   expect(page.url()).toMatch(/\/dashboard(\/|$)/)

@@ -5,30 +5,34 @@ import { render } from 'helpers/test-utils/render'
 import type {
   ChatErrorCode,
   ChatStreamEvent,
-} from '@shared/briefings/chat-events'
+} from '../../../shared/agent-chat/chatClient'
 import AskAiChatBody from './AskAiChatBody'
 import { EMPTY_ANCHOR } from '@shared/briefings/anchorResolver'
 
-// Stub `chatApi` so we can drive create / stream behavior from each test
-// and assert what the body actually fired.
+// Two seams, because the surface has two: the annotation-keyed create lives in
+// `chatApi`, and turns/history live on the shared scope client. Stub both so a
+// test can drive what the body actually fired.
 const createMock = vi.fn()
 const listMessagesMock = vi.fn()
 const streamMessageMock = vi.fn()
-const softDeleteMock = vi.fn()
-const sendInterruptMock = vi.fn()
 
 vi.mock('@shared/briefings/chat-api', () => ({
   chatApi: {
     createBriefingChat: (...args: unknown[]) => createMock(...args),
-    listMessages: (...args: unknown[]) => listMessagesMock(...args),
-    streamMessage: (...args: unknown[]) => streamMessageMock(...args),
-    softDelete: (...args: unknown[]) => softDeleteMock(...args),
-    sendInterrupt: (...args: unknown[]) => sendInterruptMock(...args),
   },
 }))
 
-// Silence Sentry — we don't care about side effects, only the API calls.
-vi.mock('@shared/sentry', () => ({ reportErrorToSentry: vi.fn() }))
+vi.mock('../../briefingChat', () => ({
+  briefingChatApi: {
+    listMessages: (...args: unknown[]) => listMessagesMock(...args),
+    streamMessage: (...args: unknown[]) => streamMessageMock(...args),
+  },
+}))
+
+// Silence error reporting — we don't care about side effects, only the API calls.
+vi.mock('@shared/observability/reportClientError', () => ({
+  reportClientError: vi.fn(),
+}))
 
 // `useDictationAppend` reaches for browser APIs; stub it to a no-op for
 // these unit tests.
@@ -76,15 +80,13 @@ beforeEach(() => {
   createMock.mockReset()
   listMessagesMock.mockReset()
   streamMessageMock.mockReset()
-  softDeleteMock.mockReset()
-  sendInterruptMock.mockReset()
 })
 
 describe('<AskAiChatBody> deferred creation', () => {
-  it('does NOT call chatApi.createBriefingChat on mount when no annotationIdOverride is given', async () => {
+  it('does NOT call chatApi.createBriefingChat on mount when no conversationIdOverride is given', async () => {
     render(<AskAiChatBody meetingDate={MEETING_DATE} anchor={null} active />)
 
-    // Composer is interactive immediately (no annotationId required to
+    // Composer is interactive immediately (no conversation required to
     // type into it).
     const textarea = await screen.findByLabelText(/ask assistant message/i)
     expect(textarea).not.toBeDisabled()
@@ -128,13 +130,14 @@ describe('<AskAiChatBody> deferred creation', () => {
     // against the post-create settling race that surfaced as 100% first
     // message failure before the warm-up read was reintroduced.
     await waitFor(() => expect(listMessagesMock).toHaveBeenCalledTimes(1))
-    expect(listMessagesMock).toHaveBeenCalledWith('ann_new_1')
+    expect(listMessagesMock).toHaveBeenCalledWith('conv_new_1')
 
-    // After create + verification, stream fires with the freshly-minted id.
+    // After create + verification, stream fires against the conversation the
+    // create returned — not the annotation, which only owns the delete.
     await waitFor(() => expect(streamMessageMock).toHaveBeenCalledTimes(1))
     expect(streamMessageMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        annotationId: 'ann_new_1',
+        conversationId: 'conv_new_1',
         content: 'what is on the agenda',
       }),
     )
@@ -203,7 +206,7 @@ describe('<AskAiChatBody> deferred creation', () => {
   it('does NOT call createBriefingChat twice when the post-create verification GET fails and the user retries', async () => {
     // Regression guard for the delegate-reviewer finding: if state
     // commits happen AFTER `listMessages`, a thrown verification GET
-    // leaves `annotationId` null and the retry path re-creates the chat
+    // leaves `conversationId` null and the retry path re-creates the chat
     // row server-side. Asserts the create is invoked exactly once even
     // when the verification GET throws.
     const user = userEvent.setup()
@@ -224,7 +227,7 @@ describe('<AskAiChatBody> deferred creation', () => {
     await screen.findByRole('alert')
 
     // Retry — listMessages would succeed now, but the implementation
-    // should short-circuit via the cached annotationId and skip create
+    // should short-circuit via the cached conversationId and skip create
     // entirely.
     listMessagesMock.mockResolvedValueOnce([])
     await user.click(screen.getByRole('button', { name: /^retry$/i }))
@@ -236,7 +239,7 @@ describe('<AskAiChatBody> deferred creation', () => {
     expect(createMock).toHaveBeenCalledTimes(1)
     expect(streamMessageMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        annotationId: 'ann_no_dup',
+        conversationId: 'conv_no_dup',
         content: 'first try',
       }),
     )
@@ -273,6 +276,74 @@ describe('<AskAiChatBody> deferred creation', () => {
     // Crucially, onChatCreated did NOT fire — otherwise the host would
     // swap the overlay and unmount us mid-error.
     expect(onChatCreated).not.toHaveBeenCalled()
+  })
+
+  it('defers onChatCreated until the reply is reconciled when the first turn drops before `done`', async () => {
+    // A deferred create's onChatCreated swaps the host overlay and unmounts this
+    // body. On a dropped stream the server is still writing the turn, so firing
+    // it at stream-end unmounts us before the reply can be fetched, and the
+    // turn reconciles into nothing (ENG-11724). It has to wait for the
+    // reconciling read, and the reply must be on screen when it does.
+    const user = userEvent.setup()
+    const order: string[] = []
+    const onChatCreated = vi.fn(() => order.push('handoff'))
+    createMock.mockResolvedValue({
+      annotationId: 'ann_drop',
+      conversationId: 'conv_drop',
+    })
+    const persistedReply = [
+      {
+        id: 'srv_u',
+        conversationId: 'conv_drop',
+        role: 'user',
+        content: 'what is on the agenda',
+        createdAt: '2026-06-08T00:00:00.000Z',
+      },
+      {
+        id: 'srv_a',
+        conversationId: 'conv_drop',
+        role: 'assistant',
+        content: 'The agenda, once the socket came back.',
+        createdAt: '2026-06-08T00:00:08.000Z',
+      },
+    ]
+    // An empty verification read, then the reply the server finished after the
+    // drop.
+    listMessagesMock.mockImplementation(async () => {
+      order.push('list')
+      return listMessagesMock.mock.calls.length === 1 ? [] : persistedReply
+    })
+    streamMessageMock.mockImplementation(
+      ({ onInterrupted }: { onInterrupted?: () => void }) =>
+        (async function* () {
+          yield { type: 'text', delta: 'The agenda' } as ChatStreamEvent
+          onInterrupted?.()
+        })(),
+    )
+
+    render(
+      <AskAiChatBody
+        meetingDate={MEETING_DATE}
+        anchor={null}
+        onChatCreated={onChatCreated}
+        active
+      />,
+    )
+
+    const textarea = await screen.findByLabelText(/ask assistant message/i)
+    await user.type(textarea, 'what is on the agenda')
+    await user.click(screen.getByRole('button', { name: /ask assistant/i }))
+
+    await waitFor(() => expect(onChatCreated).toHaveBeenCalledTimes(1))
+    expect(onChatCreated).toHaveBeenCalledWith({
+      annotationId: 'ann_drop',
+      conversationId: 'conv_drop',
+    })
+    // Verification read, then the reconciling read, and only then the handoff.
+    expect(order).toEqual(['list', 'list', 'handoff'])
+    expect(
+      await screen.findByText('The agenda, once the socket came back.'),
+    ).toBeInTheDocument()
   })
 
   it('does not call create twice if the user double-taps Send', async () => {
@@ -342,13 +413,13 @@ describe('<AskAiChatBody> deferred creation', () => {
     await waitFor(() => expect(streamMessageMock).toHaveBeenCalledTimes(1))
     expect(streamMessageMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        annotationId: 'ann_retry',
+        conversationId: 'conv_retry',
         content: 'first try',
       }),
     )
   })
 
-  it('reuses the same annotationId for a second send (does not re-create)', async () => {
+  it('reuses the same conversationId for a second send (does not re-create)', async () => {
     const user = userEvent.setup()
     createMock.mockResolvedValue({
       annotationId: 'ann_reuse',
@@ -367,18 +438,18 @@ describe('<AskAiChatBody> deferred creation', () => {
     await waitFor(() => expect(streamMessageMock).toHaveBeenCalledTimes(1))
 
     // Send a second message — create must NOT fire again, stream uses
-    // the same id.
+    // the same conversation.
     await user.type(textarea, 'second')
     await user.click(screen.getByRole('button', { name: /ask assistant/i }))
     await waitFor(() => expect(streamMessageMock).toHaveBeenCalledTimes(2))
     expect(createMock).toHaveBeenCalledTimes(1)
     expect(streamMessageMock.mock.calls[1]?.[0]).toMatchObject({
-      annotationId: 'ann_reuse',
+      conversationId: 'conv_reuse',
       content: 'second',
     })
   })
 
-  it('replays the same clientMessageId on retry after a stream error (server dedupe)', async () => {
+  it('replays the same message id on retry after a stream error', async () => {
     const user = userEvent.setup()
     createMock.mockResolvedValue({
       annotationId: 'ann_dedupe',
@@ -400,7 +471,7 @@ describe('<AskAiChatBody> deferred creation', () => {
     // First send errored; capture the client-message id it used.
     await screen.findByRole('alert')
     await waitFor(() => expect(streamMessageMock).toHaveBeenCalledTimes(1))
-    const firstId = streamMessageMock.mock.calls[0]?.[0]?.clientMessageId as
+    const firstId = streamMessageMock.mock.calls[0]?.[0]?.id as
       | string
       | undefined
     expect(firstId).toBeTruthy()
@@ -410,15 +481,15 @@ describe('<AskAiChatBody> deferred creation', () => {
     await user.click(screen.getByRole('button', { name: /^retry$/i }))
     await waitFor(() => expect(streamMessageMock).toHaveBeenCalledTimes(2))
     expect(streamMessageMock.mock.calls[1]?.[0]).toMatchObject({
-      annotationId: 'ann_dedupe',
+      conversationId: 'conv_dedupe',
       content: 'dedupe me',
-      clientMessageId: firstId,
+      id: firstId,
     })
     // No second chat row was minted for the retry.
     expect(createMock).toHaveBeenCalledTimes(1)
   })
 
-  it('replays the original clientMessageId when retrying a bare user turn (no reply)', async () => {
+  it('replays the original message id when retrying a bare user turn (no reply)', async () => {
     const user = userEvent.setup()
     createMock.mockResolvedValue({
       annotationId: 'ann_bare',
@@ -448,7 +519,7 @@ describe('<AskAiChatBody> deferred creation', () => {
     await user.click(screen.getByRole('button', { name: /ask assistant/i }))
 
     await waitFor(() => expect(streamMessageMock).toHaveBeenCalledTimes(1))
-    const firstId = streamMessageMock.mock.calls[0]?.[0]?.clientMessageId as
+    const firstId = streamMessageMock.mock.calls[0]?.[0]?.id as
       | string
       | undefined
     expect(firstId).toBeTruthy()
@@ -460,15 +531,15 @@ describe('<AskAiChatBody> deferred creation', () => {
     await waitFor(() => expect(streamMessageMock).toHaveBeenCalledTimes(2))
     // Same content AND the same client-message id — the server dedupes it.
     expect(streamMessageMock.mock.calls[1]?.[0]).toMatchObject({
-      annotationId: 'ann_bare',
+      conversationId: 'conv_bare',
       content: 'ping the server',
-      clientMessageId: firstId,
+      id: firstId,
     })
   })
 })
 
 describe('<AskAiChatBody> override path still works', () => {
-  it('loads prior messages from an existing chat when annotationIdOverride is provided, without minting a new row', async () => {
+  it('loads prior messages from an existing chat when conversationIdOverride is provided, without minting a new row', async () => {
     listMessagesMock.mockResolvedValue([
       { id: 'm1', role: 'user', content: 'historical question' },
       { id: 'm2', role: 'assistant', content: 'historical answer' },
@@ -478,13 +549,13 @@ describe('<AskAiChatBody> override path still works', () => {
       <AskAiChatBody
         meetingDate={MEETING_DATE}
         anchor={null}
-        annotationIdOverride="ann_existing"
+        conversationIdOverride="conv_existing"
         active
       />,
     )
 
     await waitFor(() => expect(listMessagesMock).toHaveBeenCalledTimes(1))
-    expect(listMessagesMock).toHaveBeenCalledWith('ann_existing')
+    expect(listMessagesMock).toHaveBeenCalledWith('conv_existing')
     expect(createMock).not.toHaveBeenCalled()
     expect(await screen.findByText('historical question')).toBeInTheDocument()
     expect(screen.getByText('historical answer')).toBeInTheDocument()

@@ -25,6 +25,11 @@ export class CreateOutreachSchema extends createZodDto(
         .transform((s) => s.replace(/\r\n/g, '\n'))
         .optional(),
       message: z.string().optional(),
+      aiDraft: z
+        .string()
+        .transform((s) => s.replace(/\r\n/g, '\n'))
+        .pipe(z.string().max(P2P_SCRIPT_MAX_LENGTH))
+        .optional(),
       date: z.string().datetime({ offset: true }).optional(),
       // The candidate's chosen wall-clock send time, applied in each
       // contact's LOCAL timezone when approve books Peerly's window. Capped
@@ -41,7 +46,13 @@ export class CreateOutreachSchema extends createZodDto(
       voterFileFilterId: z.coerce.number().int().positive().optional(),
       phoneListId: z.coerce.number().int().positive().optional(),
       draftOutreachId: z.coerce.number().int().positive().optional(),
+      // The paid draft a new text send was built from, deleted once the send
+      // is booked. A resume converts its draft instead, so never both.
+      sourceDraftOutreachId: z.coerce.number().int().positive().optional(),
       priorityId: z.string().min(1).optional(),
+      // The chat card this text was started from, derived by the card and
+      // never written by the model.
+      proposalKey: z.string().uuid().optional(),
       // P2P-specific fields
       didState: z
         .string()
@@ -63,6 +74,9 @@ export class CreateOutreachSchema extends createZodDto(
           'campaignPlanDueDate must be a valid calendar date',
         )
         .optional(),
+      // The campaign-plan task the flow was opened from. Stored on the row so
+      // the task list can mark that task done once the text is scheduled.
+      trackerTaskId: z.string().min(1).optional(),
       // Metadata for the CAS Slack message, persisted so a payment-webhook
       // finalize can rebuild the notification after the request is gone.
       textCount: z.coerce.number().int().nonnegative().optional(),
@@ -78,13 +92,14 @@ export class CreateOutreachSchema extends createZodDto(
     })
     .strict()
     .superRefine((data, ctx) => {
-      if (data.outreachType === OutreachType.p2p && !data.phoneListId) {
-        ctx.addIssue({
-          path: ['phoneListId'],
-          code: z.ZodIssueCode.custom,
-          message: 'Phone list ID is required for P2P outreach',
-        })
-      }
+      // Win SMS hold pay-before-build: under the managed flag
+      // (`win_sms_hold_billing`, per-user) a p2p draft may be created before
+      // its phone-list build finishes, so phoneListId is not required here —
+      // R1's build-ready edge stamps it later. The flag is per-user and this
+      // DTO has no request context to evaluate it against, so the schema
+      // never enforces this requirement; OutreachService.create (which has
+      // the user) is the single enforcement point and 400s the same way when
+      // the flag is off for this caller.
       if (data.outreachType === OutreachType.p2p && !data.script) {
         ctx.addIssue({
           path: ['script'],
@@ -92,8 +107,6 @@ export class CreateOutreachSchema extends createZodDto(
           message: 'Script is required for P2P outreach',
         })
       }
-      // The script field may hold an aiContent key rather than the script
-      // itself; the resolved text is re-checked in OutreachService.
       if (
         data.outreachType === OutreachType.p2p &&
         data.script &&
@@ -105,6 +118,20 @@ export class CreateOutreachSchema extends createZodDto(
           message:
             `Script cannot exceed ${P2P_SCRIPT_MAX_LENGTH} characters ` +
             'for P2P outreach',
+        })
+      }
+      if (
+        data.sourceDraftOutreachId !== undefined &&
+        (data.outreachType !== OutreachType.p2p ||
+          data.draft !== true ||
+          data.draftOutreachId)
+      ) {
+        ctx.addIssue({
+          path: ['sourceDraftOutreachId'],
+          code: z.ZodIssueCode.custom,
+          message:
+            'sourceDraftOutreachId is only accepted on a new P2P draft, ' +
+            'not a resume',
         })
       }
       if (data.draft && data.outreachType !== OutreachType.p2p) {
@@ -131,6 +158,19 @@ export class CreateOutreachSchema extends createZodDto(
             'with draftOutreachId',
         })
       }
+      // A resume converts a saved draft that was built without the card, so
+      // only a fresh text draft can be the card's send.
+      if (
+        data.proposalKey !== undefined &&
+        (data.outreachType !== OutreachType.p2p || data.draftOutreachId)
+      ) {
+        ctx.addIssue({
+          path: ['proposalKey'],
+          code: z.ZodIssueCode.custom,
+          message:
+            'proposalKey is only accepted on a new P2P draft, not a resume',
+        })
+      }
       if (data.status === OutreachStatus.pending_payment) {
         ctx.addIssue({
           path: ['status'],
@@ -152,6 +192,15 @@ export class CreateOutreachSchema extends createZodDto(
           message:
             'nativeDoorKnocking outreach is created only by the knock ' +
             'transaction, not the client',
+        })
+      }
+      if (data.outreachType === OutreachType.email) {
+        ctx.addIssue({
+          path: ['outreachType'],
+          code: z.ZodIssueCode.custom,
+          message:
+            'email outreach is created only through /outreach/email, not ' +
+            'the generic create',
         })
       }
       if (data.outreachType === OutreachType.nativePhoneBanking) {

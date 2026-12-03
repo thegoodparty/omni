@@ -16,6 +16,7 @@ import { CallhubPhonebookService } from '@/vendors/callhub/services/callhubPhone
 import { CALLHUB_CONTACT_FIELD } from '@/vendors/callhub/schemas/callhubBulkImport.schema'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { sleep } from '@/shared/util/sleep.util'
+import { UsersService } from '@/users/services/users.service'
 import { VoterFileFilterService } from '@/voters/services/voterFileFilter.service'
 
 // Page the audience a slice at a time (mirrors materialization) and cap the
@@ -28,10 +29,16 @@ const MAX_PHONEBOOK_NUMBERS = 100_000
 const CSV_URL_EXPIRES_IN = 3600
 
 // The import is asynchronous with no job id; poll the phonebook count until it
-// reflects the load. Bounded so a stuck import fails loudly instead of hanging
-// the send step forever. A tiny list loads in seconds; the ceiling covers a
-// six-figure one.
-const IMPORT_POLL_ATTEMPTS = 30
+// reflects the load. CallHub loads ~2,500 numbers/min, so the old two-minute
+// ceiling (30 attempts) gave up mid-load on a large list. A send observed only
+// 4,999 of 6,963 numbers imported before the poll expired. 120 attempts × 4s
+// is ~8 minutes, covering the common case: up to ~20k numbers at that rate,
+// plus CallHub's slow start. This is a stopgap, not the full cap. A list
+// toward MAX_PHONEBOOK_NUMBERS (100k) still outruns the window, but it throws
+// LOUDLY here rather than making a silent partial send. Loading a six-figure
+// list across staging sweeps without re-uploading is the resumable-load
+// follow-up, not this change.
+const IMPORT_POLL_ATTEMPTS = 120
 const IMPORT_POLL_DELAY_MS = 4000
 
 export interface RobocallPhonebookLoadResult {
@@ -54,6 +61,7 @@ export class RobocallPhonebookService {
     private readonly phonebooks: CallhubPhonebookService,
     private readonly bulkImport: CallhubBulkImportService,
     private readonly s3: S3Service,
+    private readonly users: UsersService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(RobocallPhonebookService.name)
@@ -64,13 +72,17 @@ export class RobocallPhonebookService {
     this.bucket = bucket
   }
 
+  // `ownerPhoneOnly` loads the campaign owner's own phone instead of the
+  // list, for a run that must not reach real voters.
   async loadAudienceToPhonebook(
     campaign: Campaign,
     voterFileFilterId: number,
+    ownerPhoneOnly: boolean,
   ): Promise<RobocallPhonebookLoadResult> {
     const numbers = await this.resolveLandlineNumbers(
       campaign,
       voterFileFilterId,
+      ownerPhoneOnly,
     )
     if (numbers.length === 0) {
       throw new BadRequestException(
@@ -106,6 +118,7 @@ export class RobocallPhonebookService {
   private async resolveLandlineNumbers(
     campaign: Campaign,
     voterFileFilterId: number,
+    ownerPhoneOnly: boolean,
   ): Promise<string[]> {
     // TEST OVERRIDE (supervised live-test harness). When
     // ROBOCALL_TEST_OVERRIDE_NUMBER is set, the phonebook is loaded with ONLY
@@ -137,6 +150,31 @@ export class RobocallPhonebookService {
       return [normalized]
     }
 
+    // Fails closed like the override: no usable owner phone loads nothing,
+    // never the list.
+    if (ownerPhoneOnly) {
+      const owner = await this.users.findUnique({
+        where: { id: campaign.userId },
+      })
+      const digits = owner?.phone?.replace(/\D/g, '') ?? ''
+      const normalized =
+        digits.length === 11 && digits.startsWith('1')
+          ? digits.slice(1)
+          : digits
+      if (normalized.length !== 10) {
+        throw new BadRequestException(
+          'This robocall may only call the campaign owner, who has no valid ' +
+            'phone number; refusing to load the voter list',
+        )
+      }
+      this.logger.warn(
+        { campaignId: campaign.id, filterId: voterFileFilterId },
+        'Robocall loading ONLY the campaign owner phone; the voter list ' +
+          'is NOT resolved or dialed',
+      )
+      return [normalized]
+    }
+
     const organization = await this.organizations.findFirst({
       where: { slug: campaign.organizationSlug },
     })
@@ -162,6 +200,7 @@ export class RobocallPhonebookService {
       hasLandline: true,
     }
 
+    const dataset = await this.contacts.resolvePeopleDataset(organization)
     const seen = new Set<string>()
     let page = 1
     while (seen.size < MAX_PHONEBOOK_NUMBERS) {
@@ -169,6 +208,8 @@ export class RobocallPhonebookService {
         landlineFilter,
         { resultsPerPage: SEGMENT_PAGE_SIZE, page },
         organization,
+        undefined,
+        dataset,
       )
       if (people.length === 0) break
 

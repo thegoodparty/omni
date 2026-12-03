@@ -14,6 +14,7 @@
  * awaiting-agenda pages or the shared view.
  */
 
+import type { UserAgendaStatus } from 'gpApi/api-endpoints'
 import type {
   MeetingBriefingFull,
   MeetingBriefingPlaceholder,
@@ -106,11 +107,18 @@ export interface BriefingSummary {
    *
    * - `processing` — agenda accepted; briefing job is running
    * - `failed` — agenda submission or run failed; user can retry
+   * - `rejected` — the run finished but the agenda could not be used for
+   *   this meeting (see `userAgendaReason`); user can submit another
    * - `completed` — briefing produced (the `status` will usually flip to
    *   `briefing_ready` in the same payload, but this remains as a hint)
    * - `unknown` — server doesn't know what state the run is in
    */
-  userAgendaStatus?: 'processing' | 'failed' | 'completed' | 'unknown' | null
+  userAgendaStatus?: UserAgendaStatus | null
+  /**
+   * Machine reason behind a `rejected` status, as gp-api recorded it, e.g.
+   * `packet_date_mismatch:2026-09-21:2026-10-05`. Null otherwise.
+   */
+  userAgendaReason?: string | null
 }
 
 // ---------------------------------------------------------------------------
@@ -217,18 +225,10 @@ export type CreateAnnotationInput =
     }
 
 // ---------------------------------------------------------------------------
-// Chat (owned by Collin's team; mirrored here for stub during dev)
+// Chat (owned by Collin's team; mirrored here for the dev stub). Turns and
+// history use the shared agent-chat `ChatMessageDto`; these are only what the
+// annotation-keyed half — create and delete — needs.
 // ---------------------------------------------------------------------------
-
-export type ChatMessageRole = 'user' | 'assistant' | 'system' | 'tool'
-
-export interface ChatMessage {
-  id: string
-  conversationId: string
-  role: ChatMessageRole
-  content: string
-  createdAt: string
-}
 
 export interface ChatConversation {
   id: string

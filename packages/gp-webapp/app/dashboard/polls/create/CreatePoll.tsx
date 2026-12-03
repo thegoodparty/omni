@@ -513,14 +513,16 @@ const ImageSelectionForm: React.FC<{
     >
       <H1 className="md:text-center">Would you like to add an image?</H1>
       <p className="text-left md:text-center mt-4 mb-8 text-lg font-normal text-muted-foreground">
-        Text messages perform better with an image. Add your campaign headshot,
-        logo or a community photo for credibility.
+        Text messages perform better with an image. Add your headshot, logo or a
+        community photo for credibility.
       </p>
 
-      <PollImageUpload
-        imageUrl={imageUrl}
-        onUploaded={(imageUrl) => setImageUrl(imageUrl)}
-      />
+      <div className="w-full mt-12">
+        <PollImageUpload
+          imageUrl={imageUrl}
+          onUploaded={(imageUrl) => setImageUrl(imageUrl)}
+        />
+      </div>
     </FormStep>
   )
 }

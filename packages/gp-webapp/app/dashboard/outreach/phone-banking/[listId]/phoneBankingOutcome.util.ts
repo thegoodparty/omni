@@ -61,6 +61,7 @@ export const WILL_VOTE_ANSWER_LABEL: Record<WillVoteAnswer, string> = {
   yes: 'Yes',
   no: 'No',
   unsure: 'Unsure',
+  already_voted: 'Already voted',
 }
 
 // Binary where support and will-vote are three-way, for the reason
@@ -149,6 +150,10 @@ export interface PhoneBankingOutcomeDraft {
   willVote?: WillVoteAnswer
   // Serve's one, in their place — see RecordPhoneBankingCallSchema.
   followUp?: FollowUpAnswer
+  // Serve's optional closing question, asked once follow-up is answered.
+  joinCivicPanel?: FollowUpAnswer
+  // The same question on a list of panel members only, asked instead.
+  stayOnCivicPanel?: FollowUpAnswer
 }
 
 export const EMPTY_DRAFT: PhoneBankingOutcomeDraft = {}
@@ -168,6 +173,8 @@ export const draftWithOutcome = (
         supportAnswer: undefined,
         willVote: undefined,
         followUp: undefined,
+        joinCivicPanel: undefined,
+        stayOnCivicPanel: undefined,
       }
 
 export const draftWithEngagement = (
@@ -182,6 +189,8 @@ export const draftWithEngagement = (
         supportAnswer: undefined,
         willVote: undefined,
         followUp: undefined,
+        joinCivicPanel: undefined,
+        stayOnCivicPanel: undefined,
       }
 
 export const draftWithSupportAnswer = (
@@ -189,15 +198,39 @@ export const draftWithSupportAnswer = (
   supportAnswer: SupportAnswer | undefined,
 ): PhoneBankingOutcomeDraft => ({ ...draft, supportAnswer })
 
+// Will-vote is asked first and support only once it is answered, so clearing
+// will-vote hides the support row and must take its answer with it, or Save
+// would ship a support answer the caller can no longer see.
 export const draftWithWillVote = (
   draft: PhoneBankingOutcomeDraft,
   willVote: WillVoteAnswer | undefined,
-): PhoneBankingOutcomeDraft => ({ ...draft, willVote })
+): PhoneBankingOutcomeDraft =>
+  willVote
+    ? { ...draft, willVote }
+    : { ...draft, willVote, supportAnswer: undefined }
 
 export const draftWithFollowUp = (
   draft: PhoneBankingOutcomeDraft,
   followUp: FollowUpAnswer | undefined,
-): PhoneBankingOutcomeDraft => ({ ...draft, followUp })
+): PhoneBankingOutcomeDraft =>
+  followUp
+    ? { ...draft, followUp }
+    : {
+        ...draft,
+        followUp,
+        joinCivicPanel: undefined,
+        stayOnCivicPanel: undefined,
+      }
+
+export const draftWithJoinCivicPanel = (
+  draft: PhoneBankingOutcomeDraft,
+  joinCivicPanel: FollowUpAnswer | undefined,
+): PhoneBankingOutcomeDraft => ({ ...draft, joinCivicPanel })
+
+export const draftWithStayOnCivicPanel = (
+  draft: PhoneBankingOutcomeDraft,
+  stayOnCivicPanel: FollowUpAnswer | undefined,
+): PhoneBankingOutcomeDraft => ({ ...draft, stayOnCivicPanel })
 
 // Reading a persisted row back into the cascade: an answered row that
 // carries conversation answers must have come through the engaged path; a
@@ -244,6 +277,12 @@ export const draftFromInteraction = (
           : (interaction.supportAnswer ?? undefined),
         willVote: isServe ? undefined : (interaction.willVote ?? undefined),
         followUp: isServe ? (interaction.followUp ?? undefined) : undefined,
+        joinCivicPanel: isServe
+          ? (interaction.joinCivicPanel ?? undefined)
+          : undefined,
+        stayOnCivicPanel: isServe
+          ? (interaction.stayOnCivicPanel ?? undefined)
+          : undefined,
       }
     : EMPTY_DRAFT
 
@@ -298,6 +337,10 @@ export const buildRecordCallRequest = (
     ...(draft.supportAnswer ? { supportAnswer: draft.supportAnswer } : {}),
     ...(draft.willVote ? { willVote: draft.willVote } : {}),
     ...(draft.followUp ? { followUp: draft.followUp } : {}),
+    ...(draft.joinCivicPanel ? { joinCivicPanel: draft.joinCivicPanel } : {}),
+    ...(draft.stayOnCivicPanel
+      ? { stayOnCivicPanel: draft.stayOnCivicPanel }
+      : {}),
     ...(markHouseholdDone ? { markHouseholdDone: true } : {}),
   }
 }

@@ -5,8 +5,10 @@ import {
   NotFoundException,
 } from '@nestjs/common'
 import { FastifyReply } from 'fastify'
-import { Campaign } from '../../generated/prisma'
+import { PinoLogger } from 'nestjs-pino'
+import { Campaign, CampaignPlanLevel, User } from '../../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { OutreachP2pSmsCaptureService } from '@/outreach/services/outreachP2pSmsCapture.service'
 import { P2pController } from './p2p.controller'
 import { PhoneListState } from './peerly.types'
 import { P2pPhoneListUploadService } from './services/p2pPhoneListUpload.service'
@@ -31,17 +33,24 @@ const mockCampaign: Campaign = {
   formattedAddress: null,
   placeId: null,
   campaignEmail: null,
-  aiContent: {},
   vendorTsData: {},
   canDownloadFederal: false,
   completedTaskIds: [],
   hasFreeTextsOffer: false,
   freeTextsOfferRedeemedAt: null,
+  plan: CampaignPlanLevel.free,
+  planPricingModel: null,
+  planPaidAt: null,
+  planEndsAtOverride: null,
+  planEndedAt: null,
+  outreachCreditCents: 0,
   createdAt: new Date('2025-01-01'),
   updatedAt: new Date('2025-01-01'),
   data: {},
   details: { state: 'CA', electionDate: '2026-11-03' },
 }
+
+const mockUser = { id: 1, email: 'user@example.com' } as User
 
 function createMockReply(): FastifyReply {
   return { status: vi.fn().mockReturnThis() } as unknown as FastifyReply
@@ -59,8 +68,14 @@ describe('P2pController', () => {
   let mockPeerlyPhoneListCapture: {
     stampPeerlyListId: ReturnType<typeof vi.fn>
     findFirst: ReturnType<typeof vi.fn>
+    isLeadsLoadedStable: ReturnType<typeof vi.fn>
+  }
+  let mockP2pSmsCapture: {
+    captureHoldsForReadyList: ReturnType<typeof vi.fn>
+    finalizeDraftsForReadyList: ReturnType<typeof vi.fn>
   }
   let mockRes: FastifyReply
+  let mockLogger: PinoLogger
 
   beforeEach(() => {
     mockPeerlyPhoneListService = {
@@ -77,13 +92,24 @@ describe('P2pController', () => {
         excludedOptedOutCount: 0,
         excludedDuplicatePhoneCount: 0,
       }),
+      // Defaulted true (stable/fully-loaded) so every pre-existing test below
+      // reaches the same `ready` behavior it asserted before this guard
+      // existed; the guard's own behavior is covered by the integration
+      // tests against the real service in p2pPhoneListUpload.routes.test.ts.
+      isLeadsLoadedStable: vi.fn().mockResolvedValue(true),
+    }
+    mockP2pSmsCapture = {
+      captureHoldsForReadyList: vi.fn().mockResolvedValue(undefined),
+      finalizeDraftsForReadyList: vi.fn().mockResolvedValue(undefined),
     }
     mockRes = createMockReply()
+    mockLogger = createMockLogger()
     controller = new P2pController(
       mockPeerlyPhoneListService as unknown as PeerlyPhoneListService,
       mockPeerlyPhoneListCapture as unknown as PeerlyPhoneListCaptureService,
       mockP2pPhoneListUploadService as unknown as P2pPhoneListUploadService,
-      createMockLogger(),
+      mockP2pSmsCapture as unknown as OutreachP2pSmsCaptureService,
+      mockLogger,
     )
   })
 
@@ -244,7 +270,113 @@ describe('P2pController', () => {
       expect(mockPeerlyPhoneListCapture.stampPeerlyListId).toHaveBeenCalledWith(
         'test-token',
         123,
+        500,
       )
+      // Edge (b): the browser poll that first stamps ready also finalizes any
+      // pre-build paid draft (deferred at the webhook) and fires the capture, so
+      // neither is left to the backstop.
+      expect(mockP2pSmsCapture.finalizeDraftsForReadyList).toHaveBeenCalledWith(
+        123,
+      )
+      expect(mockP2pSmsCapture.captureHoldsForReadyList).toHaveBeenCalledWith(
+        123,
+      )
+      expect(mockLogger.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          buildId: 1,
+          listId: 123,
+          leadsSupplied: 520,
+          leadsLoaded: 500,
+          leadsDuplicate: 10,
+          leadsMasterDnc: 5,
+          leadsCellDnc: 2,
+          leadsMalformed: 3,
+        }),
+        'Peerly phone list ready',
+      )
+    })
+
+    it('returns 202 (still loading) when leads_loaded has not stabilized, without stamping', async () => {
+      vi.mocked(
+        mockPeerlyPhoneListService.checkPhoneListStatus,
+      ).mockResolvedValue({
+        Data: { list_state: PhoneListState.ACTIVE, list_id: 123 },
+      })
+      vi.mocked(
+        mockPeerlyPhoneListService.getPhoneListDetails,
+      ).mockResolvedValue({ leads_loaded: 500, leads_supplied: 10_000 })
+      vi.mocked(
+        mockPeerlyPhoneListCapture.isLeadsLoadedStable,
+      ).mockResolvedValue(false)
+
+      const result = await controller.checkPhoneListStatus(
+        mockCampaign,
+        'test-token',
+        mockRes,
+      )
+
+      expect(mockRes.status).toHaveBeenCalledWith(202)
+      expect(result).toEqual({
+        message:
+          'Phone list is still loading leads. Please try again in a few moments.',
+      })
+      expect(
+        mockPeerlyPhoneListCapture.isLeadsLoadedStable,
+      ).toHaveBeenCalledWith({
+        buildId: 1,
+        leadsLoaded: 500,
+        leadsSupplied: 10_000,
+      })
+      expect(
+        mockPeerlyPhoneListCapture.stampPeerlyListId,
+      ).not.toHaveBeenCalled()
+    })
+
+    it('a repeat poll on an already-ready row skips the stability gate entirely', async () => {
+      vi.mocked(mockPeerlyPhoneListCapture.findFirst).mockResolvedValue({
+        id: 1,
+        peerlyListId: 123,
+        excludedOptedOutCount: 0,
+        excludedDuplicatePhoneCount: 0,
+      })
+      vi.mocked(
+        mockPeerlyPhoneListService.checkPhoneListStatus,
+      ).mockResolvedValue({
+        Data: { list_state: PhoneListState.ACTIVE, list_id: 123 },
+      })
+      vi.mocked(
+        mockPeerlyPhoneListService.getPhoneListDetails,
+      ).mockResolvedValue({ leads_loaded: 300, leads_supplied: 10_000 })
+
+      const result = await controller.checkPhoneListStatus(
+        mockCampaign,
+        'test-token',
+        mockRes,
+      )
+
+      // leads_loaded (300) never equals leads_supplied (10,000) here — if the
+      // gate ran, this would be a 202. It must not run once the row is
+      // already stamped ready.
+      expect(
+        mockPeerlyPhoneListCapture.isLeadsLoadedStable,
+      ).not.toHaveBeenCalled()
+      // Already ready before this poll: the finalize + capture edges fired on
+      // the original transition, so a repeat poll must not re-fire them.
+      expect(
+        mockP2pSmsCapture.finalizeDraftsForReadyList,
+      ).not.toHaveBeenCalled()
+      expect(mockP2pSmsCapture.captureHoldsForReadyList).not.toHaveBeenCalled()
+      expect(mockLogger.info).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'Peerly phone list ready',
+      )
+      expect(mockRes.status).not.toHaveBeenCalled()
+      expect(result).toEqual({
+        phoneListId: 123,
+        leadsLoaded: 300,
+        excludedOptedOutCount: 0,
+        excludedDuplicatePhoneCount: 0,
+      })
     })
 
     it('still returns the ready status when the stamp write fails', async () => {
@@ -329,19 +461,23 @@ describe('P2pController', () => {
   })
 
   describe('uploadPhoneList', () => {
-    it('returns token on successful upload', async () => {
+    it('returns both token and buildId on successful upload', async () => {
       vi.mocked(
         mockP2pPhoneListUploadService.uploadPhoneList,
       ).mockResolvedValue({
         token: 'upload-token-123',
         listName: 'My List',
+        buildId: 'build-row-1',
       })
 
-      const result = await controller.uploadPhoneList(mockCampaign, {
+      const result = await controller.uploadPhoneList(mockUser, mockCampaign, {
         name: 'My List',
       })
 
-      expect(result).toEqual({ token: 'upload-token-123' })
+      expect(result).toEqual({
+        token: 'upload-token-123',
+        buildId: 'build-row-1',
+      })
     })
 
     it('throws BadGatewayException when upload fails', async () => {
@@ -350,10 +486,14 @@ describe('P2pController', () => {
       ).mockRejectedValue(new Error('Upload failed'))
 
       await expect(
-        controller.uploadPhoneList(mockCampaign, { name: 'My List' }),
+        controller.uploadPhoneList(mockUser, mockCampaign, {
+          name: 'My List',
+        }),
       ).rejects.toThrow(BadGatewayException)
       await expect(
-        controller.uploadPhoneList(mockCampaign, { name: 'My List' }),
+        controller.uploadPhoneList(mockUser, mockCampaign, {
+          name: 'My List',
+        }),
       ).rejects.toMatchObject({
         message: 'Failed to upload phone list.',
       })
@@ -370,8 +510,40 @@ describe('P2pController', () => {
       ).mockRejectedValue(structured)
 
       await expect(
-        controller.uploadPhoneList(mockCampaign, { name: 'My List' }),
+        controller.uploadPhoneList(mockUser, mockCampaign, {
+          name: 'My List',
+        }),
       ).rejects.toBe(structured)
+    })
+  })
+
+  describe('checkPhoneListBuildStatus', () => {
+    it('returns 202 when a token exists but Peerly has not resolved the list yet', async () => {
+      vi.mocked(mockPeerlyPhoneListCapture.findFirst).mockResolvedValue({
+        id: 'build-1',
+        buildStatus: 'processing',
+        buildError: null,
+        token: 'peerly-token',
+        excludedOptedOutCount: 0,
+        excludedDuplicatePhoneCount: 0,
+      })
+      vi.mocked(
+        mockPeerlyPhoneListService.checkPhoneListStatus,
+      ).mockResolvedValue({
+        Data: { list_state: PhoneListState.PROCESSING },
+      })
+
+      const result = await controller.checkPhoneListBuildStatus(
+        mockCampaign,
+        'build-1',
+        mockRes,
+      )
+
+      expect(mockRes.status).toHaveBeenCalledWith(202)
+      expect(result).toEqual({
+        message:
+          'Phone list is still processing. Please try again in a few moments.',
+      })
     })
   })
 })

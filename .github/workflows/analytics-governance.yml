@@ -2,12 +2,12 @@ name: Analytics governance
 
 # Scheduled runner for the analytics-event governance loop (DATA-2070):
 # the provenance walk, the health monitor, the Slack digest, and the
-# event-state sheet refresh — the runs that used to require a laptop.
+# explorer and console snapshots — the runs that used to require a laptop.
 #
 # State story (decided in DATA-2068): the scheduled run is the authoritative
 # writer of the git-tracked state under
 # packages/runbooks/scripts/python/instrumentation_data/. It commits changes
-# to a fixed branch and keeps a single auto-merge PR open against main;
+# to a fixed branch and opens a fresh auto-merge PR against main each run;
 # per-PR provisional rows written by the instrument-analytics-event skill are
 # hints the walk verifies and overwrites. The branch is pushed with the
 # automation App token, not GITHUB_TOKEN, because GITHUB_TOKEN pushes never
@@ -21,6 +21,15 @@ name: Analytics governance
 # - Failures notify the same Slack channel the digest posts to. The dead man's
 #   switch (analytics-governance-heartbeat.yml) covers the "workflow stopped
 #   firing" case that failure notifications structurally cannot.
+#
+# Dry run (DATA-2715): a dispatch with dry_run: true runs every step that reads
+# and computes, and uploads the report artifact, but writes nothing shared: no
+# Slack digest, no state commit or PR, and no failure notice, since whoever
+# dispatched it is watching the run. Use it to check a pipeline change end to end. It has to be dispatched against main,
+# because the Databricks federation policy below only trusts main. The run is
+# named "(dry run)" so the heartbeat does not count it as a real success.
+
+run-name: ${{ inputs.dry_run && 'Analytics governance (dry run)' || 'Analytics governance' }}
 
 on:
   schedule:
@@ -30,6 +39,10 @@ on:
     inputs:
       walk:
         description: 'Also run the provenance walk'
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Dry run: skip the Slack digest and the state PR'
         type: boolean
         default: false
 
@@ -42,28 +55,23 @@ permissions: {}
 jobs:
   govern:
     runs-on: ubuntu-latest
+    # id-token lets the run mint a GitHub OIDC token, which Databricks trades
+    # for a product_analytics session via a federation policy on that service
+    # principal. No client secret exists to expire: the policy matches
+    # repo:thegoodparty/omni:ref:refs/heads/main exactly, so only runs on main
+    # (the schedule, or a dispatch against main) can authenticate.
+    permissions:
+      id-token: write
     env:
       DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
       DATABRICKS_HTTP_PATH: ${{ vars.DATABRICKS_HTTP_PATH }}
       DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
-      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+      DATABRICKS_AUTH_TYPE: github-oidc
+      DATABRICKS_TOKEN_AUDIENCE: https://github.com/thegoodparty
+      # Always 'true' or 'false': a scheduled run has no inputs, and null == true is false.
+      DRY_RUN: ${{ inputs.dry_run == true }}
       SLACK_APP_BOT_TOKEN: ${{ secrets.SLACK_APP_BOT_TOKEN }}
       SLACK_EVENT_LIFECYCLE_CHANNEL_ID: ${{ vars.SLACK_EVENT_LIFECYCLE_CHANNEL_ID }}
-      # Interim sheet identity until the Google service account (DATA-2072):
-      # a base64 of the personal OAuth token pickle. Absent -> step skips.
-      GP_SHEETS_TOKEN_B64: ${{ secrets.GP_SHEETS_TOKEN_B64 }}
-      GP_EVENT_STATE_SHEET_ID: ${{ vars.GP_EVENT_STATE_SHEET_ID }}
-      # Deep-links the Slack "browse gaps" link to the gaps tab; unset -> the
-      # browse link falls back to the sheet's default tab (DATA-2151 Phase 3).
-      GP_GAPS_TAB_GID: ${{ vars.GP_GAPS_TAB_GID }}
-      # Same for the "browse anchors" link and the anchors tab (DATA-2426). Unset is a
-      # working link to the wrong tab, not a broken one, so this needs no repo change to
-      # ship — set vars.GP_ANCHORS_TAB_GID to deep-link it.
-      GP_ANCHORS_TAB_GID: ${{ vars.GP_ANCHORS_TAB_GID }}
-      # The Analytics Questions list ids are not configured here: they are pointers, not
-      # secrets, so they default from questions_clickup.py. The token is the one real
-      # credential — the existing secrets.CLICKUP_API_TOKEN, mapped onto the
-      # CLICKUP_API_KEY name clickup_api.py reads.
     steps:
       - name: Preflight required config
         env:
@@ -75,7 +83,6 @@ jobs:
           [ -n "$DATABRICKS_HOST" ] || missing="$missing vars.DATABRICKS_HOST"
           [ -n "$DATABRICKS_HTTP_PATH" ] || missing="$missing vars.DATABRICKS_HTTP_PATH"
           [ -n "$DATABRICKS_CLIENT_ID" ] || missing="$missing secrets.DATABRICKS_CLIENT_ID"
-          [ -n "$DATABRICKS_CLIENT_SECRET" ] || missing="$missing secrets.DATABRICKS_CLIENT_SECRET"
           [ -n "$AUTOMATION_APP_ID" ] || missing="$missing vars.AUTOMATION_APP_ID"
           [ -n "$AUTOMATION_APP_PRIVATE_KEY" ] || missing="$missing secrets.AUTOMATION_APP_PRIVATE_KEY"
           if [ -n "$missing" ]; then
@@ -83,24 +90,27 @@ jobs:
             exit 1
           fi
           [ -n "$SLACK_APP_BOT_TOKEN" ] || echo "::warning::secrets.SLACK_APP_BOT_TOKEN unset — digest and failure notifications will be skipped"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: no Slack digest or failure notice, no state commit or PR. The report artifact still uploads." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Generate app token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
         with:
           app-id: ${{ vars.AUTOMATION_APP_ID }}
           private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
 
       # Full history: the provenance walk pickaxes all of git history.
       - name: Checkout main (full history)
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: main
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v3
+        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
         with:
           version: latest
 
@@ -167,38 +177,24 @@ jobs:
           GP_DATA_PLATFORM_READ_TOKEN: ${{ secrets.GP_DATA_PLATFORM_READ_TOKEN }}
         run: |
           # --gap-slack degrades to a health-only post when the file is absent (e.g. the
-          # gap sweep step above failed) — never fails this step.
-          uv run analytics_event_health.py --slack \
+          # gap sweep step above failed) — never fails this step. --gap-slack is only read
+          # inside the --slack post, so a dry run leaves the gap file written but unread.
+          slack=--slack
+          if [ "$DRY_RUN" = "true" ]; then slack=; fi
+          uv run analytics_event_health.py $slack \
             --gap-slack "$RUNNER_TEMP/gap_slack.json" \
             --json instrumentation_data/analytics_event_health_report.json
 
-      # Runs before the state write-back so a question accepted in ClickUp lands in the same
-      # governance PR. Skips only when there is no ClickUp identity; any other failure fails
-      # the run, because a swallowed intake read looks identical to nobody having asked.
-      - name: Question intake
-        working-directory: packages/runbooks/scripts/python
-        env:
-          CLICKUP_API_KEY: ${{ secrets.CLICKUP_API_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ -z "${CLICKUP_API_KEY:-}" ]; then
-            echo "::warning::Question intake skipped: secrets.CLICKUP_API_TOKEN is unset"
-            exit 0
-          fi
-          uv run question_intake.py
-
-      # The shared explorer page renders this one file, so it is rebuilt on the same
-      # cadence as the sheet and committed beside the state it is derived from. It reads
-      # the assembler directly, so it needs no Google identity and does not wait on the
-      # sheet step. A scheduled republish turns the committed file into the live page
-      # (DATA-2506).
+      # The shared explorer page renders this one file, so it is rebuilt every run and
+      # committed beside the state it is derived from. A scheduled republish turns the
+      # committed file into the live page (DATA-2506).
       - name: Event explorer snapshot
         id: explorer_snapshot
         working-directory: packages/runbooks/scripts/python
         # Non-fatal, like the gap sweep above and for the same reason: this step runs
         # before the commit, so failing the job here would throw away the provenance
-        # walk, the monitor and the intake that already ran. The builder exits non-zero
-        # rather than write a sparkline-less file, and the commit step's own
+        # walk and the monitor that already ran. The builder exits non-zero rather
+        # than write a sparkline-less file, and the commit step's own
         # `git status` check then simply finds no snapshot change — the live page keeps
         # its last good copy and the rest of the state still lands.
         continue-on-error: true
@@ -209,12 +205,12 @@ jobs:
         run: |
           set -euo pipefail
           # Non-fatal must not mean invisible: a failure here stops the shared page
-          # refreshing at all, so annotate the run the way the sheet step does.
+          # refreshing at all, so annotate the run.
           if ! uv run event_explorer_snapshot.py --series \
-            -o ../../../prototypes/app/p/analytics-event-explorer/data/event-explorer.json; then
+            -o ../../surfaces/event-explorer/data/event-explorer.json; then
             # A failed write can leave a half-written file, and the commit step stages
             # whatever is on disk, so put the last good copy back.
-            git checkout -- ../../../prototypes/app/p/analytics-event-explorer/data/event-explorer.json
+            git checkout -- ../../surfaces/event-explorer/data/event-explorer.json
             msg="Explorer snapshot NOT rebuilt: the shared page keeps its previous data until the next run."
             echo "::warning::$msg"
             echo ":warning: $msg" >> "$GITHUB_STEP_SUMMARY"
@@ -263,15 +259,16 @@ jobs:
           fi
 
       - name: Commit state and keep the auto-merge PR fresh
+        if: env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           set -euo pipefail
           state_dir=packages/runbooks/scripts/python/instrumentation_data
-          snapshot=packages/prototypes/app/p/analytics-event-explorer/data/event-explorer.json
+          snapshot=packages/runbooks/surfaces/event-explorer/data/event-explorer.json
           console=packages/runbooks/surfaces/governance-console/data/governance-console.json
-          if [ -z "$(git status --porcelain -- "$state_dir" packages/runbooks/scripts/python/monitored_events.yaml "$snapshot" "$console")" ]; then
+          if [ -z "$(git status --porcelain -- "$state_dir" "$snapshot" "$console")" ]; then
             echo "No state changes this run."
             exit 0
           fi
@@ -279,72 +276,29 @@ jobs:
           git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
           branch=bot/analytics-governance-state
           git checkout -B "$branch"
-          git add "$state_dir" packages/runbooks/scripts/python/monitored_events.yaml "$snapshot" "$console"
+          git add "$state_dir" "$snapshot" "$console"
           git commit -m "chore(analytics): scheduled governance state refresh"
           git push -f origin "$branch"
+          # A force-push dismisses delegate's approval and delegate does not
+          # re-review it, so an unmerged PR left open stays unmergeable forever
+          # (2026-10-26 to 2026-11-19). Replace it with a fresh PR every run.
           pr=$(gh pr list --head "$branch" --base main --state open --json number --jq '.[0].number // empty')
-          if [ -z "$pr" ]; then
-            gh pr create --base main --head "$branch" \
-              --title "chore(analytics): scheduled governance state refresh" \
-              --body "$(cat <<'EOF'
+          if [ -n "$pr" ]; then
+            gh pr close "$pr" --comment "Superseded by the next scheduled run's PR."
+          fi
+          gh pr create --base main --head "$branch" \
+            --title "chore(analytics): scheduled governance state refresh" \
+            --body "$(cat <<'EOF'
           Automated state write-back from the analytics-governance scheduled run: the provenance CSV/watermark and the health log/state, per the DATA-2068 state story (the scheduled run is the authoritative writer; per-PR provisional rows are hints it verifies). The analytics-event explorer's and the event health console's snapshots ride along, because each page renders its file and nothing else; both carry their own refresh time, so this PR now opens on every run rather than only on a state change.
 
-          Auto-merges once delegate approves and checks pass. If a newer run fires before this merges, it force-updates this same branch, so the PR always carries the latest state.
+          Auto-merges once delegate approves and checks pass. If it has not merged by the next run, that run closes it and opens a fresh one carrying the latest state.
           EOF
           )"
-          # Only on creation: auto-merge persists across force-pushes, and
-          # re-enabling it on an existing PR makes gh exit non-zero.
           gh pr merge "$branch" --auto --squash
-          fi
-
-      # Interim path until DATA-2072 (Google service account — none exists in
-      # the org yet): the personal OAuth token pickle, injected as a base64
-      # secret. Skips with a visible warning when the secret is absent, so the
-      # sheet surface going un-refreshed is never silent; once the secret
-      # exists, an expired/revoked token fails the step (and so notifies
-      # Slack) rather than skipping.
-      - name: Event-state sheet refresh
-        working-directory: packages/runbooks/scripts/python
-        env:
-          GP_SHEETS_TOKEN_PATH: ${{ runner.temp }}/gsheet_token.pickle
-          # Same read-only cross-repo token as the health monitor step above: refresh
-          # now derives the sheet's okr column from the same anchored_on declaration
-          # (DATA-2421), so a live assemble() here needs it too.
-          GP_DATA_PLATFORM_READ_TOKEN: ${{ secrets.GP_DATA_PLATFORM_READ_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ -z "$GP_SHEETS_TOKEN_B64" ] || [ -z "$GP_EVENT_STATE_SHEET_ID" ]; then
-            msg="Event-state sheet NOT refreshed: no CI sheet identity yet (DATA-2072). The sheet only updates via laptop-side runs until then."
-            echo "::warning::$msg"
-            echo ":warning: $msg" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          printf '%s' "$GP_SHEETS_TOKEN_B64" | base64 -d > "$GP_SHEETS_TOKEN_PATH"
-          uv run event_state_gsheet.py refresh
-          uv run event_state_gsheet.py refresh-gaps
-          uv run event_state_gsheet.py refresh-questions
-
-      - name: Question answer-state write-back
-        working-directory: packages/runbooks/scripts/python
-        env:
-          CLICKUP_API_KEY: ${{ secrets.CLICKUP_API_TOKEN }}
-          # Same read-only cross-repo token as the steps above: the write-back runs its
-          # own assemble(), which reads anchored_on live (DATA-2421).
-          GP_DATA_PLATFORM_READ_TOKEN: ${{ secrets.GP_DATA_PLATFORM_READ_TOKEN }}
-        run: |
-          set -euo pipefail
-          # The list ids default from questions_clickup.py, so the token is the only thing
-          # that can be missing. Name it rather than skipping mutely: a write-back that
-          # skips forever is invisible except as a stale Last-checked date on the list.
-          if [ -z "${CLICKUP_API_KEY:-}" ]; then
-            echo "::warning::Question write-back skipped: secrets.CLICKUP_API_TOKEN is unset"
-            exit 0
-          fi
-          uv run event_state_gsheet.py writeback-questions
 
       - name: Upload run report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: analytics-event-health-report
           path: packages/runbooks/scripts/python/instrumentation_data/analytics_event_health_report.json
@@ -363,6 +317,7 @@ jobs:
             || steps.surface_drift.outcome == 'failure')
           && env.SLACK_APP_BOT_TOKEN != ''
           && env.SLACK_EVENT_LIFECYCLE_CHANNEL_ID != ''
+          && env.DRY_RUN != 'true'
         run: |
           curl -sf -X POST https://slack.com/api/chat.postMessage \
             -H "Authorization: Bearer $SLACK_APP_BOT_TOKEN" \

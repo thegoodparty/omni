@@ -1,9 +1,11 @@
 import { useTestService } from '@/test-service'
 import { MeetingBriefingsService } from '@/meetings/services/meetingBriefings.service'
 import { OrdinanceDispatchService } from '@/ordinances/services/ordinanceDispatch.service'
+import { CommunityIssueDispatchService } from '@/communityIssues/services/communityIssueDispatch.service'
 import { PrioritiesService } from '@/priorities/services/priorities.service'
 import { ConflictException } from '@nestjs/common'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { CrmOfficeHolderService } from './crmOfficeHolder.service'
 import {
   dateRangesOverlap,
   ElectedOfficeService,
@@ -138,12 +140,14 @@ describe('ElectedOfficeService.create', () => {
       userId: service.user.id,
       termStartDate: new Date('2025-01-01T00:00:00.000Z'),
       termEndDate: new Date('2029-01-01T00:00:00.000Z'),
+      onboardingCompletedAt: new Date(),
     })
 
     const retry = await electedOffices.create({
       userId: service.user.id,
       termStartDate: new Date('2025-01-01T00:00:00.000Z'),
       termEndDate: new Date('2029-01-01T00:00:00.000Z'),
+      onboardingCompletedAt: new Date(),
     })
 
     expect(retry.id).toBe(first.id)
@@ -161,6 +165,10 @@ describe('ElectedOfficeService.create', () => {
       'onElectedOfficeCreated',
     )
     const first = await electedOffices.create({ userId: service.user.id })
+    await service.prisma.electedOffice.update({
+      where: { id: first.id },
+      data: { onboardingCompletedAt: new Date() },
+    })
     const again = await electedOffices.create({ userId: service.user.id })
 
     expect(again.id).toBe(first.id)
@@ -250,20 +258,48 @@ describe('ElectedOfficeService.create', () => {
     ).toBe(1)
   })
 
-  it('dispatches the schedule after creating an office', async () => {
+  it('syncs a freshly created office to HubSpot with its seat snapshot', async () => {
+    const sync = vi.spyOn(
+      service.app.get(CrmOfficeHolderService),
+      'syncElectedOffice',
+    )
+
+    const office = await electedOffices.create({ userId: service.user.id })
+
+    expect(sync).toHaveBeenCalledWith(office.id, { sendSeatFields: true })
+  })
+
+  it('syncs the idempotent return without forcing the seat snapshot', async () => {
+    const first = await electedOffices.create({ userId: service.user.id })
+    const sync = vi.spyOn(
+      service.app.get(CrmOfficeHolderService),
+      'syncElectedOffice',
+    )
+
+    await electedOffices.create({ userId: service.user.id })
+
+    expect(sync).toHaveBeenCalledWith(first.id, { sendSeatFields: false })
+  })
+
+  it('dispatches the schedule after creating a finished office', async () => {
     const dispatch = vi.spyOn(
       service.app.get(MeetingBriefingsService),
       'onElectedOfficeCreated',
     )
 
-    const office = await electedOffices.create({ userId: service.user.id })
+    const office = await electedOffices.create({
+      userId: service.user.id,
+      termStartDate: new Date('2025-01-01T00:00:00.000Z'),
+      termEndDate: new Date('2029-01-01T00:00:00.000Z'),
+      onboardingCompletedAt: new Date(),
+    })
 
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({ id: office.id }),
     )
   })
 
-  it('dispatches ordinance sourcing after creating an office', async () => {
+  it('dispatches ordinance sourcing after creating a finished office', async () => {
     const dispatch = vi
       .spyOn(
         service.app.get(OrdinanceDispatchService),
@@ -271,11 +307,44 @@ describe('ElectedOfficeService.create', () => {
       )
       .mockResolvedValue(undefined)
 
-    const office = await electedOffices.create({ userId: service.user.id })
+    const office = await electedOffices.create({
+      userId: service.user.id,
+      termStartDate: new Date('2025-01-01T00:00:00.000Z'),
+      termEndDate: new Date('2029-01-01T00:00:00.000Z'),
+      onboardingCompletedAt: new Date(),
+    })
 
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({ id: office.id }),
     )
+  })
+
+  it('dispatches nothing for an unfinished office', async () => {
+    const schedule = vi.spyOn(
+      service.app.get(MeetingBriefingsService),
+      'onElectedOfficeCreated',
+    )
+    const issues = vi
+      .spyOn(
+        service.app.get(CommunityIssueDispatchService),
+        'onElectedOfficeCreated',
+      )
+      .mockResolvedValue(undefined)
+    const ordinances = vi
+      .spyOn(
+        service.app.get(OrdinanceDispatchService),
+        'onElectedOfficeCreated',
+      )
+      .mockResolvedValue(undefined)
+
+    await electedOffices.create({
+      userId: service.user.id,
+      onboardingStep: 'confirm',
+    })
+
+    expect(schedule).not.toHaveBeenCalled()
+    expect(issues).not.toHaveBeenCalled()
+    expect(ordinances).not.toHaveBeenCalled()
   })
 
   it('still creates the office when the ordinance dispatch rejects', async () => {
@@ -395,6 +464,51 @@ describe('ElectedOfficeService.update', () => {
     })
 
     expect(updated.swornInDate).toEqual(swornInDate)
+  })
+
+  it('syncs the updated office to HubSpot', async () => {
+    const electedOffices = service.app.get(ElectedOfficeService)
+    const sync = vi.spyOn(
+      service.app.get(CrmOfficeHolderService),
+      'syncElectedOffice',
+    )
+    await service.prisma.organization.create({
+      data: { slug: 'eo-update-sync', ownerId: service.user.id },
+    })
+    const office = await service.prisma.electedOffice.create({
+      data: { userId: service.user.id, organizationSlug: 'eo-update-sync' },
+    })
+
+    await electedOffices.update({
+      where: { id: office.id },
+      data: { party: 'Independent' },
+    })
+
+    expect(sync).toHaveBeenCalledWith(office.id, { sendSeatFields: false })
+  })
+
+  it('forces the seat snapshot on the update that completes onboarding', async () => {
+    const electedOffices = service.app.get(ElectedOfficeService)
+    const sync = vi.spyOn(
+      service.app.get(CrmOfficeHolderService),
+      'syncElectedOffice',
+    )
+    await service.prisma.organization.create({
+      data: { slug: 'eo-update-complete', ownerId: service.user.id },
+    })
+    const office = await service.prisma.electedOffice.create({
+      data: {
+        userId: service.user.id,
+        organizationSlug: 'eo-update-complete',
+      },
+    })
+
+    await electedOffices.update({
+      where: { id: office.id },
+      data: { onboardingCompletedAt: new Date('2026-01-06T15:31:00.000Z') },
+    })
+
+    expect(sync).toHaveBeenCalledWith(office.id, { sendSeatFields: true })
   })
 })
 

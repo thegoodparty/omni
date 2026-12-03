@@ -61,6 +61,18 @@ export const campaignTurfsQueryOptions = (anchorOutreachId: number) =>
       }).then((res) => res.data),
   })
 
+// The campaign's outcomes across every turf. On a key of its own, outside
+// CAMPAIGN_TURFS_QUERY_KEY, so the lifecycle writes that await that key's
+// refetch never wait on this read too; knocks change it, not those writes.
+export const campaignResultsQueryOptions = (anchorOutreachId: number) =>
+  queryOptions({
+    queryKey: ['door-knocking-campaign-results', anchorOutreachId],
+    queryFn: () =>
+      clientRequest('GET /v1/door-knocking/campaigns/:anchorId/results', {
+        anchorId: String(anchorOutreachId),
+      }).then((res) => res.data),
+  })
+
 // Whether the list the who step is on keeps anybody at all.
 //
 // Keyed on the filters alone, because that is the whole input — no polygon is
@@ -68,8 +80,8 @@ export const campaignTurfsQueryOptions = (anchorOutreachId: number) =>
 // stepping back to the who step re-reads the answer rather than re-asking.
 //
 // Unlike the address preview below, this may fire on a pick rather than on a
-// press: it resolves person-id sets out of Postgres and reads no voter data,
-// so ADR 0010's reason for making the preview explicit does not apply to it.
+// press: it resolves person-id sets out of Postgres and reads no voter data, so
+// the voter-data scan that makes the preview explicit does not apply to it.
 //
 // Nothing is kept. This is the one answer on the flow that must not outlive
 // the mount that asked for it, because the only answer it can give is one
@@ -102,24 +114,31 @@ export const audienceCheckQueryOptions = (filters: VoterFileBackendFilters) =>
     gcTime: 0,
   })
 
-// The exact audience inside a drawn shape, addresses included (ADR 0010).
+// The exact audience inside a drawn shape, addresses included.
 // Keyed on the polygon and the filter draft, which is what makes the answer
 // belong to one shape: move a vertex and the key changes, so a stale preview
 // can never be read as describing the ring now on screen.
 //
 // There is no debounce and nothing refetches on its own. The draw step asks
 // for this once, when the candidate presses for it, because the alternative
-// is a people-db scan per vertex — see ADR 0010.
+// is a people-db scan per vertex.
 export const addressPreviewQueryOptions = (
   geoPoly: GeoJsonPolygon,
   filters: VoterFileBackendFilters,
+  voterFileFilterId?: number,
 ) =>
   queryOptions({
-    queryKey: ['door-knocking-address-preview', geoPoly, filters],
+    queryKey: [
+      'door-knocking-address-preview',
+      geoPoly,
+      filters,
+      voterFileFilterId,
+    ],
     queryFn: () =>
       clientRequest('POST /v1/door-knocking/address-preview', {
         geoPoly,
         filters,
+        ...(voterFileFilterId === undefined ? {} : { voterFileFilterId }),
       }).then((res) => res.data),
     // The shape and the filters are the whole input, so a preview for them
     // cannot go stale while the candidate is still looking at that shape.

@@ -35,8 +35,48 @@ describe('getHistoryStatusLabel', () => {
   })
 })
 
+it('labels a Serve email draft Draft with no membership', () => {
+  const emailType: string = 'email'
+  const row = {
+    ...p2pRow({ status: 'draft', phoneListId: null }),
+    outreachType: emailType,
+  } as HistoryRow
+  expect(getHistoryStatusLabel(row, null, true)).toBe('Draft')
+  expect(getHistoryStatusLabel(row, null, false)).toBeNull()
+})
+
+it('labels a Serve text draft Draft with no membership', () => {
+  const row = {
+    ...p2pRow({ status: 'draft', phoneListId: null }),
+    outreachType: 'text',
+  } as HistoryRow
+  expect(getHistoryStatusLabel(row, null, true)).toBe('Draft')
+})
+
+it('labels a Serve poll draft Draft with no membership', () => {
+  const row = {
+    ...p2pRow({ status: 'draft', phoneListId: null }),
+    outreachType: 'poll',
+  } as HistoryRow
+  expect(getHistoryStatusLabel(row, null, true)).toBe('Draft')
+})
+
 describe('getHistoryStatusLabel — draft rows read the next step from membership', () => {
   const draftP2pRow = p2pRow({ status: 'draft', phoneListId: null })
+
+  it('labels a saved social post, call list or walk Draft, on Win and Serve', () => {
+    for (const outreachType of [
+      'socialMedia',
+      'nativePhoneBanking',
+      'nativeDoorKnocking',
+    ]) {
+      const row = { ...draftP2pRow, outreachType } as HistoryRow
+      expect(getHistoryStatusLabel(row, membership({ tier: 'pro' }))).toBe(
+        'Draft',
+      )
+      expect(getHistoryStatusLabel(row, null, true)).toBe('Draft')
+    }
+  })
 
   it("labels a free candidate's draft Pro needed", () => {
     expect(
@@ -71,16 +111,16 @@ describe('getHistoryStatusLabel — draft rows read the next step from membershi
     ).toBe('PIN needed')
   })
 
-  it('labels a Pro texting draft Ready to schedule once texting is cleared', () => {
+  it('labels a Pro texting draft Draft once texting is cleared', () => {
     expect(
       getHistoryStatusLabel(
         draftP2pRow,
         membership({ tier: 'pro', texting: 'cleared' }),
       ),
-    ).toBe('Ready to schedule')
+    ).toBe('Draft')
   })
 
-  it('labels a Pro robocall draft Ready to schedule regardless of texting state', () => {
+  it('labels a Pro robocall draft Draft regardless of texting state', () => {
     const draftRobocallRow = {
       id: 2,
       outreachType: 'robocall',
@@ -91,7 +131,42 @@ describe('getHistoryStatusLabel — draft rows read the next step from membershi
         draftRobocallRow,
         membership({ tier: 'pro', texting: 'needs_verification' }),
       ),
-    ).toBe('Ready to schedule')
+    ).toBe('Draft')
+  })
+
+  it('labels a texting draft Texting closed once the window closes, free or Pro', () => {
+    expect(
+      getHistoryStatusLabel(
+        draftP2pRow,
+        membership({ tier: 'free', texting: 'closed' }),
+      ),
+    ).toBe('Texting closed')
+    expect(
+      getHistoryStatusLabel(
+        draftP2pRow,
+        membership({ tier: 'pro', texting: 'closed' }),
+      ),
+    ).toBe('Texting closed')
+  })
+
+  it('keeps a robocall draft on its own label when texting is closed', () => {
+    const draftRobocallRow = {
+      id: 2,
+      outreachType: 'robocall',
+      status: 'draft',
+    } as HistoryRow
+    expect(
+      getHistoryStatusLabel(
+        draftRobocallRow,
+        membership({ tier: 'free', texting: 'closed' }),
+      ),
+    ).toBe('Pro needed')
+    expect(
+      getHistoryStatusLabel(
+        draftRobocallRow,
+        membership({ tier: 'pro', texting: 'closed' }),
+      ),
+    ).toBe('Draft')
   })
 
   it('does not assume Pro needed when no membership is passed', () => {
@@ -216,6 +291,22 @@ describe('getHistoryStatusLabel — robocall', () => {
       'Canceled',
     )
   })
+
+  it('labels a hold_failed robocall Payment failed, not Pending payment', () => {
+    expect(
+      getHistoryStatusLabel(
+        robocallRow({
+          status: 'pending_payment',
+          robocall: {
+            audioKey: 'audio/1.mp3',
+            callbackNumber: '+15125550199',
+            billableCount: 100,
+            settleState: 'hold_failed',
+          },
+        }),
+      ),
+    ).toBe('Payment failed')
+  })
 })
 
 describe('getHistoryStatusLabel — Serve SMS', () => {
@@ -330,5 +421,75 @@ describe('getHistoryStatusLabel — Serve SMS', () => {
         true,
       ),
     ).toBe('Canceled')
+  })
+})
+
+describe('getHistoryStatusLabel — a Serve poll', () => {
+  const pollRow = (status: HistoryRow['status']): HistoryRow =>
+    ({ id: 9, outreachType: 'poll', status }) as HistoryRow
+
+  it('reads In review while held, In progress once delivering', () => {
+    expect(getHistoryStatusLabel(pollRow('pending'), null, true)).toBe(
+      'In review',
+    )
+    expect(getHistoryStatusLabel(pollRow('in_progress'), null, true)).toBe(
+      'In progress',
+    )
+  })
+})
+
+describe('getHistoryStatusLabel — an email', () => {
+  const emailRow = (status: HistoryRow['status']): HistoryRow =>
+    ({ id: 12, outreachType: 'email', status }) as unknown as HistoryRow
+
+  it('reads like its status page: Scheduled, Sending, then Done', () => {
+    expect(getHistoryStatusLabel(emailRow('pending'))).toBe('Scheduled')
+    expect(getHistoryStatusLabel(emailRow('in_progress'))).toBe('Sending')
+    expect(getHistoryStatusLabel(emailRow('completed'))).toBe('Done')
+    expect(getHistoryStatusLabel(emailRow('canceled'))).toBe('Canceled')
+  })
+})
+
+describe('getHistoryStatusLabel — a priority text follow-up', () => {
+  const followUp = (
+    status: HistoryRow['status'],
+    sampledAt: string | null,
+  ): HistoryRow =>
+    ({
+      id: 9,
+      outreachType: 'text',
+      phoneListId: null,
+      status,
+      roundOneOutreachId: 4,
+      voterFileFilter: { sampleSize: 300, sampledAt },
+    }) as HistoryRow
+
+  it('is a Draft until its recipients are picked, never In review', () => {
+    expect(getHistoryStatusLabel(followUp('pending', null), null, true)).toBe(
+      'Draft',
+    )
+  })
+
+  it('is Scheduled once its recipients are picked', () => {
+    expect(
+      getHistoryStatusLabel(
+        followUp('pending', '2026-11-04T11:00:00.000Z'),
+        null,
+        true,
+      ),
+    ).toBe('Scheduled')
+  })
+
+  it('reads from its own status after that, like any Serve text', () => {
+    expect(
+      getHistoryStatusLabel(
+        followUp('in_progress', '2026-11-04T11:00:00.000Z'),
+        null,
+        true,
+      ),
+    ).toBe('In progress')
+    expect(getHistoryStatusLabel(followUp('canceled', null), null, true)).toBe(
+      'Canceled',
+    )
   })
 })

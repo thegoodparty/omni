@@ -1,121 +1,101 @@
-import { Injectable } from '@nestjs/common'
-import { AdminCreateCampaignSchema } from './schemas/adminCreateCampaign.schema'
+import {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common'
+import {
+  AdminCampaignPayment,
+  AdminCampaignPayments,
+  AdminExtendPlan,
+  AdminPlanRefundEligibility,
+  AdminRefundPlanResponse,
+  AdminSetPlan,
+  CampaignPlanState,
+  planEndsAt,
+} from '@goodparty_org/contracts'
+import { differenceInDays, fromUnixTime, isAfter } from 'date-fns'
+import Stripe from 'stripe'
 import { AdminUpdateCampaignSchema } from './schemas/adminUpdateCampaign.schema'
-import { Prisma } from '../../generated/prisma'
-import { EmailService } from 'src/email/email.service'
-import { UsersService } from 'src/users/services/users.service'
+import {
+  Campaign,
+  CampaignPlanLevel,
+  CampaignPlanPurchaseKind,
+  CampaignPlanPurchaseStatus,
+  ElectedOfficeWinSource,
+  OutreachStatus,
+  PlanPricingModel,
+  Prisma,
+} from '../../generated/prisma'
+import { WinOfficeService } from '@/electedOffice/services/winOffice.service'
 import { CampaignsService } from 'src/campaigns/services/campaigns.service'
-import { CampaignCreatedBy, OnboardingStep } from '@goodparty_org/contracts'
-import { CrmCampaignsService } from '../../campaigns/services/crmCampaigns.service'
 import { VoterFileDownloadAccessService } from '../../shared/services/voterFileDownloadAccess.service'
-import { AuthenticationService } from 'src/authentication/authentication.service'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import { AnalyticsService } from 'src/analytics/analytics.service'
 import { PinoLogger } from 'nestjs-pino'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { StripeService } from 'src/vendors/stripe/services/stripe.service'
 
+const DELETE_CAMPAIGN_TX_TIMEOUT_MS = 60_000
+// Up to 300 payments a read. A campaign with more is shown its newest.
+const CAMPAIGN_PAYMENT_PAGES = 3
+
+const toAdminPayment = (intent: Stripe.PaymentIntent): AdminCampaignPayment => {
+  const { metadata } = intent
+  const payerUserId = Number(metadata.userId)
+  return {
+    id: intent.id,
+    createdAt: fromUnixTime(intent.created).toISOString(),
+    description:
+      intent.description ??
+      metadata.purchaseType ??
+      metadata.channel ??
+      metadata.kind ??
+      null,
+    amountCents: intent.amount,
+    amountReceivedCents: intent.amount_received,
+    currency: intent.currency,
+    status: intent.status,
+    payerUserId:
+      Number.isInteger(payerUserId) && payerUserId > 0 ? payerUserId : null,
+    customerId:
+      typeof intent.customer === 'string'
+        ? intent.customer
+        : (intent.customer?.id ?? null),
+    livemode: intent.livemode,
+  }
+}
+
+const toPlanState = (campaign: Campaign): CampaignPlanState => ({
+  plan: campaign.plan,
+  planPricingModel: campaign.planPricingModel,
+  planPaidAt: campaign.planPaidAt?.toISOString() ?? null,
+  planEndsAt: planEndsAt(campaign)?.toISOString() ?? null,
+  planEndedAt: campaign.planEndedAt?.toISOString() ?? null,
+  outreachCreditCents: campaign.outreachCreditCents,
+})
+
 @Injectable()
 export class AdminCampaignsService {
   constructor(
-    private readonly email: EmailService,
-    private readonly users: UsersService,
     private readonly campaigns: CampaignsService,
     private readonly voterFileDownloadAccess: VoterFileDownloadAccessService,
-    private readonly crm: CrmCampaignsService,
-    private readonly auth: AuthenticationService,
     private readonly analytics: AnalyticsService,
     private readonly organizations: OrganizationsService,
     private readonly stripe: StripeService,
+    private readonly winOffices: WinOfficeService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(AdminCampaignsService.name)
   }
 
-  async create(body: AdminCreateCampaignSchema) {
-    const {
-      firstName,
-      lastName,
-      email,
-      zip,
-      phone,
-      party,
-      otherParty,
-      adminUserEmail,
-    } = body
-
-    // create new user
-    const user = await this.users.createUser({
-      firstName,
-      lastName,
-      email,
-      zip,
-      phone,
-    })
-
-    const resetToken = this.auth.generatePasswordResetToken()
-    const updatedUser = await this.users.setResetToken(user.id, resetToken)
-    this.email.sendSetPasswordEmail(updatedUser)
-    this.analytics.track(user.id, EVENTS.Onboarding.UserCreated)
-
-    // find slug
-    const slug = await this.campaigns.findSlug(user)
-    const data = {
-      slug,
-      currentStep: OnboardingStep.complete,
-      party,
-      otherParty,
-      createdBy: CampaignCreatedBy.ADMIN,
-      adminUserEmail,
-    }
-
-    // create new campaign
-    const newCampaign = await this.campaigns.client.$transaction(async (tx) => {
-      const [{ nextval: id }] = await tx.$queryRaw<[{ nextval: bigint }]>`
-        SELECT nextval('campaign_id_seq')`
-
-      const campaignId = Number(id)
-      const orgSlug = OrganizationsService.campaignOrgSlug(campaignId)
-      await tx.organization.create({
-        data: {
-          slug: orgSlug,
-          ownerId: user.id,
-        },
-      })
-      const campaign = await tx.campaign.create({
-        data: {
-          id: campaignId,
-          slug,
-          organizationSlug: orgSlug,
-          data,
-          isActive: true,
-          userId: user.id,
-          details: {
-            zip: user.zip,
-            knowRun: 'yes',
-            pledged: true,
-          },
-        },
-      })
-
-      return campaign
-    })
-
-    await this.crm.trackCampaign(newCampaign.id)
-
-    return newCampaign
-  }
-
   async update(id: number, body: AdminUpdateCampaignSchema) {
-    const { isVerified, isPro, didWin, tier } = body
+    const { isVerified, didWin, tier } = body
     const attributes: Prisma.CampaignUpdateInput = {}
 
     if (typeof isVerified !== 'undefined') {
       attributes.isVerified = isVerified
       attributes.dateVerified = isVerified === null ? null : new Date()
-    }
-    if (typeof isPro !== 'undefined') {
-      attributes.isPro = isPro
     }
     if (typeof didWin !== 'undefined') {
       attributes.didWin = didWin
@@ -124,48 +104,272 @@ export class AdminCampaignsService {
       attributes.tier = tier
     }
 
-    // Admin de-Pro must cancel the live Stripe subscription too (ENG-10660).
-    // Without this, `isPro` flips to false while Stripe keeps billing and
-    // details.subscriptionId stays populated — the exact "charged in Stripe,
-    // invisible in product" state ENG-10657 documented. Cancel Stripe FIRST
-    // so a Stripe failure surfaces a 502 before the DB write and leaves both
-    // sides intact; the resulting customer.subscription.deleted webhook then
-    // runs persistCampaignProCancellation to clear subscriptionId.
-    if (isPro === false) {
-      const existing = await this.campaigns.findUniqueOrThrow({
-        where: { id },
-      })
-      const subscriptionId = existing.details?.subscriptionId
-      if (subscriptionId) {
-        await this.stripe.cancelSubscription(subscriptionId)
-      }
-    }
-
     const updatedCampaign = await this.campaigns.update({
       where: { id },
       data: attributes,
     })
-    if (isPro === true) {
+
+    if (typeof didWin !== 'undefined') {
+      await this.winOffices.reconcile(id, ElectedOfficeWinSource.staff)
+    }
+
+    return updatedCampaign
+  }
+
+  // A comp is the same transition as a paid plan, so it goes through setIsPro
+  // (the only writer of isPro) and writes the plan columns in the same commit.
+  // A comp leaves no purchase row, which is what keeps it out of the refund
+  // endpoint.
+  async setPlan(id: number, body: AdminSetPlan): Promise<CampaignPlanState> {
+    const { plan, creditCents } = body
+    const paid = plan !== CampaignPlanLevel.free
+    const existing = await this.campaigns.findUniqueOrThrow({
+      where: { id },
+      select: { id: true, details: true },
+    })
+    // Free would leave Stripe billing a campaign the product shows as free
+    // (ENG-10660), so staff cancel the subscription first.
+    if (!paid && existing.details?.subscriptionId) {
+      throw new ConflictException({
+        message: 'Cancel the Stripe subscription before setting Free',
+        errorCode: 'ACTIVE_SUBSCRIPTION',
+      })
+    }
+
+    const { campaign } = await this.campaigns.setIsPro(id, paid, true, {
+      plan,
+      planPricingModel: paid ? PlanPricingModel.one_time : null,
+      planEndedAt: null,
+      ...(creditCents !== undefined && { outreachCreditCents: creditCents }),
+    })
+
+    if (paid) {
+      await this.track(
+        campaign.userId,
+        EVENTS.Account.ProSubscriptionConfirmed,
+        {
+          price: 0,
+          paymentMethod: 'admin',
+        },
+      )
+    }
+    return toPlanState(campaign)
+  }
+
+  async extendPlan(
+    id: number,
+    { endsAt, reason }: AdminExtendPlan,
+  ): Promise<CampaignPlanState> {
+    const existing = await this.campaigns.findUniqueOrThrow({ where: { id } })
+    if (existing.plan === CampaignPlanLevel.free) {
+      throw new BadRequestException({
+        message: 'This campaign has no plan to extend',
+        errorCode: 'NO_PLAN_TO_EXTEND',
+      })
+    }
+
+    const override = endsAt ? new Date(endsAt) : null
+    const reopens =
+      existing.planEndedAt !== null &&
+      override !== null &&
+      isAfter(override, new Date())
+
+    const campaign = reopens
+      ? (
+          await this.campaigns.setIsPro(id, true, true, {
+            planEndsAtOverride: override,
+            planEndedAt: null,
+          })
+        ).campaign
+      : await this.campaigns.update({
+          where: { id },
+          data: { planEndsAtOverride: override },
+        })
+
+    await this.track(campaign.userId, EVENTS.Account.PaidPlanUpdated, {
+      change: 'extended',
+      reason,
+    })
+    return toPlanState(campaign)
+  }
+
+  // Stripe goes first and is keyed on the purchase, so a retry after any
+  // later failure replays the same refund instead of issuing a second one,
+  // and finishes the writes below. The campaign write rides setIsPro because
+  // it is the only way to write isPro, which means it cannot share a
+  // transaction with the purchase row; the row is marked last for that reason.
+  async refundPlan(id: number): Promise<AdminRefundPlanResponse> {
+    const campaign = await this.campaigns.findUniqueOrThrow({ where: { id } })
+    const { purchase, eligibility } = await this.assessRefund(campaign)
+    if (!purchase) {
+      throw new ConflictException({
+        message: 'This campaign has no paid plan purchase to refund',
+        errorCode: 'NO_REFUNDABLE_PURCHASE',
+      })
+    }
+    if (eligibility.reason === 'ACTIVE_SUBSCRIPTION') {
+      throw new ConflictException({
+        message: 'Cancel the Stripe subscription before refunding this plan',
+        errorCode: 'ACTIVE_SUBSCRIPTION',
+      })
+    }
+    const backToPro = purchase.kind === CampaignPlanPurchaseKind.team_upgrade
+
+    let refundedCents = 0
+    if (purchase.stripePaymentIntentId) {
       try {
-        await this.analytics.track(
-          updatedCampaign?.userId,
-          EVENTS.Account.ProSubscriptionConfirmed,
-          {
-            price: 0,
-            paymentMethod: 'admin',
-          },
+        await this.stripe.refundPaymentIntent(
+          purchase.stripePaymentIntentId,
+          `plan-refund-${purchase.id}`,
         )
       } catch (error) {
         this.logger.error(
-          { error },
-          `[ADMIN] Failed to track admin pro subscription analytics - User: ${updatedCampaign?.userId}, Campaign: ${id}`,
+          { error, campaignId: id, purchaseId: purchase.id },
+          'Failed to refund a plan purchase',
         )
-        // Don't throw - we don't want to fail the admin operation for analytics issues
+        throw new BadGatewayException('Failed to refund the plan payment')
       }
+      refundedCents = purchase.amountCents
     }
-    await this.crm.trackCampaign(updatedCampaign.id)
 
-    return updatedCampaign
+    await this.campaigns.setIsPro(id, backToPro, true, {
+      outreachCreditCents: 0,
+      ...(backToPro
+        ? { plan: CampaignPlanLevel.pro }
+        : {
+            plan: CampaignPlanLevel.free,
+            planPricingModel: null,
+            planPaidAt: null,
+          }),
+    })
+    await this.campaigns.client.campaignPlanPurchase.updateMany({
+      where: { id: purchase.id, status: CampaignPlanPurchaseStatus.paid },
+      data: {
+        status: CampaignPlanPurchaseStatus.refunded,
+        refundedAt: new Date(),
+      },
+    })
+
+    await this.track(campaign.userId, EVENTS.Account.PaidPlanUpdated, {
+      change: 'refunded',
+      reason: 'admin_refund',
+    })
+    return { refundedCents, eligibility }
+  }
+
+  // Only payments made since checkout, holds and fresh charges started
+  // stamping campaignId on the PaymentIntent carry it, so older ones and Pro
+  // subscription invoices are not listed.
+  async listPayments(id: number): Promise<AdminCampaignPayments> {
+    await this.campaigns.findUniqueOrThrow({ where: { id } })
+    let found: { intents: Stripe.PaymentIntent[]; hasMore: boolean }
+    try {
+      found = await this.stripe.searchPaymentIntentsByCampaign(
+        id,
+        CAMPAIGN_PAYMENT_PAGES,
+      )
+    } catch (err) {
+      this.logger.error(
+        { err, campaignId: id },
+        'Failed to search the campaign payments',
+      )
+      throw new BadGatewayException('Failed to read the campaign payments')
+    }
+    return {
+      payments: found.intents
+        .sort((a, b) => b.created - a.created)
+        .map(toAdminPayment),
+      hasMore: found.hasMore,
+    }
+  }
+
+  async getRefundEligibility(id: number): Promise<AdminPlanRefundEligibility> {
+    const campaign = await this.campaigns.findUniqueOrThrow({ where: { id } })
+    return (await this.assessRefund(campaign)).eligibility
+  }
+
+  // The one computation behind both the refund and the read staff see before
+  // confirming it, so the dialog and the refund cannot disagree.
+  private async assessRefund(campaign: Campaign) {
+    const purchase = await this.campaigns.client.campaignPlanPurchase.findFirst(
+      {
+        where: {
+          campaignId: campaign.id,
+          status: CampaignPlanPurchaseStatus.paid,
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      },
+    )
+    if (!purchase) {
+      const eligibility: AdminPlanRefundEligibility = {
+        refundable: false,
+        reason: 'NO_REFUNDABLE_PURCHASE',
+        purchaseId: null,
+        kind: null,
+        amountCents: null,
+        purchasedAt: null,
+        daysSincePurchase: null,
+        outreachSent: null,
+      }
+      return { purchase: null, eligibility }
+    }
+
+    const backToPro = purchase.kind === CampaignPlanPurchaseKind.team_upgrade
+    const blocked = !backToPro && Boolean(campaign.details?.subscriptionId)
+    const outreachSent =
+      (await this.campaigns.client.outreach.count({
+        where: {
+          campaignId: campaign.id,
+          createdAt: { gte: purchase.createdAt },
+          status: {
+            in: [OutreachStatus.in_progress, OutreachStatus.completed],
+          },
+        },
+      })) > 0
+    const eligibility: AdminPlanRefundEligibility = {
+      refundable: !blocked,
+      reason: blocked ? 'ACTIVE_SUBSCRIPTION' : null,
+      purchaseId: purchase.id,
+      kind: purchase.kind,
+      amountCents: purchase.amountCents,
+      purchasedAt: purchase.createdAt.toISOString(),
+      daysSincePurchase: differenceInDays(new Date(), purchase.createdAt),
+      outreachSent,
+    }
+    return { purchase, eligibility }
+  }
+
+  private async track(
+    userId: number,
+    event: string,
+    properties: Record<string, string | number>,
+  ) {
+    try {
+      await this.analytics.track(userId, event, properties)
+    } catch (error) {
+      this.logger.error(
+        { error, userId, event },
+        '[ADMIN] Failed to track admin plan analytics',
+      )
+    }
+  }
+
+  // details.subscriptionId is the only link from a live Pro subscription back
+  // to an account, and it is deleted with the row. Deleting without a cancel
+  // left Stripe billing a campaign nobody could see or cancel (ENG-11454).
+  // Same ordering as UsersService.deleteUser: the delete goes first so a
+  // cascade the DB refuses never reaches Stripe, and the cancel runs before
+  // the commit so a Stripe failure rolls the delete back.
+  async delete(id: number) {
+    await this.campaigns.client.$transaction(
+      async (tx) => {
+        const { details } = await tx.campaign.delete({ where: { id } })
+        if (details?.subscriptionId) {
+          await this.stripe.cancelSubscription(details.subscriptionId)
+        }
+      },
+      { timeout: DELETE_CAMPAIGN_TX_TIMEOUT_MS },
+    )
   }
 
   async proNoVoterFile() {

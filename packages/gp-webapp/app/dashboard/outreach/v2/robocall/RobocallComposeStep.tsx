@@ -16,6 +16,7 @@ import {
   FilterPillGroup,
   IconButton,
   type ProtectedSpec,
+  seamlessFieldHost,
   TokenField,
 } from '@styleguide'
 import {
@@ -33,13 +34,15 @@ import {
   Trash2Icon,
   UploadIcon,
 } from '@styleguide/components/ui/icons'
+import { LengthCounter } from 'app/dashboard/shared/compose/LengthCounter'
 import { Intro } from '../social/Intro'
 import { type RobocallRecorder } from './useRobocallRecorder'
 
 // Why each locked part cannot change, shown when an edit runs into it.
 const LOCK_REASONS: Record<RobocallProtectedPart['rule'], string> = {
-  candidate_name: 'Your name has to stay in the script.',
-  disclosure: 'The line saying who paid for the call has to stay as written.',
+  candidate_name:
+    "A recorded call has to say who's calling, but you can reword the rest.",
+  disclosure: 'The law requires this line, read exactly as written.',
 }
 
 const TONE_LABELS: Record<SocialTone, string> = {
@@ -60,6 +63,8 @@ const fmtDur = (secs: number): string =>
   `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`
 
 interface RobocallComposeStepProps {
+  // The script is what a saved draft already holds, so it cannot be edited.
+  scriptLocked?: boolean
   tone: SocialTone
   onToneChange: (tone: SocialTone) => void
   // The whole script the candidate reads aloud, the disclosure line included.
@@ -86,6 +91,7 @@ interface RobocallComposeStepProps {
   // Save uploads the recording to S3, then marks it saved; while it runs the
   // Save button shows a spinner, and a failure surfaces uploadError.
   onSaveRecording: () => void
+  scriptChangedSinceRecording: boolean
   isUploading: boolean
   uploadError: string | null
   // Compliance gate on the saved recording: while checking, a spinner; a
@@ -98,6 +104,7 @@ interface RobocallComposeStepProps {
 }
 
 export const RobocallComposeStep = ({
+  scriptLocked = false,
   tone,
   onToneChange,
   script,
@@ -115,6 +122,7 @@ export const RobocallComposeStep = ({
   recorder,
   maxSeconds,
   onSaveRecording,
+  scriptChangedSinceRecording,
   isUploading,
   uploadError,
   complianceChecking,
@@ -208,7 +216,7 @@ export const RobocallComposeStep = ({
             </Card>
           )}
 
-          <Card className="gap-2 p-4">
+          <Card className={cn('gap-2 p-4', seamlessFieldHost)}>
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Read this on your recording
             </p>
@@ -221,7 +229,7 @@ export const RobocallComposeStep = ({
               }
               // Read-only until the first draft lands, so nothing typed is
               // overwritten by it.
-              readOnly={awaitingFirstDraft}
+              readOnly={awaitingFirstDraft || scriptLocked}
               placeholder={
                 awaitingFirstDraft
                   ? 'Drafting your script…'
@@ -231,6 +239,10 @@ export const RobocallComposeStep = ({
               maxLength={ROBOCALL_SCRIPT_MAX_LENGTH}
               variant="seamless"
               className="min-h-[120px]"
+            />
+            <LengthCounter
+              length={script.length}
+              max={ROBOCALL_SCRIPT_MAX_LENGTH}
             />
             <p
               data-vaul-no-drag
@@ -337,6 +349,13 @@ export const RobocallComposeStep = ({
               complianceError
             }
           />
+
+          {scriptChangedSinceRecording && (
+            <p className="text-xs text-muted-foreground">
+              Your script changed after you recorded, so re-record if you want
+              them to match.
+            </p>
+          )}
 
           {(recorder.error || uploadError) && (
             <p className="text-sm text-destructive">

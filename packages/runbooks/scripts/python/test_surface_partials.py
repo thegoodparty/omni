@@ -24,8 +24,8 @@ BUILDS = {
         SURFACES / "product-map/product-map.html",
     ),
     "explorer": (
-        PACKAGES / "prototypes/app/p/analytics-event-explorer/standalone/build.py",
-        PACKAGES / "prototypes/app/p/analytics-event-explorer/standalone/analytics-event-explorer.html",
+        SURFACES / "event-explorer/build.py",
+        SURFACES / "event-explorer/analytics-event-explorer.html",
     ),
 }
 
@@ -77,6 +77,17 @@ def test_pages_link_to_each_other(built):
     assert explorer in built["console"] and map_ in built["console"]
 
 
+def test_slack_posts_link_the_published_pages(monkeypatch):
+    sys.path.insert(0, str(SURFACES / "shared"))
+    from partials import LINKS
+    import event_state_slack
+    import instrumentation_gaps
+
+    monkeypatch.delenv("GP_GAPS_BROWSE_URL", raising=False)
+    assert event_state_slack.EXPLORER_URL == LINKS["__EXPLORER_URL__"]
+    assert instrumentation_gaps.gaps_browse_url() == LINKS["__CONSOLE_URL__"]
+
+
 def test_inline_refuses_an_unfilled_placeholder():
     sys.path.insert(0, str(SURFACES / "shared"))
     from partials import inline
@@ -103,7 +114,7 @@ def test_inline_refuses_an_unknown_page_part():
         inline("<title>__PAGE_TITLE__</title>", {"__NOT_A_PART__": "x"})
 
 
-# Named on the map, and newer than the committed explorer snapshot (2026-10-05). The next
+# Named on the map, and newer than the committed explorer snapshot (2026-10-19). The next
 # scheduled snapshot carries them; delete an entry once it does. Never add one to make
 # this pass: a name missing from the snapshot is a step the map says is instrumented
 # while the page has nothing to show for it.
@@ -129,9 +140,132 @@ def test_every_event_the_map_draws_is_in_the_snapshot():
     import json
 
     snapshot = json.loads(
-        (PACKAGES / "prototypes/app/p/analytics-event-explorer/data/event-explorer.json").read_text()
+        (SURFACES / "event-explorer/data/event-explorer.json").read_text()
     )
     known = {e["event_type"] for e in snapshot["events"]}
     names = _map_event_names()
     assert len(names) > 50, "the map.js parser found almost nothing; it has drifted from map.js"
     assert names - known <= MAP_EVENTS_NEWER_THAN_SNAPSHOT
+
+
+# DATA-2835: the map takes its areas from the app's productMap.ts, so a released area
+# appears without a map.js edit. The read is a regex, which fails quietly if the file
+# changes shape, so these pin it to the file it reads.
+def _map_build():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "product_map_build", SURFACES / "product-map/build.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_map_reads_every_area_in_productMap():
+    build = _map_build()
+    ts = build.PRODUCT_MAP_TS.read_text()
+    areas = build.product_areas(ts)
+    # Counted a second way, by the indented keys rather than the object split, so an
+    # area the split drops cannot pass unnoticed.
+    declared = len(re.findall(r"^    name: ", ts, re.M)) - len(
+        re.findall(r"^    aliasOf: ", ts, re.M)
+    )
+    assert len(areas) == declared
+    assert all(a["name"] and a["path"] and a["modes"] for a in areas)
+    serve = {a["name"] for a in areas if "serve" in a["modes"]}
+    assert {"Community Issues", "Briefing Assistant", "Chief of Staff"} <= serve
+
+
+def test_a_productMap_the_map_cannot_read_fails_the_build():
+    build = _map_build()
+    with pytest.raises(ValueError):
+        build.product_areas("const WIN_AREAS: ProductArea[] = [\n]\n")
+
+
+def test_the_map_page_carries_the_app_areas(built):
+    assert '"product_areas"' in built["map"]
+    assert "Briefing Assistant" in built["map"]
+
+
+# DATA-2586: the drift guard. A drawn flow whose code gains or loses a step is marked
+# "changed since drawn" on the page. Drift never fails these tests (the person changing
+# a flow is not the one keeping its drawing); a drawing with no sources entry does.
+def _drift():
+    sys.path.insert(0, str(SURFACES / "product-map"))
+    import drift
+
+    return drift
+
+
+def _fake_repo(tmp_path: Path, code: str) -> Path:
+    (tmp_path / "packages/gp-webapp").mkdir(parents=True)
+    (tmp_path / "packages/gp-webapp/Flow.tsx").write_text(code)
+    return tmp_path
+
+
+def test_the_guard_catches_a_step_added_in_code_and_one_removed(tmp_path):
+    drift = _drift()
+    root = _fake_repo(tmp_path, "type StepId = 'purpose' | 'who' | 'review'\n")
+    spec = {
+        "files": ["packages/gp-webapp/Flow.tsx"],
+        "lists": [{"file": "packages/gp-webapp/Flow.tsx", "from": "type StepId =", "to": "\n"}],
+    }
+    r = drift.check(root, "Flow", spec, ["purpose", "who", "schedule"])
+    assert r["changed"] and r["added"] == ["review"] and r["removed"] == ["schedule"]
+    assert not drift.check(root, "Flow", spec, ["purpose", "who", "review"])["changed"]
+    # An exclusion with a reason is not drift, and an alias draws two code steps as one.
+    assert not drift.check(
+        root, "Flow", {**spec, "not_drawn": {"review": "why"}}, ["purpose", "who"]
+    )["changed"]
+    assert not drift.check(
+        root, "Flow", {**spec, "aliases": {"who + review": ["who", "review"]}},
+        ["purpose", "who + review"],
+    )["changed"]
+
+
+def test_the_weaker_check_matches_whole_tokens_only(tmp_path):
+    drift = _drift()
+    root = _fake_repo(tmp_path, "router.push(`/${id}/expand-payment-success`)\n")
+    spec = {"files": ["packages/gp-webapp/Flow.tsx"]}
+    r = drift.check(root, "Flow", spec, ["expand-payment", "expand-payment-success"])
+    assert r["level"] == "ids" and r["removed"] == ["expand-payment"]
+
+
+def test_a_gone_file_or_marker_marks_the_flow_and_never_raises(tmp_path):
+    drift = _drift()
+    root = _fake_repo(tmp_path, "nothing here\n")
+    spec = {
+        "files": ["packages/gp-webapp/Flow.tsx", "packages/gp-webapp/Gone.tsx"],
+        "lists": [{"file": "packages/gp-webapp/Flow.tsx", "from": "type StepId =", "to": "\n"}],
+    }
+    r = drift.check(root, "Flow", spec, ["purpose"])
+    assert r["changed"] and r["missing_files"] == ["packages/gp-webapp/Gone.tsx"]
+    assert r["unreadable"] and not r["added"] and not r["removed"]
+
+
+def test_every_drawn_surface_has_a_sources_entry():
+    import json
+
+    drift = _drift()
+    js = (SURFACES / "product-map/map.js").read_text()
+    sources = json.loads((SURFACES / "product-map/sources.json").read_text())
+    drawn = drift.drawn_steps(js)
+    # Counted a second way: the surface constants the TREE places under its areas.
+    placed = set()
+    for block in re.findall(r"surfaces: \[([^\]]*)\]", js):
+        placed.update(re.findall(r"\b[A-Z][A-Z_]+\b", block))
+    assert len(drawn) == len(placed)
+    results = drift.check_all(PACKAGES.parent, sources, js)
+    assert set(results) == set(drawn) == set(sources)
+    assert results["Serve onboarding"]["level"] == "list"
+    # Without its entry a drawing still builds, as unchecked, so the republish routine
+    # keeps publishing; the set comparison above is what fails.
+    partial = drift.check_all(
+        PACKAGES.parent, {k: v for k, v in sources.items() if k != "Social wizard"}, js
+    )
+    assert partial["Social wizard"]["level"] == "none" and not partial["Social wizard"]["changed"]
+
+
+def test_the_map_page_carries_the_drift_result(built):
+    assert '"map_drift"' in built["map"] and "Changed since drawn" in built["map"]

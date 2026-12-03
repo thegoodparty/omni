@@ -7,8 +7,18 @@ import {
   isLegacyDoorKnockingUnitKey,
   type IdOverrides,
 } from '@goodparty_org/contracts'
-import { FilterData, type FilterOperator } from '../schemas/filters.schema'
+import {
+  AFFINITY_COLUMNS,
+  type AffinityColumn,
+  DEFAULT_AFFINITY_COLUMN,
+} from '../affinityColumns.const'
+import {
+  FilterData,
+  filtersSchema,
+  type FilterOperator,
+} from '../schemas/filters.schema'
 import { VALUE_MAPPERS } from '../utils/valueMappers.util'
+import { earlyVoteStatusToMart } from '../earlyVoteStatus'
 import {
   ALL_KNOWN_PARTY_VALUES,
   POLITICAL_PARTY_EXACT_VALUES,
@@ -16,15 +26,24 @@ import {
   RULED_POLITICAL_PARTIES,
   type RuledParty,
 } from '../utils/politicalParty.rules'
-import { DOWNLOAD_COLUMNS, type ExcludableVoterColumn } from '../voter.select'
+import {
+  CONTACT_OVERLAY_DOWNLOAD_COLUMNS,
+  DOWNLOAD_COLUMNS,
+  type ExcludableVoterColumn,
+} from '../voter.select'
+import type { PeopleDataset } from '../services/peopleDataset.service'
 import { PEOPLE_DBX_CATALOG, PEOPLE_DBX_SCHEMA } from './peopleDbx.config'
 
 const TABLE = (name: string): string =>
   `${PEOPLE_DBX_CATALOG}.${PEOPLE_DBX_SCHEMA}.${name}`
 
-const VOTER_TABLE_NAME = 'gp_api_voters'
+const PEOPLE_TABLE_NAMES: Record<PeopleDataset['base'], string> = {
+  voters: 'gp_api_voters',
+  constituents: 'gp_api_constituents',
+}
 
-export const VOTER_TABLE = TABLE(VOTER_TABLE_NAME)
+export const peopleTable = (dataset: PeopleDataset): string =>
+  TABLE(PEOPLE_TABLE_NAMES[dataset.base])
 
 const MIN_SUBSTRING_TOKEN_LENGTH = 3
 
@@ -67,6 +86,10 @@ const ident = (name: string): string => `\`${name.replace(/`/g, '``')}\``
 
 export const col = (name: string): string => `v.${ident(name)}`
 
+// A person's census tract: the first 11 digits of their block group GEOID.
+export const tractSql = (): string =>
+  `substr(${col('Census_Block_Group_Geoid')}, 1, 11)`
+
 // Each component COALESCE'd so a NULL doesn't void the key, TRIM'd and UPPER'd
 // so formatting differences group together, joined on a delimiter that cannot
 // occur inside a component. Columns come from contracts, so a key composed
@@ -75,6 +98,16 @@ const householdKey = (): string =>
   `concat_ws('|', ${HOUSEHOLD_KEY_RESIDENCE_COLUMNS.map(
     (name) => `upper(trim(coalesce(${col(name)}, '')))`,
   ).join(', ')})`
+
+const normalizedLandline = (): string => {
+  const landline = col('VoterTelephones_LandlineFormatted')
+  const digits = `regexp_replace(${landline}, '[^0-9]', '')`
+  return (
+    `CASE WHEN length(${digits}) = 10 THEN ${digits} ` +
+    `WHEN length(${digits}) = 11 AND left(${digits}, 1) = '1' ` +
+    `THEN substring(${digits}, 2) ELSE NULL END`
+  )
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -86,7 +119,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // STRING and compares byte-exact, where Postgres compared as `uuid` and
 // normalized case — an exclude set that matches nothing silently WIDENS an
 // audience.
-const idList = (values: ReadonlyArray<string | number>): string =>
+export const idList = (values: ReadonlyArray<string | number>): string =>
   values
     .map((value) => {
       const id = String(value).toLowerCase()
@@ -107,10 +140,124 @@ const num = (value: string | number): number => {
 
 export type DbxDistrict = {
   districtId: string
+  dataset: PeopleDataset
+  table: string
   state: string
   districtType: string
   districtName: string
   useVoterOnlyPath: boolean
+}
+
+// A string literal inlined into the statement, for the few values a table
+// expression has to carry and so cannot bind. Backslash is Spark's escape
+// character while spark.sql.parser.escapedStringLiterals is false (the
+// default); a doubled quote would concatenate two literals instead.
+const stringLiteral = (value: string): string =>
+  `'${value.replace(/[\\']/g, '\\$&')}'`
+
+const OVERLAY_VIEW_RE = /^[A-Za-z0-9_]+$/
+
+// Contact values an upload supplies win over L2's; names stay L2's for a
+// matched person, who matched on name.
+const UPLOAD_FIRST_COLUMNS = [
+  ['VoterTelephones_CellPhoneFormatted', 'cell_phone'],
+  ['VoterTelephones_LandlineFormatted', 'landline'],
+  ['Residence_Addresses_AddressLine', 'address_line'],
+  ['Residence_Addresses_City', 'city'],
+  ['Residence_Addresses_Zip', 'zip'],
+] as const
+
+// The district's people FULL OUTER JOIN the org's imported contacts, as the
+// table every builder reads. One join over the district-filtered base, never
+// a UNION: a union over the mart's ~1,000 columns doubled compile time. The
+// district's State and district column are written onto every row only for
+// the org's own district, which is where its new people belong; any other
+// district drops new people and reads those columns from L2, so an imported
+// person with no L2 row there falls out of the scope filter.
+export const contactOverlayTable = (
+  district: Omit<DbxDistrict, 'table'>,
+  personIdMarker?: string,
+): string => {
+  const { dataset } = district
+  const orgSlug = dataset.overlayOrgSlug
+  if (orgSlug === undefined) return peopleTable(dataset)
+  const view =
+    process.env.PEOPLE_DBX_CONTACT_OVERLAY_VIEW || 'gp_api_contact_overlay'
+  if (!OVERLAY_VIEW_RE.test(view)) {
+    throw new Error(`Refusing to read a contact overlay view named ${view}`)
+  }
+  const ownDistrict = district.districtId === dataset.overlayDistrictId
+  const state = stringLiteral(district.state)
+  const scope: Array<[string, string]> = district.useVoterOnlyPath
+    ? [['State', state]]
+    : [
+        ['State', state],
+        [district.districtType, stringLiteral(district.districtName)],
+      ]
+  const replaced = new Map<string, string>(ownDistrict ? scope : [])
+  const replace = (column: string, expression: string) => {
+    if (!replaced.has(column)) replaced.set(column, expression)
+  }
+  replace('id', 'coalesce(b.`id`, o.`id`)')
+  replace('FirstName', 'coalesce(b.`FirstName`, o.`first_name`)')
+  replace('LastName', 'coalesce(b.`LastName`, o.`last_name`)')
+  for (const [column, upload] of UPLOAD_FIRST_COLUMNS) {
+    replace(column, `coalesce(o.${ident(upload)}, b.${ident(column)})`)
+  }
+  replace(
+    'Residence_Addresses_State',
+    `coalesce(b.\`Residence_Addresses_State\`, ${state})`,
+  )
+  const projection = [
+    `b.* EXCEPT (${[...replaced.keys()].map(ident).join(', ')})`,
+    ...[...replaced].map(
+      ([column, expression]) => `${expression} AS ${ident(column)}`,
+    ),
+    'o.`email` AS `Email`',
+    'coalesce(o.`is_new`, false) AS `ContactIsNew`',
+  ].join(', ')
+  const onePerson =
+    personIdMarker === undefined ? '' : ` AND \`id\` = ${personIdMarker}`
+  const base =
+    `SELECT * FROM ${peopleTable(dataset)}` +
+    ` WHERE ${scope.map(([column, value]) => `${ident(column)} = ${value}`).join(' AND ')}` +
+    onePerson
+  const overlay =
+    `SELECT * FROM ${TABLE(view)}` +
+    ` WHERE organization_slug = ${stringLiteral(orgSlug)}` +
+    (ownDistrict ? '' : ' AND NOT is_new') +
+    onePerson
+  return (
+    `(SELECT ${projection} FROM (${base}) b` +
+    ` FULL OUTER JOIN (${overlay}) o ON o.\`id\` = b.\`id\`)`
+  )
+}
+
+// Neither column exists without the overlay, so a read without it projects
+// what a person with no imported contact would carry.
+const NO_OVERLAY_COLUMNS = new Map<string, string>([
+  ['Email', 'CAST(NULL AS STRING)'],
+  ['ContactIsNew', 'false'],
+])
+
+// gp_api_voters has no Registered_Voter column: everyone in it is
+// registered, except a person only an import added, whom no file holds.
+const registeredVoterSql = (district: DbxDistrict): string => {
+  if (district.dataset.base === 'constituents') return col('Registered_Voter')
+  return district.dataset.overlayOrgSlug === undefined
+    ? 'true'
+    : `if(${col('ContactIsNew')}, CAST(NULL AS BOOLEAN), true)`
+}
+
+const projectColumn = (district: DbxDistrict, column: string): string => {
+  if (column === 'Registered_Voter') {
+    return `${registeredVoterSql(district)} AS ${ident(column)}`
+  }
+  const absent =
+    district.dataset.overlayOrgSlug === undefined
+      ? NO_OVERLAY_COLUMNS.get(column)
+      : undefined
+  return `${absent ?? col(column)} AS ${ident(column)}`
 }
 
 export type DbxScopeArgs = {
@@ -119,6 +266,7 @@ export type DbxScopeArgs = {
   search?: string
   idOverrides?: IdOverrides
   contactsMadeIdOverrides?: IdOverrides
+  affinityColumn?: AffinityColumn
 }
 
 const hasIdOverrides = (
@@ -133,6 +281,41 @@ const hasIdOverrides = (
 // reachability tile and a list built from the same filter key compile to the
 // identical predicate and cannot drift apart.
 const isPresentSql = (field: string): string => `${col(field)} IS NOT NULL`
+
+// Email exists only on the imported-contact overlay. A read without it has
+// no column to test, and no one in it has an email.
+const emailPresentSql = (hasContactOverlay: boolean): string =>
+  hasContactOverlay ? isPresentSql('Email') : 'FALSE'
+
+const buildHasEmailFilter = (
+  hasContactOverlay: boolean,
+  op?: FilterOperator,
+): string | null => {
+  if (!op || op.operator !== 'is') return null
+  if (op.value === 'not_null') return emailPresentSql(hasContactOverlay)
+  if (op.value === 'null') {
+    return hasContactOverlay ? `${col('Email')} IS NULL` : 'TRUE'
+  }
+  return null
+}
+
+const newContactSql = (): string => `coalesce(${col('ContactIsNew')}, false)`
+
+// voterFile is a person the voter file holds, imported a person only an
+// import added. Without the overlay everyone is in the voter file, so
+// imported alone matches no one rather than erroring.
+const buildSourceFilter = (
+  hasContactOverlay: boolean,
+  op?: FilterOperator,
+): string | null => {
+  if (!op || op.operator !== 'in') return null
+  const values = (op.values ?? []).map(String)
+  const voterFile = values.includes('voterFile')
+  const imported = values.includes('imported')
+  if (voterFile === imported) return null
+  if (!hasContactOverlay) return imported ? 'FALSE' : null
+  return imported ? newContactSql() : `NOT ${newContactSql()}`
+}
 
 const anyPhonePresentSql = (): string =>
   `(${isPresentSql('VoterTelephones_CellPhoneFormatted')}` +
@@ -288,14 +471,31 @@ const buildBusinessOwnerFilter = (op?: FilterOperator): string | null => {
   return null
 }
 
-// Voter_Independent_Affinity is a non-nullable BOOLEAN, so this compares
+// The experiment's columns exist only on the voter table, so a constituents
+// query always reads the default column, whatever the organization resolved.
+const affinityColumnForDataset = (
+  args: Pick<DbxScopeArgs, 'district' | 'affinityColumn'>,
+): AffinityColumn | undefined =>
+  args.district.dataset.base === 'constituents'
+    ? undefined
+    : args.affinityColumn
+
+// Every affinity column is a BOOLEAN set on every voter, so this compares
 // against a boolean literal instead of taking the presence-check path every
-// other has-* filter uses: `IS NOT NULL` there would match all 219M rows and
-// silently un-filter the request. Selecting both values is likewise no
-// constraint at all, so it returns null rather than an always-true clause.
-const buildIndependentAffinityFilter = (op?: FilterOperator): string | null => {
+// other has-* filter uses: `IS NOT NULL` there would match all 219M voters and
+// silently un-filter the request. Voter_Independent_Affinity is NULL on the
+// consumer-only rows of the constituents table, which neither literal matches.
+// Selecting both values is likewise no constraint at all, so it returns null
+// rather than an always-true clause.
+const buildIndependentAffinityFilter = (
+  op?: FilterOperator,
+  column: AffinityColumn = DEFAULT_AFFINITY_COLUMN,
+): string | null => {
   if (!op) return null
-  const target = col('Voter_Independent_Affinity')
+  if (!AFFINITY_COLUMNS.includes(column)) {
+    throw new Error(`Refusing to filter on an unknown affinity column`)
+  }
+  const target = col(column)
   const selected =
     op.operator === 'in' && op.values
       ? op.values.map(String)
@@ -312,6 +512,52 @@ const buildIndependentAffinityFilter = (op?: FilterOperator): string | null => {
   }
   if (op.operator === 'is' && op.value === 'null') return `${target} IS NULL`
   return null
+}
+
+// L2's early and absentee voters for the current general, rebuilt daily
+// from an upload, apart from the monthly voter table so the filter tracks
+// returns as they come in. Same ids as both people tables; a consumer-only
+// constituent is never in it.
+const EARLY_ABSENTEE_VOTED_TABLE = TABLE('gp_api_voter_eav_general_2026')
+
+// The membership test against that table, joined by sort-merge. Left to its
+// own estimate Spark broadcasts the table, and once it holds enough ids the
+// broadcast no longer fits an executor (EXECUTOR_BROADCAST_JOIN_OOM, 1.5 GiB
+// relation, ENG-11522). A merge join has no such ceiling.
+const EARLY_ABSENTEE_VOTED_IDS_SQL = `SELECT /*+ MERGE(eav) */ eav.id FROM ${EARLY_ABSENTEE_VOTED_TABLE} eav`
+
+// "Voted in election": L2's early and absentee voters OR the people the
+// campaign recorded as already voted. The campaign half is resolved in
+// Postgres and arrives as a sibling id set, which is why this one clause
+// reads two filter keys: an OR across the two sources cannot be split into
+// independently AND-ed filters.
+const buildVotedInElectionFilter = (
+  op: FilterOperator | undefined,
+  reportedIdsOp: FilterOperator | undefined,
+): string | null => {
+  if (!op) return null
+  const selected =
+    op.operator === 'in' && op.values
+      ? op.values.map(String)
+      : op.operator === 'eq' && op.value !== undefined
+        ? [String(op.value)]
+        : []
+  const hasYes = selected.includes('Yes')
+  const hasNo = selected.includes('No')
+  if (hasYes === hasNo) return null
+  const reported =
+    reportedIdsOp?.operator === 'in' && reportedIdsOp.values?.length
+      ? idList(reportedIdsOp.values)
+      : null
+  if (hasYes) {
+    const l2 = `${col('id')} IN (${EARLY_ABSENTEE_VOTED_IDS_SQL})`
+    return reported ? `(${l2} OR ${col('id')} IN (${reported}))` : l2
+  }
+  // NOT EXISTS rather than NOT IN: NOT IN becomes a null-aware anti join, which
+  // Spark can only run as a broadcast, so the merge hint would be ignored.
+  // voter ids are never null, so the two exclude the same people.
+  const l2 = `NOT EXISTS (SELECT /*+ MERGE(eav) */ 1 FROM ${EARLY_ABSENTEE_VOTED_TABLE} eav WHERE eav.id = ${col('id')})`
+  return reported ? `(${l2} AND ${col('id')} NOT IN (${reported}))` : l2
 }
 
 const buildLanguageFilter = (bag: Bag, op?: FilterOperator): string | null => {
@@ -358,11 +604,18 @@ const buildLanguageFilter = (bag: Bag, op?: FilterOperator): string | null => {
   return `(${conditions.join(' OR ')})`
 }
 
-const buildPartyValuePredicate = (bag: Bag, value: string): string | null => {
+const buildPartyValuePredicate = (
+  bag: Bag,
+  value: string,
+  contactOverlay: boolean,
+): string | null => {
   const target = col('Parties_Description')
   if (value === POLITICAL_PARTY_OTHER) {
     const known = ALL_KNOWN_PARTY_VALUES.map((party) => bag.bind(party))
-    return `(${target} IS NULL OR ${target} NOT IN (${known.join(', ')}))`
+    const other = `(${target} IS NULL OR ${target} NOT IN (${known.join(', ')}))`
+    // A voter-file person with no party is Other; a person only an import
+    // added has no voter-file party at all, so is unknown.
+    return contactOverlay ? `(${other} AND NOT ${col('ContactIsNew')})` : other
   }
   if ((RULED_POLITICAL_PARTIES as readonly string[]).includes(value)) {
     // The includes() check above confirms membership at runtime; TS cannot
@@ -377,6 +630,7 @@ const buildPartyValuePredicate = (bag: Bag, value: string): string | null => {
 
 const buildPoliticalPartyFilter = (
   bag: Bag,
+  contactOverlay: boolean,
   op?: FilterOperator,
 ): string | null => {
   if (!op) return null
@@ -393,7 +647,7 @@ const buildPoliticalPartyFilter = (
         ? [String(op.value)]
         : []
   const predicates = selected
-    .map((value) => buildPartyValuePredicate(bag, value))
+    .map((value) => buildPartyValuePredicate(bag, value, contactOverlay))
     .filter((predicate): predicate is string => predicate !== null)
   if (predicates.length === 0) return null
   return `(${predicates.join(' OR ')})`
@@ -462,7 +716,7 @@ const buildNumericFilter = (
 }
 
 // The whole id set is inlined rather than bound: the Statement Execution API
-// has no array parameter type. MAX_ID_FILTER_VALUES (100k per set, and
+// has no array parameter type. MAX_ID_FILTER_VALUES (200k per set, and
 // IdOverridesSchema allows that per side) is what bounds the size, and the
 // statement client enforces the API's 16 MiB ceiling on the result.
 //
@@ -506,6 +760,8 @@ export const buildVoterFiltersSql = (
   filterData: FilterData,
   idOverrides?: IdOverrides,
   contactsMadeIdOverrides?: IdOverrides,
+  affinityColumn?: AffinityColumn,
+  contactOverlay = false,
 ): string | null => {
   const { filters, filterOperators } = filterData
   const andClauses: string[] = []
@@ -529,6 +785,9 @@ export const buildVoterFiltersSql = (
         break
       case 'hasAddress':
         sql = buildHasAddressFilter(op)
+        break
+      case 'hasEmail':
+        sql = buildHasEmailFilter(contactOverlay, op)
         break
       case 'id':
         sql = buildIdFilter(op)
@@ -596,20 +855,68 @@ export const buildVoterFiltersSql = (
         )
         break
       case 'independentAffinity':
-        sql = buildIndependentAffinityFilter(op)
+        sql = buildIndependentAffinityFilter(op, affinityColumn)
+        break
+      case 'votedInElection':
+        sql = buildVotedInElectionFilter(
+          op,
+          filterOperators.votedInElectionReportedIds,
+        )
+        break
+      case 'votedInElectionReportedIds':
+        // Applied inside votedInElection; alone it constrains nothing.
         break
       case 'estimatedIncomeAmountInt':
         sql = buildNumericFilter(bag, 'Estimated_Income_Amount_Int', op)
         break
       case 'voterStatus': {
-        const voterStatusClause = buildFieldFilter(bag, 'Voter_Status', op)
+        const statusClause = buildFieldFilter(bag, 'Voter_Status', op)
+        // A row with no Voter_Status at all (consumer-only constituents)
+        // is Unknown too, the same way packEncoder shades it.
+        const selectsUnknown =
+          op?.operator === 'eq'
+            ? op.value === 'Unknown'
+            : op?.operator === 'in' &&
+              !!op.values?.map(String).includes('Unknown')
+        const voterStatusClause =
+          statusClause && selectsUnknown
+            ? `(${statusClause} OR ${col('Voter_Status')} IS NULL)`
+            : statusClause
         sql = hasIdOverrides(idOverrides)
           ? composeIdOverridesClause(voterStatusClause, idOverrides)
           : voterStatusClause
         break
       }
+      case 'earlyVoteStatus': {
+        // Filter values arrive in the product's Title Case; the column is
+        // sentence case (earlyVoteStatus.ts).
+        const martOp: FilterOperator | undefined =
+          op?.operator === 'in'
+            ? {
+                ...op,
+                values: op.values?.map((value) =>
+                  earlyVoteStatusToMart(String(value)),
+                ),
+              }
+            : op?.operator === 'eq' && op.value !== undefined
+              ? { ...op, value: earlyVoteStatusToMart(String(op.value)) }
+              : op
+        const statusClause = buildFieldFilter(bag, 'Early_Vote_Status', martOp)
+        // Consumer-only constituents carry no score at all; they are Unknown
+        // too, as with Voter_Status above.
+        const selectsUnknown =
+          op?.operator === 'eq'
+            ? op.value === 'Unknown'
+            : op?.operator === 'in' &&
+              !!op.values?.map(String).includes('Unknown')
+        sql =
+          statusClause && selectsUnknown
+            ? `(${statusClause} OR ${col('Early_Vote_Status')} IS NULL)`
+            : statusClause
+        break
+      }
       case 'politicalParty':
-        sql = buildPoliticalPartyFilter(bag, op)
+        sql = buildPoliticalPartyFilter(bag, contactOverlay, op)
         break
       case 'gender':
         sql = buildMappedFieldFilter(bag, 'Gender', op, VALUE_MAPPERS.gender)
@@ -619,6 +926,9 @@ export const buildVoterFiltersSql = (
         break
       case 'precinct':
         sql = buildPrecinctFilter(bag, op)
+        break
+      case 'source':
+        sql = buildSourceFilter(contactOverlay, op)
         break
     }
     if (sql) andClauses.push(sql)
@@ -643,9 +953,17 @@ export const getNormalizedPhoneNumber = (phone: string): string | null => {
 // The doubled backslash in `ESCAPE '\\'` is deliberate — it renders as a
 // one-character escape only while spark.sql.parser.escapedStringLiterals is
 // false, which is the default. Do not "simplify" it to a single backslash.
-export const buildSearchSql = (bag: Bag, search: string): string | null => {
+export const buildSearchSql = (
+  bag: Bag,
+  search: string,
+  district: DbxDistrict,
+): string | null => {
   const trimmed = search.trim()
   if (!trimmed) return null
+
+  if (trimmed.includes('@') && district.dataset.overlayOrgSlug !== undefined) {
+    return `lower(${col('Email')}) = lower(${bag.bind(trimmed)})`
+  }
 
   const phone = getNormalizedPhoneNumber(trimmed)
   if (phone) {
@@ -692,7 +1010,7 @@ export const buildScopeSql = (bag: Bag, args: DbxScopeArgs): string => {
   }
 
   if (search) {
-    const searchSql = buildSearchSql(bag, search)
+    const searchSql = buildSearchSql(bag, search, district)
     if (searchSql) parts.push(searchSql)
   }
 
@@ -701,6 +1019,8 @@ export const buildScopeSql = (bag: Bag, args: DbxScopeArgs): string => {
     filters,
     idOverrides,
     args.contactsMadeIdOverrides,
+    affinityColumnForDataset(args),
+    district.dataset.overlayOrgSlug !== undefined,
   )
   if (filterSql) parts.push(filterSql)
 
@@ -713,7 +1033,7 @@ export const buildAggregatesSql = (args: DbxScopeArgs): DbxStatement => {
     `SELECT COUNT(*) AS count,` +
     ` AVG(${col('Age_Int')}) AS avgAge,` +
     ` AVG(${col('Estimated_Income_Amount_Int')}) AS avgIncome` +
-    ` FROM ${VOTER_TABLE} v ${buildScopeSql(bag, args)}`
+    ` FROM ${args.district.table} v ${buildScopeSql(bag, args)}`
   return { sql, params: bag.params }
 }
 
@@ -728,36 +1048,109 @@ export const buildAggregatesSql = (args: DbxScopeArgs): DbxStatement => {
 // No household de-duplication here, because the aggregates path has never
 // had any: COUNT(*) counts voters, and the conditional counts have to count
 // the same population the base count does.
+//
+// With `countNewContacts` (a Win campaign with imported contacts) the trailing
+// new_* columns count, of the same people, those only an import added.
 export const buildListDetailAggregatesSql = (
-  args: DbxScopeArgs,
+  args: DbxScopeArgs & { countNewContacts?: boolean },
 ): DbxStatement => {
   const bag = createBag()
-  const cell = isPresentSql('VoterTelephones_CellPhoneFormatted')
-  const landline = isPresentSql('VoterTelephones_LandlineFormatted')
+  const hasOverlay = args.district.dataset.overlayOrgSlug !== undefined
+  const channels: Array<[string, string]> = [
+    ['sms', isPresentSql('VoterTelephones_CellPhoneFormatted')],
+    ['robocall', isPresentSql('VoterTelephones_LandlineFormatted')],
+    ['phoneBanking', anyPhonePresentSql()],
+    ['doorKnocking', addressPresentSql()],
+    ['email', emailPresentSql(hasOverlay)],
+  ]
+  const newContactCounts =
+    hasOverlay && args.countNewContacts === true
+      ? [
+          `COUNT_IF(${newContactSql()}) AS new_count`,
+          ...channels.map(
+            ([name, predicate]) =>
+              `COUNT_IF(${predicate} AND ${newContactSql()}) AS new_${name}`,
+          ),
+        ]
+      : []
   const sql =
     `SELECT COUNT(*) AS count,` +
     ` AVG(${col('Age_Int')}) AS avgAge,` +
     ` AVG(${col('Estimated_Income_Amount_Int')}) AS avgIncome,` +
-    ` COUNT_IF(${cell}) AS sms,` +
-    ` COUNT_IF(${landline}) AS robocall,` +
-    ` COUNT_IF(${anyPhonePresentSql()}) AS phoneBanking,` +
-    ` COUNT_IF(${addressPresentSql()}) AS doorKnocking` +
-    ` FROM ${VOTER_TABLE} v ${buildScopeSql(bag, args)}`
+    ` ${[
+      ...channels.map(
+        ([name, predicate]) => `COUNT_IF(${predicate}) AS ${name}`,
+      ),
+      ...newContactCounts,
+    ].join(', ')}` +
+    ` FROM ${args.district.table} v ${buildScopeSql(bag, args)}`
   return { sql, params: bag.params }
 }
 
+// With `countNewContacts` (ungrouped, over the overlay) a second column
+// counts, of the same people, those only an import added.
 export const buildCountSql = (
-  args: DbxScopeArgs & { groupByHousehold?: boolean },
+  args: DbxScopeArgs & {
+    groupByHousehold?: boolean
+    countNewContacts?: boolean
+    distinctLandline?: boolean
+  },
 ): DbxStatement => {
   const bag = createBag()
   // COUNT(DISTINCT key) so totalResults counts households rather than voters,
   // matching the deduped page below.
-  const countExpr = args.groupByHousehold
-    ? `COUNT(DISTINCT ${householdKey()})`
-    : 'COUNT(*)'
+  const countExpr = args.distinctLandline
+    ? `COUNT(DISTINCT ${normalizedLandline()})`
+    : args.groupByHousehold
+      ? `COUNT(DISTINCT ${householdKey()})`
+      : 'COUNT(*)'
+  const newCount =
+    args.countNewContacts === true &&
+    !args.groupByHousehold &&
+    !args.distinctLandline &&
+    args.district.dataset.overlayOrgSlug !== undefined
+      ? `, COUNT_IF(${newContactSql()}) AS new_count`
+      : ''
   const sql =
-    `SELECT ${countExpr} AS voter_count FROM ${VOTER_TABLE} v` +
+    `SELECT ${countExpr} AS voter_count${newCount} FROM ${args.district.table} v` +
     ` ${buildScopeSql(bag, args)}`
+  return { sql, params: bag.params }
+}
+
+export type DbxFilterSet = Omit<DbxScopeArgs, 'district'>
+
+// Many filter sets counted in one scan of the district: the shared `filters`
+// narrow the scan once, and each set is one COUNT_IF over what it would add
+// to buildCountSql's WHERE, built by the same builders. A set's count is
+// the COUNT(*) buildCountSql gives it alone, as long as the shared filters
+// are ones every set already carries.
+export const buildFilterSetCountsSql = (
+  args: Pick<DbxScopeArgs, 'district' | 'filters'> & {
+    sets: DbxFilterSet[]
+  },
+): DbxStatement => {
+  const bag = createBag()
+  const { district } = args
+  const scope = buildScopeSql(bag, { district, filters: args.filters })
+  const counts = args.sets.map((set, i) => {
+    const predicate = [
+      set.search ? buildSearchSql(bag, set.search, district) : null,
+      buildVoterFiltersSql(
+        bag,
+        set.filters,
+        set.idOverrides,
+        set.contactsMadeIdOverrides,
+        affinityColumnForDataset({
+          district,
+          affinityColumn: set.affinityColumn,
+        }),
+        district.dataset.overlayOrgSlug !== undefined,
+      ),
+    ].filter((clause): clause is string => !!clause)
+    return `COUNT_IF(${predicate.length ? predicate.join(' AND ') : 'TRUE'}) AS count_${i}`
+  })
+  const sql =
+    `SELECT ${counts.join(', ')}` + ` FROM ${district.table} v ${scope}`
   return { sql, params: bag.params }
 }
 
@@ -770,12 +1163,20 @@ export const buildOverlapCountSql = (
   // bare TRUE rather than being dropped from the OR; zero saved sets is the
   // union of nothing, so it becomes FALSE.
   const savedClauses = args.savedFilterSets.map(
-    (saved) => buildVoterFiltersSql(bag, saved) ?? 'TRUE',
+    (saved) =>
+      buildVoterFiltersSql(
+        bag,
+        saved,
+        undefined,
+        undefined,
+        affinityColumnForDataset(args),
+        args.district.dataset.overlayOrgSlug !== undefined,
+      ) ?? 'TRUE',
   )
   const savedSetsClause =
     savedClauses.length > 0 ? `(${savedClauses.join(' OR ')})` : 'FALSE'
   const sql =
-    `SELECT COUNT(*) AS overlap_count FROM ${VOTER_TABLE} v` +
+    `SELECT COUNT(*) AS overlap_count FROM ${args.district.table} v` +
     ` ${scope} AND ${savedSetsClause}`
   return { sql, params: bag.params }
 }
@@ -783,21 +1184,35 @@ export const buildOverlapCountSql = (
 // One voter by id, still scoped to the district. The scope is not redundant:
 // an id from one district must not resolve through another office's drawer, so
 // the same predicate the list uses also gates the detail read.
+export const PERSON_EARLY_ABSENTEE_VOTED_COLUMN = 'early_absentee_voted'
+
 export const buildPersonSql = (
   args: DbxScopeArgs & { columns: readonly string[]; id: string },
 ): DbxStatement => {
   const bag = createBag()
-  const projection = args.columns
-    .map((column) => `${col(column)} AS ${ident(column)}`)
-    .join(', ')
+  // Trailing the column list so the row's named columns keep their
+  // positions: whether L2 reports this person voting early or absentee, for
+  // the detail's "Already voted". Folded in here rather than asked
+  // separately, which would add a warehouse round trip to every open.
+  const projection = [
+    ...args.columns.map((column) => projectColumn(args.district, column)),
+    `(${col('id')} IN (${EARLY_ABSENTEE_VOTED_IDS_SQL})) AS ${ident(PERSON_EARLY_ABSENTEE_VOTED_COLUMN)}`,
+  ].join(', ')
   const scope = buildScopeSql(bag, args)
+  // Lowercased for the same reason idList is: this column is a STRING and
+  // compares byte-exact, where the Postgres path cast to `uuid` and folded
+  // case. z.guid() accepts a mixed-case guid and passes it through, so
+  // without this a bookmarked upper-case URL 404s a person who exists.
+  const idMarker = bag.bind(args.id.toLowerCase())
+  // With the overlay, the id goes inside both sides of the join too, so the
+  // warehouse joins one person instead of the whole district.
+  const table =
+    args.district.dataset.overlayOrgSlug === undefined
+      ? args.district.table
+      : contactOverlayTable(args.district, idMarker)
   const sql =
-    `SELECT ${projection} FROM ${VOTER_TABLE} v ${scope}` +
-    // Lowercased for the same reason idList is: this column is a STRING and
-    // compares byte-exact, where the Postgres path cast to `uuid` and folded
-    // case. z.guid() accepts a mixed-case guid and passes it through, so
-    // without this a bookmarked upper-case URL 404s a person who exists.
-    ` AND ${col('id')} = ${bag.bind(args.id.toLowerCase())}` +
+    `SELECT ${projection} FROM ${table} v ${scope}` +
+    ` AND ${col('id')} = ${idMarker}` +
     ` LIMIT 1`
   return { sql, params: bag.params }
 }
@@ -826,10 +1241,53 @@ export const buildPrecinctsSql = (args: {
   const sql =
     `SELECT ${col('County')} AS county, ${col('Precinct')} AS precinct,` +
     ` COUNT(*) AS voters` +
-    ` FROM ${VOTER_TABLE} v ${scope}` +
+    ` FROM ${args.district.table} v ${scope}` +
     ` GROUP BY ${col('County')}, ${col('Precinct')}` +
     ` ORDER BY voters DESC, county ASC, precinct ASC` +
     ` LIMIT ${bag.bind(MAX_PRECINCT_OPTIONS + 1, 'INT')}`
+  return { sql, params: bag.params }
+}
+
+// Every (County, Precinct) in the district with its landline voters, for the
+// free robocall offer's precinct assignment. The landline test is the one
+// the robocall audience counts by. Same cap as buildPrecinctsSql, so a
+// clipped list is detectable the same way.
+export const buildPrecinctLandlinesSql = (args: {
+  district: DbxDistrict
+}): DbxStatement => {
+  const bag = createBag()
+  const scope = buildScopeSql(bag, {
+    district: args.district,
+    filters: { filters: [], filterValues: {}, filterOperators: {} },
+  })
+  const landline = isPresentSql('VoterTelephones_LandlineFormatted')
+  const sql =
+    `SELECT ${col('County')} AS county, ${col('Precinct')} AS precinct,` +
+    ` COUNT_IF(${landline}) AS landlines` +
+    ` FROM ${args.district.table} v ${scope}` +
+    ` GROUP BY ${col('County')}, ${col('Precinct')}` +
+    ` ORDER BY county ASC, precinct ASC` +
+    ` LIMIT ${bag.bind(MAX_PRECINCT_OPTIONS + 1, 'INT')}`
+  return { sql, params: bag.params }
+}
+
+// How many of the given people are filed in each (County, Precinct): counts
+// per precinct, never a person. The civic panel's seats read it where the
+// district has no tract data.
+export const buildPrecinctMembersSql = (args: {
+  district: DbxDistrict
+  personIds: string[]
+}): DbxStatement => {
+  const bag = createBag()
+  const scope = buildScopeSql(bag, {
+    district: args.district,
+    filters: filtersSchema.parse({ id: { in: args.personIds } }),
+  })
+  const sql =
+    `SELECT ${col('County')} AS county, ${col('Precinct')} AS precinct,` +
+    ` COUNT(*) AS people` +
+    ` FROM ${args.district.table} v ${scope}` +
+    ` GROUP BY ${col('County')}, ${col('Precinct')}`
   return { sql, params: bag.params }
 }
 
@@ -841,19 +1299,30 @@ export const buildPageSql = (
     take: number
     skip: number
     groupByHousehold?: boolean
+    // Keyset paging: rows after this id, in id order. A reader draining a
+    // whole audience pages this way so no page sorts and skips everything
+    // before it, the way a deep OFFSET does.
+    afterId?: string
   },
 ): DbxStatement => {
   const bag = createBag()
   const projection = args.columns
-    .map((column) => `${col(column)} AS ${ident(column)}`)
+    .map((column) => projectColumn(args.district, column))
     .join(', ')
   const scope = buildScopeSql(bag, args)
   if (!args.groupByHousehold) {
+    const after =
+      args.afterId === undefined
+        ? ''
+        : ` AND ${col('id')} > ${bag.bind(args.afterId)}`
+    const limit = ` LIMIT ${bag.bind(num(args.take), 'INT')}`
+    const offset =
+      args.afterId === undefined
+        ? ` OFFSET ${bag.bind(num(args.skip), 'INT')}`
+        : ''
     const sql =
-      `SELECT ${projection} FROM ${VOTER_TABLE} v ${scope}` +
-      ` ORDER BY ${col('id')}` +
-      ` LIMIT ${bag.bind(num(args.take), 'INT')}` +
-      ` OFFSET ${bag.bind(num(args.skip), 'INT')}`
+      `SELECT ${projection} FROM ${args.district.table} v ${scope}${after}` +
+      ` ORDER BY ${col('id')}${limit}${offset}`
     return { sql, params: bag.params }
   }
   // Spark has no DISTINCT ON, so one representative per household comes from
@@ -868,7 +1337,7 @@ export const buildPageSql = (
     ` COUNT(*) OVER (PARTITION BY ${key}) AS ${ident('householdSize')},` +
     ` ROW_NUMBER() OVER (PARTITION BY ${key}` +
     ` ORDER BY ${col('id')}) AS rn` +
-    ` FROM ${VOTER_TABLE} v ${scope}`
+    ` FROM ${args.district.table} v ${scope}`
   const sql =
     `SELECT * EXCEPT (rn) FROM (${inner}) WHERE rn = 1` +
     ` ORDER BY ${ident('householdId')}, ${ident('id')}` +
@@ -877,17 +1346,22 @@ export const buildPageSql = (
   return { sql, params: bag.params }
 }
 
+// A weighted draw's u: the seeded hash's low 32 bits over 2^32, offset
+// half a step so it is never 0 or 1.
+const HASH_UNIT_RANGE = '4294967296'
+
 // CSV export projection. Every column is cast to string and null-coalesced
 // because the Statement Execution API renders a SQL NULL as the literal text
 // `null` in CSV, where Postgres COPY writes an empty field — without this the
 // download would be full of the word "null".
 // Sampling keeps Postgres's hash pre-cut, for a different reason. There it
 // existed to keep the planner off a sequential scan; here it exists to avoid a
-// sort. Ordering the whole population by a seeded hash and taking the top N
-// measured 3-6s because it sorts every matching row, while cutting to a
-// 1/divisor slice and letting LIMIT terminate early measured a flat 2.1-2.3s
-// from a 7.8k-voter ward to a 23M-voter state. The seed rotates which slice is
-// taken, so successive calls return different people.
+// sort. Ordering the whole population by a seeded hash measured 3-6s because
+// it sorts every matching row, so the population is first cut to a 1/divisor
+// slice and only the slice is ordered. The ORDER BY is what makes the draw
+// random: without it LIMIT returns whichever slice rows Spark scans first,
+// which follows file layout, and a small pool (divisor 1) has no slice at all.
+// The id breaks a hash tie so the same seed returns the same rows.
 export const buildSampleSql = (
   args: DbxScopeArgs & {
     columns: readonly string[]
@@ -896,11 +1370,13 @@ export const buildSampleSql = (
     hashDivisor: number
     hasCellPhone?: boolean
     excludeIds?: readonly string[]
+    // Each row's draw weight, as SQL. Without it every row weighs the same.
+    weight?: (bag: Bag) => string
   },
 ): DbxStatement => {
   const bag = createBag()
   const projection = args.columns
-    .map((column) => `${col(column)} AS ${ident(column)}`)
+    .map((column) => projectColumn(args.district, column))
     .join(', ')
   const parts = [buildScopeSql(bag, args)]
 
@@ -913,16 +1389,24 @@ export const buildSampleSql = (
     parts.push(`AND ${col('id')} NOT IN (${idList(excludeIds)})`)
   }
 
+  const seed = bag.bind(num(args.seed), 'INT')
+  const seededHash = `xxhash64(${col('id')}, ${seed})`
   const divisor = Math.max(1, Math.trunc(num(args.hashDivisor)))
   if (divisor > 1) {
-    parts.push(
-      `AND pmod(xxhash64(${col('id')}, ${bag.bind(num(args.seed), 'INT')}),` +
-        ` ${bag.bind(divisor, 'INT')}) = 0`,
-    )
+    parts.push(`AND pmod(${seededHash}, ${bag.bind(divisor, 'INT')}) = 0`)
   }
 
+  // Weighted, the slice is ordered by -ln(u) / w, u the same hash mapped
+  // into (0, 1): the smallest n keys are a weighted draw without
+  // replacement (Efraimidis and Spirakis), and equal weights order exactly
+  // as the hash does.
+  const order = args.weight
+    ? `-ln((pmod(${seededHash}, ${HASH_UNIT_RANGE}) + 0.5)` +
+      ` / ${HASH_UNIT_RANGE}) / (${args.weight(bag)})`
+    : seededHash
   const sql =
-    `SELECT ${projection} FROM ${VOTER_TABLE} v ${parts.join(' ')}` +
+    `SELECT ${projection} FROM ${args.district.table} v ${parts.join(' ')}` +
+    ` ORDER BY ${order}, ${col('id')}` +
     ` LIMIT ${bag.bind(num(args.size), 'INT')}`
   return { sql, params: bag.params }
 }
@@ -932,29 +1416,32 @@ export const buildCsvSql = (
 ): DbxStatement => {
   const bag = createBag()
   const excluded = new Set<string>(args.excludeColumns ?? [])
-  const projection = DOWNLOAD_COLUMNS.filter(
-    ({ column }) => !excluded.has(column),
-  )
+  const overlayColumns =
+    args.district.dataset.overlayOrgSlug === undefined
+      ? []
+      : CONTACT_OVERLAY_DOWNLOAD_COLUMNS
+  const projection = [...DOWNLOAD_COLUMNS, ...overlayColumns]
+    .filter(({ column }) => !excluded.has(column))
     .map(
       ({ column, header }) =>
         `nvl(CAST(${col(column)} AS STRING), '') AS ${ident(header)}`,
     )
     .join(', ')
-  const sql = `SELECT ${projection} FROM ${VOTER_TABLE} v ${buildScopeSql(bag, args)}`
+  const sql = `SELECT ${projection} FROM ${args.district.table} v ${buildScopeSql(bag, args)}`
   return { sql, params: bag.params }
 }
 
-// Unit-granularity twin of householdKey(), in Spark dialect. Cast to STRING
-// before COALESCE because two of the legacy key's columns are INT in the mart
-// (the permanently-NULL direction columns), and Spark will not COALESCE an INT
-// with ''. The Postgres builder casts for the same reason, so a legacy key
-// composed here is byte-identical to one composed there.
+// Unit-granularity twin of householdKey(), in Spark dialect. Every component
+// is cast to STRING before COALESCE, because Spark will not COALESCE a
+// non-string column with ''. The Postgres builder casts the same way, so a
+// legacy key composed here is byte-identical to one composed there.
 const unitKey = (columns: readonly string[]): string =>
   `concat_ws('|', ${columns
     .map((name) => `upper(trim(coalesce(cast(${col(name)} AS STRING), '')))`)
     .join(', ')})`
 
-const currentUnitKey = (): string => unitKey(DOOR_KNOCKING_UNIT_KEY_COLUMNS)
+export const currentUnitKey = (): string =>
+  unitKey(DOOR_KNOCKING_UNIT_KEY_COLUMNS)
 const legacyUnitKey = (): string =>
   unitKey(DOOR_KNOCKING_LEGACY_UNIT_KEY_COLUMNS)
 
@@ -982,6 +1469,8 @@ export const buildDoorKnockingEvaluateSql = (
     // interpolated dot on screen was silently uncountable. Defaults to the
     // door-knocking rule so that path is unchanged.
     requireRooftopAccuracy?: boolean
+    // Only people living in this census tract (11-digit GEOID).
+    tract?: string
   },
 ): DbxStatement => {
   const bag = createBag()
@@ -999,6 +1488,9 @@ export const buildDoorKnockingEvaluateSql = (
   if (excluded.length > 0) {
     parts.push(`AND ${col('id')} NOT IN (${idList(excluded)})`)
   }
+  if (args.tract !== undefined) {
+    parts.push(`AND ${tractSql()} = ${bag.bind(args.tract)}`)
+  }
 
   const sql =
     `SELECT ${col('id')} AS ${ident('id')},` +
@@ -1008,10 +1500,82 @@ export const buildDoorKnockingEvaluateSql = (
     ` ${lngDouble} AS ${ident('lng')},` +
     ` ${currentUnitKey()} AS ${ident('addressKey')},` +
     ` nvl(${col('Residence_Addresses_AddressLine')}, '') AS ${ident('displayAddress')}` +
-    ` FROM ${VOTER_TABLE} v ${parts.join(' ')}` +
+    ` FROM ${args.district.table} v ${parts.join(' ')}` +
     // LIMIT cap + 1 so an overflowing polygon is detected without counting.
     // The caller rejects rather than truncating.
     ` LIMIT ${bag.bind(num(args.maxPeople) + 1, 'INT')}`
+  return { sql, params: bag.params }
+}
+
+const METERS_PER_DEGREE_LAT = 110_540
+const METERS_PER_DEGREE_LNG_AT_EQUATOR = 111_320
+
+// About two blocks: small enough that a cell and its neighbors are a walk,
+// big enough that a suburban street still fills one.
+const WALKABLE_CELL_METERS = 200
+
+// The densest walkable cluster of households, over every eligible household
+// in scope rather than a capped first slice of rows: a LIMIT without an
+// ORDER BY returns whichever rows Spark scans first, which follows file
+// layout and can sit in one corner of a large district. Households (by unit
+// key) go into ~200m cells on a grid scaled at their mean latitude; the cell
+// whose 3x3 neighborhood holds the most households is the seed (ties to the
+// lower `cx:cy` key, compared as text), and the households nearest the
+// mean position of that neighborhood's households are taken, closest first
+// and then by key, up to `households`. Only those doors leave the
+// warehouse: a position and resident ids each, no name or address.
+export const buildWalkableAreaSql = (
+  args: DbxScopeArgs & {
+    households: number
+    excludePersonIds?: readonly string[]
+    // Only people living in this census tract (11-digit GEOID).
+    tract?: string
+  },
+): DbxStatement => {
+  const bag = createBag()
+  const parts = [
+    buildScopeSql(bag, args),
+    `AND ${ROOFTOP_ONLY}`,
+    `AND ${latDouble} IS NOT NULL AND ${lngDouble} IS NOT NULL`,
+  ]
+  const excluded = args.excludePersonIds ?? []
+  if (excluded.length > 0) {
+    parts.push(`AND ${col('id')} NOT IN (${idList(excluded)})`)
+  }
+  if (args.tract !== undefined) {
+    parts.push(`AND ${tractSql()} = ${bag.bind(args.tract)}`)
+  }
+  const cell = WALKABLE_CELL_METERS
+  const sql =
+    `WITH points AS (SELECT ${col('id')} AS id, ${latDouble} AS lat,` +
+    ` ${lngDouble} AS lng, ${currentUnitKey()} AS addressKey` +
+    ` FROM ${args.district.table} v ${parts.join(' ')}),` +
+    ` homes AS (SELECT addressKey, min(lat) AS lat, min(lng) AS lng` +
+    ` FROM points GROUP BY addressKey),` +
+    ` grid AS (SELECT ${METERS_PER_DEGREE_LNG_AT_EQUATOR}` +
+    ` * cos(radians(avg(lat))) AS lngScale FROM homes),` +
+    ` placed AS (SELECT h.addressKey, h.lng * g.lngScale AS x,` +
+    ` h.lat * ${METERS_PER_DEGREE_LAT} AS y FROM homes h CROSS JOIN grid g),` +
+    ` cells AS (SELECT floor(x / ${cell}) AS cx, floor(y / ${cell}) AS cy,` +
+    ` count(*) AS n, sum(x) AS sx, sum(y) AS sy FROM placed` +
+    ` GROUP BY floor(x / ${cell}), floor(y / ${cell})),` +
+    ` spread AS (SELECT c.cx + ox.d AS kx, c.cy + oy.d AS ky, c.n, c.sx,` +
+    ` c.sy FROM cells c CROSS JOIN (VALUES (-1), (0), (1)) AS ox(d)` +
+    ` CROSS JOIN (VALUES (-1), (0), (1)) AS oy(d)),` +
+    ` scored AS (SELECT s.kx, s.ky, sum(s.n) AS score,` +
+    ` sum(s.sx) / sum(s.n) AS centerX, sum(s.sy) / sum(s.n) AS centerY` +
+    ` FROM spread s JOIN cells c ON c.cx = s.kx AND c.cy = s.ky` +
+    ` GROUP BY s.kx, s.ky),` +
+    ` seed AS (SELECT centerX, centerY FROM scored` +
+    ` ORDER BY score DESC, concat(kx, ':', ky) LIMIT 1),` +
+    ` picked AS (SELECT p.addressKey FROM placed p CROSS JOIN seed s` +
+    ` ORDER BY hypot(p.x - s.centerX, p.y - s.centerY), p.addressKey` +
+    ` LIMIT ${bag.bind(num(args.households), 'INT')})` +
+    ` SELECT min(p.lat) AS ${ident('lat')}, min(p.lng) AS ${ident('lng')},` +
+    ` concat_ws(',', array_sort(collect_list(p.id)))` +
+    ` AS ${ident('personIds')}` +
+    ` FROM points p JOIN picked k ON k.addressKey = p.addressKey` +
+    ` GROUP BY p.addressKey ORDER BY ${ident('personIds')}`
   return { sql, params: bag.params }
 }
 
@@ -1091,7 +1655,7 @@ export const buildDoorKnockingResidentsSql = (args: {
     ` (${col('StateVoterID')} IS NOT NULL) AS ${ident('registered')},` +
     ` ${projection},` +
     ` ${key} AS ${ident('addressKey')}` +
-    ` FROM ${VOTER_TABLE} v ${scope} AND ${ROOFTOP_ONLY} AND ${match}` +
+    ` FROM ${args.district.table} v ${scope} AND ${ROOFTOP_ONLY} AND ${match}` +
     ` LIMIT ${bag.bind(num(args.residentsCap) + 1, 'INT')}`
   return { sql, params: bag.params }
 }
@@ -1173,7 +1737,7 @@ export const buildPackSql = (args: { district: DbxDistrict }): DbxStatement => {
     ` AS ${ident('hasCellPhone')},` +
     ` (${col('VoterTelephones_LandlineFormatted')} IS NOT NULL)` +
     ` AS ${ident('hasLandline')}` +
-    ` FROM ${VOTER_TABLE} v ${scope}` +
+    ` FROM ${args.district.table} v ${scope}` +
     ` AND ${ROOFTOP_ONLY}` +
     ` AND ${latDouble} IS NOT NULL AND ${lngDouble} IS NOT NULL`
   return { sql, params: bag.params }
@@ -1190,6 +1754,12 @@ export type DbxEvaluateRow = {
   lng: number
   addressKey: string
   displayAddress: string
+}
+
+export type DbxWalkableHouseholdRow = {
+  lat: number
+  lng: number
+  personIds: string[]
 }
 
 export type DbxResidentRow = {

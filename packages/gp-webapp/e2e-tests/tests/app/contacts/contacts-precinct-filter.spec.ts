@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from 'src/fixtures/test'
 import type { AxiosInstance } from 'axios'
 import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import {
@@ -305,7 +305,7 @@ test('precinct filter: offered to an elected office too', async ({ page }) => {
   })
   await gotoCrmContacts(page)
   await expect(
-    page.getByRole('heading', { name: 'Constituent Data' }),
+    page.getByRole('heading', { name: 'Constituents', exact: true }),
   ).toBeVisible({ timeout: 20_000 })
 
   // Serve lands straight on the filters step (no branch chooser).

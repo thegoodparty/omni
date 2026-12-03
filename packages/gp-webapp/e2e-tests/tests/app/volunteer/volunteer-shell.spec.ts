@@ -1,9 +1,10 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from 'src/fixtures/test'
 import { clerk, setupClerkTestingToken } from '@clerk/testing/playwright'
 import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
 import { blockSlowScripts } from 'src/helpers/navigation.helper'
-import { clerkThrottle } from 'tests/utils/throttle-requests-with-retry'
-import { createHeadlessTestUser } from 'tests/utils/headless-user'
+import { clerkThrottle } from '@goodparty_org/test-users'
+import { createTestUser } from '@goodparty_org/test-users'
+import { clerkBackend } from 'src/helpers/clerkBackend.helper'
 
 // win-team-accounts (ENG-10816/ENG-11044 Phase 1.5). This covers the
 // /volunteer shell (app/volunteer/VolunteerSidebar.tsx, AssignmentsPage.tsx,
@@ -37,17 +38,24 @@ const COOKIE_DOMAIN =
 // rewriting its two existing specs and this file may only add new specs.
 const signInAsExistingUser = async (
   page: Page,
-  email: string,
+  clerkUserId: string,
 ): Promise<void> => {
   await setupClerkTestingToken({ page })
   await page.goto('/')
   await page.waitForFunction(() => window.Clerk?.loaded, null, {
     timeout: 15_000,
   })
-  await clerkThrottle(() => clerk.signIn({ page, emailAddress: email }), 5)
+  const { token: ticket } = await clerkThrottle(() =>
+    clerkBackend.signInTokens.createSignInToken({
+      userId: clerkUserId,
+      expiresInSeconds: 300,
+    }),
+  )
+  await clerk.signIn({ page, signInParams: { strategy: 'ticket', ticket } })
+  await page.waitForFunction(() => window.Clerk?.user !== null)
 }
 
-type HeadlessOwner = Awaited<ReturnType<typeof createHeadlessTestUser>>
+type HeadlessOwner = Awaited<ReturnType<typeof createTestUser>>
 
 // A real win campaign (the owner) plus a real account with no campaign of
 // its own (the volunteer-to-be), joined by a direct-add invite: the target
@@ -58,8 +66,8 @@ const seedVolunteer = async (): Promise<{
   owner: HeadlessOwner
   volunteer: HeadlessOwner
 }> => {
-  const owner = await createHeadlessTestUser({ product: 'win' })
-  const volunteer = await createHeadlessTestUser({
+  const owner = await createTestUser({ product: 'win' })
+  const volunteer = await createTestUser({
     product: 'win',
     skipCampaignCreation: true,
   })
@@ -91,7 +99,7 @@ test.describe('Volunteer post-auth routing', () => {
     const { volunteer } = await seedVolunteer()
 
     await setFlagOverrides(page, { 'win-team-accounts': 'on' })
-    await signInAsExistingUser(page, volunteer.user.email)
+    await signInAsExistingUser(page, volunteer.clerkUserId)
 
     // /post-auth-redirect is exactly where <SignIn fallbackRedirectUrl>
     // sends a real login (app/login/page.tsx) — driving it directly
@@ -105,10 +113,6 @@ test.describe('Volunteer post-auth routing', () => {
 })
 
 test.describe('Volunteer shell', () => {
-  // Same Serwist service-worker gotcha as team-page.spec.ts: block it so the
-  // stub below intercepts deterministically instead of the SW's runtime cache.
-  test.use({ serviceWorkers: 'block' })
-
   test.beforeEach(async ({ page }) => {
     await blockSlowScripts(page)
   })
@@ -120,7 +124,7 @@ test.describe('Volunteer shell', () => {
     const { volunteer } = await seedVolunteer()
 
     await setFlagOverrides(page, { 'win-team-accounts': 'on' })
-    await signInAsExistingUser(page, volunteer.user.email)
+    await signInAsExistingUser(page, volunteer.clerkUserId)
     await stubEmptyAssignments(page)
 
     await page.goto('/volunteer', { waitUntil: 'domcontentloaded' })
@@ -158,7 +162,7 @@ test.describe('Volunteer shell', () => {
     const { volunteer } = await seedVolunteer()
 
     await setFlagOverrides(page, { 'win-team-accounts': 'on' })
-    await signInAsExistingUser(page, volunteer.user.email)
+    await signInAsExistingUser(page, volunteer.clerkUserId)
 
     await page.route(
       /\/api\/v1\/outreach\/assignments\/mine(\?|$)/,
@@ -227,8 +231,6 @@ test.describe('Volunteer shell', () => {
 })
 
 test.describe('Volunteer campaign switcher', () => {
-  test.use({ serviceWorkers: 'block' })
-
   test.beforeEach(async ({ page }) => {
     await blockSlowScripts(page)
   })
@@ -237,9 +239,9 @@ test.describe('Volunteer campaign switcher', () => {
     page,
   }) => {
     test.setTimeout(4 * 60 * 1000)
-    const ownerA = await createHeadlessTestUser({ product: 'win' })
-    const ownerB = await createHeadlessTestUser({ product: 'win' })
-    const volunteer = await createHeadlessTestUser({
+    const ownerA = await createTestUser({ product: 'win' })
+    const ownerB = await createTestUser({ product: 'win' })
+    const volunteer = await createTestUser({
       product: 'win',
       skipCampaignCreation: true,
     })
@@ -255,7 +257,7 @@ test.describe('Volunteer campaign switcher', () => {
     })
 
     await setFlagOverrides(page, { 'win-team-accounts': 'on' })
-    await signInAsExistingUser(page, volunteer.user.email)
+    await signInAsExistingUser(page, volunteer.clerkUserId)
 
     // Pin the active org to A before the first render, so clicking B in the
     // switcher below is a real onValueChange, not a reselect of whatever

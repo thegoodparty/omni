@@ -4,14 +4,31 @@ import userEvent from '@testing-library/user-event'
 import type { RecommendedList } from '@goodparty_org/contracts'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { useContactsTable } from '../../ContactsTableProvider'
 import ChannelPickerSheet from './ChannelPickerSheet'
 
 vi.mock('../../ContactsTableProvider', () => ({
   useContactsTable: vi.fn(),
 }))
+vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('helpers/analyticsHelper')>()),
+  trackEvent: vi.fn(),
+}))
 vi.mock('@shared/organization-picker', () => ({
   useOrganization: () => ({ slug: 'test-org' }),
+}))
+const { mockSmsCompliance } = vi.hoisted(() => ({
+  mockSmsCompliance: {
+    current: {
+      smsCompliance: 'open',
+      smsCutoffDate: null as string | null,
+      generalElectionDate: null as string | null,
+    },
+  },
+}))
+vi.mock('app/dashboard/shared/smsCutoff/useSmsCompliance', () => ({
+  useSmsCompliance: () => mockSmsCompliance.current,
 }))
 const DETAIL = {
   demographics: { people: 20081, avgAge: 53, avgIncome: 136384 },
@@ -20,6 +37,7 @@ const DETAIL = {
     robocall: 3634,
     phoneBanking: 17406,
     doorKnocking: 20081,
+    email: 0,
     polls: 16449,
   },
   outreachHistory: [],
@@ -43,6 +61,11 @@ beforeEach(() => {
   testQueryClient.clear()
   api.reset()
   vi.clearAllMocks()
+  mockSmsCompliance.current = {
+    smsCompliance: 'open',
+    smsCutoffDate: null,
+    generalElectionDate: null,
+  }
   vi.mocked(useContactsTable).mockReturnValue({
     canUseProFeatures: true,
     isWinContext: true,
@@ -52,6 +75,49 @@ beforeEach(() => {
 })
 
 describe('ChannelPickerSheet', () => {
+  // Opening the picker fires Send Outreach Clicked; which channel the
+  // candidate then took was recorded nowhere (DATA-2307).
+  it('records the channel picked for a saved list', async () => {
+    const user = userEvent.setup()
+    api.mock('GET /v1/contacts/list-detail', { status: 200, data: DETAIL })
+    render(
+      <ChannelPickerSheet
+        target={{ kind: 'list', segment: { id: 42, name: 'GOTV text list' } }}
+        onClose={vi.fn()}
+      />,
+    )
+
+    await user.click(await screen.findByRole('link', { name: /^SMS/ }))
+
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.Contacts.OutreachChannelSelected,
+      { medium: 'text', target: 'list', context: 'win', listId: 42 },
+    )
+  })
+
+  it('records the variant for an unsaved recommendation', async () => {
+    const user = userEvent.setup()
+    api.mock('POST /v1/contacts/list-detail', { status: 200, data: DETAIL })
+    render(
+      <ChannelPickerSheet
+        target={{ kind: 'recommended', recommendation: RECOMMENDATION }}
+        onClose={vi.fn()}
+      />,
+    )
+
+    await user.click(await screen.findByRole('link', { name: /^Robocall/ }))
+
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.Contacts.OutreachChannelSelected,
+      {
+        medium: 'robocall',
+        target: 'recommended',
+        context: 'win',
+        variant: 'introNeverIded',
+      },
+    )
+  })
+
   it('renders nothing when closed', () => {
     render(<ChannelPickerSheet target={null} onClose={vi.fn()} />)
 
@@ -142,6 +208,47 @@ describe('ChannelPickerSheet', () => {
     ])
   })
 
+  it('disables SMS once texting is closed, moves it last and explains why on hover', async () => {
+    const user = userEvent.setup()
+    mockSmsCompliance.current = {
+      smsCompliance: 'closed',
+      smsCutoffDate: '2026-10-15',
+      generalElectionDate: '2026-11-03',
+    }
+    api.mock('GET /v1/contacts/list-detail', { status: 200, data: DETAIL })
+
+    render(
+      <ChannelPickerSheet
+        target={{ kind: 'list', segment: { id: 42, name: 'GOTV text list' } }}
+        onClose={vi.fn()}
+      />,
+    )
+
+    await screen.findByText('GOTV text list · 20,081 voters')
+    expect(
+      screen
+        .getAllByRole('link')
+        .map((row) => within(row).getByRole('heading').textContent),
+    ).toEqual(['Door knocking', 'Phone banking', 'Robocall', 'Social media'])
+
+    const sms = screen.getByRole('heading', { name: 'SMS' }).parentElement!
+      .parentElement!
+    expect(sms).toHaveAttribute('aria-disabled', 'true')
+    expect(sms.compareDocumentPosition(rowNamed(/^Social media/))).toBe(
+      Node.DOCUMENT_POSITION_PRECEDING,
+    )
+
+    await user.hover(sms)
+
+    expect(
+      (
+        await screen.findAllByText(
+          'The Oct. 15 deadline to get verified for texting has passed.',
+        )
+      ).length,
+    ).toBeGreaterThan(1)
+  })
+
   it('uses the recommendation filter and count for an unsaved recommendation', async () => {
     const bodies: Record<string, unknown>[] = []
     api.mock('POST /v1/contacts/list-detail', ({ body }) => {
@@ -230,5 +337,112 @@ describe('ChannelPickerSheet', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: /close/i }))
     expect(onClose).toHaveBeenCalled()
+  })
+})
+
+describe('ChannelPickerSheet — new contacts on Win', () => {
+  const DETAIL_WITH_NEW_CONTACTS = {
+    ...DETAIL,
+    demographics: { ...DETAIL.demographics, newContactsCount: 214 },
+    newContactsReachable: {
+      sms: 198,
+      robocall: 0,
+      phoneBanking: 198,
+      doorKnocking: 120,
+      email: 214,
+      polls: 198,
+    },
+  }
+
+  it('names voters and new contacts apart, and the rows reach both', async () => {
+    api.mock('GET /v1/contacts/list-detail', {
+      status: 200,
+      data: DETAIL_WITH_NEW_CONTACTS,
+    })
+
+    render(
+      <ChannelPickerSheet target={{ kind: 'universe' }} onClose={vi.fn()} />,
+    )
+
+    expect(
+      await screen.findByText(
+        'All voters and contacts · 19,867 voters, 214 new contacts added',
+      ),
+    ).toBeInTheDocument()
+    expect(rowNamed(/^SMS/)).toHaveTextContent('16,449 reachable · $575.72')
+  })
+
+  it('drops the voters half when every contact is new', async () => {
+    api.mock('GET /v1/contacts/list-detail', {
+      status: 200,
+      data: {
+        ...DETAIL_WITH_NEW_CONTACTS,
+        demographics: {
+          ...DETAIL.demographics,
+          people: 30,
+          newContactsCount: 30,
+        },
+      },
+    })
+
+    render(
+      <ChannelPickerSheet target={{ kind: 'universe' }} onClose={vi.fn()} />,
+    )
+
+    expect(
+      await screen.findByText(
+        'All voters and contacts · 30 new contacts added',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('holds the header in its loading state until the counts land', async () => {
+    let respond: (() => void) | undefined
+    const responded = new Promise<void>((resolve) => {
+      respond = resolve
+    })
+    api.mock('GET /v1/contacts/list-detail', async () => {
+      await responded
+      return { status: 200, data: DETAIL_WITH_NEW_CONTACTS }
+    })
+
+    render(
+      <ChannelPickerSheet target={{ kind: 'universe' }} onClose={vi.fn()} />,
+    )
+
+    await screen.findByRole('heading', { name: 'Choose a channel' })
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeInTheDocument()
+    expect(screen.queryByText(/^All voters/)).toBeNull()
+
+    respond?.()
+
+    expect(
+      await screen.findByText(
+        'All voters and contacts · 19,867 voters, 214 new contacts added',
+      ),
+    ).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull()
+  })
+
+  it('keeps the total on Serve', async () => {
+    vi.mocked(useContactsTable).mockReturnValue({
+      canUseProFeatures: true,
+      isWinContext: false,
+      isWinContextReady: true,
+      voterDataUnavailable: false,
+    } as unknown as ReturnType<typeof useContactsTable>)
+    api.mock('GET /v1/contacts/list-detail', {
+      status: 200,
+      data: DETAIL_WITH_NEW_CONTACTS,
+    })
+
+    render(
+      <ChannelPickerSheet target={{ kind: 'universe' }} onClose={vi.fn()} />,
+    )
+
+    expect(
+      await screen.findByText(/^All constituents · 20,081/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/new contacts/)).toBeNull()
   })
 })

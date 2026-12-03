@@ -23,6 +23,10 @@ export const apiRoutes = {
       path: '/contact-engagement/:id/activities',
       method: 'GET',
     },
+    priorityAnswers: {
+      path: '/contact-engagement/:id/priority-answers',
+      method: 'GET',
+    },
   },
   contacts: {
     list: {
@@ -339,10 +343,6 @@ export const apiRoutes = {
       },
     },
     campaign: {
-      create: {
-        path: '/admin/campaigns',
-        method: 'POST',
-      },
       update: {
         path: '/admin/campaigns/:id',
         method: 'PUT',
@@ -399,10 +399,6 @@ export const apiRoutes = {
       method: 'POST',
     },
   },
-  logError: {
-    path: '/error-logger',
-    method: 'POST',
-  },
   textMessaging: {
     list: {
       path: '/text-campaigns',
@@ -418,6 +414,10 @@ export const apiRoutes = {
       path: '/outreach/drafts',
       method: 'POST',
     },
+    serveDrafts: {
+      path: '/outreach/serve/drafts',
+      method: 'POST',
+    },
     list: {
       path: '/outreach',
       method: 'GET',
@@ -428,8 +428,8 @@ export const apiRoutes = {
       path: '/p2p/phone-list',
       method: 'POST',
     },
-    phoneListStatus: {
-      path: '/p2p/phone-list/:phoneListToken/status',
+    phoneListBuildStatus: {
+      path: '/p2p/phone-list/build/:buildId/status',
       method: 'GET',
     },
   },
@@ -448,10 +448,6 @@ export const apiRoutes = {
     },
     preview: {
       path: '/websites/:vanityPath/preview',
-      method: 'GET',
-    },
-    view: {
-      path: '/websites/:vanityPath/view',
       method: 'GET',
     },
     getContacts: {

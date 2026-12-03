@@ -8,28 +8,44 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common'
-import { Cron, Interval } from '@nestjs/schedule'
-import { formatISO, isAfter, isValid, parseISO, subMinutes } from 'date-fns'
-import { formatInTimeZone } from 'date-fns-tz'
 import {
+  differenceInHours,
+  formatISO,
+  isAfter,
+  isValid,
+  parseISO,
+  startOfHour,
+  subMinutes,
+} from 'date-fns'
+import {
+  AgentRunStatus,
   Campaign,
   ExperimentRun,
+  ExperimentRunStatus,
   OfficeLevel,
   Prisma,
   TcrCompliance,
   TcrComplianceStatus,
   User,
 } from '../../../generated/prisma'
+import { ModuleRef } from '@nestjs/core'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { isPrismaError } from 'src/prisma/util/prismaErrors.util'
-import { QueueProducerService } from '../../../queue/producer/queueProducer.service'
+import { JobsService } from '@/jobs/jobs.service'
 import {
-  MessageGroup,
-  QueueType,
-  TcrComplianceStatusCheckMessage,
-} from '../../../queue/queue.types'
-import { getUserFullName, isInternalUser } from '../../../users/util/users.util'
-import { EASTERN_TIMEZONE } from '../../../shared/util/date.util'
+  getUserFullName,
+  isInternalUser,
+  isTestUser,
+} from '../../../users/util/users.util'
+import {
+  getMidnightForDate,
+  parseIsoDateAsUTC,
+} from '../../../shared/util/date.util'
+import {
+  SMS_COMPLIANCE_CUTOFF_ERROR_CODE,
+  SMS_CUTOFF_LEAD_DAYS,
+  smsComplianceWindow,
+} from '../../util/eligibility.util'
 import {
   BrandApprovalResult,
   PeerlyCvVerificationStatus,
@@ -62,17 +78,15 @@ import {
 import {
   ComplianceStage,
   MIN_BIO_LENGTH,
+  SmsComplianceWindow,
   SubmitToPeerlyOutput,
 } from '@goodparty_org/contracts'
 import { DerivedPinDelivery } from '../../../vendors/peerly/utils/peerlyPinDelivery.util'
 import { isGenericComplianceContent } from '../../../websites/util/genericContent.util'
 import { AnalyticsService } from 'src/analytics/analytics.service'
-import { CronLockService } from '@/cron/services/cronLock.service'
 import { EVENTS } from 'src/vendors/segment/segment.types'
-import { HubspotSingleSendService } from '@/crm/hubspotSingleSend.service'
 import { ExperimentRunsService } from '../../../agentExperiments/services/experimentRuns.service'
-import { AgenticComplianceKickoffMessage } from '../../../queue/queue.types'
-import { ExperimentRunStatus } from '../../../generated/prisma'
+import type { AgentsService } from '../../../agents/agents.service'
 import {
   PeerlyBillingException,
   PEERLY_NO_PAYMENT_METHOD_MESSAGE,
@@ -87,20 +101,13 @@ import {
   SlackMessageType,
 } from '../../../vendors/slack/slackService.types'
 
-// `parseInt(x) || default` (not `x ? parseInt(x) : default`) so a non-numeric
-// env value yields NaN and falls back to the default rather than reaching
-// setInterval, which coerces NaN to ~1ms and hot-loops the sweep.
-const AGENTIC_KICKOFF_SWEEP_INTERVAL =
-  parseInt(process.env.AGENTIC_KICKOFF_SWEEP_INTERVAL ?? '') || 10 * 60
-
 const AGENTIC_KICKOFF_STALENESS_MINUTES = 10
 
-// Hourly on a fixed wall clock, at :23 so the pass doesn't pile onto the
-// on-the-hour crons. Guarded by the hourly cron lock (see the sweep) because
-// every replica fires this and the pass has no per-record claim of its own.
-const UNSUBMITTED_USECASE_SWEEP_CRON = '23 * * * *'
-
-const UNSUBMITTED_USECASE_SWEEP_CRON_JOB = 'tcrUnsubmittedUsecaseSweep'
+// How long one record's usecase submission claim is honored: a profile
+// read, a CV token mint and the approve/finalize calls, each with a 10s
+// Peerly timeout, with a wide margin. An older claim belongs to a pass that
+// died before clearing it.
+const USECASE_SUBMIT_CLAIM_TTL_MINUTES = 10
 
 // Pre-Peerly claim TTL: a claim older than this is treated as stale (failed
 // without rollback) and re-claimable. Bounds the Peerly call's normal duration
@@ -128,6 +135,57 @@ const AGENTIC_DISPATCH_CLAIM_TTL_MINUTES = 5
 // registrations resume automatically once billing clears.
 export const PEERLY_BILLING_BLOCK_COOLDOWN_MINUTES = 6 * 60
 
+// The experiment id and gp-api agent name for the agentic compliance flow: one
+// string addresses a run of it on either engine, and
+// AGENTS_ON_GP_API names it when gp-api's engine runs it
+// (deploy/agentsOnGpApi.ts).
+const COMPLIANCE_SETUP_EXPERIMENT_TYPE = 'compliance_setup'
+
+// One run's status, flattened from the two engines' vocabularies into the four
+// questions this service asks of a run. It lives here while both engines are
+// live and goes with the PMF Engine.
+const AGENT_RUN_STAGE = {
+  [AgentRunStatus.queued]: 'live',
+  [AgentRunStatus.running]: 'live',
+  [AgentRunStatus.completed]: 'completed',
+  [AgentRunStatus.failed]: 'failed',
+  [AgentRunStatus.superseded]: 'superseded',
+} as const
+
+const PMF_RUN_STAGE = {
+  [ExperimentRunStatus.QUEUED]: 'live',
+  [ExperimentRunStatus.RUNNING]: 'live',
+  // The PMF Engine's resume sweep owns an AWAITING_RESUME run, so it is live:
+  // dispatching over it would race the successor that sweep is about to start.
+  [ExperimentRunStatus.AWAITING_RESUME]: 'live',
+  [ExperimentRunStatus.COMPLETED]: 'completed',
+  [ExperimentRunStatus.FAILED]: 'failed',
+  [ExperimentRunStatus.SUPERSEDED]: 'superseded',
+} as const
+
+// Everything one dispatch needs, resolved by the kickoff handler before either
+// engine branch runs.
+export type ComplianceSetupDispatchTarget = {
+  organizationSlug: string
+  campaignId: number
+  tcrComplianceId: string
+  clerkUserId: string
+  candidateFirstName: string
+  candidateLastName: string
+  electionDate: string
+  isRecovery: boolean
+  claimTimestamp: Date
+}
+
+export type ComplianceSetupRunRef = {
+  runId: string
+  engine: 'gp_api' | 'pmf'
+  stage: 'live' | 'completed' | 'failed' | 'superseded'
+  // Absent on the by-id read: it answers what a known run is doing, not which
+  // of two runs is newer.
+  createdAt?: Date
+}
+
 const YYYY_MM_DD = /^\d{4}-\d{2}-\d{2}$/
 
 const manualFilingAddressColumns = (
@@ -143,39 +201,25 @@ const manualFilingAddressColumns = (
       }
     : {}
 
-const NON_PROD_BYPASS_CV_TOKEN = 'non-prod-bypass-cv-token'
-
-// Unset in every environment today — Ops has not yet created the PIN-sent
-// single-send email asset in HubSpot (ENG-11034). Read live rather than
-// cached at module load, so a prod cutover needs no redeploy and tests can
-// stub it per-case. Until it's set, the existing Segment-event -> HubSpot
-// workflow email path is unchanged.
-const getPinSentSingleSendEmailId = (): number | null => {
-  const raw = process.env.HUBSPOT_PIN_SENT_EMAIL_ID
-  const emailId = raw ? Number(raw) : NaN
-  return Number.isFinite(emailId) ? emailId : null
-}
-
-// Same pattern as HUBSPOT_PIN_SENT_EMAIL_ID above, for the ComplianceRejected
-// notification (ENG-11035). Unset in every environment today.
-const getComplianceRejectedSingleSendEmailId = (): number | null => {
-  const raw = process.env.HUBSPOT_COMPLIANCE_REJECTED_EMAIL_ID
-  const emailId = raw ? Number(raw) : NaN
-  return Number.isFinite(emailId) ? emailId : null
-}
-
-// Same pattern, for the ComplianceCompleted (texting-unlocked) notification
-// the SQS consumer fires from handleTcrComplianceCheckMessage (ENG-11035).
-const getComplianceCompletedSingleSendEmailId = (): number | null => {
-  const raw = process.env.HUBSPOT_COMPLIANCE_COMPLETED_EMAIL_ID
-  const emailId = raw ? Number(raw) : NaN
-  return Number.isFinite(emailId) ? emailId : null
-}
+const INTERNAL_TESTING_CV_TOKEN = 'non-prod-bypass-cv-token'
 
 // Filler for the NOT NULL business columns on an internal-testing approval
 // row — the row never reaches Peerly (no identity is ever minted for it), so
 // these values are display-only.
 const INTERNAL_TESTING_PLACEHOLDER = 'internal-testing'
+
+export const smsComplianceCutoffException = () =>
+  new ConflictException({
+    message:
+      'Texting setup is closed for this campaign. It closes ' +
+      `${SMS_CUTOFF_LEAD_DAYS} days before the general election, so ` +
+      'verification could not finish in time.',
+    errorCode: SMS_COMPLIANCE_CUTOFF_ERROR_CODE,
+  })
+
+export class ComplianceSubmissionInProgressException extends ConflictException {}
+
+export class IncompleteComplianceProfileException extends BadRequestException {}
 
 type PeerlySubmissionResult = {
   peerlyIdentityId: string
@@ -194,18 +238,17 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     private readonly campaignsService: CampaignsService,
     private readonly crmCampaignsService: CrmCampaignsService,
     private readonly complianceStateService: ComplianceStateService,
-    private queueService: QueueProducerService,
+    private readonly jobs: JobsService,
     private readonly experimentRunsService: ExperimentRunsService,
     private readonly analytics: AnalyticsService,
-    private readonly cronLock: CronLockService,
     private readonly cvPreSubmissionValidation: CvPreSubmissionValidationService,
     private readonly slack: SlackService,
-    private readonly hubspotSingleSend: HubspotSingleSendService,
+    private readonly moduleRef: ModuleRef,
   ) {
     super()
   }
 
-  @Interval(AGENTIC_KICKOFF_SWEEP_INTERVAL * 1000)
+  // The tcrStrandedKickoffSweep schedule's worker (src/jobs/jobs.registry.ts).
   async sweepStrandedAgenticKickoffs() {
     const cutoff = subMinutes(new Date(), AGENTIC_KICKOFF_STALENESS_MINUTES)
     const stranded = await this.model.findMany({
@@ -213,6 +256,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         status: TcrComplianceStatus.submitted,
         peerlyIdentityId: null,
         kickoffSentAt: null,
+        internalTestingAt: null,
         createdAt: { lt: cutoff },
         // Pre-payment submissions intentionally sit with
         // kickoffSentAt null until payment; only sweep campaigns that are
@@ -251,6 +295,19 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         )
         continue
       }
+      const { smsCompliance } = smsComplianceWindow({
+        electionDate: record.campaign.details?.electionDate,
+        tcrCompliance: record,
+        now: new Date(),
+      })
+      if (smsCompliance === SmsComplianceWindow.closed) {
+        this.logger.debug(
+          { tcrComplianceId: record.id, campaignId: record.campaignId },
+          '[TCR Compliance] Stranded agentic record is past the SMS ' +
+            'compliance cutoff; skipping',
+        )
+        continue
+      }
       let content: PrismaJson.WebsiteContent | null
       try {
         content = await this.websitesService.getContentForCampaign(
@@ -281,34 +338,27 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       `[TCR Compliance] Sweeping ${dispatchable.length} stranded agentic kickoff(s)`,
     )
 
+    // A failed write fails the run, and its retry skips the records already
+    // sent: their kickoffSentAt is set. The claim is the same compare-and-set
+    // as claimAndEnqueueKickoff's, since a payment webhook or an overlapping
+    // run may have claimed the record since the read above.
     for (const { record, clerkUserId } of dispatchable) {
-      try {
-        await this.queueService.sendMessage(
-          {
-            type: QueueType.AGENTIC_COMPLIANCE_KICKOFF,
-            data: {
-              campaignId: record.campaignId,
-              tcrComplianceId: record.id,
-              clerkUserId,
-            },
-          },
-          `${MessageGroup.agenticComplianceKickoff}-${record.campaignId}`,
-          {
-            deduplicationId: `agentic-compliance-${record.id}-recover-${Date.now()}`,
-            throwOnError: true,
-          },
-        )
-
-        await this.model.update({
-          where: { id: record.id },
+      await this.client.$transaction(async (tx) => {
+        const claim = await tx.tcrCompliance.updateMany({
+          where: { id: record.id, kickoffSentAt: null },
           data: { kickoffSentAt: new Date() },
         })
-      } catch (err) {
-        this.logger.error(
-          { err, tcrComplianceId: record.id },
-          '[TCR Compliance] Failed to re-enqueue stranded agentic kickoff',
+        if (claim.count === 0) return
+        await this.jobs.send(
+          'agenticComplianceKickoff',
+          {
+            campaignId: record.campaignId,
+            tcrComplianceId: record.id,
+            clerkUserId,
+          },
+          { group: String(record.campaignId), tx },
         )
-      }
+      })
     }
   }
 
@@ -331,52 +381,164 @@ export class CampaignTcrComplianceService extends createPrismaBase(
   // proved control via PIN, so this just finishes a flow whose approve step
   // threw. APPROVED is NOT a completion signal — CV can reach it before the
   // candidate enters their PIN, so acting on it would skip the PIN screen.
-  // A fixed wall-clock @Cron behind the hourly cron lock, not an @Interval:
-  // @Interval fires independently in every replica (prod runs two) and
-  // submitUsecaseIfVerified has no per-record claim, so two concurrent passes
-  // over the same record would both mint a CV token and both approve — which
-  // double-finalizes the 10DLC brand and strands the identity in the MNO queue
-  // for manual vendor cleanup.
-  @Cron(UNSUBMITTED_USECASE_SWEEP_CRON, {
-    name: UNSUBMITTED_USECASE_SWEEP_CRON_JOB,
-    timeZone: EASTERN_TIMEZONE,
-  })
-  async sweepUnsubmittedUsecases() {
-    // Pin one timestamp so the claim and the completion mark resolve to the
-    // same slot even if the pass crosses the hour boundary.
-    const now = new Date()
-    const claimed = await this.cronLock.tryClaimHourlyRun(
-      UNSUBMITTED_USECASE_SWEEP_CRON_JOB,
-      now,
+  // The tcrUnsubmittedUsecaseSweep schedule's worker; the test-fixtures
+  // run-job path is the only other caller. Two passes over one record would
+  // both mint a CV token and both approve, which double-finalizes the 10DLC
+  // brand and strands the identity in the MNO queue for manual vendor
+  // cleanup. Schedule runs can still overlap (a retry starts while a timed
+  // out or shut-down attempt is still in a Peerly call), so each record is
+  // submitted under a per-record claim (usecaseSubmitClaimedAt): a pass that
+  // finds it held skips the record, and one that takes it re-reads the
+  // status first. On `signal` (shutdown or the timeout) the pass throws
+  // before claiming the next record, so a deploy requeues it holding no
+  // claim, rather than being killed mid-record with one.
+  async runUnsubmittedUsecaseSweep(signal?: AbortSignal) {
+    const candidates = await this.model.findMany({
+      where: {
+        status: TcrComplianceStatus.submitted,
+        peerlyIdentityId: { not: null },
+        peerlyCvStatus: PeerlyCvVerificationStatus.VERIFIED,
+        internalTestingAt: null,
+      },
+    })
+
+    for (const record of candidates) {
+      signal?.throwIfAborted()
+      // Claimed in its own committed write before any Peerly call, so no
+      // connection or transaction is held open across them, and cleared
+      // after, scoped to this pass's stamp.
+      const claimedAt = new Date()
+      const claim = await this.model.updateMany({
+        where: {
+          id: record.id,
+          status: TcrComplianceStatus.submitted,
+          OR: [
+            { usecaseSubmitClaimedAt: null },
+            {
+              usecaseSubmitClaimedAt: {
+                lt: subMinutes(claimedAt, USECASE_SUBMIT_CLAIM_TTL_MINUTES),
+              },
+            },
+          ],
+        },
+        data: { usecaseSubmitClaimedAt: claimedAt },
+      })
+      if (claim.count === 0) {
+        this.logger.info(
+          { tcrComplianceId: record.id },
+          '[TCR Compliance] Usecase submission already in progress; skipping',
+        )
+        continue
+      }
+      try {
+        // Re-read after the claim: a pass that finished since the read above
+        // has moved the record off `submitted`.
+        const current = await this.model.findUnique({
+          where: { id: record.id },
+        })
+        if (current?.status === TcrComplianceStatus.submitted) {
+          await this.submitUsecaseIfVerified(current)
+        }
+      } catch (err) {
+        this.logger.error(
+          { err, tcrComplianceId: record.id },
+          '[TCR Compliance] Failed to submit usecase for verified record',
+        )
+      } finally {
+        await this.model.updateMany({
+          where: { id: record.id, usecaseSubmitClaimedAt: claimedAt },
+          data: { usecaseSubmitClaimedAt: null },
+        })
+      }
+    }
+  }
+
+  // The tcrComplianceStatusCheck job's worker (fanOutStatusChecks sends one
+  // per `pending` record). Also called synchronously by the test-fixtures
+  // registration seed. A record that is gone or has no identity has nothing
+  // to check, so the job completes; a Peerly failure throws and retries.
+  async checkUsecaseActivation(tcrComplianceId: string): Promise<void> {
+    const record = await this.model.findUnique({
+      include: { campaign: true },
+      where: { id: tcrComplianceId },
+    })
+    if (!record) {
+      this.logger.info(
+        { tcrComplianceId },
+        'TCR compliance record is gone; nothing to check',
+      )
+      return
+    }
+    const { peerlyIdentityId } = record
+    if (!peerlyIdentityId) {
+      this.logger.error(
+        { tcrComplianceId },
+        'No peerlyIdentityId found on TcrCompliance provided, skipping:',
+      )
+      return
+    }
+    const { userId } = record.campaign
+
+    // A `pending` record's CV is VERIFIED by definition (the usecase was
+    // submitted post-PIN), so the persisted mirror the CV status scan and
+    // PIN-entry path stamp is authoritative here — this used to be a live
+    // retrieve_cv read, part of the call volume Peerly flagged (2026-08-17).
+    const cvTokenStatus = record.peerlyCvStatus
+
+    cvTokenStatus &&
+      (await this.analytics.track(
+        userId,
+        EVENTS.Outreach.CampaignVerifyTokenStatusUpdate,
+        {
+          cvTokenStatus,
+        },
+      ))
+
+    const registrationStatus =
+      await this.checkTcrRegistrationStatus(peerlyIdentityId)
+
+    if (!registrationStatus) {
+      this.logger.debug(
+        { tcrComplianceId },
+        'TCR Registration is not active at this time:',
+      )
+      return
+    }
+
+    this.logger.debug(
+      `TCR Registration is active, updating TCR compliance w/ identity ID ${peerlyIdentityId} status to approved`,
     )
-    if (!claimed) return
+
+    // Atomic status-guarded claim (not a plain update): fanOutStatusChecks
+    // re-queries every `pending` record and sends this job twice daily, so a
+    // backlog or a retry can land two of these jobs for the same record while
+    // it's still `pending`. Without a
+    // claim, both would pass the registrationStatus check above and both
+    // would fire the events below — a real double-send, not a theoretical
+    // race. Only the caller that actually transitions the status fires them.
+    const transitionClaim = await this.model.updateMany({
+      where: {
+        peerlyIdentityId,
+        status: { not: TcrComplianceStatus.approved },
+      },
+      data: {
+        status: TcrComplianceStatus.approved,
+      },
+    })
+
+    if (transitionClaim.count === 0) {
+      return
+    }
 
     try {
-      const candidates = await this.model.findMany({
-        where: {
-          status: TcrComplianceStatus.submitted,
-          peerlyIdentityId: { not: null },
-          peerlyCvStatus: PeerlyCvVerificationStatus.VERIFIED,
-        },
+      await this.analytics.track(userId, EVENTS.Outreach.ComplianceCompleted)
+      await this.analytics.identify(userId, {
+        '10DLC_compliant': true,
       })
-
-      for (const record of candidates) {
-        try {
-          await this.submitUsecaseIfVerified(record)
-        } catch (err) {
-          this.logger.error(
-            { err, tcrComplianceId: record.id },
-            '[TCR Compliance] Failed to submit usecase for verified record',
-          )
-        }
-      }
-    } finally {
-      // Seal the claim even if the candidate query threw, otherwise the claim
-      // dangles until it goes stale and blocks the rest of this hour's slot
-      // for nothing — the next hour's slot is a fresh row either way.
-      await this.cronLock.markHourlyCompleted(
-        UNSUBMITTED_USECASE_SWEEP_CRON_JOB,
-        now,
+    } catch (analyticsError) {
+      this.logger.error(
+        { analyticsError, tcrComplianceId },
+        'Failed to track analytics for TCR compliance',
       )
     }
   }
@@ -451,7 +613,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     // submitCampaignVerifyToken returns undefined in non-prod (it short-circuits
     // the Peerly approve). Only advance status when the usecase was actually
     // submitted, so a non-prod record isn't promoted to `pending` (and then
-    // swept by bootstrapTcrComplianceCheck) for a usecase that doesn't exist.
+    // swept by fanOutStatusChecks) for a usecase that doesn't exist.
     if (approveResult === undefined) {
       return
     }
@@ -515,19 +677,6 @@ export class CampaignTcrComplianceService extends createPrismaBase(
               : {}),
           })
           .catch(() => undefined)
-        try {
-          await this.sendComplianceRejectedSingleSend(user.email, {
-            rejection_source: 'cv_status_check',
-            peerly_identity_id: peerlyIdentityId,
-          })
-        } catch (err) {
-          this.logger.error(
-            { err, campaignId: campaign.id },
-            '[TCR Compliance] HubSpot single-send failed for Compliance ' +
-              'Rejected; the workflow email path still fires from the ' +
-              'Segment event',
-          )
-        }
       }
       return
     }
@@ -643,144 +792,31 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         ? { company_hubspot_id: campaign.data.hubspotId }
         : {}),
     })
-
-    // The email leg of this notification moves to a direct single-send call
-    // (ENG-11034) — recipient is the account this event is about, not
-    // whatever email a HubSpot workflow would resolve off the contact
-    // record. A HubSpot failure here must not roll back the claim above (that
-    // claim exists so the Segment event fires exactly once, not to gate this
-    // best-effort email leg): log loudly and move on.
-    try {
-      await this.sendPinNotificationSingleSend(user.email, {
-        pin_delivery_method: pinDelivery.method,
-        pin_delivery_destination: pinDelivery.destination,
-        pin_sent_at: formatISO(context.pinSentAt),
-      })
-    } catch (err) {
-      this.logger.error(
-        { err, campaignId: campaign.id },
-        '[TCR Compliance] HubSpot single-send failed for PIN Sent; the ' +
-          'workflow email path still fires from the Segment event',
-      )
-    }
   }
 
-  // Shared by the PIN Sent and PIN Resent notifications — same content, same
-  // HubSpot asset. Unset HUBSPOT_PIN_SENT_EMAIL_ID (every environment today,
-  // pending the Ops-created asset) is a no-op so the existing Segment-event
-  // -> HubSpot workflow email path keeps working unchanged.
-  private async sendPinNotificationSingleSend(
-    to: string,
-    customProperties: Record<string, string>,
-  ): Promise<void> {
-    const emailId = getPinSentSingleSendEmailId()
-    if (!emailId) {
-      this.logger.debug(
-        'HUBSPOT_PIN_SENT_EMAIL_ID not set — skipping HubSpot single-send; ' +
-          'the workflow email path still covers this notification',
-      )
-      return
-    }
-    await this.hubspotSingleSend.sendSingleSend({
-      emailId,
-      to,
-      customProperties,
-    })
-  }
-
-  // Shared by both ComplianceRejected firing sites below (the synchronous
-  // cv_submit rejection and the CV status scan's later cv_status_check
-  // detection). Unset HUBSPOT_COMPLIANCE_REJECTED_EMAIL_ID is a no-op, same
-  // as sendPinNotificationSingleSend above.
-  private async sendComplianceRejectedSingleSend(
-    to: string,
-    customProperties: Record<string, string>,
-  ): Promise<void> {
-    const emailId = getComplianceRejectedSingleSendEmailId()
-    if (!emailId) {
-      this.logger.debug(
-        'HUBSPOT_COMPLIANCE_REJECTED_EMAIL_ID not set — skipping HubSpot ' +
-          'single-send; the workflow email path still covers this ' +
-          'notification',
-      )
-      return
-    }
-    await this.hubspotSingleSend.sendSingleSend({
-      emailId,
-      to,
-      customProperties,
-    })
-  }
-
-  // Called by the SQS consumer's handleTcrComplianceCheckMessage — that
-  // path has no acting user, so it resolves the account email off the
-  // campaign relation the same way it already resolves the Segment event's
-  // target userId, and passes it in here. Unset
-  // HUBSPOT_COMPLIANCE_COMPLETED_EMAIL_ID is a no-op, same as the others.
-  async sendComplianceCompletedSingleSend(
-    to: string,
-    customProperties: Record<string, string>,
-  ): Promise<void> {
-    const emailId = getComplianceCompletedSingleSendEmailId()
-    if (!emailId) {
-      this.logger.debug(
-        'HUBSPOT_COMPLIANCE_COMPLETED_EMAIL_ID not set — skipping HubSpot ' +
-          'single-send; the workflow email path still covers this ' +
-          'notification',
-      )
-      return
-    }
-    await this.hubspotSingleSend.sendSingleSend({
-      emailId,
-      to,
-      customProperties,
-    })
-  }
-
-  // Fixed wall-clock cron (an @Interval resets on every deploy) so both prod
-  // replicas fire in the same instant and the slot-keyed FIFO deduplicationId
-  // collapses their enqueues within SQS's 5-minute dedup window — the old
-  // interval + random dedup id made every replica's enqueue a duplicate
-  // Peerly-touching job (nightly10DlcReport pattern).
-  @Cron('0 7,19 * * *', {
-    name: 'tcrComplianceStatusCheck',
-    timeZone: EASTERN_TIMEZONE,
-  })
-  async bootstrapTcrComplianceCheck() {
-    const pendingTcrCompliances = await this.model.findMany({
+  // The tcrComplianceStatusSweep schedule's worker. The key pins each job to
+  // its record and this hour, so a retried run sends nothing new while the
+  // first run's jobs are still queued.
+  async fanOutStatusChecks(): Promise<void> {
+    const pending = await this.model.findMany({
       where: {
         status: TcrComplianceStatus.pending,
+        internalTestingAt: null,
       },
+      select: { id: true },
     })
-    if (pendingTcrCompliances.length) {
-      this.logger.debug(
-        { pendingTcrCompliances },
-        `Queuing up pendingTcrCompliances =>`,
-      )
-      const slot = formatInTimeZone(
-        new Date(),
-        EASTERN_TIMEZONE,
-        'yyyy-MM-dd-HH',
-      )
-      await Promise.allSettled(
-        pendingTcrCompliances.map((tcrCompliance) =>
-          this.queueService.sendMessage(
-            {
-              type: QueueType.TCR_COMPLIANCE_STATUS_CHECK,
-              data: { tcrCompliance } as TcrComplianceStatusCheckMessage,
-            },
-            MessageGroup.tcrCompliance,
-            {
-              deduplicationId: `tcrStatusCheck-${tcrCompliance.id}-${slot}`,
-            },
-          ),
-        ),
-      )
-    } else {
-      this.logger.debug(
-        'No pending TCR Compliances need checking at this time.',
-      )
-    }
+    const hour = startOfHour(new Date()).toISOString()
+    await this.jobs.sendMany(
+      'tcrComplianceStatusCheck',
+      pending.map(({ id }) => ({
+        data: { tcrComplianceId: id },
+        key: `${id}:${hour}`,
+      })),
+    )
+    this.logger.info(
+      { records: pending.length },
+      'TCR compliance status checks fanned out',
+    )
   }
 
   async fetchByCampaignId(campaignId: number) {
@@ -800,7 +836,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     }
 
     const existing = await this.fetchByCampaignId(campaign.id)
-    if (existing?.internalTestingApprovedAt) {
+    if (existing?.internalTestingAt) {
       return existing
     }
     if (existing) {
@@ -810,11 +846,12 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     }
 
     try {
+      const now = new Date()
       return await this.model.create({
         data: {
           campaignId: campaign.id,
           status: TcrComplianceStatus.approved,
-          internalTestingApprovedAt: new Date(),
+          internalTestingAt: now,
           ein: INTERNAL_TESTING_PLACEHOLDER,
           postalAddress: INTERNAL_TESTING_PLACEHOLDER,
           committeeName: INTERNAL_TESTING_PLACEHOLDER,
@@ -832,7 +869,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       // real compliance record that landed in between.
       if (isPrismaError(err, 'P2002')) {
         const raced = await this.fetchByCampaignId(campaign.id)
-        if (raced?.internalTestingApprovedAt) {
+        if (raced?.internalTestingAt) {
           return raced
         }
         if (raced) {
@@ -856,7 +893,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     if (!existing) {
       return
     }
-    if (!existing.internalTestingApprovedAt) {
+    if (!existing.internalTestingAt) {
       throw new ConflictException(
         'Campaign has a real TCR compliance record; refusing to delete it',
       )
@@ -1473,6 +1510,23 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       return this.buildSubmitToPeerlyResponse(existing)
     }
 
+    if (existing.internalTestingAt) {
+      throw new ConflictException(
+        'P2P submission is not available for test organizations',
+      )
+    }
+
+    if (
+      await this.isPastSmsCutoff({
+        userId: user.id,
+        campaign,
+        tcrCompliance: existing,
+        path: 'submit_to_peerly',
+      })
+    ) {
+      throw smsComplianceCutoffException()
+    }
+
     // Billing-outage hold: a prior submission hit Peerly's unrecoverable
     // "No payment method available" billing error. Retrying re-fails and spams
     // Peerly, so an agent resume / kickoff re-dispatch that lands here during
@@ -1525,7 +1579,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       campaign.id,
     )
     if (isGenericComplianceContent(content)) {
-      throw new BadRequestException(
+      throw new IncompleteComplianceProfileException(
         'Website content is not genuine enough to submit for 10DLC ' +
           'compliance: the candidate must add a real bio (>= ' +
           `${MIN_BIO_LENGTH} characters) and at least one real issue before ` +
@@ -1630,7 +1684,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           current.cvValidationFailureReasons,
         )
       }
-      throw new ConflictException(
+      throw new ComplianceSubmissionInProgressException(
         `A Peerly submission is already in progress for ` +
           `campaignId=${campaign.id}; retry in a few seconds.`,
       )
@@ -1740,19 +1794,6 @@ export class CampaignTcrComplianceService extends createPrismaBase(
               : {}),
           })
           .catch(() => undefined)
-        try {
-          await this.sendComplianceRejectedSingleSend(user.email, {
-            rejection_source: 'cv_submit',
-            rejection_reason: error.message,
-          })
-        } catch (err) {
-          this.logger.error(
-            { err, campaignId: campaign.id },
-            '[TCR Compliance] HubSpot single-send failed for Compliance ' +
-              'Rejected; the workflow email path still fires from the ' +
-              'Segment event',
-          )
-        }
       }
       throw error
     }
@@ -1946,8 +1987,18 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     // Pre-payment submissions defer dispatch to the payment
     // webhook so the agent never provisions a domain/site for an unpaid
     // candidate. Already-Pro submissions (post-payment
-    // resubmission) enqueue immediately, as before.
-    if (campaign.isPro) {
+    // resubmission) enqueue immediately, as before. Test-org rows skip
+    // dispatch entirely — internalTestingAt marks them synthetic.
+    if (
+      campaign.isPro &&
+      !record.internalTestingAt &&
+      !(await this.isPastSmsCutoff({
+        userId: user.id,
+        campaign,
+        tcrCompliance: record,
+        path: 'agentic',
+      }))
+    ) {
       try {
         await this.claimAndEnqueueKickoff(record, user.clerkId)
       } catch (err) {
@@ -1959,7 +2010,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         } catch (updateErr) {
           this.logger.error(
             { updateErr, tcrComplianceId: record.id },
-            '[TCR Compliance] Failed to mark record as error after SQS send failure; sweep will recover',
+            '[TCR Compliance] Failed to mark record as error after kickoff send failure; sweep will recover',
           )
         }
         throw err
@@ -1989,7 +2040,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
   // now Pro.
   async enqueueAgenticKickoffIfNeeded(campaignId: number) {
     const record = await this.fetchByCampaignId(campaignId)
-    if (!record) {
+    if (!record || record.internalTestingAt) {
       return
     }
 
@@ -2007,10 +2058,75 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       return
     }
 
+    if (
+      campaign &&
+      (await this.isPastSmsCutoff({
+        userId: campaign.userId,
+        campaign,
+        tcrCompliance: record,
+        path: 'kickoff',
+      }))
+    ) {
+      return
+    }
+
     await this.claimAndEnqueueKickoff(record, clerkUserId)
   }
 
-  // Single source of the kickoff SQS message shape, shared by createAgentic
+  // Verification takes about two weeks, so a candidate who has not filed and
+  // paid (kickoffSentAt) by the cutoff could not text before election day.
+  // Logs and fires the blocked event when the window is closed.
+  async isPastSmsCutoff({
+    userId,
+    campaign,
+    tcrCompliance,
+    path,
+  }: {
+    userId: number
+    campaign: Campaign
+    tcrCompliance: Pick<
+      TcrCompliance,
+      'kickoffSentAt' | 'internalTestingAt' | 'peerlyIdentityId'
+    > | null
+    path: 'agentic' | 'legacy' | 'kickoff' | 'submit_to_peerly'
+  }): Promise<boolean> {
+    const now = new Date()
+    const { smsCompliance, generalElectionDate } = smsComplianceWindow({
+      electionDate: campaign.details?.electionDate,
+      tcrCompliance,
+      now,
+    })
+    if (smsCompliance !== SmsComplianceWindow.closed || !generalElectionDate) {
+      return false
+    }
+
+    const daysToElection = Math.round(
+      differenceInHours(
+        parseIsoDateAsUTC(generalElectionDate),
+        getMidnightForDate(now),
+      ) / 24,
+    )
+    this.logger.info(
+      { campaignId: campaign.id, path, daysToElection },
+      '[TCR Compliance] Past the SMS compliance cutoff; not starting ' +
+        'compliance',
+    )
+    try {
+      await this.analytics.track(
+        userId,
+        EVENTS.Outreach.ComplianceSubmissionBlocked,
+        { path, days_to_election: daysToElection, campaignId: campaign.id },
+      )
+    } catch (err) {
+      this.logger.error(
+        { err, campaignId: campaign.id },
+        '[TCR Compliance] Failed to track compliance submission blocked',
+      )
+    }
+    return true
+  }
+
+  // Single source of the kickoff job's payload, shared by createAgentic
   // (already-Pro submit) and the payment webhook. The atomic claim on
   // kickoffSentAt is the idempotency guard: a webhook replay or a
   // submit->pay->submit race finds it already set and short-circuits, so the
@@ -2074,48 +2190,40 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       return
     }
 
-    // Claim before the send so concurrent callers can't both enqueue. Only the
-    // caller that flips kickoffSentAt from null wins the claim.
-    const claimTimestamp = new Date()
-    const claim = await this.model.updateMany({
-      where: { id: record.id, kickoffSentAt: null },
-      data: { kickoffSentAt: claimTimestamp },
-    })
-    if (claim.count === 0) {
-      return
-    }
-
-    try {
-      await this.queueService.sendMessage(
-        {
-          type: QueueType.AGENTIC_COMPLIANCE_KICKOFF,
-          data: {
-            campaignId: record.campaignId,
-            tcrComplianceId: record.id,
-            clerkUserId,
-          },
-        },
-        `${MessageGroup.agenticComplianceKickoff}-${record.campaignId}`,
-        {
-          deduplicationId: `agentic-compliance-${record.id}`,
-          throwOnError: true,
-        },
-      )
-    } catch (err) {
-      // Roll back only this caller's claim by matching the exact timestamp we
-      // wrote, leaving kickoffSentAt null so the stranded-kickoff sweep can
-      // re-enqueue it.
-      await this.model.updateMany({
-        where: { id: record.id, kickoffSentAt: claimTimestamp },
-        data: { kickoffSentAt: null },
+    // Claim and send in one transaction so concurrent callers can't both
+    // enqueue: only the caller that flips kickoffSentAt from null wins, and a
+    // failed send leaves it null for the stranded-kickoff sweep.
+    await this.client.$transaction(async (tx) => {
+      const claim = await tx.tcrCompliance.updateMany({
+        where: { id: record.id, kickoffSentAt: null },
+        data: { kickoffSentAt: new Date() },
       })
-      throw err
-    }
+      if (claim.count === 0) {
+        return
+      }
+      await this.jobs.send(
+        'agenticComplianceKickoff',
+        {
+          campaignId: record.campaignId,
+          tcrComplianceId: record.id,
+          clerkUserId,
+        },
+        { group: String(record.campaignId), tx },
+      )
+    })
   }
 
-  async handleAgenticKickoff(message: AgenticComplianceKickoffMessage) {
-    const { campaignId, tcrComplianceId, clerkUserId } = message
-
+  // The agenticComplianceKickoff job's worker. Every refusal below completes
+  // the job with a log line; a throw retries it.
+  async handleAgenticKickoff({
+    campaignId,
+    tcrComplianceId,
+    clerkUserId,
+  }: {
+    campaignId: number
+    tcrComplianceId: string
+    clerkUserId: string
+  }) {
     const record = await this.model.findUnique({
       where: { id: tcrComplianceId },
     })
@@ -2160,9 +2268,23 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           'campaign.details.electionDate is missing or not a valid ' +
           'YYYY-MM-DD date',
       )
-      // Guard on agenticRunId IS NULL: an SQS redelivery arriving after a
+      // Guard on agenticRunId IS NULL: a retried job arriving after a
       // successful dispatch (e.g., user edited the campaign and broke
       // electionDate in between) must not overwrite status on a live record.
+      await this.model.updateMany({
+        where: { id: tcrComplianceId, agenticRunId: null },
+        data: { status: TcrComplianceStatus.error },
+      })
+      return
+    }
+
+    const candidateLastName = campaign.user.lastName?.trim()
+    if (!candidateLastName) {
+      this.logger.error(
+        { campaignId, tcrComplianceId },
+        '[TCR Compliance] Cannot dispatch compliance_setup: ' +
+          'the campaign owner has no last name',
+      )
       await this.model.updateMany({
         where: { id: tcrComplianceId, agenticRunId: null },
         data: { status: TcrComplianceStatus.error },
@@ -2196,22 +2318,22 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     // create one or author missing copy. Legacy-Pro candidates reach this flow
     // without the pre-payment candidate-profile step that builds the site, so
     // guarantee a publishable site before dispatch. Runs before the claim:
-    // same-campaign kickoffs are serialized by the FIFO message group, and a
-    // failure here redelivers cleanly with no claim to roll back.
+    // same-campaign kickoffs are serialized by the job's campaign group, and
+    // a failure here retries cleanly with no claim to roll back.
     await this.websitesService.ensureCompliancePublishableWebsite(
       campaign.user,
       campaign,
     )
 
     // Defense-in-depth behind the producer-side gate in
-    // claimAndEnqueueKickoff: messages enqueued before that gate shipped (or
+    // claimAndEnqueueKickoff: kickoffs enqueued before that gate shipped (or
     // by a path that skips it) can still arrive for a profile the fallbacks
     // above couldn't complete — they never invent a bio or an issue. Without
     // this re-check the run dispatches and fails terminally at
     // publish_website (profile_incomplete). Roll the kickoff claim back to
     // null instead so the record re-enters the deferral loop and the
     // stranded-kickoff sweep dispatches once the profile is completed. The
-    // rollback is scoped to the claim timestamp this message was enqueued
+    // rollback is scoped to the claim timestamp this kickoff was enqueued
     // under (and to no run having been dispatched) so a newer claim isn't
     // cleared. First-pass records only (`agenticRunId` null): a record with
     // a prior run must fall through to the FAILED/SUPERSEDED retake logic
@@ -2241,29 +2363,20 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     }
 
     // Atomic claim before dispatchRun to prevent duplicate dispatches under
-    // at-least-once SQS delivery (consumer crashes, redelivery, concurrent
+    // at-least-once job delivery (worker crashes, retries, concurrent
     // workers). Pattern mirrors the Peerly submission claim above. The claim
     // is keyed by agenticRunId being null (no successful dispatch yet) and
-    // either no in-flight claim or a stale one past TTL.
-    const staleBefore = subMinutes(
-      new Date(),
+    // either no in-flight claim or a stale one past TTL. Staff retries take
+    // the same claim with `requireNoRun: false`.
+    let isRecovery = false
+    const { claimed, claimTimestamp } =
+      await this.claimComplianceSetupDispatch(tcrComplianceId)
+    const claimStaleBefore = subMinutes(
+      claimTimestamp,
       AGENTIC_DISPATCH_CLAIM_TTL_MINUTES,
     )
-    const claimTimestamp = new Date()
-    let isRecovery = false
-    const claim = await this.model.updateMany({
-      where: {
-        id: tcrComplianceId,
-        agenticRunId: null,
-        OR: [
-          { agenticDispatchAttemptedAt: null },
-          { agenticDispatchAttemptedAt: { lt: staleBefore } },
-        ],
-      },
-      data: { agenticDispatchAttemptedAt: claimTimestamp },
-    })
 
-    if (claim.count === 0) {
+    if (!claimed) {
       // Idempotency branches intentionally exclude FAILED from the skip path.
       // Per gp-api/CLAUDE.md "Idempotency check breadth", FAILED runs must
       // remain eligible for re-dispatch — dispatchRun writes RUNNING then
@@ -2277,40 +2390,90 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         return
       }
       if (current.agenticRunId) {
-        const existingRun = await this.experimentRunsService.findUnique({
-          where: { runId: current.agenticRunId },
-        })
-        // QUEUED / RUNNING / AWAITING_RESUME / COMPLETED mean a live (or resume-
-        // pending) run already owns this record, so skip. SUPERSEDED falls
-        // through to the retake block below: agenticRunId is never repointed to
-        // the resume successor, so a SUPERSEDED predecessor whose successor later
-        // FAILED would otherwise strand the record forever — it stays
+        const existingRun = await this.findComplianceSetupRunById(
+          current.agenticRunId,
+        )
+        // A live run — or, on the PMF Engine, one waiting to be resumed —
+        // already owns this record, so skip. SUPERSEDED falls through to the
+        // retake block below on both engines: neither ever repoints
+        // `agenticRunId` at the resume successor (the PMF Engine's sweep keeps
+        // the predecessor's id, gp-api's supersede starts a row under a new
+        // id nothing points at), so a SUPERSEDED predecessor whose successor
+        // later FAILED would otherwise strand the record forever — it stays
         // re-dispatchable, exactly as FAILED is.
         if (
           existingRun &&
-          (existingRun.status === ExperimentRunStatus.QUEUED ||
-            existingRun.status === ExperimentRunStatus.RUNNING ||
-            existingRun.status === ExperimentRunStatus.AWAITING_RESUME ||
-            existingRun.status === ExperimentRunStatus.COMPLETED)
+          (existingRun.stage === 'live' || existingRun.stage === 'completed')
         ) {
           this.logger.info(
             {
               tcrComplianceId,
               existingRunId: existingRun.runId,
-              status: existingRun.status,
+              engine: existingRun.engine,
+              stage: existingRun.stage,
             },
             '[TCR Compliance] Agent run already dispatched for record; skipping',
           )
           return
         }
         if (
-          existingRun?.status === ExperimentRunStatus.FAILED ||
-          existingRun?.status === ExperimentRunStatus.SUPERSEDED
+          existingRun &&
+          (existingRun.stage === 'failed' || existingRun.stage === 'superseded')
         ) {
+          // Neither engine repoints `agenticRunId` at the resume successor, so
+          // a FAILED or SUPERSEDED pointer can belong to a predecessor whose
+          // successor already finished the work. Re-dispatching over that
+          // success would buy a second domain and submit the brand twice, so
+          // ask the newest run of this campaign on either engine first.
+          const latestRun = await this.findLatestComplianceSetupRun({
+            organizationSlug: campaign.organizationSlug,
+            campaignId,
+          })
+          if (
+            latestRun?.stage === 'completed' &&
+            latestRun.runId !== current.agenticRunId
+          ) {
+            this.logger.info(
+              {
+                tcrComplianceId,
+                runId: latestRun.runId,
+                engine: latestRun.engine,
+              },
+              '[TCR Compliance] A successor run already completed for this ' +
+                'campaign; not re-dispatching the failed predecessor',
+            )
+            return
+          }
+          // A delayed successor can own the work while the pointer still names
+          // its predecessor. Preserve the pointer for reporting and recovery.
+          const liveRunId = await this.findLiveComplianceSetupRun({
+            organizationSlug: campaign.organizationSlug,
+            campaignId,
+          })
+          if (liveRunId) {
+            this.logger.info(
+              {
+                tcrComplianceId,
+                liveRunId,
+                existingRunId: current.agenticRunId,
+              },
+              '[TCR Compliance] A live successor run owns this campaign; ' +
+                'not retaking the dead predecessor',
+            )
+            return
+          }
           const retake = await this.model.updateMany({
             where: {
               id: tcrComplianceId,
               agenticRunId: current.agenticRunId,
+              // The retake IS this caller's claim, so it needs the same
+              // staleness guard: a staff retry that just took the slot with
+              // `requireNoRun: false` wrote a fresh timestamp, and clearing
+              // it would let a second run start beside theirs.
+              OR: [
+                { agenticDispatchAttemptedAt: null },
+                { agenticDispatchAttemptedAt: { lt: claimStaleBefore } },
+              ],
             },
             data: {
               agenticRunId: null,
@@ -2329,10 +2492,11 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           // instead of restarting from step 1 (re-buying domain, etc.).
           isRecovery = true
         } else {
-          // experiment_run row is missing — a concurrent worker is mid-dispatch
-          // between its claim and ExperimentRunsService.dispatchRun creating
-          // the experiment_run row. SQS will redeliver if that worker crashes
-          // (claim TTL clears the slot in <=5min).
+          // The run row is missing — a concurrent caller is mid-dispatch
+          // between its claim and the row it creates (the PMF Engine's
+          // dispatchRun, or gp-api's transaction that writes AgentRun and the
+          // pointer together). That caller's job retries if it crashes, and
+          // the claim TTL clears the slot in <=5min.
           this.logger.info(
             { tcrComplianceId, existingRunId: current.agenticRunId },
             '[TCR Compliance] Concurrent dispatch in progress; skipping',
@@ -2348,16 +2512,182 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       }
     }
 
+    // Cross-engine duplicate gate. The record's pointer can lag a run started
+    // by a staff retry, and a revert of the deploy that flipped this agent's
+    // engine leaves runs on the other table the pointer never named — so ask
+    // both engines, by org and campaign, before spending a run. The pointer
+    // is deliberately NOT repointed at a run this caller did not start.
+    const liveRunId = await this.findLiveComplianceSetupRun({
+      organizationSlug: campaign.organizationSlug,
+      campaignId,
+    })
+    if (liveRunId) {
+      // Only this caller's dispatch slot is released. The persisted
+      // `kickoffSentAt` is left exactly as it was: clearing it here would race
+      // the next producer into enqueueing another kickoff and could undo the
+      // grandfathering the cutoff check already gave a record, while the live
+      // run above is the thing that already owns this campaign's work.
+      await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
+      this.logger.info(
+        { campaignId, tcrComplianceId, liveRunId },
+        '[TCR Compliance] A compliance_setup run is already live on an ' +
+          'engine; skipping dispatch',
+      )
+      return
+    }
+
+    const dispatch = await this.dispatchComplianceSetupRun({
+      organizationSlug: campaign.organizationSlug,
+      campaignId,
+      tcrComplianceId,
+      clerkUserId,
+      candidateFirstName: campaign.user.firstName ?? '',
+      candidateLastName,
+      electionDate,
+      isRecovery,
+      claimTimestamp,
+    })
+
+    if (!dispatch) {
+      return
+    }
+
+    this.logger.info(
+      { campaignId, tcrComplianceId, runId: dispatch.runId },
+      '[TCR Compliance] Dispatched compliance_setup agent run',
+    )
+  }
+
+  // The engine a new compliance_setup run goes to, read at call time the way
+  // every migrated agent reads it: gp-api's own agent when AGENTS_ON_GP_API
+  // names this experiment, the PMF Engine otherwise. Unset (local, and any env
+  // that has not named it) keeps the PMF Engine, so the switch never moves on
+  // its own.
+  //
+  // Resolved dynamically, not imported statically: the agents registry imports
+  // this agent's tools, which reach back into this module, so a static import
+  // closes a cycle and leaves one side undefined whichever file loaded first.
+  private async complianceSetupRunsOnGpApi(): Promise<boolean> {
+    const { runsOnGpApi } = await import('@/agents/agents.registry.js')
+    return runsOnGpApi(COMPLIANCE_SETUP_EXPERIMENT_TYPE)
+  }
+
+  // Hands one dispatch to the chosen engine. Returns null when nothing was
+  // dispatched and the caller should complete the job (no queue configured in
+  // this env, or a synthetic org). A throw releases the claim and propagates,
+  // so the job retries.
+  private async dispatchComplianceSetupRun(
+    target: ComplianceSetupDispatchTarget,
+  ): Promise<{ runId: string } | null> {
+    const { campaignId, tcrComplianceId, claimTimestamp } = target
+    if (!(await this.complianceSetupRunsOnGpApi())) {
+      return this.dispatchComplianceSetupToPmf(target)
+    }
+
+    // The PMF Engine's dispatchRun makes this check and `run` does not: a
+    // synthetic org must not spend a paid run on either engine.
+    const organization = await this.client.organization.findUnique({
+      where: { slug: target.organizationSlug },
+      select: {
+        owner: { select: { email: true } },
+        testModeCreatedAt: true,
+      },
+    })
+    if (
+      isTestUser({ email: organization?.owner.email ?? '' }) ||
+      organization?.testModeCreatedAt
+    ) {
+      await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
+      this.logger.info(
+        { campaignId, tcrComplianceId },
+        '[TCR Compliance] Skipping compliance_setup agent run for test-user org',
+      )
+      return null
+    }
+
+    const agents = await this.agentsService()
+    const input = {
+      organizationSlug: target.organizationSlug,
+      campaignId,
+      tcrComplianceId,
+      candidateLastName: target.candidateLastName,
+      electionDate: target.electionDate,
+    }
+
+    let run: { runId: string } | null = null
+    try {
+      // One transaction for the run, its job and the pointer: a claim that
+      // expired before the write lands rolls the whole thing back, so this
+      // engine never leaves an orphaned AgentRun behind the way the PMF
+      // Engine's separate write can.
+      run = await this.client.$transaction(async (tx) => {
+        // Re-writing our own timestamp is a no-op in value and a row lock in
+        // effect: a claim that expired while the gate and the site provision
+        // ran fails to match here, and a re-claimant blocks until this
+        // transaction ends, so the run and the pointer can never disagree.
+        const held = await tx.tcrCompliance.updateMany({
+          where: {
+            id: tcrComplianceId,
+            agenticDispatchAttemptedAt: claimTimestamp,
+          },
+          data: { agenticDispatchAttemptedAt: claimTimestamp },
+        })
+        if (held.count === 0) return null
+        const { runId } = await agents.run(
+          COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+          input,
+          { tx },
+        )
+        await tx.tcrCompliance.updateMany({
+          where: {
+            id: tcrComplianceId,
+            agenticDispatchAttemptedAt: claimTimestamp,
+          },
+          data: { agenticRunId: runId },
+        })
+        return { runId }
+      })
+    } catch (err) {
+      await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
+      throw err
+    }
+
+    if (!run) {
+      // The claim expired and a re-claimant took over. Nothing was written,
+      // so there is no orphan to reconcile — its dispatch owns the record.
+      this.logger.error(
+        { campaignId, tcrComplianceId },
+        '[TCR Compliance] Claim expired before the agent run was created; ' +
+          'a re-claimant owns this dispatch',
+      )
+    }
+    return run
+  }
+
+  private async dispatchComplianceSetupToPmf(
+    target: ComplianceSetupDispatchTarget,
+  ): Promise<{ runId: string } | null> {
+    const {
+      organizationSlug,
+      campaignId,
+      tcrComplianceId,
+      clerkUserId,
+      candidateFirstName,
+      candidateLastName,
+      electionDate,
+      isRecovery,
+      claimTimestamp,
+    } = target
     let run: ExperimentRun | undefined
     try {
       run = await this.experimentRunsService.dispatchRun({
-        type: 'compliance_setup',
-        organizationSlug: campaign.organizationSlug,
+        type: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+        organizationSlug,
         clerkUserId,
         params: {
           campaign_id: campaignId,
-          candidate_first_name: campaign.user.firstName ?? '',
-          candidate_last_name: campaign.user.lastName ?? '',
+          candidate_first_name: candidateFirstName,
+          candidate_last_name: candidateLastName,
           clerk_user_id: clerkUserId,
           election_date: electionDate,
           trigger: isRecovery ? 'recovery_resume' : 'initial',
@@ -2368,14 +2698,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       // wrote. A TTL re-claimant (caller B, after our call exceeded TTL) will
       // have a different timestamp, so its in-flight claim isn't disturbed.
       // agenticRunId: null guards against clearing a parallel success.
-      await this.model.updateMany({
-        where: {
-          id: tcrComplianceId,
-          agenticRunId: null,
-          agenticDispatchAttemptedAt: claimTimestamp,
-        },
-        data: { agenticDispatchAttemptedAt: null },
-      })
+      await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
       throw err
     }
 
@@ -2383,23 +2706,16 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       // AGENT_DISPATCH_QUEUE_NAME is unset (preview envs by design — see
       // src/agentExperiments/CLAUDE.md). The misconfiguration is permanent
       // for the lifetime of this env, so retrying is futile. Roll back the
-      // claim, log loudly, and ack so the message doesn't churn through
-      // redrives until DLQ.
-      await this.model.updateMany({
-        where: {
-          id: tcrComplianceId,
-          agenticRunId: null,
-          agenticDispatchAttemptedAt: claimTimestamp,
-        },
-        data: { agenticDispatchAttemptedAt: null },
-      })
+      // claim, log loudly, and complete the job so it doesn't retry into a
+      // dead letter.
+      await this.releaseComplianceSetupDispatch(tcrComplianceId, claimTimestamp)
       this.logger.error(
         { campaignId, tcrComplianceId },
         '[TCR Compliance] Agent dispatch queue not configured; ' +
-          'discarding kickoff message ' +
+          'discarding kickoff ' +
           '(set AGENT_DISPATCH_QUEUE_NAME to enable)',
       )
-      return
+      return null
     }
 
     // Stamp the runId scoped to our claim timestamp. If dispatchRun exceeded
@@ -2423,13 +2739,207 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           'experiment_run is orphaned; a dead task is reconciled to FAILED ' +
           'by the gp-ai ECS task-reaper',
       )
-      return
+      return null
     }
 
-    this.logger.info(
-      { campaignId, tcrComplianceId, runId: run.runId },
-      '[TCR Compliance] Dispatched compliance_setup agent run',
+    return { runId: run.runId }
+  }
+
+  // AgentsService is resolved lazily: this service is provided in
+  // CampaignsModule, which does not import AgentsModule, so a constructor
+  // injection would only search a module that cannot hold it.
+  private async agentsService(): Promise<AgentsService> {
+    const { AgentsService: Agents } = await import('@/agents/agents.service.js')
+    return this.moduleRef.get(Agents, { strict: false })
+  }
+
+  // The dispatch slot on the record: null, or held by a claim older than the
+  // TTL. One writer wins, so an at-least-once job, a payment-webhook kickoff
+  // and a staff retry cannot dispatch two runs between them.
+  async claimComplianceSetupDispatch(
+    tcrComplianceId: string,
+    options: { requireNoRun?: boolean } = {},
+  ): Promise<{ claimed: boolean; claimTimestamp: Date }> {
+    const claimTimestamp = new Date()
+    const staleBefore = subMinutes(
+      claimTimestamp,
+      AGENTIC_DISPATCH_CLAIM_TTL_MINUTES,
     )
+    const claim = await this.model.updateMany({
+      where: {
+        id: tcrComplianceId,
+        ...(options.requireNoRun !== false && { agenticRunId: null }),
+        OR: [
+          { agenticDispatchAttemptedAt: null },
+          { agenticDispatchAttemptedAt: { lt: staleBefore } },
+        ],
+      },
+      data: { agenticDispatchAttemptedAt: claimTimestamp },
+    })
+    return { claimed: claim.count > 0, claimTimestamp }
+  }
+
+  // Frees the slot this caller took, scoped to its own timestamp: a TTL
+  // re-claimant wrote a different one, so its in-flight claim is untouched.
+  async releaseComplianceSetupDispatch(
+    tcrComplianceId: string,
+    claimTimestamp: Date,
+    options: { requireNoRun?: boolean } = {},
+  ): Promise<void> {
+    await this.model.updateMany({
+      where: {
+        id: tcrComplianceId,
+        agenticDispatchAttemptedAt: claimTimestamp,
+        ...(options.requireNoRun !== false && { agenticRunId: null }),
+      },
+      data: { agenticDispatchAttemptedAt: null },
+    })
+  }
+
+  // Is a compliance_setup run live on either engine for this campaign? Read
+  // from BOTH tables rather than switching on `runsOnGpApi`: a flip's revert
+  // restores the other engine, and a gate that saw one table would find no run
+  // for a campaign that has one and dispatch a duplicate paid run
+  // (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
+  //
+  // Live means "a run that will still do work": the PMF Engine's QUEUED,
+  // RUNNING and AWAITING_RESUME, gp-api's queued and running. A PMF Engine
+  // SUPERSEDED row shares the id its successor took over, so its successor's
+  // own row is the one to find; gp-api's supersede starts a row under a new id
+  // and the caller's record pointer never names it, which is why a superseded
+  // run does not block a retake by itself.
+  async findLiveComplianceSetupRun({
+    organizationSlug,
+    campaignId,
+    exceptRunId,
+  }: {
+    organizationSlug: string
+    campaignId: number
+    exceptRunId?: string
+  }): Promise<string | null> {
+    const [agentRun, experimentRun] = await Promise.all([
+      this.client.agentRun.findFirst({
+        where: {
+          organizationSlug,
+          agentName: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+          status: {
+            in: [AgentRunStatus.queued, AgentRunStatus.running],
+          },
+          input: { path: ['campaignId'], equals: campaignId },
+          ...(exceptRunId && { id: { not: exceptRunId } }),
+        },
+        orderBy: { createdAt: Prisma.SortOrder.desc },
+        select: { id: true },
+      }),
+      this.client.experimentRun.findFirst({
+        where: {
+          organizationSlug,
+          experimentType: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+          status: {
+            in: [
+              ExperimentRunStatus.QUEUED,
+              ExperimentRunStatus.RUNNING,
+              ExperimentRunStatus.AWAITING_RESUME,
+            ],
+          },
+          params: { path: ['campaign_id'], equals: campaignId },
+          ...(exceptRunId && { runId: { not: exceptRunId } }),
+        },
+        orderBy: { createdAt: Prisma.SortOrder.desc },
+        select: { runId: true },
+      }),
+    ])
+
+    return agentRun?.id ?? experimentRun?.runId ?? null
+  }
+
+  // The newest run of this campaign on either engine, in the shared vocabulary
+  // below. Used to tell "the pointer names a dead predecessor" from "its
+  // successor already finished" — neither engine repoints the record at a
+  // resume successor, so the pointer alone cannot answer that.
+  async findLatestComplianceSetupRun({
+    organizationSlug,
+    campaignId,
+  }: {
+    organizationSlug: string
+    campaignId: number
+  }): Promise<ComplianceSetupRunRef | null> {
+    const [agentRun, experimentRun] = await Promise.all([
+      this.client.agentRun.findFirst({
+        where: {
+          organizationSlug,
+          agentName: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+          input: { path: ['campaignId'], equals: campaignId },
+        },
+        orderBy: { createdAt: Prisma.SortOrder.desc },
+        select: { id: true, status: true, createdAt: true },
+      }),
+      this.client.experimentRun.findFirst({
+        where: {
+          organizationSlug,
+          experimentType: COMPLIANCE_SETUP_EXPERIMENT_TYPE,
+          params: { path: ['campaign_id'], equals: campaignId },
+        },
+        orderBy: { createdAt: Prisma.SortOrder.desc },
+        select: { runId: true, status: true, createdAt: true },
+      }),
+    ])
+
+    const fromAgent: ComplianceSetupRunRef | null = agentRun
+      ? {
+          runId: agentRun.id,
+          engine: 'gp_api',
+          stage: AGENT_RUN_STAGE[agentRun.status],
+          createdAt: agentRun.createdAt,
+        }
+      : null
+    const fromExperiment: ComplianceSetupRunRef | null = experimentRun
+      ? {
+          runId: experimentRun.runId,
+          engine: 'pmf',
+          stage: PMF_RUN_STAGE[experimentRun.status],
+          createdAt: experimentRun.createdAt,
+        }
+      : null
+
+    if (!agentRun) return fromExperiment
+    if (!experimentRun) return fromAgent
+    return isAfter(agentRun.createdAt, experimentRun.createdAt)
+      ? fromAgent
+      : fromExperiment
+  }
+
+  // One run's row, whichever engine wrote it, in one shared vocabulary. An id
+  // cannot exist in both tables, so this is a union rather than a preference.
+  async findComplianceSetupRunById(
+    runId: string,
+  ): Promise<ComplianceSetupRunRef | null> {
+    const [agentRun, experimentRun] = await Promise.all([
+      this.client.agentRun.findUnique({
+        where: { id: runId },
+        select: { id: true, status: true },
+      }),
+      this.client.experimentRun.findUnique({
+        where: { runId },
+        select: { runId: true, status: true },
+      }),
+    ])
+
+    if (agentRun) {
+      return {
+        runId: agentRun.id,
+        engine: 'gp_api',
+        stage: AGENT_RUN_STAGE[agentRun.status],
+      }
+    }
+    if (experimentRun) {
+      return {
+        runId: experimentRun.runId,
+        engine: 'pmf',
+        stage: PMF_RUN_STAGE[experimentRun.status],
+      }
+    }
+    return null
   }
 
   async delete(id: string) {
@@ -2439,12 +2949,16 @@ export class CampaignTcrComplianceService extends createPrismaBase(
   }
 
   async checkTcrRegistrationStatus(peerlyIdentityId: string) {
-    const { campaign } = await this.model.findFirstOrThrow({
+    const record = await this.model.findFirstOrThrow({
       where: { peerlyIdentityId },
       include: {
         campaign: true,
       },
     })
+    const { campaign } = record
+    if (record.internalTestingAt) {
+      return Boolean(record.status === TcrComplianceStatus.approved)
+    }
     let useCases: PeerlyIdentityUseCase[]
     try {
       useCases =
@@ -2463,32 +2977,18 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     return Boolean(useCase?.activated)
   }
 
-  async resendCampaignVerifyPin(
-    campaign: Campaign & { user: User | null },
-  ): Promise<void> {
+  async resendCampaignVerifyPin(campaign: Campaign): Promise<void> {
     const tcrCompliance = await this.fetchByCampaignId(campaign.id)
     if (!tcrCompliance) {
       throw new NotFoundException(
         'TCR compliance does not exist for this campaign',
       )
     }
-    // Non-prod deploys short-circuit the Peerly submission (see
-    // websites.service.ts verifyLive), so there is no real CV request to
-    // resend a PIN for; succeed without calling Peerly so testers can walk
-    // the admin flow (mirrors retrieveCampaignVerifyToken's bypass).
-    if (process.env.OTEL_SERVICE_ENVIRONMENT !== 'prod') {
-      this.logger.info(
-        `Non-prod environment detected. Skipping Peerly CV PIN resend for ` +
-          `campaign ${campaign.id}.`,
+    if (tcrCompliance.internalTestingAt) {
+      throw new ConflictException(
+        'PIN resend is not available for test organizations',
       )
-      this.trackCompliancePinResent(
-        campaign,
-        tcrCompliance.peerlyIdentityId,
-        null,
-      )
-      return
     }
-
     if (!tcrCompliance.peerlyIdentityId) {
       throw new UnprocessableEntityException(
         'The Campaign Verify request has not been submitted yet, so there ' +
@@ -2499,7 +2999,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     // CV only resends once the request is APPROVED (PIN issued) and rejects a
     // resend after VERIFIED (PIN already consumed); pre-checking the live
     // status turns those into actionable 4xxs instead of an opaque 502.
-    const { status, pinDelivery } =
+    const { status } =
       await this.peerlyIdentityService.retrieveCampaignVerifyDetails(
         tcrCompliance.peerlyIdentityId,
         campaign,
@@ -2521,23 +3021,15 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       tcrCompliance.peerlyIdentityId,
       campaign,
     )
-    this.trackCompliancePinResent(
-      campaign,
-      tcrCompliance.peerlyIdentityId,
-      pinDelivery,
-    )
+    this.trackCompliancePinResent(campaign, tcrCompliance.peerlyIdentityId)
   }
 
   // Segment event: telemetry only (HubSpot surfaces staff resend activity on
   // the contact) — fire-and-forget so a Segment hiccup can never fail the
-  // admin's request. The HubSpot single-send below is a separate best-effort
-  // side effect (ENG-11034): its own failure is logged loudly rather than
-  // silently swallowed, since unlike the Segment telemetry it's the actual
-  // notification delivery path once HUBSPOT_PIN_SENT_EMAIL_ID is set.
+  // admin's request.
   private trackCompliancePinResent(
-    campaign: Campaign & { user: User | null },
+    campaign: Campaign,
     peerlyIdentityId: string | null,
-    pinDelivery: DerivedPinDelivery | null,
   ) {
     void this.analytics
       .track(campaign.userId, EVENTS.Outreach.CompliancePinResent, {
@@ -2548,37 +3040,16 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           : {}),
       })
       .catch(() => undefined)
-
-    if (!campaign.user?.email) {
-      return
-    }
-    void this.sendPinNotificationSingleSend(campaign.user.email, {
-      ...(peerlyIdentityId ? { peerly_identity_id: peerlyIdentityId } : {}),
-      ...(pinDelivery
-        ? {
-            pin_delivery_method: pinDelivery.method,
-            pin_delivery_destination: pinDelivery.destination,
-          }
-        : {}),
-    }).catch((err: unknown) => {
-      this.logger.error(
-        { err, campaignId: campaign.id },
-        '[TCR Compliance] HubSpot single-send failed for PIN Resent; the ' +
-          'workflow email path still fires from the Segment event',
-      )
-    })
   }
 
   async retrieveCampaignVerifyToken(
     pin: string,
-    { peerlyIdentityId }: TcrCompliance,
+    { peerlyIdentityId, internalTestingAt }: TcrCompliance,
   ) {
-    // In non-prod deploys, TCR submission to Peerly is short-circuited
-    // (see websites.service.ts verifyLive), so there is no real Peerly
-    // identity / PIN to verify against. Accept any PIN so testers can
-    // exercise the rest of the compliance flow.
-    if (process.env.OTEL_SERVICE_ENVIRONMENT !== 'prod') {
-      return NON_PROD_BYPASS_CV_TOKEN
+    // Test-org rows have no real Peerly identity; return the bypass token so
+    // the submit-cv-pin flow can complete without touching Peerly.
+    if (internalTestingAt) {
+      return INTERNAL_TESTING_CV_TOKEN
     }
     if (!peerlyIdentityId) {
       throw new BadRequestException(
@@ -2626,7 +3097,7 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     }
 
     // The CV is VERIFIED here either way (observed live or via a successful
-    // verify_pin). Stamp the persisted mirror so sweepUnsubmittedUsecases'
+    // verify_pin). Stamp the persisted mirror so runUnsubmittedUsecaseSweep's
     // persisted-status filter picks the record up without waiting for the
     // next CV status scan. Any live cvInReviewEscalatedAt claim implies the
     // stored status was IN_REVIEW, so clearing it here is the same
@@ -2672,7 +3143,9 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     tcrCompliance: TcrCompliance,
     campaignVerifyToken: string,
   ) {
-    if (process.env.OTEL_SERVICE_ENVIRONMENT !== 'prod') {
+    // Synthetic rows hold the bypass token, never a real Peerly PIN; posting
+    // it to the brand would send a fake token to the vendor.
+    if (tcrCompliance.internalTestingAt) {
       return undefined
     }
     return this.peerlyIdentityService.submitCampaignVerifyTokenToBrand(

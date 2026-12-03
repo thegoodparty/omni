@@ -1,13 +1,12 @@
 'use client'
 
-import { useCallback, useEffect, useMemo } from 'react'
-import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
-import { ArrowLeftIcon } from '@styleguide/components/ui/icons'
-import { Button, Spinner, Stepper } from '@styleguide'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
-import { useOutreachProGatingV2Flag } from 'app/shared/experiments/outreachProGatingV2Flag'
 import { CAMPAIGN_VERIFICATION_PATH } from 'app/dashboard/campaign-verification/campaignVerificationPath'
+import { useCampaign } from '@shared/hooks/useCampaign'
+import { usePlan } from 'app/dashboard/shared/membership/deriveMembershipState'
+import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
 import {
   FullScreenStepChrome,
   type StepPosition,
@@ -15,10 +14,16 @@ import {
 import {
   PRO_UPGRADE_BASE_PATH,
   PRO_UPGRADE_STEP,
-  proUpgradeStepOrder,
+  PRO_UPGRADE_STEP_ORDER,
   proUpgradeStepPath,
   type ProUpgradeStep,
 } from '../proUpgradeStep'
+import {
+  carryQueryString,
+  parseProUpgradeCarry,
+  type ProUpgradeCarry,
+} from '../proUpgradePlanParams'
+import { ProUpgradeCarryContext } from './proUpgradeCarryContext'
 import {
   ProUpgradeWizardContext,
   useProUpgradeWizard,
@@ -26,31 +31,6 @@ import {
 } from './proUpgradeWizardContext'
 
 export { useProUpgradeWizard }
-
-// The desktop vertical stepper covers the four collection steps (Figma
-// 7490:18728), but the payment step hides it (Figma 7563:3405) — "Payment"
-// still appears as the upcoming step on the three earlier steps. value-prop,
-// status, the off-order routes (guidance, filing-instructions), and the
-// post-payment SUCCESS surface render the card alone.
-const STEPPER_STEPS: { step: ProUpgradeStep; label: string }[] = [
-  { step: PRO_UPGRADE_STEP.EIN, label: 'Campaign EIN' },
-  { step: PRO_UPGRADE_STEP.FILING_DETAILS, label: 'Campaign details' },
-  { step: PRO_UPGRADE_STEP.CANDIDATE_PROFILE, label: 'Candidate profile' },
-  { step: PRO_UPGRADE_STEP.PAYMENT, label: 'Payment' },
-]
-
-// Purchase-only (outreach-pro-gating-v2): campaign details and the candidate
-// profile move behind payment, so only two steps remain to announce.
-const STEPPER_STEPS_PURCHASE_ONLY: { step: ProUpgradeStep; label: string }[] = [
-  { step: PRO_UPGRADE_STEP.EIN, label: 'Campaign EIN' },
-  { step: PRO_UPGRADE_STEP.PAYMENT, label: 'Payment' },
-]
-
-const STEPPER_LABELS = STEPPER_STEPS.map(({ label }) => label)
-
-const STEPPER_LABELS_PURCHASE_ONLY = STEPPER_STEPS_PURCHASE_ONLY.map(
-  ({ label }) => label,
-)
 
 const stepFromPathname = (
   pathname: string | null,
@@ -69,81 +49,20 @@ const stepFromPathname = (
   return segment ? (segment as ProUpgradeStep) : null
 }
 
-// Page chrome per the Figma EIN frame (7490:18728): an Exit ghost link in a
-// top nav, then the 640px card centered next to the desktop-only vertical
-// stepper. stepperStep is 1-based; 0 means the current step isn't on the
-// stepper, so only the card renders. cardless steps (payment, Figma
-// 7563:3405) own their card + side-column layout, so the chrome renders the
-// children bare at full width.
-interface WizardChromeProps {
-  stepperStep: number
-  labels: string[]
-  cardless?: boolean
-  children: React.ReactNode
-}
-
-const WizardChrome = ({
-  stepperStep,
-  labels,
-  cardless = false,
-  children,
-}: WizardChromeProps): React.JSX.Element => {
-  const pathname = usePathname()
-
-  return (
-    <div className="min-h-screen bg-white px-6">
-      <nav className="py-3">
-        <Button
-          asChild
-          variant="ghost"
-          size="small"
-          className="text-base-muted-foreground"
-          onClick={() => trackEvent(EVENTS.ProUpgrade.ClickExit, { pathname })}
-        >
-          <Link href="/dashboard">
-            <ArrowLeftIcon /> Exit
-          </Link>
-        </Button>
-      </nav>
-      <main className="mx-auto flex max-w-5xl justify-center gap-16 pt-6 pb-20">
-        {stepperStep > 0 && (
-          <Stepper
-            variant="vertical"
-            currentStep={stepperStep}
-            labels={labels}
-            className="w-72 shrink-0 max-lg:hidden"
-          />
-        )}
-        {cardless ? (
-          <div className="w-full">{children}</div>
-        ) : (
-          <div className="w-full max-w-screen-sm rounded-2xl border border-base-border bg-white p-6 md:px-12 md:py-8">
-            {children}
-          </div>
-        )}
-      </main>
-    </div>
-  )
-}
-
-// Purchase-only (outreach-pro-gating-v2), design: renderSgModal — the same
-// chrome the outreach sheet draws around the embedded flow
-// (FullScreenStepChrome), with the bar stepper over the five ordered steps.
+// Design: renderSgModal — the same chrome the outreach sheet draws around the
+// embedded flow (FullScreenStepChrome), with the bar stepper over the six
+// ordered steps.
 // The filing-instructions dead end reads as the status step it branches
 // from, and the success screen draws no header at all.
-const PURCHASE_ONLY_ORDER = proUpgradeStepOrder(true)
-
-const purchaseOnlyPosition = (
-  step: ProUpgradeStep | null,
-): StepPosition | null => {
+const stepPosition = (step: ProUpgradeStep | null): StepPosition | null => {
   if (step === null || step === PRO_UPGRADE_STEP.SUCCESS) return null
   const anchor =
     step === PRO_UPGRADE_STEP.FILING_INSTRUCTIONS
       ? PRO_UPGRADE_STEP.STATUS
       : step
-  const index = PURCHASE_ONLY_ORDER.indexOf(anchor)
+  const index = PRO_UPGRADE_STEP_ORDER.indexOf(anchor)
   if (index < 0) return null
-  return { currentStep: index + 1, totalSteps: PURCHASE_ONLY_ORDER.length }
+  return { currentStep: index + 1, totalSteps: PRO_UPGRADE_STEP_ORDER.length }
 }
 
 interface ProUpgradeWizardProps {
@@ -155,14 +74,32 @@ const ProUpgradeWizard = ({
 }: ProUpgradeWizardProps): React.JSX.Element => {
   const router = useRouter()
   const pathname = usePathname()
-  const { ready: flagReady, enabled } = useOutreachProGatingV2Flag(false)
-  // An unresolved flag reads off, so committing to the default order before it
-  // resolves would run a step's Continue against the wrong next step. Hold the
-  // step children (not the chrome) until the flag has an answer, the same way
-  // ProUpgradeEntry folds flagReady into its own `ready`.
-  const purchaseOnly = flagReady && enabled
-
-  const stepOrder = proUpgradeStepOrder(purchaseOnly)
+  const searchParams = useSearchParams()
+  const { heldPlan, onSubscription } = usePlan()
+  const [campaign] = useCampaign()
+  // Read once: later step URLs carry the same values back, but state is what
+  // survives a step that was pushed without them.
+  const [carry, setCarry] = useState<ProUpgradeCarry>(() =>
+    parseProUpgradeCarry(searchParams),
+  )
+  const carryRef = useRef(carry)
+  // The entry sends a paid campaign that does not hold Team (a Pro holder, or a
+  // granted Pro with no plan) asking for Team straight to payment, alone.
+  const teamUpgrade =
+    carry.plan === 'team' &&
+    !onSubscription &&
+    heldPlan !== 'team' &&
+    (heldPlan === 'pro' || Boolean(campaign?.isPro))
+  const markFromPro = useCallback(() => {
+    carryRef.current = { ...carryRef.current, fromPro: true }
+    setCarry(carryRef.current)
+  }, [])
+  const stepHref = useCallback(
+    (step: ProUpgradeStep) =>
+      `${proUpgradeStepPath(step)}${carryQueryString(carryRef.current)}`,
+    [],
+  )
+  const stepOrder = PRO_UPGRADE_STEP_ORDER
   const currentStep = stepFromPathname(pathname, stepOrder)
   const orderIndex = currentStep ? stepOrder.indexOf(currentStep) : -1
 
@@ -172,33 +109,49 @@ const ProUpgradeWizard = ({
   }, [currentStep])
 
   const goToStep = useCallback(
-    (step: ProUpgradeStep) => router.push(proUpgradeStepPath(step)),
-    [router],
+    (step: ProUpgradeStep) => router.push(stepHref(step)),
+    [router, stepHref],
   )
 
   const goToNextStep = useCallback(() => {
     if (orderIndex < 0 || orderIndex >= stepOrder.length - 1) return
-    router.push(proUpgradeStepPath(stepOrder[orderIndex + 1]!))
-  }, [orderIndex, stepOrder, router])
+    router.push(stepHref(stepOrder[orderIndex + 1]!))
+  }, [orderIndex, stepOrder, router, stepHref])
 
   const goToPreviousStep = useCallback(() => {
-    // The off-order routes (filing-instructions, and guidance while the
-    // default order is in play) are only ever entered from the filing-status
-    // step, so Back targets it explicitly: router.back() would leave the
-    // wizard entirely for a candidate who arrived via a direct URL (bookmark,
-    // emailed link). In purchase-only mode guidance is the first ordered step,
-    // so it falls through to router.back() instead.
-    if (
-      currentStep === PRO_UPGRADE_STEP.FILING_INSTRUCTIONS ||
-      (currentStep === PRO_UPGRADE_STEP.GUIDANCE && !purchaseOnly)
-    ) {
-      router.push(proUpgradeStepPath(PRO_UPGRADE_STEP.STATUS))
-    } else if (orderIndex > 0) {
-      router.push(proUpgradeStepPath(stepOrder[orderIndex - 1]!))
+    // The off-order filing-instructions route is only ever entered from the
+    // filing-status step, so Back targets it explicitly: router.back() would
+    // leave the wizard entirely for a candidate who arrived via a direct URL
+    // (bookmark, emailed link). Guidance is the first ordered step, and every
+    // step move is a push, so history cannot say where the candidate came
+    // from: it goes to the page that carried them in (`back`), else the
+    // dashboard.
+    // A Pro holder buying Team is derived to payment alone, so payment is
+    // their first step and Back leaves the way guidance does.
+    const firstStep =
+      orderIndex === 0 ||
+      (currentStep === PRO_UPGRADE_STEP.PAYMENT &&
+        carryRef.current.plan === 'team' &&
+        !onSubscription &&
+        heldPlan !== 'team' &&
+        (heldPlan === 'pro' || Boolean(campaign?.isPro)))
+    if (currentStep === PRO_UPGRADE_STEP.FILING_INSTRUCTIONS) {
+      router.push(stepHref(PRO_UPGRADE_STEP.STATUS))
+    } else if (!firstStep) {
+      router.push(stepHref(stepOrder[orderIndex - 1]!))
     } else {
-      router.back()
+      router.push(carryRef.current.backTo ?? '/dashboard')
     }
-  }, [currentStep, orderIndex, purchaseOnly, stepOrder, router])
+  }, [
+    currentStep,
+    orderIndex,
+    stepOrder,
+    router,
+    stepHref,
+    heldPlan,
+    campaign?.isPro,
+    onSubscription,
+  ])
 
   const exit = useCallback(() => router.push('/dashboard'), [router])
   const handleChromeExit = useCallback(() => {
@@ -206,17 +159,27 @@ const ProUpgradeWizard = ({
     router.push('/dashboard')
   }, [pathname, router])
 
-  // Purchase-only collects filing details after payment, so the success step
-  // hands off to campaign verification instead of the dashboard.
+  // Completing hands off to campaign verification instead of the
+  // dashboard: an already-Pro candidate who never submitted their filing is
+  // routed to the success step, and finishes it there. The success step
+  // exits instead once a filing is in. Once texting has closed there is no
+  // verification to finish, so the candidate goes to the dashboard.
+  const smsClosed = useSmsCompliance().smsCompliance === 'closed'
   const complete = useCallback(
-    () => router.push(purchaseOnly ? CAMPAIGN_VERIFICATION_PATH : '/dashboard'),
-    [purchaseOnly, router],
+    () => router.push(smsClosed ? '/dashboard' : CAMPAIGN_VERIFICATION_PATH),
+    [smsClosed, router],
   )
+
+  // gp-api refuses a plan purchase on a monthly subscription, so a direct visit
+  // to the Team checkout goes back instead of rendering it.
+  const blockedTeam = carry.plan === 'team' && onSubscription
+  useEffect(() => {
+    if (blockedTeam) router.replace(carry.backTo ?? '/dashboard')
+  }, [blockedTeam, router, carry.backTo])
 
   const contextValue = useMemo<ProUpgradeWizardContextValue>(
     () => ({
       currentStep,
-      purchaseOnly,
       channel: null,
       goToStep,
       goToNextStep,
@@ -224,53 +187,32 @@ const ProUpgradeWizard = ({
       exit,
       complete,
     }),
-    [
-      currentStep,
-      purchaseOnly,
-      goToStep,
-      goToNextStep,
-      goToPreviousStep,
-      exit,
-      complete,
-    ],
+    [currentStep, goToStep, goToNextStep, goToPreviousStep, exit, complete],
   )
 
-  const stepperSteps = purchaseOnly
-    ? STEPPER_STEPS_PURCHASE_ONLY
-    : STEPPER_STEPS
-  const stepperLabels = purchaseOnly
-    ? STEPPER_LABELS_PURCHASE_ONLY
-    : STEPPER_LABELS
-  const isPayment = currentStep === PRO_UPGRADE_STEP.PAYMENT
-  const stepperStep = isPayment
-    ? 0
-    : stepperSteps.findIndex(({ step }) => step === currentStep) + 1
+  const carryValue = useMemo(
+    () => ({ ...carry, markFromPro }),
+    [carry, markFromPro],
+  )
+
+  if (blockedTeam) return <></>
 
   return (
     <ProUpgradeWizardContext.Provider value={contextValue}>
-      {purchaseOnly ? (
+      <ProUpgradeCarryContext.Provider value={carryValue}>
         <FullScreenStepChrome
-          overline="Upgrade to Pro"
-          position={purchaseOnlyPosition(currentStep)}
+          overline={
+            carry.plan === 'team' ? 'Upgrade to Team' : 'Upgrade to Pro'
+          }
+          position={
+            // Design: Pro to Team is one step, so there is no stepper.
+            teamUpgrade ? null : stepPosition(currentStep)
+          }
           onExit={handleChromeExit}
         >
           {children}
         </FullScreenStepChrome>
-      ) : (
-        <WizardChrome
-          stepperStep={stepperStep}
-          labels={stepperLabels}
-          cardless={isPayment}
-        >
-          {flagReady ? (
-            children
-          ) : (
-            <div className="flex h-[60vh] items-center justify-center">
-              <Spinner />
-            </div>
-          )}
-        </WizardChrome>
-      )}
+      </ProUpgradeCarryContext.Provider>
     </ProUpgradeWizardContext.Provider>
   )
 }

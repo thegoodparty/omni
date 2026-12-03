@@ -33,7 +33,7 @@ model User {
   organizations               Organization[]
   campaigns                   Campaign[] //TODO: Pretty sure this is supposed to be a 1-to-1 relation here
   passwordResetToken          String?                          @map("password_reset_token")
-  aiChats                     AiChat[]
+  outreachReplyFlags          OutreachReplyFlag[]
   electedOffices              ElectedOffice[]
   annotations                 Annotation[]
   chatConversations           ChatConversation[]
@@ -45,11 +45,16 @@ model User {
   contactStatusEvents         ContactStatusEvent[]
   phoneBankingCalls           ContactInteractionPhoneBanking[]
   contactNotes                ContactNote[]
+  contactUploads              ContactUpload[]             @relation("ContactUploadUser")
+  contactUploadMatchesResolved ContactUploadMatch[]       @relation("ContactUploadMatchResolvedBy")
   organizationMemberships     OrganizationMembership[]
   invitedMemberships          OrganizationMembership[]         @relation("OrganizationMembershipInvitedBy")
   doorKnockInteractions       ContactInteractionDoorKnock[]
+  constituentFeedback         ConstituentFeedback[]
   outreachAssignments         OutreachAssignment[]
   assignedOutreachAssignments OutreachAssignment[]             @relation("OutreachAssignmentAssignedBy")
+  feedbackSynthesisRunsRequested FeedbackSynthesisRun[]
+  managedCivicPanelApprovals     ManagedCivicPanel[]
 
   @@index([firstName])
   @@index([lastName])

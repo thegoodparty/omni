@@ -7,6 +7,10 @@ import {
   type DoorKnockingPurpose,
 } from '../generated/enums'
 import { DOOR_KNOCKING_TALKING_POINTS_MAX_LENGTH } from '../outreach/DoorKnockingTalkingPoints.schema'
+import {
+  COMMUNITY_INPUT_PURPOSE,
+  COMMUNITY_INPUT_QUESTION_MAX_LENGTH,
+} from '../outreach/OutreachPurpose.schema'
 import { ProposalLinkSchema } from '../chats/ChatCard.schema'
 
 export {
@@ -75,6 +79,10 @@ const CreateDoorKnockingTurfFields = z.object({
   geoPoly: GeoJsonPolygonSchema,
   mode: DoorKnockingModeSchema.optional(),
   loop: z.boolean().optional(),
+  // The campaign-plan task the flow was opened from, sent on the anchor turf
+  // only. Stored on the walk's outreach so the task list can mark that task
+  // done.
+  trackerTaskId: z.string().min(1).optional(),
   // The goal the candidate picked on the wizard's first step. It has always
   // been asked and never persisted — until now it decided a suggested list
   // name and was dropped on submit.
@@ -90,10 +98,22 @@ const CreateDoorKnockingTurfFields = z.object({
   // acceptable here. The wizard only ever offers the six for the rail it is
   // drawing.
   purpose: DoorKnockingPurposeSchema.optional(),
-  // The generated talking points, frozen with the list.
+  // What this effort is asking, when the purpose is `community_input`. The
+  // wizard requires it on that branch and omits it on every other, and the
+  // server refuses the mismatch both ways below — a question recorded
+  // against a purpose that never asks one would be read as context by the
+  // extraction that runs at every door.
+  communityInputQuestion: z
+    .string()
+    .min(1)
+    .max(COMMUNITY_INPUT_QUESTION_MAX_LENGTH)
+    .optional(),
+  // The talking points, drafted and then edited by the candidate, frozen with
+  // the list.
   //
-  // Plain text, one line per section, landing on the `Outreach.script`
-  // column that every other channel already uses for exactly this. Sent by
+  // Free text, where a line starting with DOOR_KNOCKING_BULLET is a bullet,
+  // landing on the `Outreach.script` column that every other channel already
+  // uses for exactly this. Sent by
   // the client rather than generated here because generation is a separate,
   // stateless draft endpoint — the create transaction already carries a paid
   // Geoapify round trip inside a 120-second window, and an LLM call has no
@@ -103,10 +123,12 @@ const CreateDoorKnockingTurfFields = z.object({
     .max(DOOR_KNOCKING_TALKING_POINTS_MAX_LENGTH)
     .optional(),
   // The Outreach id of an existing turf whose campaign this new turf
-  // should join — the "Add another turf" flow reads it back from the
+  // should join — the "Add turf" flow reads it back from the
   // sibling-list drawer and threads it through save. Omitted (or
   // absent from a legacy client) means the new turf is its own
   // campaign anchor, matching how a solo campaign already looks.
+  // When set, the server takes the audience, purpose, question and
+  // talking points from the campaign and ignores the ones sent here.
   campaignOutreachId: z.number().int().positive().optional(),
   // What the CAMPAIGN is called, as opposed to `name` above, which is what
   // this one turf is called. A campaign has no row of its own — it is the
@@ -123,6 +145,9 @@ const CreateDoorKnockingTurfFields = z.object({
   // predates the multi-turf flow sends one turf and means it to title the
   // campaign, which is exactly what the fallback does.
   campaignName: z.string().min(1).max(120).optional(),
+  // The saved draft this campaign was finished from, sent on the anchor turf
+  // only. Deleted in the anchor's own transaction.
+  sourceDraftOutreachId: z.number().int().positive().optional(),
 })
 
 // Both walk settings or neither. They are one decision — how this turf
@@ -138,11 +163,47 @@ const WALK_SETTINGS_MESSAGE = {
   path: ['loop'],
 }
 
-export const CreateDoorKnockingTurfSchema =
-  CreateDoorKnockingTurfFields.strict().refine(
-    walkSettingsTogether,
-    WALK_SETTINGS_MESSAGE,
-  )
+// The question and the purpose that asks it travel together. Refused in
+// both directions: a `community_input` effort with no question leaves every
+// extraction reading its notes blind, and a question on any other purpose
+// is context the canvasser was never given and the model would still be
+// handed. Shared by both create schemas, since the Serve one is built from
+// the same fields.
+const questionTravelsWithPurpose = (input: {
+  purpose?: string
+  communityInputQuestion?: string
+}): boolean =>
+  (input.purpose === COMMUNITY_INPUT_PURPOSE) ===
+  (input.communityInputQuestion !== undefined)
+
+// A draft becomes one campaign, so only the turf that starts it names one.
+const draftOnlyOnAnchor = (input: {
+  campaignOutreachId?: number
+  sourceDraftOutreachId?: number
+}): boolean =>
+  input.sourceDraftOutreachId === undefined ||
+  input.campaignOutreachId === undefined
+
+const DRAFT_ON_ANCHOR_MESSAGE = {
+  message: 'sourceDraftOutreachId is only accepted on a new campaign',
+  path: ['sourceDraftOutreachId'],
+}
+
+const QUESTION_MESSAGE = {
+  message:
+    'communityInputQuestion is required for community_input and refused otherwise',
+  path: ['communityInputQuestion'],
+}
+
+// Win takes the Campaign Manager card's key alone; its card puts out no
+// priority check. Like Serve's link, only a new campaign's anchor carries it.
+export const CreateDoorKnockingTurfSchema = CreateDoorKnockingTurfFields.extend(
+  { proposalKey: z.string().uuid().optional() },
+)
+  .strict()
+  .refine(walkSettingsTogether, WALK_SETTINGS_MESSAGE)
+  .refine(questionTravelsWithPurpose, QUESTION_MESSAGE)
+  .refine(draftOnlyOnAnchor, DRAFT_ON_ANCHOR_MESSAGE)
 
 export type CreateDoorKnockingTurf = z.infer<
   typeof CreateDoorKnockingTurfSchema
@@ -154,6 +215,8 @@ export const CreateServeDoorKnockingTurfSchema =
   CreateDoorKnockingTurfFields.extend(ProposalLinkSchema.shape)
     .strict()
     .refine(walkSettingsTogether, WALK_SETTINGS_MESSAGE)
+    .refine(questionTravelsWithPurpose, QUESTION_MESSAGE)
+    .refine(draftOnlyOnAnchor, DRAFT_ON_ANCHOR_MESSAGE)
 
 export type CreateServeDoorKnockingTurf = z.infer<
   typeof CreateServeDoorKnockingTurfSchema
@@ -257,6 +320,15 @@ export const DoorKnockingTurfSchema = z.object({
   // list the server considers gone.
   completed: z.boolean(),
   archivedAt: zDate().nullable(),
+  // The priority whose card opened this turf's campaign. A chat card's link
+  // is written to the campaign's anchor envelope only, so a sibling turf
+  // reads it off its anchor. Carried so the completion event can count the
+  // walk toward that priority, as text and phone banking already do.
+  priorityId: z.string().nullable(),
+  // What the candidate picked at "What do you want to do?". Carried so the
+  // completion event reports it, as every other channel's does. NULL on a turf
+  // made before the column existed.
+  purpose: DoorKnockingPurposeSchema.nullable(),
   createdAt: zDate(),
   updatedAt: zDate(),
 })
@@ -272,8 +344,8 @@ export type DoorKnockingTurf = z.infer<typeof DoorKnockingTurfSchema>
 // the same `DoorKnockingTurfCountsService` aggregate the rail reads, and they
 // mean exactly what they mean there. That reuse is the point: doors and logged
 // progress are already reported on the door-knocking surface, and a second
-// derivation here would be the two-denominator failure ADR 0010 wrote the rule
-// against — one quantity, one number, wherever it is printed.
+// derivation here would show two different numbers for one quantity. The
+// rule is one quantity, one number, wherever it is printed.
 //
 // `turfId` is what the drawer could not reach before, and it is what the
 // envelope names directly now. It is here so the drawer's Archive action can

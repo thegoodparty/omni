@@ -40,6 +40,15 @@ const MAX_WIDTH_REM: Record<DrawerMaxWidth, string> = {
 // centering wrapper is a no-op at full width, so there is no visual cost.
 const columnClass = 'mx-auto w-full max-w-[var(--drawer-content-width,none)]'
 
+/**
+ * Above 1024px show a Dialog instead; switch with useIsMobile. Go to 92dvh
+ * when the content scrolls or holds several fields (temporary rule, see
+ * docs/product-design.md §3). Keep the close button
+ * (DrawerHeader renders it). At most one more drawer on top, for the same job.
+ *
+ * @summary Use on mobile for a quick input, a few actions or short info that
+ * slides up from the bottom. Never put a flow in one; make it a page.
+ */
 function Drawer({
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
@@ -80,16 +89,26 @@ function DrawerOverlay({
   )
 }
 
-function DrawerHandle({ className, ...props }: React.ComponentProps<'div'>) {
+function DrawerHandle({
+  className,
+  size = 'default',
+  ...props
+}: React.ComponentProps<'div'> & {
+  // `sm` is the common phone grab-handle, 36x5, for a short sheet that sits
+  // over the page. The default stays 120x8 for every other drawer.
+  size?: 'default' | 'sm'
+}) {
   return (
     <div
       data-slot="drawer-handle"
+      data-size={size}
       // `bg-muted-foreground/50` rather than `bg-border` so the handle
       // actually reads against the drawer's `bg-background` — border-tinted
       // on card-tinted is near-invisible, and a handle a candidate can't
       // see is one they won't reach for.
       className={cn(
-        'bg-muted-foreground/50 mx-auto mt-4 mb-2 h-2 w-30 rounded-full',
+        'bg-muted-foreground/50 mx-auto mt-4 mb-2 rounded-full',
+        size === 'sm' ? 'h-[5px] w-9' : 'h-2 w-30',
         className,
       )}
       {...props}

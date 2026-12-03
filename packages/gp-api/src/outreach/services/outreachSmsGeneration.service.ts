@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common'
 import {
   checkSmsStandards,
+  countCivicPanelLines,
   deriveSmsProtectedParts,
   type MergeTagChannel,
   type OutreachEventDetails,
@@ -37,6 +38,7 @@ export interface SmsImproveProtection {
 // and a second miss is better reported than looped on.
 const IMPROVE_ATTEMPTS = 2
 import { eventDetailsContext } from '../util/eventDetails.util'
+import { SMS_DRAFT_TEMPLATES } from '../util/smsDraftTemplates.util'
 
 // The per-surface voice a draft/improve request writes in. Win and Serve
 // share every other piece of this pipeline (the LLM call plumbing, the tone
@@ -91,19 +93,19 @@ const PURPOSE_STRUCTURES: Record<SmsPurpose, string> = {
   introduce_myself:
     'Structure (the three-bullet formula): one short line of who the ' +
     'candidate is, drawn from the materials (occupation, family, ' +
-    'community roots) — voters need a reason to trust before any ask; ' +
+    'community roots), since voters need a reason to trust before any ask; ' +
     'then one sentence of vision; then the line "My priorities:" ' +
     'followed by exactly three short bullet points, each on its own ' +
     'line starting with \"• \", drawn from the stated priorities in ' +
-    'the materials — each bullet names the concrete HOW, not just the ' +
+    'the materials. Each bullet names the concrete HOW, not only the ' +
     'topic (\"Fix our roads with a real maintenance plan, not ' +
-    'patchwork\", never just \"Fix our roads\"); then one closing ' +
+    'patchwork\", never a bare \"Fix our roads\"); then one closing ' +
     'line inviting a reply. If the materials contain no stated ' +
     'priorities, skip the bullets and instead write a short narrative ' +
     "of the candidate's experience and values from the materials.",
   persuade_voters:
     'Structure: one line on what sets the candidate apart (independent, ' +
-    'not beholden to special interests — only as supported by the ' +
+    'not beholden to special interests, only as supported by the ' +
     'materials); then "My priorities:" with up to three "• " ' +
     'bullet lines of stated priorities from the materials, each with ' +
     'its concrete HOW, at the same specificity an intro message would ' +
@@ -132,7 +134,7 @@ const PURPOSE_STRUCTURES: Record<SmsPurpose, string> = {
   custom: '',
 }
 
-const TONE_STYLES: Record<SocialTone, string> = {
+export const TONE_STYLES: Record<SocialTone, string> = {
   warm:
     'Warm: caring and personal. Lead with connection to neighbors and ' +
     'community; gentle, encouraging language.',
@@ -175,6 +177,21 @@ export const SMS_IMPROVE_IDENTIFICATION_RULE = [
   '  sign-off.',
 ].join('\n')
 
+// The app writes the reply-keyword lines (the opt-out, and on Serve the
+// civic panel JOIN or LEAVE line) and keeps exactly one of each, so a copy
+// the model writes is a second one. The style bans are product-copy rules
+// (docs/product-copy.md) the drafts kept breaking. Shared by Win and Serve,
+// draft and improve.
+export const SMS_LOCKED_LINES_AND_STYLE_RULE = [
+  '- Never write a reply-keyword line yourself: no "Reply JOIN", "Reply',
+  '  LEAVE" or "Reply STOP" line, and no invitation to join a panel. The',
+  '  app adds the one the message needs.',
+  '- Never use an em dash or an en dash. Use a period or a comma.',
+  '- Never use the word "just".',
+  '- Never put a period, comma or other punctuation right after a link.',
+  '  End the sentence before the link or leave the link last on its line.',
+].join('\n')
+
 // The flow wraps the body in system-owned regions (identification intro
 // and opt-out footer), so the model must produce ONLY the middle and
 // leave headroom inside the composed cap. The structure and length rules
@@ -193,7 +210,7 @@ const DRAFT_SYSTEM_PROMPT = [
   '  include it once, as a plain domain, near the close. Never invent',
   '  or shorten a URL; with no website in the materials, include none.',
   '- Invite responses as replies to this message (\"You can reply here',
-  '  with questions\") — never \"text me back\" or \"call me\": the',
+  '  with questions\") and never \"text me back\" or \"call me\": the',
   '  message is sent from a temporary campaign number.',
   '- Never write a square-bracket placeholder. Logistics (poll hours,',
   '  dates, times, locations) come only from the event details or the',
@@ -206,6 +223,7 @@ const DRAFT_SYSTEM_PROMPT = [
   SMS_NO_NAME_PLACEHOLDER_RULE,
   '- Do NOT add any opt-out or paid-for-by language: the app appends',
   '  both.',
+  SMS_LOCKED_LINES_AND_STYLE_RULE,
   "- Ground positions, issues, and specifics in the candidate's own",
   '  campaign materials when they are provided; never invent policy',
   '  positions, issue stances, endorsements, statistics, dates, places,',
@@ -232,9 +250,10 @@ const IMPROVE_SYSTEM_PROMPT = [
   '  square-bracket placeholders like [time] exactly as written.',
   PROTECTED_MARKER_RULE,
   SMS_IMPROVE_IDENTIFICATION_RULE,
+  SMS_LOCKED_LINES_AND_STYLE_RULE,
   '- Never add policy positions, issue stances, endorsements,',
   '  statistics, dates, places, or events the original text does not',
-  '  contain — campaign materials, when provided, are context for tone',
+  '  contain. Campaign materials, when provided, are context for tone',
   '  and accuracy, not a source of new content in a polish.',
   '- Stay strictly non-partisan. No party labels, no attacks.',
   '- Match the requested tone through word choice, not new content.',
@@ -251,6 +270,45 @@ export const WIN_SMS_VOICE: SmsVoiceConfig<SmsPurpose> = {
   customFreshRefusal: 'Custom-purpose messages are written by the candidate',
 }
 
+// The template named by `keep` when the purpose has it (a tone change keeps
+// the draft's shape), otherwise one at random.
+export const pickSmsDraftTemplate = (
+  purpose: SmsPurpose,
+  keep?: string,
+  random: () => number = Math.random,
+): { id: string; structure: string } | null => {
+  const templates = [
+    ...(PURPOSE_STRUCTURES[purpose]
+      ? [{ id: 'standard', structure: PURPOSE_STRUCTURES[purpose] }]
+      : []),
+    ...SMS_DRAFT_TEMPLATES[purpose],
+  ]
+  return (
+    templates.find((template) => template.id === keep) ??
+    templates[Math.floor(random() * templates.length)] ??
+    null
+  )
+}
+
+const countOptOutLines = (message: string): number =>
+  message.match(/reply\s+["'“”‘’]?stop\b/gi)?.length ?? 0
+
+const countPaidForBy = (message: string): number =>
+  message.match(/paid\s+for\s+by/gi)?.length ?? 0
+
+const FOOTER_RULES: readonly string[] = [
+  'paid_for_by',
+  'opt_out_line',
+  'civic_panel_join',
+  'civic_panel_leave',
+]
+
+// The last `count` markers of the masked message, with the whitespace around
+// them. A body marker that ends the body (a name, a merge tag) is not one of
+// them: only the footer's own parts are counted.
+const markerTail = (count: number): RegExp =>
+  new RegExp(`(?:\\s*⟦\\d+⟧){${count}}\\s*$`, 'u')
+
 const DraftSchema = z.object({
   draft: z.string().min(1).max(SMS_COMPOSED_MAX_LENGTH),
 })
@@ -264,26 +322,40 @@ export class OutreachSmsGenerationService {
     this.logger.setContext(OutreachSmsGenerationService.name)
   }
 
-  // The Win entry point, unchanged: same five arguments, same strings out.
-  // A defaulted `voice` parameter would need an unsafe cast to satisfy the
-  // generic below, so Win's voice is bound here instead.
-  generateDraft(
-    input: SmsDraftInput<SmsPurpose>,
+  // The Win entry point. A defaulted `voice` parameter would need an unsafe
+  // cast to satisfy the generic below, so Win's voice is bound here instead.
+  // A fresh draft takes a template for its purpose (the Candidate
+  // Success structure is one of them), so candidates' texts stop reading
+  // alike; an Improve keeps the author's structure and has no template.
+  async generateDraft(
+    input: SmsDraftInput<SmsPurpose> & { template?: string },
     candidateName: string,
     office: string,
     userId: string,
     campaignContext: string[] = [],
     protection?: SmsImproveProtection,
-  ): Promise<string> {
-    return this.generateDraftWithVoice(
+  ): Promise<{ draft: string; template?: string }> {
+    const template = input.currentDraft
+      ? null
+      : pickSmsDraftTemplate(input.purpose, input.template)
+    const draft = await this.generateDraftWithVoice(
       input,
       candidateName,
       office,
       userId,
       campaignContext,
-      WIN_SMS_VOICE,
+      template
+        ? {
+            ...WIN_SMS_VOICE,
+            purposeStructures: {
+              ...PURPOSE_STRUCTURES,
+              [input.purpose]: template.structure,
+            },
+          }
+        : WIN_SMS_VOICE,
       protection,
     )
+    return template ? { draft, template: template.id } : { draft }
   }
 
   // Shared by Win and Serve; the voice carries everything that differs.
@@ -373,10 +445,31 @@ export class OutreachSmsGenerationService {
         (rule) => !protection.ignoredRules.includes(rule),
       )
     const failingBefore = new Set(standards(currentDraft))
-    const { masked, locked } = maskProtectedParts(
-      currentDraft,
-      deriveSmsProtectedParts(currentDraft, protection),
+    const parts = deriveSmsProtectedParts(currentDraft, protection)
+    const { masked, locked } = maskProtectedParts(currentDraft, parts)
+    // The footer is held back and put back after the reply. A polish has
+    // nothing to change in it, and a reply that drops one of its markers
+    // fails the whole request (ENG-11297).
+    const footerTexts = new Set(
+      parts
+        .filter((part) => FOOTER_RULES.includes(part.rule))
+        .map((part) => part.text),
     )
+    let footerCount = 0
+    while (
+      footerCount < locked.length &&
+      footerTexts.has(locked[locked.length - 1 - footerCount] ?? '')
+    ) {
+      footerCount++
+    }
+    const footer =
+      footerCount > 0 ? (masked.match(markerTail(footerCount))?.[0] ?? '') : ''
+    const tail =
+      masked.slice(0, masked.length - footer.length).trim() === '' ? '' : footer
+    const body = masked.slice(0, masked.length - tail.length)
+    const bodyMarkers = locked
+      .slice(0, locked.length - (tail.match(/⟦\d+⟧/gu)?.length ?? 0))
+      .map((_, index) => `⟦${index + 1}⟧`)
     const messages: LlmMessage[] = [
       { role: 'system', content: voice.improveSystemPrompt },
       {
@@ -385,7 +478,7 @@ export class OutreachSmsGenerationService {
           ...context,
           `${voice.subjectFallback}'s SMS to polish:`,
           '"""',
-          masked,
+          body,
           '"""',
           // The message as sent, not as masked: the markers are shorter than
           // the text they hold, which is restored before anyone sees it.
@@ -402,11 +495,12 @@ export class OutreachSmsGenerationService {
       },
     ]
 
+    let conversation = messages
     for (let attempt = 1; attempt <= IMPROVE_ATTEMPTS; attempt++) {
       let reply: string
       try {
         const { object } = await this.llm.jsonCompletion({
-          messages,
+          messages: conversation,
           schema: DraftSchema,
           temperature: 0.8,
           maxTokens: 512,
@@ -417,9 +511,25 @@ export class OutreachSmsGenerationService {
         this.logger.error({ err }, 'SMS draft generation failed')
         throw new BadGatewayException('SMS draft generation failed')
       }
-      const restored = restoreProtectedParts(reply, locked)
+      const restored = restoreProtectedParts(reply.trimEnd() + tail, locked)
       if (restored === null) {
         this.logger.warn({ attempt }, 'SMS improve dropped a locked part')
+        // Re-asking the same prompt tends to repeat the same mistake, so the
+        // next try is told what it got wrong.
+        conversation = [
+          ...messages,
+          { role: 'assistant', content: JSON.stringify({ draft: reply }) },
+          {
+            role: 'user',
+            content:
+              bodyMarkers.length > 0
+                ? 'Your reply did not keep the markers. Return the whole ' +
+                  `message again with ${bodyMarkers.join(' ')} each ` +
+                  'exactly once, in that order, and no other markers.'
+                : 'Your reply added markers. Return the whole message ' +
+                  'again with no markers.',
+          },
+        ]
         continue
       }
       // The markers are shorter than the text they hold, so a reply within
@@ -427,6 +537,17 @@ export class OutreachSmsGenerationService {
       // would then fail the request with no message to show.
       if (restored.length > SMS_COMPOSED_MAX_LENGTH) {
         this.logger.warn({ attempt }, 'SMS improve came back over the limit')
+        continue
+      }
+      // A JOIN, LEAVE, opt-out or paid-for-by line the model wrote itself
+      // would text people the same line twice.
+      if (
+        countCivicPanelLines(restored) > countCivicPanelLines(currentDraft) ||
+        countOptOutLines(restored) > countOptOutLines(currentDraft) ||
+        (!protection.ignoredRules.includes('paid_for_by') &&
+          countPaidForBy(restored) > countPaidForBy(currentDraft))
+      ) {
+        this.logger.warn({ attempt }, 'SMS improve repeated a locked line')
         continue
       }
       const newlyFailing = standards(restored).filter(

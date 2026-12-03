@@ -49,11 +49,14 @@ const fakePerson = (overrides: Partial<Person> = {}): Person => ({
   },
   cellPhone: '3075550001',
   landline: null,
+  email: null,
+  isNewContact: false,
   gender: null,
   politicalParty: 'Independent',
   registeredVoter: 'Yes',
   estimatedIncomeAmount: null,
   voterStatus: null,
+  earlyVoteStatus: null,
   maritalStatus: null,
   hasChildrenUnder18: null,
   veteranStatus: null,
@@ -111,9 +114,20 @@ describe('serve phone banking routes', () => {
       async (purpose) => {
         mockPeoplePage([fakePerson({ cellPhone: '3075660001' })])
 
+        // community_input is the one purpose that asks a question rather than
+        // delivering a message, and the contract requires the question with
+        // it — issue capture reads it as the context for every call's memo.
         const res = await service.client.post(
           '/v1/phone-banking/serve/lists',
-          buildBody({ purpose }),
+          buildBody(
+            purpose === 'community_input'
+              ? {
+                  purpose,
+                  communityInputQuestion:
+                    'Would you take part in a compost pilot?',
+                }
+              : { purpose },
+          ),
           eoHeaders(),
         )
 
@@ -246,6 +260,42 @@ describe('serve phone banking routes', () => {
         { where: { entry: { phoneBankingListId: secondRes.data.id } } },
       )
       expect(persons.map((p) => p.personId)).toEqual([second.id])
+    })
+
+    it('removes the draft the list was finished from', async () => {
+      const draft = await service.client.post(
+        '/v1/outreach/serve/drafts',
+        {
+          outreachType: OutreachType.nativePhoneBanking,
+          name: 'Constituent calls',
+          draftState: {
+            channel: 'phoneBanking',
+            step: 'sheets',
+            purpose: 'introduce_myself',
+            tone: 'warm',
+            script: 'Hi, this is a call from the office.',
+            ownWords: true,
+            instructions: '',
+            sheetCount: 1,
+          },
+        },
+        eoHeaders(),
+      )
+      expect(draft.status).toBe(201)
+      mockPeoplePage([fakePerson({ cellPhone: '3075660004' })])
+
+      const res = await service.client.post(
+        '/v1/phone-banking/serve/lists',
+        buildBody({ sourceDraftOutreachId: draft.data.id }),
+        eoHeaders(),
+      )
+
+      expect(res.status).toBe(201)
+      const rows = await service.prisma.outreach.findMany({
+        where: { organizationSlug: eoSlug },
+      })
+      expect(rows.map((row) => row.status)).not.toContain(OutreachStatus.draft)
+      expect(rows).toHaveLength(1)
     })
   })
 
@@ -584,6 +634,28 @@ describe('serve phone banking routes', () => {
       ).toBe(0)
     })
 
+    it('refuses an archived priority', async () => {
+      mockPeoplePage([fakePerson({ cellPhone: '3075770099' })])
+      const priority = await officePriority()
+      await service.prisma.priority.update({
+        where: { id: priority.id },
+        data: { archivedAt: new Date() },
+      })
+
+      const res = await service.client.post(
+        '/v1/phone-banking/serve/lists',
+        buildBody({ proposalKey: PROPOSAL_KEY, priorityId: priority.id }),
+        eoHeaders(),
+      )
+
+      expect(res.status).toBe(404)
+      expect(
+        await service.prisma.phoneBankingList.count({
+          where: { organizationSlug: eoSlug },
+        }),
+      ).toBe(0)
+    })
+
     it('refuses a key another organization already spent', async () => {
       mockPeoplePage([fakePerson({ cellPhone: '3075770004' })])
       const otherSlug = `${eoSlug}-spent`
@@ -630,7 +702,6 @@ describe('serve phone banking routes', () => {
           organizationSlug: winSlug,
           details: {},
           data: {},
-          aiContent: {},
         },
       })
       const winRow = await service.prisma.outreach.create({
@@ -698,7 +769,6 @@ describe('serve phone banking routes', () => {
           isPro: true,
           details: {},
           data: {},
-          aiContent: {},
         },
       })
       const winRow = await service.prisma.outreach.create({

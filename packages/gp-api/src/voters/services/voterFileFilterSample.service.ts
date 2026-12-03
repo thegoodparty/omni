@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
+import { answeredPersonIds } from '@/priorities/util/priorityRespondents.util'
 import { Prisma } from '../../generated/prisma'
 
 // The people a sampled list drew, frozen when it was saved. Prisma-only for
@@ -36,6 +37,22 @@ export class VoterFileFilterSampleService extends createPrismaBase(
       select: { personId: true },
     })
     return [...new Set(rows.map(({ personId }) => personId))]
+  }
+
+  // Everyone who has answered the priority a text send belongs to, on any
+  // channel and each person once, minus anyone who opted out of the office's
+  // texts since: who a report back goes to. Org-scoped, so another office's
+  // send id reaches nobody.
+  async personIdsAnsweredFor(
+    organizationSlug: string,
+    outreachId: number,
+  ): Promise<string[]> {
+    const send = await this.client.outreach.findFirst({
+      where: { id: outreachId, organizationSlug, campaignId: null },
+      select: { priorityId: true },
+    })
+    if (!send?.priorityId) return []
+    return answeredPersonIds(this.client, organizationSlug, send.priorityId)
   }
 
   // Inside the create's transaction, so a list never reads as sampled with

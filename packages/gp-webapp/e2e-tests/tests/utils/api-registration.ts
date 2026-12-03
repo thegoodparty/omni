@@ -1,16 +1,12 @@
-import { randomUUID } from 'node:crypto'
-import { BrowserContext, type Page, test } from '@playwright/test'
-import axios, { type AxiosInstance } from 'axios'
+import { type BrowserContext, type Page, test } from '@playwright/test'
 import { clerk, setupClerkTestingToken } from '@clerk/testing/playwright'
-import { TestDataHelper } from 'src/helpers/data.helper'
-import { clerkThrottle } from './throttle-requests-with-retry'
 import {
-  apiURL,
-  clerkBackend,
-  mintApiToken,
-  withGatewayRetry,
-  type Race,
-} from './headless-user'
+  createTestUser,
+  DEFAULT_ELECTION_PRESET,
+  mintSignInTicket,
+  type CreateTestUserOptions,
+  type TestUser,
+} from '@goodparty_org/test-users'
 
 const baseURL = process.env.BASE_URL
 
@@ -31,16 +27,19 @@ type BaseTestUserOptions = {
    * users older than 3 hours.
    */
   isolated?: boolean
-  user?: Partial<{
-    firstName: string
-    lastName: string
-    email: string
-    phone: string
-  }>
-  race?: {
-    zip: string
-    office: string | ((offices: string) => boolean)
-  }
+  user?: Partial<{ email: string }>
+  /**
+   * The office the campaign runs for. Defaults to DEFAULT_TEST_RACE. Only the
+   * office is taken from the real race; the date comes from `election`.
+   */
+  race?: CreateTestUserOptions['race']
+  /**
+   * The campaign's election state, computed by gp-api from its own clock.
+   * Defaults to `in_8_weeks`, outside the 19-day texting cutoff. Any other
+   * preset needs `isolated: true`, so the per-worker cached user keeps the
+   * default.
+   */
+  election?: CreateTestUserOptions['election']
 }
 
 export type TestUserOptions =
@@ -54,24 +53,9 @@ export type TestUserOptions =
       isolated: true
     })
 
-export type AuthenticatedUser = {
-  id: number
-  firstName: string
-  lastName: string
-  email: string
-  name: string
-  zip: string
-  phone: string
-  password: string
-}
+export type AuthenticatedUser = TestUser['user']
 
-type BootstrappedUser = {
-  user: AuthenticatedUser
-  token: string
-  client: AxiosInstance
-  clerkUserId: string
-  campaignId: number | undefined
-}
+type BootstrappedUser = TestUser
 
 type PlaywrightCookie = Parameters<BrowserContext['addCookies']>[0][0]
 
@@ -85,21 +69,20 @@ let cachedUser: BootstrappedUser | null = null
 // user gp-api has never seen, each of those independently asks Clerk's Backend
 // API to resolve the identity so it can JIT-provision the row, and Clerk's
 // per-instance budget answers 429 — which gp-api turns into a 401.
-async function signInUser(page: Page, email: string): Promise<void> {
+//
+// The ticket is minted from the Clerk user id we already hold. Passing
+// clerk.signIn an email instead makes it look the user up first, a second
+// Backend API call against the shared rate budget for an id we never lost.
+async function signInUser(page: Page, clerkUserId: string): Promise<void> {
   await setupClerkTestingToken({ page })
   await page.goto('/')
   await page.waitForFunction(() => window.Clerk?.loaded, null, {
     timeout: 15000,
   })
 
-  await clerkThrottle(
-    () =>
-      clerk.signIn({
-        page,
-        emailAddress: email,
-      }),
-    5,
-  )
+  const ticket = await mintSignInTicket(clerkUserId)
+  await clerk.signIn({ page, signInParams: { strategy: 'ticket', ticket } })
+  await page.waitForFunction(() => window.Clerk?.user !== null)
 }
 
 // Ordering contract: everything gp-api needs (user row, campaign) is created
@@ -112,154 +95,45 @@ const bootstrapTestUser = async (
   page: Page,
   options?: TestUserOptions,
 ): Promise<BootstrappedUser> => {
-  if (!options?.isolated && cachedUser) {
-    return cachedUser
-  }
-
-  const generated = TestDataHelper.generateTestUserData()
-  const password = `Test${randomUUID()}!`
-  const zip = options?.race?.zip || generated.zipCode
-
-  const clerkUser = await clerkThrottle(() =>
-    clerkBackend.users.createUser({
-      emailAddress: [generated.email],
-      password,
-      firstName: generated.firstName,
-      lastName: generated.lastName,
-      skipPasswordChecks: true,
-    }),
-  )
-
-  const token = await mintApiToken(clerkUser.id)
-
-  const client = axios.create({
-    baseURL: apiURL,
-    headers: {
-      common: { Authorization: `Bearer ${token}` },
-    },
-  })
-
-  // First authenticated gp-api call — this is what JIT-provisions the local user
-  // row, and it is deliberately the ONLY request that does so: it is serial and
-  // retried, where the browser's post-sign-in fan-out is neither. It also
-  // doubles as the cold-stack readiness probe: retrying it warms the target so
-  // the writes below land on a healthy task.
-  const { data: apiUser } = await withGatewayRetry('GET /v1/users/me', () =>
-    client.get<{
-      id: number
-      firstName: string
-      lastName: string
-      email: string
-      phone: string
-    }>('/v1/users/me'),
-  )
-
-  const user: AuthenticatedUser = {
-    id: apiUser.id,
-    firstName: apiUser.firstName,
-    lastName: apiUser.lastName,
-    email: apiUser.email,
-    name: `${apiUser.firstName} ${apiUser.lastName}`,
-    zip,
-    phone: apiUser.phone || generated.phone,
-    password,
-  }
-
-  const result: BootstrappedUser = {
-    user,
-    token,
-    client,
-    clerkUserId: clerkUser.id,
-    campaignId: undefined,
-  }
-
-  if (options?.skipCampaignCreation) {
-    await signInUser(page, generated.email)
-    if (!options?.isolated) {
-      cachedUser = result
-    }
-    return result
-  }
-
-  const { data: races } = await withGatewayRetry(
-    'GET /v1/elections/races-by-year',
-    () =>
-      client.get<Race[]>('/v1/elections/races-by-year', {
-        params: {
-          zipcode: zip,
-        },
-      }),
-  )
-
-  const desiredRace = options?.race?.office ?? 'Cheyenne City Council - Ward 1'
-  const race = races.find((race) => {
-    if (typeof desiredRace === 'function') {
-      return desiredRace(race.position.name)
-    } else {
-      return race.position.name === desiredRace
-    }
-  })
-
-  if (!race) {
-    throw new Error('No race found for the specific office selector')
-  }
-
-  const { data: campaign } = await withGatewayRetry('POST /v1/campaigns', () =>
-    client.post<{ id: number }>('/v1/campaigns', {
-      ballotReadyPositionId: race.brPositionId,
-      details: {
-        // electionId: the /v1/elections/races-by-year response does not include
-        // election.id; CreateCampaignSchema treats this field as `nullish`, so
-        // omitting it is well-formed (not a silent malformed campaign).
-        electionId: race.election.id,
-        raceId: race.id,
-        // state is sourced from race.position.state (always present) rather
-        // than race.election.state (not returned by the elections endpoint).
-        state: race.position.state,
-        ballotLevel: race.position.level?.toUpperCase(),
-        electionDate: race.election.electionDay,
-        partisanType: race.position.partisanType,
-        hasPrimary: race.position.hasPrimary,
-        filingPeriodsStart: race.filingPeriods?.[0]?.startOn,
-        filingPeriodsEnd: race.filingPeriods?.[0]?.endOn,
-      },
-      data: { currentStep: 'onboarding-1' },
-    }),
-  )
-
-  if (!campaign?.id) {
-    throw new Error('Campaign creation did not return a valid id')
-  }
-
-  if (process.env.DEBUG) {
-    console.log(
-      `[${test.info().title}] Created campaign ${campaign.id} for user ${
-        user.email
-      }`,
+  const election = options?.election ?? DEFAULT_ELECTION_PRESET
+  if (election !== DEFAULT_ELECTION_PRESET && !options?.isolated) {
+    throw new Error(
+      `election: '${election}' needs isolated: true; the cached user is shared`,
     )
   }
 
-  result.campaignId = campaign.id
+  if (!options?.isolated && cachedUser) {
+    // The user is cached per worker, but every test gets a fresh browser
+    // context with no Clerk session. Without signing this page in, the
+    // middleware's Clerk handshake bounces the first dashboard navigation to
+    // /login, so only the first cached-user test on each worker was ever
+    // authenticated. The user is already provisioned, so the ordering
+    // contract below still holds.
+    await signInUser(page, cachedUser.clerkUserId)
+    return cachedUser
+  }
 
-  // Cache the user if not isolated
+  const result: BootstrappedUser = await createTestUser({
+    product: 'win',
+    race: options?.race,
+    election,
+    skipCampaignCreation: options?.skipCampaignCreation,
+    ...(options?.user?.email && { email: options.user.email }),
+  })
+
+  if (process.env.DEBUG) {
+    console.log(
+      `[${test.info().title}] Created user ${result.user.email} ` +
+        `(id: ${result.user.id}, clerk: ${result.clerkUserId}) ` +
+        `campaign: ${result.campaignId ?? 'none'}`,
+    )
+  }
+
   if (!options?.isolated) {
     cachedUser = result
   }
 
-  client.defaults.headers.common['x-organization-slug'] =
-    `campaign-${campaign.id}`
-
-  await withGatewayRetry('PUT /v1/campaigns/mine', () =>
-    client.put('/v1/campaigns/mine', {
-      data: { currentStep: 'onboarding-complete' },
-      details: { otherParty: 'Independent', pledged: true },
-    }),
-  )
-  await withGatewayRetry('POST /v1/campaigns/launch', () =>
-    client.post('/v1/campaigns/launch', {}),
-  )
-
-  await signInUser(page, generated.email)
+  await signInUser(page, result.clerkUserId)
 
   return result
 }
@@ -273,26 +147,10 @@ export const authenticateTestUser = async (
   page: Page,
   options?: TestUserOptions,
 ) => {
-  const start = Date.now()
-  const { user, token, client, clerkUserId, campaignId } =
-    await bootstrapTestUser(page, options)
-
-  const { title } = test.info()
-
-  const userCreated = Date.now()
-  const elapsed = Date.now() - start
-
-  if (process.env.DEBUG) {
-    if (options?.isolated) {
-      console.log(
-        `[${title}] Created new user ${user.email} (id: ${user.id}, clerk: ${clerkUserId}) in ${elapsed}ms`,
-      )
-    } else {
-      console.log(
-        `[${title}] Using cached user ${user.email} (id: ${user.id}, clerk: ${clerkUserId})`,
-      )
-    }
-  }
+  const { user, token, client, campaignId } = await bootstrapTestUser(
+    page,
+    options,
+  )
 
   const cookies: PlaywrightCookie[] = [
     {
@@ -311,6 +169,16 @@ export const authenticateTestUser = async (
       path: '/',
       sameSite: 'Lax',
     },
+    // The cookie notice floats above the dashboard's chat dock and intercepts
+    // clicks on whatever page control sits under it. It reads this cookie
+    // once on mount, so seeding it keeps the notice from ever rendering.
+    {
+      name: 'cookiesAccepted',
+      value: 'true',
+      domain: COOKIE_DOMAIN,
+      path: '/',
+      sameSite: 'Lax',
+    },
   ]
 
   if (campaignId) {
@@ -323,15 +191,6 @@ export const authenticateTestUser = async (
     })
   }
   await page.context().addCookies(cookies)
-
-  const loginTime = Date.now()
-  if (process.env.DEBUG) {
-    console.log(
-      `[${title}] Logged in user ${user.email} (id: ${user.id}) in ${
-        loginTime - userCreated
-      }ms`,
-    )
-  }
 
   return { user, client }
 }

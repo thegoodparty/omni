@@ -11,6 +11,7 @@ import {
   Campaign,
   OutreachStatus,
   OutreachType,
+  RobocallSettleState,
   User,
 } from '../../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -24,17 +25,17 @@ import { VoterFileFilterService } from 'src/voters/services/voterFileFilter.serv
 import { PeerlyP2pJobService } from 'src/vendors/peerly/services/peerlyP2pJob.service'
 import { S3Service } from 'src/vendors/aws/services/s3.service'
 import { StripeService } from 'src/vendors/stripe/services/stripe.service'
-import type {
-  CampaignGeographyInput,
-  ResolveP2pJobGeographyServices,
-} from '../util/campaignGeography.util'
 import type { CreateOutreachSchema } from '../schemas/createOutreachSchema'
 import { EmailService } from 'src/email/email.service'
 import { OutreachMaterializationService } from './outreachMaterialization.service'
 import { OutreachNotificationService } from './outreachNotification.service'
 import { OutreachRobocallCancelService } from './outreachRobocallCancel.service'
+import { OutreachP2pSmsCancelService } from './outreachP2pSmsCancel.service'
+import { OutreachDraftService } from './outreachDraft.service'
 import { OutreachService } from './outreach.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
+import { FeaturesService } from '@/features/services/features.service'
+import { OutreachCreditsService } from 'src/outreachCredits/services/outreachCredits.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 
 const mockOutreachCreate = vi.fn()
@@ -48,7 +49,7 @@ const mockGetFileBytes = vi.fn()
 const mockTcrFindFirstOrThrow = vi.fn()
 const mockTcrFindFirst = vi.fn()
 const mockPeerlyCreateJob = vi.fn()
-const mockResolveP2pJobGeography = vi.fn()
+const mockGetAreaCodeFromZip = vi.fn()
 const mockNotifySuccess = vi.fn()
 const mockNotifyFailure = vi.fn()
 const mockSendEmail = vi.fn()
@@ -56,13 +57,9 @@ const mockFindVoterFileFilter = vi.fn()
 const mockFilterAccessCheck = vi.fn()
 const mockMaterializeOutreach = vi.fn()
 const mockAnalyticsTrack = vi.fn()
-
-vi.mock('../util/campaignGeography.util', () => ({
-  resolveP2pJobGeography: (
-    campaign: CampaignGeographyInput,
-    services: ResolveP2pJobGeographyServices,
-  ) => mockResolveP2pJobGeography(campaign, services),
-}))
+// Defaults OFF (pre-feature behavior); the pay-before-build describe below
+// flips it to true for its one ENTRY test.
+const mockIsFeatureEnabled = vi.fn()
 
 describe('OutreachService', () => {
   let service: OutreachService
@@ -83,7 +80,6 @@ describe('OutreachService', () => {
     userId: 55,
     slug: 'jane-doe',
     organizationSlug: 'org-test',
-    aiContent: {},
     data: { hubspotId: 'hub-1' },
     details: null,
   } as unknown as Campaign
@@ -123,7 +119,7 @@ describe('OutreachService', () => {
       committeeName: 'Friends of Jane',
     })
     mockPeerlyCreateJob.mockReset()
-    mockResolveP2pJobGeography.mockReset()
+    mockGetAreaCodeFromZip.mockReset()
     mockNotifySuccess.mockReset()
     mockNotifySuccess.mockResolvedValue(undefined)
     mockNotifyFailure.mockReset()
@@ -137,6 +133,8 @@ describe('OutreachService', () => {
     mockAnalyticsTrack.mockResolvedValue(undefined)
     mockMaterializeOutreach.mockReset()
     mockMaterializeOutreach.mockResolvedValue(undefined)
+    mockIsFeatureEnabled.mockReset()
+    mockIsFeatureEnabled.mockResolvedValue(false)
 
     const mockPrismaService = {
       outreach: {
@@ -153,6 +151,13 @@ describe('OutreachService', () => {
       // requireCompliantScript reads the campaign owner's name as one of the
       // candidate-name candidates; the TCR record above supplies the other.
       user: { findUnique: vi.fn().mockResolvedValue(null) },
+      // cancelOutreach probes for a hold-model satellite before the shared body;
+      // no satellite here, so these tests stay on the immediate-charge path.
+      outreachP2pSms: { findUnique: vi.fn().mockResolvedValue(null) },
+      // A p2p create's phoneListId names a list this campaign uploaded.
+      peerlyPhoneList: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'list-1' }),
+      },
     }
 
     const module: TestingModule = await Test.createTestingModule({
@@ -160,7 +165,10 @@ describe('OutreachService', () => {
         { provide: PinoLogger, useValue: createMockLogger() },
         { provide: PrismaService, useValue: mockPrismaService },
         { provide: GooglePlacesService, useValue: {} },
-        { provide: AreaCodeFromZipService, useValue: {} },
+        {
+          provide: AreaCodeFromZipService,
+          useValue: { getAreaCodeFromZip: mockGetAreaCodeFromZip },
+        },
         {
           provide: CampaignTcrComplianceService,
           useValue: {
@@ -213,6 +221,22 @@ describe('OutreachService', () => {
         {
           provide: OutreachRobocallCancelService,
           useValue: { cancel: vi.fn() },
+        },
+        {
+          provide: OutreachP2pSmsCancelService,
+          useValue: { cancel: vi.fn() },
+        },
+        {
+          provide: FeaturesService,
+          useValue: { isFeatureEnabled: mockIsFeatureEnabled },
+        },
+        {
+          provide: OutreachCreditsService,
+          useValue: { release: vi.fn() },
+        },
+        {
+          provide: OutreachDraftService,
+          useValue: { deleteSourceDraft: vi.fn() },
         },
         OutreachService,
       ],
@@ -322,6 +346,263 @@ describe('OutreachService', () => {
         draft.campaign,
         expect.objectContaining({ id: 42, projectId: 'job-123' }),
       )
+    })
+
+    it('defers finalize (no claim, no Peerly submit) for a linked pre-build p2p draft (satellite-gated)', async () => {
+      // A paid draft (satellite linked to its building list) whose build has
+      // not finished: no numeric phoneListId yet. The build-ready edge
+      // finalizes it later instead. This is satellite-driven, not flag-gated —
+      // no flag stub is needed to exercise it.
+      mockOutreachFindFirst.mockResolvedValue({
+        phoneListId: null,
+        outreachType: OutreachType.p2p,
+        p2pSms: { peerlyPhoneListId: 'ppl-uuid-1' },
+      })
+
+      const finalized = await service.finalizeOutreachPurchase(99, 1)
+
+      // The defer returns false before claiming (pending_payment -> pending)
+      // and before any Peerly submission, so the draft is never transitioned.
+      expect(finalized).toBe('deferred')
+      expect(mockOutreachUpdateMany).not.toHaveBeenCalled()
+      expect(mockPeerlyCreateJob).not.toHaveBeenCalled()
+      expect(mockMaterializeOutreach).not.toHaveBeenCalled()
+    })
+
+    it('does NOT defer a pre-build p2p draft with no satellite link (the hold-less free path)', async () => {
+      // phoneListId null but NO satellite link: the build-ready edge finds
+      // work through the link, so a link-less draft must not defer (it would
+      // strand forever). It proceeds to the claim instead.
+      mockOutreachFindFirst.mockResolvedValueOnce({
+        phoneListId: null,
+        outreachType: OutreachType.p2p,
+        p2pSms: null,
+      })
+      // Claim lost, then observed already-finalized, so finalize returns
+      // without the slow in-flight poll — enough to prove it did NOT defer.
+      mockOutreachUpdateMany.mockResolvedValue({ count: 0 })
+      mockOutreachFindFirst.mockResolvedValue({ projectId: 'job-x' })
+
+      const finalized = await service.finalizeOutreachPurchase(55, 1)
+
+      expect(finalized).toBe('deferred')
+      // It attempted the claim (did not defer).
+      expect(mockOutreachUpdateMany).toHaveBeenCalled()
+    })
+
+    it('finalizes as usual once the build is ready (phoneListId present)', async () => {
+      const draft = {
+        id: 77,
+        campaignId: 1,
+        outreachType: OutreachType.p2p,
+        status: OutreachStatus.pending,
+        imageUrl: 'https://assets.goodparty.org/outreach/img.png',
+        phoneListId: 100,
+        script: 'hello voter',
+        identityId: 'ident-1',
+        title: 'P2P Title',
+        name: null,
+        didState: null,
+        didNpaSubset: null,
+        date: new Date('2025-02-01T12:00:00.000Z'),
+        audienceRequest: null,
+        campaignPlanDueDate: null,
+        textCount: null,
+        billableTextCount: null,
+        voterFileFilterId: 7,
+        voterFileFilter: null,
+        campaign: { ...mockCampaign, user: mockUser },
+      }
+      // The defer peek sees a stamped phoneListId, so finalize proceeds.
+      mockOutreachFindFirst.mockResolvedValue({
+        phoneListId: 100,
+        outreachType: OutreachType.p2p,
+      })
+      mockOutreachUpdateMany.mockResolvedValue({ count: 1 })
+      mockOutreachFindUniqueOrThrow.mockResolvedValue(draft)
+      mockGetFileBytes.mockResolvedValue({
+        bytes: Buffer.from('img'),
+        contentType: 'image/png',
+      })
+      mockPeerlyCreateJob.mockResolvedValue('job-770')
+      mockOutreachUpdate.mockResolvedValue({})
+
+      await service.finalizeOutreachPurchase(77, 1)
+
+      expect(mockPeerlyCreateJob).toHaveBeenCalled()
+      expect(mockMaterializeOutreach).toHaveBeenCalledWith(
+        draft.campaign,
+        expect.objectContaining({ id: 77, projectId: 'job-770' }),
+      )
+    })
+
+    describe('duplicate send guard (ENG-11510)', () => {
+      const dupDraft = {
+        id: 47,
+        campaignId: 1,
+        outreachType: OutreachType.p2p,
+        status: OutreachStatus.pending,
+        imageUrl: 'https://assets.goodparty.org/outreach/img.png',
+        phoneListId: 100,
+        script: 'hello voter',
+        message: null,
+        identityId: 'ident-1',
+        title: 'P2P Title',
+        name: null,
+        didState: null,
+        didNpaSubset: null,
+        date: new Date('2025-02-01T12:00:00.000Z'),
+        audienceRequest: null,
+        campaignPlanDueDate: null,
+        textCount: null,
+        billableTextCount: null,
+        voterFileFilterId: 7,
+        voterFileFilter: null,
+        campaign: { ...mockCampaign, user: mockUser },
+      }
+
+      const stubClaimedDraft = (liveDuplicate: { id: number } | null) => {
+        // 1st findFirst is the defer peek, 2nd is the duplicate lookup.
+        mockOutreachFindFirst
+          .mockResolvedValueOnce({
+            phoneListId: 100,
+            outreachType: OutreachType.p2p,
+            p2pSms: null,
+          })
+          .mockResolvedValueOnce(liveDuplicate)
+        mockOutreachUpdateMany.mockResolvedValue({ count: 1 })
+        mockOutreachFindUniqueOrThrow.mockResolvedValue(dupDraft)
+        mockPeerlyCreateJob.mockResolvedValue('job-new')
+        mockOutreachUpdate.mockResolvedValue({})
+      }
+
+      it('refuses to submit a second copy and releases the payment through cancel', async () => {
+        stubClaimedDraft({ id: 48 })
+        const cancel = vi
+          .spyOn(service, 'cancelOutreach')
+          .mockResolvedValue({ outreach: dupDraft as never, refunded: false })
+
+        const outcome = await service.finalizeOutreachPurchase(
+          47,
+          1,
+          'cs_live_abc',
+        )
+
+        expect(outcome).toBe('duplicate_refused')
+        expect(mockPeerlyCreateJob).not.toHaveBeenCalled()
+        expect(cancel).toHaveBeenCalledWith(47, 1, {
+          canceledBy: 'system:duplicate-send-guard:48',
+          byAdmin: true,
+          restoreFreeTexts: false,
+        })
+        // The session is recorded first so a non-hold refund can resolve it.
+        expect(mockOutreachUpdateMany).toHaveBeenCalledWith({
+          where: { id: 47, campaignId: 1 },
+          data: { stripeCheckoutSessionId: 'cs_live_abc' },
+        })
+        expect(mockMaterializeOutreach).not.toHaveBeenCalled()
+      })
+
+      it('looks only for a submitted, live send of the same message to the same list and date', async () => {
+        stubClaimedDraft({ id: 48 })
+        vi.spyOn(service, 'cancelOutreach').mockResolvedValue({
+          outreach: dupDraft as never,
+          refunded: false,
+        })
+
+        await service.finalizeOutreachPurchase(47, 1, 'cs_live_abc')
+
+        expect(mockOutreachFindFirst).toHaveBeenNthCalledWith(
+          2,
+          expect.objectContaining({
+            where: {
+              id: { not: 47 },
+              campaignId: 1,
+              outreachType: OutreachType.p2p,
+              phoneListId: 100,
+              script: 'hello voter',
+              message: null,
+              date: dupDraft.date,
+              projectId: { not: null },
+              status: {
+                in: [
+                  OutreachStatus.pending,
+                  OutreachStatus.in_progress,
+                  OutreachStatus.completed,
+                ],
+              },
+            },
+          }),
+        )
+      })
+
+      it('submits as usual when no live duplicate exists', async () => {
+        stubClaimedDraft(null)
+        const cancel = vi.spyOn(service, 'cancelOutreach')
+        mockGetFileBytes.mockResolvedValue({
+          bytes: Buffer.from('img'),
+          contentType: 'image/png',
+        })
+
+        const outcome = await service.finalizeOutreachPurchase(
+          47,
+          1,
+          'cs_live_abc',
+        )
+
+        expect(outcome).toBe('finalized')
+        expect(mockPeerlyCreateJob).toHaveBeenCalled()
+        expect(cancel).not.toHaveBeenCalled()
+      })
+
+      it('re-arms the draft and rethrows when the payment cannot be released', async () => {
+        stubClaimedDraft({ id: 48 })
+        vi.spyOn(service, 'cancelOutreach').mockRejectedValue(
+          new BadGatewayException('refund failed'),
+        )
+
+        await expect(
+          service.finalizeOutreachPurchase(47, 1, 'cs_live_abc'),
+        ).rejects.toThrow('refund failed')
+
+        expect(mockPeerlyCreateJob).not.toHaveBeenCalled()
+        expect(mockOutreachUpdateMany).toHaveBeenLastCalledWith({
+          where: {
+            id: 47,
+            status: OutreachStatus.pending,
+            projectId: null,
+          },
+          data: { status: OutreachStatus.pending_payment },
+        })
+      })
+
+      it('re-arms the draft and rethrows when the duplicate lookup fails', async () => {
+        mockOutreachFindFirst
+          .mockResolvedValueOnce({
+            phoneListId: 100,
+            outreachType: OutreachType.p2p,
+            p2pSms: null,
+          })
+          .mockRejectedValueOnce(new Error('connection reset'))
+        mockOutreachUpdateMany.mockResolvedValue({ count: 1 })
+        mockOutreachFindUniqueOrThrow.mockResolvedValue(dupDraft)
+        const cancel = vi.spyOn(service, 'cancelOutreach')
+
+        await expect(
+          service.finalizeOutreachPurchase(47, 1, 'cs_live_abc'),
+        ).rejects.toThrow('connection reset')
+
+        expect(mockPeerlyCreateJob).not.toHaveBeenCalled()
+        expect(cancel).not.toHaveBeenCalled()
+        expect(mockOutreachUpdateMany).toHaveBeenLastCalledWith({
+          where: {
+            id: 47,
+            status: OutreachStatus.pending,
+            projectId: null,
+          },
+          data: { status: OutreachStatus.pending_payment },
+        })
+      })
     })
 
     it('materializes on finalize even when the campaign has no user', async () => {
@@ -474,9 +755,11 @@ describe('OutreachService', () => {
           projectId: 'job-123',
         })
 
-        await expect(
-          service.finalizeOutreachPurchase(46, 1),
-        ).resolves.toBeUndefined()
+        // A lost claim (a concurrent finalize already stamped the job) returns
+        // false — not finalized by THIS caller.
+        await expect(service.finalizeOutreachPurchase(46, 1)).resolves.toBe(
+          'deferred',
+        )
 
         expect(mockOutreachFindUniqueOrThrow).not.toHaveBeenCalled()
         expect(mockPeerlyCreateJob).not.toHaveBeenCalled()
@@ -616,10 +899,11 @@ describe('OutreachService', () => {
       mockTcrFindFirstOrThrow.mockResolvedValue({
         peerlyIdentityId: 'identity-123',
       })
-      mockResolveP2pJobGeography.mockResolvedValue({
-        didState: 'CA',
-        didNpaSubset: ['415', '510'],
-      })
+      mockGetAreaCodeFromZip.mockResolvedValue(['415', '510'])
+      const p2pCampaign = {
+        ...mockCampaign,
+        details: { state: 'CA', zip: '94103' },
+      } as unknown as Campaign
       const created = {
         id: 2,
         ...p2pCreateDto,
@@ -633,7 +917,7 @@ describe('OutreachService', () => {
 
       const result = await service.create(
         mockUser,
-        mockCampaign,
+        p2pCampaign,
         p2pCreateDto,
         'https://cdn.example.com/p2p.png',
       )
@@ -641,13 +925,7 @@ describe('OutreachService', () => {
       expect(mockTcrFindFirstOrThrow).toHaveBeenCalledWith({
         where: { campaignId: mockCampaign.id },
       })
-      expect(mockResolveP2pJobGeography).toHaveBeenCalledWith(
-        mockCampaign,
-        expect.objectContaining({
-          placesService: expect.anything(),
-          areaCodeFromZipService: expect.anything(),
-        }),
-      )
+      expect(mockGetAreaCodeFromZip).toHaveBeenCalledWith('94103')
       expect(mockPeerlyCreateJob).not.toHaveBeenCalled()
       expect(mockOutreachCreate).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -673,10 +951,56 @@ describe('OutreachService', () => {
       expect(result).toEqual(created)
     })
 
+    describe('Win SMS hold pay-before-build (win_sms_hold_billing)', () => {
+      it('flag ON: writes a P2P draft with no phoneListId (the list is still building)', async () => {
+        mockIsFeatureEnabled.mockResolvedValue(true)
+        mockTcrFindFirstOrThrow.mockResolvedValue({
+          peerlyIdentityId: 'identity-123',
+        })
+        mockOutreachCreate.mockResolvedValue({ id: 3, voterFileFilter: null })
+
+        const { phoneListId: _omit, ...preBuildDto } = p2pCreateDto
+
+        await service.create(
+          mockUser,
+          mockCampaign,
+          preBuildDto,
+          'https://cdn.example.com/p2p.png',
+        )
+
+        expect(mockOutreachCreate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              outreachType: OutreachType.p2p,
+              status: OutreachStatus.pending_payment,
+            }),
+          }),
+        )
+        // ENTRY: evaluated for the REQUEST user, against the managed flag key.
+        expect(mockIsFeatureEnabled).toHaveBeenCalledWith({
+          user: mockUser,
+          feature: 'win_sms_hold_billing',
+        })
+      })
+
+      it('flag OFF (default mock): still requires phoneListId for a P2P create', async () => {
+        const { phoneListId: _omit, ...preBuildDto } = p2pCreateDto
+
+        await expect(
+          service.create(
+            mockUser,
+            mockCampaign,
+            preBuildDto,
+            'https://cdn.example.com/p2p.png',
+          ),
+        ).rejects.toThrow('Phone list ID is required for P2P outreach')
+      })
+    })
+
     it('blocks a P2P send with a testing-specific message for an internal-testing approval', async () => {
       mockTcrFindFirstOrThrow.mockResolvedValue({
         peerlyIdentityId: null,
-        internalTestingApprovedAt: new Date(),
+        internalTestingAt: new Date(),
       })
 
       await expect(
@@ -696,7 +1020,7 @@ describe('OutreachService', () => {
     it('blocks a P2P send with the generic message when no Peerly identity exists', async () => {
       mockTcrFindFirstOrThrow.mockResolvedValue({
         peerlyIdentityId: null,
-        internalTestingApprovedAt: null,
+        internalTestingAt: null,
       })
 
       await expect(
@@ -712,24 +1036,16 @@ describe('OutreachService', () => {
       expect(mockPeerlyCreateJob).not.toHaveBeenCalled()
     })
 
-    it('throws BadRequest when the resolved P2P script exceeds the MMS limit', async () => {
+    it('throws BadRequest when the P2P script exceeds the MMS limit', async () => {
       mockTcrFindFirstOrThrow.mockResolvedValue({
         peerlyIdentityId: 'identity-123',
       })
-      // The DTO script is a short aiContent key; the oversized text only
-      // appears after resolution, so schema validation alone can't catch it.
-      const campaignWithLongScript = {
-        ...mockCampaign,
-        aiContent: {
-          smsKey: { content: 'x'.repeat(P2P_SCRIPT_MAX_LENGTH + 1) },
-        },
-      } as unknown as Campaign
 
       await expect(
         service.create(
           mockUser,
-          campaignWithLongScript,
-          { ...p2pCreateDto, script: 'smsKey' },
+          mockCampaign,
+          { ...p2pCreateDto, script: 'x'.repeat(P2P_SCRIPT_MAX_LENGTH + 1) },
           'https://cdn.example.com/p2p.png',
         ),
       ).rejects.toThrow(BadRequestException)
@@ -936,9 +1252,20 @@ describe('OutreachService', () => {
           OR: [
             { status: { not: OutreachStatus.pending_payment } },
             { status: null },
+            { robocall: { settleState: RobocallSettleState.hold_failed } },
           ],
         },
-        include: { voterFileFilter: true },
+        include: {
+          voterFileFilter: true,
+          robocall: {
+            select: {
+              audioKey: true,
+              callbackNumber: true,
+              billableCount: true,
+              settleState: true,
+            },
+          },
+        },
       })
       // `findByScope` collapses door-knocking siblings into their anchor and
       // attaches a `turfCount`; a non-door-knocking row passes through as its

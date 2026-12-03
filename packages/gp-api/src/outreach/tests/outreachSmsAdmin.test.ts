@@ -1,15 +1,23 @@
 import { HttpStatus } from '@nestjs/common'
 import { addDays, format, subDays } from 'date-fns'
-import { formatInTimeZone } from 'date-fns-tz'
+import { formatInTimeZone, fromZonedTime } from 'date-fns-tz'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
+import { EASTERN_TIMEZONE } from 'src/shared/util/date.util'
 import { PeerlyP2pJobService } from '@/vendors/peerly/services/peerlyP2pJob.service'
 import { SlackService } from '@/vendors/slack/services/slack.service'
+import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { S3Service } from 'src/vendors/aws/services/s3.service'
-import { CrmCampaignsService } from 'src/campaigns/services/crmCampaigns.service'
+import { HubspotService } from 'src/crm/hubspot.service'
+import { Client } from '@hubspot/api-client'
 import { OutreachSmsAdminService } from '../services/outreachSmsAdmin.service'
-import { OutreachStatus, OutreachType, UserRole } from '../../generated/prisma'
+import {
+  OutreachStatus,
+  OutreachType,
+  P2pSmsSettleState,
+  UserRole,
+} from '../../generated/prisma'
 
 const service = useTestService()
 
@@ -19,6 +27,29 @@ const service = useTestService()
 // so the fixture and the approve assertion can't straddle midnight.
 const SEND_DATE = addDays(new Date(), 7)
 const SEND_LOCAL_DATE = format(SEND_DATE, 'yyyy-MM-dd')
+
+// The approve freshness gate compares the row's stored send day (an ET
+// calendar day) against the ET day now, so the fixtures derive their days
+// the same way rather than from the runner's local calendar.
+const etDay = (daysFromToday: number) =>
+  formatInTimeZone(
+    addDays(new Date(), daysFromToday),
+    EASTERN_TIMEZONE,
+    'yyyy-MM-dd',
+  )
+
+// The approve gate reads the wall clock, so a same-day fixture would pass or
+// fail by time of day. Only Date is faked, so the HTTP client, the pg pool
+// and the vendor cool-off timers stay real.
+const freezeAtEt = (hhmm: string) =>
+  vi.useFakeTimers({
+    toFake: ['Date'],
+    now: fromZonedTime(
+      `${formatInTimeZone(new Date(), EASTERN_TIMEZONE, 'yyyy-MM-dd')}` +
+        `T${hhmm}:00`,
+      EASTERN_TIMEZONE,
+    ),
+  })
 
 const requestCanvassers = vi.fn()
 const activateJob = vi.fn()
@@ -57,6 +88,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.useRealTimers()
 })
 
 beforeEach(async () => {
@@ -113,7 +145,6 @@ beforeEach(async () => {
       slug: 'jane-doe-admin',
       details: { state: 'TX', zip: '78634' },
       data: {},
-      aiContent: {},
     },
   })
   await service.prisma.tcrCompliance.create({
@@ -147,7 +178,9 @@ const seedOutreach = (
     stripeCheckoutSessionId: string | null
     freePurchaseSessionId: string | null
     date: Date
+    scheduledLocalDate: string | null
     scheduledLocalTime: string | null
+    didState: string | null
   }> = {},
 ) =>
   service.prisma.outreach.create({
@@ -250,43 +283,6 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(listAccountJobs).toHaveBeenCalledTimes(2)
     })
 
-    it('caches the HubSpot owner per company across queue views', async () => {
-      vi.stubEnv('OWNER_CACHE_TTL_MS', '60000')
-      await service.prisma.campaign.update({
-        where: { id: campaignId },
-        data: { data: { hubspotId: 'hs-co-owner-cache' } },
-      })
-      const ownerName = vi.fn().mockResolvedValue('Casey Success')
-      vi.spyOn(
-        service.app.get(CrmCampaignsService),
-        'getCrmCompanyOwnerName',
-      ).mockImplementation(ownerName)
-      await seedOutreach()
-
-      const first = await service.client.get('/v1/outreach/admin/sms/queue')
-      expect(first.status).toBe(HttpStatus.OK)
-      expect(first.data.items[0].assignedPa).toBe('Casey Success')
-      const second = await service.client.get('/v1/outreach/admin/sms/queue')
-      expect(second.data.items[0].assignedPa).toBe('Casey Success')
-      expect(ownerName).toHaveBeenCalledTimes(1)
-    })
-
-    it('renders unassigned when the HubSpot owner read fails', async () => {
-      await service.prisma.campaign.update({
-        where: { id: campaignId },
-        data: { data: { hubspotId: 'hs-co-owner-fail' } },
-      })
-      vi.spyOn(
-        service.app.get(CrmCampaignsService),
-        'getCrmCompanyOwnerName',
-      ).mockRejectedValue(new Error('hubspot down'))
-      await seedOutreach()
-
-      const res = await service.client.get('/v1/outreach/admin/sms/queue')
-      expect(res.status).toBe(HttpStatus.OK)
-      expect(res.data.items[0].assignedPa).toBeNull()
-    })
-
     it('excludes rows outside the review window', async () => {
       await seedOutreach({ status: OutreachStatus.completed })
       await seedOutreach({ projectId: null })
@@ -378,6 +374,383 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       })
       const res = await service.client.get('/v1/outreach/admin/sms/queue')
       expect(res.status).toBe(HttpStatus.FORBIDDEN)
+    })
+  })
+
+  // The assigned-PA column is the campaign's HubSpot company owner. Mocked
+  // at the HubSpot client boundary (not CrmCampaignsService) so the real
+  // batching, merge-following and owner-name formatting run.
+  describe('assigned PA (HubSpot company owner)', () => {
+    type FakeCompany = { id: string; ownerId?: string; mergedIds?: string[] }
+    type FakeOwner = { id: string; firstName?: string; lastName?: string }
+
+    let companies: FakeCompany[]
+    let owners: FakeOwner[]
+    let ownerPageSize: number
+
+    const findCompany = (id: string) =>
+      companies.find((c) => c.id === id || c.mergedIds?.includes(id))
+
+    // Like HubSpot: a merged-away id answers with the surviving record
+    // (a different id), and an unknown id is simply absent (207).
+    const fakeBatchRead = async ({ inputs }: { inputs: { id: string }[] }) => {
+      const found = new Map<string, FakeCompany>()
+      for (const { id } of inputs) {
+        const company = findCompany(id)
+        if (company) found.set(company.id, company)
+      }
+      return {
+        status: 'COMPLETE',
+        results: [...found.values()].map((c) => ({
+          id: c.id,
+          properties: {
+            hubspot_owner_id: c.ownerId ?? null,
+            hs_merged_object_ids: c.mergedIds?.join(';') ?? null,
+          },
+        })),
+      }
+    }
+    const fakeGetCompany = async (id: string) => {
+      const company = findCompany(id)
+      if (!company) throw Object.assign(new Error('not found'), { code: 404 })
+      return {
+        id: company.id,
+        properties: { hubspot_owner_id: company.ownerId ?? null },
+      }
+    }
+    const fakeOwnersPage = async (
+      _email: string | undefined,
+      after: string | undefined,
+    ) => {
+      const start = after ? Number(after) : 0
+      const end = start + ownerPageSize
+      return {
+        results: owners.slice(start, end),
+        paging:
+          end < owners.length ? { next: { after: String(end) } } : undefined,
+      }
+    }
+    const fakeGetOwner = async (id: number) => {
+      const owner = owners.find((o) => o.id === String(id))
+      if (!owner) throw Object.assign(new Error('bad owner'), { code: 400 })
+      return owner
+    }
+
+    const batchRead = vi.fn()
+    const getCompany = vi.fn()
+    const ownersGetPage = vi.fn()
+    const ownerGetById = vi.fn()
+    const rateLimited = () =>
+      Object.assign(new Error('HTTP-Code: 429 Message: TEN_SECONDLY_ROLLING'), {
+        code: 429,
+      })
+
+    let configuredSpy: { mockRestore: () => void }
+    let clientSpy: { mockRestore: () => void }
+
+    beforeEach(() => {
+      companies = []
+      owners = [
+        { id: '501', firstName: 'Casey', lastName: 'Success' },
+        { id: '502', firstName: 'Riley' },
+        { id: '503', lastName: 'Morgan' },
+      ]
+      ownerPageSize = 500
+      batchRead.mockReset().mockImplementation(fakeBatchRead)
+      getCompany.mockReset().mockImplementation(fakeGetCompany)
+      ownersGetPage.mockReset().mockImplementation(fakeOwnersPage)
+      ownerGetById.mockReset().mockImplementation(fakeGetOwner)
+
+      const hubspot = service.app.get(HubspotService)
+      configuredSpy = vi
+        .spyOn(hubspot, 'isConfigured', 'get')
+        .mockReturnValue(true)
+      clientSpy = vi.spyOn(hubspot, 'client', 'get').mockReturnValue({
+        crm: {
+          companies: {
+            batchApi: { read: batchRead },
+            basicApi: { getById: getCompany },
+          },
+          owners: {
+            ownersApi: { getPage: ownersGetPage, getById: ownerGetById },
+          },
+        },
+      } as unknown as Client)
+    })
+    afterEach(() => {
+      configuredSpy.mockRestore()
+      clientSpy.mockRestore()
+    })
+
+    const setHubspotId = (hubspotId: string) =>
+      service.prisma.campaign.update({
+        where: { id: campaignId },
+        data: { data: { hubspotId } },
+      })
+
+    const queueOwner = async () => {
+      const res = await service.client.get('/v1/outreach/admin/sms/queue')
+      expect(res.status).toBe(HttpStatus.OK)
+      return res.data.items[0].assignedPa
+    }
+
+    // ENG-11319: every 429 used to cache as "unassigned" for the full
+    // owner TTL, so a rate-limited cold load blanked the column for 10 min.
+    it('renders unassigned when the HubSpot owner read fails, and retries it on the failed cool-off', async () => {
+      vi.stubEnv('OWNER_CACHE_TTL_MS', '600000')
+      companies = [{ id: '7100001', ownerId: '501' }]
+      await setHubspotId('7100001')
+      await seedOutreach()
+      batchRead.mockRejectedValueOnce(rateLimited())
+      getCompany.mockRejectedValueOnce(rateLimited())
+
+      expect(await queueOwner()).toBeNull()
+      expect(await queueOwner()).toBe('Casey Success')
+    })
+
+    it('caches the HubSpot owner per company across queue views', async () => {
+      vi.stubEnv('OWNER_CACHE_TTL_MS', '60000')
+      companies = [{ id: '7100010', ownerId: '501' }]
+      await setHubspotId('7100010')
+      await seedOutreach()
+
+      expect(await queueOwner()).toBe('Casey Success')
+      expect(await queueOwner()).toBe('Casey Success')
+      expect(batchRead).toHaveBeenCalledTimes(1)
+      expect(ownersGetPage).toHaveBeenCalledTimes(1)
+    })
+
+    // Campaigns 4000+ each with their own company and queue row; the
+    // owners rotate so every display-name shape is exercised.
+    const seedCompanies = async (count: number, hubspotBase: number) => {
+      const campaignIds = Array.from({ length: count }, (_, i) => 4000 + i)
+      const hubspotIdFor = (id: number) => String(hubspotBase + id)
+      await service.prisma.organization.createMany({
+        data: campaignIds.map((id) => ({
+          slug: `campaign-${id}`,
+          ownerId: service.user.id,
+        })),
+      })
+      await service.prisma.campaign.createMany({
+        data: campaignIds.map((id) => ({
+          id,
+          organizationSlug: `campaign-${id}`,
+          userId: service.user.id,
+          slug: `owner-batch-${id}`,
+          details: {},
+          data: { hubspotId: hubspotIdFor(id) },
+        })),
+      })
+      await service.prisma.outreach.createMany({
+        data: campaignIds.map((id) => ({
+          campaignId: id,
+          outreachType: OutreachType.p2p,
+          name: 'Likely voters — SMS',
+          status: OutreachStatus.pending,
+          projectId: `peerly-job-${id}`,
+          identityId: 'identity-1',
+          script: 'Hello {first_name}',
+          date: SEND_DATE,
+          scheduledLocalDate: SEND_LOCAL_DATE,
+          textCount: 1200,
+          billableTextCount: 1200,
+          stripeCheckoutSessionId: 'cs_test_seed',
+        })),
+      })
+      const ownerFor = (id: number) => owners[id % owners.length]!
+      companies.push(
+        ...campaignIds.map((id) => ({
+          id: hubspotIdFor(id),
+          ownerId: ownerFor(id).id,
+        })),
+      )
+      const expectedName = (id: number) =>
+        ({ '501': 'Casey Success', '502': 'Riley', '503': 'Morgan' })[
+          ownerFor(id).id
+        ]
+      return { campaignIds, hubspotIdFor, expectedName }
+    }
+
+    const queueItems = async () => {
+      const res = await service.client.get('/v1/outreach/admin/sms/queue')
+      expect(res.status).toBe(HttpStatus.OK)
+      return new Map<number, string | null>(
+        res.data.items.map(
+          (item: { campaignId: number; assignedPa: string | null }) => [
+            item.campaignId,
+            item.assignedPa,
+          ],
+        ),
+      )
+    }
+
+    const batchInputIds = (call: number) =>
+      batchRead.mock.calls[call]![0].inputs.map(({ id }: { id: string }) => id)
+
+    it('reads 101 companies in batches of at most 100 plus one directory read', async () => {
+      const { campaignIds, hubspotIdFor, expectedName } = await seedCompanies(
+        101,
+        7300000,
+      )
+
+      const assigned = await queueItems()
+
+      for (const id of campaignIds) {
+        expect(assigned.get(id)).toBe(expectedName(id))
+      }
+      expect(batchRead).toHaveBeenCalledTimes(2)
+      const sent = [...batchInputIds(0), ...batchInputIds(1)]
+      expect(batchInputIds(0).length).toBeLessThanOrEqual(100)
+      expect(batchInputIds(1).length).toBeLessThanOrEqual(100)
+      expect(new Set(sent)).toEqual(new Set(campaignIds.map(hubspotIdFor)))
+      expect(sent).toHaveLength(101)
+      expect(ownersGetPage).toHaveBeenCalledTimes(1)
+      expect(getCompany).not.toHaveBeenCalled()
+      expect(ownerGetById).not.toHaveBeenCalled()
+    })
+
+    it('renders only the failed batch unassigned and retries just those ids', async () => {
+      vi.stubEnv('OWNER_CACHE_TTL_MS', '600000')
+      const { campaignIds, hubspotIdFor, expectedName } = await seedCompanies(
+        101,
+        7400000,
+      )
+      batchRead.mockRejectedValueOnce(rateLimited())
+
+      const first = await queueItems()
+
+      const failedIds = new Set(batchInputIds(0))
+      for (const id of campaignIds) {
+        expect(first.get(id)).toBe(
+          failedIds.has(hubspotIdFor(id)) ? null : expectedName(id),
+        )
+      }
+
+      const second = await queueItems()
+
+      for (const id of campaignIds) {
+        expect(second.get(id)).toBe(expectedName(id))
+      }
+      expect(batchRead).toHaveBeenCalledTimes(3)
+      expect(new Set(batchInputIds(2))).toEqual(failedIds)
+    })
+
+    it('follows a merged company to the surviving record', async () => {
+      companies = [
+        { id: '7100099', ownerId: '502', mergedIds: ['7100020', '7100021'] },
+      ]
+      await setHubspotId('7100020')
+      await seedOutreach()
+
+      expect(await queueOwner()).toBe('Riley')
+    })
+
+    it('caches a company HubSpot no longer has as unassigned', async () => {
+      vi.stubEnv('OWNER_CACHE_TTL_MS', '60000')
+      await setHubspotId('7100030')
+      await seedOutreach()
+
+      expect(await queueOwner()).toBeNull()
+      expect(await queueOwner()).toBeNull()
+      expect(batchRead).toHaveBeenCalledTimes(1)
+    })
+
+    it('renders unassigned for a company with no owner or an unknown owner', async () => {
+      companies = [{ id: '7100040' }, { id: '7100041', ownerId: '999' }]
+      await setHubspotId('7100040')
+      await seedOutreach()
+
+      expect(await queueOwner()).toBeNull()
+
+      await setHubspotId('7100041')
+      expect(await queueOwner()).toBeNull()
+      expect(ownerGetById).not.toHaveBeenCalled()
+    })
+
+    it('never sends a non-numeric HubSpot id to the batch read', async () => {
+      await setHubspotId('hs-co-legacy')
+      await seedOutreach()
+
+      expect(await queueOwner()).toBeNull()
+      expect(batchRead).not.toHaveBeenCalled()
+    })
+
+    it('pages through the whole owner directory', async () => {
+      ownerPageSize = 1
+      companies = [{ id: '7100050', ownerId: '503' }]
+      await setHubspotId('7100050')
+      await seedOutreach()
+
+      expect(await queueOwner()).toBe('Morgan')
+      expect(ownersGetPage).toHaveBeenCalledTimes(3)
+      expect(ownersGetPage).toHaveBeenLastCalledWith(undefined, '2', 500)
+    })
+
+    it('retries on the failed cool-off when the owner directory read fails', async () => {
+      vi.stubEnv('OWNER_CACHE_TTL_MS', '600000')
+      companies = [{ id: '7100060', ownerId: '501' }]
+      await setHubspotId('7100060')
+      await seedOutreach()
+      ownersGetPage.mockRejectedValueOnce(rateLimited())
+
+      expect(await queueOwner()).toBeNull()
+      expect(await queueOwner()).toBe('Casey Success')
+    })
+
+    it('shares one batch between concurrent queue views', async () => {
+      vi.stubEnv('OWNER_CACHE_TTL_MS', '60000')
+      companies = [{ id: '7100070', ownerId: '501' }]
+      await setHubspotId('7100070')
+      await seedOutreach()
+      let releaseRead!: () => void
+      batchRead.mockImplementationOnce(async (input) => {
+        await new Promise<void>((resolve) => {
+          releaseRead = resolve
+        })
+        return fakeBatchRead(input)
+      })
+
+      const firstView = service.client.get('/v1/outreach/admin/sms/queue')
+      const secondView = service.client.get('/v1/outreach/admin/sms/queue')
+      await vi.waitFor(() => expect(batchRead).toHaveBeenCalledTimes(1))
+      // Give the second view time to reach the owner read while the
+      // first view's batch is still outstanding.
+      await new Promise<void>((resolve) => setTimeout(resolve, 100))
+      releaseRead()
+      const [first, second] = await Promise.all([firstView, secondView])
+
+      expect(first.data.items[0].assignedPa).toBe('Casey Success')
+      expect(second.data.items[0].assignedPa).toBe('Casey Success')
+      expect(batchRead).toHaveBeenCalledTimes(1)
+    })
+
+    it('shows the owner on the detail view', async () => {
+      companies = [{ id: '7100080', ownerId: '501' }]
+      await setHubspotId('7100080')
+      const row = await seedOutreach({ projectId: 'peerly-job-detail-owner' })
+
+      const res = await service.client.get(`/v1/outreach/admin/sms/${row.id}`)
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(res.data.item.assignedPa).toBe('Casey Success')
+      expect(batchRead).toHaveBeenCalledTimes(1)
+    })
+
+    it('reads nothing from HubSpot when it is not configured', async () => {
+      vi.spyOn(
+        service.app.get(HubspotService),
+        'isConfigured',
+        'get',
+      ).mockReturnValue(false)
+      companies = [{ id: '7100090', ownerId: '501' }]
+      await setHubspotId('7100090')
+      await seedOutreach()
+
+      expect(await queueOwner()).toBeNull()
+      expect(batchRead).not.toHaveBeenCalled()
+      expect(ownersGetPage).not.toHaveBeenCalled()
+      expect(getCompany).not.toHaveBeenCalled()
+      expect(ownerGetById).not.toHaveBeenCalled()
     })
   })
 
@@ -563,6 +936,152 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(updated.canvassRequestedAt).not.toBeNull()
     })
 
+    it('400s a send day that has already passed, leaving it reschedulable', async () => {
+      // Prod outreach 90487 (2026-11-10): approved two days after its stored
+      // send day. Peerly auto-approved the expired window, canvassRequestedAt
+      // was stamped, and editDate then refused every reschedule.
+      const staleDay = etDay(-2)
+      const row = await seedOutreach({
+        date: subDays(new Date(), 2),
+        scheduledLocalDate: staleDay,
+      })
+
+      const res = await service.client.post(
+        `/v1/outreach/admin/sms/${row.id}/approve`,
+        { approvedBy: 'cas@goodparty.org' },
+      )
+
+      expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+      expect(JSON.stringify(res.data)).toContain(staleDay)
+      expect(JSON.stringify(res.data)).toContain('set a new date')
+      expect(requestCanvassers).not.toHaveBeenCalled()
+      expect(activateJob).not.toHaveBeenCalled()
+      expect(slackMessage).not.toHaveBeenCalled()
+      const untouched = await service.prisma.outreach.findFirstOrThrow({
+        where: { id: row.id },
+      })
+      expect(untouched.approvedAt).toBeNull()
+      expect(untouched.canvassRequestedAt).toBeNull()
+      expect(untouched.status).toBe(OutreachStatus.pending)
+
+      const moved = await service.client.patch(
+        `/v1/outreach/admin/sms/${row.id}/date`,
+        {
+          sendAt: addDays(new Date(), 3).toISOString(),
+          scheduledLocalDate: etDay(3),
+          editedBy: 'cas@goodparty.org',
+        },
+      )
+      expect(moved.status).toBe(HttpStatus.OK)
+    })
+
+    it('approves a send day that is today while its window is open', async () => {
+      freezeAtEt('14:00')
+      const row = await seedOutreach({
+        date: new Date(),
+        scheduledLocalDate: etDay(0),
+      })
+
+      const res = await service.client.post(
+        `/v1/outreach/admin/sms/${row.id}/approve`,
+        { approvedBy: 'cas@goodparty.org' },
+      )
+
+      expect(res.status).toBe(HttpStatus.CREATED)
+      expect(requestCanvassers).toHaveBeenCalledWith('peerly-job-1', {
+        date: etDay(0),
+        startTime: '09:00',
+        state: null,
+      })
+    })
+
+    it('400s a same-day approval after the window closed, leaving it reschedulable', async () => {
+      freezeAtEt('21:30')
+      const row = await seedOutreach({
+        date: new Date(),
+        scheduledLocalDate: etDay(0),
+        didState: 'NY',
+      })
+
+      const res = await service.client.post(
+        `/v1/outreach/admin/sms/${row.id}/approve`,
+        { approvedBy: 'cas@goodparty.org' },
+      )
+
+      expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+      expect(JSON.stringify(res.data)).toContain(etDay(0))
+      expect(JSON.stringify(res.data)).toContain('US/Eastern')
+      expect(JSON.stringify(res.data)).toContain('Set a new date')
+      expect(requestCanvassers).not.toHaveBeenCalled()
+      expect(activateJob).not.toHaveBeenCalled()
+      const untouched = await service.prisma.outreach.findFirstOrThrow({
+        where: { id: row.id },
+      })
+      expect(untouched.approvedAt).toBeNull()
+      expect(untouched.canvassRequestedAt).toBeNull()
+
+      const moved = await service.client.patch(
+        `/v1/outreach/admin/sms/${row.id}/date`,
+        {
+          sendAt: addDays(new Date(), 3).toISOString(),
+          scheduledLocalDate: etDay(3),
+          editedBy: 'cas@goodparty.org',
+        },
+      )
+      expect(moved.status).toBe(HttpStatus.OK)
+    })
+
+    it('reads the window close in the send zone, not Eastern', async () => {
+      // 21:30 ET is 18:30 Pacific: closed for a New York send, still open
+      // for a California one on the same day.
+      freezeAtEt('21:30')
+      const eastern = await seedOutreach({
+        date: new Date(),
+        scheduledLocalDate: etDay(0),
+        didState: 'NY',
+      })
+      const pacific = await seedOutreach({
+        projectId: 'peerly-job-2',
+        date: new Date(),
+        scheduledLocalDate: etDay(0),
+        didState: 'CA',
+      })
+
+      const refused = await service.client.post(
+        `/v1/outreach/admin/sms/${eastern.id}/approve`,
+        { approvedBy: 'cas@goodparty.org' },
+      )
+      expect(refused.status).toBe(HttpStatus.BAD_REQUEST)
+
+      const allowed = await service.client.post(
+        `/v1/outreach/admin/sms/${pacific.id}/approve`,
+        { approvedBy: 'cas@goodparty.org' },
+      )
+      expect(allowed.status).toBe(HttpStatus.CREATED)
+      expect(requestCanvassers).toHaveBeenCalledTimes(1)
+      expect(requestCanvassers).toHaveBeenCalledWith('peerly-job-2', {
+        date: etDay(0),
+        startTime: '09:00',
+        state: 'CA',
+      })
+    })
+
+    it('approves a future send day', async () => {
+      const row = await seedOutreach({ scheduledLocalDate: etDay(4) })
+
+      const res = await service.client.post(
+        `/v1/outreach/admin/sms/${row.id}/approve`,
+        { approvedBy: 'cas@goodparty.org' },
+      )
+
+      expect(res.status).toBe(HttpStatus.CREATED)
+      expect(requestCanvassers).toHaveBeenCalledWith('peerly-job-1', {
+        date: etDay(4),
+        startTime: '09:00',
+        state: null,
+      })
+    })
+
     it('400s approving a completed row', async () => {
       const row = await seedOutreach({ status: OutreachStatus.completed })
       const res = await service.client.post(
@@ -622,6 +1141,173 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(again.status).toBe(HttpStatus.CONFLICT)
       expect(requestCanvassers).toHaveBeenCalledTimes(1)
     })
+
+    // Win SMS hold billing (managed flag win_sms_hold_billing): a paid send is
+    // funded by a manual-capture hold that is only money once CAPTURED. The
+    // funding marker is stamped at authorization, so the approve/send gate
+    // reads the committed `captured` state on the OutreachP2pSms satellite
+    // instead — no uncaptured hold can book canvassers. The satellite read is
+    // SATELLITE-gated, not flag-gated: a row with a satellite is held to
+    // `captured` regardless of the flag, and a row with no satellite stays on
+    // the funding-marker gate.
+    describe('hold-billing approve gate', () => {
+      const seedSatellite = (
+        outreachId: number,
+        settleState: P2pSmsSettleState,
+      ) =>
+        service.prisma.outreachP2pSms.create({
+          data: { outreachId, settleState },
+        })
+
+      it('approves a hold-model row once it is captured', async () => {
+        const row = await seedOutreach()
+        await seedSatellite(row.id, P2pSmsSettleState.captured)
+
+        const res = await service.client.post(
+          `/v1/outreach/admin/sms/${row.id}/approve`,
+          { approvedBy: 'cas@goodparty.org' },
+        )
+
+        expect(res.status).toBe(HttpStatus.CREATED)
+        expect(requestCanvassers).toHaveBeenCalledTimes(1)
+        const updated = await service.prisma.outreach.findFirstOrThrow({
+          where: { id: row.id },
+        })
+        expect(updated.canvassRequestedAt).not.toBeNull()
+      })
+
+      it('blocks a hold still being captured and books nothing', async () => {
+        const row = await seedOutreach()
+        await seedSatellite(row.id, P2pSmsSettleState.capturing)
+
+        const res = await service.client.post(
+          `/v1/outreach/admin/sms/${row.id}/approve`,
+          { approvedBy: 'cas@goodparty.org' },
+        )
+
+        expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+        expect(JSON.stringify(res.data)).toContain('still being captured')
+        expect(requestCanvassers).not.toHaveBeenCalled()
+        const untouched = await service.prisma.outreach.findFirstOrThrow({
+          where: { id: row.id },
+        })
+        expect(untouched.approvedAt).toBeNull()
+        expect(untouched.canvassRequestedAt).toBeNull()
+      })
+
+      it('blocks an authorized-but-uncaptured hold and books nothing', async () => {
+        const row = await seedOutreach()
+        await seedSatellite(row.id, P2pSmsSettleState.authorized)
+
+        const res = await service.client.post(
+          `/v1/outreach/admin/sms/${row.id}/approve`,
+          { approvedBy: 'cas@goodparty.org' },
+        )
+
+        expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+        expect(JSON.stringify(res.data)).toContain('has not been captured')
+        expect(requestCanvassers).not.toHaveBeenCalled()
+        const untouched = await service.prisma.outreach.findFirstOrThrow({
+          where: { id: row.id },
+        })
+        expect(untouched.approvedAt).toBeNull()
+      })
+
+      it('blocks a terminal non-send hold (voided)', async () => {
+        const row = await seedOutreach()
+        await seedSatellite(row.id, P2pSmsSettleState.voided)
+
+        const res = await service.client.post(
+          `/v1/outreach/admin/sms/${row.id}/approve`,
+          { approvedBy: 'cas@goodparty.org' },
+        )
+
+        expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+        expect(JSON.stringify(res.data)).toContain('did not complete')
+        expect(requestCanvassers).not.toHaveBeenCalled()
+      })
+
+      it('blocks an uncaptured satellite even with the flag OFF (rollback hole)', async () => {
+        // The kill-switch-as-free-send hazard: the hold was placed with the
+        // flag ON (satellite seeded, stripeCheckoutSessionId stamped at
+        // authorization), then the flag was flipped OFF. A flag-gated read
+        // would skip the satellite, let the funding marker pass, and send an
+        // uncaptured hold for free. The satellite-gated read blocks it.
+        const row = await seedOutreach()
+        await seedSatellite(row.id, P2pSmsSettleState.authorized)
+
+        const res = await service.client.post(
+          `/v1/outreach/admin/sms/${row.id}/approve`,
+          { approvedBy: 'cas@goodparty.org' },
+        )
+
+        expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+        expect(JSON.stringify(res.data)).toContain('has not been captured')
+        expect(requestCanvassers).not.toHaveBeenCalled()
+        const untouched = await service.prisma.outreach.findFirstOrThrow({
+          where: { id: row.id },
+        })
+        expect(untouched.approvedAt).toBeNull()
+      })
+
+      it('approves a captured satellite with the flag OFF (rollback, already settled)', async () => {
+        // A hold captured before the rollback is real money committed — it must
+        // still be approvable with the flag off.
+        const row = await seedOutreach()
+        await seedSatellite(row.id, P2pSmsSettleState.captured)
+
+        const res = await service.client.post(
+          `/v1/outreach/admin/sms/${row.id}/approve`,
+          { approvedBy: 'cas@goodparty.org' },
+        )
+
+        expect(res.status).toBe(HttpStatus.CREATED)
+        expect(requestCanvassers).toHaveBeenCalledTimes(1)
+      })
+
+      it('keeps the funding-marker gate for a non-hold row (no satellite) with the flag off', async () => {
+        // The whole default population: no satellite, flag off — byte-for-byte
+        // the pre-existing funding-marker behavior.
+        const row = await seedOutreach()
+
+        const res = await service.client.post(
+          `/v1/outreach/admin/sms/${row.id}/approve`,
+          { approvedBy: 'cas@goodparty.org' },
+        )
+
+        expect(res.status).toBe(HttpStatus.CREATED)
+        expect(requestCanvassers).toHaveBeenCalledTimes(1)
+      })
+
+      it('keeps the funding-marker gate for a non-hold row (no satellite) with the flag on', async () => {
+        // A free/forgiven send: no satellite, funded by the free marker.
+        const row = await seedOutreach({
+          stripeCheckoutSessionId: null,
+          freePurchaseSessionId: 'free_confirmed_1700000000000',
+        })
+
+        const res = await service.client.post(
+          `/v1/outreach/admin/sms/${row.id}/approve`,
+          { approvedBy: 'cas@goodparty.org' },
+        )
+
+        expect(res.status).toBe(HttpStatus.CREATED)
+        expect(requestCanvassers).toHaveBeenCalledTimes(1)
+      })
+
+      it('still refuses a non-hold row with no funding marker when the flag is on', async () => {
+        const row = await seedOutreach({ stripeCheckoutSessionId: null })
+
+        const res = await service.client.post(
+          `/v1/outreach/admin/sms/${row.id}/approve`,
+          { approvedBy: 'cas@goodparty.org' },
+        )
+
+        expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+        expect(JSON.stringify(res.data)).toContain('no completed purchase')
+        expect(requestCanvassers).not.toHaveBeenCalled()
+      })
+    })
   })
 
   describe('POST /v1/outreach/admin/sms/:id/cancel', () => {
@@ -680,11 +1366,73 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(item.approvalStatus).toBe('canceled')
     })
 
-    it('still refuses to cancel a booked send past its send time', async () => {
+    it('cancels an unbooked row the sweep moved to in_progress on its send day', async () => {
+      // Prod outreach 85286 (2026-10-15): the completion sweep ratchets a
+      // never-approved row to in_progress when its send day begins, and the
+      // console's cancel 400'd on it.
       const row = await seedOutreach({
         stripeCheckoutSessionId: null,
+        status: OutreachStatus.in_progress,
+        date: subDays(new Date(), 1),
+      })
+
+      const res = await service.client.post(
+        `/v1/outreach/admin/sms/${row.id}/cancel`,
+        { canceledBy: 'cas@goodparty.org' },
+      )
+
+      expect(res.status).toBe(HttpStatus.CREATED)
+      expect(res.data.approvalStatus).toBe('canceled')
+      expect(res.data.canceledByAdmin).toBe(true)
+      expect(deleteJob).toHaveBeenCalledWith('peerly-job-1')
+    })
+
+    it('cancels a booked send past its send time and refunds it', async () => {
+      // Staff unbook canvassers through this console, not Peerly, so the
+      // candidate's send-time refusal does not apply to them; the console
+      // warns instead.
+      const stripe = service.app.get(StripeService)
+      const retrieveSession = vi
+        .spyOn(stripe, 'retrieveCheckoutSession')
+        .mockResolvedValue({
+          payment_intent: 'pi_booked_1',
+        } as Awaited<ReturnType<StripeService['retrieveCheckoutSession']>>)
+      const refund = vi
+        .spyOn(stripe, 'refundPaymentIntent')
+        .mockResolvedValue(
+          {} as Awaited<ReturnType<StripeService['refundPaymentIntent']>>,
+        )
+      const row = await seedOutreach({
+        status: OutreachStatus.in_progress,
         date: subDays(new Date(), 1),
         approvedAt: new Date(),
+        canvassRequestedAt: new Date(),
+      })
+
+      const res = await service.client.post(
+        `/v1/outreach/admin/sms/${row.id}/cancel`,
+        { canceledBy: 'cas@goodparty.org' },
+      )
+
+      expect(res.status).toBe(HttpStatus.CREATED)
+      expect(res.data.approvalStatus).toBe('canceled')
+      expect(res.data.canceledByAdmin).toBe(true)
+      expect(deleteJob).toHaveBeenCalledWith('peerly-job-1')
+      expect(retrieveSession).toHaveBeenCalledWith('cs_test_seed')
+      expect(refund).toHaveBeenCalledWith(
+        'pi_booked_1',
+        'outreach-cancel-pi_booked_1',
+      )
+      // No live booking read gates a staff cancel.
+      expect(getJob).not.toHaveBeenCalled()
+    })
+
+    it('still refuses a completed (sent) row', async () => {
+      const row = await seedOutreach({
+        stripeCheckoutSessionId: null,
+        status: OutreachStatus.completed,
+        date: subDays(new Date(), 1),
+        canvassRequestedAt: new Date(),
       })
 
       const res = await service.client.post(
@@ -697,7 +1445,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       const unchanged = await service.prisma.outreach.findFirstOrThrow({
         where: { id: row.id },
       })
-      expect(unchanged.status).toBe(OutreachStatus.pending)
+      expect(unchanged.status).toBe(OutreachStatus.completed)
     })
 
     it('refuses a second cancel via the idempotent early-return', async () => {
@@ -1347,6 +2095,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
     // test uses its OWN projectId for the isolation reason noted above.
     afterEach(() => {
       vi.unstubAllEnvs()
+      vi.useRealTimers()
     })
 
     const statsPayload = (overrides: Partial<{ delivered: number }> = {}) => ({
@@ -1429,6 +2178,9 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       // (findFirst + registrations + owners) — a too-tight margin here
       // races against that latency, not against the cool-off logic itself.
       vi.stubEnv('DETAIL_FAILED_RETRY_COOLDOWN_MS', '300')
+      // Only the clock the cool-off reads is faked, so it is stepped past
+      // rather than waited out while the database keeps real timers.
+      vi.useFakeTimers({ toFake: ['Date'] })
       const row = await seedOutreach({ projectId: 'peerly-job-sf-cooloff' })
       getJobDetailedStats
         .mockReset()
@@ -1447,7 +2199,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       expect(getJobDetailedStats).toHaveBeenCalledTimes(1)
 
       // Past the cool-off — a fresh vendor call is allowed.
-      await new Promise<void>((resolve) => setTimeout(resolve, 600))
+      vi.setSystemTime(Date.now() + 600)
       const afterCooldown = await smsAdmin.getDetail(row.id)
       expect(afterCooldown.stats).toMatchObject({ delivered: 4 })
       expect(getJobDetailedStats).toHaveBeenCalledTimes(2)
@@ -1455,6 +2207,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
 
     it('does not let a late-resolving abandoned read clobber a newer attempt after the outstanding cool-off sweeps it', async () => {
       vi.stubEnv('DETAIL_OUTSTANDING_RETRY_COOLDOWN_MS', '300')
+      vi.useFakeTimers({ toFake: ['Date'] })
       const row = await seedOutreach({
         projectId: 'peerly-job-sf-anticlobber',
       })
@@ -1490,7 +2243,7 @@ describe('CAS SMS console (gp-api admin surface)', () => {
       // STILL unresolved — a genuinely abandoned request, per Peerly's
       // own "no response" guidance. The next call's sweep forgets it and
       // fires a fresh one instead of continuing to share it.
-      await new Promise<void>((resolve) => setTimeout(resolve, 600))
+      vi.setSystemTime(Date.now() + 600)
       const secondCall = smsAdmin.getDetail(row.id)
       await vi.waitFor(() =>
         expect(getJobDetailedStats).toHaveBeenCalledTimes(2),

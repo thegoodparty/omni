@@ -64,6 +64,11 @@ model TcrCompliance {
   peerly10DLCBrandSubmissionKey String?   @unique @map("peerly_10dlc_brand_submission_key")
   peerlyCvVerificationId        String?   @map("peerly_cv_verification_id")
   peerlySubmissionStartedAt     DateTime? @map("peerly_submission_started_at")
+  // When a tcrUnsubmittedUsecaseSweep pass claimed this record's usecase
+  // submission. Committed before the Peerly calls and cleared after them, so
+  // two passes never both mint a CV token and approve. A claim older than
+  // USECASE_SUBMIT_CLAIM_TTL_MINUTES belongs to a pass that died.
+  usecaseSubmitClaimedAt        DateTime? @map("usecase_submit_claimed_at")
 
   // Set when a Peerly Campaign Verify submission fails with the unrecoverable
   // billing/account error ("No payment method available"). Retrying can't fix a
@@ -84,10 +89,10 @@ model TcrCompliance {
   pinDeliveryDestination String?   @map("pin_delivery_destination")
   pinSentDetectedAt      DateTime? @map("pin_sent_detected_at")
 
-  // Marks a row created by the admin "treat as 10DLC approved (internal
-  // testing)" checkbox: status is 'approved' with no Peerly identity, so UI
-  // gates pass but real P2P sends stay blocked. Internal accounts only.
-  internalTestingApprovedAt DateTime? @map("internal_testing_approved_at")
+  // Set when the organization is a staff-created test org (testModeCreatedAt).
+  // Rows with this set are excluded from compliance sweeps, CV polling,
+  // nightly 10DLC reports, and real Peerly submissions.
+  internalTestingAt         DateTime? @map("internal_testing_at")
 
   // Raw string mirrors of the live Peerly CampaignVerify status (`retrieve_cv`)
   // and identity profile status (`getProfile`), stamped by the nightly poll

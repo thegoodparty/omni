@@ -20,7 +20,7 @@ import {
   SlackMessageType,
 } from 'src/vendors/slack/slackService.types'
 import { getPeerlyJobUrl } from 'src/vendors/peerly/utils/peerlyJobUrl.util'
-import { resolveSendWindowTimeZone } from 'src/vendors/peerly/utils/sendWindowTimeZone.util'
+import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
 import { formatScheduledSend } from '../util/scheduledSendLabel.util'
 import {
   AudienceSlackBlock,
@@ -137,6 +137,30 @@ export class OutreachNotificationService {
   }
 
   /**
+   * The candidate-edit notice: the same block set under its own header, so
+   * the team sees that a text waiting for review changed under them.
+   * Best-effort: a Slack failure never fails an edit Peerly already took.
+   */
+  async notifyEdited(params: NotifySuccessParams): Promise<void> {
+    const { campaign, outreach } = params
+    if (!shouldNotifyCAS(outreach.outreachType)) return
+    try {
+      await this.slack.message(
+        await this.buildCampaignBlocks(
+          params,
+          '✏️ P2P Campaign Edited by Candidate',
+        ),
+        TARGET_CHANNEL,
+      )
+    } catch (err) {
+      this.logger.error(
+        { err, outreachId: outreach.id, campaignId: campaign.id },
+        'CAS candidate edit Slack message failed',
+      )
+    }
+  }
+
+  /**
    * The cancel notice (CAS request 2026-09-09): the same block set under a
    * canceled header naming who ended it — a canceled submission otherwise
    * vanishes from the channel's narrative and the team chases where it
@@ -240,6 +264,68 @@ export class OutreachNotificationService {
     )
   }
 
+  /**
+   * Alert CAS when a robocall is past its scheduled date and still has not
+   * dialed — failure-mode-agnostic, so it surfaces a silent tail (a stuck
+   * staged/authorized run) no settle-state-specific sweep catches. Carries the
+   * campaign/outreach id, the scheduled date, how overdue it is, and the current
+   * settle state so ops can triage without a DB read. Best-effort.
+   */
+  async notifyRobocallOverdue(
+    campaignSlug: string,
+    outreachId: number,
+    scheduledLabel: string,
+    overdueLabel: string,
+    settleState: string,
+  ): Promise<void> {
+    await this.postRobocallLine(
+      `🚨 Robocall overdue — ${campaignSlug} · outreach #${outreachId} · ` +
+        `scheduled ${scheduledLabel}, ~${overdueLabel} overdue and still not ` +
+        `dialed (state: ${settleState}). Needs manual review.`,
+      outreachId,
+    )
+  }
+
+  /**
+   * Proactively warn CAS when the serial send queue's backlog is projected to
+   * push a robocall past its scheduled DAY — before it is actually late (that
+   * is `notifyRobocallOverdue`). Carries the campaign/outreach id, the scheduled
+   * day, and the projected dial day so ops can act (split a big list, reschedule,
+   * or raise the dial rate) while there is still time. Best-effort.
+   */
+  async notifyRobocallBacklogDelayed(
+    campaignSlug: string,
+    outreachId: number,
+    scheduledLabel: string,
+    projectedLabel: string,
+  ): Promise<void> {
+    await this.postRobocallLine(
+      `⏳ Robocall backlog — ${campaignSlug} · outreach #${outreachId} · ` +
+        `scheduled ${scheduledLabel} but the send queue won't reach it until ` +
+        `~${projectedLabel}. The backlog will push it past its day; consider ` +
+        `rescheduling or splitting a large list.`,
+      outreachId,
+    )
+  }
+
+  /**
+   * Notify CAS when a robocall is canceled before it dials (CAS request: the
+   * monitoring team wants cancels surfaced the way sends and completions are).
+   * Names who ended it — staff vs the candidate — so a canceled run doesn't
+   * silently vanish from the channel's narrative. Best-effort.
+   */
+  async notifyRobocallCanceled(
+    campaignSlug: string,
+    outreachId: number,
+    canceledByAdmin: boolean,
+  ): Promise<void> {
+    await this.postRobocallLine(
+      `🚫 Robocall canceled (by ${canceledByAdmin ? 'staff' : 'candidate'}) — ` +
+        `${campaignSlug} · outreach #${outreachId}`,
+      outreachId,
+    )
+  }
+
   private async postRobocallLine(
     text: string,
     outreachId: number,
@@ -281,16 +367,7 @@ export class OutreachNotificationService {
         )
       : {}
 
-    const { aiContent = {} } = campaign
-    // For new P2P records, outreach.script holds resolved content. For legacy
-    // records, look up the key in aiContent.
-    const aiGeneratedScriptContent =
-      typeof outreach.script === 'string'
-        ? aiContent[outreach.script]?.content
-        : undefined
-    const script = turndownService.turndown(
-      sanitizeHtml(aiGeneratedScriptContent || outreach.script || ''),
-    )
+    const script = turndownService.turndown(sanitizeHtml(outreach.script || ''))
 
     const voterFileUrl = this.buildVoterFileUrl({
       audience,

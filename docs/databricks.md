@@ -27,6 +27,16 @@ with 460+ models, and the results land here and get written back to the Postgres
 databases. If you need to change what a table contains or add one, that work happens
 in `gp-data-platform`, not here. This repo only _reads_ Databricks.
 
+### gp-api Postgres, live (Lakehouse Federation)
+
+The foreign catalogs `gp_api_pg_dev` and `gp_api_pg` read gp-api's Aurora
+database live, as the read-only Postgres role `databricks_federation`. Serverless
+warehouses reach Aurora through an internet-facing NLB, allowlisted to
+Databricks' us-west-2 ranges, and an RDS Proxy, both created by gp-api's
+Pulumi. Access is through the readers groups `gp_api_pg_dev_readers` and
+`gp_api_pg_readers`. Setup, access and failure modes:
+`packages/gp-api/deploy/databricks/federation/README.md`.
+
 ## Access — use the CLI
 
 The Databricks CLI authenticates with OAuth (browser login, token stored in your OS
@@ -80,8 +90,8 @@ Application code does **not** use the CLI. It connects with the SQL connector us
 credentials from the environment. Two consumers exist today:
 
 - **gp-api** — `packages/gp-api/src/llm/tools/databricksConnection.ts` resolves the
-  connection from env and powers the `queryDatabricks` / `queryConstituentData` /
-  `districtInsights` LLM tools. It prefers OAuth **M2M** (`DATABRICKS_CLIENT_ID` +
+  connection from env and powers the `queryConstituentData` / `districtInsights`
+  LLM tools. It prefers OAuth **M2M** (`DATABRICKS_CLIENT_ID` +
   `DATABRICKS_CLIENT_SECRET`) and falls back to a PAT (`DATABRICKS_API_KEY`); the
   tool stays unregistered if neither host/path nor a usable credential is set.
 - **runbooks** — `packages/runbooks/scripts/python/databricks_query.py` uses a PAT.
@@ -118,8 +128,13 @@ The voter-data identity takes no hostname: there is one workspace, so
 `peopleDbx.config.ts` holds it as a constant. It keeps the warehouse in env so
 dev and prod can run on separate compute, and so moving off a saturated
 warehouse is a secret update and a task cycle rather than a deploy. It reads
-`mart_gp_api.gp_api_voters` and `gp_api_district_census_stats`, and is
-deliberately not interchangeable with the two agent identities above.
+`mart_gp_api.gp_api_voters` (or `gp_api_constituents`) and the census marts:
+`gp_api_district_census_stats` (2020 district population),
+`gp_api_district_census_demographics` (ACS 2024 5-year counts per district,
+plus one `State` row per state) and `gp_api_block_group_census_demographics`
+(the same per block group, with MOEs and medians, joined on the people
+tables' `Census_Block_Group_Geoid`). It is deliberately not interchangeable
+with the two agent identities above.
 
 Read the mart, never the `dbt` models underneath it. The data is the same, but
 the access is not: `mart_gp_api` carries a schema-scoped `SELECT` for the
@@ -128,10 +143,11 @@ rebuild performs. Table-level grants on the `dbt` objects do not -- they were
 granted directly once and silently vanished, taking every voter read with them.
 
 Scoping a voter read needs the district's `type`, `name`, and `state`, and those
-come from **election-api**, which owns that table. Resolving it from the
-warehouse instead put a keyed single-row lookup at the head of every read, for a
-p90 an order of magnitude worse than the HTTP hop. The result is memoized per
-process, so it is one hop per district per task.
+come from the **election database**, which owns that table (gp-api reads it in
+process, `src/electionDb/`). Resolving it from the warehouse instead put a keyed
+single-row lookup at the head of every read, for a p90 an order of magnitude
+worse than the database read. The result is memoized per process, so it is one
+read per district per task.
 
 The hostname and HTTP path are workspace identifiers, not secrets. The credentials
 are — never commit them; pull service-principal secrets from the deployment env, not

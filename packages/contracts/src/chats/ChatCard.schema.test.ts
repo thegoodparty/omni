@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { ChatCardSchema, OutreachProposalSchema } from './ChatCard.schema'
+import {
+  isReportBackMessage,
+  reportBackMessage,
+  ChatCardSchema,
+  isToolRefusal,
+  OutreachProposalSchema,
+} from './ChatCard.schema'
 import { MAX_LIST_SAMPLE_SIZE } from '../people/ListSample.schema'
 
 const proposal = {
@@ -40,6 +46,19 @@ describe('OutreachProposalSchema', () => {
     })
   })
 
+  it('carries an optional send date and refuses a malformed one', () => {
+    expect(OutreachProposalSchema.parse(proposal)).not.toHaveProperty(
+      'sendDate',
+    )
+    expect(
+      OutreachProposalSchema.parse({ ...proposal, sendDate: '2026-10-05' }),
+    ).toMatchObject({ sendDate: '2026-10-05' })
+    expect(
+      OutreachProposalSchema.safeParse({ ...proposal, sendDate: 'Oct 5' })
+        .success,
+    ).toBe(false)
+  })
+
   it('refuses a sample past what one draw can hold', () => {
     expect(
       OutreachProposalSchema.safeParse({
@@ -54,5 +73,27 @@ describe('OutreachProposalSchema', () => {
       OutreachProposalSchema.safeParse({ ...proposal, assumedReplyRate: 2.5 })
         .success,
     ).toBe(false)
+  })
+})
+
+describe('isReportBackMessage', () => {
+  it("knows the app's report back turn, and only that", () => {
+    expect(isReportBackMessage(reportBackMessage(77))).toBe(true)
+    expect(isReportBackMessage('[Report back] what did people say?')).toBe(
+      false,
+    )
+    expect(isReportBackMessage('[Report back] tell me about outreach:77')).toBe(
+      false,
+    )
+  })
+})
+
+describe('isToolRefusal', () => {
+  it('reads an error result as a refusal and anything else as not', () => {
+    expect(isToolRefusal({ error: 'Count again.' })).toBe(true)
+    expect(isToolRefusal({ presented: true })).toBe(false)
+    expect(isToolRefusal({ error: { code: 1 } })).toBe(false)
+    expect(isToolRefusal(null)).toBe(false)
+    expect(isToolRefusal('error')).toBe(false)
   })
 })

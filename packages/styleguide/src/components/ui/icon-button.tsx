@@ -24,6 +24,8 @@ const iconButtonVariants = cva(
           'bg-transparent border-tertiary-dark text-tertiary-dark hover:bg-tertiary-dark/5 focus-visible:ring-[3px]',
         ghost:
           'bg-transparent border-transparent text-tertiary-dark hover:bg-tertiary-dark/5 focus-visible:ring-[3px]',
+        ghostMuted:
+          'bg-transparent border-transparent text-muted-foreground hover:bg-tertiary-dark/5 focus-visible:ring-[3px]',
         link: 'bg-transparent text-link border-transparent underline underline-offset-4 hover:text-link/80',
         neutral:
           'bg-tertiary-light text-tertiary-dark border-transparent hover:bg-tertiary-light/80',
@@ -50,6 +52,14 @@ interface IconButtonProps
   loading?: boolean
 }
 
+/**
+ * Give it an aria-label and wrap it in a Tooltip that names the action. Only a
+ * close × skips the tooltip. Beside Button `ghostMuted` tools (the mic next to
+ * Improve with AI), use `ghostMuted` so the row reads as one muted set.
+ *
+ * @summary Use for a round, icon-only action in tight spots, like edit, more or
+ * close. For an action with a text label, use Button.
+ */
 const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
   (
     {

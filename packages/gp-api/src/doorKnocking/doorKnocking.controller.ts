@@ -34,6 +34,7 @@ import {
   DoorKnockingArchiveRequest,
   DoorKnockingArchiveRequestSchema,
   DoorKnockingRoutePayloadSchema,
+  DoorKnockingCampaignResultsSchema,
   DoorKnockingTurfSchema,
   UpdateDoorKnockingTurf,
   UpdateDoorKnockingTurfSchema,
@@ -57,6 +58,7 @@ import {
   User,
 } from '../generated/prisma'
 import { DoorKnockingTurfService } from './services/doorKnockingTurf.service'
+import { DoorKnockingCampaignResultsService } from './services/doorKnockingCampaignResults.service'
 import { DoorKnockingCreateService } from './services/doorKnockingCreate.service'
 import { DoorKnockingServeService } from './services/doorKnockingServe.service'
 import { DoorKnockingInteractionService } from './services/doorKnockingInteraction.service'
@@ -77,7 +79,7 @@ import {
 // EXCEPT the two suppression writes below and the three reads the create flow
 // needs before its one paid write (GET turfs, GET pack, POST audience-check).
 // Those are open so a free campaign can draw and shape a list behind
-// outreach-pro-gating-v2's in-flow gate; the two writes that spend real
+// the outreach in-flow gate; the two writes that spend real
 // Geoapify routing credits — POST turfs and POST turfs/:id/route — and every
 // read that returns a person's address stay gated.
 //
@@ -93,6 +95,7 @@ import {
 export class DoorKnockingController {
   constructor(
     private readonly turfService: DoorKnockingTurfService,
+    private readonly campaignResults: DoorKnockingCampaignResultsService,
     private readonly createService: DoorKnockingCreateService,
     private readonly serveService: DoorKnockingServeService,
     private readonly interactionService: DoorKnockingInteractionService,
@@ -122,6 +125,7 @@ export class DoorKnockingController {
     input: CreateDoorKnockingTurf,
   ) {
     await this.contacts.assertProAccess(organization)
+    const { proposalKey, ...turf } = input
     return this.createService.create(
       organization,
       campaign
@@ -130,8 +134,9 @@ export class DoorKnockingController {
             organizationSlug: campaign.organizationSlug,
           }
         : { campaignId: null, organizationSlug: organization.slug },
-      input,
+      turf,
       user.id,
+      proposalKey !== undefined ? { proposalKey } : {},
     )
   }
 
@@ -257,6 +262,18 @@ export class DoorKnockingController {
   ) {
     await this.contacts.assertProAccess(organization)
     return this.turfService.listCampaign(anchorId, organization.slug)
+  }
+
+  // The campaign's outcomes across every turf, for the history drawer and row.
+  @Get('campaigns/:anchorId/results')
+  @UseOrganization()
+  @ResponseSchema(DoorKnockingCampaignResultsSchema)
+  async campaignResultsFor(
+    @Param('anchorId', ParseIntPipe) anchorId: number,
+    @ReqOrganization() organization: Organization,
+  ) {
+    await this.contacts.assertProAccess(organization)
+    return this.campaignResults.forCampaign(anchorId, organization.slug)
   }
 
   @Put('turfs/:id')
@@ -453,7 +470,7 @@ export class DoorKnockingController {
     })
   }
 
-  // The draw step's address list (ADR 0010). A read of voter data, so it is
+  // The draw step's address list. A read of voter data, so it is
   // Pro-gated with the rest — the two holes below are instructions about a
   // door, and this is neither. A POST because the shape and the filter draft
   // are a body, not a query string; nothing is written and no vendor credit
@@ -476,7 +493,7 @@ export class DoorKnockingController {
   // nothing is written and no vendor credit is spent.
   //
   // The cost difference between the two is the point. address-preview buys a
-  // people-db scan and ADR 0010 made it explicit for that reason; this
+  // people-db scan and is an explicit request for that reason; this
   // resolves person-id sets out of our own tables and buys nothing, which is
   // what lets it fire on every list pick rather than on a button.
   //
@@ -510,7 +527,8 @@ export class DoorKnockingController {
     return this.interactionService.record(organization, user.id, input, role)
   }
 
-  // ADR 0007, and the first of the two deliberate holes in the Pro gate above.
+  // Do-not-knock, and the first of the two deliberate holes in the Pro gate
+  // above.
   // Deliberately not the CRM's PATCH /contacts/:personId/status, which is
   // Pro-gated — a candidate who cannot honor "don't come back" is worse than
   // one who never had the button, so suppression outlives the entitlement: if
@@ -535,7 +553,7 @@ export class DoorKnockingController {
     )
   }
 
-  // ADR 0008, and the second hole. Ungated for the same reason as
+  // Not-a-voter reason, and the second hole. Ungated for the same reason as
   // do-not-knock: the reason a door is wrong is worth capturing from whoever
   // is standing at it, and "moved" / "deceased" suppress future evaluation the
   // same way a refusal does. Both are instructions about a door rather than

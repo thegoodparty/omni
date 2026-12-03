@@ -8,53 +8,79 @@ event card and "What's next" are the explorer's, so an improvement to any of the
 on both pages from one change. What only the map has is `map.js` and `map.css` here,
 passed in as page parts (see shared/partials.py).
 
-Two inputs, both refreshed by the governance run. The explorer snapshot, whole: the map
+One input, refreshed by the governance run: the explorer snapshot, whole. The map
 searches every event the explorer does, and each step's status, volume and route come
-from the same rows its cards render. And `event_anchors.json`, for the one fact the
-snapshot does not carry: whether an event has an anchor record, and what kind.
+from the same rows its cards render. The build also reads the app's own code, twice:
+the area list from productMap.ts, and each drawn flow's steps through the drift guard
+(drift.py, sources.json), so a drawing whose flow has changed is marked on the page.
 
 Deliberately dependency-free, like the other two builds: a bare interpreter, no
 credentials, no network.
 """
 import json
+import re
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "shared"))
+sys.path.insert(0, str(HERE))
 from partials import inline, inline_payload  # noqa: E402
 
-EXPLORER = HERE.parents[2] / "prototypes/app/p/analytics-event-explorer"
-ANCHORS = HERE.parents[1] / "scripts/python/instrumentation_data/event_anchors.json"
+import drift  # noqa: E402
+
+EXPLORER = HERE.parent / "event-explorer"
+REPO = HERE.parents[3]
+# The app's own list of dashboard areas. CI fails a PR that adds a nav tab without
+# an entry here, so releases keep it current; the map takes its areas from it.
+PRODUCT_MAP_TS = (
+    HERE.parents[2] / "gp-api/src/chats/general/product-knowledge/productMap.ts"
+)
+AREA_BLOCKS = ("WIN_AREAS", "SERVE_AREAS", "CROSS_PRODUCT_AREAS", "SHARED_AREAS")
+_STR = r"'((?:[^'\\]|\\.)*)'"
 
 
-def anchor_state(record) -> str:
-    """ok | none | nosite | noroute, for the map's anchor tag.
+def product_areas(ts: str) -> list[dict]:
+    """Each area's name, path and modes, read from productMap.ts.
 
-    Any anchor that has not been dismissed counts, including ones still under review: the
-    tag answers "is there a record of where this fires", and an open record is one. The
-    kind is read from the record's own `url`, which says "n/a (...)" when there is no route
-    and names the reason. Checked against all 105 hand-seeded rows it replaced: 105 agree.
+    A regex read, not a TypeScript parse, so the build stays dependency-free. It
+    raises rather than returning a short list, because an empty map looks like a
+    product with no areas instead of a broken build.
     """
-    if not record or record.get("disposition") == "dismissed":
-        return "none"
-    url = (record.get("url") or "").lower()
-    if url.startswith("n/a"):
-        return "nosite" if any(w in url for w in ("call site", "dynamic", "dispatch")) else "noroute"
-    return "ok"
+    areas = []
+    for block in AREA_BLOCKS:
+        m = re.search(rf"^const {block}: ProductArea\[\] = \[\n(.*?)^\]", ts, re.S | re.M)
+        if not m:
+            raise ValueError(f"productMap.ts: no {block} array")
+        for obj in re.split(r"^  \{\n", m.group(1), flags=re.M)[1:]:
+            name = re.search(rf"^    name: {_STR},$", obj, re.M)
+            path = re.search(rf"^    path: {_STR},$", obj, re.M)
+            modes = re.search(r"^    modes: \[([^\]]*)\],$", obj, re.M)
+            if not (name and path and modes):
+                raise ValueError(f"productMap.ts: an area in {block} lacks name, path or modes")
+            if re.search(r"^    aliasOf:", obj, re.M):
+                continue
+            areas.append(
+                {
+                    "name": name.group(1).replace("\\'", "'"),
+                    "path": path.group(1).replace("\\'", "'"),
+                    "modes": re.findall(r"'(win|serve)'", modes.group(1)),
+                }
+            )
+    if len(areas) < 10:
+        raise ValueError(f"productMap.ts: only {len(areas)} areas read; the parser has drifted")
+    return areas
 
 
 def build() -> Path:
     doc = json.loads((EXPLORER / "data" / "event-explorer.json").read_text())
-    anchors = json.loads(ANCHORS.read_text())
     doc["page"] = "map"
-    doc["map"] = {
-        "anchor_state": {
-            e["event_type"]: anchor_state(anchors.get(e["event_type"])) for e in doc["events"]
-        }
-    }
+    doc["product_areas"] = product_areas(PRODUCT_MAP_TS.read_text())
+    doc["map_drift"] = drift.check_all(
+        REPO, json.loads((HERE / "sources.json").read_text()), (HERE / "map.js").read_text()
+    )
     html = inline(
-        (EXPLORER / "standalone" / "template.html").read_text(),
+        (EXPLORER / "template.html").read_text(),
         {
             "__PAGE_TITLE__": "Product map",
             "/* __MAP_CSS__ */": (HERE / "map.css").read_text(),
@@ -66,6 +92,8 @@ def build() -> Path:
     out.write_text(html)
     print(f"wrote {out}  ({out.stat().st_size / 1024:.0f} KB)")
     print(f"  snapshot {(doc.get('refreshed_at') or '')[:10]}: {len(doc['events'])} events")
+    changed = sorted(n for n, r in doc["map_drift"].items() if r["changed"])
+    print(f"  {len(changed)} drawn flows changed since drawn: {', '.join(changed) or 'none'}")
     return out
 
 

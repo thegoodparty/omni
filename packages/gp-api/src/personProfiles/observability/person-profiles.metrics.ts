@@ -191,7 +191,7 @@ export type CompletionRequestContactGapResult =
  *  - live:        district resolved and cells returned
  *  - empty:       district resolved but upstream had no cells (low/no coverage)
  *  - no_district: person mapped to no L2 district (no map rendered)
- *  - error:       upstream (election-api / people-api) failure
+ *  - error:       the election-db read failed
  */
 export type VoterDensityResult = 'live' | 'empty' | 'no_district' | 'error'
 
@@ -236,6 +236,17 @@ export function recordProfileMutation(action: ProfileMutation): void {
     mutationCounter.add(1, { action, environment: environment() })
   } catch (error) {
     logger.error('Failed to record profile mutation metric', error)
+  }
+}
+
+// Start both series at 0; increase() misses a series whose first sample is 1.
+if (isOtelEnabled()) {
+  try {
+    for (const result of ['success', 'failed'] as const) {
+      revalidationCounter.add(0, { result, environment: environment() })
+    }
+  } catch (error) {
+    logger.error('Failed to seed revalidation metric', error)
   }
 }
 

@@ -4,7 +4,16 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common'
+import {
+  type GeoJsonShape,
+  type GeoShapeLabels,
+  ROBOCALL_FREE_OFFER_VARIANT,
+  shapePartCount,
+} from '@goodparty_org/contracts'
+import { omit } from 'es-toolkit'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
+import { UNSENT_OUTREACH_STATUSES } from '@/outreach/util/unsentOutreachStatuses.util'
+import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
 import { ActivityCondition } from '@/shared/schemas/activityCondition.schema'
 import { findEquivalentFilter } from '@/recommendedLists/recommendedListsDedupe.util'
 import {
@@ -15,16 +24,25 @@ import {
   VoterFileFilter,
 } from '../../generated/prisma'
 import { savedFilterBlockedForElectedOffice } from '@/contacts/utils/voterFileFilter.utils'
+import {
+  isUndrawnSample,
+  UNDRAWN_SAMPLE_WHERE,
+} from '@/priorities/util/roundTwo.util'
 import { VoterFileFilterGeoService } from './voterFileFilterGeo.service'
 import { VoterFileFilterSampleService } from './voterFileFilterSample.service'
 import { CreateVoterFileFilterSchema } from '../schemas/CreateVoterFileFilterSchema'
 import { UpdateVoterFileFilterSchema } from '../schemas/UpdateVoterFileFilterSchema'
+import { MAX_RESOLVED_ID_SET_SIZE } from 'src/contactInteraction/resolvedIdSetCap.const'
 
 // Exported so the assistant's saved-filter tool can recognize this exact
 // business-rule rejection (and suggest the Pro upgrade) without duplicating
 // the string. Thrown as a ForbiddenException (403) like every other pro gate
 // — see PRO_FILTERING_REQUIRED_MESSAGE in contacts.service.ts.
 export const FILTER_PRO_REQUIRED_MESSAGE = 'Campaign is not pro'
+
+// A drawn boundary can freeze tens of thousands of member rows inside the
+// transaction; Prisma's 5s default expired mid-write and surfaced as a 503.
+const FILTER_WRITE_TRANSACTION_OPTIONS = { timeout: 30_000, maxWait: 10_000 }
 
 const ACTIVITY_CONDITIONS_INCLUDE = {
   activityConditions: true,
@@ -34,6 +52,30 @@ type VoterFileFilterWithConditions = Prisma.VoterFileFilterGetPayload<{
   include: typeof ACTIVITY_CONDITIONS_INCLUDE
 }>
 
+// Labels are joined to the boundary's parts by index, so a set that does not
+// line up with the shape it arrives with would name the wrong parts.
+const assertShapeLabelsMatch = (
+  geoPoly: GeoJsonShape | null | undefined,
+  geoPolyLabels: GeoShapeLabels | null | undefined,
+) => {
+  if (geoPolyLabels === undefined) return
+  // Even a null is refused without `geoPoly`: the names are only written
+  // beside it, so an update clearing them alone would be a 200 that wrote
+  // nothing.
+  if (geoPoly === undefined || (geoPolyLabels && !geoPoly)) {
+    throw new BadRequestException(
+      'Shape names can only be saved with the boundary they describe',
+    )
+  }
+  if (
+    geoPolyLabels &&
+    geoPoly &&
+    geoPolyLabels.length !== shapePartCount(geoPoly)
+  ) {
+    throw new BadRequestException('Each drawn shape needs exactly one name')
+  }
+}
+
 const toActivityConditionCreateInput = (
   conditions: ActivityCondition[],
 ): Prisma.VoterFileFilterActivityConditionUncheckedCreateWithoutVoterFileFilterInput[] =>
@@ -42,6 +84,20 @@ const toActivityConditionCreateInput = (
     outreachId,
     actions,
   }))
+
+const OUTREACH_HISTORY_ORDER: Prisma.OutreachOrderByWithRelationInput[] = [
+  { date: { sort: Prisma.SortOrder.desc, nulls: Prisma.NullsOrder.last } },
+  { createdAt: Prisma.SortOrder.desc },
+]
+
+const OUTREACH_HISTORY_SELECT = {
+  id: true,
+  name: true,
+  outreachType: true,
+  status: true,
+  date: true,
+  createdAt: true,
+} satisfies Prisma.OutreachSelect
 
 @Injectable()
 export class VoterFileFilterService extends createPrismaBase(
@@ -59,6 +115,24 @@ export class VoterFileFilterService extends createPrismaBase(
     private readonly sampleMembers: VoterFileFilterSampleService,
   ) {
     super()
+  }
+
+  // Everyone these uploads' rows point at, in this organization only, so a
+  // list naming another organization's upload holds nobody from it. One past
+  // the cap is enough for the caller to refuse an oversized selection.
+  async contactUploadPersonIds(
+    organizationSlug: string,
+    contactUploadIds: string[],
+  ): Promise<string[]> {
+    const rows = await this.client.$queryRaw<{ personId: string }[]>`
+      SELECT DISTINCT person_id AS "personId"
+      FROM contact_upload_match
+      WHERE upload_id = ANY(${contactUploadIds})
+        AND organization_slug = ${organizationSlug}
+        AND person_id IS NOT NULL
+      LIMIT ${MAX_RESOLVED_ID_SET_SIZE + 1}
+    `
+    return rows.map(({ personId }) => personId)
   }
 
   private async validateActivityConditions(
@@ -141,6 +215,11 @@ export class VoterFileFilterService extends createPrismaBase(
     const existing = await this.model.findFirst({
       where: { id, organizationSlug },
     })
+    if (isUndrawnSample(existing ?? null)) {
+      throw new ConflictException(
+        "This list holds your follow-up text and can't be changed or deleted.",
+      )
+    }
     if (existing?.firstUsedForOutreachAt) {
       throw new ConflictException(
         'This list has already been used for outreach and is locked from ' +
@@ -161,8 +240,24 @@ export class VoterFileFilterService extends createPrismaBase(
     // bigger than itself comes back as.
     sampleMemberIds?: string[] | null,
   ): Promise<VoterFileFilterWithConditions> {
-    const { activityConditions, recommendedFilter, geoPoly, sample, ...rest } =
-      data
+    const {
+      activityConditions,
+      recommendedFilter,
+      geoPoly,
+      geoPolyLabels,
+      sample,
+      ...rest
+    } = data
+    assertShapeLabelsMatch(geoPoly, geoPolyLabels)
+
+    // A card pressed twice, or pressed again after a reload, is one list.
+    if (rest.proposalKey) {
+      const existing = await this.findByProposalKeyAndOrganizationSlug(
+        rest.proposalKey,
+        organizationSlug,
+      )
+      if (existing) return existing
+    }
 
     if (activityConditions?.length) {
       await this.validateActivityConditions(
@@ -181,17 +276,26 @@ export class VoterFileFilterService extends createPrismaBase(
       ? findEquivalentFilter(rest, [{ ...recommendedFilter, id: -1 }]) === null
       : null
 
-    return this.client.$transaction(async (tx) => {
+    const write = this.client.$transaction(async (tx) => {
       const created = await tx.voterFileFilter.create({
         data: {
           organizationSlug,
           ...rest,
           recommendedModified,
+          // The free robocall offer's list is locked from the start: the
+          // run re-resolves the list at authorize and at staging, so an
+          // edit after the code was applied would widen a paid-for call
+          // past the treatment precincts. Duplicating it makes an
+          // ordinary list that gets no code.
+          ...(rest.recommendedVariant === ROBOCALL_FREE_OFFER_VARIANT
+            ? { firstUsedForOutreachAt: new Date() }
+            : {}),
           // A nullable Json column clears with Prisma.DbNull; a plain null
           // would be read as the JSON value `null` instead of no value.
           ...(geoPoly === undefined
             ? {}
             : { geoPoly: geoPoly ?? Prisma.DbNull }),
+          ...(geoPoly && geoPolyLabels ? { geoPolyLabels } : {}),
           ...(geoMemberIds ? { geoMembersResolvedAt: new Date() } : {}),
           ...(sample && sampleMemberIds
             ? { sampleSize: sample.size, sampledAt: new Date() }
@@ -213,7 +317,23 @@ export class VoterFileFilterService extends createPrismaBase(
         await this.sampleMembers.writeMembers(tx, created.id, sampleMemberIds)
       }
       return created
-    })
+    }, FILTER_WRITE_TRANSACTION_OPTIONS)
+    if (!rest.proposalKey) return write
+    // Two presses of one card can both miss the read above, from two tabs or
+    // a reload racing the first press. The loser trips the unique key; the
+    // winner's list exists by then, and it is the answer to both.
+    const { proposalKey } = rest
+    try {
+      return await write
+    } catch (error) {
+      if (!isUniqueConstraintError(error)) throw error
+      const winner = await this.findByProposalKeyAndOrganizationSlug(
+        proposalKey,
+        organizationSlug,
+      )
+      if (!winner) throw error
+      return winner
+    }
   }
 
   async update(
@@ -236,7 +356,7 @@ export class VoterFileFilterService extends createPrismaBase(
     slug: string,
   ): Promise<VoterFileFilterWithConditions[]> {
     return this.model.findMany({
-      where: { organizationSlug: slug },
+      where: { organizationSlug: slug, NOT: UNDRAWN_SAMPLE_WHERE },
       orderBy: { name: 'asc' },
       include: ACTIVITY_CONDITIONS_INCLUDE,
     })
@@ -263,7 +383,7 @@ export class VoterFileFilterService extends createPrismaBase(
     limit: number,
   ): Promise<VoterFileFilterWithConditions[]> {
     return this.model.findMany({
-      where: { organizationSlug },
+      where: { organizationSlug, NOT: UNDRAWN_SAMPLE_WHERE },
       orderBy: { createdAt: Prisma.SortOrder.desc },
       take: limit,
       include: ACTIVITY_CONDITIONS_INCLUDE,
@@ -275,7 +395,9 @@ export class VoterFileFilterService extends createPrismaBase(
   // length alone can't tell a genuinely-truncated org apart from one sitting
   // exactly at the fetch limit.
   countByOrganizationSlug(organizationSlug: string): Promise<number> {
-    return this.model.count({ where: { organizationSlug } })
+    return this.model.count({
+      where: { organizationSlug, NOT: UNDRAWN_SAMPLE_WHERE },
+    })
   }
 
   findByIdAndOrganizationSlug(
@@ -288,6 +410,68 @@ export class VoterFileFilterService extends createPrismaBase(
     })
   }
 
+  // A copy of `source` to hold a sample of `sampleSize` drawn later: a
+  // `sampleSize` with no `sampledAt` and no members, which resolves to
+  // nobody until the draw writes them. The source list is left alone, so a
+  // list the official saved for other sends never changes under them.
+  async createUndrawnSampleOf(
+    tx: Prisma.TransactionClient,
+    source: VoterFileFilterWithConditions,
+    sampleSize: number,
+    name: string,
+  ): Promise<VoterFileFilter> {
+    const geoMembers = await tx.voterFileFilterGeoMember.findMany({
+      where: { voterFileFilterId: source.id },
+      select: { personId: true },
+    })
+    const columns = omit(source, [
+      'id',
+      'createdAt',
+      'updatedAt',
+      'name',
+      'proposalKey',
+      'firstUsedForOutreachAt',
+      'sampleSize',
+      'sampledAt',
+      'geoPoly',
+      'geoPolyLabels',
+      'recommendedVariant',
+      'recommendedChannel',
+      'recommendedIntent',
+      'recommendedModified',
+      'activityConditions',
+    ])
+    return tx.voterFileFilter.create({
+      data: {
+        ...columns,
+        name,
+        sampleSize,
+        geoPoly: source.geoPoly ?? Prisma.DbNull,
+        geoPolyLabels: source.geoPolyLabels ?? Prisma.DbNull,
+        activityConditions: {
+          create: source.activityConditions.map(
+            ({ outreachType, outreachId, actions }) => ({
+              outreachType,
+              outreachId,
+              actions,
+            }),
+          ),
+        },
+        geoMembers: { createMany: { data: geoMembers } },
+      },
+    })
+  }
+
+  findByProposalKeyAndOrganizationSlug(
+    proposalKey: string,
+    organizationSlug: string,
+  ): Promise<VoterFileFilterWithConditions | null> {
+    return this.findFirst({
+      where: { proposalKey, organizationSlug },
+      include: ACTIVITY_CONDITIONS_INCLUDE,
+    })
+  }
+
   async updateByIdAndOrganizationSlug(
     id: number,
     organizationSlug: string,
@@ -296,7 +480,8 @@ export class VoterFileFilterService extends createPrismaBase(
   ): Promise<VoterFileFilterWithConditions> {
     await this.assertNotLocked(id, organizationSlug)
 
-    const { activityConditions, geoPoly, ...rest } = data
+    const { activityConditions, geoPoly, geoPolyLabels, ...rest } = data
+    assertShapeLabelsMatch(geoPoly, geoPolyLabels)
 
     if (activityConditions?.length) {
       await this.validateActivityConditions(
@@ -342,12 +527,16 @@ export class VoterFileFilterService extends createPrismaBase(
             ? {}
             : {
                 geoPoly: geoPoly ?? Prisma.DbNull,
+                // A reshaped boundary without labels drops the old ones:
+                // they were joined to parts by index, and the parts moved.
+                geoPolyLabels:
+                  geoPoly && geoPolyLabels ? geoPolyLabels : Prisma.DbNull,
                 geoMembersResolvedAt: geoPoly === null ? null : new Date(),
               }),
         },
         include: ACTIVITY_CONDITIONS_INCLUDE,
       })
-    })
+    }, FILTER_WRITE_TRANSACTION_OPTIONS)
   }
 
   async deleteByIdAndOrganizationSlug(
@@ -469,23 +658,31 @@ export class VoterFileFilterService extends createPrismaBase(
         voterFileFilterId,
         outreachType: { not: OutreachType.doorKnocking },
       },
-      orderBy: [
-        {
-          date: {
-            sort: Prisma.SortOrder.desc,
-            nulls: Prisma.NullsOrder.last,
-          },
-        },
-        { createdAt: Prisma.SortOrder.desc },
-      ],
-      select: {
-        id: true,
-        name: true,
-        outreachType: true,
-        status: true,
-        date: true,
-        createdAt: true,
+      orderBy: OUTREACH_HISTORY_ORDER,
+      select: OUTREACH_HISTORY_SELECT,
+    })
+  }
+
+  // The civic panel's outreach history: the org's sends among `outreachIds`
+  // that went out, in a saved list's order and shape. "Went out" is the
+  // Chief of Staff's rule (UNSENT_OUTREACH_STATUSES), so a draft or a
+  // canceled send never shows.
+  findSentOutreachesByIds(
+    organizationSlug: string,
+    outreachIds: number[],
+    take?: number,
+  ) {
+    if (outreachIds.length === 0) return Promise.resolve([])
+    return this._prisma.outreach.findMany({
+      where: {
+        id: { in: outreachIds },
+        organizationSlug,
+        outreachType: { not: OutreachType.doorKnocking },
+        status: { notIn: UNSENT_OUTREACH_STATUSES },
       },
+      orderBy: OUTREACH_HISTORY_ORDER,
+      select: OUTREACH_HISTORY_SELECT,
+      take,
     })
   }
 

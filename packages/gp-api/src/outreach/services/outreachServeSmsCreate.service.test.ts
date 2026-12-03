@@ -1,5 +1,11 @@
+import { OutreachReportBackService } from './outreachReportBack.service'
 import { Test } from '@nestjs/testing'
-import { ServeSmsCreateRequestSchema } from '@goodparty_org/contracts'
+import {
+  CIVIC_PANEL_JOIN_LINE,
+  CIVIC_PANEL_JOIN_LINES,
+  CIVIC_PANEL_LEAVE_LINE,
+  ServeSmsCreateRequestSchema,
+} from '@goodparty_org/contracts'
 import { PinoLogger } from 'nestjs-pino'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContactInteractionTextService } from '@/contactInteraction/services/contactInteractionText.service'
@@ -14,9 +20,12 @@ import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
 import { VoterFileFilterService } from '@/voters/services/voterFileFilter.service'
 import { OutreachStatus, OutreachType } from 'src/generated/prisma'
+import { assertServeSmsLockedLines } from '../util/serveSmsLockedLines.util'
 import {
   assertServeSmsSendDateAllowed,
   MIN_SERVE_SMS_RECIPIENTS,
+  nextAgentSendSlot,
+  nextManagedSendDate,
   OutreachServeSmsCreateService,
 } from './outreachServeSmsCreate.service'
 
@@ -34,6 +43,7 @@ const request = (overrides: Record<string, unknown> = {}) => ({
   name: 'Budget hearing reminder',
   message:
     'The budget hearing is Thursday at 6pm at City Hall. Reply STOP to opt out.',
+  imageUrl: 'https://assets.test/header.png',
   scheduledLocalDate: VALID_DATE,
   voterFileFilterId: FILTER_ID,
   ...overrides,
@@ -67,7 +77,10 @@ const page = (people: unknown[], totalResults?: number) => ({
 describe('OutreachServeSmsCreateService', () => {
   let service: OutreachServeSmsCreateService
   let prisma: { outreach: { create: ReturnType<typeof vi.fn> } }
-  let contacts: { findContactsForFilter: ReturnType<typeof vi.fn> }
+  let contacts: {
+    findContactsForFilter: ReturnType<typeof vi.fn>
+    resolvePeopleDataset: ReturnType<typeof vi.fn>
+  }
   let organizations: { findFirst: ReturnType<typeof vi.fn> }
   let filters: { findByIdAndOrganizationSlug: ReturnType<typeof vi.fn> }
   let texts: { findOptedOutPersonIds: ReturnType<typeof vi.fn> }
@@ -81,6 +94,7 @@ describe('OutreachServeSmsCreateService', () => {
     }
     contacts = {
       findContactsForFilter: vi.fn().mockResolvedValue(page(people(120))),
+      resolvePeopleDataset: vi.fn().mockResolvedValue({ base: 'constituents' }),
     }
     organizations = {
       findFirst: vi.fn().mockResolvedValue({ id: 1, slug: ORG }),
@@ -102,6 +116,7 @@ describe('OutreachServeSmsCreateService', () => {
         { provide: OrganizationsService, useValue: organizations },
         { provide: VoterFileFilterService, useValue: filters },
         { provide: ContactInteractionTextService, useValue: texts },
+        { provide: OutreachReportBackService, useValue: {} },
         { provide: PinoLogger, useValue: createMockLogger() },
       ],
     }).compile()
@@ -111,6 +126,170 @@ describe('OutreachServeSmsCreateService', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  describe('the civic panel ask', () => {
+    const createdData = () =>
+      (
+        firstOrThrow(prisma.outreach.create.mock.calls)[0] as {
+          data: Record<string, unknown>
+        }
+      ).data
+
+    // Only the managed civic panel's invite asks people to join, and it
+    // never comes through here: a typed or pasted JOIN line, in any wording
+    // and on any text, a priority's included, is refused.
+    it.each(CIVIC_PANEL_JOIN_LINES)(
+      'refuses the JOIN line on every text: %s',
+      async (line) => {
+        await expect(
+          service.createDraft(
+            ORG,
+            ServeSmsCreateRequestSchema.parse(
+              request({
+                message: `The budget hearing is Thursday.\n\n${line}\n\nReply STOP to opt out.`,
+              }),
+            ),
+            { priorityId: 'priority-1' },
+          ),
+        ).rejects.toThrow(
+          'Only the invite we send to build your civic panel can ask people to join it',
+        )
+        expect(prisma.outreach.create).not.toHaveBeenCalled()
+      },
+    )
+
+    it('leaves a send without a civic panel line unmarked', async () => {
+      await service.createDraft(
+        ORG,
+        ServeSmsCreateRequestSchema.parse(request()),
+      )
+
+      expect(createdData().offersCivicPanelLeave).toBe(false)
+    })
+
+    const leaveMessage = `What do you think about the park?\n\n${CIVIC_PANEL_LEAVE_LINE}\n\nReply STOP to opt out.`
+
+    // The composer no longer writes LEAVE, so a send to members alone needs
+    // only the opt-out.
+    it('takes a send to the panel alone with no LEAVE line', async () => {
+      filters.findByIdAndOrganizationSlug.mockResolvedValue({
+        id: FILTER_ID,
+        organizationSlug: ORG,
+        civicPanelMember: true,
+        notContactedRecently: true,
+      })
+
+      await service.createDraft(
+        ORG,
+        ServeSmsCreateRequestSchema.parse(
+          request({
+            message:
+              'What do you think about the park? Reply YES or NO.\nReply STOP to opt out.',
+          }),
+        ),
+        { priorityId: 'priority-1' },
+      )
+
+      expect(createdData().offersCivicPanelLeave).toBe(false)
+      expect(createdData()).not.toHaveProperty('asksToJoinCivicPanel')
+    })
+
+    // A draft written before still carries the line.
+    it('marks a send to the panel alone as offering LEAVE', async () => {
+      filters.findByIdAndOrganizationSlug.mockResolvedValue({
+        id: FILTER_ID,
+        organizationSlug: ORG,
+        civicPanelMember: true,
+        notContactedRecently: true,
+      })
+
+      await service.createDraft(
+        ORG,
+        ServeSmsCreateRequestSchema.parse(request({ message: leaveMessage })),
+      )
+
+      expect(createdData().offersCivicPanelLeave).toBe(true)
+    })
+
+    it('refuses the LEAVE line on a list that reaches beyond the panel', async () => {
+      filters.findByIdAndOrganizationSlug.mockResolvedValue({
+        id: FILTER_ID,
+        organizationSlug: ORG,
+        civicPanelMember: true,
+        civicPanelNeverInvited: true,
+      })
+
+      await expect(
+        service.createDraft(
+          ORG,
+          ServeSmsCreateRequestSchema.parse(request({ message: leaveMessage })),
+        ),
+      ).rejects.toThrow('Only a text to your civic panel')
+      expect(prisma.outreach.create).not.toHaveBeenCalled()
+    })
+
+    it('never takes a send carrying both civic panel lines', async () => {
+      filters.findByIdAndOrganizationSlug.mockResolvedValue({
+        id: FILTER_ID,
+        organizationSlug: ORG,
+        civicPanelMember: true,
+      })
+
+      await expect(
+        service.createDraft(
+          ORG,
+          ServeSmsCreateRequestSchema.parse(
+            request({
+              message: `What do you think?\n\n${CIVIC_PANEL_JOIN_LINE}\n\n${CIVIC_PANEL_LEAVE_LINE}\n\nReply STOP to opt out.`,
+            }),
+          ),
+        ),
+      ).rejects.toThrow('Only the invite we send to build your civic panel')
+      expect(prisma.outreach.create).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('the locked lines', () => {
+    it('refuses a text with no opt-out line', async () => {
+      await expect(
+        service.createDraft(
+          ORG,
+          ServeSmsCreateRequestSchema.parse(
+            request({
+              message: `The budget hearing is Thursday.\n\n${CIVIC_PANEL_JOIN_LINE}`,
+            }),
+          ),
+        ),
+      ).rejects.toThrow('missing its opt-out line')
+      expect(prisma.outreach.create).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      [`${CIVIC_PANEL_JOIN_LINE}\n\n${CIVIC_PANEL_JOIN_LINE}`],
+      [`${CIVIC_PANEL_JOIN_LINES[1]}\n\n${CIVIC_PANEL_JOIN_LINE}`],
+      [`${CIVIC_PANEL_LEAVE_LINE}\n\n${CIVIC_PANEL_LEAVE_LINE}`],
+    ])('refuses a civic panel line sent twice: %s', async (lines) => {
+      await expect(
+        service.createDraft(
+          ORG,
+          ServeSmsCreateRequestSchema.parse(
+            request({
+              message: `The budget hearing is Thursday.\n\n${lines}\n\nReply STOP to opt out.`,
+            }),
+          ),
+        ),
+      ).rejects.toThrow('civic panel line more than once')
+      expect(prisma.outreach.create).not.toHaveBeenCalled()
+    })
+
+    it('accepts one line and the opt-out, however STOP is quoted', () => {
+      expect(() =>
+        assertServeSmsLockedLines(
+          `Hi.\n\n${CIVIC_PANEL_JOIN_LINE}\n\nReply "STOP" to opt out.`,
+        ),
+      ).not.toThrow()
+    })
   })
 
   describe('the count is server-derived', () => {
@@ -435,6 +614,107 @@ describe('OutreachServeSmsCreateService', () => {
       expect(contacts.findContactsForFilter).toHaveBeenCalledTimes(4)
       // The count never reaches pricing: no row, so nothing to check out.
       expect(prisma.outreach.create).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('nextManagedSendDate', () => {
+  // Noon Pacific on each day of the week of 2026-09-21 (a Monday).
+  const noonPacific = (day: string) => new Date(`${day}T19:00:00Z`)
+
+  it.each([
+    ['Monday', '2026-09-21', '2026-09-23'],
+    ['Wednesday', '2026-09-23', '2026-09-25'],
+    ['Thursday', '2026-09-24', '2026-09-28'],
+    ['Friday', '2026-09-25', '2026-09-28'],
+    ['Saturday', '2026-09-26', '2026-09-28'],
+    ['Sunday', '2026-09-27', '2026-09-29'],
+  ])(
+    'on a %s is two days out, a weekend moved to the Monday',
+    (_, today, expected) => {
+      expect(nextManagedSendDate(noonPacific(today))).toBe(expected)
+    },
+  )
+
+  it('reads today in the US when UTC has already rolled over', () => {
+    // 19:00 Friday in Los Angeles, already Saturday in UTC.
+    const now = new Date('2026-09-26T02:00:00Z')
+
+    expect(nextManagedSendDate(now)).toBe('2026-09-28')
+  })
+})
+
+describe('nextAgentSendSlot', () => {
+  it('draws at 08:19 ET for a CA office and sends today 11:00 PT', () => {
+    const now = new Date('2026-09-23T12:19:00Z')
+
+    expect(nextAgentSendSlot(now, 'US/Pacific')).toEqual({
+      sendAt: new Date('2026-09-23T18:00:00Z'),
+      scheduledLocalDate: '2026-09-23',
+    })
+  })
+
+  it('draws at 10:30 ET for an NY office and sends tomorrow 11:00 ET', () => {
+    const now = new Date('2026-09-23T14:30:00Z')
+
+    expect(nextAgentSendSlot(now, 'US/Eastern')).toEqual({
+      sendAt: new Date('2026-09-24T15:00:00Z'),
+      scheduledLocalDate: '2026-09-24',
+    })
+  })
+
+  it('takes a slot exactly two hours away', () => {
+    const now = new Date('2026-09-23T13:00:00Z')
+
+    expect(nextAgentSendSlot(now, 'US/Eastern').scheduledLocalDate).toBe(
+      '2026-09-23',
+    )
+  })
+
+  it('uses the local day, not the UTC day, late in the evening', () => {
+    const now = new Date('2026-09-24T03:30:00Z')
+
+    expect(nextAgentSendSlot(now, 'US/Pacific')).toEqual({
+      sendAt: new Date('2026-09-24T18:00:00Z'),
+      scheduledLocalDate: '2026-09-24',
+    })
+  })
+
+  it('sends on a weekend', () => {
+    const saturdayNoonEt = new Date('2026-09-26T16:00:00Z')
+
+    expect(nextAgentSendSlot(saturdayNoonEt, 'US/Eastern')).toEqual({
+      sendAt: new Date('2026-09-27T15:00:00Z'),
+      scheduledLocalDate: '2026-09-27',
+    })
+  })
+
+  it('keeps 11:00 local across spring forward', () => {
+    // 2027-03-14: US clocks jump 02:00 -> 03:00, so 11:00 PDT is 18:00Z.
+    const now = new Date('2027-03-13T20:00:00Z')
+
+    expect(nextAgentSendSlot(now, 'US/Pacific')).toEqual({
+      sendAt: new Date('2027-03-14T18:00:00Z'),
+      scheduledLocalDate: '2027-03-14',
+    })
+  })
+
+  it('keeps 11:00 local across fall back', () => {
+    // 2026-11-01: US clocks fall back, so 11:00 PST is 19:00Z.
+    const now = new Date('2026-10-31T20:00:00Z')
+
+    expect(nextAgentSendSlot(now, 'US/Pacific')).toEqual({
+      sendAt: new Date('2026-11-01T19:00:00Z'),
+      scheduledLocalDate: '2026-11-01',
+    })
+  })
+
+  it('keeps 11:00 local when the next day is the spring-forward day', () => {
+    const now = new Date('2027-03-13T19:30:00Z')
+
+    expect(nextAgentSendSlot(now, 'US/Eastern')).toEqual({
+      sendAt: new Date('2027-03-14T15:00:00Z'),
+      scheduledLocalDate: '2027-03-14',
     })
   })
 })

@@ -7,8 +7,6 @@ dependencies = [
     "boto3>=1.43.0",
     "databricks-sdk",
     "databricks-sql-connector",
-    "google-api-python-client>=2.0.0",
-    "google-auth-oauthlib>=1.0.0",
     "google-generativeai>=0.8.0",
     "matplotlib>=3.8.0",
     "pandas",
@@ -21,7 +19,7 @@ dependencies = [
     "requests",
     "rouge-score>=0.1.2",
     "seaborn>=0.13.0",
-    "sentence-transformers>=3.0.0",
+    "sentence-transformers>=6.2.0",
 ]
 
 [dependency-groups]

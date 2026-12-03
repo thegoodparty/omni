@@ -25,6 +25,8 @@ import { ApproveDenyActions } from '../components/ApproveDenyActions'
 import { CancelAction } from '../components/CancelAction'
 import { EditDateAction } from '../components/EditDateAction'
 import { EditMessageAction } from '../components/EditMessageAction'
+import { SmsMessagePreview } from '../components/SmsMessagePreview'
+import { ReplaceJobAction } from '../components/ReplaceJobAction'
 import { SendTestAction } from '../components/SendTestAction'
 
 export const metadata: Metadata = {
@@ -58,6 +60,15 @@ export default async function Page({ params }: PageProps) {
   // Nothing is left to change once the send is over or ended.
   const isClosed =
     item.approvalStatus === 'canceled' || item.approvalStatus === 'sent'
+  const canvassersBooked =
+    item.approvalStatus === 'canvass_requested' ||
+    item.approvalStatus === 'peerly_approved' ||
+    item.job?.hasCanvassersScheduled === true ||
+    item.job?.peerlyApproved === true
+  // gp-api decides what each mode allows (a sent or sending job can only be
+  // linked, never canceled); the page only hides it where nothing is left.
+  const canReplaceJob =
+    canDecide && item.approvalStatus !== 'canceled' && item.jobId !== null
 
   return (
     <Container size="3">
@@ -86,22 +97,11 @@ export default async function Page({ params }: PageProps) {
                 ? 'Message as it sent'
                 : 'Message as it will send'}
             </Heading>
-            {item.imageUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={item.imageUrl}
-                alt="Campaign attachment"
-                style={{
-                  maxHeight: 240,
-                  borderRadius: 8,
-                  marginBottom: 12,
-                  maxWidth: '100%',
-                }}
-              />
-            )}
-            <Text size="2" style={{ whiteSpace: 'pre-wrap' }}>
-              {item.script ?? '—'}
-            </Text>
+            <SmsMessagePreview
+              imageUrl={item.imageUrl}
+              script={item.script}
+              senderName={item.candidateName}
+            />
             {canDecide && !isClosed && (
               <Box mt="3">
                 <Flex gap="3">
@@ -238,6 +238,28 @@ export default async function Page({ params }: PageProps) {
                   </DataList.Value>
                 </DataList.Item>
               )}
+              {item.jobReplacedAt && (
+                <DataList.Item>
+                  <DataList.Label>Job replaced</DataList.Label>
+                  <DataList.Value>
+                    <Flex direction="column">
+                      <Text size="2">
+                        {formatDate(item.jobReplacedAt)} · {item.jobReplacedBy}
+                      </Text>
+                      {item.jobReplaceReason && (
+                        <Text size="1" color="gray">
+                          {item.jobReplaceReason}
+                        </Text>
+                      )}
+                      {item.previousJobId && (
+                        <Text size="1" color="gray">
+                          Old Peerly job {item.previousJobId}
+                        </Text>
+                      )}
+                    </Flex>
+                  </DataList.Value>
+                </DataList.Item>
+              )}
               {item.canceledAt && (
                 <DataList.Item>
                   <DataList.Label>Canceled</DataList.Label>
@@ -292,14 +314,38 @@ export default async function Page({ params }: PageProps) {
             </Card>
           )}
 
+          {canReplaceJob && (
+            <Box mt="4">
+              <ReplaceJobAction
+                id={item.id}
+                jobId={item.jobId ?? ''}
+                sendAt={
+                  item.sendAt ? new Date(item.sendAt).toISOString() : null
+                }
+                scheduledLocalTime={item.scheduledLocalTime}
+                alreadySent={item.approvalStatus === 'sent'}
+                canvassersBooked={canvassersBooked}
+              />
+            </Box>
+          )}
           {canDecide && item.approvalStatus === 'awaiting_review' && (
             <Box mt="4">
-              <ApproveDenyActions id={item.id} />
+              <ApproveDenyActions
+                id={item.id}
+                scheduledLocalDate={item.scheduledLocalDate}
+                sendAt={
+                  item.sendAt ? new Date(item.sendAt).toISOString() : null
+                }
+              />
             </Box>
           )}
           {canDecide && !isClosed && (
             <Box mt="4">
-              <CancelAction id={item.id} paid={item.paid} />
+              <CancelAction
+                id={item.id}
+                paid={item.paid}
+                canvassersBooked={canvassersBooked}
+              />
             </Box>
           )}
         </Box>

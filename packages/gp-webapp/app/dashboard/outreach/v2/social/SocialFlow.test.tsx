@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { format } from 'date-fns'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Editor } from '@tiptap/react'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import type {
+  OutreachDetail,
   ServeSocialDraftRequest,
   ServeSocialGenerateRequest,
   SocialAsset,
@@ -12,7 +14,9 @@ import type {
   SocialDraftRequest,
   SocialGenerateRequest,
 } from '@goodparty_org/contracts'
+import { SOCIAL_DRAFT_MESSAGE_MAX_LENGTH } from '@goodparty_org/contracts'
 import type { UseDictationAppendInput } from 'app/dashboard/shared/dictation/useDictationAppend'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
   SERVE_SOCIAL_SURFACE,
   SocialFlow,
@@ -146,7 +150,9 @@ const savedDetail = {
   },
 }
 
-const user = userEvent.setup()
+// No test here is about hover, and the pointer move user-event makes before
+// every click fires a round of hover events (and re-renders) for nothing.
+const user = userEvent.setup({ skipHover: true })
 
 const openFlow = () => {
   const onClose = vi.fn()
@@ -219,7 +225,7 @@ describe('SocialFlow', () => {
     // Campaign name is auto-suggested from the purpose and editable. The card
     // copy is "Introduce myself"; the name field gets the purpose's own short
     // suggestion instead.
-    const nameInput = screen.getByLabelText('Campaign name')
+    const nameInput = screen.getByLabelText('Name')
     expect(nameInput).toHaveValue('Introduction posts')
 
     await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -227,7 +233,125 @@ describe('SocialFlow', () => {
     expect(await screen.findByText('Your posts are ready!')).toBeInTheDocument()
     expect(onSaved).toHaveBeenCalledWith(
       expect.objectContaining({ id: 77, outreachType: 'socialMedia' }),
+      null,
     )
+  })
+
+  it('copies a post into a new one with its message, platforms and a Duplicate name', async () => {
+    const generateCalls = mockGenerate()
+    const saveCalls: Record<string, unknown>[] = []
+    api.mock('POST /v1/outreach/social', ({ body }) => {
+      saveCalls.push(body)
+      return { status: 200, data: { ...savedDetail, id: 78 } }
+    })
+    const onSaved = vi.fn()
+    render(
+      <SocialFlow
+        source="duplicate"
+        open
+        onClose={vi.fn()}
+        onSaved={onSaved}
+        duplicateOf={{
+          ...savedDetail,
+          social: {
+            purpose: 'introduce_myself',
+            draftMessage: 'Meet me at the library Saturday.',
+            assets: [assetFor('facebook'), assetFor('instagram')],
+          },
+        }}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(draftText()).toBe('Meet me at the library Saturday.'),
+    )
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    await waitFor(() => expect(generateCalls).toHaveLength(1))
+    expect(generateCalls[0]?.draftMessage).toBe(
+      'Meet me at the library Saturday.',
+    )
+    expect(generateCalls[0]?.platforms).toEqual(['facebook', 'instagram'])
+    expect(screen.getByLabelText('Name')).toHaveValue(
+      'Duplicate - Introduce myself',
+    )
+    await screen.findByText('Adapted for facebook')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(saveCalls).toHaveLength(1))
+    expect(saveCalls[0]).toMatchObject({
+      name: 'Duplicate - Introduce myself',
+      purpose: 'introduce_myself',
+      draftMessage: 'Meet me at the library Saturday.',
+    })
+    expect(saveCalls[0]).not.toHaveProperty('sourceDraftOutreachId')
+    expect(onSaved).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 78 }),
+      null,
+    )
+  })
+
+  it('reports the picked purpose on the created and completed campaign', async () => {
+    vi.mocked(trackEvent).mockClear()
+    mockDraft()
+    mockGenerate()
+    api.mock('POST /v1/outreach/social', { status: 200, data: savedDetail })
+    openFlow()
+
+    await advanceToPlatforms()
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByText('Adapted for facebook')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Your posts are ready!')
+
+    for (const event of [
+      EVENTS.Dashboard.VoterContact.CampaignCreated,
+      EVENTS.Dashboard.VoterContact.CampaignCompleted,
+    ]) {
+      expect(vi.mocked(trackEvent)).toHaveBeenCalledWith(
+        event,
+        expect.objectContaining({
+          medium: 'socialMedia',
+          purpose: 'introduce_myself',
+        }),
+      )
+    }
+  })
+
+  it("sends only a proposal link's key to the Win save", async () => {
+    mockDraft()
+    mockGenerate()
+    const saveCalls: Record<string, unknown>[] = []
+    api.mock('POST /v1/outreach/social', ({ body }) => {
+      saveCalls.push(body)
+      return { status: 200, data: savedDetail }
+    })
+    render(
+      <SocialFlow
+        source="campaign_manager"
+        open
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        prefill={{
+          draftText: '',
+          proposalLink: {
+            proposalKey: '6f1c2b3a-4d5e-4f60-8a71-92b3c4d5e6f7',
+            priorityId: 'priority-1',
+          },
+        }}
+      />,
+    )
+    await advanceToPlatforms()
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('Adapted for facebook')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(saveCalls).toHaveLength(1))
+    expect(saveCalls[0]?.proposalKey).toBe(
+      '6f1c2b3a-4d5e-4f60-8a71-92b3c4d5e6f7',
+    )
+    expect(saveCalls[0]).not.toHaveProperty('priorityId')
   })
 
   it('does not auto-suggest a name for the custom purpose (the candidate is writing their own message)', async () => {
@@ -243,7 +367,7 @@ describe('SocialFlow', () => {
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('Adapted for facebook')).toBeInTheDocument()
 
-    expect(screen.getByLabelText('Campaign name')).toHaveValue('')
+    expect(screen.getByLabelText('Name')).toHaveValue('')
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 
@@ -386,7 +510,7 @@ describe('SocialFlow', () => {
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 
-  it('shows Undo only after manual typing is replaced by a tone draft, never from presets alone', async () => {
+  it("shows Undo only once the candidate's own words are replaced, never from presets alone", async () => {
     const draftCalls = mockDraft()
     openFlow()
     await user.click(screen.getByText('Introduce myself to voters'))
@@ -409,17 +533,19 @@ describe('SocialFlow', () => {
       screen.queryByRole('button', { name: 'Undo' }),
     ).not.toBeInTheDocument()
 
-    // Manual typing, then a NEWLY GENERATED tone draft replaces it: Undo
-    // appears + restores. (An uncached tone — cached switches restore from
-    // memory and never clobber, so they never need Undo.)
+    // Typed words are the candidate's own, so a tone polishes them rather
+    // than swapping in a fresh draft, and Undo goes back to them.
     typeDraft('My own words')
     await user.click(screen.getByRole('radio', { name: /Urgent/ }))
     const undo = await screen.findByRole('button', { name: 'Undo' })
     await waitFor(() =>
-      expect(draftText()).toBe(
-        draftFor({ purpose: 'introduce_myself', tone: 'urgent' }),
-      ),
+      expect(draftText()).toBe('Improved (urgent): My own words'),
     )
+    expect(draftCalls[2]).toEqual({
+      purpose: 'introduce_myself',
+      tone: 'urgent',
+      currentDraft: 'My own words',
+    })
     await user.click(undo)
     expect(draftText()).toBe('My own words')
   })
@@ -447,14 +573,6 @@ describe('SocialFlow', () => {
     )
     expect(draftCalls).toHaveLength(2)
 
-    // Manual edits are part of the tone's memory when switching away.
-    typeDraft('Warm but mine')
-    await user.click(screen.getByRole('radio', { name: /Direct/ }))
-    expect(draftCalls).toHaveLength(2)
-    await user.click(screen.getByRole('radio', { name: /Warm/ }))
-    expect(draftText()).toBe('Warm but mine')
-    expect(draftCalls).toHaveLength(2)
-
     // Regenerate is the only path that refetches an already-drafted tone.
     await user.click(screen.getByRole('button', { name: /Regenerate/ }))
     await waitFor(() => expect(draftCalls).toHaveLength(3))
@@ -462,9 +580,58 @@ describe('SocialFlow', () => {
       purpose: 'introduce_myself',
       tone: 'warm',
     })
+
+    // Once the words are the candidate's, a tone polishes them instead of
+    // swapping in the remembered draft.
+    typeDraft('Warm but mine')
+    await user.click(screen.getByRole('radio', { name: /Direct/ }))
+    await waitFor(() => expect(draftCalls).toHaveLength(4))
+    expect(draftCalls[3]).toEqual({
+      purpose: 'introduce_myself',
+      tone: 'direct',
+      currentDraft: 'Warm but mine',
+    })
   })
 
-  it('keeps the custom purpose fully manual: no draft call, pills never clobber', async () => {
+  it('clears Undo when a remembered tone draft comes back', async () => {
+    mockDraft()
+    openFlow()
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await awaitComposeDraft(
+      draftFor({ purpose: 'introduce_myself', tone: 'warm' }),
+    )
+
+    // Direct: a fresh draft for that tone, and warm is now remembered.
+    await user.click(screen.getByRole('radio', { name: /Direct/ }))
+    await waitFor(() =>
+      expect(draftText()).toBe(
+        draftFor({ purpose: 'introduce_myself', tone: 'direct' }),
+      ),
+    )
+
+    // The candidate's own words, then Regenerate replaces them: a fresh
+    // direct draft comes back and Undo appears.
+    typeDraft('My own words')
+    await user.click(screen.getByRole('button', { name: /Regenerate/ }))
+    await waitFor(() =>
+      expect(draftText()).toBe(
+        draftFor({ purpose: 'introduce_myself', tone: 'direct' }),
+      ),
+    )
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
+
+    // Warm is served from memory, and the Undo from the swap it just
+    // replaced does not survive it.
+    await user.click(screen.getByRole('radio', { name: /Warm/ }))
+    expect(draftText()).toBe(
+      draftFor({ purpose: 'introduce_myself', tone: 'warm' }),
+    )
+    expect(
+      screen.queryByRole('button', { name: 'Undo' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it("never drafts over the custom purpose: a tone polishes the candidate's words", async () => {
     const draftCalls = mockDraft()
     openFlow()
     await user.click(screen.getByText('Write my own message'))
@@ -473,15 +640,20 @@ describe('SocialFlow', () => {
     expect(draftText()).toBe('')
     typeDraft('Entirely my words')
 
-    // Tone pills stay visible but must not fire a call or replace the text.
+    // A tone polishes their words, as on SMS; nothing writes a fresh draft.
     await user.click(screen.getByRole('radio', { name: /Direct/ }))
-    expect(draftCalls).toHaveLength(0)
-    expect(draftText()).toBe('Entirely my words')
+    await waitFor(() =>
+      expect(draftText()).toBe('Improved (direct): Entirely my words'),
+    )
+    expect(draftCalls).toEqual([
+      {
+        purpose: 'custom',
+        tone: 'direct',
+        currentDraft: 'Entirely my words',
+      },
+    ])
     expect(
       screen.queryByRole('button', { name: 'Regenerate' }),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'Undo' }),
     ).not.toBeInTheDocument()
   })
 
@@ -524,7 +696,7 @@ describe('SocialFlow', () => {
     expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled()
   })
 
-  it('shows Improve with AI only after manual typing; improving replaces with Undo + tone memory', async () => {
+  it("shows Improve with AI once the words are the candidate's; improving offers Undo", async () => {
     const draftCalls = mockDraft()
     openFlow()
     await user.click(screen.getByText('Introduce myself to voters'))
@@ -560,23 +732,12 @@ describe('SocialFlow', () => {
       currentDraft: 'My own words',
     })
 
-    // The polished result is generated text: Improve retreats until the
-    // user edits again.
+    // A polish is still the candidate's words: Improve stays on offer.
     expect(
-      screen.queryByRole('button', { name: /Improve with AI/ }),
-    ).not.toBeInTheDocument()
+      screen.getByRole('button', { name: /Improve with AI/ }),
+    ).toBeInTheDocument()
 
-    // The polish fed the current tone's memory: leaving and returning
-    // restores it without another call.
-    await user.click(screen.getByRole('radio', { name: /Warm/ }))
-    expect(draftText()).toBe(
-      draftFor({ purpose: 'introduce_myself', tone: 'warm' }),
-    )
-    await user.click(screen.getByRole('radio', { name: /Direct/ }))
-    expect(draftText()).toBe('Improved (direct): My own words')
-    expect(draftCalls).toHaveLength(3)
-
-    // Undo still holds the pre-improve manual words.
+    // Undo goes back to the words before the polish.
     await user.click(screen.getByRole('button', { name: 'Undo' }))
     expect(draftText()).toBe('My own words')
     expect(
@@ -792,7 +953,7 @@ describe('SocialFlow', () => {
     ])
   })
 
-  it('feeds dictated text into per-tone memory on switch-away', async () => {
+  it("treats dictated words as the candidate's own: a tone polishes them", async () => {
     const draftCalls = mockDraft()
     openFlow()
     await user.click(screen.getByText('Introduce myself to voters'))
@@ -807,18 +968,17 @@ describe('SocialFlow', () => {
     })} Also spoken`
     expect(draftText()).toBe(dictated)
 
-    // Dictated words are manual: the generated direct draft snapshots Undo.
     await user.click(screen.getByRole('radio', { name: /Direct/ }))
     await waitFor(() =>
-      expect(draftText()).toBe(
-        draftFor({ purpose: 'introduce_myself', tone: 'direct' }),
-      ),
+      expect(draftText()).toBe(`Improved (direct): ${dictated}`),
     )
-    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
-
-    await user.click(screen.getByRole('radio', { name: /Warm/ }))
+    expect(draftCalls[1]).toEqual({
+      purpose: 'introduce_myself',
+      tone: 'direct',
+      currentDraft: dictated,
+    })
+    await user.click(screen.getByRole('button', { name: 'Undo' }))
     expect(draftText()).toBe(dictated)
-    expect(draftCalls).toHaveLength(2)
   })
 
   it('allows Improve with AI for the custom purpose, with Undo', async () => {
@@ -867,11 +1027,139 @@ describe('SocialFlow', () => {
       { purpose: 'custom', tone: 'warm', currentDraft: 'Rough words' },
     ])
   })
+
+  it('Try again repeats an Improve that failed', async () => {
+    const draftCalls: SocialDraftRequest[] = []
+    api.mockOrdered('POST /v1/outreach/social/draft', [
+      ({ body }) => {
+        draftCalls.push(body)
+        return { status: 200, data: { draft: draftFor(body) } }
+      },
+      ({ body }) => {
+        draftCalls.push(body)
+        return {
+          status: 502,
+          data: { message: 'Social draft generation failed' },
+        }
+      },
+      ({ body }) => {
+        draftCalls.push(body)
+        return { status: 200, data: { draft: draftFor(body) } }
+      },
+    ])
+    openFlow()
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await awaitComposeDraft(
+      draftFor({ purpose: 'introduce_myself', tone: 'warm' }),
+    )
+
+    typeDraft('My own words')
+    await user.click(
+      await screen.findByRole('button', { name: /Improve with AI/ }),
+    )
+    expect(
+      await screen.findByText(/couldn't draft your message/),
+    ).toBeInTheDocument()
+
+    // Try again repeats the SAME call that failed (an Improve of the
+    // candidate's words) rather than guessing a fresh regenerate from the
+    // purpose.
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() =>
+      expect(draftText()).toBe('Improved (warm): My own words'),
+    )
+    expect(draftCalls[2]).toEqual({
+      purpose: 'introduce_myself',
+      tone: 'warm',
+      currentDraft: 'My own words',
+    })
+  })
+
+  it('warns as the field nears its length limit and says when it reaches it', async () => {
+    mockDraft()
+    openFlow()
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await awaitComposeDraft(
+      draftFor({ purpose: 'introduce_myself', tone: 'warm' }),
+    )
+
+    const max = SOCIAL_DRAFT_MESSAGE_MAX_LENGTH
+    const warnAt = Math.ceil(max * 0.9)
+
+    // Below 90% of the limit: no counter at all.
+    typeDraft('x'.repeat(warnAt - 1))
+    expect(screen.queryByText(/characters left/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/character limit/)).not.toBeInTheDocument()
+
+    // At 90%: a warning naming how much room is left.
+    typeDraft('x'.repeat(warnAt))
+    expect(
+      screen.getByText(`${(max - warnAt).toLocaleString()} characters left`),
+    ).toBeInTheDocument()
+
+    // At the limit: says it's been reached, not how much is left.
+    typeDraft('x'.repeat(max))
+    expect(
+      screen.getByText(
+        `You've reached the ${max.toLocaleString()}-character limit.`,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('clears Undo once the candidate types', async () => {
+    mockDraft()
+    openFlow()
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await awaitComposeDraft(
+      draftFor({ purpose: 'introduce_myself', tone: 'warm' }),
+    )
+
+    typeDraft('My own words')
+    await user.click(
+      await screen.findByRole('button', { name: /Improve with AI/ }),
+    )
+    await waitFor(() =>
+      expect(draftText()).toBe('Improved (warm): My own words'),
+    )
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument()
+
+    typeDraft('Improved (warm): My own words, with more')
+    expect(
+      screen.queryByRole('button', { name: 'Undo' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('Undo goes back one AI change at a time', async () => {
+    api.mockOrdered('POST /v1/outreach/social/draft', [
+      ({ body }) => ({ status: 200, data: { draft: draftFor(body) } }),
+      () => ({ status: 200, data: { draft: 'Improved A' } }),
+      () => ({ status: 200, data: { draft: 'Improved B' } }),
+    ])
+    openFlow()
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await awaitComposeDraft(
+      draftFor({ purpose: 'introduce_myself', tone: 'warm' }),
+    )
+
+    typeDraft('My own words')
+    await user.click(
+      await screen.findByRole('button', { name: /Improve with AI/ }),
+    )
+    await waitFor(() => expect(draftText()).toBe('Improved A'))
+
+    await user.click(
+      await screen.findByRole('button', { name: /Improve with AI/ }),
+    )
+    await waitFor(() => expect(draftText()).toBe('Improved B'))
+
+    await user.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(draftText()).toBe('Improved A')
+  })
 })
 
 // ENG-11162: prefill seam for the COS compose handoff. The flow resets on
-// open and then applies the prefill: valid purpose → platforms step,
-// unknown/absent purpose → compose step.
+// open and then applies the prefill, always on the compose step, so the
+// official sees the words first; a valid purpose is kept behind it.
 describe('SocialFlow prefill seam', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -899,13 +1187,19 @@ describe('SocialFlow prefill seam', () => {
     expect(draftText()).toBe('Pre-filled text')
   })
 
-  it('opens on the platforms step when given draftText and a valid serve purpose', () => {
+  it('still opens on the compose step when given draftText and a valid serve purpose, keeping the purpose behind it', async () => {
     openWithPrefill({
       draftText: 'Pre-filled text',
       purpose: 'explain_decision',
     })
     expect(
-      screen.getAllByText('Where do you want to share it?').length,
+      screen.getAllByText('What do you want to say?').length,
+    ).toBeGreaterThan(0)
+    expect(draftText()).toBe('Pre-filled text')
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(
+      (await screen.findAllByText('What do you want to do?')).length,
     ).toBeGreaterThan(0)
   })
 
@@ -1004,14 +1298,13 @@ describe('SocialFlow with the serve surface', () => {
     expect(generateCalls[0]?.purpose).toBe('explain_decision')
 
     expect(await screen.findByText('Adapted for facebook')).toBeInTheDocument()
-    expect(screen.getByLabelText('Campaign name')).toHaveValue(
-      'Decision update posts',
-    )
+    expect(screen.getByLabelText('Name')).toHaveValue('Decision update posts')
 
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Your posts are ready!')).toBeInTheDocument()
     expect(onSaved).toHaveBeenCalledWith(
       expect.objectContaining({ id: 77, outreachType: 'socialMedia' }),
+      null,
     )
   })
 
@@ -1028,7 +1321,7 @@ describe('SocialFlow with the serve surface', () => {
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('Adapted for facebook')).toBeInTheDocument()
 
-    expect(screen.getByLabelText('Campaign name')).toHaveValue('')
+    expect(screen.getByLabelText('Name')).toHaveValue('')
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 
@@ -1052,5 +1345,215 @@ describe('SocialFlow with the serve surface', () => {
     const nextdoorCard = screen.getByRole('button', { name: /Nextdoor/ })
     expect(nextdoorCard).not.toHaveAttribute('aria-disabled', 'true')
     expect(nextdoorCard).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
+describe('SocialFlow saved drafts', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    dictationInput = null
+  })
+
+  const draftRow = (
+    overrides: Partial<OutreachDetail> = {},
+  ): OutreachDetail => ({
+    ...savedDetail,
+    id: 91,
+    status: 'draft' as const,
+    name: 'Introduction posts',
+    social: undefined,
+    draftState: {
+      channel: 'social' as const,
+      step: 'platforms' as const,
+      purpose: 'introduce_myself',
+      tone: 'direct' as const,
+      message: 'My saved words.',
+      ownWords: true,
+      platforms: ['facebook' as const, 'instagram' as const],
+    },
+    ...overrides,
+  })
+
+  const openDraftingFlow = (
+    props: Partial<Parameters<typeof SocialFlow>[0]> = {},
+  ) => {
+    const onClose = vi.fn()
+    const onSaved = vi.fn()
+    const onDraftSaved = vi.fn()
+    render(
+      <SocialFlow
+        source="outreach_page"
+        open
+        onClose={onClose}
+        onSaved={onSaved}
+        onDraftSaved={onDraftSaved}
+        savesDrafts
+        {...props}
+      />,
+    )
+    return { onClose, onSaved, onDraftSaved }
+  }
+
+  it('saves a draft once the message is written and keeps it on Exit', async () => {
+    mockDraft()
+    const creates: unknown[] = []
+    const updates: unknown[] = []
+    api.mock('POST /v1/outreach/drafts', ({ body }) => {
+      creates.push(body)
+      return { status: 200, data: draftRow() }
+    })
+    api.mock('PUT /v1/outreach/drafts/:id', ({ body }) => {
+      updates.push(body)
+      return { status: 200, data: draftRow() }
+    })
+    const { onClose, onDraftSaved } = openDraftingFlow()
+
+    await advanceToPlatforms()
+    await waitFor(() => expect(creates).toHaveLength(1))
+    expect(creates[0]).toMatchObject({
+      outreachType: 'socialMedia',
+      name: 'Introduction posts',
+      draftState: {
+        channel: 'social',
+        step: 'platforms',
+        purpose: 'introduce_myself',
+      },
+    })
+
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(updates).toHaveLength(1)
+    expect(onDraftSaved).toHaveBeenCalled()
+    expect(screen.queryByText('Discard changes?')).toBeNull()
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.Outreach.Draft.Saved,
+      expect.objectContaining({
+        medium: 'socialMedia',
+        outreachCampaignId: 91,
+      }),
+    )
+  })
+
+  it('names a write-my-own draft with the day it was started', async () => {
+    mockDraft()
+    const creates: unknown[] = []
+    api.mock('POST /v1/outreach/drafts', ({ body }) => {
+      creates.push(body)
+      return { status: 200, data: draftRow() }
+    })
+    api.mock('PUT /v1/outreach/drafts/:id', { status: 200, data: draftRow() })
+    openDraftingFlow()
+
+    await user.click(screen.getByText('Write my own message'))
+    await screen.findAllByText('What do you want to say?')
+    typeDraft('My own words')
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    await waitFor(() => expect(creates).toHaveLength(1))
+    expect(creates[0]).toMatchObject({
+      name: `Social post, ${format(new Date(), 'MMM d')}`,
+    })
+  })
+
+  it('stays open and says so when the Exit save fails', async () => {
+    mockDraft()
+    api.mock('POST /v1/outreach/drafts', { status: 500, data: {} })
+    const { onClose } = openDraftingFlow()
+
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await awaitComposeDraft(
+      draftFor({ purpose: 'introduce_myself', tone: 'warm' }),
+    )
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+    expect(
+      await screen.findByText("Couldn't save your draft. Try again."),
+    ).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('reopens a draft where it was left and removes it on Save', async () => {
+    mockGenerate()
+    const saves: unknown[] = []
+    api.mock('POST /v1/outreach/social', ({ body }) => {
+      saves.push(body)
+      return { status: 200, data: savedDetail }
+    })
+    api.mock('PUT /v1/outreach/drafts/:id', { status: 200, data: draftRow() })
+    const { onSaved } = openDraftingFlow({ resumeDraft: draftRow() })
+
+    expect(
+      (await screen.findAllByText('Where do you want to share it?')).length,
+    ).toBeGreaterThan(0)
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('Adapted for facebook')).toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('Introduction posts')
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('Your posts are ready!')).toBeInTheDocument()
+    expect(saves[0]).toMatchObject({
+      draftMessage: 'My saved words.',
+      sourceDraftOutreachId: 91,
+    })
+    expect(onSaved).toHaveBeenCalledWith(expect.anything(), 91)
+  })
+
+  it("keeps a reopened draft's campaign-plan task on the saved post", async () => {
+    mockGenerate()
+    const saves: unknown[] = []
+    api.mock('POST /v1/outreach/social', ({ body }) => {
+      saves.push(body)
+      return { status: 200, data: savedDetail }
+    })
+    api.mock('PUT /v1/outreach/drafts/:id', { status: 200, data: draftRow() })
+    openDraftingFlow({
+      resumeDraft: { ...draftRow(), trackerTaskId: 'task-9' },
+    })
+
+    await screen.findAllByText('Where do you want to share it?')
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByText('Adapted for facebook')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await screen.findByText('Your posts are ready!')
+    expect(saves[0]).toMatchObject({ trackerTaskId: 'task-9' })
+  })
+
+  it('saves an official draft on the Serve route', async () => {
+    api.mock('POST /v1/outreach/serve/social/draft', ({ body }) => ({
+      status: 200,
+      data: { draft: draftFor(body) },
+    }))
+    const creates: unknown[] = []
+    api.mock('POST /v1/outreach/serve/drafts', ({ body }) => {
+      creates.push(body)
+      return { status: 200, data: draftRow() }
+    })
+    openDraftingFlow({ surface: SERVE_SOCIAL_SURFACE })
+
+    await user.click(screen.getByText('Explain a recent decision'))
+    await awaitComposeDraft(
+      draftFor({ purpose: 'explain_decision', tone: 'warm' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    await waitFor(() => expect(creates).toHaveLength(1))
+    expect(creates[0]).not.toHaveProperty('trackerTaskId')
+  })
+
+  it('asks to discard on Exit when drafts are off', async () => {
+    mockDraft()
+    const { onClose } = openDraftingFlow({ savesDrafts: false })
+
+    await user.click(screen.getByText('Introduce myself to voters'))
+    await awaitComposeDraft(
+      draftFor({ purpose: 'introduce_myself', tone: 'warm' }),
+    )
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+    expect(await screen.findByText('Discard changes?')).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

@@ -24,6 +24,12 @@ const buttonVariants = cva(
           'bg-transparent border-tertiary-dark text-tertiary-dark hover:bg-tertiary-dark/5 focus-visible:ring-[3px]',
         ghost:
           'bg-transparent border-transparent text-tertiary-dark hover:bg-tertiary-dark/5 focus-visible:ring-[3px]',
+        ghostPrimary:
+          'bg-transparent border-transparent text-primary hover:bg-primary/5 focus-visible:ring-[3px]',
+        ghostDestructive:
+          'bg-transparent border-transparent text-destructive hover:bg-destructive/5 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40',
+        ghostMuted:
+          'bg-transparent border-transparent text-muted-foreground hover:bg-tertiary-dark/5 focus-visible:ring-[3px]',
         link: 'bg-transparent text-link border-transparent underline underline-offset-4 hover:text-link/80',
         neutral:
           'bg-tertiary-light text-tertiary-dark border-transparent hover:bg-tertiary-light/80',
@@ -36,6 +42,7 @@ const buttonVariants = cva(
         small: 'h-8 px-4 py-2 text-sm tracking-wide has-[>svg]:px-3',
         medium: 'h-10 px-5 py-2.5 text-base tracking-wide has-[>svg]:px-4',
         large: 'h-12 px-6 py-3 text-base tracking-wide has-[>svg]:px-5',
+        inline: 'h-auto px-1 py-2 text-sm tracking-wide',
       },
       iconPosition: {
         left: '',
@@ -59,6 +66,20 @@ interface ButtonProps
   iconPosition?: 'left' | 'right'
 }
 
+/**
+ * Name the action with a verb plus object, never "Submit" or "OK". Pass
+ * `loading` while the action runs instead of disabling it. Don't disable submit
+ * to signal missing input; show the field errors when pressed. For a quiet
+ * action in the primary or destructive color (Regenerate, Remove), use
+ * `ghostPrimary` or `ghostDestructive`, never `ghost` or `link` with a color
+ * className. For a quiet tool beside the content, in muted text (Add photo,
+ * Improve with AI), use `ghostMuted`. For a `link` that sits in a line of text
+ * or ends a summary row (Undo, a review value that opens its step), use size
+ * `inline`: small text with only a 4px inset, so it lines up with plain text.
+ *
+ * @summary Use for any action with a text label, like saving or sending. For an
+ * icon-only action, use IconButton; for an on/off choice, use ToggleGroup.
+ */
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   (
     {

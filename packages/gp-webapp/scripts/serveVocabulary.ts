@@ -1,9 +1,10 @@
-// Serve vocabulary gate. Fails when Serve copy says a Win-only word.
+// Serve vocabulary gate. Fails when Serve copy says a Win-only word, or when
+// any copy calls the civic panel by an old name.
 //
 // Serve users are elected officials. They have constituents, an office and a
 // term. They do not have voters, an election, a candidacy or a ballot, and
 // "campaign" in the run-for-office sense is not theirs either. The full rule,
-// including the two senses of "campaign", is `docs/product-vocabulary.md` —
+// including when "campaign" is allowed at all, is `docs/product-vocabulary.md` —
 // read that before changing anything here.
 //
 // This module is the shared logic behind all three enforcement layers:
@@ -85,6 +86,7 @@ export const SERVE_ONLY_DIRS: readonly string[] = [
   'app/dashboard/community-issues',
   'app/dashboard/priorities',
   'app/dashboard/constituent-outreach',
+  'app/dashboard/contacts/citizens-panel',
   'app/dashboard/admin-review/briefings',
   'app/serve',
   // The Serve onboarding lives under `app/polls/` for historical reasons —
@@ -120,13 +122,31 @@ const BANNED_WORD_PATTERNS: readonly { word: string; pattern: RegExp }[] = [
   { word: 'candidate', pattern: /\bcandidates?(?:'s?)?\b/gi },
   { word: 'ballot', pattern: /\bballots?\b/gi },
   { word: 'campaign', pattern: /\bcampaigns?\b|\bcampaigning\b/gi },
+  // Win's answer to a door or a call. Serve's is "spoke with" and "needs
+  // follow-up", so a result count that says "supporters" is a Win string.
+  { word: 'supporter', pattern: /\b(?:non-?)?supporters?\b/gi },
 ]
 
-// The outreach-campaign sense, which Serve is welcome to use: a campaign is a
-// thing the official SENDS. Matched against a window around the occurrence, so
-// "Any phone banking campaign" passes and "Checking your campaign tone" does
-// not. Extend this list when a legitimate outreach-campaign phrasing is
-// flagged; do not reach for it to let a run-for-office phrase through.
+// The panel residents join is the "civic panel", in every product and every
+// file, so these are checked in all copy, not only in Serve regions. JSX text
+// keeps its entities, hence `&apos;` and friends. The earlier join lines sent
+// under the old name live in contracts, which this check does not read.
+const PANEL_NAME_PATTERNS: readonly { word: string; pattern: RegExp }[] = [
+  {
+    word: 'citizens panel',
+    pattern: /\bcitizens?(?:['’]|&apos;|&#39;|&rsquo;)?s?\s+panels?\b/gi,
+  },
+  { word: 'civics panel', pattern: /\bcivics\s+panels?\b/gi },
+  { word: 'constituent panel', pattern: /\bconstituents?\s+panels?\b/gi },
+]
+
+// The outreach-campaign sense: a campaign as a thing the official SENDS.
+// Product copy now calls that "outreach" or its channel noun, in Win and Serve
+// alike, but older strings still say campaign in this sense, so the gate lets
+// them through while they are renamed rather than failing every surface at
+// once. Matched against a window around the occurrence, so "Any phone banking
+// campaign" passes and "Checking your campaign tone" does not. Do not extend
+// this list: new copy should not say campaign for a send at all.
 const OUTREACH_CAMPAIGN_SENSE: readonly RegExp[] = [
   // Modified by the channel that sends it.
   /\b(?:outreach|phone[\s-]?bank(?:ing)?|text(?:ing)?|sms|robocall|voicemail|social|email|door[\s-]?knock(?:ing)?|canvass(?:ing)?)\s+campaigns?\b/i,
@@ -159,6 +179,8 @@ export const SEEDED_ALLOWLIST: Readonly<Record<string, string>> = {
     'Same branch — "I\'m still campaigning" is the answer that sends the user to Win.',
   'app/serve/onboarding/serveOnboardingConfig.ts:candidate':
     'Verbatim text of the GoodParty nonpartisan pledge. Quoted, not written.',
+  'app/dashboard/chief-of-staff/components/SupportHero.tsx:supporter':
+    'Not rendered anywhere (DashboardContent drops it as misleading); a Serve screen never shows it.',
   'app/serve/onboarding/ServeOnboardingFlow.tsx:campaign':
     'Renders the same "still campaigning" branch and its redirect into Win onboarding.',
 }
@@ -379,7 +401,8 @@ const isOutreachCampaignSense = (text: string, at: number): boolean => {
 }
 
 // Prose, as opposed to an identifier, a route or an enum value. The rule is
-// deliberately blunt: copy has a space in it. `not_a_voter` and
+// deliberately blunt: copy has a space in it, or is one capitalised word like
+// a column header ("Campaign"). `not_a_voter` and
 // `voterFileFilterId` do not, and the route forms below cover the ones that do.
 const ROUTE_LIKE =
   /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+\/|^\/|^#|^https?:|\/v\d+\//
@@ -388,7 +411,9 @@ const looksLikeCopy = (text: string): boolean => {
   const trimmed = text.trim()
   if (trimmed.length < 4) return false
   if (ROUTE_LIKE.test(trimmed)) return false
-  if (!/\s/.test(trimmed)) return false
+  // A capitalised single word is a label: a table header or a button. Lower
+  // case ones are identifiers and enum values.
+  if (!/\s/.test(trimmed)) return /^[A-Z][a-z]{3,}$/.test(trimmed)
   return /[A-Za-z]{2}/.test(trimmed)
 }
 
@@ -405,19 +430,20 @@ export const scanSource = (
   const regions: Region[] = isServeOnly
     ? [{ start: 0, end: source.length, label: 'Serve-only file' }]
     : markedServeRegions(sourceFile)
-  if (regions.length === 0) return []
 
   const violations: ServeVocabularyViolation[] = []
   const seen = new Set<string>()
 
   for (const node of collectCopyNodes(sourceFile)) {
+    if (!looksLikeCopy(node.text)) continue
     const region = regions.find(
       (r) => node.start >= r.start && node.start < r.end,
     )
-    if (!region) continue
-    if (!looksLikeCopy(node.text)) continue
+    const checks = region
+      ? [...BANNED_WORD_PATTERNS, ...PANEL_NAME_PATTERNS]
+      : PANEL_NAME_PATTERNS
 
-    for (const { word, pattern } of BANNED_WORD_PATTERNS) {
+    for (const { word, pattern } of checks) {
       pattern.lastIndex = 0
       let hit: RegExpExecArray | null
       while ((hit = pattern.exec(node.text))) {
@@ -444,7 +470,7 @@ export const scanSource = (
           line: lineNumber,
           word,
           copy: node.text.trim().replace(/\s+/g, ' ').slice(0, 120),
-          region: region.label,
+          region: region?.label ?? 'copy',
         })
       }
     }
@@ -512,7 +538,7 @@ export const formatViolations = (
   violations
     .map(
       ({ file, line, word, copy, region }) =>
-        `  ${file}:${line}\n    says "${word}" in Serve copy (${region})\n    > ${copy}`,
+        `  ${file}:${line}\n    says "${word}" in ${region === 'copy' ? 'copy' : `Serve copy (${region})`}\n    > ${copy}`,
     )
     .join('\n\n')
 
@@ -523,7 +549,11 @@ argument — never by renaming the Win string, which must not change. Models:
   app/dashboard/door-knocking/native/statusPresentation.ts      (sparse override)
   app/dashboard/outreach/v2/phone-banking/PhoneBankingFlow.tsx  (spread over Win)
 
-"campaign" is fine when it means an outreach campaign ("Campaign name",
-"Outreach campaign history") and wrong when it means a run for office
-("your campaign tone", "Campaign Manager"). Full rule, and the escape hatch
-for a legitimate use: docs/product-vocabulary.md`
+"campaign" means a run for office ("your campaign tone", "Campaign Manager"),
+which a Serve user does not have. Call a send "outreach" or its channel noun
+("Name", "Outreach history", "Any phone banking"); "campaign verification"
+(texting registration) is the one exception. Full rule, and the escape hatch
+for a legitimate use: docs/product-vocabulary.md
+
+The panel residents join is the "civic panel" ("Civic panel" at the start of
+a heading or label), never a citizens' panel, citizen's panel or civics panel.`

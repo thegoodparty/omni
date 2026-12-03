@@ -6,9 +6,9 @@ import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { TopVoterIssuesSection } from './TopVoterIssuesSection'
 
-const mockReportErrorToSentry = vi.fn()
-vi.mock('@shared/sentry', () => ({
-  reportErrorToSentry: (...args: unknown[]) => mockReportErrorToSentry(...args),
+const mockReportClientError = vi.fn()
+vi.mock('@shared/observability/reportClientError', () => ({
+  reportClientError: (...args: unknown[]) => mockReportClientError(...args),
 }))
 
 const issues = [
@@ -21,7 +21,7 @@ const issues = [
 
 beforeEach(() => {
   testQueryClient.clear()
-  mockReportErrorToSentry.mockReset()
+  mockReportClientError.mockReset()
 })
 
 describe('TopVoterIssuesSection', () => {
@@ -71,7 +71,7 @@ describe('TopVoterIssuesSection', () => {
     )
 
     await waitFor(() => {
-      expect(mockReportErrorToSentry).toHaveBeenCalled()
+      expect(mockReportClientError).toHaveBeenCalled()
     })
     expect(container.firstChild).toBeNull()
   })
@@ -83,7 +83,7 @@ describe('TopVoterIssuesSection', () => {
     const { container } = render(<TopVoterIssuesSection office="Mayor" />)
 
     expect(container.firstChild).toBeNull()
-    expect(mockReportErrorToSentry).not.toHaveBeenCalled()
+    expect(mockReportClientError).not.toHaveBeenCalled()
   })
 
   it('shows the static district copy and ignores office or location props', async () => {
@@ -128,38 +128,6 @@ describe('TopVoterIssuesSection', () => {
         'The issues voters in your district care about most right now.',
       ),
     ).toBeInTheDocument()
-  })
-
-  it('renders custom heading and description when overrides are supplied', async () => {
-    // The serve (elected-official) flow addresses constituents, not voters,
-    // and pipes constituent copy through these override props. Guards against
-    // a regression that drops the prop forwarding and silently reverts to the
-    // candidate wording.
-    api.mock('GET /v1/onboarding/voter-issues', {
-      status: 200,
-      data: { issues: issues.slice(0, 1) },
-    })
-
-    render(
-      <TopVoterIssuesSection
-        ballotReadyPositionId="br-1"
-        office="Mayor"
-        heading="Top issues for your constituents"
-        description="The issues constituents in your district care about most right now."
-      />,
-    )
-
-    expect(
-      await screen.findByText('Top issues for your constituents'),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(
-        'The issues constituents in your district care about most right now.',
-      ),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByText('Top issues for your voters'),
-    ).not.toBeInTheDocument()
   })
 
   it('refetches when ballotReadyPositionId changes (no stale cross-office cache)', async () => {

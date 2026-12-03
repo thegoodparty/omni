@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Editor } from '@tiptap/react'
 import userEvent from '@testing-library/user-event'
+import { addDays, format } from 'date-fns'
 import type {
   OutreachDetail,
   RobocallAuthorizeStatus,
   RobocallScriptDraftRequest,
 } from '@goodparty_org/contracts'
+import { ROBOCALL_SCRIPT_MAX_LENGTH } from '@goodparty_org/contracts'
 import { http, HttpResponse } from 'msw'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { outreachAudienceListsKey } from '../audience/useOutreachAudience'
@@ -50,6 +52,15 @@ vi.mock('../gate/useOutreachGate', async () => {
     await import('../gate/testing/mockReactiveGate')
   return { useOutreachGate: useMockOutreachGate }
 })
+
+// Per-campaign pricing flag: off keeps the gate exactly as it was.
+const planFlagRef = vi.hoisted(() => ({ enabled: false }))
+vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
+  useWinPerCampaignPricingFlag: () => ({
+    ready: true,
+    enabled: planFlagRef.enabled,
+  }),
+}))
 
 // Both mount real Stripe / filing surfaces; the flow only owns whether they
 // are on screen.
@@ -146,6 +157,18 @@ vi.mock('./useRobocallRecorder', async () => {
 })
 
 // useListWizardCount (reached only in the builder) reads the active org slug.
+let mockFreeOffer: {
+  offer: {
+    eligible: true
+    variant: 'freeOfferElectionEveRobocall'
+    count: number
+    coveredCalls: number
+  } | null
+} = { offer: null }
+vi.mock('app/dashboard/shared/robocallFreeOffer/useRobocallFreeOffer', () => ({
+  useRobocallFreeOffer: () => mockFreeOffer,
+}))
+
 vi.mock('@shared/organization-picker', () => ({
   useOrganization: () => ({ slug: 'test-org' }),
 }))
@@ -153,8 +176,9 @@ vi.mock('@shared/organization-picker', () => ({
 // react-day-picker is impractical to drive in jsdom (same call the repo's
 // ElectionResultPage test makes), so stub the styleguide Calendar to buttons
 // that fire onSelect with a valid-future or too-soon date.
-vi.mock('@styleguide', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@styleguide')>()
+vi.mock('@styleguide/components/ui/calendar', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@styleguide/components/ui/calendar')>()
   return {
     ...actual,
     Calendar: ({ onSelect }: { onSelect: (day?: Date) => void }) => (
@@ -306,6 +330,7 @@ const mockListDetail = (robocall: number | null) =>
         robocall,
         phoneBanking: robocall,
         doorKnocking: 700,
+        email: 0,
         polls: 500,
       },
       outreachHistory: [],
@@ -386,18 +411,40 @@ const mockComplianceError = () =>
 // whether the on-entry draft succeeds or fails.
 const gotoComposeRaw = async (purposeLabel = 'Persuade likely voters') => {
   await gotoSchedule(purposeLabel)
-  await userEvent.click(screen.getByText('Pick a date'))
-  await userEvent.click(await screen.findByText('mock-pick-future'))
-  await userEvent.click(screen.getByRole('combobox', { name: /Send time/ }))
-  await userEvent.click(await screen.findByRole('option', { name: '10:00 AM' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  await user.click(screen.getByText('Pick a date'))
+  await user.click(await screen.findByText('mock-pick-future'))
+  await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+  await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
+  await user.click(screen.getByRole('button', { name: 'Continue' }))
 }
 
 // Mocks the presign endpoint and stubs the direct S3 POST. `s3Ok` controls
 // whether the upload succeeds; non-S3 requests fall through to MSW.
 // Restore any global.fetch spy (mockAudioUpload) so it doesn't leak a
 // neutered fetch into later tests.
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+// No test here is about hover, and the pointer move user-event makes before
+// every click fires a round of hover events (and re-renders) for nothing.
+let user: ReturnType<typeof userEvent.setup>
+beforeEach(() => {
+  planFlagRef.enabled = false
+  user = userEvent.setup({ skipHover: true })
+})
+
+// useListWizardCount debounces the builder count by 600ms. A fake clock that
+// still ticks lets the builder tests skip that wait instead of sitting it out.
+const useBuilderClock = () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  user = userEvent.setup({
+    skipHover: true,
+    advanceTimers: vi.advanceTimersByTime,
+  })
+}
+const skipCountDebounce = () => act(() => vi.advanceTimersByTimeAsync(600))
 
 const mockAudioUpload = (s3Ok = true) => {
   api.mock('POST /v1/outreach/robocall/audio/presign', {
@@ -436,12 +483,12 @@ const gotoSchedule = async (
   mockSavedLists()
   mockListDetail(80)
   await gotoAudience(purposeLabel, onClose)
-  await userEvent.click(await screen.findByText('Choose a voter list'))
-  await userEvent.click(await screen.findByText('Renters in 98103'))
-  await userEvent.click(
+  await user.click(await screen.findByText('Choose a voter list'))
+  await user.click(await screen.findByText('Renters in 98103'))
+  await user.click(
     await screen.findByRole('button', { name: /Continue \(80\)/ }),
   )
-  await screen.findByLabelText('Campaign name')
+  await screen.findByLabelText('Name')
 }
 
 // Schedule -> set a comfortably-future date + time -> Continue, landing on the
@@ -452,32 +499,32 @@ const gotoCompose = async (
 ) => {
   mockDraft()
   await gotoSchedule(purposeLabel, onClose)
-  await userEvent.click(screen.getByText('Pick a date'))
-  await userEvent.click(await screen.findByText('mock-pick-future'))
-  await userEvent.click(screen.getByRole('combobox', { name: /Send time/ }))
-  await userEvent.click(await screen.findByRole('option', { name: '10:00 AM' }))
+  await user.click(screen.getByText('Pick a date'))
+  await user.click(await screen.findByText('mock-pick-future'))
+  await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+  await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
   const continueBtn = screen.getByRole('button', { name: 'Continue' })
   await waitFor(() => expect(continueBtn).toBeEnabled())
-  await userEvent.click(continueBtn)
+  await user.click(continueBtn)
   // Compose-step landing: keyed on the Intro body (unique to this step; the
   // "What do you want to say?" title also renders in the sheet's a11y title).
   await screen.findByText(/Read the script below into your microphone/)
 }
 
 // Compose -> record + save (passes compliance via the beforeEach mock) ->
-// Continue, landing on the review ("Review your campaign") step.
+// Continue, landing on the review ("Ready to send your robocall?") step.
 const gotoReview = async (
   purposeLabel = 'Persuade likely voters',
   onClose: () => void = vi.fn(),
 ) => {
   await gotoCompose(purposeLabel, onClose)
   mockAudioUpload()
-  await userEvent.click(screen.getByRole('button', { name: 'Start recording' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Stop recording' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await user.click(screen.getByRole('button', { name: 'Start recording' }))
+  await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   const continueBtn = screen.getByRole('button', { name: 'Continue' })
   await waitFor(() => expect(continueBtn).toBeEnabled())
-  await userEvent.click(continueBtn)
+  await user.click(continueBtn)
   await screen.findByRole('button', { name: 'Continue to payment' })
 }
 
@@ -485,7 +532,7 @@ const gotoReview = async (
 // create-draft + save-card-intent on entry, so the caller registers those
 // (and the authorize) mocks before calling.
 const enterPay = async () =>
-  userEvent.click(screen.getByRole('button', { name: 'Continue to payment' }))
+  user.click(screen.getByRole('button', { name: 'Continue to payment' }))
 
 describe('RobocallFlow', () => {
   // useElectedOffice fires on mount (no enable guard); 404 => not an elected
@@ -506,6 +553,15 @@ describe('RobocallFlow', () => {
     })
     mockRentNumber()
     mockCompliance()
+    // A Pro flow saves its draft once the recording is in, and on Exit.
+    api.mock('POST /v1/outreach/drafts', {
+      status: 200,
+      data: { id: 91 } as OutreachDetail,
+    })
+    api.mock('PUT /v1/outreach/drafts/:id', {
+      status: 200,
+      data: { id: 91 } as OutreachDetail,
+    })
     // Reset call history + any queued once-implementations between tests, then
     // re-establish the default success.
     confirmSetupMock.mockReset()
@@ -554,8 +610,8 @@ describe('RobocallFlow', () => {
     mockListDetail(80)
     await gotoAudience()
 
-    await userEvent.click(await screen.findByText('Choose a voter list'))
-    await userEvent.click(await screen.findByText('Renters in 98103'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Renters in 98103'))
 
     // 80 landline-reachable voters * $0.045 = $3.60
     expect(
@@ -565,9 +621,9 @@ describe('RobocallFlow', () => {
     const continueBtn = await screen.findByRole('button', {
       name: /Continue \(80\)/,
     })
-    await userEvent.click(continueBtn)
+    await user.click(continueBtn)
     // Advancing lands on the schedule ("When") step, not the placeholder.
-    expect(await screen.findByLabelText('Campaign name')).toBeInTheDocument()
+    expect(await screen.findByLabelText('Name')).toBeInTheDocument()
   })
 
   it('disables Continue while the reachable count is loading', async () => {
@@ -590,6 +646,7 @@ describe('RobocallFlow', () => {
             robocall: 80,
             phoneBanking: 80,
             doorKnocking: 700,
+            email: 0,
             polls: 500,
           },
           outreachHistory: [],
@@ -598,8 +655,8 @@ describe('RobocallFlow', () => {
     })
     await gotoAudience()
 
-    await userEvent.click(await screen.findByText('Choose a voter list'))
-    await userEvent.click(await screen.findByText('Renters in 98103'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Renters in 98103'))
 
     // Mid-fetch: the spinner shows and Continue must stay disabled.
     expect(
@@ -619,8 +676,8 @@ describe('RobocallFlow', () => {
     mockListDetail(null)
     await gotoAudience()
 
-    await userEvent.click(await screen.findByText('Choose a voter list'))
-    await userEvent.click(await screen.findByText('Renters in 98103'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Renters in 98103'))
 
     expect(
       await screen.findByText("We couldn't count this list right now."),
@@ -634,8 +691,8 @@ describe('RobocallFlow', () => {
   it('enters the list builder from "Create a new list"', async () => {
     mockSavedLists()
     await gotoAudience()
-    await userEvent.click(await screen.findByText('Choose a voter list'))
-    await userEvent.click(await screen.findByText('Create a new list'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Create a new list'))
     expect(screen.getByText('Build a voter list')).toBeInTheDocument()
   })
 
@@ -645,8 +702,8 @@ describe('RobocallFlow', () => {
   it('does not show the phone-banking any-phone-dialing hint', async () => {
     mockSavedLists()
     await gotoAudience()
-    await userEvent.click(await screen.findByText('Choose a voter list'))
-    await userEvent.click(await screen.findByText('Create a new list'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Create a new list'))
     expect(screen.getByText('Build a voter list')).toBeInTheDocument()
 
     expect(
@@ -655,17 +712,19 @@ describe('RobocallFlow', () => {
   })
 
   it('builds a list, creates it, and advances to the schedule step', async () => {
+    useBuilderClock()
     mockSavedLists()
     mockBuilderCount(50)
     mockCreateList()
     await gotoAudience()
-    await userEvent.click(await screen.findByText('Choose a voter list'))
-    await userEvent.click(await screen.findByText('Create a new list'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Create a new list'))
 
     // A selection makes the landline-overlaid builder count run; wait out the
     // debounce for the settled "Continue (50)".
-    await userEvent.click(screen.getByText('mock-add-filter'))
-    await userEvent.click(
+    await user.click(screen.getByText('mock-add-filter'))
+    await skipCountDebounce()
+    await user.click(
       await screen.findByRole(
         'button',
         { name: /Continue \(50\)/ },
@@ -674,34 +733,30 @@ describe('RobocallFlow', () => {
     )
 
     // Name step -> Create list -> POST /voter-file/filter -> schedule step.
-    await userEvent.type(
-      screen.getByLabelText('mock list name'),
-      'My landline list',
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Create list' }))
-    expect(await screen.findByLabelText('Campaign name')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('mock list name'), 'My landline list')
+    await user.click(screen.getByRole('button', { name: 'Create list' }))
+    expect(await screen.findByLabelText('Name')).toBeInTheDocument()
   })
 
   it('surfaces an inline create error without advancing', async () => {
+    useBuilderClock()
     mockSavedLists()
     mockBuilderCount(50)
     mockCreateListError()
     await gotoAudience()
-    await userEvent.click(await screen.findByText('Choose a voter list'))
-    await userEvent.click(await screen.findByText('Create a new list'))
-    await userEvent.click(screen.getByText('mock-add-filter'))
-    await userEvent.click(
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Create a new list'))
+    await user.click(screen.getByText('mock-add-filter'))
+    await skipCountDebounce()
+    await user.click(
       await screen.findByRole(
         'button',
         { name: /Continue \(50\)/ },
         { timeout: 3000 },
       ),
     )
-    await userEvent.type(
-      screen.getByLabelText('mock list name'),
-      'My landline list',
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Create list' }))
+    await user.type(screen.getByLabelText('mock list name'), 'My landline list')
+    await user.click(screen.getByRole('button', { name: 'Create list' }))
 
     expect(
       await screen.findByText(/We couldn't create this list/),
@@ -712,14 +767,14 @@ describe('RobocallFlow', () => {
 
     // Back to filters must not carry the stale create error (which belongs to
     // the name step and whose retry button lives there).
-    await userEvent.click(screen.getByLabelText('Back'))
+    await user.click(screen.getByLabelText('Back'))
     expect(screen.getByText('Build a voter list')).toBeInTheDocument()
     expect(
       screen.queryByText(/We couldn't create this list/),
     ).not.toBeInTheDocument()
 
     // …and the cleared error must not re-flash when re-entering the name step.
-    await userEvent.click(
+    await user.click(
       await screen.findByRole('button', { name: /Continue \(50\)/ }),
     )
     expect(screen.getByLabelText('mock list name')).toBeInTheDocument()
@@ -731,11 +786,11 @@ describe('RobocallFlow', () => {
   it('clears the builder and returns to the picker on Back from filters', async () => {
     mockSavedLists()
     await gotoAudience()
-    await userEvent.click(await screen.findByText('Choose a voter list'))
-    await userEvent.click(await screen.findByText('Create a new list'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Create a new list'))
     expect(screen.getByText('Build a voter list')).toBeInTheDocument()
 
-    await userEvent.click(screen.getByLabelText('Back'))
+    await user.click(screen.getByLabelText('Back'))
     // resetBuilder returns to the picker (mode -> picker); re-opening shows a
     // fresh builder with no carried-over selection.
     expect(await screen.findByText('Choose a voter list')).toBeInTheDocument()
@@ -743,13 +798,15 @@ describe('RobocallFlow', () => {
   })
 
   it('steps Back from the name step to filters, keeping the builder', async () => {
+    useBuilderClock()
     mockSavedLists()
     mockBuilderCount(50)
     await gotoAudience()
-    await userEvent.click(await screen.findByText('Choose a voter list'))
-    await userEvent.click(await screen.findByText('Create a new list'))
-    await userEvent.click(screen.getByText('mock-add-filter'))
-    await userEvent.click(
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Create a new list'))
+    await user.click(screen.getByText('mock-add-filter'))
+    await skipCountDebounce()
+    await user.click(
       await screen.findByRole(
         'button',
         { name: /Continue \(50\)/ },
@@ -759,7 +816,7 @@ describe('RobocallFlow', () => {
     // On the name step; Back returns to filters (not the picker), and the
     // built selection persists (count still shows).
     expect(screen.getByLabelText('mock list name')).toBeInTheDocument()
-    await userEvent.click(screen.getByLabelText('Back'))
+    await user.click(screen.getByLabelText('Back'))
     expect(screen.getByText('Build a voter list')).toBeInTheDocument()
     expect(
       await screen.findByRole('button', { name: /Continue \(50\)/ }),
@@ -772,8 +829,8 @@ describe('RobocallFlow', () => {
     await gotoAudience()
 
     // Pick a list so the selection is live (Continue enabled at 80).
-    await userEvent.click(await screen.findByText('Choose a voter list'))
-    await userEvent.click(await screen.findByText('Renters in 98103'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Renters in 98103'))
     await screen.findByRole('button', { name: /Continue \(80\)/ })
 
     // Back to purpose discards the pick; re-entering audience is a fresh picker
@@ -824,7 +881,7 @@ describe('RobocallFlow', () => {
     expect(
       screen.getByText(/We recommend mid-morning or early evening/),
     ).toBeInTheDocument()
-    expect(screen.getByLabelText('Campaign name')).toHaveValue(
+    expect(screen.getByLabelText('Name')).toHaveValue(
       'Renters in 98103 robocall',
     )
     expect(screen.getByText('Pick a date')).toBeInTheDocument()
@@ -838,20 +895,20 @@ describe('RobocallFlow', () => {
 
   it('refreshes the auto-filled name when a different list is chosen', async () => {
     await gotoSchedule()
-    expect(screen.getByLabelText('Campaign name')).toHaveValue(
+    expect(screen.getByLabelText('Name')).toHaveValue(
       'Renters in 98103 robocall',
     )
 
     // Back to the picker, choose a different saved list, continue again: the
     // untouched auto-name follows the new list rather than going stale.
     fireEvent.click(screen.getByLabelText('Back'))
-    await userEvent.click(await screen.findByText('Renters in 98103'))
-    await userEvent.click(await screen.findByText('All registered voters'))
-    await userEvent.click(
+    await user.click(await screen.findByText('Renters in 98103'))
+    await user.click(await screen.findByText('All registered voters'))
+    await user.click(
       await screen.findByRole('button', { name: /Continue \(80\)/ }),
     )
 
-    expect(await screen.findByLabelText('Campaign name')).toHaveValue(
+    expect(await screen.findByLabelText('Name')).toHaveValue(
       'All registered voters robocall',
     )
   })
@@ -861,16 +918,14 @@ describe('RobocallFlow', () => {
     await gotoSchedule()
 
     // Open the date popover and pick a comfortably-future day, then a time.
-    await userEvent.click(screen.getByText('Pick a date'))
-    await userEvent.click(await screen.findByText('mock-pick-future'))
-    await userEvent.click(screen.getByRole('combobox', { name: /Send time/ }))
-    await userEvent.click(
-      await screen.findByRole('option', { name: '10:00 AM' }),
-    )
+    await user.click(screen.getByText('Pick a date'))
+    await user.click(await screen.findByText('mock-pick-future'))
+    await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+    await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
 
     const continueBtn = screen.getByRole('button', { name: 'Continue' })
     await waitFor(() => expect(continueBtn).toBeEnabled())
-    await userEvent.click(continueBtn)
+    await user.click(continueBtn)
     expect(
       await screen.findByText(/Read the script below into your microphone/),
     ).toBeInTheDocument()
@@ -882,12 +937,10 @@ describe('RobocallFlow', () => {
     // The send only has to be in the future (no lead-time buffer), so a past
     // instant is the gate — enforced by the combined-instant check, not the
     // calendar.
-    await userEvent.click(screen.getByText('Pick a date'))
-    await userEvent.click(await screen.findByText('mock-pick-past'))
-    await userEvent.click(screen.getByRole('combobox', { name: /Send time/ }))
-    await userEvent.click(
-      await screen.findByRole('option', { name: '10:00 AM' }),
-    )
+    await user.click(screen.getByText('Pick a date'))
+    await user.click(await screen.findByText('mock-pick-past'))
+    await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+    await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
 
     expect(
       await screen.findByText(/Pick a send date and time in the future/),
@@ -898,12 +951,10 @@ describe('RobocallFlow', () => {
   it('warns and blocks when the chosen day is more than 85 days out', async () => {
     await gotoSchedule()
 
-    await userEvent.click(screen.getByText('Pick a date'))
-    await userEvent.click(await screen.findByText('mock-pick-too-far'))
-    await userEvent.click(screen.getByRole('combobox', { name: /Send time/ }))
-    await userEvent.click(
-      await screen.findByRole('option', { name: '10:00 AM' }),
-    )
+    await user.click(screen.getByText('Pick a date'))
+    await user.click(await screen.findByText('mock-pick-too-far'))
+    await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+    await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
 
     expect(
       await screen.findByText(/Pick a send date within the next 85 days/),
@@ -916,12 +967,10 @@ describe('RobocallFlow', () => {
     await gotoSchedule()
 
     // mock-pick-future is 60 days out — comfortably inside the 85-day cap.
-    await userEvent.click(screen.getByText('Pick a date'))
-    await userEvent.click(await screen.findByText('mock-pick-future'))
-    await userEvent.click(screen.getByRole('combobox', { name: /Send time/ }))
-    await userEvent.click(
-      await screen.findByRole('option', { name: '10:00 AM' }),
-    )
+    await user.click(screen.getByText('Pick a date'))
+    await user.click(await screen.findByText('mock-pick-future'))
+    await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+    await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
 
     expect(
       screen.queryByText(/Pick a send date within the next 85 days/),
@@ -944,26 +993,22 @@ describe('RobocallFlow', () => {
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
 
     // Record -> the live timer shows elapsed over the 60s cap ("0:00 / 1:00").
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Start recording' }),
-    )
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
     expect(screen.getByText('0:00 / 1:00')).toBeInTheDocument()
 
     // -> stop lands on preview (not yet committed): still disabled.
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Stop recording' }),
-    )
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
     expect(
       await screen.findByText('Preview your recording'),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
 
     // Save uploads to S3 then commits -> Continue enables and advances.
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Recording saved')).toBeInTheDocument()
     const continueBtn = screen.getByRole('button', { name: 'Continue' })
     await waitFor(() => expect(continueBtn).toBeEnabled())
-    await userEvent.click(continueBtn)
+    await user.click(continueBtn)
     // Advancing lands on the review step, not the placeholder.
     expect(
       await screen.findByRole('button', { name: 'Continue to payment' }),
@@ -975,13 +1020,9 @@ describe('RobocallFlow', () => {
     mockAudioUpload(false)
     await screen.findByText(/Hi, this is Alex, and I am running/)
 
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Start recording' }),
-    )
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Stop recording' }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
 
     // Upload failed: surface the error, stay in preview, keep Continue locked.
     expect(
@@ -995,20 +1036,16 @@ describe('RobocallFlow', () => {
     await gotoCompose()
     mockAudioUpload()
 
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Start recording' }),
-    )
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Stop recording' }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await screen.findByText('Recording saved')
 
     // Back to schedule, then re-advance: the saved clip is gone, so Continue
     // is locked again until the user re-records (no stale-clip pass-through).
-    await userEvent.click(screen.getByLabelText('Back'))
-    await screen.findByLabelText('Campaign name')
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await user.click(screen.getByLabelText('Back'))
+    await screen.findByLabelText('Name')
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
     await screen.findByText(/Read the script below into your microphone/)
 
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
@@ -1017,28 +1054,110 @@ describe('RobocallFlow', () => {
     ).toBeInTheDocument()
   })
 
-  it('drops the saved recording when the tone changes', async () => {
+  // The check listens to the recording, not the script, so a new draft
+  // keeps a recording that passed and only says the two no longer match.
+  it('keeps the saved recording when the tone changes, and offers a re-record', async () => {
     await gotoCompose()
     mockAudioUpload()
 
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Start recording' }),
-    )
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Stop recording' }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await screen.findByText('Recording saved')
+    expect(
+      screen.queryByText(/Your script changed after you recorded/),
+    ).not.toBeInTheDocument()
 
-    // Switching tone re-drafts the script the clip was read against, so the
-    // recording is dropped and Continue locks until the candidate re-records.
     mockDraft('A punchier take for the urgent tone.')
-    await userEvent.click(screen.getByText('Urgent'))
+    await user.click(screen.getByText('Urgent'))
 
     expect(
-      await screen.findByRole('button', { name: 'Start recording' }),
+      await screen.findByText(/Your script changed after you recorded/),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+    expect(screen.getByText('Recording saved')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Start recording' }),
+    ).not.toBeInTheDocument()
+  })
+
+  // Same guard as the tone-change case above, exercised through the AI
+  // button (Regenerate here, since the script is still an untouched draft)
+  // instead of a tone pill.
+  it('keeps the saved recording when the AI rewrites the script', async () => {
+    await gotoCompose()
+    mockAudioUpload()
+
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Recording saved')
+    expect(
+      screen.queryByText(/Your script changed after you recorded/),
+    ).not.toBeInTheDocument()
+
+    mockDraft('A fresh take after the recording.')
+    await user.click(screen.getByRole('button', { name: /Regenerate/ }))
+
+    expect(
+      await screen.findByText(/Your script changed after you recorded/),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Recording saved')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Start recording' }),
+    ).not.toBeInTheDocument()
+  })
+
+  // The script is noted when recording starts, not when the clip is saved,
+  // so a redraft while the clip is still an unsaved preview is caught too.
+  it('notes a script change made before the recording is saved', async () => {
+    await gotoCompose()
+    mockAudioUpload()
+
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+    await screen.findByText('Preview your recording')
+    expect(
+      screen.queryByText(/Your script changed after you recorded/),
+    ).not.toBeInTheDocument()
+
+    mockDraft('A fresh take before the recording is saved.')
+    await user.click(screen.getByRole('button', { name: /Regenerate/ }))
+
+    // Still unsaved (preview) at this point, and the note already shows.
+    expect(
+      await screen.findByText(/Your script changed after you recorded/),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText('Recording saved')
+
+    expect(
+      screen.getByText(/Your script changed after you recorded/),
+    ).toBeInTheDocument()
+  })
+
+  // An uploaded file never passes through recording, so the script is
+  // noted when the file arrives instead.
+  it('notes a script change made after a recording is uploaded', async () => {
+    await gotoCompose()
+
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')
+    if (!input) throw new Error('no file input')
+    await user.upload(
+      input,
+      new File(['x'], 'sarah-chen.webm', { type: 'audio/webm' }),
+    )
+    await screen.findByText('Preview your recording')
+    expect(
+      screen.queryByText(/Your script changed after you recorded/),
+    ).not.toBeInTheDocument()
+
+    mockDraft('A fresh take after the upload.')
+    await user.click(screen.getByRole('button', { name: /Regenerate/ }))
+
+    expect(
+      await screen.findByText(/Your script changed after you recorded/),
+    ).toBeInTheDocument()
   })
 
   it('re-drafts when a different tone is chosen', async () => {
@@ -1049,7 +1168,7 @@ describe('RobocallFlow', () => {
 
     // A tone-pill click re-requests a draft; the new copy replaces the old.
     mockDraft('Friends, election day is almost here — make your plan to vote.')
-    await userEvent.click(screen.getByText('Direct'))
+    await user.click(screen.getByText('Direct'))
     expect(
       await screen.findByText(/election day is almost here/),
     ).toBeInTheDocument()
@@ -1062,7 +1181,7 @@ describe('RobocallFlow', () => {
     ).toBeInTheDocument()
 
     mockDraft('A fresh take on why your vote matters this November.')
-    await userEvent.click(screen.getByRole('button', { name: /Regenerate/ }))
+    await user.click(screen.getByRole('button', { name: /Regenerate/ }))
     expect(
       await screen.findByText(/A fresh take on why your vote matters/),
     ).toBeInTheDocument()
@@ -1079,13 +1198,64 @@ describe('RobocallFlow', () => {
 
     // Try again with a working draft: the script renders and the card clears.
     mockDraft('A recovered draft for you.')
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(
       await screen.findByText(/A recovered draft for you/),
     ).toBeInTheDocument()
     expect(
       screen.queryByText(/We couldn't draft your script just now/),
     ).not.toBeInTheDocument()
+  })
+
+  // Try again on a failed Improve must repeat the Improve, not fall back to
+  // a fresh (regenerate) draft that would throw away what the candidate typed.
+  it('Try again repeats an Improve that failed', async () => {
+    const bodies: RobocallScriptDraftRequest[] = []
+    let draftCalls = 0
+    api.mock('POST /v1/outreach/robocall/draft', ({ body }) => {
+      bodies.push(body)
+      draftCalls += 1
+      if (body.currentDraft && draftCalls === 2) {
+        return {
+          status: 502,
+          data: { message: 'Robocall draft generation failed' },
+        }
+      }
+      return {
+        status: 200,
+        data: {
+          draft: body.currentDraft ? 'An improved take.' : 'A grounded script.',
+        },
+      }
+    })
+    await gotoComposeRaw()
+    await waitFor(() =>
+      expect(scriptText()).toMatch(/\n\nPaid for by .+, 202-555-0147\.$/),
+    )
+
+    act(() => {
+      scriptEditor().commands.insertContentAt(
+        'A grounded script.'.length + 1,
+        ' Vote early.',
+      )
+    })
+    await user.click(
+      await screen.findByRole('button', { name: 'Improve with AI' }),
+    )
+
+    // The Improve call failed -> error card with its own Try again.
+    await screen.findByRole('button', { name: 'Try again' })
+    expect(bodies).toHaveLength(2)
+    const typedDraft = bodies[1]?.currentDraft
+    expect(typedDraft).toMatch(/Vote early\./)
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+
+    // The retry carries the SAME currentDraft (their words), not a fresh,
+    // purpose-only draft request.
+    await waitFor(() => expect(bodies).toHaveLength(3))
+    expect(bodies[2]?.currentDraft).toBe(typedDraft)
+    await waitFor(() => expect(scriptText()).toMatch(/An improved take/))
   })
 
   // Typing is the candidate taking over from the failed draft, as in the
@@ -1116,22 +1286,22 @@ describe('RobocallFlow', () => {
     ).toBeInTheDocument()
 
     // Back to the purpose step: compose -> schedule -> audience -> purpose.
-    await userEvent.click(screen.getByLabelText('Back'))
-    await screen.findByLabelText('Campaign name')
-    await userEvent.click(screen.getByLabelText('Back'))
-    await userEvent.click(screen.getByLabelText('Back'))
+    await user.click(screen.getByLabelText('Back'))
+    await screen.findByLabelText('Name')
+    await user.click(screen.getByLabelText('Back'))
+    await user.click(screen.getByLabelText('Back'))
     await screen.findByText('Write my own script')
 
     // Custom never drafts, so only the purpose-change reset can clear the
     // error. Switch to custom and return to compose (schedule kept its date).
-    await userEvent.click(screen.getByText('Write my own script'))
-    await userEvent.click(await screen.findByText('Choose a voter list'))
-    await userEvent.click(await screen.findByText('Renters in 98103'))
-    await userEvent.click(
+    await user.click(screen.getByText('Write my own script'))
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Renters in 98103'))
+    await user.click(
       await screen.findByRole('button', { name: /Continue \(80\)/ }),
     )
-    await screen.findByLabelText('Campaign name')
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByLabelText('Name')
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
 
     // Custom textarea shows and the stale error card is gone.
     expect(
@@ -1165,6 +1335,54 @@ describe('RobocallFlow', () => {
     )
   })
 
+  // The field refuses a keystroke past the limit, so the candidate has to be
+  // warned before it happens and told plainly once it has. Filler is typed
+  // into the free body text above the locked disclosure, never inside it.
+  it('warns as the field nears its length limit and says when it reaches it', async () => {
+    await gotoCompose('Write my own script')
+    await waitFor(() =>
+      expect(scriptText()).toMatch(/^\n\nPaid for by .+, 202-555-0147\.$/),
+    )
+
+    // Below 90%: neither message shows yet.
+    expect(screen.queryByText(/characters left/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/reached the .+-character limit/),
+    ).not.toBeInTheDocument()
+
+    const baseLength = scriptText().length
+    const warnAt = Math.ceil(ROBOCALL_SCRIPT_MAX_LENGTH * 0.9)
+
+    act(() => {
+      scriptEditor().commands.insertContentAt(
+        1,
+        'a'.repeat(warnAt - baseLength),
+      )
+    })
+    expect(scriptText()).toHaveLength(warnAt)
+    expect(
+      screen.getByText(
+        `${(ROBOCALL_SCRIPT_MAX_LENGTH - warnAt).toLocaleString()} characters left`,
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/reached the .+-character limit/),
+    ).not.toBeInTheDocument()
+
+    act(() => {
+      scriptEditor().commands.insertContentAt(
+        1,
+        'a'.repeat(ROBOCALL_SCRIPT_MAX_LENGTH - warnAt),
+      )
+    })
+    expect(scriptText()).toHaveLength(ROBOCALL_SCRIPT_MAX_LENGTH)
+    expect(
+      screen.getByText(
+        `You've reached the ${ROBOCALL_SCRIPT_MAX_LENGTH.toLocaleString()}-character limit.`,
+      ),
+    ).toBeInTheDocument()
+  })
+
   // The app writes the disclosure and closes the script on it, the number
   // grouped the way it is read aloud.
   it('closes the drafted script on the disclosure the app wrote', async () => {
@@ -1192,7 +1410,7 @@ describe('RobocallFlow', () => {
     // renders (the number itself now lives inside that script's disclosure).
     mockRentNumber()
     mockDraft()
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(
       await screen.findByText(
         'Hi, this is Alex, and I am running for City Council.',
@@ -1228,7 +1446,7 @@ describe('RobocallFlow', () => {
         ' Vote early.',
       )
     })
-    await userEvent.click(
+    await user.click(
       await screen.findByRole('button', { name: 'Improve with AI' }),
     )
 
@@ -1270,7 +1488,7 @@ describe('RobocallFlow', () => {
         ' Vote early.',
       )
     })
-    await userEvent.click(
+    await user.click(
       await screen.findByRole('button', { name: 'Improve with AI' }),
     )
     act(() => {
@@ -1316,7 +1534,7 @@ describe('RobocallFlow', () => {
         ' Vote early.',
       )
     })
-    await userEvent.click(
+    await user.click(
       await screen.findByRole('button', { name: 'Improve with AI' }),
     )
     act(() => {
@@ -1370,7 +1588,7 @@ describe('RobocallFlow', () => {
         ' Edited.',
       )
     })
-    await userEvent.click(
+    await user.click(
       await screen.findByRole('button', { name: 'Improve with AI' }),
     )
 
@@ -1410,7 +1628,7 @@ describe('RobocallFlow', () => {
           ' Edited.',
         )
       })
-      await userEvent.click(
+      await user.click(
         await screen.findByRole('button', { name: 'Improve with AI' }),
       )
 
@@ -1433,6 +1651,22 @@ describe('RobocallFlow', () => {
     await gotoComposeRaw()
     await waitFor(() => expect(scriptText()).toMatch(/^A grounded script\./))
     expect(draftBody).not.toHaveProperty('callbackNumber')
+  })
+
+  // An election-day reminder says "today" or "tomorrow" only when gp-api
+  // knows which day the call goes out.
+  it('drafts with the scheduled send day', async () => {
+    let draftBody: RobocallScriptDraftRequest | null = null
+    api.mock('POST /v1/outreach/robocall/draft', ({ body }) => {
+      draftBody = body
+      return { status: 200, data: { draft: 'A grounded script.' } }
+    })
+
+    await gotoComposeRaw()
+    await waitFor(() => expect(scriptText()).toMatch(/^A grounded script\./))
+    expect(draftBody).toMatchObject({
+      scheduledLocalDate: format(addDays(new Date(), 60), 'yyyy-MM-dd'),
+    })
   })
 
   it('does not draft the old purpose if it changes while renting', async () => {
@@ -1461,11 +1695,11 @@ describe('RobocallFlow', () => {
     ).toBeInTheDocument()
 
     // Back out to the purpose step and switch to "Introduce".
-    await userEvent.click(screen.getByLabelText('Back')) // -> schedule
-    await screen.findByLabelText('Campaign name')
-    await userEvent.click(screen.getByLabelText('Back')) // -> audience
-    await userEvent.click(screen.getByLabelText('Back')) // -> purpose
-    await userEvent.click(screen.getByText('Introduce myself to voters'))
+    await user.click(screen.getByLabelText('Back')) // -> schedule
+    await screen.findByLabelText('Name')
+    await user.click(screen.getByLabelText('Back')) // -> audience
+    await user.click(screen.getByLabelText('Back')) // -> purpose
+    await user.click(screen.getByText('Introduce myself to voters'))
 
     // The gated rent resolves after the purpose changed; the guard must skip
     // the stale persuade draft.
@@ -1474,13 +1708,13 @@ describe('RobocallFlow', () => {
     // Navigate forward into compose for Introduce and wait for ITS draft to
     // render. That synchronizes on the resolved rent, so the assertion runs
     // only after any (buggy) stale persuade draft would already have fired.
-    await userEvent.click(await screen.findByText('Choose a voter list'))
-    await userEvent.click(await screen.findByText('Renters in 98103'))
-    await userEvent.click(
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Renters in 98103'))
+    await user.click(
       await screen.findByRole('button', { name: /Continue \(80\)/ }),
     )
-    await screen.findByLabelText('Campaign name')
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByLabelText('Name')
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
     await screen.findByText('a draft')
 
     // Only the current purpose was ever drafted — never the stale persuade one.
@@ -1491,13 +1725,9 @@ describe('RobocallFlow', () => {
     await gotoCompose()
     mockAudioUpload()
 
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Start recording' }),
-    )
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Stop recording' }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
 
     // The compliance verdict renders and Continue unlocks.
     expect(
@@ -1514,13 +1744,9 @@ describe('RobocallFlow', () => {
       'The recording must name the organization behind the call.',
     ])
 
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Start recording' }),
-    )
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Stop recording' }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(
       await screen.findByText('Your recording is missing:'),
@@ -1534,13 +1760,9 @@ describe('RobocallFlow', () => {
     mockAudioUpload()
     mockComplianceError()
 
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Start recording' }),
-    )
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Stop recording' }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(
       await screen.findByText(/couldn't check your recording/),
@@ -1549,7 +1771,7 @@ describe('RobocallFlow', () => {
 
     // Retry succeeds -> the verdict passes and Continue unlocks.
     mockCompliance(true)
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled(),
     )
@@ -1560,13 +1782,9 @@ describe('RobocallFlow', () => {
     mockAudioUpload()
 
     const record = async () => {
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Start recording' }),
-      )
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Stop recording' }),
-      )
-      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await user.click(screen.getByRole('button', { name: 'Start recording' }))
+      await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+      await user.click(screen.getByRole('button', { name: 'Save' }))
     }
 
     await record()
@@ -1579,7 +1797,7 @@ describe('RobocallFlow', () => {
 
     // Re-record drops the passed verdict — a stale pass must not keep Continue
     // enabled against a recording the candidate replaced.
-    await userEvent.click(screen.getByRole('button', { name: 'Re-record' }))
+    await user.click(screen.getByRole('button', { name: 'Re-record' }))
     expect(
       screen.queryByText(/has everything it needs/),
     ).not.toBeInTheDocument()
@@ -1616,18 +1834,201 @@ describe('RobocallFlow', () => {
 
     await gotoCompose()
     mockAudioUpload()
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Start recording' }),
-    )
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Stop recording' }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
 
     await screen.findByText(/has everything it needs/)
     // No spurious re-fire from the effect's dependency array.
     await waitFor(() => expect(calls).toBe(1))
     expect(calls).toBe(1)
+  })
+
+  // A Pro candidate keeps their call as they build it: saved once the
+  // recording is in, converted into the send at pay, kept on Exit.
+  describe('paid draft autosave', () => {
+    it('saves the draft once the recording is in', async () => {
+      vi.mocked(trackEvent).mockClear()
+      let saved: { audioKey?: string; plannedSendAt?: string } | null = null
+      api.mock('POST /v1/outreach/drafts', ({ body }) => {
+        saved = body as typeof saved
+        return { status: 200, data: { id: 91 } as OutreachDetail }
+      })
+
+      await gotoReview()
+
+      expect(saved).toEqual(
+        expect.objectContaining({
+          outreachType: 'robocall',
+          audioKey: expect.any(String),
+          plannedSendAt: expect.any(String),
+        }),
+      )
+      expect(trackEvent).toHaveBeenCalledWith(
+        EVENTS.Outreach.Draft.Saved,
+        expect.objectContaining({ medium: 'robocall', outreachCampaignId: 91 }),
+      )
+    })
+
+    it('turns the saved draft into the send at pay', async () => {
+      let createBody: { draftOutreachId?: number } | null = null
+      api.mock('POST /v1/outreach/robocall', ({ body }) => {
+        createBody = body
+        return {
+          status: 200,
+          data: {
+            outreachId: 91,
+            billableCount: 80,
+            amountInCents: 560,
+            numberFeeInCents: 200,
+            promoCode: null,
+            promoDiscountInCents: 0,
+            amountDueInCents: 560,
+            coversTotal: false,
+          },
+        }
+      })
+      mockSaveCardIntent()
+
+      await gotoReview()
+      await enterPay()
+
+      await waitFor(() =>
+        expect(createBody).toEqual(
+          expect.objectContaining({ draftOutreachId: 91 }),
+        ),
+      )
+    })
+
+    const mockConvert = (creates: Array<{ draftOutreachId?: number }>) =>
+      api.mock('POST /v1/outreach/robocall', ({ body }) => {
+        creates.push(body)
+        return {
+          status: 200,
+          data: {
+            outreachId: 91,
+            billableCount: 80,
+            amountInCents: 560,
+            numberFeeInCents: 200,
+            promoCode: null,
+            promoDiscountInCents: 0,
+            amountDueInCents: 560,
+            coversTotal: false,
+          },
+        }
+      })
+
+    it('hands the call back as a draft on Back from pay, then converts it again', async () => {
+      const creates: Array<{ draftOutreachId?: number }> = []
+      mockConvert(creates)
+      const returned: string[] = []
+      api.mock(
+        'POST /v1/outreach/robocall/:outreachId/return-to-draft',
+        ({ params }) => {
+          returned.push(params.outreachId)
+          return { status: 200, data: { returned: true } }
+        },
+      )
+      mockSaveCardIntent()
+
+      await gotoReview()
+      await enterPay()
+      await waitFor(() => expect(creates).toHaveLength(1))
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      await screen.findByRole('button', { name: 'Continue to payment' })
+      expect(returned).toEqual(['91'])
+      await enterPay()
+      await waitFor(() => expect(creates).toHaveLength(2))
+
+      expect(creates[1]).toEqual(
+        expect.objectContaining({ draftOutreachId: 91 }),
+      )
+    })
+
+    it('re-enters pay without the id when the call could not go back', async () => {
+      const creates: Array<{ draftOutreachId?: number }> = []
+      mockConvert(creates)
+      api.mock('POST /v1/outreach/robocall/:outreachId/return-to-draft', {
+        status: 200,
+        data: { returned: false },
+      })
+      let updates = 0
+      api.mock('PUT /v1/outreach/drafts/:id', () => {
+        updates += 1
+        return { status: 200, data: { id: 91 } as OutreachDetail }
+      })
+      mockSaveCardIntent()
+      const onClose = vi.fn()
+
+      await gotoReview('Persuade likely voters', onClose)
+      await enterPay()
+      await waitFor(() => expect(creates).toHaveLength(1))
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      await enterPay()
+      await waitFor(() => expect(creates).toHaveLength(2))
+
+      expect(creates[1]).not.toHaveProperty('draftOutreachId')
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      await screen.findByRole('button', { name: 'Continue to payment' })
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(updates).toBe(0)
+    })
+
+    it('saves the call as a draft on Exit from the pay step', async () => {
+      const creates: Array<{ draftOutreachId?: number }> = []
+      mockConvert(creates)
+      const returned: string[] = []
+      api.mock(
+        'POST /v1/outreach/robocall/:outreachId/return-to-draft',
+        ({ params }) => {
+          returned.push(params.outreachId)
+          return { status: 200, data: { returned: true } }
+        },
+      )
+      mockSaveCardIntent()
+      const onClose = vi.fn()
+
+      await gotoReview('Persuade likely voters', onClose)
+      await enterPay()
+      await waitFor(() => expect(creates).toHaveLength(1))
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(returned).toEqual(['91'])
+    })
+
+    it('closes on Exit with the draft saved, and no discard prompt', async () => {
+      const onClose = vi.fn()
+      let updates = 0
+      api.mock('PUT /v1/outreach/drafts/:id', () => {
+        updates += 1
+        return { status: 200, data: { id: 91 } as OutreachDetail }
+      })
+
+      await gotoReview('Persuade likely voters', onClose)
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(updates).toBe(1)
+      expect(screen.queryByText('Discard changes?')).toBeNull()
+    })
+
+    it('stays open and says so when the Exit save fails', async () => {
+      const onClose = vi.fn()
+      api.mock('PUT /v1/outreach/drafts/:id', {
+        status: 500,
+        data: { message: 'down' },
+      })
+
+      await gotoReview('Persuade likely voters', onClose)
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      expect(
+        await screen.findByText("Couldn't save your draft. Try again."),
+      ).toBeInTheDocument()
+      expect(onClose).not.toHaveBeenCalled()
+    })
   })
 
   it('shows the review summary after a saved recording', async () => {
@@ -1636,7 +2037,10 @@ describe('RobocallFlow', () => {
     // The pre-send summary reads back the audience, its reachable count, the
     // rented caller-ID number, and the estimated cost (80 * $0.045 = $3.60).
     expect(
-      screen.getByRole('heading', { name: 'Review your campaign', level: 3 }),
+      screen.getByRole('heading', {
+        name: 'Ready to send your robocall?',
+        level: 3,
+      }),
     ).toBeInTheDocument()
     expect(screen.getByText('Renters in 98103')).toBeInTheDocument()
     expect(screen.getByText('80')).toBeInTheDocument()
@@ -1644,13 +2048,15 @@ describe('RobocallFlow', () => {
     expect(screen.getByText('+12025550147')).toBeInTheDocument()
     expect(screen.getByText('Estimated cost')).toBeInTheDocument()
     expect(screen.getByText('$3.60')).toBeInTheDocument()
-    // The saved recording is playable and the read script is shown back.
+    // The saved recording is playable and what was actually said in it (the
+    // compliance transcript) is shown back, not the AI-drafted script.
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument()
+    expect(screen.getByText('Hi, this is Alex...')).toBeInTheDocument()
     expect(
-      screen.getByText(
+      screen.queryByText(
         /^Hi, this is Alex, and I am running for City Council\./,
       ),
-    ).toBeInTheDocument()
+    ).not.toBeInTheDocument()
   })
 
   // Regression: a list BUILT in the flow is selected as the flow leaves the
@@ -1659,6 +2065,7 @@ describe('RobocallFlow', () => {
   // the server independently found the real landline total. The reachable count
   // and its estimated cost must resolve for a built list, not fall back to 0.
   it('resolves the reachable count on review for a list built in the flow', async () => {
+    useBuilderClock()
     mockSavedLists()
     mockBuilderCount(50)
     mockCreateList() // -> { id: 99, name: 'My landline list' }
@@ -1666,47 +2073,39 @@ describe('RobocallFlow', () => {
     mockDraft()
 
     await gotoAudience()
-    await userEvent.click(await screen.findByText('Choose a voter list'))
-    await userEvent.click(await screen.findByText('Create a new list'))
-    await userEvent.click(screen.getByText('mock-add-filter'))
-    await userEvent.click(
+    await user.click(await screen.findByText('Choose a voter list'))
+    await user.click(await screen.findByText('Create a new list'))
+    await user.click(screen.getByText('mock-add-filter'))
+    await skipCountDebounce()
+    await user.click(
       await screen.findByRole(
         'button',
         { name: /Continue \(50\)/ },
         { timeout: 3000 },
       ),
     )
-    await userEvent.type(
-      screen.getByLabelText('mock list name'),
-      'My landline list',
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Create list' }))
+    await user.type(screen.getByLabelText('mock list name'), 'My landline list')
+    await user.click(screen.getByRole('button', { name: 'Create list' }))
 
     // Schedule: set a comfortably-future date + time and advance.
-    await screen.findByLabelText('Campaign name')
-    await userEvent.click(screen.getByText('Pick a date'))
-    await userEvent.click(await screen.findByText('mock-pick-future'))
-    await userEvent.click(screen.getByRole('combobox', { name: /Send time/ }))
-    await userEvent.click(
-      await screen.findByRole('option', { name: '10:00 AM' }),
-    )
+    await screen.findByLabelText('Name')
+    await user.click(screen.getByText('Pick a date'))
+    await user.click(await screen.findByText('mock-pick-future'))
+    await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+    await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
     const toCompose = screen.getByRole('button', { name: 'Continue' })
     await waitFor(() => expect(toCompose).toBeEnabled())
-    await userEvent.click(toCompose)
+    await user.click(toCompose)
 
     // Compose: record + save (passes compliance via the beforeEach mock).
     await screen.findByText(/Read the script below into your microphone/)
     mockAudioUpload()
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Start recording' }),
-    )
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Stop recording' }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Start recording' }))
+    await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     const toReview = screen.getByRole('button', { name: 'Continue' })
     await waitFor(() => expect(toReview).toBeEnabled())
-    await userEvent.click(toReview)
+    await user.click(toReview)
 
     // Review: the People row shows the resolved landline count (12), not 0, and
     // the estimated cost is 12 * $0.045 = $0.54, not $0.00.
@@ -1786,7 +2185,7 @@ describe('RobocallFlow', () => {
     const submit = await screen.findByRole('button', {
       name: /Authorize \$5\.60/,
     })
-    await userEvent.click(submit)
+    await user.click(submit)
 
     // The success screen renders with the SERVER's authorized amount.
     expect(await screen.findByText("You're all set")).toBeInTheDocument()
@@ -1822,7 +2221,7 @@ describe('RobocallFlow', () => {
 
     await gotoReview('Persuade likely voters', onClose)
     await enterPay()
-    await userEvent.click(
+    await user.click(
       await screen.findByRole('button', { name: /Authorize \$5\.60/ }),
     )
     await screen.findByText("You're all set")
@@ -1830,8 +2229,35 @@ describe('RobocallFlow', () => {
     // The pay step owns no footer button once settled; the shell renders Done —
     // the only way out of the flow after paying.
     const done = screen.getByRole('button', { name: 'Done' })
-    await userEvent.click(done)
+    await user.click(done)
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it('reports the picked purpose on the created and completed campaign', async () => {
+    vi.mocked(trackEvent).mockClear()
+    mockCreateDraft(560)
+    mockSaveCardIntent()
+    mockAuthorize('authorized', 560, 'authorized')
+
+    await gotoReview('Persuade likely voters')
+    await enterPay()
+    await user.click(
+      await screen.findByRole('button', { name: /Authorize \$5\.60/ }),
+    )
+    await screen.findByText("You're all set")
+
+    for (const event of [
+      EVENTS.Dashboard.VoterContact.CampaignCreated,
+      EVENTS.Dashboard.VoterContact.CampaignCompleted,
+    ]) {
+      expect(vi.mocked(trackEvent)).toHaveBeenCalledWith(
+        event,
+        expect.objectContaining({
+          medium: 'robocall',
+          purpose: 'persuade_voters',
+        }),
+      )
+    }
   })
 
   it('applies a promo code and authorizes the discounted remainder', async () => {
@@ -1856,11 +2282,8 @@ describe('RobocallFlow', () => {
     await enterPay()
     await screen.findByRole('button', { name: /Authorize \$5\.60/ })
 
-    await userEvent.type(
-      screen.getByPlaceholderText('Enter promo code'),
-      'CALLS100',
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    await user.type(screen.getByPlaceholderText('Enter promo code'), 'CALLS100')
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
 
     // The server-priced discount and remainder replace the estimate; nothing
     // is computed client-side.
@@ -1900,11 +2323,11 @@ describe('RobocallFlow', () => {
     await gotoReview()
     await enterPay()
     await screen.findByRole('button', { name: /Authorize \$5\.60/ })
-    await userEvent.type(
+    await user.type(
       screen.getByPlaceholderText('Enter promo code'),
       'CALLS1000',
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
 
     // The card form gives way to a plain schedule button.
     const schedule = await screen.findByRole('button', {
@@ -1913,7 +2336,7 @@ describe('RobocallFlow', () => {
     expect(
       screen.queryByRole('button', { name: /Authorize/ }),
     ).not.toBeInTheDocument()
-    await userEvent.click(schedule)
+    await user.click(schedule)
 
     expect(await screen.findByText("You're all set")).toBeInTheDocument()
     expect(
@@ -1955,7 +2378,7 @@ describe('RobocallFlow', () => {
 
     await gotoReview()
     await enterPay()
-    await userEvent.click(
+    await user.click(
       await screen.findByRole('button', { name: /Authorize \$5\.60/ }),
     )
 
@@ -1992,18 +2415,14 @@ describe('RobocallFlow', () => {
       'data-client-secret',
       'seti_secret_1',
     )
-    await userEvent.click(
-      screen.getByRole('button', { name: /Authorize \$5\.60/ }),
-    )
+    await user.click(screen.getByRole('button', { name: /Authorize \$5\.60/ }))
 
     expect(
       await screen.findByText('Your card was declined'),
     ).toBeInTheDocument()
 
     // Try another card re-fetches a fresh SetupIntent and re-mounts against it.
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Try another card' }),
-    )
+    await user.click(screen.getByRole('button', { name: 'Try another card' }))
     await waitFor(() =>
       expect(screen.getByTestId('stripe-elements')).toHaveAttribute(
         'data-client-secret',
@@ -2028,7 +2447,7 @@ describe('RobocallFlow', () => {
     const submit = await screen.findByRole('button', {
       name: /Authorize \$5\.60/,
     })
-    await userEvent.click(submit)
+    await user.click(submit)
 
     // A friendly inline message, not a raw error, and still on the form.
     expect(
@@ -2071,7 +2490,7 @@ describe('RobocallFlow', () => {
     const submit = await screen.findByRole('button', {
       name: /Authorize \$5\.60/,
     })
-    await userEvent.click(submit)
+    await user.click(submit)
 
     // The button is disabled while in flight, and firing the form submit again
     // (the internal guard) does not start a second confirm.
@@ -2113,7 +2532,7 @@ describe('RobocallFlow', () => {
     })
 
     // First attempt: confirmSetup succeeds (card vaulted), then authorize throws.
-    await userEvent.click(submit)
+    await user.click(submit)
     expect(
       await screen.findByText(/couldn't authorize your card/),
     ).toBeInTheDocument()
@@ -2121,9 +2540,7 @@ describe('RobocallFlow', () => {
 
     // Retry: must NOT re-confirm the already-vaulted card (a SetupIntent
     // confirms once), and must re-authorize with that same payment method.
-    await userEvent.click(
-      screen.getByRole('button', { name: /Authorize \$5\.60/ }),
-    )
+    await user.click(screen.getByRole('button', { name: /Authorize \$5\.60/ }))
     expect(await screen.findByText("You're all set")).toBeInTheDocument()
     expect(confirmSetupMock).toHaveBeenCalledTimes(1)
     expect(authorizeCalls).toBe(2)
@@ -2152,7 +2569,7 @@ describe('RobocallFlow', () => {
 
     await gotoReview()
     await enterPay()
-    await userEvent.click(
+    await user.click(
       await screen.findByRole('button', { name: /Authorize \$5\.60/ }),
     )
 
@@ -2184,7 +2601,7 @@ describe('RobocallFlow', () => {
 
     await gotoReview()
     await enterPay()
-    await userEvent.click(
+    await user.click(
       await screen.findByRole('button', { name: /Authorize \$5\.60/ }),
     )
 
@@ -2225,7 +2642,7 @@ describe('RobocallFlow', () => {
     ).toBeInTheDocument()
 
     // Try again re-creates the draft and the estimate + form appear.
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('Amount to authorize')).toBeInTheDocument()
   })
 
@@ -2259,7 +2676,7 @@ describe('RobocallFlow', () => {
 
     await gotoReview()
     await enterPay()
-    await userEvent.click(
+    await user.click(
       await screen.findByRole('button', { name: /Authorize \$5\.60/ }),
     )
     expect(await screen.findByText("You're all set")).toBeInTheDocument()
@@ -2268,8 +2685,8 @@ describe('RobocallFlow', () => {
 
     // Back to review, then re-enter pay: the authorized result shows again —
     // no Authorize form, and no second create-draft / save-card-intent.
-    await userEvent.click(screen.getByLabelText('Back'))
-    await userEvent.click(
+    await user.click(screen.getByLabelText('Back'))
+    await user.click(
       await screen.findByRole('button', { name: 'Continue to payment' }),
     )
 
@@ -2288,7 +2705,7 @@ describe('RobocallFlow', () => {
 
     await gotoReview()
     await enterPay()
-    await userEvent.click(
+    await user.click(
       await screen.findByRole('button', { name: /Authorize \$5\.60/ }),
     )
 
@@ -2298,7 +2715,7 @@ describe('RobocallFlow', () => {
 
   it('returns to compose from review, keeping the saved recording', async () => {
     await gotoReview()
-    await userEvent.click(screen.getByLabelText('Back'))
+    await user.click(screen.getByLabelText('Back'))
 
     // Back lands on compose with the saved clip intact (no re-record needed).
     expect(
@@ -2348,7 +2765,7 @@ describe('RobocallFlow', () => {
       const manage = await screen.findByRole('button', {
         name: /Manage payment methods/,
       })
-      await userEvent.click(manage)
+      await user.click(manage)
 
       await waitFor(() => expect(portalCalls).toBe(1))
       await waitFor(() =>
@@ -2371,7 +2788,7 @@ describe('RobocallFlow', () => {
 
     await gotoReview()
     await enterPay()
-    await userEvent.click(
+    await user.click(
       await screen.findByRole('button', { name: /Authorize \$5\.60/ }),
     )
     await screen.findByText('Your card was declined')
@@ -2433,6 +2850,7 @@ describe('RobocallFlow', () => {
               robocall: 900,
               phoneBanking: null,
               doorKnocking: null,
+              email: 0,
               polls: null,
             },
             outreachHistory: [],
@@ -2533,26 +2951,26 @@ describe('RobocallFlow', () => {
       mockFreeAudience()
       render(<RobocallFlow source="outreach_page" open onClose={onClose} />)
       fireEvent.click(screen.getByText('Persuade likely voters'))
-      await userEvent.click(await screen.findByText('Persuadable independents'))
-      await userEvent.click(
+      await user.click(await screen.findByText('Persuadable independents'))
+      await user.click(
         await screen.findByRole('button', { name: /Continue \(900\)/ }),
       )
       await screen.findByText(/Read the script below into your microphone/)
       mockAudioUpload()
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Start recording' }),
-      )
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Stop recording' }),
-      )
-      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await user.click(screen.getByRole('button', { name: 'Start recording' }))
+      await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+      await user.click(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() =>
-        expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled(),
+        expect(
+          screen.getByRole('button', { name: /^(Continue|Join Pro to send)$/ }),
+        ).toBeEnabled(),
       )
     }
 
     const saveDraft = () =>
-      userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+      user.click(
+        screen.getByRole('button', { name: /^(Continue|Join Pro to send)$/ }),
+      )
 
     // The banner rides every build-mode step, so its explainer can open the
     // gate long before there is a draft. Finishing there must hand the
@@ -2567,18 +2985,14 @@ describe('RobocallFlow', () => {
       render(<RobocallFlow source="outreach_page" open onClose={vi.fn()} />)
 
       fireEvent.click(screen.getByText('Persuade likely voters'))
-      await userEvent.click(await screen.findByText('Persuadable independents'))
+      await user.click(await screen.findByText('Persuadable independents'))
 
-      await userEvent.click(screen.getByText(GATE_LINE))
-      await userEvent.click(
-        await screen.findByRole('button', { name: 'Join Pro' }),
-      )
+      await user.click(screen.getByText(GATE_LINE))
+      await user.click(await screen.findByRole('button', { name: 'Join Pro' }))
       expect(await screen.findByTestId('pro-upgrade-flow')).toBeInTheDocument()
 
       act(() => gateRef.set(PRO_GATE))
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Finish upgrade' }),
-      )
+      await user.click(screen.getByRole('button', { name: 'Finish upgrade' }))
 
       // Back on the audience step with the audience still picked, not dropped
       // on schedule against a draft that was never written.
@@ -2599,7 +3013,9 @@ describe('RobocallFlow', () => {
       expect(
         screen.queryByRole('button', { name: 'Save draft' }),
       ).not.toBeInTheDocument()
-      expect(screen.queryByText('Review your campaign')).not.toBeInTheDocument()
+      expect(
+        screen.queryByText('Ready to send your robocall?'),
+      ).not.toBeInTheDocument()
     })
 
     // The FIRST time a recommendation is taken there is no saved list yet, so
@@ -2624,22 +3040,16 @@ describe('RobocallFlow', () => {
       fireEvent.click(screen.getByText('Persuade likely voters'))
       // A card with no saved list behind it opens the naming drawer, and its
       // Continue is what creates the list.
-      await userEvent.click(await screen.findByText('Undecided persuadables'))
+      await user.click(await screen.findByText('Undecided persuadables'))
       expect(await screen.findByLabelText('List name')).toHaveValue(
         'Undecided persuadables',
       )
-      await userEvent.click(
-        await screen.findByRole('button', { name: 'Continue' }),
-      )
+      await user.click(await screen.findByRole('button', { name: 'Continue' }))
       await screen.findByText(/Read the script below into your microphone/)
       mockAudioUpload()
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Start recording' }),
-      )
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Stop recording' }),
-      )
-      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await user.click(screen.getByRole('button', { name: 'Start recording' }))
+      await user.click(screen.getByRole('button', { name: 'Stop recording' }))
+      await user.click(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() =>
         expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled(),
       )
@@ -2658,17 +3068,13 @@ describe('RobocallFlow', () => {
       render(<RobocallFlow source="outreach_page" open onClose={onClose} />)
 
       fireEvent.click(screen.getByText('Persuade likely voters'))
-      await userEvent.click(await screen.findByText('Persuadable independents'))
+      await user.click(await screen.findByText('Persuadable independents'))
 
-      await userEvent.click(screen.getByText(GATE_LINE))
-      await userEvent.click(
-        await screen.findByRole('button', { name: 'Join Pro' }),
-      )
+      await user.click(screen.getByText(GATE_LINE))
+      await user.click(await screen.findByRole('button', { name: 'Join Pro' }))
       expect(await screen.findByTestId('pro-upgrade-flow')).toBeInTheDocument()
 
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Finish later' }),
-      )
+      await user.click(screen.getByRole('button', { name: 'Finish later' }))
 
       expect(
         await screen.findByText('Persuadable independents'),
@@ -2694,6 +3100,165 @@ describe('RobocallFlow', () => {
           callbackNumber: '+12025550147',
         }),
       ])
+    })
+
+    it('with per-campaign pricing on, no banner: the compose button opens the pitch as a dialog over the compose step', async () => {
+      planFlagRef.enabled = true
+      gateRef.set(FREE_GATE)
+      mockSaveDraft()
+
+      await buildToCompose()
+      expect(screen.queryByText(GATE_LINE)).not.toBeInTheDocument()
+      expect(screen.queryByText('Pro is needed', { exact: false })).toBeNull()
+      await user.click(screen.getByRole('button', { name: 'Join Pro to send' }))
+
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Join Pro to send this robocall',
+      })
+      expect(
+        within(dialog).getByRole('button', { name: 'Join Pro for $299' }),
+      ).toBeInTheDocument()
+      expect(screen.queryByTestId('pro-upgrade-flow')).not.toBeInTheDocument()
+      expect(document.querySelector('.lucide-lock')).toBeNull()
+      expect(screen.queryByText(GATE_LINE)).not.toBeInTheDocument()
+
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Join Pro for $299' }),
+      )
+
+      expect(await screen.findByTestId('pro-upgrade-flow')).toBeInTheDocument()
+    })
+
+    it('with per-campaign pricing on, the X returns to the compose step with the draft saved', async () => {
+      planFlagRef.enabled = true
+      gateRef.set(FREE_GATE)
+      const bodies = mockSaveDraft()
+      const onClose = vi.fn()
+
+      await buildToCompose(onClose)
+      await user.click(screen.getByRole('button', { name: 'Join Pro to send' }))
+      await user.click(
+        within(
+          await screen.findByRole('dialog', {
+            name: 'Join Pro to send this robocall',
+          }),
+        ).getByRole('button', { name: 'Close' }),
+      )
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('dialog', {
+            name: 'Join Pro to send this robocall',
+          }),
+        ).not.toBeInTheDocument(),
+      )
+      expect(onClose).not.toHaveBeenCalled()
+      expect(
+        screen.getByText(/Read the script below into your microphone/),
+      ).toBeInTheDocument()
+      expect(bodies).toHaveLength(1)
+      // What the saved row holds is what gets paid for, so it cannot be
+      // edited from here.
+      expect(
+        screen.queryByRole('button', { name: 'Back' }),
+      ).not.toBeInTheDocument()
+      await waitFor(() =>
+        expect(
+          screen.getByRole('textbox', { name: 'Robocall script' }),
+        ).toHaveAttribute('contenteditable', 'false'),
+      )
+
+      // The row is saved: the button opens the pitch for it again rather
+      // than writing a second draft.
+      await user.click(screen.getByRole('button', { name: 'Join Pro to send' }))
+      expect(
+        await screen.findByRole('dialog', {
+          name: 'Join Pro to send this robocall',
+        }),
+      ).toBeInTheDocument()
+      expect(bodies).toHaveLength(1)
+    })
+
+    describe('reopening a saved draft that needs Pro, with per-campaign pricing on', () => {
+      const PITCH = 'Join Pro to send this robocall'
+
+      const openSaved = (resumeStartsOnWizard = false) => {
+        planFlagRef.enabled = true
+        gateRef.set(FREE_GATE)
+        mockSavedLists()
+        mockFreeAudience()
+        const onClose = vi.fn()
+        render(
+          <RobocallFlow
+            source="outreach_page"
+            open
+            onClose={onClose}
+            resumeDraft={draftDetail()}
+            resumeStartsOnWizard={resumeStartsOnWizard}
+          />,
+        )
+        return { onClose }
+      }
+
+      const closePitch = async () =>
+        user.click(
+          within(await screen.findByRole('dialog', { name: PITCH })).getByRole(
+            'button',
+            { name: 'Close' },
+          ),
+        )
+
+      it('puts the pitch over the draft schedule step, not over a blank sheet', async () => {
+        openSaved()
+
+        await screen.findByRole('dialog', { name: PITCH })
+
+        expect(screen.queryByTestId('pro-upgrade-flow')).not.toBeInTheDocument()
+        expect(
+          screen.getByLabelText('Name', { selector: 'input' }),
+        ).toBeInTheDocument()
+      })
+
+      it('keeps the step on the X, and its button reopens the pitch instead of going on to pay', async () => {
+        const { onClose } = openSaved()
+        await closePitch()
+
+        await waitFor(() =>
+          expect(
+            screen.queryByRole('dialog', { name: PITCH }),
+          ).not.toBeInTheDocument(),
+        )
+        expect(onClose).not.toHaveBeenCalled()
+        expect(
+          screen.queryByRole('button', { name: 'Back' }),
+        ).not.toBeInTheDocument()
+        expect(
+          screen.queryByRole('button', { name: 'Continue' }),
+        ).not.toBeInTheDocument()
+
+        await user.click(
+          screen.getByRole('button', { name: 'Join Pro to send' }),
+        )
+        expect(
+          await screen.findByRole('dialog', { name: PITCH }),
+        ).toBeInTheDocument()
+      })
+
+      it('opens the wizard from the drawer and leaves the step behind it on exit', async () => {
+        const { onClose } = openSaved(true)
+
+        expect(
+          await screen.findByTestId('pro-upgrade-flow'),
+        ).toBeInTheDocument()
+        await user.click(screen.getByRole('button', { name: 'Finish later' }))
+
+        await waitFor(() =>
+          expect(
+            screen.queryByTestId('pro-upgrade-flow'),
+          ).not.toBeInTheDocument(),
+        )
+        expect(onClose).not.toHaveBeenCalled()
+      })
     })
 
     it('switches into resume mode when a draft already exists', async () => {
@@ -2739,11 +3304,9 @@ describe('RobocallFlow', () => {
       // Still on the upgrade's success screen, not dumped back into the flow.
       expect(screen.getByTestId('pro-upgrade-flow')).toBeInTheDocument()
 
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Finish upgrade' }),
-      )
+      await user.click(screen.getByRole('button', { name: 'Finish upgrade' }))
 
-      expect(await screen.findByLabelText('Campaign name')).toBeInTheDocument()
+      expect(await screen.findByLabelText('Name')).toBeInTheDocument()
       expect(
         screen.queryByRole('button', { name: 'Continue to payment' }),
       ).not.toBeInTheDocument()
@@ -2785,7 +3348,7 @@ describe('RobocallFlow', () => {
         />,
       )
 
-      await screen.findByLabelText('Campaign name')
+      await screen.findByLabelText('Name')
       await waitFor(() =>
         expect(
           screen.queryByText(
@@ -2821,13 +3384,59 @@ describe('RobocallFlow', () => {
           'The voter list for this call is no longer available.',
         ),
       ).toBeInTheDocument()
-      await userEvent.click(screen.getByText('Pick a date'))
-      await userEvent.click(await screen.findByText('mock-pick-future'))
-      await userEvent.click(screen.getByRole('combobox', { name: /Send time/ }))
-      await userEvent.click(
-        await screen.findByRole('option', { name: '10:00 AM' }),
-      )
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByText('mock-pick-future'))
+      await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+      await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
       expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+    })
+
+    it('opens a duplicate on the audience step seeded from the original, and never writes to it', async () => {
+      gateRef.set(PRO_GATE)
+      mockSavedLists()
+      mockListDetail(80)
+      const writes: string[] = []
+      api.mock('POST /v1/outreach/drafts', ({ body }) => {
+        writes.push(`create ${JSON.stringify(body)}`)
+        return { status: 200, data: draftDetail({ id: 77 }) }
+      })
+      api.mock('PUT /v1/outreach/drafts/:id', ({ params }) => {
+        writes.push(`update ${params.id}`)
+        return { status: 200, data: draftDetail({ id: Number(params.id) }) }
+      })
+
+      render(
+        <RobocallFlow
+          source="duplicate"
+          open
+          onClose={vi.fn()}
+          duplicateOf={draftDetail({ status: 'completed' })}
+        />,
+      )
+
+      expect(
+        (await screen.findAllByText('Who do you want to reach?')).length,
+      ).toBeGreaterThan(0)
+      expect(await screen.findByText('Renters in 98103')).toBeInTheDocument()
+      await user.click(
+        await screen.findByRole('button', { name: /Continue \(80\)/ }),
+      )
+
+      expect(
+        await screen.findByDisplayValue(
+          'Duplicate - Renters in 98103 robocall',
+        ),
+      ).toBeInTheDocument()
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByText('mock-pick-future'))
+      await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+      await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      await screen.findByText(/Read the script below into your microphone/)
+      expect(screen.getAllByText(/Hi, this is Alex/).length).toBeGreaterThan(0)
+      expect(screen.queryByText(/Getting your callback number/)).toBeNull()
+      expect(writes.filter((w) => w.includes('88'))).toEqual([])
     })
 
     it('opens a cleared draft at the schedule step and converts it', async () => {
@@ -2862,24 +3471,20 @@ describe('RobocallFlow', () => {
         />,
       )
 
-      await screen.findByLabelText('Campaign name')
+      await screen.findByLabelText('Name')
       expect(screen.queryByText(GATE_LINE)).not.toBeInTheDocument()
-      // Purpose, audience and compose were settled when the draft was saved,
-      // so there is nowhere to go back to.
-      expect(
-        screen.queryByRole('button', { name: 'Back' }),
-      ).not.toBeInTheDocument()
-      await userEvent.click(screen.getByText('Pick a date'))
-      await userEvent.click(await screen.findByText('mock-pick-future'))
-      await userEvent.click(screen.getByRole('combobox', { name: /Send time/ }))
-      await userEvent.click(
-        await screen.findByRole('option', { name: '10:00 AM' }),
-      )
+      // Purpose and compose were settled when the draft was saved; Back
+      // reaches only the audience step, to send to a different list.
+      expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument()
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByText('mock-pick-future'))
+      await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+      await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
       const continueBtn = screen.getByRole('button', { name: 'Continue' })
       await waitFor(() => expect(continueBtn).toBeEnabled())
-      await userEvent.click(continueBtn)
+      await user.click(continueBtn)
 
-      await userEvent.click(
+      await user.click(
         await screen.findByRole('button', { name: 'Continue to payment' }),
       )
 
@@ -2896,6 +3501,385 @@ describe('RobocallFlow', () => {
       )
     })
 
+    it('lets a reopened draft go Back from pay, back to a draft, and convert again', async () => {
+      gateRef.set(PRO_GATE)
+      mockSavedLists()
+      mockListDetail(80)
+      mockSaveCardIntent()
+      const bodies: Array<{ draftOutreachId?: number }> = []
+      api.mock('POST /v1/outreach/robocall', ({ body }) => {
+        bodies.push(body)
+        return {
+          status: 200,
+          data: {
+            outreachId: 88,
+            billableCount: 80,
+            amountInCents: 560,
+            numberFeeInCents: 200,
+            promoCode: null,
+            promoDiscountInCents: 0,
+            amountDueInCents: 560,
+            coversTotal: false,
+          },
+        }
+      })
+      const returned: string[] = []
+      api.mock(
+        'POST /v1/outreach/robocall/:outreachId/return-to-draft',
+        ({ params }) => {
+          returned.push(params.outreachId)
+          return { status: 200, data: { returned: true } }
+        },
+      )
+
+      render(
+        <RobocallFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          resumeDraft={draftDetail()}
+        />,
+      )
+      await screen.findByLabelText('Name')
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByText('mock-pick-future'))
+      await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+      await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
+      const continueBtn = screen.getByRole('button', { name: 'Continue' })
+      await waitFor(() => expect(continueBtn).toBeEnabled())
+      await user.click(continueBtn)
+      await user.click(
+        await screen.findByRole('button', { name: 'Continue to payment' }),
+      )
+      await waitFor(() => expect(bodies).toHaveLength(1))
+
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      await user.click(
+        await screen.findByRole('button', { name: 'Continue to payment' }),
+      )
+
+      expect(returned).toEqual(['88'])
+      await waitFor(() => expect(bodies).toHaveLength(2))
+      expect(bodies[1]).toEqual(
+        expect.objectContaining({ draftOutreachId: 88 }),
+      )
+    })
+
+    // A hold_failed robocall resends through the same resume path: it lands on
+    // the schedule step with its past send date dropped, so a fresh future
+    // date is required before it converts (draftOutreachId) and authorizes.
+    const holdFailedDetail = (): OutreachDetail =>
+      draftDetail({
+        status: 'pending_payment',
+        robocall: {
+          audioKey: 'robocall/42/clip.webm',
+          callbackNumber: '+12025550147',
+          billableCount: 80,
+          settleState: 'hold_failed',
+        },
+      })
+
+    it('resumes a payment-failed robocall, re-picks a date, converts and authorizes', async () => {
+      vi.mocked(trackEvent).mockClear()
+      gateRef.set(PRO_GATE)
+      mockSavedLists()
+      mockListDetail(80)
+      mockSaveCardIntent()
+      mockAuthorize('authorized', 560, 'authorized')
+      const bodies: Array<Record<string, unknown>> = []
+      api.mock('POST /v1/outreach/robocall', ({ body }) => {
+        bodies.push(body)
+        return {
+          status: 200,
+          data: {
+            outreachId: 88,
+            billableCount: 80,
+            amountInCents: 560,
+            numberFeeInCents: 200,
+            promoCode: null,
+            promoDiscountInCents: 0,
+            amountDueInCents: 560,
+            coversTotal: false,
+          },
+        }
+      })
+
+      render(
+        <RobocallFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          resumeStartsOnWizard
+          resumeDraft={holdFailedDetail()}
+        />,
+      )
+
+      // Lands on schedule; the past send date is not pre-filled, so Continue
+      // stays disabled until a fresh future date is picked.
+      await screen.findByLabelText('Name')
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByText('mock-pick-future'))
+      await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+      await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
+      const continueBtn = screen.getByRole('button', { name: 'Continue' })
+      await waitFor(() => expect(continueBtn).toBeEnabled())
+      await user.click(continueBtn)
+
+      await user.click(
+        await screen.findByRole('button', { name: 'Continue to payment' }),
+      )
+      await user.click(
+        await screen.findByRole('button', { name: /Authorize \$5\.60/ }),
+      )
+
+      expect(await screen.findByText("You're all set")).toBeInTheDocument()
+      await waitFor(() =>
+        expect(bodies).toEqual([
+          expect.objectContaining({
+            draftOutreachId: 88,
+            audioKey: 'robocall/42/clip.webm',
+            callbackNumber: '+12025550147',
+            voterFileFilterId: 1,
+          }),
+        ]),
+      )
+      // The row keeps no purpose, so the resume's `custom` is a stand-in and
+      // the completion must not report it.
+      const completed = vi
+        .mocked(trackEvent)
+        .mock.calls.find(
+          ([event]) =>
+            event === EVENTS.Dashboard.VoterContact.CampaignCompleted,
+        )
+      expect(completed?.[1]).toBeDefined()
+      expect(completed?.[1]).not.toHaveProperty('purpose')
+    })
+
+    // A resend can swap its list: Back reaches the audience step and stops
+    // there, so the recording and script stay the ones already approved.
+    it('lets a resumed robocall go back to the audience step and send to another list', async () => {
+      gateRef.set(PRO_GATE)
+      mockSavedLists()
+      mockListDetail(80)
+      mockSaveCardIntent()
+      mockAuthorize('authorized', 560, 'authorized')
+      const bodies: Array<Record<string, unknown>> = []
+      api.mock('POST /v1/outreach/robocall', ({ body }) => {
+        bodies.push(body)
+        return {
+          status: 200,
+          data: {
+            outreachId: 88,
+            billableCount: 80,
+            amountInCents: 560,
+            numberFeeInCents: 200,
+            promoCode: null,
+            promoDiscountInCents: 0,
+            amountDueInCents: 560,
+            coversTotal: false,
+          },
+        }
+      })
+
+      render(
+        <RobocallFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          resumeStartsOnWizard
+          resumeDraft={holdFailedDetail()}
+        />,
+      )
+
+      await screen.findByLabelText('Name')
+      await user.click(screen.getByLabelText('Back'))
+
+      // The audience step is as far back as a resume goes.
+      expect(
+        await screen.findByRole('heading', {
+          level: 3,
+          name: 'Who do you want to reach?',
+        }),
+      ).toBeInTheDocument()
+      expect(screen.queryByLabelText('Back')).not.toBeInTheDocument()
+
+      await user.click(await screen.findByText('Renters in 98103'))
+      await user.click(await screen.findByText('All registered voters'))
+      await user.click(
+        await screen.findByRole('button', { name: /Continue \(80\)/ }),
+      )
+
+      await screen.findByLabelText('Name')
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByText('mock-pick-future'))
+      await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+      await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
+      const continueBtn = screen.getByRole('button', { name: 'Continue' })
+      await waitFor(() => expect(continueBtn).toBeEnabled())
+      await user.click(continueBtn)
+
+      await user.click(
+        await screen.findByRole('button', { name: 'Continue to payment' }),
+      )
+      await user.click(
+        await screen.findByRole('button', { name: /Authorize \$5\.60/ }),
+      )
+
+      expect(await screen.findByText("You're all set")).toBeInTheDocument()
+      await waitFor(() =>
+        expect(bodies).toEqual([
+          expect.objectContaining({
+            draftOutreachId: 88,
+            audioKey: 'robocall/42/clip.webm',
+            voterFileFilterId: 2,
+          }),
+        ]),
+      )
+    })
+
+    // Back from review lands on schedule, never on compose, whose Continue a
+    // resumed row could not satisfy.
+    it('walks a resumed robocall back from review to schedule, not compose', async () => {
+      gateRef.set(PRO_GATE)
+      mockSavedLists()
+      mockListDetail(80)
+
+      render(
+        <RobocallFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          resumeStartsOnWizard
+          resumeDraft={holdFailedDetail()}
+        />,
+      )
+
+      await screen.findByLabelText('Name')
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByText('mock-pick-future'))
+      await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+      await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
+      const continueBtn = screen.getByRole('button', { name: 'Continue' })
+      await waitFor(() => expect(continueBtn).toBeEnabled())
+      await user.click(continueBtn)
+
+      await screen.findByRole('button', { name: 'Continue to payment' })
+      await user.click(screen.getByLabelText('Back'))
+
+      expect(await screen.findByLabelText('Name')).toBeInTheDocument()
+    })
+
+    // A free-offer link that lands on a saved draft carries the offer's
+    // list too. Back to the audience step keeps the draft's own list there
+    // rather than letting the offer swap its list in and bounce on.
+    it('keeps a resumed robocall on the audience step when a free-offer link opened it', async () => {
+      gateRef.set(PRO_GATE)
+      mockFreeOffer = {
+        offer: {
+          eligible: true,
+          variant: 'freeOfferElectionEveRobocall',
+          count: 852,
+          coveredCalls: 8844,
+        },
+      }
+      api.mock('GET /v1/voters/voter-file/filters', {
+        status: 200,
+        data: [
+          { id: 1, name: 'Renters in 98103' },
+          { id: 501, name: 'Promotional robocall' },
+        ],
+      })
+      api.mock('GET /v1/campaigns/mine/recommended-lists', ({ query }) => ({
+        status: 200,
+        data:
+          query.variant === 'freeOfferElectionEveRobocall'
+            ? [
+                {
+                  variant: 'freeOfferElectionEveRobocall',
+                  intent: 'electionDay',
+                  filter: { voterStatus: ['Super', 'Likely'] },
+                  count: 852,
+                  copy: {
+                    title: 'Landline voters in selected precincts',
+                    criteriaSummary: 'Landline voters in half your precincts.',
+                  },
+                  existingFilterId: 501,
+                },
+              ]
+            : [],
+      }))
+      mockListDetail(80)
+
+      render(
+        <RobocallFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          resumeStartsOnWizard
+          resumeDraft={holdFailedDetail()}
+          preselectedRecommendedVariant="freeOfferElectionEveRobocall"
+        />,
+      )
+
+      await screen.findByLabelText('Name')
+      await user.click(screen.getByLabelText('Back'))
+
+      expect(
+        await screen.findByRole('heading', {
+          level: 3,
+          name: 'Who do you want to reach?',
+        }),
+      ).toBeInTheDocument()
+      expect(await screen.findByText('Renters in 98103')).toBeInTheDocument()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(screen.queryByLabelText('Name')).not.toBeInTheDocument()
+      mockFreeOffer = { offer: null }
+    })
+
+    it('shows the decline retry card when a resumed resend is declined again', async () => {
+      gateRef.set(PRO_GATE)
+      mockSavedLists()
+      mockListDetail(80)
+      mockCreateDraft(560, 88)
+      mockSaveCardIntent()
+      mockAuthorize('hold_failed', null, 'hold_failed')
+
+      render(
+        <RobocallFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          resumeStartsOnWizard
+          resumeDraft={holdFailedDetail()}
+        />,
+      )
+
+      await screen.findByLabelText('Name')
+      await user.click(screen.getByText('Pick a date'))
+      await user.click(await screen.findByText('mock-pick-future'))
+      await user.click(screen.getByRole('combobox', { name: /Send time/ }))
+      await user.click(await screen.findByRole('option', { name: '10:00 AM' }))
+      const continueBtn = screen.getByRole('button', { name: 'Continue' })
+      await waitFor(() => expect(continueBtn).toBeEnabled())
+      await user.click(continueBtn)
+
+      await user.click(
+        await screen.findByRole('button', { name: 'Continue to payment' }),
+      )
+      await user.click(
+        await screen.findByRole('button', { name: /Authorize \$5\.60/ }),
+      )
+
+      expect(
+        await screen.findByText('Your card was declined'),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Try another card' }),
+      ).toBeInTheDocument()
+    })
+
     it('reports the saved draft', async () => {
       gateRef.set(FREE_GATE)
       mockSaveDraft()
@@ -2907,6 +3891,24 @@ describe('RobocallFlow', () => {
       expect(vi.mocked(trackEvent)).toHaveBeenCalledWith(
         EVENTS.Outreach.Draft.Saved,
         { channel: 'robocall' },
+      )
+    })
+
+    it('reports the purpose on the campaign the saved draft creates', async () => {
+      vi.mocked(trackEvent).mockClear()
+      gateRef.set(FREE_GATE)
+      mockSaveDraft()
+
+      await buildToCompose()
+      await saveDraft()
+      await screen.findByTestId('pro-upgrade-flow')
+
+      expect(vi.mocked(trackEvent)).toHaveBeenCalledWith(
+        EVENTS.Dashboard.VoterContact.CampaignCreated,
+        expect.objectContaining({
+          medium: 'robocall',
+          purpose: 'persuade_voters',
+        }),
       )
     })
 
@@ -2940,13 +3942,13 @@ describe('RobocallFlow', () => {
       mockListDetail(80)
       render(<RobocallFlow source="outreach_page" open onClose={vi.fn()} />)
       fireEvent.click(screen.getByText('Persuade likely voters'))
-      await userEvent.click(await screen.findByText('Choose a voter list'))
-      await userEvent.click(await screen.findByText('Renters in 98103'))
-      await userEvent.click(
+      await user.click(await screen.findByText('Choose a voter list'))
+      await user.click(await screen.findByText('Renters in 98103'))
+      await user.click(
         await screen.findByRole('button', { name: /Continue \(80\)/ }),
       )
 
-      expect(await screen.findByLabelText('Campaign name')).toBeInTheDocument()
+      expect(await screen.findByLabelText('Name')).toBeInTheDocument()
       expect(screen.queryByText(GATE_LINE)).not.toBeInTheDocument()
     })
   })

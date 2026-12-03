@@ -6,10 +6,10 @@ import {
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { Campaign, User } from '../../generated/prisma'
 import Stripe from 'stripe'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import { CheckoutSessionMode, WebhookEventType } from '../payments.types'
+import { PaymentHoldsService } from '../../paymentHolds/services/paymentHolds.service'
 import { OutreachRobocallWebhookService } from '../../outreach/services/outreachRobocallWebhook.service'
 import { PaymentEventsService } from './paymentEventsService'
 
@@ -26,7 +26,6 @@ describe('PaymentEventsService', () => {
     compareAndSwapCheckoutSessionId: vi.fn(),
   }
   const campaignsService = {
-    findActiveByUserId: vi.fn(),
     findBySubscriptionId: vi.fn(),
     patchCampaignDetails: vi.fn(),
     persistCampaignProCancellation: vi.fn(),
@@ -55,6 +54,11 @@ describe('PaymentEventsService', () => {
     cancelNotYetDialedForDetachedPaymentMethod: vi.fn(),
     markDisputedByIntent: vi.fn(),
     retryHoldFailedForAttachedCard: vi.fn(),
+  }
+  const paymentHoldsService = {
+    flagScheduledHoldsForDetachedCard: vi.fn(),
+    retryHoldFailedForAttachedCard: vi.fn(),
+    markDisputedByIntent: vi.fn(),
   }
   const moduleRef = { get: vi.fn() }
 
@@ -107,13 +111,6 @@ describe('PaymentEventsService', () => {
     },
   } as unknown as Stripe.CheckoutSessionCompletedEvent
 
-  const subscriptionResumedEvent = {
-    type: WebhookEventType.CustomerSubscriptionResumed,
-    data: {
-      object: { id: 'sub_resumed', customer: 'cus_test' },
-    },
-  } as unknown as Stripe.CustomerSubscriptionResumedEvent
-
   beforeEach(() => {
     vi.clearAllMocks()
     purchaseService.completeCheckoutSession.mockResolvedValue({
@@ -130,7 +127,6 @@ describe('PaymentEventsService', () => {
       id: 'cus_test_unmatched',
       email: 'someone@example.com',
     })
-    campaignsService.findActiveByUserId.mockResolvedValue(mockCampaign)
     campaignsService.findBySubscriptionId.mockResolvedValue(mockCampaign)
     campaignsService.patchCampaignDetails.mockResolvedValue(undefined)
     campaignsService.persistCampaignProCancellation.mockResolvedValue(undefined)
@@ -146,11 +142,20 @@ describe('PaymentEventsService', () => {
     robocallWebhookService.retryHoldFailedForAttachedCard.mockResolvedValue(
       undefined,
     )
-    moduleRef.get.mockImplementation((token) =>
-      token === OutreachRobocallWebhookService
-        ? robocallWebhookService
-        : raceOpponentService,
+    paymentHoldsService.flagScheduledHoldsForDetachedCard.mockResolvedValue(
+      undefined,
     )
+    paymentHoldsService.retryHoldFailedForAttachedCard.mockResolvedValue(
+      undefined,
+    )
+    paymentHoldsService.markDisputedByIntent.mockResolvedValue(undefined)
+    moduleRef.get.mockImplementation((token) => {
+      if (token === OutreachRobocallWebhookService) {
+        return robocallWebhookService
+      }
+      if (token === PaymentHoldsService) return paymentHoldsService
+      return raceOpponentService
+    })
     analytics.trackProPayment.mockResolvedValue(undefined)
     analytics.track.mockResolvedValue(undefined)
     slackService.message.mockResolvedValue(undefined)
@@ -176,231 +181,15 @@ describe('PaymentEventsService', () => {
     )
   })
 
-  describe('handleEvent — checkout.session.completed (subscription)', () => {
-    it('fires pro_upgrade_complete with the correct user id and payload', async () => {
-      await service.handleEvent(subscriptionEvent)
+  it('tracks subscription checkout analytics without granting Pro', async () => {
+    await service.handleEvent(subscriptionEvent)
 
-      expect(analytics.track).toHaveBeenCalledExactlyOnceWith(
-        mockUser.id,
-        EVENTS.Account.ProUpgradeComplete,
-        { pro: true },
-      )
-      expect(usersService.patchUserMetaData).toHaveBeenCalled()
-    })
-
-    it('patches customerId unconditionally but clears the session id via compare-and-swap', async () => {
-      await service.handleEvent(subscriptionEvent)
-
-      expect(usersService.patchUserMetaData).toHaveBeenCalledWith(1, {
-        customerId: 'cus_test',
-      })
-      expect(usersService.compareAndSwapCheckoutSessionId).toHaveBeenCalledWith(
-        1,
-        'cs_test',
-        null,
-      )
-    })
-
-    it('error-logs a differing stored subscriptionId without blocking fulfillment', async () => {
-      campaignsService.findActiveByUserId.mockResolvedValue({
-        ...mockCampaign,
-        details: { ...mockCampaign.details, subscriptionId: 'sub_previous' },
-      })
-
-      await service.handleEvent(subscriptionEvent)
-
-      expect(logger.error).toHaveBeenCalledWith(
-        {
-          campaignId: mockCampaign.id,
-          userId: mockUser.id,
-          previousSubscriptionId: 'sub_previous',
-          incomingSubscriptionId: 'sub_test',
-        },
-        expect.stringContaining('possible duplicate Pro subscription'),
-      )
-      expect(campaignsService.patchCampaignDetails).toHaveBeenCalledWith(
-        mockCampaign.id,
-        { subscriptionId: 'sub_test' },
-      )
-      expect(campaignsService.setIsPro).toHaveBeenCalledWith(mockCampaign.id)
-    })
-
-    it('does not log a duplicate alert when the stored subscriptionId matches (webhook replay)', async () => {
-      campaignsService.findActiveByUserId.mockResolvedValue({
-        ...mockCampaign,
-        details: { ...mockCampaign.details, subscriptionId: 'sub_test' },
-      })
-
-      await service.handleEvent(subscriptionEvent)
-
-      expect(logger.error).not.toHaveBeenCalled()
-    })
-
-    it('resolves the authoritative ballot level and forwards it to the voter-file alert', async () => {
-      campaignsService.findActiveByUserId.mockResolvedValue({
-        ...mockCampaign,
-        organizationSlug: 'team-acme',
-      })
-      organizationsService.getDistrictAndBallotLevelForOrgSlug.mockResolvedValue(
-        {
-          district: { id: 'd1', state: 'CA', l2Type: 'City', l2Name: 'Acme' },
-          ballotLevel: 'FEDERAL',
-        },
-      )
-
-      await service.handleEvent(subscriptionEvent)
-
-      expect(
-        organizationsService.getDistrictAndBallotLevelForOrgSlug,
-      ).toHaveBeenCalledWith('team-acme')
-      // The alert must judge eligibility by the server-determined level, not the
-      // user-editable details.ballotLevel.
-      expect(voterFileDownloadAccess.downloadAccessAlert).toHaveBeenCalledWith(
-        expect.objectContaining({ organizationSlug: 'team-acme' }),
-        mockUser,
-        expect.objectContaining({ id: 'd1' }),
-        'FEDERAL',
-      )
-    })
-
-    it('swallows analytics.track errors and continues the flow', async () => {
-      const trackError = new Error('segment down')
-      analytics.track.mockRejectedValueOnce(trackError)
-
-      await expect(
-        service.handleEvent(subscriptionEvent),
-      ).resolves.not.toThrow()
-
-      expect(logger.error).toHaveBeenCalledWith(
-        expect.objectContaining({ error: trackError }),
-        expect.stringContaining('pro_upgrade_complete'),
-      )
-      expect(usersService.patchUserMetaData).toHaveBeenCalled()
-    })
-
-    it('fires pro_upgrade_complete even when trackProPayment throws', async () => {
-      analytics.trackProPayment.mockRejectedValueOnce(new Error('boom'))
-
-      await service.handleEvent(subscriptionEvent)
-
-      expect(analytics.track).toHaveBeenCalledWith(
-        mockUser.id,
-        EVENTS.Account.ProUpgradeComplete,
-        { pro: true },
-      )
-    })
-
-    it('enqueues the agentic kickoff after marking the campaign Pro', async () => {
-      await service.handleEvent(subscriptionEvent)
-
-      expect(campaignsService.setIsPro).toHaveBeenCalledWith(mockCampaign.id)
-      expect(
-        tcrComplianceService.enqueueAgenticKickoffIfNeeded,
-      ).toHaveBeenCalledExactlyOnceWith(mockCampaign.id)
-      expect(
-        campaignsService.setIsPro.mock.invocationCallOrder[0],
-      ).toBeLessThan(
-        firstOrThrow(
-          tcrComplianceService.enqueueAgenticKickoffIfNeeded.mock
-            .invocationCallOrder,
-        ),
-      )
-    })
-
-    it('does not fail the webhook when the kickoff enqueue throws', async () => {
-      const enqueueError = new Error('SQS down')
-      tcrComplianceService.enqueueAgenticKickoffIfNeeded.mockRejectedValueOnce(
-        enqueueError,
-      )
-
-      await expect(
-        service.handleEvent(subscriptionEvent),
-      ).resolves.not.toThrow()
-
-      expect(logger.error).toHaveBeenCalledWith(
-        expect.objectContaining({ error: enqueueError }),
-        expect.stringContaining('agentic compliance kickoff'),
-      )
-      expect(usersService.patchUserMetaData).toHaveBeenCalled()
-    })
-  })
-
-  describe('auto-dispatch opponent collection on Pro upgrade', () => {
-    it('dispatches collection once when checkout flips the campaign to Pro', async () => {
-      campaignsService.setIsPro.mockResolvedValue({ becamePro: true })
-
-      await service.handleEvent(subscriptionEvent)
-
-      expect(
-        raceOpponentService.autoCollectOnProUpgrade,
-      ).toHaveBeenCalledExactlyOnceWith(mockCampaign.id)
-    })
-
-    it('dispatches collection once when a resumed subscription flips to Pro', async () => {
-      campaignsService.setIsPro.mockResolvedValue({ becamePro: true })
-
-      await service.handleEvent(subscriptionResumedEvent)
-
-      expect(
-        raceOpponentService.autoCollectOnProUpgrade,
-      ).toHaveBeenCalledExactlyOnceWith(mockCampaign.id)
-    })
-
-    it('does not dispatch when the campaign was already Pro (no transition)', async () => {
-      campaignsService.setIsPro.mockResolvedValue({ becamePro: false })
-
-      await service.handleEvent(subscriptionEvent)
-
-      expect(raceOpponentService.autoCollectOnProUpgrade).not.toHaveBeenCalled()
-    })
-
-    it('does not fail the webhook when the dispatch throws', async () => {
-      campaignsService.setIsPro.mockResolvedValue({ becamePro: true })
-      const dispatchError = new Error('SQS down')
-      raceOpponentService.autoCollectOnProUpgrade.mockRejectedValueOnce(
-        dispatchError,
-      )
-
-      await expect(
-        service.handleEvent(subscriptionEvent),
-      ).resolves.not.toThrow()
-
-      expect(logger.error).toHaveBeenCalledWith(
-        expect.objectContaining({ error: dispatchError }),
-        expect.stringContaining('auto-dispatch opponent collection'),
-      )
-      // The Pro upgrade itself still completes.
-      expect(usersService.patchUserMetaData).toHaveBeenCalled()
-    })
-  })
-
-  describe('handleEvent — customer.subscription.resumed', () => {
-    it('resolves the authoritative ballot level and forwards it to the voter-file alert', async () => {
-      campaignsService.findActiveByUserId.mockResolvedValue({
-        ...mockCampaign,
-        organizationSlug: 'team-acme',
-      })
-      organizationsService.getDistrictAndBallotLevelForOrgSlug.mockResolvedValue(
-        {
-          district: { id: 'd1', state: 'CA', l2Type: 'City', l2Name: 'Acme' },
-          ballotLevel: 'FEDERAL',
-        },
-      )
-
-      await service.handleEvent(subscriptionResumedEvent)
-
-      expect(
-        organizationsService.getDistrictAndBallotLevelForOrgSlug,
-      ).toHaveBeenCalledWith('team-acme')
-      // Same server-authoritative requirement as the checkout-completed path:
-      // the resumed handler must not let details.ballotLevel decide the alert.
-      expect(voterFileDownloadAccess.downloadAccessAlert).toHaveBeenCalledWith(
-        expect.objectContaining({ organizationSlug: 'team-acme' }),
-        mockUser,
-        expect.objectContaining({ id: 'd1' }),
-        'FEDERAL',
-      )
-    })
+    expect(analytics.trackProPayment).toHaveBeenCalledExactlyOnceWith(
+      mockUser.id,
+      subscriptionEvent.data.object,
+    )
+    expect(campaignsService.setIsPro).not.toHaveBeenCalled()
+    expect(usersService.compareAndSwapCheckoutSessionId).not.toHaveBeenCalled()
   })
 
   describe('handleEvent — checkout.session.async_payment_succeeded', () => {
@@ -469,66 +258,6 @@ describe('PaymentEventsService', () => {
       await expect(
         service.handleEvent(oneTimePaymentEvent),
       ).resolves.not.toThrow()
-    })
-  })
-
-  describe('active-campaign selection (multi-org)', () => {
-    const activeCampaign = {
-      id: 222,
-      organizationSlug: null,
-      details: {
-        electionDate: new Date(Date.now() + 365 * 86_400_000).toISOString(),
-      },
-      data: {},
-    } as unknown as Campaign
-
-    it('writes Pro state to the active campaign for a multi-campaign user', async () => {
-      campaignsService.findActiveByUserId.mockResolvedValue(activeCampaign)
-
-      await service.handleEvent(subscriptionEvent)
-
-      expect(campaignsService.findActiveByUserId).toHaveBeenCalledWith(
-        mockUser.id,
-      )
-      expect(campaignsService.patchCampaignDetails).toHaveBeenCalledWith(
-        activeCampaign.id,
-        expect.objectContaining({ subscriptionId: 'sub_test' }),
-      )
-      expect(campaignsService.setIsPro).toHaveBeenCalledWith(activeCampaign.id)
-    })
-
-    it('completes an election-day checkout for the active campaign', async () => {
-      const today = new Date()
-      const electionDayCampaign = {
-        id: 333,
-        organizationSlug: null,
-        details: { electionDate: today.toISOString() },
-        data: {},
-      } as unknown as Campaign
-      campaignsService.findActiveByUserId.mockResolvedValue(electionDayCampaign)
-
-      await expect(
-        service.handleEvent(subscriptionEvent),
-      ).resolves.not.toThrow()
-
-      expect(campaignsService.setIsPro).toHaveBeenCalledWith(
-        electionDayCampaign.id,
-      )
-    })
-
-    it('no-ops and warns on checkout when the user has no active campaign', async () => {
-      campaignsService.findActiveByUserId.mockResolvedValue(null)
-
-      await expect(
-        service.handleEvent(subscriptionEvent),
-      ).resolves.not.toThrow()
-
-      expect(campaignsService.patchCampaignDetails).not.toHaveBeenCalled()
-      expect(campaignsService.setIsPro).not.toHaveBeenCalled()
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: mockUser.id }),
-        expect.stringContaining('active campaign'),
-      )
     })
   })
 
@@ -608,71 +337,6 @@ describe('PaymentEventsService', () => {
     })
   })
 
-  describe('customerSubscriptionCreatedHandler', () => {
-    const createdEvent = {
-      data: { object: { id: 'sub_new', customer: 'cus_test' } },
-    } as unknown as Stripe.CustomerSubscriptionCreatedEvent
-
-    it('persists the subscriptionId on the active campaign', async () => {
-      await service.customerSubscriptionCreatedHandler(createdEvent)
-
-      expect(campaignsService.patchCampaignDetails).toHaveBeenCalledWith(
-        mockCampaign.id,
-        expect.objectContaining({ subscriptionId: 'sub_new' }),
-      )
-    })
-
-    it('no-ops and warns when the user has no active campaign', async () => {
-      campaignsService.findActiveByUserId.mockResolvedValue(null)
-
-      await expect(
-        service.customerSubscriptionCreatedHandler(createdEvent),
-      ).resolves.not.toThrow()
-
-      expect(campaignsService.patchCampaignDetails).not.toHaveBeenCalled()
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: mockUser.id }),
-        expect.stringContaining('active campaign'),
-      )
-    })
-  })
-
-  describe('customerSubscriptionResumedHandler', () => {
-    const resumedEvent = {
-      data: { object: { id: 'sub_resumed', customer: 'cus_test' } },
-    } as unknown as Stripe.CustomerSubscriptionResumedEvent
-
-    it('marks the active campaign Pro', async () => {
-      await service.customerSubscriptionResumedHandler(resumedEvent)
-
-      expect(campaignsService.patchCampaignDetails).toHaveBeenCalledWith(
-        mockCampaign.id,
-        expect.objectContaining({ subscriptionId: 'sub_resumed' }),
-      )
-      expect(campaignsService.setIsPro).toHaveBeenCalledWith(mockCampaign.id)
-    })
-
-    it('no-ops and warns when the user has no active campaign', async () => {
-      campaignsService.findActiveByUserId.mockResolvedValue(null)
-
-      await expect(
-        service.customerSubscriptionResumedHandler(resumedEvent),
-      ).resolves.not.toThrow()
-
-      expect(campaignsService.patchCampaignDetails).not.toHaveBeenCalled()
-      expect(campaignsService.setIsPro).not.toHaveBeenCalled()
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: mockUser.id }),
-        expect.stringContaining('active campaign'),
-      )
-    })
-  })
-
-  // Both subscription handlers resolve their campaign through
-  // details.subscriptionId and used to 502 when that lookup missed, which only
-  // bought seven Stripe retries over ~68h on a state no redelivery can change.
-  // The miss covers three conditions; these assert each one is separated and
-  // that the two costly ones are louder than before, not quieter.
   describe('customerSubscriptionUpdatedHandler', () => {
     const updatedEvent = (
       subscription: Record<string, unknown> = {},
@@ -719,6 +383,41 @@ describe('PaymentEventsService', () => {
       expect(
         emailService.sendCancellationRequestConfirmationEmail,
       ).toHaveBeenCalledOnce()
+    })
+
+    // The ordinary first cancel from the billing portal, in the shape Stripe
+    // actually sends: `cancel_at` null -> the end of the paid period, with the
+    // old null in previous_attributes. Nothing else on the subscription has to
+    // change for this to be a cancellation request.
+    it('confirms a first cancellation request where cancel_at was null', async () => {
+      await service.customerSubscriptionUpdatedHandler(
+        updatedEvent(
+          { status: 'active', cancel_at: 1_760_000_000 },
+          { cancel_at: null },
+        ),
+      )
+
+      expect(
+        emailService.sendCancellationRequestConfirmationEmail,
+      ).toHaveBeenCalledExactlyOnceWith(mockUser, expect.any(String))
+    })
+
+    // Stripe reports the rest of the cancel form (comment, feedback) as further
+    // `updated` events, and those carry `cancel_at` unchanged, so
+    // previous_attributes omits it entirely. An absent key means "unchanged",
+    // not "was null": reading it as the latter emails the candidate twice for
+    // one cancellation.
+    it('does not confirm again when cancel_at did not change', async () => {
+      await service.customerSubscriptionUpdatedHandler(
+        updatedEvent(
+          { status: 'active', cancel_at: 1_760_000_000 },
+          { cancellation_details: { comment: null, feedback: null } },
+        ),
+      )
+
+      expect(
+        emailService.sendCancellationRequestConfirmationEmail,
+      ).not.toHaveBeenCalled()
     })
 
     it('tracks Pro past due once, when a renewal charge first fails', async () => {
@@ -887,6 +586,23 @@ describe('PaymentEventsService', () => {
         campaignsService.persistCampaignProCancellation,
       ).toHaveBeenCalledOnce()
       expect(slackService.message).toHaveBeenCalledOnce()
+    })
+
+    it('acknowledges a cancellation whose campaign user was already deleted instead of returning a 500', async () => {
+      usersService.findUser.mockResolvedValue(null)
+
+      await expect(
+        service.customerSubscriptionDeletedHandler(deletedEvent()),
+      ).resolves.toBeUndefined()
+
+      expect(
+        campaignsService.persistCampaignProCancellation,
+      ).not.toHaveBeenCalled()
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ subscriptionId: 'sub_test_unmatched' }),
+        expect.stringContaining('no longer exists'),
+      )
+      expect(logger.error).not.toHaveBeenCalled()
     })
 
     it('tracks the Pro cancellation with the reason Stripe gave', async () => {
@@ -1111,6 +827,9 @@ describe('PaymentEventsService', () => {
       expect(
         robocallWebhookService.cancelNotYetDialedForDetachedPaymentMethod,
       ).toHaveBeenCalledExactlyOnceWith('pm_gone')
+      expect(
+        paymentHoldsService.flagScheduledHoldsForDetachedCard,
+      ).toHaveBeenCalledExactlyOnceWith('pm_gone')
     })
   })
 
@@ -1130,6 +849,9 @@ describe('PaymentEventsService', () => {
       expect(
         robocallWebhookService.retryHoldFailedForAttachedCard,
       ).toHaveBeenCalledExactlyOnceWith('cus_1', 'pm_new')
+      expect(
+        paymentHoldsService.retryHoldFailedForAttachedCard,
+      ).toHaveBeenCalledExactlyOnceWith('cus_1', 'pm_new')
     })
 
     it('unwraps an expanded customer object to its id', async () => {
@@ -1145,6 +867,9 @@ describe('PaymentEventsService', () => {
 
       expect(
         robocallWebhookService.retryHoldFailedForAttachedCard,
+      ).not.toHaveBeenCalled()
+      expect(
+        paymentHoldsService.retryHoldFailedForAttachedCard,
       ).not.toHaveBeenCalled()
     })
 
@@ -1172,6 +897,9 @@ describe('PaymentEventsService', () => {
       expect(
         robocallWebhookService.markDisputedByIntent,
       ).toHaveBeenCalledExactlyOnceWith('pi_hold_1')
+      expect(
+        paymentHoldsService.markDisputedByIntent,
+      ).toHaveBeenCalledExactlyOnceWith('pi_hold_1')
     })
 
     it('skips and warns when the dispute carries no payment intent', async () => {
@@ -1180,62 +908,11 @@ describe('PaymentEventsService', () => {
       ).resolves.not.toThrow()
 
       expect(robocallWebhookService.markDisputedByIntent).not.toHaveBeenCalled()
+      expect(paymentHoldsService.markDisputedByIntent).not.toHaveBeenCalled()
       expect(logger.warn).toHaveBeenCalledWith(
         expect.objectContaining({ disputeId: 'dp_1' }),
         expect.stringContaining('no payment_intent'),
       )
     })
-  })
-})
-
-describe('PaymentEventsService when Stripe webhooks are not configured', () => {
-  afterEach(() => {
-    vi.resetModules()
-    vi.doUnmock('../../shared/env/env')
-  })
-
-  it('logs once on construction and handleEvent throws instead of processing', async () => {
-    // Mock the resolution helper rather than unsetting the real env var:
-    // stripe.service.ts's own (out-of-scope) module-level requireEnv() call
-    // on the same var would otherwise crash this fresh import.
-    vi.doMock('../../shared/env/env', async (importOriginal) => {
-      const actual =
-        await importOriginal<typeof import('../../shared/env/env')>()
-      return {
-        ...actual,
-        resolveEnvVar: (name: string) =>
-          name === 'STRIPE_WEBSOCKET_SECRET'
-            ? { configured: false }
-            : actual.resolveEnvVar(name),
-      }
-    })
-    vi.resetModules()
-    const { PaymentEventsService: PES } =
-      await import('./paymentEventsService.js')
-    const disabledLogger = createMockLogger()
-    const service = new PES(
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      disabledLogger,
-    )
-
-    expect(disabledLogger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('Stripe webhooks are disabled'),
-    )
-    await expect(
-      service.handleEvent({
-        type: WebhookEventType.CheckoutSessionCompleted,
-      } as Stripe.Event),
-    ).rejects.toBeInstanceOf(BadRequestException)
   })
 })

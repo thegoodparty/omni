@@ -1,3 +1,5 @@
+import { OutreachCreditsService } from 'src/outreachCredits/services/outreachCredits.service'
+import { OutreachDraftService } from './outreachDraft.service'
 import {
   BadGatewayException,
   BadRequestException,
@@ -16,6 +18,7 @@ import {
   OutreachStatus,
   OutreachType,
   Prisma,
+  RobocallSettleState,
   User,
 } from '../../generated/prisma'
 import { FREE_TEXTS_OFFER } from 'src/shared/constants/freeTextsOffer'
@@ -24,6 +27,7 @@ import { CampaignTcrComplianceService } from 'src/campaigns/tcrCompliance/servic
 import { isBefore, parseISO } from 'date-fns'
 import {
   checkSmsStandards,
+  findSmsRestrictedWords,
   type SmsOutreachResults,
   type SmsStandardsRule,
 } from '@goodparty_org/contracts'
@@ -33,21 +37,29 @@ import { EVENTS } from '@/vendors/segment/segment.types'
 import { EmailService } from 'src/email/email.service'
 import { ASSET_DOMAIN, WEBAPP_ROOT } from 'src/shared/util/appEnvironment.util'
 import { DateFormats, formatDate } from 'src/shared/util/date.util'
+import { WIN_SMS_HOLD_BILLING_FLAG } from 'src/shared/util/winSmsHold.util'
+import { FeaturesService } from '@/features/services/features.service'
 import { GooglePlacesService } from 'src/vendors/google/services/google-places.service'
 import { S3Service } from 'src/vendors/aws/services/s3.service'
 import { StripeService } from 'src/vendors/stripe/services/stripe.service'
 import { PeerlyP2pJobService } from 'src/vendors/peerly/services/peerlyP2pJob.service'
+import { PeerlyJob } from 'src/vendors/peerly/peerly.types'
 import { VoterFileFilterService } from 'src/voters/services/voterFileFilter.service'
 import { CreateOutreachSchema } from '../schemas/createOutreachSchema'
 import {
   resolveP2pJobGeography as resolveP2pJobGeographyUtil,
   type P2pJobGeographyResult,
 } from '../util/campaignGeography.util'
-import { resolveScriptContent } from '../util/resolveScriptContent.util'
+import { hasPeerlyCanvassersBooked } from '../util/peerlyCanvassersBooked.util'
 import { OutreachStepError } from '../types/outreachStepError'
+import {
+  createUnderProposalKey,
+  UNSENT_PROPOSAL_STATUSES,
+} from '../util/createUnderProposalKey.util'
 import { OutreachMaterializationService } from './outreachMaterialization.service'
 import { OutreachNotificationService } from './outreachNotification.service'
 import { OutreachRobocallCancelService } from './outreachRobocallCancel.service'
+import { OutreachP2pSmsCancelService } from './outreachP2pSmsCancel.service'
 import { collapseDoorKnockingCampaigns } from '../util/collapseDoorKnockingCampaigns.util'
 
 export type { P2pJobGeographyResult } from '../util/campaignGeography.util'
@@ -74,10 +86,10 @@ const paymentFailedEmailBody = (user: User, sendDate: Date | null) => {
   return [
     greeting,
     '',
-    `Your bank payment for the text campaign${when} did not go through, ` +
+    `Your bank payment for the text${when} did not go through, ` +
       'so those texts were not sent and you were not charged.',
     '',
-    'To send them, schedule the campaign again with a different payment ' +
+    'To send them, schedule the text again with a different payment ' +
       `method at ${WEBAPP_ROOT}/dashboard/outreach.`,
     '',
     'Questions? Email help@goodparty.org.',
@@ -93,7 +105,15 @@ const SMS_STANDARDS_FIXES: Record<SmsStandardsRule, string> = {
   link_shortener:
     'use the full link instead of a shortener like bit.ly — our texting ' +
     'provider rejects shortened links',
+  // requireCompliantScript names the words it found instead; this is the
+  // fallback the record needs.
+  restricted_word: 'remove the words our texting provider rejects',
+  invalid_url:
+    'fix the invalid URL (remove any punctuation right after it and use ' +
+    'the full web address)',
 }
+
+export type FinalizeOutcome = 'finalized' | 'deferred' | 'duplicate_refused'
 
 @Injectable()
 export class OutreachService extends createPrismaBase(MODELS.Outreach) {
@@ -110,15 +130,19 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     private readonly emailService: EmailService,
     private readonly analytics: AnalyticsService,
     private readonly robocallCancel: OutreachRobocallCancelService,
+    private readonly p2pSmsCancel: OutreachP2pSmsCancelService,
+    private readonly features: FeaturesService,
+    private readonly credits: OutreachCreditsService,
+    private readonly drafts: OutreachDraftService,
   ) {
     super()
   }
 
   private async requirePeerlyIdentityId(campaign: Campaign): Promise<string> {
     let peerlyIdentityId: string | null
-    let internalTestingApprovedAt: Date | null
+    let internalTestingAt: Date | null
     try {
-      ;({ peerlyIdentityId, internalTestingApprovedAt } =
+      ;({ peerlyIdentityId, internalTestingAt } =
         await this.tcrComplianceService.findFirstOrThrow({
           where: { campaignId: campaign.id },
         }))
@@ -126,12 +150,16 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       throw new OutreachStepError('tcrLookup', err)
     }
 
+    if (internalTestingAt) {
+      throw new BadRequestException(
+        'Campaign is 10DLC-approved for internal testing only; ' +
+          'real P2P sends are disabled',
+      )
+    }
+
     if (!peerlyIdentityId) {
       throw new BadRequestException(
-        internalTestingApprovedAt
-          ? 'Campaign is 10DLC-approved for internal testing only; ' +
-              'real P2P sends are disabled'
-          : 'TCR Compliance Peerly identity ID is required for P2P outreach',
+        'TCR Compliance Peerly identity ID is required for P2P outreach',
       )
     }
 
@@ -158,8 +186,14 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       committeeName: tcr?.committeeName ?? null,
     })
     if (verdict.passed) return
+    const restricted = findSmsRestrictedWords(script)
     const fixes = verdict.failures
-      .map((rule) => SMS_STANDARDS_FIXES[rule])
+      .map((rule) =>
+        rule === 'restricted_word'
+          ? `remove ${restricted.map((word) => `"${word}"`).join(' and ')} — ` +
+            'our texting provider rejects messages that contain it'
+          : SMS_STANDARDS_FIXES[rule],
+      )
       .filter((fix): fix is string => !!fix)
     throw new BadRequestException(
       `The message does not meet texting compliance standards: ${fixes.join(
@@ -188,11 +222,9 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         : ''
     }`
 
-    const { aiContent = {} } = campaign
-    const resolvedScriptText = resolveScriptContent(script, aiContent)
+    const resolvedScriptText = script.replace(/\r\n/g, '\n')
 
-    // The schema only sees the raw script field, which may be an aiContent
-    // key; the resolved text is what Peerly enforces its limit on, and it
+    // The CRLF-normalized text is what Peerly enforces its limit on, and it
     // must be rejected here, before payment (ENG-10665).
     if (resolvedScriptText.length > P2P_SCRIPT_MAX_LENGTH) {
       throw new BadRequestException(
@@ -205,6 +237,22 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     // decision 2026-09-02): a message missing a required element never
     // becomes a scheduled campaign. Admin approval stays advisory-only.
     await this.requireCompliantScript(campaign, resolvedScriptText)
+
+    // The list id is what the send goes out to and what the purchase is
+    // priced from, so it has to name a list THIS campaign uploaded. Checked
+    // before anything is written, so a rejected create leaves no row.
+    if (createOutreachDto.phoneListId !== undefined) {
+      const phoneList = await this.client.peerlyPhoneList.findFirst({
+        where: {
+          peerlyListId: createOutreachDto.phoneListId,
+          campaignId: campaign.id,
+        },
+        select: { id: true },
+      })
+      if (!phoneList) {
+        throw new BadRequestException('Phone list not found for this campaign')
+      }
+    }
 
     let resolvedGeography: P2pJobGeographyResult
     try {
@@ -266,6 +314,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
   // inserting a second one would leave the saved image and script behind and
   // let the expiry job delete the audience the candidate is paying for.
   private async convertP2pDraft(
+    user: User,
     campaign: Campaign,
     createOutreachDto: CreateOutreachSchema,
     draftOutreachId: number,
@@ -283,6 +332,29 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     }
     if (draft.status !== OutreachStatus.draft) {
       throw new ConflictException('This outreach is no longer a draft')
+    }
+
+    // Win SMS hold pay-before-build, RESUME SIDE: a draft created while the
+    // flag was ON for this user may carry no phoneListId yet (pay-before-
+    // build — the build-ready edge stamps it later). The flag is per-user
+    // and evaluated fresh at every entry, so it can differ at RESUME/pay
+    // time from what it was at create time — never trust the earlier
+    // decision. A resume that would otherwise take the immediate-charge path
+    // (flag now OFF for this user) MUST already have a usable phoneListId,
+    // or the draft pays and then submitDraftToPeerly fails post-payment —
+    // charged, nothing sent. Mirrors the fresh-create guard in `create()`.
+    const effectivePhoneListId =
+      createOutreachDto.phoneListId ?? draft.phoneListId
+    if (!effectivePhoneListId) {
+      const holdBillingEnabled = await this.features.isFeatureEnabled({
+        user,
+        feature: WIN_SMS_HOLD_BILLING_FLAG,
+      })
+      if (!holdBillingEnabled) {
+        throw new BadRequestException(
+          'Phone list ID is required for P2P outreach',
+        )
+      }
     }
 
     const {
@@ -313,8 +385,10 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         textCount: createOutreachDto.textCount,
         billableTextCount: createOutreachDto.billableTextCount,
         campaignPlanDueDate: createOutreachDto.campaignPlanDueDate,
+        trackerTaskId: createOutreachDto.trackerTaskId,
         script: resolvedScriptText,
         message: resolvedScriptText,
+        aiDraft: createOutreachDto.aiDraft ?? null,
         name,
         didState,
         didNpaSubset,
@@ -381,6 +455,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         throw new BadRequestException('Script is required for P2P outreach')
       }
       return await this.convertP2pDraft(
+        user,
         campaign,
         createOutreachDto,
         createOutreachDto.draftOutreachId,
@@ -395,15 +470,44 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       if (!createOutreachDto.script) {
         throw new BadRequestException('Script is required for P2P outreach')
       }
+      // Win SMS hold pay-before-build (D2a): under the managed flag
+      // (per-user, evaluated HERE at entry — the create request always has a
+      // resolvable user) a p2p draft can be created and paid while its
+      // phone-list build is still in progress — R1's build-ready finalize
+      // edge stamps the numeric phoneListId and submits the send once the
+      // list exists. Flag off, the list must already be built (unchanged).
+      // This is the single enforcement point — the request schema has no
+      // user to evaluate the flag against, so it never requires phoneListId.
       if (!createOutreachDto.phoneListId) {
-        throw new BadRequestException(
-          'Phone list ID is required for P2P outreach',
-        )
+        const holdBillingEnabled = await this.features.isFeatureEnabled({
+          user,
+          feature: WIN_SMS_HOLD_BILLING_FLAG,
+        })
+        if (!holdBillingEnabled) {
+          throw new BadRequestException(
+            'Phone list ID is required for P2P outreach',
+          )
+        }
       }
+
+      // Only a draft of this campaign's own is linked: any other id would
+      // let this send delete a row it was never built from.
+      const sourceDraft =
+        createOutreachDto.sourceDraftOutreachId === undefined
+          ? null
+          : await this.model.findFirst({
+              where: {
+                id: createOutreachDto.sourceDraftOutreachId,
+                campaignId: campaign.id,
+                outreachType: OutreachType.p2p,
+                status: OutreachStatus.draft,
+              },
+              select: { id: true },
+            })
 
       return await this.createP2pDraft(
         campaign,
-        createOutreachDto,
+        { ...createOutreachDto, sourceDraftOutreachId: sourceDraft?.id },
         imageUrl,
         createOutreachDto.script,
       )
@@ -439,25 +543,89 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     // to decide whether to refund, and the draft row does not record a charge
     // that never produced a send.
     chargeRef?: string,
-  ): Promise<void> {
+  ): Promise<FinalizeOutcome> {
+    // Win SMS hold pre-build rendezvous: a p2p draft paid before its
+    // phone-list build finished carries no numeric phoneListId yet, and
+    // submitDraftToPeerly needs it. Defer finalize to the build-ready edge
+    // (OutreachP2pSmsCaptureService.finalizeDraftsForReadyList), which stamps
+    // phoneListId once the list exists and re-enters here. The
+    // build-before-pay flow always has phoneListId on the draft and never
+    // defers, so the current flow is unchanged. Peeking before the claim keeps a
+    // deferred draft at pending_payment (never transitioned), and phoneListId
+    // only ever goes null -> set, so a build that finishes between this peek and
+    // the claim simply finalizes from the build-ready edge instead.
+    //
+    // SATELLITE-gated, not flag-gated: deferral is scoped to a draft whose
+    // satellite is already linked to its building list (`peerlyPhoneListId`,
+    // stamped by recordHold on the paid path) — a satellite link only exists
+    // if entry decided to place a hold, so this never depends on a fresh flag
+    // read and a flag flip after entry can't affect it. A draft with no link
+    // — notably the free ($0) path, which places no hold and seeds no link —
+    // is NOT deferred, so it is never silently stranded waiting for an edge
+    // that cannot find it.
+    const draft = await this.model.findFirst({
+      where: { id: outreachId, campaignId },
+      select: {
+        phoneListId: true,
+        outreachType: true,
+        p2pSms: { select: { peerlyPhoneListId: true } },
+      },
+    })
+    if (
+      draft?.outreachType === OutreachType.p2p &&
+      draft.phoneListId === null &&
+      draft.p2pSms?.peerlyPhoneListId != null
+    ) {
+      this.logger.info(
+        { outreachId, campaignId },
+        'p2p finalize deferred: phone-list build not ready; the build-ready edge will finalize',
+      )
+      return 'deferred'
+    }
+
     const claimed = await this.claimDraftForFinalize(
       outreachId,
       campaignId,
       chargeRef,
     )
-    if (!claimed) return
+    // A redelivery of a draft the duplicate guard already refused: nothing is
+    // left to record or redeem, the same outcome the first delivery returned.
+    if (claimed === 'canceled') return 'duplicate_refused'
+    if (!claimed) return 'deferred'
 
-    const outreach = await this.model.findUniqueOrThrow({
-      where: { id: outreachId },
-      include: {
-        voterFileFilter: true,
-        campaign: { include: { user: true } },
-      },
-    })
+    let outreach
+    let duplicateOfId
+    try {
+      outreach = await this.model.findUniqueOrThrow({
+        where: { id: outreachId },
+        include: {
+          voterFileFilter: true,
+          campaign: { include: { user: true } },
+        },
+      })
+      duplicateOfId = await this.findLiveDuplicateId(outreach)
+    } catch (err) {
+      // Hand the claim back: the stranded-draft sweep skips `pending`, and a
+      // redelivery would only wait out the poll and throw.
+      await this.model.updateMany({
+        where: {
+          id: outreachId,
+          status: OutreachStatus.pending,
+          projectId: null,
+        },
+        data: { status: OutreachStatus.pending_payment },
+      })
+      throw err
+    }
     // The claim above matched a real campaignId — text/p2p finalize never
     // reaches an org-only (social) row, the only kind with no campaign.
     const campaign = outreach.campaign!
     const user = campaign.user
+
+    if (duplicateOfId !== null) {
+      await this.refuseDuplicateFinalize(outreach, duplicateOfId, chargeRef)
+      return 'duplicate_refused'
+    }
 
     let jobId: string
     try {
@@ -512,6 +680,13 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       data: { projectId: jobId },
     })
 
+    if (outreach.sourceDraftOutreachId !== null) {
+      await this.drafts.deleteSourceDraft(
+        campaign.id,
+        outreach.sourceDraftOutreachId,
+      )
+    }
+
     await this.tryTrackCampaignScheduled(
       campaign.userId,
       outreachId,
@@ -528,7 +703,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         { outreachId, campaignId: campaign.id },
         'Campaign has no user — skipping finalize notifications',
       )
-      return
+      return 'finalized'
     }
 
     await this.tryNotifySuccess(user, campaign, finalized, {
@@ -537,6 +712,108 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       textCount: outreach.textCount ?? undefined,
       billableTextCount: outreach.billableTextCount ?? undefined,
     })
+
+    return 'finalized'
+  }
+
+  /**
+   * The campaign's other live send of the same message, if any. A retry after a
+   * post-payment failure creates a second draft while the first is still
+   * payable: Stripe later redelivers the first payment and both would reach
+   * Peerly (ENG-11510). "Live" means already submitted (projectId stamped) and
+   * not canceled or failed, so two drafts finalizing at once cannot both see
+   * the other mid-claim and both refuse.
+   */
+  private async findLiveDuplicateId(
+    outreach: Pick<
+      Outreach,
+      | 'id'
+      | 'campaignId'
+      | 'outreachType'
+      | 'phoneListId'
+      | 'script'
+      | 'message'
+      | 'date'
+    >,
+  ): Promise<number | null> {
+    if (
+      outreach.outreachType !== OutreachType.p2p ||
+      outreach.campaignId === null ||
+      outreach.phoneListId === null
+    ) {
+      return null
+    }
+    const duplicate = await this.model.findFirst({
+      where: {
+        id: { not: outreach.id },
+        campaignId: outreach.campaignId,
+        outreachType: OutreachType.p2p,
+        phoneListId: outreach.phoneListId,
+        script: outreach.script,
+        message: outreach.message,
+        date: outreach.date,
+        projectId: { not: null },
+        status: {
+          in: [
+            OutreachStatus.pending,
+            OutreachStatus.in_progress,
+            OutreachStatus.completed,
+          ],
+        },
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    })
+    return duplicate?.id ?? null
+  }
+
+  /**
+   * Cancels a draft that would be a second copy of a live send, releasing the
+   * payment (void the hold, or refund the charge) through the normal cancel
+   * path. The claim is handed back on failure so a Stripe redelivery retries
+   * the guard instead of leaving the draft stuck in `pending`.
+   */
+  private async refuseDuplicateFinalize(
+    outreach: { id: number; campaignId: number | null },
+    duplicateOfId: number,
+    chargeRef?: string,
+  ): Promise<void> {
+    const campaignId = outreach.campaignId!
+    this.logger.error(
+      { outreachId: outreach.id, campaignId, duplicateOfId, chargeRef },
+      'CRITICAL win sms duplicate send refused: the campaign already has a ' +
+        'live send with the same script, phone list and date; releasing the ' +
+        'payment instead of submitting a second copy (win-sms-critical alert)',
+    )
+    try {
+      // The cancel refund resolves off the stored session, which the
+      // post-purchase handler records only after finalize returns.
+      if (chargeRef?.startsWith('cs_')) {
+        await this.recordCheckoutSession(outreach.id, campaignId, chargeRef)
+      }
+      await this.cancelOutreach(outreach.id, campaignId, {
+        canceledBy: `system:duplicate-send-guard:${duplicateOfId}`,
+        byAdmin: true,
+        // Finalize refuses before redemption, so this draft never applied
+        // the offer; the live send owns the campaign's redemption.
+        restoreFreeTexts: false,
+      })
+    } catch (err) {
+      await this.model.updateMany({
+        where: {
+          id: outreach.id,
+          status: OutreachStatus.pending,
+          projectId: null,
+        },
+        data: { status: OutreachStatus.pending_payment },
+      })
+      this.logger.error(
+        { err, outreachId: outreach.id, campaignId, duplicateOfId, chargeRef },
+        'CRITICAL win sms duplicate send refusal could not release the ' +
+          'payment; draft re-armed so a redelivery retries (win-sms-critical alert)',
+      )
+      throw err
+    }
   }
 
   /**
@@ -585,7 +862,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
    *
    * True means this call owns the draft and must submit it. False means a
    * concurrent finalize already stamped a Peerly job, so the purchase is
-   * fulfilled. Anything else throws, because a lost claim is not evidence the
+   * fulfilled. `'canceled'` means the duplicate guard already refused it. Anything else throws, because a lost claim is not evidence the
    * work happened and the payment layer must not mark the purchase processed
    * on the strength of a lost race.
    *
@@ -603,7 +880,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     outreachId: number,
     campaignId: number,
     chargeRef?: string,
-  ): Promise<boolean> {
+  ): Promise<boolean | 'canceled'> {
     // One takeover only. A second lost claim means something else is racing
     // us, and a redelivery is a better place to resolve that than a loop.
     for (let takeovers = 0; ; takeovers++) {
@@ -622,6 +899,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         campaignId,
       )
       if (observed === 'finalized') return false
+      if (observed === 'canceled') return 'canceled'
       if (observed === 'rearmed' && takeovers === 0) continue
 
       this.logger.error(
@@ -647,13 +925,15 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
    *
    * `finalized` — a stamped projectId, the only proof of fulfillment.
    * `rearmed`   — back at pending_payment: the winner failed and released it.
+   * `canceled`  — terminal: the duplicate guard refused it and released the
+   *               payment, so a redelivery has nothing left to do.
    * `missing`   — no such draft for this campaign (a client-supplied id).
    * `inFlight`  — still held after the poll window.
    */
   private async awaitConcurrentFinalize(
     outreachId: number,
     campaignId: number,
-  ): Promise<'finalized' | 'rearmed' | 'missing' | 'inFlight'> {
+  ): Promise<'finalized' | 'canceled' | 'rearmed' | 'missing' | 'inFlight'> {
     // Covers the winner's inline Peerly submission (~10s worst case observed).
     const POLL_ATTEMPTS = 30
     const POLL_INTERVAL_MS = 1000
@@ -665,6 +945,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       })
       if (!row) return 'missing'
       if (row.projectId) return 'finalized'
+      if (row.status === OutreachStatus.canceled) return 'canceled'
       if (row.status === OutreachStatus.pending_payment) return 'rearmed'
       await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
     }
@@ -672,9 +953,9 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     return 'inFlight'
   }
 
-  private async submitDraftToPeerly(
-    outreach: Awaited<ReturnType<OutreachService['createRecord']>>,
-  ): Promise<string> {
+  // Also the CAS console's resubmit (OutreachSmsAdminService.resubmit): a
+  // send whose every message failed is rebuilt here from the same stored row.
+  async submitDraftToPeerly(outreach: Outreach): Promise<string> {
     if (
       !outreach.imageUrl ||
       !outreach.phoneListId ||
@@ -839,17 +1120,25 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     // draftOutreachId likewise: the resume path consumes it, and Prisma would
     // reject it as an unknown column.
     delete outreachData.draftOutreachId
-    return await this.model.create({
-      data: {
-        ...outreachData,
-        organizationSlug: campaign.organizationSlug,
-        ...(imageUrl ? { imageUrl } : {}),
-        ...(identityId ? { identityId } : {}),
-      },
-      include: {
-        voterFileFilter: true,
-      },
-    })
+    const data = {
+      ...outreachData,
+      organizationSlug: campaign.organizationSlug,
+      ...(imageUrl ? { imageUrl } : {}),
+      ...(identityId ? { identityId } : {}),
+    }
+    const include = { voterFileFilter: true }
+    return outreachData.proposalKey === undefined
+      ? await this.model.create({ data, include })
+      : await createUnderProposalKey(
+          this.client,
+          {
+            proposalKey: outreachData.proposalKey,
+            organizationSlug: campaign.organizationSlug,
+            outreachType: outreachData.outreachType,
+          },
+          (tx) => tx.outreach.create({ data, include }),
+          (id) => this.model.findUniqueOrThrow({ where: { id }, include }),
+        )
   }
 
   // Scoped by organizationSlug, not campaignId: archiving is an
@@ -954,7 +1243,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     try {
       await this.emailService.sendEmail({
         to: user.email,
-        subject: 'Your text campaign payment did not go through',
+        subject: 'Your text payment did not go through',
         message: paymentFailedEmailBody(user, outreach.date),
       })
     } catch (err) {
@@ -998,26 +1287,38 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
 
   /**
    * Cancel-before-send (product decision: permanent, vendor job deleted,
-   * automatic refund). Cancelable = status `pending` only: that is the
-   * scheduled-not-started state finalize leaves a paid campaign in;
-   * `in_progress`/`completed` rows have sent messages and are not
-   * refundable here.
+   * automatic refund). Cancelable = status `pending` (the
+   * scheduled-not-started state finalize leaves a paid campaign in), plus
+   * an UNBOOKED p2p row the completion sweep ratcheted to `in_progress` on
+   * its send day — nothing sends without a booking, so it is no more
+   * started than a pending row. Staff (`attribution.byAdmin`) may also
+   * cancel a booked send at any point before it completes; a candidate may
+   * not once its send time arrives. A `completed` row is never refundable
+   * here.
    *
    * Ordering is the failure policy. The row is CLAIMED first (finalize's
-   * updateMany-as-CAS pattern, `pending` → `canceled`), so the hourly
-   * completion sweep can never advance it mid-cancel — canceled rows are
-   * outside the sweep's candidate set. The vendor delete runs second — if
-   * it fails, the claim is reverted and the user keeps their campaign. The
-   * refund runs third — if IT fails, the claim is reverted too, so the row
-   * deliberately reads `pending`: the cancel CTA stays live, and a retry
-   * re-runs every step safely (the claim is atomic, the vendor delete
-   * treats already-deleted as done, and the refund's idempotency key is
-   * stable per outreach, so it can neither be lost nor doubled).
+   * updateMany-as-CAS pattern, its current status → `canceled`), so the
+   * hourly completion sweep can never advance it mid-cancel — canceled rows
+   * are outside the sweep's candidate set. The vendor delete runs second —
+   * if it fails, the claim is reverted and the user keeps their campaign.
+   * The refund runs third — if IT fails, the claim is reverted too, so the
+   * row deliberately reads its original status: the cancel CTA stays live,
+   * and a retry re-runs every step safely (the claim is atomic, the vendor
+   * delete treats already-deleted as done, and the refund's idempotency key
+   * is stable per outreach, so it can neither be lost nor doubled).
    */
   async cancelOutreach(
     outreachId: number,
     campaignId: number,
-    attribution?: { canceledBy: string; byAdmin: boolean },
+    attribution?: {
+      canceledBy: string
+      byAdmin: boolean
+      // False when the caller knows this send never applied the free-texts
+      // offer (the duplicate guard cancels before redemption), so the
+      // shared-body promo restore must not hand one back off the campaign's
+      // redeemed state, which another send of the campaign may own.
+      restoreFreeTexts?: boolean
+    },
   ): Promise<{ outreach: Outreach; refunded: boolean }> {
     const outreach = await this.model.findFirst({
       where: { id: outreachId, campaignId },
@@ -1033,30 +1334,110 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     if (outreach.outreachType === OutreachType.robocall) {
       return this.robocallCancel.cancel(outreachId, campaignId, attribution)
     }
+    // Win SMS hold model: a p2p row that carries an OutreachP2pSms satellite runs
+    // its money off the satellite settleState (hold → capture → refund), so
+    // canceling means voiding the hold or refunding the captured charge off the
+    // satellite intent — not the shared checkout-session refund below. Delegated
+    // like the robocall branch, never a fork of the shared body (which would
+    // regress Serve + the immediate-charge path). Gated on the satellite's
+    // EXISTENCE, not the flag: once a row IS a hold its money guards apply even
+    // if `win_sms_hold_billing` is since turned off for this user, so the flag
+    // can never strand held money. A non-satellite p2p row has no satellite
+    // here and falls through to the unchanged shared body.
+    if (outreach.outreachType === OutreachType.p2p) {
+      const satellite = await this.client.outreachP2pSms.findUnique({
+        where: { outreachId },
+        select: { outreachId: true },
+      })
+      if (satellite) {
+        return this.p2pSmsCancel.cancel(outreachId, campaignId, attribution)
+      }
+    }
     if (outreach.status === OutreachStatus.canceled) {
       return { outreach, refunded: false }
     }
-    if (outreach.status !== OutreachStatus.pending) {
-      throw new BadRequestException('Only scheduled campaigns can be canceled')
-    }
-    // Cancel is available up to the scheduled send, not through it: once the
-    // send time arrives canvassers may be texting, and deleting the vendor
-    // job mid-send is not a cancel, it is a mess (product decision
-    // 2026-09-02). That mess is only possible for a BOOKED send — nothing
-    // sends without the approve gate's canvasser booking — so an unbooked
-    // row past its date is dead, not mid-send, and must stay cancelable:
-    // the guard otherwise strands it in Awaiting Review with the payment
-    // unrefundable (QA 2026-09-10, prod outreach 81412).
+    const byAdmin = attribution?.byAdmin === true
     const bookedToSend =
       outreach.approvedAt !== null || outreach.canvassRequestedAt !== null
-    if (bookedToSend && outreach.date && !isBefore(new Date(), outreach.date)) {
-      throw new BadRequestException(
-        'This campaign has reached its send time and can no longer be canceled',
-      )
+    // The completion sweep moves a p2p row to `in_progress` at the UTC start
+    // of its send day whether or not it was booked, which would otherwise
+    // defeat the unbooked-row rule below on exactly the day staff need it
+    // (prod outreach 85286, 2026-10-15). Staff cancel booked sends from the
+    // console too: they unbook through our portal, not Peerly, so the
+    // booking refusals below are the candidate's alone. Scoped to p2p: a
+    // Serve text reads `in_progress` once its delivery handoff has claimed
+    // the send.
+    const cancelableInProgress =
+      outreach.status === OutreachStatus.in_progress &&
+      outreach.outreachType === OutreachType.p2p &&
+      (byAdmin || !bookedToSend)
+    if (outreach.status !== OutreachStatus.pending && !cancelableInProgress) {
+      throw new BadRequestException('Only scheduled texts can be canceled')
+    }
+    if (!byAdmin) {
+      // Cancel is available up to the scheduled send, not through it: once
+      // the send time arrives canvassers may be texting, and a candidate
+      // deleting the vendor job mid-send is not a cancel, it is a mess
+      // (product decision 2026-09-02). That mess is only possible for a
+      // BOOKED send — nothing sends without the approve gate's canvasser
+      // booking — so an unbooked row past its date is dead, not mid-send,
+      // and must stay cancelable: the guard otherwise strands it in Awaiting
+      // Review with the payment unrefundable (QA 2026-09-10, outreach 81412).
+      if (
+        bookedToSend &&
+        outreach.date &&
+        !isBefore(new Date(), outreach.date)
+      ) {
+        throw new BadRequestException(
+          'This text has reached its send time and can no longer be ' +
+            'canceled',
+        )
+      }
+      // Staff can book canvassers by hand in Peerly, which stamps nothing on
+      // this row, so past the send time the live job decides. A failed read
+      // refuses: deleting a job we could not check may be deleting a live
+      // send. A dateless row counts as past it: the sweep only moves a row to
+      // `in_progress` once Peerly's start day has begun, so a dateless one is
+      // on its send day with no time of ours to compare, possibly hand-booked.
+      const pastSendTime =
+        outreach.date === null || !isBefore(new Date(), outreach.date)
+      if (cancelableInProgress && outreach.projectId && pastSendTime) {
+        let job: PeerlyJob
+        try {
+          job = await this.peerlyP2pJobService.getJob(outreach.projectId)
+        } catch (err) {
+          this.logger.error(
+            { err, outreachId },
+            'Cancel could not read the Peerly job to confirm it is unbooked',
+          )
+          throw new BadGatewayException(
+            'Could not confirm with the texting vendor that this text ' +
+              'is not booked to send. Try canceling again.',
+          )
+        }
+        if (hasPeerlyCanvassersBooked(job)) {
+          throw new BadRequestException(
+            'This text has reached its send time and can no longer be ' +
+              'canceled',
+          )
+        }
+      }
     }
 
+    const claimedFrom = cancelableInProgress
+      ? OutreachStatus.in_progress
+      : OutreachStatus.pending
+    // For a candidate the booking guard keeps an approve that lands after
+    // the read above from being canceled out from under it mid-send. Staff
+    // may cancel a booked send, so their claim only serializes on status.
     const claimed = await this.model.updateMany({
-      where: { id: outreachId, status: OutreachStatus.pending },
+      where: {
+        id: outreachId,
+        status: claimedFrom,
+        ...(cancelableInProgress && !byAdmin
+          ? { approvedAt: null, canvassRequestedAt: null }
+          : {}),
+      },
       data: {
         status: OutreachStatus.canceled,
         canceledAt: new Date(),
@@ -1071,7 +1452,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
       if (current.status === OutreachStatus.canceled) {
         return { outreach: current, refunded: false }
       }
-      throw new BadRequestException('Only scheduled campaigns can be canceled')
+      throw new BadRequestException('Only scheduled texts can be canceled')
     }
 
     // A revert failure must never replace the error that triggered it: the
@@ -1083,7 +1464,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         await this.model.update({
           where: { id: outreachId },
           data: {
-            status: OutreachStatus.pending,
+            status: claimedFrom,
             canceledAt: null,
             canceledBy: null,
             canceledByAdmin: false,
@@ -1119,9 +1500,11 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
             ? session.payment_intent
             : session.payment_intent?.id
         if (paymentIntentId) {
+          // Keyed on the payment: outreach ids repeat across PR previews,
+          // which share one Stripe account.
           await this.stripeService.refundPaymentIntent(
             paymentIntentId,
-            `outreach-cancel-${outreachId}`,
+            `outreach-cancel-${paymentIntentId}`,
           )
           refunded = true
         }
@@ -1147,6 +1530,7 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
     // early-return wins), so swallowing here would lose the promo for
     // good. The vendor delete and refund are idempotent on retry.
     const consumedFreeTexts =
+      attribution?.restoreFreeTexts !== false &&
       outreach.textCount !== null &&
       outreach.billableTextCount !== null &&
       outreach.billableTextCount < outreach.textCount
@@ -1172,6 +1556,21 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         await revertClaim('promo restore failure')
         throw err
       }
+    }
+
+    // Plan credit reserved for the send goes back with the refund. A no-op
+    // for a send that reserved none; a failure reverts the claim like the
+    // restore above, since a cancelled row cannot be retried.
+    try {
+      await this.credits.release(outreachId)
+    } catch (err) {
+      this.logger.error(
+        { err, outreachId, campaignId },
+        `Credit release failed canceling outreach ${outreachId}; ` +
+          'claim reverted so cancel can retry',
+      )
+      await revertClaim('credit release failure')
+      throw err
     }
 
     // The cancel notice (CAS request 2026-09-09), covering both the
@@ -1296,20 +1695,39 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         'Results are only available for text campaigns',
       )
     }
-    const [recipients, responded, optedOut] = await Promise.all([
+    const [recipients, responded, optedOut, delivery] = await Promise.all([
       this.client.contactInteractionText.count({ where: { outreachId } }),
+      // One status per person, their last: an opt-out ends the conversation,
+      // so anyone who opted out counts there and nowhere else.
       this.client.contactInteractionText.count({
-        where: { outreachId, respondedAt: { not: null } },
+        where: { outreachId, respondedAt: { not: null }, optedOutAt: null },
       }),
       this.client.contactInteractionText.count({
         where: { outreachId, optedOutAt: { not: null } },
       }),
+      this.client.outreachSmsDelivery.findUnique({ where: { outreachId } }),
     ])
     const contacts =
       recipients > 0
         ? recipients
         : (outreach.billableTextCount ?? outreach.textCount ?? 0)
-    return { contacts, responded, optedOut }
+    // Peerly reports receipts per message, for the whole job, and never per
+    // person, while a send's messages include every follow-up. So the share of
+    // messages that failed is applied to the people texted, and capped at the
+    // people with no reply and no opt-out, since anyone who wrote back was
+    // reached.
+    const receipts = delivery
+      ? delivery.delivered + delivery.failed + delivery.unconfirmed
+      : 0
+    const notDelivered = delivery
+      ? Math.min(
+          receipts > 0
+            ? Math.round((contacts * delivery.failed) / receipts)
+            : 0,
+          Math.max(0, contacts - responded - optedOut),
+        )
+      : null
+    return { contacts, responded, optedOut, notDelivered }
   }
 
   // Shared list query behind both scoped list readers below. Win rows carry
@@ -1330,18 +1748,43 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
         ...scope,
         // Unpaid drafts are an implementation detail of the purchase flow.
         // Prisma's `not` also excludes NULL, so nullable legacy rows need the
-        // explicit OR branch.
+        // explicit OR branch. The hold_failed branch is the one exception: a
+        // robocall whose hold was declined sits at pending_payment but is a
+        // real, recoverable send — the candidate updates their card and
+        // resends from here — so it has to surface in history rather than hide
+        // like an abandoned draft.
         OR: [
           { status: { not: OutreachStatus.pending_payment } },
           { status: null },
+          { robocall: { settleState: RobocallSettleState.hold_failed } },
         ],
       },
+      // Select only the detail's minimal robocall block
+      // (OutreachRobocallDetailSchema) rather than loading the satellite's
+      // billing/settlement columns onto every history row: the row needs
+      // settleState to flag a failed payment and the resume fields to re-enter
+      // the flow, nothing else.
       include: {
         voterFileFilter: true,
+        robocall: {
+          select: {
+            audioKey: true,
+            callbackNumber: true,
+            billableCount: true,
+            settleState: true,
+          },
+        },
       },
     })
 
-    return collapseDoorKnockingCampaigns(rows)
+    // Prisma yields `null` for a row with no robocall satellite; the list
+    // contract carries the block as optional, so normalize null to undefined.
+    const withRobocall = rows.map(({ robocall, ...row }) => ({
+      ...row,
+      robocall: robocall ?? undefined,
+    }))
+
+    return collapseDoorKnockingCampaigns(withRobocall)
   }
 
   async findByCampaignId(campaignId: number) {
@@ -1368,13 +1811,14 @@ export class OutreachService extends createPrismaBase(MODELS.Outreach) {
   // No legacy null-slug branch the way setArchived needs one — proposalKey
   // only exists on rows written after the column did.
   // A text holds its key from the draft on, and is not sent until it is
-  // paid for, so an unpaid draft reads as nothing sent yet.
+  // paid for, so an unpaid draft reads as nothing sent yet. Win's build-mode
+  // `draft` is unpaid too.
   async findByProposalKey(proposalKey: string, organizationSlug: string) {
     return this.model.findFirst({
       where: {
         proposalKey,
         organizationSlug,
-        status: { not: OutreachStatus.pending_payment },
+        status: { notIn: UNSENT_PROPOSAL_STATUSES },
       },
       include: { voterFileFilter: true },
     })

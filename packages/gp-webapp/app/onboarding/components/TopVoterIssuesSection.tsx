@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import { Card, CardContent } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
-import { reportErrorToSentry } from '@shared/sentry'
+import { reportClientError } from '@shared/observability/reportClientError'
 
 interface TopVoterIssuesSectionProps {
   ballotReadyPositionId?: string
@@ -12,20 +12,15 @@ interface TopVoterIssuesSectionProps {
   state?: string
   office?: string
   headingsAsSubsections?: boolean
-  // Copy overrides for non-candidate contexts (e.g. the elected-official
-  // "serve" flow, which addresses constituents rather than voters). Default to
-  // the Win/candidate wording so existing call sites are unaffected.
-  heading?: string
-  description?: string
 }
 
-const DEFAULT_TOP_ISSUES_HEADING = 'Top issues for your voters'
-const DEFAULT_TOP_ISSUES_DESCRIPTION =
+const TOP_ISSUES_HEADING = 'Top issues for your voters'
+const TOP_ISSUES_DESCRIPTION =
   'The issues voters in your district care about most right now.'
 
 const VOTER_ISSUES_QUERY_KEY = 'onboarding-voter-issues'
 const VOTER_ISSUES_ROUTE = 'GET /v1/onboarding/voter-issues'
-const SENTRY_CONTEXT_FETCH_ISSUES = 'onboarding.voterIssues.fetch'
+const ERROR_CONTEXT_FETCH_ISSUES = 'onboarding.voterIssues.fetch'
 const SKELETON_PLACEHOLDER_COUNT = 3
 const COLLAPSED_ISSUES_VISIBLE = 3
 
@@ -71,8 +66,6 @@ export const TopVoterIssuesSection = ({
   state,
   office,
   headingsAsSubsections = false,
-  heading = DEFAULT_TOP_ISSUES_HEADING,
-  description = DEFAULT_TOP_ISSUES_DESCRIPTION,
 }: TopVoterIssuesSectionProps): React.JSX.Element | null => {
   const query = useQuery(
     voterIssuesQueryOptions({
@@ -87,8 +80,8 @@ export const TopVoterIssuesSection = ({
 
   useEffect(() => {
     if (!query.error) return
-    reportErrorToSentry(query.error, {
-      context: SENTRY_CONTEXT_FETCH_ISSUES,
+    reportClientError(query.error, {
+      context: ERROR_CONTEXT_FETCH_ISSUES,
     })
   }, [query.error])
 
@@ -117,8 +110,10 @@ export const TopVoterIssuesSection = ({
   return (
     <div className="space-y-4 text-left">
       <div className="space-y-1">
-        <HeadingTag className={headingClass}>{heading}</HeadingTag>
-        <p className="text-sm leading-6 text-slate-500">{description}</p>
+        <HeadingTag className={headingClass}>{TOP_ISSUES_HEADING}</HeadingTag>
+        <p className="text-sm leading-6 text-slate-500">
+          {TOP_ISSUES_DESCRIPTION}
+        </p>
       </div>
 
       {query.isPending ? (

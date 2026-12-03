@@ -2,10 +2,9 @@ import { BadRequestException, NotFoundException } from '@nestjs/common'
 import { Annotation, ChatScope, MeetingBriefing } from '../../generated/prisma'
 import { z } from 'zod'
 import type { LlmTool } from '@/llm/services/llm.service'
-import {
-  buildDistrictInsightsTool,
-  type MandatoryFilter,
-} from '@/llm/tools/districtInsights.tool'
+import type { FinalizeTurn } from '@/chats/services/chatStream.service'
+import type { MandatoryFilter } from '@/llm/tools/constituentSql.validator'
+import { buildDistrictInsightsTool } from '@/llm/tools/districtInsights.tool'
 import { buildDistrictTopicsTool } from '@/llm/tools/districtTopics.tool'
 import {
   buildGetMyNotesTool,
@@ -14,7 +13,24 @@ import {
 } from '@/llm/tools/getMyNotes.tool'
 import { buildGetArtifactsTool } from '@/llm/tools/getArtifacts.tool'
 import type { DatabricksProvider } from '@/llm/tools/queryDatabricks.tool'
+import type {
+  PeopleDataset,
+  PeopleDatasetService,
+} from '@/peopleDb/services/peopleDataset.service'
 import { BriefingSchema } from '@/chats/briefing-chats/types/briefing.schema'
+import {
+  composeAppendix,
+  legalAdviceBackstop,
+  smallCountBackstop,
+} from '@/chats/general/services/guardrailBackstops'
+import {
+  buildConstituentDataScope,
+  CONSTITUENT_TABLES_BY_DATASET,
+} from '@/chats/general/chief-of-staff/services/constituentDataScope'
+import {
+  ADVICE_SIGNALS,
+  SECTION_MARK_SIGNAL,
+} from '@/chats/general/services/professionalAdviceCheck'
 import type {
   ChatScopeHandler,
   ResolveConversationResult,
@@ -36,9 +52,6 @@ import {
 
 type ParsedBriefing = z.infer<typeof BriefingSchema>
 
-const SERVE_AGENT_VOTERS_TABLE = 'serve_agent_voters'
-const SERVE_AGENT_VOTERS_ALLOWED_TABLES = new Set([SERVE_AGENT_VOTERS_TABLE])
-
 // Sensitive scope: district_insights reads the constituent (voter) mart and its
 // rows flow back into the model context, so this scope runs Anthropic-only. The
 // registry fails closed if any of these is not claude-routed.
@@ -46,6 +59,15 @@ export const BRIEFING_CHAT_MODELS = [
   'claude-sonnet-4-6',
   'claude-opus-4-7',
 ] as const
+
+// Briefing replies describe agenda items whose material cites code sections
+// ("item 2 amends § 5.04"), which is a summary, not a legal reading, so the
+// bare section mark is not a signal on this chat. A named statute in a
+// summary ("per RCW 35A.33") still draws the line: it points the reader at
+// law, and the audit found no summary shape where that misled.
+const BRIEFING_LEGAL_SIGNALS = ADVICE_SIGNALS.filter(
+  (re) => re !== SECTION_MARK_SIGNAL,
+)
 
 // Braintrust filters key on this name, and it predates the registry's
 // `${scope}-chat-stream` default, so the handler carries it explicitly.
@@ -114,18 +136,20 @@ export interface BriefingChatContext {
   // Resolved in loadContext because the interface's buildTools is sync; null
   // when the warehouse provider or the caller's district is unavailable.
   districtFilters: MandatoryFilter[] | null
+  // Which people table district_insights reads, resolved once per turn.
+  peopleDataset: PeopleDataset
 }
 
 // Not @Injectable: BriefingChatsService constructs the single instance from the
 // deps it already holds, and briefing-chats.module republishes that instance
-// under this class token. One wiring feeds both the live send path and the
-// scope registry, so the two cannot drift apart.
+// under this class token, which is how briefing chat registers as a scope.
 export class BriefingAnnotationHandler implements ChatScopeHandler<BriefingChatContext> {
   readonly scope = ChatScope.briefing_annotation
   readonly isSensitive = true
   readonly models = [...BRIEFING_CHAT_MODELS]
   readonly traceName = BRIEFING_CHAT_TRACE_NAME
-  // The briefing route never titled a conversation; /v1/chats must not either.
+  // A briefing chat is named by its annotation; it must not be titled from the
+  // first user message on the shared route.
   readonly setsTitle = false
 
   constructor(
@@ -133,6 +157,7 @@ export class BriefingAnnotationHandler implements ChatScopeHandler<BriefingChatC
     private readonly notesService: BriefingNotesService,
     private readonly databricks?: DatabricksProvider,
     private readonly districtResolver?: DistrictResolverService,
+    private readonly peopleDatasets?: PeopleDatasetService,
   ) {}
 
   // A briefing conversation is created annotation-first, in one transaction
@@ -158,19 +183,6 @@ export class BriefingAnnotationHandler implements ChatScopeHandler<BriefingChatC
     )
   }
 
-  // The annotation-keyed entry the briefing routes use. The interface hands
-  // loadContext a conversationId, which resolves back to the same context via
-  // the unique Annotation.chatConversationId.
-  async loadContextForAnnotation(
-    annotationId: string,
-    userId: number,
-  ): Promise<BriefingChatContext> {
-    return this.toContext(
-      await this.briefingContext.loadContext(annotationId, userId),
-      userId,
-    )
-  }
-
   buildSystemPrompt(ctx: BriefingChatContext): string {
     return buildBriefingSystemPrompt({
       annotation: ctx.annotation,
@@ -190,18 +202,29 @@ export class BriefingAnnotationHandler implements ChatScopeHandler<BriefingChatC
     return this.assembleTools(ctx)
   }
 
+  // A statute reading the model left uncautioned gets the legal line, and a
+  // district_insights result that dropped small cells gets the count note
+  // when the reply did not say so itself.
+  finalizeAssistantText(text: string, turn: FinalizeTurn): string | null {
+    return composeAppendix([
+      legalAdviceBackstop(text, 'briefing_chat', BRIEFING_LEGAL_SIGNALS),
+      smallCountBackstop(text, 'briefing_chat', turn.toolEvents),
+    ])
+  }
+
   private async toContext(
     loaded: BriefingContextResult,
     userId: number,
   ): Promise<BriefingChatContext> {
     const { annotation, briefing, artifactContent, user, office } = loaded
     const conversationId = requireConversationId(annotation.chatConversationId)
-    const [districtFilters, notesCount] = await Promise.all([
+    const [districtFilters, notesCount, peopleDataset] = await Promise.all([
       this.resolveDistrictFilters(loaded.organizationSlug),
       this.notesService.countNotesForUser({
         userId,
         briefingId: briefing.id,
       }),
+      this.resolvePeopleDataset(loaded),
     ])
     return {
       conversationId,
@@ -216,7 +239,22 @@ export class BriefingAnnotationHandler implements ChatScopeHandler<BriefingChatC
       highlight: extractHighlight(artifactContent, annotation),
       notesCount,
       districtFilters,
+      peopleDataset,
     }
+  }
+
+  // Only when district_insights can register: the flag lookup is wasted
+  // otherwise.
+  private async resolvePeopleDataset(
+    loaded: BriefingContextResult,
+  ): Promise<PeopleDataset> {
+    if (!this.databricks || !this.districtResolver || !this.peopleDatasets) {
+      return { base: 'voters' }
+    }
+    return this.peopleDatasets.resolve({
+      ...loaded.organization,
+      slug: loaded.organizationSlug,
+    })
   }
 
   // Resolve by the briefing's org, not the user: an official with offices in
@@ -247,10 +285,21 @@ export class BriefingAnnotationHandler implements ChatScopeHandler<BriefingChatC
     }
 
     if (this.databricks && ctx.districtFilters) {
+      // The Chief of Staff's table and column allowlist. Only the base is
+      // passed: district_insights reads the bare mart, never the contact
+      // overlay, so the overlay's columns stay off the allowlist.
+      const scope = buildConstituentDataScope(
+        ctx.districtFilters,
+        CONSTITUENT_TABLES_BY_DATASET[ctx.peopleDataset.base],
+        { base: ctx.peopleDataset.base },
+      )
       tools.district_insights = buildDistrictInsightsTool({
         provider: this.databricks,
-        allowedTables: SERVE_AGENT_VOTERS_ALLOWED_TABLES,
-        mandatoryFilters: ctx.districtFilters,
+        allowedTables: scope.allowedTables,
+        allowedDimensions: scope.allowedDimensions,
+        forbiddenColumns: scope.forbiddenColumns,
+        mandatoryFilters: scope.mandatoryFilters,
+        peopleDataset: ctx.peopleDataset,
       })
       tools.list_district_topics = buildDistrictTopicsTool()
     }

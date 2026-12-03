@@ -1,5 +1,9 @@
 import { z } from 'zod'
-import { SupportStatusRollupSchema } from '@goodparty_org/contracts'
+import {
+  PeopleFilterSourceSchema,
+  SupportStatusRollupSchema,
+  VotedStatusSchema,
+} from '@goodparty_org/contracts'
 import { activityConditionSchema } from './activityCondition.schema'
 
 /**
@@ -12,6 +16,11 @@ export const voterFilterBaseSchema = z.object({
   audienceUnreliableVoters: z.boolean().optional(),
   audienceUnlikelyVoters: z.boolean().optional(),
   audienceUnknown: z.boolean().optional(),
+  earlyVoteVeryLikely: z.boolean().optional(),
+  earlyVoteLikely: z.boolean().optional(),
+  earlyVoteUnlikely: z.boolean().optional(),
+  earlyVoteVeryUnlikely: z.boolean().optional(),
+  earlyVoteUnknown: z.boolean().optional(),
   partyIndependent: z.boolean().optional(),
   partyDemocrat: z.boolean().optional(),
   partyRepublican: z.boolean().optional(),
@@ -41,8 +50,6 @@ export const voterFilterBaseSchema = z.object({
   ideologyModerate: z.boolean().optional(),
   ideologyUnknown: z.boolean().optional(),
   // New boolean flags to allow FE to pass simple true/false values
-  registeredVoterTrue: z.boolean().optional(),
-  registeredVoterFalse: z.boolean().optional(),
   likelyMarried: z.boolean().optional(),
   likelySingle: z.boolean().optional(),
   married: z.boolean().optional(),
@@ -67,6 +74,31 @@ export const voterFilterBaseSchema = z.object({
   // against contact_current_status, not a voter-file column, so it is
   // handled separately rather than by the generic field loop.
   followUpRequested: z.boolean().optional(),
+  // Serve's civic panel: people whose standing civic_panel status is
+  // member. Resolved against contact_current_status the same way.
+  civicPanelMember: z.boolean().optional(),
+  // The rest of the panel status group, OR-ed with civicPanelMember: left
+  // (a standing `left` row) and never invited (no panel event, no send that
+  // asked, no door or call answer).
+  civicPanelLeft: z.boolean().optional(),
+  civicPanelNeverInvited: z.boolean().optional(),
+  // How a current member last joined, OR-ed with each other.
+  civicPanelJoinedByText: z.boolean().optional(),
+  civicPanelJoinedByDoor: z.boolean().optional(),
+  civicPanelJoinedByPhone: z.boolean().optional(),
+  civicPanelJoinedByHand: z.boolean().optional(),
+  // Inclusive calendar days, UTC. Nullish because a saved row stores null
+  // and the webapp round-trips whole rows back through this schema.
+  civicPanelJoinedFrom: z.iso.date().nullish(),
+  civicPanelJoinedTo: z.iso.date().nullish(),
+  // When the office last reached the person on any channel, by the rest
+  // window's rule.
+  lastReachedFrom: z.iso.date().nullish(),
+  lastReachedTo: z.iso.date().nullish(),
+  // Nobody the office texted, called, knocked or robocalled in the last
+  // CONTACT_REST_DAYS. Resolved against the interaction tables, not a
+  // voter-file column, so it is handled separately like the two above.
+  notContactedRecently: z.boolean().optional(),
   businessOwnerYes: z.boolean().optional(),
   businessOwnerUnknown: z.boolean().optional(),
   educationNone: z.boolean().optional(),
@@ -91,6 +123,9 @@ export const voterFilterBaseSchema = z.object({
   // GET /v1/contacts/precincts instead of being declared here. Capped to match
   // the filter schema in contracts.
   precincts: z.array(z.string().min(1).max(200)).max(5_000).optional(),
+  // Win only: people the voter file holds (voterFile) and/or people only an
+  // import added (imported, new contacts). Both, or neither, is no constraint.
+  source: z.array(PeopleFilterSourceSchema).optional(),
   // Free-text search term captured when a list is saved directly from a
   // contacts search result set, re-applied on read so selecting the saved
   // list reproduces the searched-down view (ENG-10518). Nullish because a
@@ -98,7 +133,13 @@ export const voterFilterBaseSchema = z.object({
   // round-trips the whole row back into this schema (e.g. POST /p2p/phone-list).
   search: z.string().nullish(),
   supportStatus: z.array(SupportStatusRollupSchema).optional(),
+  // "Voted in election" (Win only), resolved to a person-id set like
+  // supportStatus rather than sent to people-api as a column.
+  votedStatus: z.array(VotedStatusSchema).optional(),
   activityConditions: z.array(activityConditionSchema).optional(),
+  // "Imported in": contact upload ids, OR-ed, resolved to the people their
+  // rows point at like an activity condition.
+  contactUploadIds: z.array(z.guid()).max(100).optional(),
 })
 
 export type VoterFilterBase = z.infer<typeof voterFilterBaseSchema>

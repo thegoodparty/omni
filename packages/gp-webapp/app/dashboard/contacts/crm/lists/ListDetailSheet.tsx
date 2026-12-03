@@ -28,7 +28,15 @@ import {
   Trash2Icon,
   UsersRoundIcon,
 } from '@styleguide'
+import { useRouter } from 'next/navigation'
+import {
+  CIVIC_PANEL_SEGMENT,
+  ROBOCALL_FREE_OFFER_VARIANT,
+} from '@goodparty_org/contracts'
+import { freeOfferHref } from 'app/dashboard/shared/robocallFreeOffer/freeOfferHref'
+import { useRobocallFreeOffer } from 'app/dashboard/shared/robocallFreeOffer/useRobocallFreeOffer'
 import { clientRequest } from 'gpApi/typed-request'
+import { useServeCitizenPanelsFlag } from '@shared/experiments/serveCitizenPanelsFlag'
 import { useOrganization } from '@shared/organization-picker'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { dateUsHelper } from 'helpers/dateHelper'
@@ -43,10 +51,12 @@ import CrmSheet from '../shared/CrmSheet'
 import { useOpenChannelPicker } from '../shared/channelPicker/ChannelPickerProvider'
 import ListMapSection from '../map/ListMapSection'
 import ListFilterSummary from './ListFilterSummary'
+import { CivicPanelMembers } from './CivicPanelMembers'
 import ReachabilityGrid from './ReachabilityGrid'
 import DeleteListDialog from './DeleteListDialog'
 import DuplicateListDialog from './DuplicateListDialog'
 import { SectionLabel, StatTile } from './ListDetailSection'
+import { SERVE_CITIZENS_PANEL_COPY as PANEL_COPY } from '../../citizens-panel/citizensPanelCopy'
 
 interface ListDetailSheetProps {
   listId: string | null
@@ -84,8 +94,20 @@ export default function ListDetailSheet({
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [duplicateOpen, setDuplicateOpen] = useState(false)
   const openChannelPicker = useOpenChannelPicker()
+  const router = useRouter()
+  const { offer: freeOffer } = useRobocallFreeOffer()
 
   const isUniverse = listId === ALL_SEGMENTS
+  // Serve's built-in civic panel list (CitizensPanelListCard): the
+  // `civicPanelMember` filter with no saved row, so it reads the same
+  // unsaved-filter detail a recommended list does. Flag off, the path is an
+  // unknown list like any other.
+  const panelFlag = useServeCitizenPanelsFlag(false)
+  const isPanelPath = listId === CIVIC_PANEL_SEGMENT
+  const panelPending = isPanelPath && (!isWinContextReady || !panelFlag.ready)
+  const isPanel =
+    isPanelPath && !isWinContext && !panelPending && panelFlag.enabled
+  const isBuiltIn = isUniverse || isPanel
 
   // Fetched directly (not via the provider's customSegments) for its
   // loading/error states: a deep link can open the sheet before the
@@ -111,12 +133,18 @@ export default function ListDetailSheet({
     queryKey: [
       'list-detail',
       orgSlug,
-      isUniverse ? ALL_SEGMENTS : segmentIdNumber,
+      isUniverse
+        ? ALL_SEGMENTS
+        : isPanel
+          ? CIVIC_PANEL_SEGMENT
+          : segmentIdNumber,
     ],
     queryFn: () =>
       clientRequest(
         'GET /v1/contacts/list-detail',
-        isUniverse ? {} : { segment: segmentIdNumber },
+        isUniverse
+          ? {}
+          : { segment: isPanel ? CIVIC_PANEL_SEGMENT : segmentIdNumber },
       ).then((res) => res.data),
     // getListDetail's own pro check runs before its segment branch, so a non-pro
     // request can only 400 — including the direct-URL path, which has no upsell
@@ -125,7 +153,7 @@ export default function ListDetailSheet({
       canUseProFeatures &&
       !voterDataUnavailable &&
       listId !== null &&
-      (isUniverse || Number.isFinite(segmentIdNumber)),
+      (isBuiltIn || Number.isFinite(segmentIdNumber)),
   })
 
   // A non-pro user reaching this URL directly has no upsell modal wired
@@ -203,7 +231,11 @@ export default function ListDetailSheet({
         if (!open) onClose()
       }}
       header={
-        isUniverse ? (
+        isPanel ? (
+          <DrawerTitle className="text-base font-semibold">
+            {PANEL_COPY.listTitle}
+          </DrawerTitle>
+        ) : isUniverse ? (
           // No list to rename/duplicate/delete — the universe row's header
           // is just its mode-aware title, held to the neutral fallback
           // until isWinContextReady settles (ENG-10448: never flash the
@@ -277,7 +309,7 @@ export default function ListDetailSheet({
         )
       }
       footer={
-        isUniverse || segment ? (
+        isBuiltIn || segment ? (
           <div className="flex items-center gap-3">
             <Button
               variant="outline"
@@ -308,6 +340,16 @@ export default function ListDetailSheet({
                   // The prototype swaps this drawer for "Choose a channel";
                   // two full-height sheets never stack.
                   onClose()
+                  // The free robocall offer's list goes straight to robocall
+                  // while the offer is live. Once it is used or Election Day
+                  // has passed, it is a plain list and asks for a channel.
+                  if (
+                    freeOffer !== null &&
+                    segment.recommendedVariant === ROBOCALL_FREE_OFFER_VARIANT
+                  ) {
+                    router.push(freeOfferHref('voter_data'))
+                    return
+                  }
                   openChannelPicker({ kind: 'list', segment })
                 }}
               >
@@ -318,16 +360,16 @@ export default function ListDetailSheet({
         ) : undefined
       }
     >
-      {!isUniverse && segmentsQuery.isLoading ? (
+      {panelPending || (!isBuiltIn && segmentsQuery.isLoading) ? (
         <p className="text-sm text-muted-foreground">Loading list…</p>
-      ) : !isUniverse && segmentsQuery.isError ? (
+      ) : !isBuiltIn && segmentsQuery.isError ? (
         // A failed fetch must not be conflated with "no such list" — a
         // transient 5xx/network error would otherwise tell the user their
         // list was deleted when it's actually fine.
         <p className="text-sm text-muted-foreground">
           We couldn&apos;t load this list. Please try again.
         </p>
-      ) : !isUniverse && !segment ? (
+      ) : !isBuiltIn && !segment ? (
         <p className="text-sm text-muted-foreground">
           This list couldn&apos;t be found. It may have been deleted.
         </p>
@@ -344,22 +386,33 @@ export default function ListDetailSheet({
             </h2>
           )}
 
-          {!isUniverse && segment && (
+          {isPanel && (
+            <div className="flex flex-col gap-2">
+              <SectionLabel>List filters</SectionLabel>
+              <p className="text-sm text-muted-foreground">
+                {PANEL_COPY.listFilter}
+              </p>
+            </div>
+          )}
+
+          {!isBuiltIn && segment && (
             <ListFilterSummary
               segment={segment}
               isElectedOfficial={isElectedOfficial}
             />
           )}
 
-          {/* Serve only, and not because of the Pro gate — an elected office
-              always clears that. Everywhere else in the CRM a list is a filter
-              summary and a set of counts, never the people themselves, and
-              putting names on a map is a different thing to reveal. An
-              officeholder is being asked to go and talk to these constituents,
-              so where they are IS the answer; a candidate's list is an
-              audience to send to and has no such use for it. */}
-          {!isUniverse && segment && isElectedOfficial && (
+          {/* Same gate as the sheet's own query: a deep link opens the sheet
+              for a non-Pro candidate, and the map's GET /v1/contacts is
+              Pro-gated server-side. */}
+          {!isBuiltIn && segment && canUseProFeatures && (
             <ListMapSection segment={segment} />
+          )}
+          {isPanel && canUseProFeatures && (
+            <>
+              <CivicPanelMembers />
+              <ListMapSection builtInListId={CIVIC_PANEL_SEGMENT} />
+            </>
           )}
 
           <div className="flex flex-col gap-2">
@@ -400,7 +453,8 @@ export default function ListDetailSheet({
               />
               {/* Last outreach/method have no meaning for the universe row —
                   it isn't a saved list, so there's no outreachHistory to key
-                  them on (the API always returns [] for this mode). */}
+                  them on (the API always returns [] for this mode). The
+                  civic panel keeps them so it reads like every other list. */}
               {!isUniverse && (
                 <>
                   <StatTile
@@ -446,11 +500,9 @@ export default function ListDetailSheet({
               {/* h3 like the other section labels (valid heading order under
                   the DrawerTitle h2); the prototype styles this one as a
                   sentence-case heading, not an uppercase micro-label. */}
-              <h3 className="text-base font-semibold">
-                Outreach campaign history
-              </h3>
+              <h3 className="text-base font-semibold">Outreach history</h3>
               <p className="text-sm text-muted-foreground">
-                Every campaign you&apos;ve sent, most recent first.
+                Everything you&apos;ve sent to this list, most recent first.
               </p>
               {detailQuery.isLoading ? (
                 <p className="text-sm text-muted-foreground">—</p>

@@ -2,9 +2,10 @@ import { Injectable } from '@nestjs/common'
 import { CampaignTaskType, Prisma } from '../../../generated/prisma'
 import { AnalyticsService } from 'src/analytics/analytics.service'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
-import { toDateOnlyString } from 'src/shared/util/date.util'
+import { EASTERN_TIMEZONE, toDateOnlyString } from 'src/shared/util/date.util'
+import { SMS_CUTOFF_LEAD_DAYS } from 'src/campaigns/util/eligibility.util'
 import { EVENTS } from 'src/vendors/segment/segment.types'
-import { WeeklyTasksDigestMessage } from 'src/queue/queue.types'
+import type { JobRun } from '@/jobs/jobs.registry'
 
 const OUTREACH_FLOW_TYPES: CampaignTaskType[] = [
   CampaignTaskType.text,
@@ -178,67 +179,64 @@ export class WeeklyTasksDigestHandlerService extends createPrismaBase(
     super()
   }
 
-  async handleWeeklyTasksDigest(data: WeeklyTasksDigestMessage) {
-    const windowStart = new Date(data.windowStart)
-    const windowEnd = new Date(data.windowEnd)
+  // The campaigns the weekly digest goes to, for the fan-out.
+  async findEligibleCampaignIds(
+    windowStart: Date,
+    windowEnd: Date,
+  ): Promise<number[]> {
+    const rows = await this.fetchTrackerDigestRows(windowStart, windowEnd)
+    return [...new Set(rows.map((row) => row.campaign_id))]
+  }
 
-    this.logger.info(
-      { windowStart, windowEnd },
-      'Processing weekly tasks digest',
+  // The weeklyTasksDigestCampaign job's worker. Throws on failure so the
+  // job retries. The messageId is the job id, which the fan-out derives from
+  // the campaign and week, so Segment drops a repeat of a sent event.
+  async sendCampaignDigest(
+    job: JobRun<{ campaignId: number; windowStart: string; windowEnd: string }>,
+  ): Promise<void> {
+    const { campaignId } = job.data
+    const rows = await this.fetchTrackerDigestRows(
+      new Date(job.data.windowStart),
+      new Date(job.data.windowEnd),
+      campaignId,
     )
-
-    const trackerRows = await this.fetchTrackerDigestRows(
-      windowStart,
-      windowEnd,
-    )
-
-    const campaigns = groupByCampaign(trackerRows)
-
-    let sent = 0
-    let failed = 0
-
-    for (const [campaignId, group] of campaigns) {
-      try {
-        const sortedTasks = [...group.tasks].sort(
-          (a, b) => a.date.getTime() - b.date.getTime(),
-        )
-
-        const properties: WeeklyDigestProperties = {
-          plan_tasks_completed: group.completedCount,
-          plan_total_tasks: group.completedCount + group.incompleteCount,
-          ...buildTaskProperties(sortedTasks),
-        }
-
-        await this.analytics.track(
-          group.userId,
-          EVENTS.CampaignPlan.WeeklyTasksDigest,
-          // The spread widens our strict WeeklyDigestProperties type to match
-          // analytics.track's `Record<string, unknown>` signature. See WEB-4530
-          // for the TODO to make the track signature generic.
-          { ...properties },
-        )
-
-        this.logger.info(
-          {
-            campaignId,
-            userId: group.userId,
-            taskCount: group.tasks.length,
-          },
-          'Sent weekly tasks digest event',
-        )
-        sent++
-      } catch (error) {
-        this.logger.error(
-          { campaignId, error },
-          'Failed to process weekly digest for campaign',
-        )
-        failed++
-      }
+    const group = groupByCampaign(rows).get(campaignId)
+    if (!group) {
+      this.logger.info(
+        { campaignId },
+        'Campaign no longer eligible for the weekly tasks digest',
+      )
+      return
     }
 
+    const sortedTasks = [...group.tasks].sort(
+      (a, b) => a.date.getTime() - b.date.getTime(),
+    )
+
+    const properties: WeeklyDigestProperties = {
+      plan_tasks_completed: group.completedCount,
+      plan_total_tasks: group.completedCount + group.incompleteCount,
+      ...buildTaskProperties(sortedTasks),
+    }
+
+    await this.analytics.track(
+      group.userId,
+      EVENTS.CampaignPlan.WeeklyTasksDigest,
+      // The spread widens our strict WeeklyDigestProperties type to match
+      // analytics.track's `Record<string, unknown>` signature. See WEB-4530
+      // for the TODO to make the track signature generic.
+      { ...properties },
+      undefined,
+      job.id,
+    )
+
     this.logger.info(
-      { sent, failed, eligible: campaigns.size },
-      'Weekly tasks digest complete',
+      {
+        campaignId,
+        userId: group.userId,
+        taskCount: group.tasks.length,
+      },
+      'Sent weekly tasks digest event',
     )
   }
 
@@ -246,16 +244,27 @@ export class WeeklyTasksDigestHandlerService extends createPrismaBase(
   // For every such campaign with a future election date and at least MIN_TASKS
   // incomplete tasks in the window, return the top MAX_TASKS incomplete tasks
   // (outreach types prioritized, then by date). Each row denormalizes the
-  // campaign's counts so we can group in JS.
+  // campaign's counts so we can group in JS. With campaignId, only that
+  // campaign's rows.
   private fetchTrackerDigestRows(
     windowStart: Date,
     windowEnd: Date,
+    campaignId?: number,
   ): Promise<DigestRow[]> {
+    const latestGenFilter =
+      campaignId === undefined
+        ? Prisma.empty
+        : Prisma.sql`AND campaign_id = ${campaignId}`
+    const visibleFilter =
+      campaignId === undefined
+        ? Prisma.empty
+        : Prisma.sql`AND t.campaign_id = ${campaignId}`
     return this.client.$queryRaw<DigestRow[]>`
       WITH latest_gen AS (
         SELECT campaign_id, MAX(week) AS gen
         FROM campaign_tracker_tasks
         WHERE is_default_task = false
+          ${latestGenFilter}
         GROUP BY campaign_id
       ),
       visible AS (
@@ -270,13 +279,18 @@ export class WeeklyTasksDigestHandlerService extends createPrismaBase(
         -- surfaces even if its dynamic generation is momentarily absent. The
         -- dynamic branch needs is_default_task = false alongside week = g.gen
         -- because a default row's calendar-offset week can coincidentally equal
-        -- the latest generation index.
+        -- the latest generation index. A dynamic task the candidate moved
+        -- (rescheduled_at) stays in view from an older generation, as it does
+        -- on the plan.
         SELECT t.*
         FROM campaign_tracker_tasks t
         LEFT JOIN latest_gen g ON g.campaign_id = t.campaign_id
         JOIN campaign c ON c.id = t.campaign_id
         WHERE (
-            (t.is_default_task = false AND t.week = g.gen)
+            (
+              t.is_default_task = false
+              AND (t.week = g.gen OR t.rescheduled_at IS NOT NULL)
+            )
             OR (
               t.is_default_task = true
               AND t.flow_type::text IN (
@@ -303,6 +317,36 @@ export class WeeklyTasksDigestHandlerService extends createPrismaBase(
               )::date - NOW()::date <= 30
             )
           )
+          -- Once texting is closed for the race (smsComplianceWindow), no text
+          -- send is emailed. The tracker only swaps the rows when it is read,
+          -- so a candidate who never opens it can still hold some. Unlike the
+          -- GOTV window above, the cutoff counts only the general election
+          -- date, with no primary fallback: smsComplianceWindow treats a
+          -- campaign with no general date as open, and so does every other
+          -- surface. The "made the cutoff" EXISTS mirrors smsComplianceWindow's
+          -- three signals — kickoff sent, internal-testing exemption, or a
+          -- Peerly identity (legacy approvals never got kickoffSentAt stamped,
+          -- but their Peerly brand is live).
+          AND NOT (
+            COALESCE(t.flow_type::text, '') = ${CampaignTaskType.text}
+            AND CASE
+              WHEN c.details->>'electionDate' ~ '^\\d{4}-\\d{2}-\\d{2}'
+              THEN (c.details->>'electionDate')::date
+                - (NOW() AT TIME ZONE ${EASTERN_TIMEZONE}::text)::date
+                < ${SMS_CUTOFF_LEAD_DAYS}
+              ELSE false
+            END
+            AND NOT EXISTS (
+              SELECT 1 FROM tcr_compliance tc
+              WHERE tc.campaign_id = c.id
+                AND (
+                  tc.kickoff_sent_at IS NOT NULL
+                  OR tc.internal_testing_at IS NOT NULL
+                  OR tc.peerly_identity_id IS NOT NULL
+                )
+            )
+          )
+          ${visibleFilter}
       ),
       eligible AS (
         SELECT

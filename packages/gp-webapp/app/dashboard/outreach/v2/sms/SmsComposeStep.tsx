@@ -6,12 +6,16 @@ import {
   MERGE_TAGS,
   type MergeTagChannel,
   mergeTagToken,
-  type SmsProtectedPart,
+  SMS_RESTRICTED_WORDS,
   type SmsStandardsRule,
+  type SmsUrlIssue,
   SOCIAL_TONE_VALUES,
   type SocialTone,
 } from '@goodparty_org/contracts'
-import { SMS_COMPOSED_MAX_LENGTH } from '@goodparty_org/contracts'
+import {
+  SMS_COMPOSED_MAX_LENGTH,
+  SMS_LONG_MESSAGE_LENGTH,
+} from '@goodparty_org/contracts'
 import {
   Button,
   Card,
@@ -19,7 +23,7 @@ import {
   FilterPill,
   FilterPillGroup,
   IconButton,
-  type ProtectedSpec,
+  seamlessFieldHost,
   TokenField,
   type TokenFieldRef,
   type TokenSpec,
@@ -28,6 +32,7 @@ import {
   ClockIcon,
   ImageIcon,
   Loader2Icon,
+  LockIcon,
   MicIcon,
   RefreshIcon,
   SmileIcon,
@@ -42,20 +47,15 @@ import {
   useDictation,
 } from 'app/dashboard/shared/dictation/useDictation'
 import { Intro } from '../social/Intro'
-import { IMAGE_ACCEPT, IMAGE_MAX_BYTES } from './smsCompose.util'
+import { SmsFormatBar } from './SmsFormatBar'
+import {
+  compressImageToSmsCap,
+  IMAGE_ACCEPT,
+  IMAGE_MAX_BYTES,
+  inMemoryCopy,
+  OPT_OUT_FOOTER,
+} from './smsCompose.util'
 
-// Why each locked part cannot change, shown when an edit runs into it. Both
-// surfaces read the same words: none of them names voters or constituents.
-// Partial because link_shortener forbids text rather than requiring it, so
-// nothing is ever locked for it.
-const LOCK_REASONS: Partial<Record<SmsProtectedPart['rule'], string>> = {
-  first_name_token: 'Keep the first name. Each person sees their own.',
-  candidate_name: 'Your name has to stay in the message.',
-  paid_for_by: 'The "Paid for by" line has to stay in the message.',
-  opt_out_line: 'The opt-out line has to stay in the message.',
-}
-
-const LOCKED_FALLBACK = 'This part has to stay in the message.'
 const FIRST_NAME_TAG = MERGE_TAGS[0]
 
 const ACTIVE_DICTATION: ReadonlySet<DictationStatus> = new Set([
@@ -86,8 +86,31 @@ const TONE_ICONS: Record<SocialTone, ReactNode> = {
 // right words for them.
 const IMAGE_DROPZONE_LABEL = {
   win: 'Add your campaign headshot or logo',
-  serve: 'Add a header image (optional)',
+  serve: 'Add your header image',
 } as const
+
+const IMAGE_REQUIRED_ERROR = {
+  win: 'Add your headshot or logo to continue.',
+  serve: 'Add a header image to continue.',
+} as const
+
+// The drop zone takes a click and a drag alike, and says so: nothing else
+// on the page promises the drag.
+const IMAGE_DROPZONE_HINT =
+  'Click or drag an image here. Recipients see it in the message preview.'
+
+const IMAGE_READING_HINT = 'Getting your image ready…'
+
+const IMAGE_TYPE_ERROR = 'Use a JPG, PNG, or GIF image.'
+const IMAGE_UNREADABLE_ERROR =
+  "We couldn't open that image. Choose it again or pick another."
+const IMAGE_TOO_LARGE_ERROR =
+  'That image is too large for a text. Choose a smaller one.'
+// Redrawing an animated GIF would leave one frame, so a GIF over the cap is
+// the one image we ask for differently rather than shrink.
+const IMAGE_GIF_TOO_LARGE_ERROR = `That GIF is too large for a text. Choose one under ${IMAGE_MAX_BYTES / 1000} KB.`
+
+const MESSAGE_REQUIRED_ERROR = 'Write your message to continue.'
 
 interface SmsComposeStepProps {
   // Copy only. The surface config carries this for exactly the strings the
@@ -95,16 +118,26 @@ interface SmsComposeStepProps {
   isServe: boolean
   tone: SocialTone
   onToneChange: (tone: SocialTone) => void
-  standardsFailures: SmsStandardsRule[]
+  standardsFailures: SmsRequiredPart[]
+  // The restricted words the message actually contains, so the error names
+  // only those.
+  restrictedWords?: string[]
+  // The links the message gets wrong, so the error names the first one.
+  urlIssues?: SmsUrlIssue[]
   unfilledBrackets: string[]
+  // Set when the message carries a civic panel JOIN line it may not send.
+  joinLineError?: string
   identificationExample: string
+  // The exact "Paid for by" line the message should carry, or null on a
+  // surface or a campaign with no committee to name.
+  paidForByText: string | null
+  // Puts a deleted required line back where the flow writes it.
+  onAddRequiredBack: (rule: SmsRequiredPart) => void
   // The whole message as sent: greeting, body, disclaimer and opt-out.
   message: string
   onMessageChange: (message: string) => void
-  // The parts of `message` nobody may change, from deriveSmsProtectedParts.
-  protectedParts: SmsProtectedPart[]
   mergeTagChannel: MergeTagChannel
-  // Whether the candidate has written anything between the locked parts.
+  // Whether the candidate has written anything between the required parts.
   hasWrittenBody: boolean
   composedLength: number
   // The one AI action: a fresh draft while the words are still the AI's,
@@ -116,30 +149,152 @@ interface SmsComposeStepProps {
   canUndo: boolean
   onUndo: () => void
   imagePreviewUrl: string | null
+  // Shown in place of the attached image, so the image is cropped where it
+  // is attached rather than on a step of its own.
+  imageEditor?: ReactNode
   onImageChange: (file: File | null) => void
   imageError: string | null
   onImageError: (message: string | null) => void
+  // Presses of Continue while something was missing. Nothing shows as missing
+  // before the first, and each one moves to the first field still missing.
+  continueAttempts: number
+  // Serve's civic panel invite that GoodParty sends in the official's name:
+  // its own title, no tone, image or panel ask, the JOIN line and opt-out
+  // locked under the editable body. What approving means sits in the shell
+  // footer above the button (SmsFlow's banner), not here.
+  // A dictated passage landed in the message.
+  onDictated?: () => void
+  managedInvite?: {
+    title: string
+    caption: string
+    lockedLines: string
+  }
+  // Turns on the bold, italic and emoji bar (Win new texts). The ranges are
+  // where styling is refused, as offsets into `message`.
+  formatting?: { lockedRanges: { start: number; end: number }[] }
+  // 'edit' is the candidate changing a text that is already scheduled: no
+  // tone, no AI draft and an image that is shown but cannot be swapped,
+  // because the Peerly job keeps the image it was built with.
+  mode?: 'create' | 'edit'
 }
 
-// Plain-language fix per failed compliance rule. The greeting, opt-out, and
-// paid-for-by lines are system-owned, so these mostly fire only when an edit
-// deletes one of them.
-const standardsFailureCopy = (
-  rule: SmsStandardsRule,
-  identificationExample: string,
-): string => {
+export type SmsRequiredPart = SmsStandardsRule
+
+// What is wrong and how to fix it, per missing required part: rule 8 of
+// docs/product-copy.md. The greeting, name, disclaimer and opt-out are
+// written by the flow and editable like any other text, so these
+// fire when an edit deletes one, and each shows the exact line to restore
+// plus a one-click way to restore it.
+interface StandardsFailureCopy {
+  problem: string
+  fix: string
+  // The exact words, shown as text to copy rather than in quotes to retype.
+  line?: string
+  // Names the Add it back button for a screen reader, which reads several.
+  addBackLabel?: string
+}
+
+const PUNCTUATION_NAMES: Record<string, string> = {
+  '.': 'period',
+  ',': 'comma',
+  '!': 'exclamation point',
+  '?': 'question mark',
+  ';': 'semicolon',
+  ':': 'colon',
+}
+
+const invalidUrlCopy = (
+  issue: SmsUrlIssue | undefined,
+): StandardsFailureCopy => {
+  if (issue?.issue === 'trailing_punctuation' && issue.fixed !== undefined) {
+    const mark = issue.url.charAt(issue.fixed.length)
+    return {
+      problem: `Invalid URL, remove the trailing ${PUNCTUATION_NAMES[mark] ?? 'punctuation'}.`,
+      fix: 'Change it to:',
+      line: issue.fixed,
+    }
+  }
+  return {
+    problem: 'Invalid URL, the URL is malformed.',
+    fix: issue
+      ? 'Use the full web address, like https://example.com:'
+      : 'Use the full web address, like https://example.com.',
+    ...(issue && { line: issue.url }),
+  }
+}
+
+// The greeting as the official reads it in the field, not the merge token.
+const GREETING_EXAMPLE = 'Hello [First name],'
+
+export const standardsFailureCopy = (
+  rule: SmsRequiredPart,
+  {
+    identificationExample,
+    paidForByText,
+    restrictedWords = [],
+    urlIssues = [],
+  }: {
+    identificationExample: string
+    paidForByText: string | null
+    restrictedWords?: readonly string[]
+    urlIssues?: readonly SmsUrlIssue[]
+  },
+): StandardsFailureCopy => {
   if (rule === 'candidate_name') {
-    return `messages must include your name, e.g. "${identificationExample}"`
+    return {
+      problem: 'Your text needs your name.',
+      fix: 'Add it back at the start:',
+      line: identificationExample,
+      addBackLabel: 'Add your name back',
+    }
   }
-  if (rule === 'opt_out_line') return 'keep the "Reply STOP" opt-out line'
+  if (rule === 'opt_out_line') {
+    return {
+      problem: 'Your text needs its opt-out line.',
+      fix: 'Add it back as the last line:',
+      line: OPT_OUT_FOOTER,
+      addBackLabel: 'Add the opt-out line back',
+    }
+  }
   if (rule === 'first_name_token') {
-    return 'keep the {first_name} greeting token'
+    return {
+      problem: 'Your text needs its greeting, so each person sees their name.',
+      fix: 'Add it back at the start:',
+      line: GREETING_EXAMPLE,
+      addBackLabel: 'Add the greeting back',
+    }
   }
-  if (rule === 'paid_for_by') return 'keep the "Paid for by" line'
+  if (rule === 'paid_for_by') {
+    return {
+      problem: 'Your text needs its disclaimer.',
+      fix: 'Add it back before the opt-out line:',
+      ...(paidForByText && {
+        line: paidForByText,
+        addBackLabel: 'Add the disclaimer back',
+      }),
+    }
+  }
   if (rule === 'link_shortener') {
-    return 'links must not use a shortener like bit.ly — paste the full web address instead'
+    return {
+      problem: 'Your text has a shortened link, like bit.ly.',
+      fix: 'Paste the full web address instead.',
+    }
   }
-  return 'shorten the message to fit the length limit'
+  if (rule === 'invalid_url') {
+    return invalidUrlCopy(urlIssues[0])
+  }
+  if (rule === 'restricted_word') {
+    const words =
+      restrictedWords.length > 0 ? restrictedWords : SMS_RESTRICTED_WORDS
+    return {
+      problem: 'Your text has a word our texting provider won\u2019t send.',
+      fix: `Reword it without ${words.map((word) => `\u201c${word}\u201d`).join(' or ')}.`,
+    }
+  }
+  return {
+    problem: 'Your text is over the length limit.',
+    fix: 'Shorten it to continue.',
+  }
 }
 
 export const SmsComposeStep = ({
@@ -147,11 +302,15 @@ export const SmsComposeStep = ({
   tone,
   onToneChange,
   standardsFailures,
+  restrictedWords,
+  urlIssues,
   unfilledBrackets,
+  joinLineError,
   identificationExample,
+  paidForByText,
+  onAddRequiredBack,
   message,
   onMessageChange,
-  protectedParts,
   mergeTagChannel,
   hasWrittenBody,
   composedLength,
@@ -162,19 +321,41 @@ export const SmsComposeStep = ({
   canUndo,
   onUndo,
   imagePreviewUrl,
+  imageEditor,
   onImageChange,
   imageError,
   onImageError,
+  continueAttempts,
+  onDictated,
+  managedInvite,
+  formatting,
+  mode = 'create',
 }: SmsComposeStepProps) => {
+  const isEdit = mode === 'edit'
+  const [formatError, setFormatError] = useState<string | null>(null)
+  // An edit makes the last refusal stale.
+  useEffect(() => {
+    setFormatError(null)
+  }, [message])
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const dropzoneRef = useRef<HTMLButtonElement>(null)
   const fieldRef = useRef<TokenFieldRef>(null)
-  const [lockReason, setLockReason] = useState<string | null>(null)
+  const [isDragActive, setIsDragActive] = useState(false)
+  const [isReadingImage, setIsReadingImage] = useState(false)
+  // The state only paints: two drops can land in the same tick, so the guard
+  // against reading one file twice is a ref.
+  const readingImageRef = useRef(false)
+  const attempted = continueAttempts > 0
+  const imageMissing = attempted && !imagePreviewUrl && !managedInvite
+  const messageMissing = attempted && !hasWrittenBody
   // Dictation lands at the cursor, not at the end: the end of the message is
   // the opt-out line, and nothing may follow it.
   const dictation = useDictation({
     analyticsLabel: 'outreach-sms-compose',
     onFinalTranscript: (text) => {
-      if (text) fieldRef.current?.insertText(` ${text}`)
+      if (!text) return
+      fieldRef.current?.insertText(` ${text}`)
+      onDictated?.()
     },
   })
   const isRecording = dictation.status === 'recording'
@@ -190,63 +371,101 @@ export const SmsComposeStep = ({
       id: FIRST_NAME_TAG.id,
       label: FIRST_NAME_TAG.label,
       text: firstNameText,
-      required: protectedParts.some((part) => part.kind === 'token'),
     },
   ]
-  const protectedRanges: ProtectedSpec[] = protectedParts.flatMap((part) =>
-    part.kind === 'phrase'
-      ? [
-          {
-            id: part.rule,
-            text: part.text,
-            // The copy the lock rules chose (the footer, not a quote of it).
-            start: part.start,
-            reason: LOCK_REASONS[part.rule] ?? LOCKED_FALLBACK,
-          },
-        ]
-      : [],
-  )
   const isImprove = aiAction === 'improve'
-  useEffect(() => {
-    setLockReason(null)
-  }, [message])
   const overLimit = composedLength > SMS_COMPOSED_MAX_LENGTH
-  const segments = Math.max(1, Math.ceil(composedLength / 160))
+  const longMessage = !overLimit && composedLength > SMS_LONG_MESSAGE_LENGTH
 
-  const handleFile = (file: File | null) => {
-    if (!file) return
-    if (!IMAGE_ACCEPT.split(',').includes(file.type)) {
-      onImageError('Use a JPG, PNG, or GIF image.')
+  // Moves to the first field still missing, top to bottom: the image, then
+  // the message. Keyed on the press count alone so typing never steals focus.
+  useEffect(() => {
+    if (continueAttempts === 0) return
+    if (!imagePreviewUrl && !managedInvite && !isEdit) {
+      dropzoneRef.current?.scrollIntoView?.({
+        behavior: 'smooth',
+        block: 'center',
+      })
+      dropzoneRef.current?.focus({ preventScroll: true })
       return
     }
-    if (file.size > IMAGE_MAX_BYTES) {
-      onImageError('Image too large — choose one under 500 KB.')
+    fieldRef.current?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per press, not per edit
+  }, [continueAttempts])
+
+  // One path for the picker and the drop zone: the same accept, the same
+  // shrink, the same error at the zone.
+  const handleFile = async (file: File | null) => {
+    if (!file || readingImageRef.current) return
+    if (!IMAGE_ACCEPT.split(',').includes(file.type)) {
+      onImageError(IMAGE_TYPE_ERROR)
+      return
+    }
+    const oversized = file.size > IMAGE_MAX_BYTES
+    if (oversized && file.type === 'image/gif') {
+      onImageError(IMAGE_GIF_TOO_LARGE_ERROR)
       return
     }
     onImageError(null)
-    onImageChange(file)
+    readingImageRef.current = true
+    setIsReadingImage(true)
+    try {
+      // An image that already fits is attached as the bytes picked, so the
+      // crop step cuts from them; one that does not is redrawn to fit.
+      const snapshot = oversized
+        ? await compressImageToSmsCap(file)
+        : await inMemoryCopy(file)
+      if (!snapshot) {
+        onImageError(IMAGE_TOO_LARGE_ERROR)
+        return
+      }
+      onImageChange(snapshot)
+    } catch {
+      onImageError(IMAGE_UNREADABLE_ERROR)
+    } finally {
+      readingImageRef.current = false
+      setIsReadingImage(false)
+    }
   }
+
+  const imageDescribedBy =
+    [
+      imageMissing ? 'sms-image-required' : null,
+      imageError ? 'sms-image-error' : null,
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined
 
   return (
     <div className="space-y-6">
       <Intro
         channel="text"
-        title="What do you want to say?"
-        body="Start from a draft, dictate your own, or improve with AI."
+        title={
+          managedInvite?.title ??
+          (isEdit ? 'What do you want to change?' : 'What do you want to say?')
+        }
+        body={
+          managedInvite?.caption ??
+          (isEdit
+            ? 'Your changes go to everyone on your list.'
+            : 'Start from a draft, dictate your own, or improve with AI.')
+        }
       />
 
-      <FilterPillGroup
-        type="single"
-        value={tone}
-        onValueChange={(value) => value && onToneChange(value as SocialTone)}
-      >
-        {SOCIAL_TONE_VALUES.map((t) => (
-          <FilterPill key={t} value={t} className="gap-1.5">
-            {TONE_ICONS[t]}
-            {TONE_LABELS[t]}
-          </FilterPill>
-        ))}
-      </FilterPillGroup>
+      {managedInvite || isEdit ? null : (
+        <FilterPillGroup
+          type="single"
+          value={tone}
+          onValueChange={(value) => value && onToneChange(value as SocialTone)}
+        >
+          {SOCIAL_TONE_VALUES.map((t) => (
+            <FilterPill key={t} value={t} className="gap-1.5">
+              {TONE_ICONS[t]}
+              {TONE_LABELS[t]}
+            </FilterPill>
+          ))}
+        </FilterPillGroup>
+      )}
 
       <div className="space-y-3">
         {isDraftError && (
@@ -261,45 +480,105 @@ export const SmsComposeStep = ({
           </Card>
         )}
 
-        <Card className="gap-0 p-4">
-          {imagePreviewUrl ? (
+        <Card className={cn('gap-0 p-4', seamlessFieldHost)}>
+          {managedInvite ? null : imagePreviewUrl ? (
             <div className="relative mb-4">
-              {/* eslint-disable-next-line @next/next/no-img-element -- local
-                    object URL preview of an unuploaded file */}
-              <img
-                src={imagePreviewUrl}
-                alt="Attachment preview"
-                className="max-h-56 w-full rounded-xl border border-border object-cover"
-              />
-              <button
-                type="button"
-                aria-label="Remove image"
-                onClick={() => onImageChange(null)}
-                className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-foreground/80 text-background hover:bg-foreground"
-              >
-                <XMarkIcon className="size-3.5" />
-              </button>
+              {imageEditor ?? (
+                // eslint-disable-next-line @next/next/no-img-element -- local object URL preview of an unuploaded file
+                <img
+                  src={imagePreviewUrl}
+                  alt="Attachment preview"
+                  className="max-h-56 w-full rounded-xl border border-border object-cover"
+                />
+              )}
+              {/* The editor carries its own Remove image beside Crop. */}
+              {isEdit || imageEditor ? null : (
+                <button
+                  type="button"
+                  aria-label="Remove image"
+                  onClick={() => onImageChange(null)}
+                  className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-foreground/80 text-background hover:bg-foreground"
+                >
+                  <XMarkIcon className="size-3.5" />
+                </button>
+              )}
             </div>
-          ) : (
+          ) : isEdit ? null : (
             // globals.css forces flex-row on data-slot-less flex buttons
             // (legacy link/button normalization); the slot opts out so
             // the dropzone stacks like the design.
-            <button
-              type="button"
-              data-slot="sms-image-dropzone"
-              onClick={() => fileInputRef.current?.click()}
-              className="mb-4 flex w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-border py-10 transition-colors hover:border-primary/50 hover:bg-muted"
-            >
-              <ImageIcon className="size-6 text-muted-foreground" />
-              <span className="text-sm font-medium text-foreground">
-                {isServe
-                  ? IMAGE_DROPZONE_LABEL.serve
-                  : IMAGE_DROPZONE_LABEL.win}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                Recipients see this in the message preview
-              </span>
-            </button>
+            <div className="mb-4 space-y-2">
+              <button
+                ref={dropzoneRef}
+                type="button"
+                data-slot="sms-image-dropzone"
+                onClick={() => fileInputRef.current?.click()}
+                // Without preventDefault the browser navigates to the file.
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setIsDragActive(true)
+                }}
+                onDragLeave={(e) => {
+                  // Moving over the icon and the copy fires a leave too.
+                  if (e.currentTarget.contains(e.relatedTarget as Node | null))
+                    return
+                  setIsDragActive(false)
+                }}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setIsDragActive(false)
+                  void handleFile(e.dataTransfer.files?.[0] ?? null)
+                }}
+                aria-invalid={imageMissing || imageError !== null || undefined}
+                aria-describedby={imageDescribedBy}
+                aria-busy={isReadingImage || undefined}
+                className={cn(
+                  'flex w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-border py-10 transition-colors hover:border-primary/50 hover:bg-muted',
+                  imageMissing && 'border-destructive',
+                  imageError && 'border-destructive',
+                  isDragActive && 'border-primary bg-muted',
+                )}
+              >
+                {isReadingImage ? (
+                  <>
+                    <Loader2Icon className="size-6 animate-spin text-muted-foreground" />
+                    <span className="text-sm font-medium text-foreground">
+                      {IMAGE_READING_HINT}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <ImageIcon className="size-6 text-muted-foreground" />
+                    <span className="text-sm font-medium text-foreground">
+                      {isServe
+                        ? IMAGE_DROPZONE_LABEL.serve
+                        : IMAGE_DROPZONE_LABEL.win}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {IMAGE_DROPZONE_HINT}
+                    </span>
+                  </>
+                )}
+              </button>
+              {imageMissing && (
+                <p id="sms-image-required" className="text-xs text-destructive">
+                  {isServe
+                    ? IMAGE_REQUIRED_ERROR.serve
+                    : IMAGE_REQUIRED_ERROR.win}
+                </p>
+              )}
+              {/* At the zone, not at the bottom of the step: a rejected
+                  pick has to answer where the pick happened. */}
+              {imageError && (
+                <p
+                  id="sms-image-error"
+                  role="alert"
+                  className="text-xs text-destructive"
+                >
+                  {imageError}
+                </p>
+              )}
+            </div>
           )}
           <input
             ref={fileInputRef}
@@ -307,7 +586,7 @@ export const SmsComposeStep = ({
             accept={IMAGE_ACCEPT}
             className="hidden"
             onChange={(e) => {
-              handleFile(e.target.files?.[0] ?? null)
+              void handleFile(e.target.files?.[0] ?? null)
               e.target.value = ''
             }}
           />
@@ -319,10 +598,11 @@ export const SmsComposeStep = ({
             <span
               className={cn(
                 'text-xs tabular-nums text-muted-foreground',
+                longMessage && 'text-warning-dark',
                 overLimit && 'text-destructive',
               )}
             >
-              {composedLength} chars · {segments} SMS
+              {`${composedLength} chars`}
             </span>
           </div>
           <TokenField
@@ -330,14 +610,6 @@ export const SmsComposeStep = ({
             value={message}
             onChange={onMessageChange}
             tokens={tokens}
-            protectedRanges={protectedRanges}
-            onBlockedEdit={(target) =>
-              setLockReason(
-                'reason' in target
-                  ? target.reason
-                  : (LOCK_REASONS.first_name_token ?? LOCKED_FALLBACK),
-              )
-            }
             // Read-only until the first draft lands, so nothing typed is
             // overwritten by it.
             readOnly={isDrafting && !message.trim()}
@@ -351,84 +623,157 @@ export const SmsComposeStep = ({
             variant="seamless"
             className="min-h-[140px]"
           />
-          <p role="status" className="mt-1 min-h-4 text-xs text-foreground">
-            {lockReason}
-          </p>
-
-          <div className="-mx-4 -mb-4 mt-4 flex items-center justify-end gap-1 border-t border-border p-2">
-            {canUndo && (
-              <Button
-                type="button"
-                variant="link"
-                size="small"
-                className="h-auto px-2"
-                onClick={onUndo}
-              >
-                Undo
-              </Button>
-            )}
-            {(!isImprove || hasWrittenBody) && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="small"
-                className="text-muted-foreground"
-                // The polish endpoint takes a message within the limit; over
-                // it, the note below says to shorten it first.
-                disabled={isDrafting || (isImprove && overLimit)}
-                onClick={onAiAction}
-              >
-                {isDrafting ? (
-                  <Loader2Icon className="size-4 animate-spin" />
-                ) : isImprove ? (
-                  <SparklesIcon className="size-4" />
-                ) : (
-                  <RefreshIcon className="size-4" />
-                )}
-                {isImprove ? 'Improve with AI' : 'Regenerate'}
-              </Button>
-            )}
-            <IconButton
-              type="button"
-              variant={isRecording ? 'destructive' : 'ghost'}
-              size="small"
-              aria-label={isRecording ? 'Stop dictation' : 'Dictate message'}
-              disabled={isDrafting || dictation.status === 'stopping'}
-              onClick={() => {
-                void toggleDictation()
-              }}
-              className={cn(!isRecording && 'text-muted-foreground')}
+          {messageMissing && (
+            <p className="text-xs text-destructive">{MESSAGE_REQUIRED_ERROR}</p>
+          )}
+          {managedInvite ? (
+            <div
+              className="mt-2 flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground"
+              data-testid="managed-invite-locked-lines"
             >
-              {dictationBusy ? (
-                <Loader2Icon className="size-4 animate-spin" aria-hidden />
-              ) : isRecording ? (
-                <SquareIcon className="size-4 fill-current" aria-hidden />
-              ) : (
-                <MicIcon className="size-5" aria-hidden />
+              <LockIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <span className="whitespace-pre-line">
+                {managedInvite.lockedLines}
+              </span>
+            </div>
+          ) : null}
+
+          <div
+            className={cn(
+              '-mx-4 -mb-4 mt-4 flex items-center gap-1 border-t border-border p-2',
+              formatting ? 'justify-between' : 'justify-end',
+            )}
+          >
+            {formatting && (
+              <SmsFormatBar
+                fieldRef={fieldRef}
+                message={message}
+                lockedRanges={formatting.lockedRanges}
+                disabled={isDrafting}
+                onError={setFormatError}
+              />
+            )}
+            <div className="flex items-center gap-1">
+              {canUndo && !isEdit && (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="small"
+                  className="h-auto px-2"
+                  onClick={onUndo}
+                >
+                  Undo
+                </Button>
               )}
-            </IconButton>
+              {!isEdit && (!isImprove || hasWrittenBody) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="small"
+                  className="text-muted-foreground"
+                  // The polish endpoint takes a message within the limit; over
+                  // it, the note below says to shorten it first.
+                  disabled={isDrafting || (isImprove && overLimit)}
+                  onClick={onAiAction}
+                >
+                  {isDrafting ? (
+                    <Loader2Icon className="size-4 animate-spin" />
+                  ) : isImprove ? (
+                    <SparklesIcon className="size-4" />
+                  ) : (
+                    <RefreshIcon className="size-4" />
+                  )}
+                  {isImprove ? 'Improve with AI' : 'Regenerate'}
+                </Button>
+              )}
+              <IconButton
+                type="button"
+                variant={isRecording ? 'destructive' : 'ghost'}
+                size="small"
+                aria-label={isRecording ? 'Stop dictation' : 'Dictate message'}
+                disabled={isDrafting || dictation.status === 'stopping'}
+                onClick={() => {
+                  void toggleDictation()
+                }}
+                className={cn(!isRecording && 'text-muted-foreground')}
+              >
+                {dictationBusy ? (
+                  <Loader2Icon className="size-4 animate-spin" aria-hidden />
+                ) : isRecording ? (
+                  <SquareIcon className="size-4 fill-current" aria-hidden />
+                ) : (
+                  <MicIcon className="size-5" aria-hidden />
+                )}
+              </IconButton>
+            </div>
           </div>
         </Card>
+        {formatError && (
+          <p role="status" className="text-xs text-destructive">
+            {formatError}
+          </p>
+        )}
         {dictation.status === 'error' && dictation.error !== null && (
           <p className="text-xs text-destructive">
             Dictation didn&apos;t start: {dictation.error}. Check your
             microphone permission and try again.
           </p>
         )}
-        {imageError && <p className="text-xs text-destructive">{imageError}</p>}
         {hasWrittenBody &&
           standardsFailures
             .filter((rule) => rule !== 'length')
-            .map((rule) => (
-              <p key={rule} className="text-xs text-destructive">
-                Compliance: {standardsFailureCopy(rule, identificationExample)}
-              </p>
-            ))}
+            .map((rule) => {
+              const copy = standardsFailureCopy(rule, {
+                identificationExample,
+                paidForByText,
+                restrictedWords,
+                urlIssues,
+              })
+              return (
+                <div
+                  key={rule}
+                  className="flex flex-wrap items-center gap-x-2 text-xs text-destructive"
+                >
+                  <p>
+                    {copy.problem} {copy.fix}
+                    {copy.line && (
+                      <>
+                        {' '}
+                        <span className="select-all rounded bg-muted px-1 font-mono text-foreground">
+                          {copy.line}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                  {copy.addBackLabel && (
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="small"
+                      className="h-auto px-0 text-xs"
+                      aria-label={copy.addBackLabel}
+                      onClick={() => onAddRequiredBack(rule)}
+                    >
+                      Add it back
+                    </Button>
+                  )}
+                </div>
+              )
+            })}
+        {joinLineError && (
+          <p className="text-xs text-destructive">{joinLineError}</p>
+        )}
         {unfilledBrackets.length > 0 && (
           <p className="text-xs text-destructive">
             Your message still has {unfilledBrackets.join(', ')}. Replace{' '}
             {unfilledBrackets.length === 1 ? 'it' : 'them'} with the real
             details before you send.
+          </p>
+        )}
+        {longMessage && (
+          <p className="text-xs text-warning-dark">
+            Shorter texts work better. Try to keep it under{' '}
+            {SMS_LONG_MESSAGE_LENGTH.toLocaleString('en-US')} characters.
           </p>
         )}
         {overLimit && (

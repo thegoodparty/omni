@@ -1,4 +1,4 @@
-import { Inject, Injectable, Optional } from '@nestjs/common'
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { ChatScope } from '../../../generated/prisma'
 import type { LlmTool } from '@/llm/services/llm.service'
 import type { DatabricksProvider } from '@/llm/tools/queryDatabricks.tool'
@@ -13,10 +13,20 @@ import {
 } from './services/chiefOfStaffContext.service'
 import { ChiefOfStaffBriefingsService } from './services/chiefOfStaffBriefings.service'
 import { buildChiefOfStaffSystemPrompt } from './services/chiefOfStaffPrompt'
-import { professionalAdviceDisclaimer } from '../services/professionalAdviceCheck'
+import {
+  composeAppendix,
+  handoffDraftBackstop,
+  legalAdviceBackstop,
+  smallCountBackstop,
+} from '../services/guardrailBackstops'
+import {
+  ADVICE_SIGNALS,
+  SECTION_MARK_SIGNAL,
+} from '../services/professionalAdviceCheck'
+import type { FinalizeTurn } from '@/chats/services/chatStream.service'
 import {
   buildConstituentDataScope,
-  ConstituentTableConfig,
+  ConstituentTablesByDataset,
 } from './services/constituentDataScope'
 import { buildCrudPrioritiesTool } from './services/crudPriorities.tool'
 import { DistrictResolverService } from '@/chats/briefing-chats/services/districtResolver.service'
@@ -39,6 +49,7 @@ import {
 import { buildCountContactsTool } from '../crm-tools/countContacts.tool'
 import { buildCrudSavedFiltersTool } from '../crm-tools/crudSavedFilters.tool'
 import { buildShowListMapTool } from '../crm-tools/showListMap.tool'
+import { buildPresentListProposalTool } from '../crm-tools/presentListProposal.tool'
 import { buildListPrecinctsTool } from '../crm-tools/listPrecincts.tool'
 import { VoterFileFilterService } from '@/voters/services/voterFileFilter.service'
 import { HelpCenterSearchService } from '../help-center/helpCenterSearch.service'
@@ -48,13 +59,30 @@ import { buildPresentOutsideContactTool } from '../chat-tools/presentOutsideCont
 import { buildPresentOutreachProposalTool } from '../chat-tools/presentOutreachProposal.tool'
 import { buildPresentPastOutreachTool } from '../chat-tools/presentPastOutreach.tool'
 import { buildReadPastOutreachTool } from '../chat-tools/readPastOutreach.tool'
+import { buildReadOutreachFeedbackTool } from '../chat-tools/readOutreachFeedback.tool'
+import { FeaturesService } from '@/features/services/features.service'
+import { OutreachReportBackService } from '@/outreach/services/outreachReportBack.service'
+import { ManagedCivicPanelService } from '@/contacts/services/managedCivicPanel.service'
+import { CivicPanelReachService } from '@/contacts/services/civicPanelReach.service'
+import {
+  buildManagedCivicPanelTools,
+  isManagedPanelSetUp,
+} from './services/managedCivicPanel.tools'
+import { SERVE_CITIZEN_PANELS_FLAG } from '@/shared/util/serveCitizenPanelsFlag.util'
+import { PriorityResultsService } from '@/priorities/services/priorityResults.service'
 import { buildSizeOutreachSampleTool } from '../chat-tools/sizeOutreachSample.tool'
 import { PriorityFlowOutreachService } from '../priority-flow/services/priorityFlowOutreach.service'
+import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
 import { PriorityStatusService } from '@/priorities/services/priorityStatus.service'
+import { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
 
 // Sensitive scope: tool outputs (briefings, priorities, search results) flow
 // back into the model context, so this scope runs Anthropic-only. The registry
 // fails closed if any of these is not claude-routed.
+const COS_LEGAL_SIGNALS = ADVICE_SIGNALS.filter(
+  (re) => re !== SECTION_MARK_SIGNAL,
+)
+
 export const CHIEF_OF_STAFF_MODELS = [
   'claude-sonnet-4-6',
   'claude-opus-4-7',
@@ -65,8 +93,9 @@ export const CHIEF_OF_STAFF_MODELS = [
 // tool stays unregistered until that key is configured.
 export const CONSTITUENT_DATA_PROVIDER = 'CONSTITUENT_DATA_PROVIDER'
 
-// Token for the app-layer table/dimension allowlist (lever 1). Injected so prod
-// uses the in-code CONSTITUENT_TABLES const while tests can supply a fixture.
+// Token for the app-layer table/dimension allowlist (lever 1), keyed by people
+// dataset. Injected so prod uses the in-code CONSTITUENT_TABLES_BY_DATASET
+// const while tests can supply a fixture.
 export const CONSTITUENT_TABLES_CONFIG = 'CONSTITUENT_TABLES_CONFIG'
 
 @Injectable()
@@ -74,6 +103,11 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
   readonly scope = ChatScope.chief_of_staff
   readonly isSensitive = true
   readonly models = [...CHIEF_OF_STAFF_MODELS]
+  // The default 5 steps ran out mid-outreach: describe, count, size, then
+  // save or present is already four tool calls before any retry or search,
+  // and a turn that runs out of steps ends without presenting anything.
+  readonly maxSteps = 15
+  private readonly logger = new Logger(ChiefOfStaffHandler.name)
 
   constructor(
     private readonly contextService: ChiefOfStaffContextService,
@@ -81,7 +115,7 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
     @Inject(PRIORITIES_PORT)
     private readonly priorities: PrioritiesToolPort,
     @Inject(CONSTITUENT_TABLES_CONFIG)
-    private readonly constituentTables: ConstituentTableConfig[],
+    private readonly constituentTables: ConstituentTablesByDataset,
     @Optional()
     @Inject(CONSTITUENT_DATA_PROVIDER)
     private readonly constituentProvider?: DatabricksProvider,
@@ -100,6 +134,18 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
     private readonly pastOutreach?: PriorityFlowOutreachService,
     @Optional()
     private readonly priorityStatus?: PriorityStatusService,
+    @Optional()
+    private readonly peopleDatasets?: PeopleDatasetService,
+    @Optional()
+    private readonly features?: FeaturesService,
+    @Optional()
+    private readonly reportBack?: OutreachReportBackService,
+    @Optional()
+    private readonly priorityResults?: PriorityResultsService,
+    @Optional()
+    private readonly managedPanels?: ManagedCivicPanelService,
+    @Optional()
+    private readonly civicPanelReach?: CivicPanelReachService,
   ) {}
 
   async loadContext(
@@ -119,17 +165,79 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
     const resolved = await this.districtResolver?.resolveByOrgSlug(
       ctx.organizationSlug,
     )
-    if (!resolved) return ctx
+    // Once per turn, so every constituent-data call in it reads one table.
+    // Resolved before the district check because the CRM tools register
+    // without a district and describe the same dataset.
+    const peopleDataset = this.peopleDatasets
+      ? await this.peopleDatasets.resolve(ctx.organization)
+      : { base: 'voters' as const }
+    const outreachFeedbackEnabled = this.features
+      ? await this.features.isFeatureEnabled({
+          user: userId,
+          feature: SERVE_CITIZEN_PANELS_FLAG,
+        })
+      : false
+    const managedPanel = outreachFeedbackEnabled
+      ? await this.readManagedPanel(ctx.organization)
+      : undefined
+    const reportBacks =
+      outreachFeedbackEnabled && this.reportBack
+        ? await this.reportBack.listForOffice(
+            ctx.organizationSlug,
+            ctx.electedOfficeId,
+          )
+        : undefined
+    const priorityReads =
+      outreachFeedbackEnabled && this.priorityResults
+        ? await this.priorityResults.readStatuses(
+            ctx.organizationSlug,
+            ctx.priorities.map((priority) => priority.id),
+          )
+        : undefined
+    if (!resolved) {
+      return {
+        ...ctx,
+        peopleDataset,
+        outreachFeedbackEnabled,
+        managedPanel,
+        reportBacks,
+        priorityReads,
+      }
+    }
     const districtFilters = this.districtResolver
       ? this.districtResolver.toMandatoryFilters(resolved)
       : null
     const constituentToolEnabled =
-      !!this.constituentProvider && this.constituentTables.length > 0
+      !!this.constituentProvider &&
+      this.constituentTables[peopleDataset.base].length > 0
     return {
       ...ctx,
+      outreachFeedbackEnabled,
+      managedPanel,
+      reportBacks,
+      priorityReads,
       jurisdiction: `${resolved.l2DistrictName}, ${resolved.state}`,
+      state: resolved.state,
       districtFilters,
       constituentToolEnabled,
+      peopleDataset,
+    }
+  }
+
+  // Undefined where the managed panel is not wired in, which keeps the
+  // do-it-yourself plan; null before the office approves one. A failed read
+  // is treated as not set up, so the turn still runs.
+  private async readManagedPanel(
+    organization: ChiefOfStaffContext['organization'],
+  ): Promise<ChiefOfStaffContext['managedPanel']> {
+    if (!this.managedPanels) return undefined
+    try {
+      return (await this.managedPanels.read(organization)).panel
+    } catch (err) {
+      this.logger.warn(
+        `managed civic panel read failed for ${organization.slug}: ${String(err)}`,
+      )
+      return null
     }
   }
 
@@ -144,11 +252,17 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
     return this.assembleTools(ctx)
   }
 
-  // Tier-1 deterministic backstop: if a turn gave professional-domain advice
-  // (legal/medical/financial/HR) but skipped the disclaimer the prompt asks
-  // for, append it. See professionalAdviceCheck.ts.
-  finalizeAssistantText(text: string): string | null {
-    return professionalAdviceDisclaimer(text)
+  // Finish-time backstops for the lines the prompt asks for. The bare section
+  // sign is left out of the legal signals, as the briefing chat does: this
+  // chat summarizes the same agendas and briefings, where a section number in
+  // a summary is not a legal reading. The small-count and handoff lines are
+  // decided from the turn's tool events, not the text.
+  finalizeAssistantText(text: string, turn: FinalizeTurn): string | null {
+    return composeAppendix([
+      legalAdviceBackstop(text, 'chief_of_staff', COS_LEGAL_SIGNALS),
+      smallCountBackstop(text, 'chief_of_staff', turn.toolEvents),
+      handoffDraftBackstop(text, 'chief_of_staff', turn.toolEvents),
+    ])
   }
 
   private assembleTools(ctx: ChiefOfStaffContext): Record<string, LlmTool> {
@@ -207,7 +321,8 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
     ) {
       const scope = buildConstituentDataScope(
         ctx.districtFilters,
-        this.constituentTables,
+        this.constituentTables[ctx.peopleDataset.base],
+        ctx.peopleDataset,
       )
       if (scope.allowedTables.size > 0) {
         tools.query_constituent_data = buildQueryConstituentDataTool({
@@ -234,7 +349,16 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
         outreach: this.pastOutreach,
         priorityId: null,
         organizationSlug: ctx.organizationSlug,
+        timeZone: resolveSendWindowTimeZone(ctx.state),
       })
+      if (ctx.outreachFeedbackEnabled) {
+        tools.read_outreach_feedback = buildReadOutreachFeedbackTool({
+          outreach: this.pastOutreach,
+          priorityId: null,
+          organizationSlug: ctx.organizationSlug,
+          timeZone: resolveSendWindowTimeZone(ctx.state),
+        })
+      }
       tools.present_past_outreach = buildPresentPastOutreachTool()
     }
 
@@ -255,6 +379,7 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
       crmTools.count_contacts = buildCountContactsTool({
         contacts: this.contacts,
         organization: ctx.organization,
+        peopleDataset: ctx.peopleDataset,
       })
       // Beside describe_filter_dimensions rather than with the saved-list
       // tools: it IS the vocabulary read for the one dimension the catalog
@@ -273,12 +398,16 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
           voterFileFilters: this.voterFileFilters,
           contacts: this.contacts,
           organization: ctx.organization,
+          peopleDataset: ctx.peopleDataset,
         })
         // Registered with the saved-list tool rather than beside the other
         // reads: the only id it can legitimately be given is one
         // crud_saved_filters just returned, so advertising it in a session
         // that cannot create a list would be offering a map of nothing.
         crmTools.show_list_map = buildShowListMapTool()
+        // How a list gets saved from here: as a card the official presses,
+        // not a write the model makes after a typed "yes".
+        crmTools.present_list_proposal = buildPresentListProposalTool()
       }
       // The catalog is built over the other CRM tools so its description
       // names only the filter tools registered beside it, and is still
@@ -287,6 +416,9 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
         contacts: this.contacts,
         organization: ctx.organization,
         filterConsumers: registeredFilterConsumers(crmTools),
+        peopleDataset: ctx.peopleDataset,
+        citizenPanels: ctx.outreachFeedbackEnabled === true,
+        state: ctx.state,
       })
       Object.assign(tools, crmTools)
       // A proposal is sent against a saved list, so it is offered only where
@@ -297,6 +429,23 @@ export class ChiefOfStaffHandler implements ChatScopeHandler<ChiefOfStaffContext
       }
     }
 
+    // GoodParty builds the panel (the managed panel), behind
+    // serve-citizen-panels. It replaces the do-it-yourself plan, whose tools
+    // stay only for an office already part way through one.
+    if (ctx.managedPanel !== undefined && this.managedPanels) {
+      Object.assign(
+        tools,
+        buildManagedCivicPanelTools({
+          panels: this.managedPanels,
+          reach: this.civicPanelReach,
+          organization: ctx.organization,
+          officialName:
+            [ctx.userFirstName, ctx.userLastName].filter(Boolean).join(' ') ||
+            null,
+          setUp: isManagedPanelSetUp(ctx.managedPanel),
+        }),
+      )
+    }
     tools.compose_handoff = buildComposeHandoffTool('serve_social')
 
     return tools

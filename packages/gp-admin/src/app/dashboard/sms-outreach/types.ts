@@ -37,6 +37,10 @@ export const STANDARDS_RULE_LABELS: Record<SmsStandardsRule, string> = {
   length: 'Message exceeds the vendor length cap',
   link_shortener:
     'Contains a shortened link (e.g. bit.ly), which the vendor rejects',
+  restricted_word: 'Contains a word the vendor rejects (e.g. "sexual")',
+  invalid_url:
+    'Contains an invalid URL (e.g. a trailing period), which the vendor ' +
+    'cannot deliver',
 }
 
 export type QueueTab = 'awaiting' | 'booked' | 'sent' | 'denied' | 'canceled'
@@ -48,3 +52,7 @@ export const TAB_STATUSES: Record<QueueTab, SmsApprovalStatus[]> = {
   denied: ['denied'],
   canceled: ['canceled'],
 }
+
+// Failures come back as data: Next redacts a thrown server-action message
+// in prod, and gp-api's refusal is what the staff member needs to read.
+export type SmsActionResult = { error: string | null }

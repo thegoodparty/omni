@@ -73,6 +73,19 @@ via a Clerk invitation). No other code path may create one.
 | DELETE | `team/members/me`      | `@UseOrganization()` + `@AllowVolunteer()` |
 | DELETE | `team/members/:userId` | `@UseOrganization()` + `@OwnerOnly()` |
 
+**`POST team/invites` is Team-plan gated (ENG-11687, ENG-11709).** One method,
+`TeamController.getInviteBlockReason`, returns why an org can't invite, and both
+`POST team/invites` (throws) and `GET team` (fills `invites: { allowed, reason }`)
+call it, so the webapp renders what the route enforces. Order: `eo-` org
+(`ELECTED_OFFICE`, 400), test org (`TEST_ORGANIZATION`, 409), then with
+`win_per_campaign_pricing` on (read for the org owner, never the viewer) a
+campaign with `createdAt >=` the flag's `on` payload `{ teamGateStart: <ISO date> }`
+(set in Amplitude, no deploy) and `plan !== 'team'` (`TEAM_PLAN_REQUIRED`, 403
+body `{ code, message }`; `planEndedAt` is ignored). One
+`FeaturesService.getFeatureWithPayload` call returns the enabled state and the
+payload. Older campaigns, a missing or malformed payload, Serve orgs and flag
+off are untouched.
+
 **`DELETE team/members/me` is self-removal (ENG-11137).** Any member —
 volunteer or manager — can leave; it reuses `removeMember` with the caller
 as target, so the owner check (400), the membership + assignment cascade,
@@ -158,8 +171,10 @@ Clerk-only check): a known email gets added directly + emailed
 invitation (`ClerkInvitationsService.createTeamInvitation`) carrying
 `TeamInviteMetadata` as `publicMetadata` — Clerk copies that onto the user
 at sign-up, which is the entire persistence mechanism for a pending invite
-(nothing is written to Postgres until accept). `GET team` merges Postgres
-membership rows with `listPendingTeamInvitations(slug)`, which pages through
+(nothing is written to Postgres until accept). Clerk emails that invitation
+itself, except to an `isTestUser` address (`notify: false`): those mailboxes
+don't exist, and the bounces get the dev Clerk instance's email paused
+(ENG-11573). `GET team` merges Postgres membership rows with `listPendingTeamInvitations(slug)`, which pages through
 Clerk's _entire instance-wide_ pending-invitation list (it has no
 server-side org filter) before filtering to this org — a single page would
 silently drop this org's invites once the instance-wide pending count
@@ -182,8 +197,10 @@ succeeded).
 **Accept never trusts the request.** It reads `request.user` (never
 `effectiveUser` — that resolves to an impersonating admin under
 impersonation, the wrong Clerk record) and fetches that user's own Clerk
-`publicMetadata` server-side. When that metadata is absent — an invitee who
-signed up organically instead of through the ticket never receives Clerk's
+`publicMetadata` server-side, retrying that read once on a Clerk timeout
+(it is idempotent, and a single 2s stall otherwise 502s the lookup). When
+that metadata is absent — an invitee who signed up organically instead of
+through the ticket never receives Clerk's
 copy (ENG-11027) — both accept and `GET team/invites/mine` fall back to the
 pending invitation addressed to one of the user's Clerk-**verified** emails
 (matches that all point to one org redeem; matches spanning several orgs
@@ -315,6 +332,23 @@ null external-sourced leaf under `@ResponseSchema` — keep new/changed leaves
 nullable, and remember `@ResponseSchema` silently no-ops without the
 per-controller `@UseInterceptors(ZodResponseInterceptor)`.
 
+The same rule applies to `OrganizationsService.makeFriendly`'s two election-db
+lookups (`getPositionById`, `getDistrict`): a `NotFoundException` there means
+the org points at a row that no longer exists, which is a data repair job, not
+a request to fail. Swallowing it into "no position/district resolved" — with a
+warn carrying the org slug and the stale id — is what keeps one dangling
+`overrideDistrictId` from 404ing the whole list, which the webapp reads as
+"brand-new user" and answers with onboarding, and which also hides the
+`gp-admin` screen that would clear the override. That warn is the
+`organization-stale-election-row` alert, not just a log line: a deleted row
+never comes back on its own, so the alert is what says the repair is owed.
+`BadGatewayException` is a different case: still tolerated on the list only
+(`tolerateElectionDbFailure`), still surfaced everywhere else.
+
+`applyPatch` writes `positionId` only when the patch sets
+`ballotReadyPositionId`, never from the resolved position, so an unrelated edit
+cannot null a link that is merely unresolvable right now.
+
 ## Who can set `overrideDistrictId`
 
 `Organization.overrideDistrictId` names a people-db district and, where it is
@@ -335,3 +369,16 @@ path takes the id off a user session's request body:
 
 Adding a write path means resolving the id from something the caller is already
 entitled to, not accepting one.
+
+## `positionId` is never the caller's BallotReady id, verbatim
+
+`Organization.positionId` is election-api's own id — every later read (campaign
+launch, contacts' district resolution, the CRM) feeds it straight into
+`getPositionById`, which 400s on a BallotReady id. A write path that accepts a
+`ballotReadyPositionId` must resolve it server-side before it lands on
+`positionId`, never store the body's id directly.
+
+`POST /v1/elected-office`'s net-new branch (no `X-Organization-Slug`) does this
+via `OrganizationsService.resolveOrgData`, the same resolver `PATCH
+/v1/organizations/:slug` uses — a `ballotReadyPositionId` that doesn't resolve
+to a position is a 400, matching `applyPatch`.

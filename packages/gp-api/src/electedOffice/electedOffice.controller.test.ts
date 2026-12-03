@@ -4,11 +4,17 @@ import {
   AUTH_PROVIDER_TOKEN,
   AuthProvider,
 } from '@/authentication/interfaces/auth-provider.interface'
+import { ElectionsService } from '@/elections/services/elections.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { Campaign, User } from '../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ForbiddenException, UnauthorizedException } from '@nestjs/common'
 import { ElectedOfficeController } from './electedOffice.controller'
+import { CrmOfficeHolderService } from './services/crmOfficeHolder.service'
+import { WinTermService } from './services/winTerm.service'
+import { MeetingBriefingsService } from '@/meetings/services/meetingBriefings.service'
+import { CommunityIssueDispatchService } from '@/communityIssues/services/communityIssueDispatch.service'
+import { OrdinanceDispatchService } from '@/ordinances/services/ordinanceDispatch.service'
 
 const service = useTestService()
 
@@ -231,6 +237,133 @@ describe('ElectedOfficeController', () => {
       expect(ids).not.toContain(theirs.id)
     })
 
+    it('says which offices have issues they ran on to offer in onboarding', async () => {
+      const issuesSlug = `campaign-issues-${Date.now()}`
+      await service.prisma.organization.create({
+        data: { slug: issuesSlug, ownerId: service.user.id },
+      })
+      const withIssues = await service.prisma.campaign.create({
+        data: {
+          userId: service.user.id,
+          slug: issuesSlug,
+          organizationSlug: issuesSlug,
+          details: {
+            customIssues: [{ title: 'Parks', position: 'More green space' }],
+          },
+        },
+      })
+      const unseeded = await createOfficeForUser(service.user.id, {
+        campaignId: withIssues.id,
+        termStartDate: new Date('2020-01-01T00:00:00.000Z'),
+      })
+      const seeded = await createOfficeForUser(service.user.id, {
+        campaignId: campaign.id,
+        termStartDate: new Date('2021-01-01T00:00:00.000Z'),
+      })
+      await service.prisma.priority.create({
+        data: {
+          electedOfficeId: seeded.id,
+          title: 'Roads',
+          description: 'Fix potholes',
+          source: 'win_import',
+        },
+      })
+      const allRemoved = await createOfficeForUser(service.user.id, {
+        campaignId: withIssues.id,
+        termStartDate: new Date('2022-01-01T00:00:00.000Z'),
+      })
+      await service.prisma.priority.create({
+        data: {
+          electedOfficeId: allRemoved.id,
+          title: 'Parks',
+          description: 'More green space',
+          source: 'win_import',
+          archivedAt: new Date(),
+        },
+      })
+      const emptyCampaign = await createOfficeForUser(service.user.id, {
+        campaignId: campaign.id,
+        termStartDate: new Date('2023-01-01T00:00:00.000Z'),
+      })
+      const noCampaign = await createOfficeForUser(service.user.id, {
+        termStartDate: new Date('2024-01-01T00:00:00.000Z'),
+      })
+
+      const result = await service.client.get('/v1/elected-office/mine')
+
+      expect(result.status).toBe(200)
+      expect(
+        (result.data as { id: string; hasWinIssues: boolean }[]).map((o) => [
+          o.id,
+          o.hasWinIssues,
+        ]),
+      ).toEqual([
+        [unseeded.id, true],
+        [seeded.id, true],
+        [allRemoved.id, false],
+        [emptyCampaign.id, false],
+        [noCampaign.id, false],
+      ])
+    })
+
+    it("says whether each office's linked campaign was ever Pro", async () => {
+      const makeCampaign = async (
+        label: string,
+        data: { isPro?: boolean; details?: PrismaJson.CampaignDetails },
+      ) => {
+        const slug = `campaign-${label}-${Date.now()}`
+        await service.prisma.organization.create({
+          data: { slug, ownerId: service.user.id },
+        })
+        return service.prisma.campaign.create({
+          data: {
+            userId: service.user.id,
+            slug,
+            organizationSlug: slug,
+            ...data,
+          },
+        })
+      }
+      const pro = await makeCampaign('pro', { isPro: true })
+      const lapsed = await makeCampaign('lapsed', {
+        details: { isProUpdatedAt: '2026-09-01T00:00:00.000Z' },
+      })
+      const legacyLapsed = await makeCampaign('legacy-lapsed', {
+        details: { isProUpdatedAt: 1725148800000 },
+      })
+      const cancelled = await makeCampaign('cancelled', {
+        details: { subscriptionId: null, subscriptionCanceledAt: Date.now() },
+      })
+      const neverPro = await makeCampaign('never-pro', {
+        details: { subscriptionId: null },
+      })
+      const linked = [pro, lapsed, legacyLapsed, cancelled, neverPro, campaign]
+      const winOffices = []
+      for (const [i, c] of linked.entries()) {
+        winOffices.push(
+          await createOfficeForUser(service.user.id, {
+            campaignId: c.id,
+            termStartDate: new Date(`20${10 + i}-01-01T00:00:00.000Z`),
+          }),
+        )
+      }
+      const noCampaign = await createOfficeForUser(service.user.id, {
+        termStartDate: new Date('2030-01-01T00:00:00.000Z'),
+      })
+
+      const result = await service.client.get('/v1/elected-office/mine')
+
+      expect(result.status).toBe(200)
+      expect(
+        (result.data as { id: string; campaignWasEverPro: boolean }[]).map(
+          (o) => [o.id, o.campaignWasEverPro],
+        ),
+      ).toEqual([
+        ...winOffices.map((office, i) => [office.id, i < 4]),
+        [noCampaign.id, false],
+      ])
+    })
+
     it('returns an empty array when the user holds no offices', async () => {
       const result = await service.client.get('/v1/elected-office/mine')
 
@@ -410,13 +543,13 @@ describe('ElectedOfficeController', () => {
       const organization = await service.prisma.organization.findUnique({
         where: { slug: `eo-${result.data.id}` },
       })
-      expect(organization).toBeDefined()
+      expect(organization).not.toBeNull()
       expect(organization?.slug).toBe(`eo-${result.data.id}`)
 
       const electedOffice = await service.prisma.electedOffice.findFirst({
         where: { id: result.data.id },
       })
-      expect(electedOffice).toBeDefined()
+      expect(electedOffice).not.toBeNull()
       expect(electedOffice?.organizationSlug).toBe(organization?.slug)
     })
 
@@ -431,13 +564,13 @@ describe('ElectedOfficeController', () => {
       const organization = await service.prisma.organization.findUnique({
         where: { slug: `eo-${result.data.id}` },
       })
-      expect(organization).toBeDefined()
+      expect(organization).not.toBeNull()
       expect(organization?.slug).toBe(`eo-${result.data.id}`)
 
       const electedOffice = await service.prisma.electedOffice.findFirst({
         where: { id: result.data.id },
       })
-      expect(electedOffice).toBeDefined()
+      expect(electedOffice).not.toBeNull()
       expect(electedOffice?.organizationSlug).toBe(organization?.slug)
     })
 
@@ -470,6 +603,194 @@ describe('ElectedOfficeController', () => {
       expect(offices).toHaveLength(1)
     })
 
+    it("fills a win's term from the winner's own BallotReady record", async () => {
+      const forWinner = vi
+        .spyOn(service.app.get(WinTermService), 'forWinner')
+        .mockResolvedValue({
+          termStartDate: new Date('2026-12-01'),
+          termEndDate: new Date('2030-12-01'),
+        })
+
+      const won = await createElectedOffice({
+        party: 'independent',
+        onboardingStep: 'confirm',
+      })
+
+      expect(won.status).toBe(200)
+      expect(won.data).toMatchObject({
+        campaignId: campaign.id,
+        termStartDate: '2026-12-01',
+        termEndDate: '2030-12-01',
+        onboardingCompletedAt: null,
+      })
+      expect(forWinner).toHaveBeenCalledWith(
+        '2875e5f3-ecf0-6fae-f270-6951f85e8468',
+        expect.objectContaining({ id: service.user.id }),
+      )
+    })
+
+    it('creates the win term-less when the looked-up term collides with a held office', async () => {
+      await service.client.post('/v1/elected-office', {
+        termStartDate: '2025-01-01',
+        termEndDate: '2029-01-01',
+      })
+      vi.spyOn(service.app.get(WinTermService), 'forWinner').mockResolvedValue({
+        termStartDate: new Date('2026-12-01'),
+        termEndDate: new Date('2030-12-01'),
+      })
+
+      const won = await createElectedOffice({ onboardingStep: 'confirm' })
+
+      // No 409: the win goes ahead without the looked-up term.
+      expect(won.status).toBe(200)
+      expect(won.data).toMatchObject({
+        campaignId: campaign.id,
+        termStartDate: null,
+        termEndDate: null,
+      })
+    })
+
+    it('gives a winner who already serves a new office linked to the win', async () => {
+      vi.spyOn(service.app.get(WinTermService), 'forWinner').mockResolvedValue(
+        null,
+      )
+      const held = await service.client.post('/v1/elected-office', {
+        termStartDate: '2020-01-01',
+        termEndDate: '2024-01-01',
+        onboardingCompletedAt: '2020-01-02T00:00:00.000Z',
+      })
+      expect(held.status).toBe(200)
+
+      const won = await createElectedOffice({
+        party: 'independent',
+        onboardingStep: 'confirm',
+      })
+
+      expect(won.status).toBe(200)
+      expect(won.data.id).not.toBe(held.data.id)
+      expect(won.data).toMatchObject({
+        campaignId: campaign.id,
+        party: 'independent',
+        onboardingStep: 'confirm',
+        termStartDate: null,
+        termEndDate: null,
+        onboardingCompletedAt: null,
+      })
+
+      const retry = await createElectedOffice({
+        party: 'independent',
+        onboardingStep: 'confirm',
+      })
+      expect(retry.data.id).toBe(won.data.id)
+
+      const offices = await service.prisma.electedOffice.findMany({
+        where: { userId: service.user.id },
+      })
+      expect(offices).toHaveLength(2)
+    })
+
+    it("does not hand a win another campaign's unfinished office", async () => {
+      vi.spyOn(service.app.get(WinTermService), 'forWinner').mockResolvedValue(
+        null,
+      )
+      const earlier = await createElectedOffice({ onboardingStep: 'confirm' })
+      const nextSlug = `campaign-next-${Date.now()}`
+      await service.prisma.organization.create({
+        data: { slug: nextSlug, ownerId: service.user.id },
+      })
+      const next = await service.prisma.campaign.create({
+        data: {
+          userId: service.user.id,
+          slug: `test-campaign-next-${Date.now()}`,
+          organizationSlug: nextSlug,
+        },
+      })
+
+      const won = await service.client.post(
+        '/v1/elected-office',
+        { onboardingStep: 'confirm' },
+        { headers: { 'x-organization-slug': nextSlug } },
+      )
+
+      expect(won.status).toBe(200)
+      expect(won.data.id).not.toBe(earlier.data.id)
+      expect(won.data.campaignId).toBe(next.id)
+    })
+
+    it('returns the held office to a create with no term and no campaign', async () => {
+      const held = await service.client.post('/v1/elected-office', {
+        termStartDate: '2020-01-01',
+        termEndDate: '2024-01-01',
+      })
+
+      const again = await service.client.post('/v1/elected-office', {})
+
+      expect(again.status).toBe(200)
+      expect(again.data.id).toBe(held.data.id)
+      const offices = await service.prisma.electedOffice.findMany({
+        where: { userId: service.user.id },
+      })
+      expect(offices).toHaveLength(1)
+    })
+
+    it('asks for the term when no record is found, and never for a non-win create', async () => {
+      const forWinner = vi
+        .spyOn(service.app.get(WinTermService), 'forWinner')
+        .mockResolvedValue(null)
+
+      const won = await createElectedOffice({ onboardingStep: 'confirm' })
+      expect(won.data.termStartDate).toBeNull()
+
+      forWinner.mockClear()
+      await service.client.post('/v1/elected-office', {})
+      expect(forWinner).not.toHaveBeenCalled()
+    })
+
+    it("links a lead's term-less office to the campaign a win comes from", async () => {
+      // A magic-link lead already holds a term-less office with no campaign.
+      const lead = await service.client.post('/v1/elected-office', {})
+      expect(lead.status).toBe(200)
+      expect(lead.data.campaignId).toBeNull()
+
+      const won = await createElectedOffice({
+        party: 'independent',
+        onboardingStep: 'confirm',
+      })
+
+      expect(won.status).toBe(200)
+      expect(won.data).toMatchObject({
+        id: lead.data.id,
+        campaignId: campaign.id,
+        party: 'independent',
+        onboardingStep: 'confirm',
+        onboardingCompletedAt: null,
+      })
+      const org = await service.prisma.organization.findUnique({
+        where: { slug: `eo-${lead.data.id}` },
+      })
+      expect(org?.positionId).toBe('2875e5f3-ecf0-6fae-f270-6951f85e8468')
+    })
+
+    it("keeps a mid-onboarding lead's own party and checkpoint when a win links it", async () => {
+      const lead = await service.client.post('/v1/elected-office', {
+        party: 'nonpartisan',
+        onboardingStep: 'party',
+      })
+      expect(lead.status).toBe(200)
+
+      const won = await createElectedOffice({
+        party: 'independent',
+        onboardingStep: 'confirm',
+      })
+
+      expect(won.data).toMatchObject({
+        id: lead.data.id,
+        campaignId: campaign.id,
+        party: 'nonpartisan',
+        onboardingStep: 'party',
+      })
+    })
+
     it('creates a campaign-less elected office when user has no campaign', async () => {
       await service.prisma.campaign.deleteMany({
         where: { userId: service.user.id },
@@ -489,9 +810,23 @@ describe('ElectedOfficeController', () => {
       expect(electedOffice?.campaignId).toBeNull()
     })
 
-    it('creates a campaign-less elected office with office identity from the body when there is no organization', async () => {
+    it("resolves a ballotReadyPositionId from the body to election-api's own position id when there is no organization", async () => {
       // No x-organization-slug header → no organization context, so the office
-      // identity must come from the request body.
+      // identity comes from the request body. positionId must be election-api's
+      // id, never the BallotReady id verbatim — later reads (e.g. getPositionById)
+      // reject a BallotReady id.
+      const electionsService = service.app.get(ElectionsService)
+      vi.spyOn(
+        electionsService,
+        'getPositionByBallotReadyId',
+      ).mockResolvedValue({
+        id: 'election-api-pos-from-body',
+        brPositionId: 'br-pos-from-body',
+        brDatabaseId: 'br-db-from-body',
+        state: 'TX',
+        name: 'Mayor',
+      })
+
       const result = await service.client.post('/v1/elected-office', {
         swornInDate: '2024-01-15',
         ballotReadyPositionId: 'br-pos-from-body',
@@ -502,7 +837,42 @@ describe('ElectedOfficeController', () => {
       const organization = await service.prisma.organization.findUnique({
         where: { slug: `eo-${result.data.id}` },
       })
-      expect(organization?.positionId).toBe('br-pos-from-body')
+      expect(organization?.positionId).toBe('election-api-pos-from-body')
+    })
+
+    it('rejects a ballotReadyPositionId from the body that election-api cannot resolve', async () => {
+      const electionsService = service.app.get(ElectionsService)
+      vi.spyOn(
+        electionsService,
+        'getPositionByBallotReadyId',
+      ).mockResolvedValue(null)
+
+      const result = await service.client.post('/v1/elected-office', {
+        swornInDate: '2024-01-15',
+        ballotReadyPositionId: 'br-pos-unknown',
+      })
+
+      expect(result.status).toBe(400)
+
+      const offices = await service.prisma.electedOffice.findMany({
+        where: { userId: service.user.id },
+      })
+      expect(offices).toHaveLength(0)
+    })
+
+    it('stores a null positionId and the custom name when there is no organization and no ballotReadyPositionId', async () => {
+      const result = await service.client.post('/v1/elected-office', {
+        swornInDate: '2024-01-15',
+        customPositionName: 'Water District Director',
+      })
+
+      expect(result.status).toBe(200)
+
+      const organization = await service.prisma.organization.findUnique({
+        where: { slug: `eo-${result.data.id}` },
+      })
+      expect(organization?.positionId).toBeNull()
+      expect(organization?.customPositionName).toBe('Water District Director')
     })
 
     it('rejects an elected office whose term overlaps an existing one', async () => {
@@ -730,6 +1100,76 @@ describe('ElectedOfficeController', () => {
       expect(result.data.onboardingCompletedAt).toBe('2026-02-01T00:00:00.000Z')
     })
 
+    it('dispatches the Serve work a dormant win office skipped at the pledge, once', async () => {
+      const hooks = [
+        vi.spyOn(
+          service.app.get(MeetingBriefingsService),
+          'onElectedOfficeCreated',
+        ),
+        vi.spyOn(
+          service.app.get(CommunityIssueDispatchService),
+          'onElectedOfficeCreated',
+        ),
+        vi.spyOn(
+          service.app.get(OrdinanceDispatchService),
+          'onElectedOfficeCreated',
+        ),
+      ]
+      hooks.forEach((hook) => hook.mockResolvedValue(undefined))
+
+      const created = await createElectedOffice({
+        onboardingStep: 'confirm',
+        termStartDate: '2025-01-01',
+        termEndDate: '2029-01-01',
+      })
+      expect(created.status).toBe(200)
+      const stored = await service.prisma.electedOffice.findUniqueOrThrow({
+        where: { id: created.data.id },
+      })
+      expect(stored.winSource).toBe('self_reported')
+      hooks.forEach((hook) => expect(hook).not.toHaveBeenCalled())
+
+      for (const at of [
+        '2026-02-01T00:00:00.000Z',
+        '2026-02-02T00:00:00.000Z',
+      ]) {
+        const pledged = await service.client.put(
+          `/v1/elected-office/${created.data.id}`,
+          { onboardingCompletedAt: at },
+        )
+        expect(pledged.status).toBe(200)
+      }
+
+      hooks.forEach((hook) => {
+        expect(hook).toHaveBeenCalledTimes(1)
+        expect(hook).toHaveBeenCalledWith(
+          expect.objectContaining({ id: created.data.id }),
+        )
+      })
+    })
+
+    it('sends the seat snapshot to HubSpot on the completing PUT', async () => {
+      const created = await createElectedOffice({
+        termStartDate: '2025-01-01',
+        termEndDate: '2029-01-01',
+      })
+      expect(created.status).toBe(200)
+      const sync = vi.spyOn(
+        service.app.get(CrmOfficeHolderService),
+        'syncElectedOffice',
+      )
+
+      const result = await service.client.put(
+        `/v1/elected-office/${created.data.id}`,
+        { onboardingCompletedAt: '2026-02-01T00:00:00.000Z' },
+      )
+
+      expect(result.status).toBe(200)
+      expect(sync).toHaveBeenCalledWith(created.data.id, {
+        sendSeatFields: true,
+      })
+    })
+
     it('persists the selfReported marker via a partial PUT (defaults to false)', async () => {
       // The net-new serve onboarding flow stamps this on the party-step PUT to
       // mark the office as the user's own pick (vs a sales/BR prefill).
@@ -756,12 +1196,28 @@ describe('ElectedOfficeController', () => {
 
       const result = await service.client.put(
         `/v1/elected-office/${created.data.id}`,
-        { onboardingStep: 'constituents' },
+        { onboardingStep: 'inOffice' },
       )
 
       expect(result.status).toBe(200)
-      expect(result.data.onboardingStep).toBe('constituents')
+      expect(result.data.onboardingStep).toBe('inOffice')
     })
+
+    it.each(['story-represent', 'story-grow', 'priorities'])(
+      'persists the %s checkpoint the citizen panels flow writes',
+      async (onboardingStep) => {
+        const created = await createElectedOffice()
+        expect(created.status).toBe(200)
+
+        const result = await service.client.put(
+          `/v1/elected-office/${created.data.id}`,
+          { onboardingStep },
+        )
+
+        expect(result.status).toBe(200)
+        expect(result.data.onboardingStep).toBe(onboardingStep)
+      },
+    )
 
     it('rejects an unknown onboardingStep value', async () => {
       // The column is validated against the known step set, so a typo or stale
@@ -1018,6 +1474,33 @@ describe('ElectedOfficeController', () => {
         where: { slug: `eo-${created.data.id}` },
       })
       expect(organization?.overrideDistrictId).toBe('resolved-district')
+    })
+
+    it('syncs the office to HubSpot after the district changes', async () => {
+      const created = await createElectedOffice()
+      expect(created.status).toBe(200)
+
+      vi.spyOn(
+        service.app.get(OrganizationsService),
+        'resolveOverrideDistrictId',
+      ).mockResolvedValue('resolved-district')
+      vi.spyOn(
+        service.app.get<AuthProvider>(AUTH_PROVIDER_TOKEN),
+        'verifyM2MToken',
+      ).mockResolvedValue({ id: 'mt_test', subject: 'test-machine' })
+      const sync = vi.spyOn(
+        service.app.get(CrmOfficeHolderService),
+        'syncElectedOffice',
+      )
+
+      const result = await service.client.put(
+        `/v1/elected-office/${created.data.id}/district`,
+        { state: 'CA', L2DistrictType: 'CITY', L2DistrictName: 'OAKLAND' },
+        { headers: { Authorization: 'Bearer mt_test' } },
+      )
+
+      expect(result.status).toBe(200)
+      expect(sync).toHaveBeenCalledWith(created.data.id)
     })
   })
 })

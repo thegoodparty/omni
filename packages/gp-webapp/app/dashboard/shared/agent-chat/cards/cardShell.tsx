@@ -44,6 +44,27 @@ const ROW_CLASS = cn(
   'flex w-full max-w-md items-center gap-3 text-left no-underline',
 )
 
+// Wraps rather than truncates at every width: a proposal's line ("Text 10,000
+// of 53,779: 5,000 now, 5,000 two weeks later") is only useful read whole.
+const RowText = ({
+  title,
+  subtitle,
+  className,
+}: {
+  title: string
+  subtitle?: string
+  className?: string
+}) => (
+  <span className={cn('flex min-w-0 flex-1 flex-col', className)}>
+    <span className="text-foreground text-sm font-medium">{title}</span>
+    {subtitle ? (
+      <span className="text-muted-foreground text-sm leading-6">
+        {subtitle}
+      </span>
+    ) : null}
+  </span>
+)
+
 const RowContent = ({
   title,
   subtitle,
@@ -54,16 +75,7 @@ const RowContent = ({
   trailing?: ReactNode
 }) => (
   <>
-    <span className="flex min-w-0 flex-1 flex-col">
-      <span className="text-foreground truncate text-sm font-medium">
-        {title}
-      </span>
-      {subtitle ? (
-        <span className="text-muted-foreground truncate text-sm leading-6">
-          {subtitle}
-        </span>
-      ) : null}
-    </span>
+    <RowText title={title} subtitle={subtitle} />
     {trailing}
   </>
 )
@@ -117,18 +129,49 @@ export const CompactCardLink = ({
   </Link>
 )
 
-/** A row whose action is its own control, or that has none. */
+/**
+ * A row whose action is its own control, or that has none. The card is its
+ * own container: under `@sm` (24rem of card), as on a phone's chat column,
+ * the button drops below the text so the text keeps the card's full width.
+ */
 export const CompactCardStatic = ({
   title,
   subtitle,
   action,
+  body,
+  footer,
 }: {
   title: string
   subtitle?: string
   action?: ReactNode
+  // Content under the title row, such as a drafted message.
+  body?: ReactNode
+  // A bordered action row across the card's full width, under everything.
+  footer?: ReactNode
 }) => (
-  <div className={ROW_CLASS}>
-    <RowContent title={title} subtitle={subtitle} trailing={action} />
+  <div
+    className={cn(OPTION_CARD_CLASS, '@container w-full max-w-md text-left')}
+  >
+    <div
+      data-testid="compact-card-static-layout"
+      className="flex flex-col items-start gap-3 @sm:flex-row @sm:items-center"
+    >
+      <RowText
+        title={title}
+        subtitle={subtitle}
+        className="self-stretch @sm:self-auto"
+      />
+      {action}
+    </div>
+    {body}
+    {footer ? (
+      <div
+        data-testid="compact-card-footer"
+        className="border-border -mx-4 mt-3 -mb-4 flex flex-col gap-2 border-t px-4 py-3 @sm:flex-row @sm:justify-end"
+      >
+        {footer}
+      </div>
+    ) : null}
   </div>
 )
 

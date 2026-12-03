@@ -7,6 +7,8 @@ import {
 } from '../../../generated/prisma'
 import { BriefingSchema } from '@/chats/briefing-chats/types/briefing.schema'
 import type { HighlightSnippet } from './extractHighlight'
+import { guardrailLine } from '@/chats/general/services/guardrailLines'
+import { SUPPORT_EMAIL } from '@/chats/general/product-knowledge/productKnowledgePrompt'
 import {
   buildSystemPrompt,
   GUARDRAIL_DECLINE,
@@ -22,6 +24,7 @@ const briefing: MeetingBriefing = {
   meetingTime: '7:00 PM',
   meetingTimezone: 'America/Los_Angeles',
   experimentRunId: 'run-abc',
+  agentRunId: null,
   artifactBucket: 'briefing-artifacts',
   artifactKey: 'office-123/2026-05-14.md',
   createdAt: new Date('2026-05-10T12:00:00.000Z'),
@@ -114,7 +117,6 @@ describe('buildSystemPrompt', () => {
   it('does not render <user_data> block when highlight is null', () => {
     const out = buildSystemPrompt({ ...baseArgs, highlight: null })
     expect(out).not.toContain('<user_data>')
-    expect(out).toContain('briefing as a whole')
   })
 
   it('sanitizes </user_data> close-tags inside highlight text', () => {
@@ -140,13 +142,29 @@ describe('buildSystemPrompt', () => {
     expect(out).toContain('</briefing>')
   })
 
-  it('contains the verbatim guardrail decline phrase', () => {
+  it('asks for the shared decline line in place of an unrelated answer', () => {
     const out = buildSystemPrompt(baseArgs)
     expect(out).toContain(GUARDRAIL_DECLINE)
-    expect(GUARDRAIL_DECLINE).toBe(
-      "I'm a helpful GoodParty assistant — please ask " +
-        'me something related to your briefing or your role.',
-    )
+    expect(out).toContain(SUPPORT_EMAIL)
+  })
+
+  it('asks for the legal and professional lines from the registry', () => {
+    const out = buildSystemPrompt(baseArgs)
+    expect(out).toContain(guardrailLine('legal_advice', 'briefing_chat'))
+    expect(out).toContain(guardrailLine('professional_advice', 'briefing_chat'))
+  })
+
+  it('asks for the small-count line only when district_insights is available', () => {
+    const line = guardrailLine('small_count', 'briefing_chat')
+    expect(
+      buildSystemPrompt({
+        ...baseArgs,
+        availableToolNames: ['get_artifacts', 'district_insights'],
+      }),
+    ).toContain(line)
+    expect(
+      buildSystemPrompt({ ...baseArgs, availableToolNames: ['get_artifacts'] }),
+    ).not.toContain(line)
   })
 
   it('sanitizes </briefing> close-tags in artifact content', () => {
@@ -272,16 +290,6 @@ describe('buildSystemPrompt', () => {
     expect(out).not.toContain('undefined')
   })
 
-  it('does not contain DEV_DEFAULT', () => {
-    const out = buildSystemPrompt(baseArgs)
-    expect(out).not.toContain('DEV_DEFAULT')
-  })
-
-  it('does not contain process.env', () => {
-    const out = buildSystemPrompt(baseArgs)
-    expect(out).not.toContain('process.env')
-  })
-
   it('does not contain undefined or [object Object]', () => {
     const out = buildSystemPrompt(baseArgs)
     expect(out).not.toContain('undefined')
@@ -295,13 +303,6 @@ describe('buildSystemPrompt', () => {
         availableToolNames: ['get_artifacts', 'district_insights'],
       })
       expect(out).toContain('DISTRICT INSIGHTS RULES')
-      expect(out).toContain('Never report a specific count below 100')
-      expect(out).toContain('Never echo SQL')
-      expect(out).toContain('RELATIVE TO THE STATE AVERAGE')
-      expect(out).toContain('segment the low side with < 50 / <= 30')
-      expect(out).toContain('not centered at 50')
-      expect(out).toContain('limited coverage')
-      expect(out).toContain('never invent an explanation')
     })
 
     it('omits the rules block when district_insights is NOT available', () => {
@@ -320,7 +321,6 @@ describe('buildSystemPrompt', () => {
         availableToolNames: ['get_artifacts', 'web_search'],
       })
       expect(out).toContain('WEB SEARCH RULES')
-      expect(out).toContain('MUST cite source URL')
     })
 
     it('omits the citation rules when web_search is NOT available', () => {

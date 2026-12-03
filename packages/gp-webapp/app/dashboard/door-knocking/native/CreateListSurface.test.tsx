@@ -6,6 +6,7 @@ import type {
   SegmentResponse,
   SupportStatusRollup,
 } from 'app/dashboard/contacts/crm/shared/contacts-types'
+import type { ProposalLink } from '@goodparty_org/contracts'
 import type { CreateFlowStep } from './createFlow/CreateListFlow'
 import type { PolygonRing } from './VoterMapCanvas'
 import CreateListSurface, {
@@ -24,6 +25,7 @@ const flowProps: {
     audienceEmpty: boolean
     savedLists: { id: number; name: string; households: number | null }[]
     allContactsHouseholds: number | null
+    proposalLink?: ProposalLink
   } | null
 } = { current: null }
 vi.mock('./createFlow/CreateListFlow', () => ({
@@ -385,6 +387,32 @@ describe('CreateListSurface seam', () => {
     expect(audienceCalls.bodies[0]).not.toHaveProperty('geoPoly')
   })
 
+  // A list whose only criterion is an import: the boolean draft holds just a
+  // mark, so without the ids on the wire the preview counts the whole ring
+  // and an undone import is never caught before the create refuses it.
+  it('sends an imported-in list’s uploads to the preview and the audience check', async () => {
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [{ id: 4, name: 'Town hall signups', contactUploadIds: ['u-1'] }],
+    })
+    mockAudienceCheck(true)
+
+    render(surface())
+    await waitFor(() => expect(flowProps.current?.savedLists).toHaveLength(1))
+
+    fireEvent.click(screen.getByRole('button', { name: 'pick list 4' }))
+    await waitFor(() => expect(flowProps.current?.audienceEmpty).toBe(true))
+    expect(audienceCalls.bodies[0]?.filters).toMatchObject({
+      contactUploadIds: ['u-1'],
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'show addresses' }))
+    await waitFor(() => expect(previewCalls.count).toBe(1))
+    expect(previewCalls.bodies[0]?.filters).toMatchObject({
+      contactUploadIds: ['u-1'],
+    })
+  })
+
   // A draft carrying none of the three id-resolving criteria cannot come back
   // empty, so the round trip's answer is known before it is made.
   it('asks nothing for a draft that cannot resolve to nobody', async () => {
@@ -460,6 +488,18 @@ describe('CreateListSurface seam', () => {
   // from. Both reads are the page's own query keys, which is the point: the
   // saved lists are already warm and the pack is emphatically not this
   // surface's to fetch.
+  it('hands a chat card’s link to the flow that creates the walk', async () => {
+    const proposalLink = {
+      proposalKey: '3f6c1b2a-8d4e-5f70-9a1b-2c3d4e5f6a7b',
+      priorityId: 'priority-7',
+    }
+    render(surface({ proposalLink }))
+
+    await waitFor(() =>
+      expect(flowProps.current?.proposalLink).toEqual(proposalLink),
+    )
+  })
+
   it('counts the saved lists off the pack the page already holds', async () => {
     api.mock('GET /v1/voters/voter-file/filters', {
       status: 200,

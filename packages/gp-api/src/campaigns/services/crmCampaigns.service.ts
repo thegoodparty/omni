@@ -9,7 +9,6 @@ import {
 import { HubspotService } from '../../crm/hubspot.service'
 import { AssociationLabelsService } from '../../crm/associationLabels.service'
 import { CampaignsService } from './campaigns.service'
-import { SlackService } from '../../vendors/slack/services/slack.service'
 import { Campaign, Prisma, User } from '../../generated/prisma'
 import { getUserFullName, isTestUser } from '../../users/util/users.util'
 import { formatDateForCRM } from '../../crm/util/cms.util'
@@ -20,7 +19,6 @@ import {
   AssociationSpecAssociationCategoryEnum,
 } from '@hubspot/api-client/lib/codegen/crm/associations/v4/models/AssociationSpec'
 import { AssociationTypes } from '@hubspot/api-client'
-import { AiChatService } from '../ai/chat/aiChat.service'
 import { OrganizationsService } from '../../organizations/services/organizations.service'
 import { VoterFileDownloadAccessService } from '../../shared/services/voterFileDownloadAccess.service'
 import {
@@ -29,10 +27,28 @@ import {
 } from 'src/crm/schemas/CRMCompanyProperties.schema'
 import { filterPropertiesForUpdate } from '../util/crmCompanyProperties.util'
 import { WrapperType } from 'src/shared/types/utility.types'
-import { CampaignCreatedBy, OnboardingStep } from '@goodparty_org/contracts'
+import {
+  CampaignCreatedBy,
+  OnboardingStep,
+  planEndsAt,
+} from '@goodparty_org/contracts'
 import { PinoLogger } from 'nestjs-pino'
+import { chunk, uniq } from 'es-toolkit'
 
 const HUBSPOT_COMPANY_PROPERTIES = Object.values(HubSpot.IncomingProperty)
+
+// HubSpot's batch read cap per request.
+const COMPANY_BATCH_READ_SIZE = 100
+const OWNER_PAGE_SIZE = 500
+const HUBSPOT_ID = /^\d+$/
+
+const formatOwnerName = ({
+  firstName,
+  lastName,
+}: {
+  firstName?: string
+  lastName?: string
+}) => `${firstName ? `${firstName} ` : ''}${lastName ? lastName : ''}`
 
 @Injectable()
 export class CrmCampaignsService {
@@ -46,9 +62,7 @@ export class CrmCampaignsService {
     @Inject(forwardRef(() => CrmUsersService))
     private readonly crmUsers: WrapperType<CrmUsersService>,
     private readonly organizations: OrganizationsService,
-    private readonly aiChat: AiChatService,
     private readonly voterFile: VoterFileDownloadAccessService,
-    private readonly slack: SlackService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(this.constructor.name)
@@ -61,12 +75,7 @@ export class CrmCampaignsService {
         HUBSPOT_COMPANY_PROPERTIES,
       )
     } catch (error) {
-      const message = 'hubspot error - get-company-by-id'
-      this.logger.error({ error }, message)
-      await this.slack.errorMessage({
-        message,
-        error,
-      })
+      this.logger.error({ error }, 'hubspot error - get-company-by-id')
       return undefined
     }
   }
@@ -77,12 +86,7 @@ export class CrmCampaignsService {
         companyOwnerId,
       )
     } catch (error) {
-      const message = 'hubspot error - get-company-owner'
-      this.logger.error({ error }, message)
-      await this.slack.errorMessage({
-        message,
-        error,
-      })
+      this.logger.error({ error }, 'hubspot error - get-company-owner')
       return undefined
     }
   }
@@ -93,12 +97,12 @@ export class CrmCampaignsService {
       this.logger.error('no properties found for crm company')
       return
     }
+    const ownerId = crmCompany.properties.hubspot_owner_id
+    if (!ownerId || !HUBSPOT_ID.test(ownerId)) {
+      return undefined
+    }
     try {
-      return await this.getCompanyOwner(
-        // HubSpot SDK types are loosely typed — properties bag is Record<string, string>
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-        parseInt(crmCompany?.properties?.hubspot_owner_id as string),
-      )
+      return await this.getCompanyOwner(parseInt(ownerId))
     } catch (e) {
       this.logger.error({ e }, 'error getting crm company owner')
       return undefined
@@ -108,9 +112,97 @@ export class CrmCampaignsService {
   async getCrmCompanyOwnerName(crmCompanyId: string) {
     const crmCompanyOwner = await this.getCrmCompanyOwner(crmCompanyId)
 
-    const { firstName, lastName } = crmCompanyOwner || {}
+    return formatOwnerName(crmCompanyOwner || {})
+  }
 
-    return `${firstName ? `${firstName} ` : ''}${lastName ? lastName : ''}`
+  // Batched for HubSpot's 190 requests / 10s limit: a page of companies
+  // costs one call per 100 plus the owner directory, not two per company.
+  // A key PRESENT means that id's read succeeded: the owner's name, or null
+  // when the company has no owner, the owner is not in the directory, or
+  // the company is gone. A key ABSENT means its read failed and the caller
+  // must not treat it as ownerless. Rejects only when the whole read fails.
+  async getCrmCompanyOwnerNames(
+    hubspotIds: string[],
+  ): Promise<Map<string, string | null>> {
+    const ids = uniq(hubspotIds)
+    const names = new Map<string, string | null>()
+    if (!this.hubspot.isConfigured) {
+      for (const id of ids) names.set(id, null)
+      return names
+    }
+    // A malformed id would 400 the whole batch of 100 it rides in.
+    for (const id of ids) {
+      if (!HUBSPOT_ID.test(id)) names.set(id, null)
+    }
+    const readable = ids.filter((id) => HUBSPOT_ID.test(id))
+    if (readable.length === 0) return names
+
+    const [ownerNames, ...ownerIdChunks] = await Promise.all([
+      this.getOwnerDirectory(),
+      ...chunk(readable, COMPANY_BATCH_READ_SIZE).map((idChunk) =>
+        this.getCompanyOwnerIds(idChunk),
+      ),
+    ])
+    for (const ownerIds of ownerIdChunks) {
+      for (const [companyId, ownerId] of ownerIds ?? []) {
+        names.set(companyId, ownerId ? (ownerNames.get(ownerId) ?? null) : null)
+      }
+    }
+    return names
+  }
+
+  // Null when the batch read failed, so its ids stay absent upstream.
+  private async getCompanyOwnerIds(
+    ids: string[],
+  ): Promise<Map<string, string | null> | null> {
+    let results: SimplePublicObject[]
+    try {
+      const response = await this.hubspot.client.crm.companies.batchApi.read({
+        inputs: ids.map((id) => ({ id })),
+        properties: ['hubspot_owner_id', 'hs_merged_object_ids'],
+        propertiesWithHistory: [],
+      })
+      results = response.results
+    } catch (err) {
+      this.logger.warn(
+        { err, companyCount: ids.length },
+        'HubSpot company batch read failed',
+      )
+      return null
+    }
+    const requested = new Set(ids)
+    const ownerIds = new Map<string, string | null>()
+    for (const { id, properties } of results) {
+      const ownerId = properties.hubspot_owner_id || null
+      // A merged-away id answers with the surviving record under its own
+      // id; the id we asked for is only in hs_merged_object_ids.
+      const mergedIds = properties.hs_merged_object_ids?.split(';') ?? []
+      for (const resolvedId of [id, ...mergedIds]) {
+        if (requested.has(resolvedId)) ownerIds.set(resolvedId, ownerId)
+      }
+    }
+    // Absent from a successful batch: not found or deleted, so ownerless.
+    for (const id of ids) {
+      if (!ownerIds.has(id)) ownerIds.set(id, null)
+    }
+    return ownerIds
+  }
+
+  private async getOwnerDirectory(): Promise<Map<string, string | null>> {
+    const names = new Map<string, string | null>()
+    let after: string | undefined
+    do {
+      const page = await this.hubspot.client.crm.owners.ownersApi.getPage(
+        undefined,
+        after,
+        OWNER_PAGE_SIZE,
+      )
+      for (const owner of page.results) {
+        names.set(owner.id, formatOwnerName(owner).trim() || null)
+      }
+      after = page.paging?.next?.after
+    } while (after)
+    return names
   }
 
   private async createCompany(companyObj: CRMCompanyProperties) {
@@ -121,16 +213,14 @@ export class CrmCampaignsService {
       })
     } catch (error) {
       this.logger.error({ error }, 'error creating company')
-      await this.slack.errorMessage({
-        message: `Error creating company for ${companyObj.candidate_name} in hubspot`,
-        error,
-      })
+      return
     }
 
     if (!crmCompany) {
-      await this.slack.errorMessage({
-        message: `Error creating company for ${companyObj.candidate_name} in hubspot. No response from hubspot.`,
-      })
+      this.logger.error(
+        { candidateName: companyObj.candidate_name },
+        'error creating company: no response from hubspot',
+      )
       return
     }
 
@@ -153,13 +243,11 @@ export class CrmCampaignsService {
         },
       )
     } catch (e) {
-      const { candidate_name: name } = crmCompanyProperties
-      this.logger.error({ e }, 'error updating crm')
       if (e instanceof ApiException && e.code === 404) {
-        await this.slack.errorMessage({
-          message: `Could not find hubspot company for ${name} with hubspotId ${hubspotId}`,
-          error: e,
-        })
+        this.logger.warn(
+          { hubspotId },
+          'hubspot company not found, clearing the stale hubspotId',
+        )
 
         const campaign = await this.campaigns.findByHubspotId(hubspotId)
 
@@ -170,10 +258,7 @@ export class CrmCampaignsService {
             },
           }))
       } else {
-        await this.slack.errorMessage({
-          message: `Error updating company for ${name} with existing hubspotId: ${hubspotId} in hubspot`,
-          error: e,
-        })
+        this.logger.error({ e, hubspotId }, 'error updating crm')
       }
       return
     }
@@ -183,23 +268,18 @@ export class CrmCampaignsService {
   private async calculateCRMCompanyProperties(campaign: Campaign) {
     const {
       data: campaignData,
-      aiContent,
       details: campaignDetails,
       isActive,
       isPro,
-      userId,
       id: campaignId,
     } = campaign || {}
     // These lookups are independent, so fetch them concurrently. The org
     // district/ballot-level and position-name context share the same org row
     // and election-api position, so a single combined resolver deduplicates
     // what were previously two round-trips each re-fetching the same data.
-    const [userResult, aiChatCount, liveMetrics, orgContext, tcrCompliance] =
+    const [userResult, liveMetrics, orgContext, tcrCompliance] =
       await Promise.all([
         this.users.findByCampaign(campaign),
-        userId
-          ? this.aiChat.count({ where: { userId, campaignId } })
-          : Promise.resolve(0),
         this.campaigns.fetchLiveRaceTargetMetrics(campaign),
         campaign.organizationSlug
           ? this.organizations.getCrmCompanyOrgContextByOrgSlug(
@@ -330,6 +410,15 @@ export class CrmCampaignsService {
       pro_candidate: isPro ? HubSpot.ProCandidate.YES : HubSpot.ProCandidate.NO,
       pro_subscription_status: proSubscriptionStatus,
       pro_upgrade_date: isProUpdatedAtMs,
+      win_plan: campaign.planEndedAt ? 'free' : campaign.plan,
+      win_plan_pricing_model:
+        campaign.planEndedAt || campaign.plan === 'free'
+          ? ''
+          : (campaign.planPricingModel ?? ''),
+      win_plan_ends_at:
+        campaign.planEndedAt || campaign.plan === 'free'
+          ? ''
+          : (formatDateForCRM(planEndsAt(campaign)?.getTime()) ?? ''),
       running: runForOffice ? HubSpot.Running.YES : HubSpot.Running.NO,
 
       // 10DLC compliance filing details
@@ -360,8 +449,6 @@ export class CrmCampaignsService {
       last_portal_visit: lastPortalVisit,
       last_step: isActive ? OnboardingStep.complete : String(currentStep ?? ''),
       last_step_date: lastStepDateMs,
-      campaign_assistant_chats: aiChatCount,
-      my_content_pieces_created: aiContent ? Object.keys(aiContent).length : 0,
       product_sessions: sessionCount,
       voter_files_created: campaignData?.customVoterFiles?.length,
       voter_data_adoption: canDownloadVoterFile
@@ -390,10 +477,6 @@ export class CrmCampaignsService {
         },
         msg,
       )
-      await this.slack.errorMessage({
-        message: msg,
-        error: validated.error,
-      })
       return null
     }
 
@@ -474,17 +557,25 @@ export class CrmCampaignsService {
 
     const user = await this.users.findByCampaign(campaign)
     if (!user) {
-      const message = `No user found for campaign ${campaignId}`
-      this.logger.error(message)
-      await this.slack.errorMessage({
-        message,
-      })
+      this.logger.error(`No user found for campaign ${campaignId}`)
       return
     }
     if (isTestUser({ email: user.email })) {
       this.logger.debug(
         { campaignId, email: user.email },
         'skipping HubSpot company sync for a test campaign',
+      )
+      return
+    }
+
+    const org = await this.organizations.findUnique({
+      where: { slug: campaign.organizationSlug },
+      select: { testModeCreatedAt: true },
+    })
+    if (org?.testModeCreatedAt) {
+      this.logger.debug(
+        { campaignId },
+        'skipping HubSpot company sync for a test-mode organization',
       )
       return
     }
@@ -518,11 +609,7 @@ export class CrmCampaignsService {
     let { hubspotId: crmContactId } = metaData || {}
 
     if (!crmContactId) {
-      const message = `No hubspot id found for user ${userId}`
-      this.logger.debug(message)
-      await this.slack.errorMessage({
-        message,
-      })
+      this.logger.debug(`No hubspot id found for user ${userId}`)
       try {
         const crmContact = await this.crmUsers.trackUserUpdate(campaign.userId)
         crmContactId = crmContact?.id
@@ -562,12 +649,10 @@ export class CrmCampaignsService {
     try {
       await this.associateCompanyWithContact(crmContactId, crmCompanyId)
     } catch (e) {
-      const message = `Error associating user ${userId}. hubspot id: ${crmContactId} to campaign ${campaign.id} in hubspot`
-      this.logger.error({ e }, message)
-      await this.slack.errorMessage({
-        message,
-        error: e,
-      })
+      this.logger.error(
+        { e },
+        `Error associating user ${userId}. hubspot id: ${crmContactId} to campaign ${campaign.id} in hubspot`,
+      )
     }
 
     return crmCompanyId
@@ -588,11 +673,7 @@ export class CrmCampaignsService {
         updated++
       } catch (error) {
         failures.push(campaignId)
-        this.logger.error({ error }, 'error updating campaign')
-        await this.slack.errorMessage({
-          message: `Error updating campaign ${campaignId} in hubspot`,
-          error,
-        })
+        this.logger.error({ error, campaignId }, 'error updating campaign')
       }
     }
 
@@ -754,11 +835,10 @@ export class CrmCampaignsService {
       this.logger.info(`Batch completed: ${updatedCount} companies updated`)
       return updatedCount
     } catch (error) {
-      this.logger.error({ error }, 'Error updating batch in HubSpot:')
-      await this.slack.errorMessage({
-        message: `Error updating batch of ${companyUpdateObjects.length} companies in HubSpot`,
-        error,
-      })
+      this.logger.error(
+        { error, companyCount: companyUpdateObjects.length },
+        'Error updating batch in HubSpot:',
+      )
       return 0
     }
   }

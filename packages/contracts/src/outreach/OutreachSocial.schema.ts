@@ -1,23 +1,34 @@
 import { z } from 'zod'
 import {
+  DoorKnockingPurposeSchema,
   OutreachStatusSchema,
   OutreachTypeSchema,
+  VotedStatusSchema,
   SocialAssetKindSchema,
   SocialAssetPlatformSchema,
+  SupportStatusRollupSchema,
   type SocialAssetKind,
   type SocialAssetPlatform,
 } from '../generated/enums'
 import { zCoerceDate } from '../shared/Date.schema'
+import { PollDraftStateSchema } from './ServePoll.schema'
 import { ProposalLinkSchema } from '../chats/ChatCard.schema'
 import { PhoneBankingOutreachDetailSchema } from '../phoneBanking/PhoneBankingList.schema'
+import {
+  PHONE_BANKING_CREATE_SCRIPT_MAX_LENGTH,
+  PHONE_BANKING_MAX_SHEET_COUNT,
+} from '../phoneBanking/PhoneBankingCreate.schema'
+import { COMMUNITY_INPUT_QUESTION_MAX_LENGTH } from './OutreachPurpose.schema'
+import { ProposalEventSchema } from './OutreachEvent.schema'
 import { DoorKnockingOutreachDetailSchema } from '../doorKnocking/DoorKnockingTurf.schema'
 import { OutreachRobocallDetailSchema } from './RobocallPurchase.schema'
-import { OUTREACH_PURPOSE_VALUES } from './OutreachPurpose.schema'
+import { DOOR_KNOCKING_TALKING_POINTS_MAX_LENGTH } from './DoorKnockingTalkingPoints.schema'
+import { BROADCAST_OUTREACH_PURPOSE_VALUES } from './OutreachPurpose.schema'
 
-// Social shares the canonical outreach vocabulary (OutreachPurpose.schema.ts)
-// plus its own extra `issue_update` value.
+// Social shares the canonical outreach vocabulary (OutreachPurpose.schema.ts),
+// less the purpose that asks a question, plus its own extra `issue_update`.
 export const SOCIAL_PURPOSE_VALUES = [
-  ...OUTREACH_PURPOSE_VALUES,
+  ...BROADCAST_OUTREACH_PURPOSE_VALUES,
   'issue_update',
 ] as const
 export const SocialPurposeSchema = z.enum(SOCIAL_PURPOSE_VALUES)
@@ -174,6 +185,13 @@ export const SocialSaveRequestSchema = z.object({
   purpose: SocialPurposeSchema,
   draftMessage: z.string().min(1).max(SOCIAL_DRAFT_MESSAGE_MAX_LENGTH),
   assets: z.array(SocialAssetSchema).min(1).max(6),
+  // The campaign-plan task the flow was opened from. Stored on the outreach
+  // so the task list can mark that task done.
+  trackerTaskId: z.string().min(1).optional(),
+  // The Campaign Manager card this post was started from, key alone.
+  proposalKey: z.string().uuid().optional(),
+  // The saved draft this post was finished from; deleted once it saves.
+  sourceDraftOutreachId: z.number().int().positive().optional(),
 })
 export type SocialSaveRequest = z.infer<typeof SocialSaveRequestSchema>
 
@@ -207,6 +225,7 @@ export const ServeSocialSaveRequestSchema = z
     purpose: ServeSocialPurposeSchema,
     draftMessage: z.string().min(1).max(SOCIAL_DRAFT_MESSAGE_MAX_LENGTH),
     assets: z.array(SocialAssetSchema).min(1).max(6),
+    sourceDraftOutreachId: z.number().int().positive().optional(),
   })
   .extend(ProposalLinkSchema.shape)
 export type ServeSocialSaveRequest = z.infer<
@@ -219,6 +238,92 @@ export const OutreachSocialDetailSchema = z.object({
   assets: z.array(SocialAssetSchema),
 })
 export type OutreachSocialDetail = z.infer<typeof OutreachSocialDetailSchema>
+
+// Where a saved social or phone banking draft's flow stood, so reopening it
+// lands where the candidate left off. Only the flow that wrote it reads it
+// back; nothing queries it. The draft's name, list and tracker task live on
+// the row's own columns.
+export const SocialDraftStateSchema = z.object({
+  channel: z.literal('social'),
+  step: z.enum(['compose', 'platforms', 'share']),
+  purpose: z.string().min(1).max(64),
+  tone: SocialToneSchema,
+  message: z.string().max(SOCIAL_DRAFT_MESSAGE_MAX_LENGTH),
+  ownWords: z.boolean(),
+  platforms: z.array(SocialAssetPlatformSchema).max(6),
+})
+export type SocialDraftState = z.infer<typeof SocialDraftStateSchema>
+
+export const PhoneBankingDraftStateSchema = z.object({
+  channel: z.literal('phoneBanking'),
+  step: z.enum(['script', 'sheets']),
+  purpose: z.string().min(1).max(64),
+  communityInputQuestion: z
+    .string()
+    .max(COMMUNITY_INPUT_QUESTION_MAX_LENGTH)
+    .optional(),
+  event: ProposalEventSchema.optional(),
+  tone: SocialToneSchema,
+  script: z.string().max(PHONE_BANKING_CREATE_SCRIPT_MAX_LENGTH),
+  ownWords: z.boolean(),
+  instructions: z.string().max(2000),
+  sheetCount: z.number().int().min(1).max(PHONE_BANKING_MAX_SHEET_COUNT),
+})
+export type PhoneBankingDraftState = z.infer<
+  typeof PhoneBankingDraftStateSchema
+>
+
+// A door-knocking draft keeps every turf drawn so far, unbought: no turf row,
+// no route, no list. The page mints the list and creates the turfs only when
+// the candidate presses Create outreach.
+const DoorKnockingDraftTurfSchema = z.object({
+  name: z.string().max(120),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  assigneeId: z.number().int().positive().nullable(),
+  // [lng, lat] corners, open (the create closes the ring). Empty is a turf
+  // whose corners were undone; it keeps its name, colour and canvasser.
+  polygon: z.array(z.tuple([z.number(), z.number()])).max(2000),
+})
+
+export const DoorKnockingDraftStateSchema = z.object({
+  channel: z.literal('doorKnocking'),
+  stage: z.enum(['who', 'details', 'question', 'points', 'name', 'draw']),
+  purpose: DoorKnockingPurposeSchema,
+  communityInputQuestion: z
+    .string()
+    .max(COMMUNITY_INPUT_QUESTION_MAX_LENGTH)
+    .optional(),
+  event: ProposalEventSchema.optional(),
+  // A saved list, or null for every contact. `audiencePicked` tells "all
+  // contacts" apart from "nothing picked yet".
+  savedListId: z.number().int().positive().nullable(),
+  audiencePicked: z.boolean(),
+  // The who step was on its filter builder rather than the list picker.
+  buildingList: z.boolean().optional(),
+  // The who step's pills, and the precinct and voted clauses beside them.
+  filters: z.record(z.string(), z.union([z.boolean(), z.string().max(32)])),
+  precincts: z.array(z.string().max(64)).max(1000),
+  votedStatus: z.array(VotedStatusSchema),
+  // An accepted recommendation's own clauses, which the pills cannot hold.
+  recommendedPrecincts: z.array(z.string().max(64)).max(1000).optional(),
+  recommendedSupportStatus: z.array(SupportStatusRollupSchema).optional(),
+  talkingPoints: z.string().max(DOOR_KNOCKING_TALKING_POINTS_MAX_LENGTH),
+  pointsEdited: z.boolean(),
+  instructions: z.string().max(2000),
+  name: z.string().max(120),
+  turfs: z.array(DoorKnockingDraftTurfSchema).max(50),
+})
+export type DoorKnockingDraftState = z.infer<
+  typeof DoorKnockingDraftStateSchema
+>
+
+export const OutreachDraftStateSchema = z.discriminatedUnion('channel', [
+  SocialDraftStateSchema,
+  PhoneBankingDraftStateSchema,
+  DoorKnockingDraftStateSchema,
+  PollDraftStateSchema,
+])
+export type OutreachDraftState = z.infer<typeof OutreachDraftStateSchema>
 
 export const OutreachDetailSchema = z.object({
   id: z.number(),
@@ -236,6 +341,19 @@ export const OutreachDetailSchema = z.object({
   script: z.string().nullable(),
   message: z.string().nullable(),
   date: zCoerceDate().nullable(),
+  // A paid draft's planned send time; null on everything else. .nullish()
+  // for rows and fixtures that predate the column.
+  plannedSendAt: zCoerceDate().nullish(),
+  // People a draft's list reached when it was saved; null on everything else.
+  plannedRecipientCount: z.number().int().nullish(),
+  // A saved social or phone banking draft's flow; null on everything else.
+  draftState: OutreachDraftStateSchema.nullish(),
+  // The campaign-plan task the outreach was started from, so a reopened
+  // draft still marks it done once finished.
+  trackerTaskId: z.string().nullish(),
+  // The day a text is set to go out (yyyy-MM-dd). A Serve text carries its
+  // day only here, with `date` null. .nullish() for fixtures that omit it.
+  scheduledLocalDate: z.string().nullish(),
   imageUrl: z.string().nullable(),
   voterFileFilterId: z.number().nullable(),
   doorKnockingRouteId: z.number().nullable(),
@@ -252,6 +370,9 @@ export const OutreachDetailSchema = z.object({
   campaignPlanDueDate: z.string().nullable(),
   organizationSlug: z.string().nullable(),
   archivedAt: zCoerceDate().nullable(),
+  // Cents of the campaign's outreach credit held against this send. Optional
+  // so rows and fixtures that predate the column still parse.
+  creditReservedCents: z.number().int().optional(),
   social: OutreachSocialDetailSchema.optional(),
   phoneBanking: PhoneBankingOutreachDetailSchema.optional(),
   // Present only on a nativeDoorKnocking row whose turf still resolves — a
@@ -262,5 +383,8 @@ export const OutreachDetailSchema = z.object({
   // draft has to hand back so the resume can schedule it without recording
   // again.
   robocall: OutreachRobocallDetailSchema.optional(),
+  // A p2p text staff have approved or booked: the candidate can no longer
+  // edit it. Absent on every other channel.
+  isLockedForEdit: z.boolean().optional(),
 })
 export type OutreachDetail = z.infer<typeof OutreachDetailSchema>

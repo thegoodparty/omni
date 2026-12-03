@@ -28,15 +28,21 @@ describe('VoterPackService', () => {
   })
 
   it('builds the pack from the Databricks pack service', async () => {
-    await expect(service.build(request())).resolves.toEqual(Buffer.from('pack'))
+    await expect(service.build(request(), { base: 'voters' })).resolves.toEqual(
+      Buffer.from('pack'),
+    )
     expect(build).toHaveBeenCalledTimes(1)
   })
 
   it('logs the read under the dk-pack op and the request district', async () => {
-    await service.build(request())
+    await service.build(request(), { base: 'voters' })
 
     expect(measure).toHaveBeenCalledWith(
-      expect.objectContaining({ op: 'dk-pack', districtId: DISTRICT_ID }),
+      expect.objectContaining({
+        op: 'dk-pack',
+        districtId: DISTRICT_ID,
+        dataset: { base: 'voters' },
+      }),
     )
   })
 
@@ -45,21 +51,12 @@ describe('VoterPackService', () => {
   // district, so it must reach the arm that does the reading.
   it('forwards the abort signal', async () => {
     const controller = new AbortController()
-    await service.build(request(), controller.signal)
+    await service.build(request(), { base: 'voters' }, controller.signal)
 
     expect(build).toHaveBeenCalledWith(
       expect.objectContaining({ districtId: DISTRICT_ID }),
+      { base: 'voters' },
       controller.signal,
-    )
-  })
-
-  // Voter data has one store, so there is nothing to fall back to and a
-  // failure must surface rather than resolve to a partial pack.
-  it('propagates a failure from the pack build', async () => {
-    build.mockRejectedValue(new Error('warehouse unavailable'))
-
-    await expect(service.build(request())).rejects.toThrow(
-      'warehouse unavailable',
     )
   })
 })

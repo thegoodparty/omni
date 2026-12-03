@@ -7,6 +7,7 @@ import {
   isCheckAnswered,
   openListenBefore,
   PRIORITY_STATUS_VERSION,
+  PRIORITY_STEP_IDS,
   PRIORITY_STEP_LABELS,
   PriorityCheckSideSchema,
   PriorityStatusSchema,
@@ -23,6 +24,13 @@ import {
 } from '@goodparty_org/contracts'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import { OutreachStatus } from 'src/generated/prisma'
+import { AnalyticsService } from '@/analytics/analytics.service'
+import {
+  EVENTS,
+  type SegmentTrackEventProperties,
+} from 'src/vendors/segment/segment.types'
+import { trackForOffice } from '../util/priorityAnalytics.util'
+import { isUndrawnSample } from '../util/roundTwo.util'
 import type { LlmStreamTool, LlmTool } from '@/llm/services/llm.service'
 import {
   RecordCheckReminderInputSchema,
@@ -32,6 +40,53 @@ import {
 } from '../schemas/priorityStatus.schema'
 
 const STEP_STATE = PriorityStepStateSchema.enum
+
+// Most step ids are ordinary words ("plan", "options"), so a bare match would
+// reject good sentences. These catch the id used as a name for the step:
+// "listen_problem", "the define step", "so define can be settled".
+const STEP_ID_PATTERNS = PRIORITY_STEP_IDS.flatMap((id) => [
+  new RegExp(`\\b${id}\\s+step\\b`, 'i'),
+  new RegExp(`\\b${id}\\b(?:\\s+\\w+){0,3}\\s+settled\\b`, 'i'),
+  new RegExp(`\\bsettle[sd]?\\s+(?:the\\s+)?${id}\\b`, 'i'),
+  ...(id.includes('_') ? [new RegExp(`\\b${id}\\b`, 'i')] : []),
+])
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// The rail and the home cards show nextAction to the official, so it has to
+// read as advice to them: no third-person name, no internal step id.
+export const nextActionProblem = (
+  nextAction: string,
+  names: (string | null | undefined)[],
+): 'name' | 'step_id' | null => {
+  // A name that is also a word ("Will", "Mark", "Grant") opens plenty of good
+  // sentences, so a leading match followed by a lowercase word is grammar.
+  const named = names.some((name) => {
+    const trimmed = name?.trim()
+    if (trimmed === undefined || trimmed.length < 2) return false
+    const escaped = escapeRegExp(trimmed)
+    return (
+      new RegExp(`(?<!^)\\b${escaped}\\b`).test(nextAction) ||
+      new RegExp(`^${escaped}\\b(?!\\s+[a-z])`).test(nextAction)
+    )
+  })
+  if (named) return 'name'
+  if (STEP_ID_PATTERNS.some((pattern) => pattern.test(nextAction))) {
+    return 'step_id'
+  }
+  return null
+}
+
+// nextAction as the official may see it. One stored before the write guard
+// existed can still name them or a step, so reads drop it the same way.
+export const shownNextAction = (
+  nextAction: string | null,
+  names: (string | null | undefined)[],
+): string | null =>
+  nextAction !== null && nextActionProblem(nextAction, names) === null
+    ? nextAction
+    : null
 
 // A merged check is always a fresh object with a fresh updatedAt, so only its
 // content says whether anything changed.
@@ -156,10 +211,11 @@ const refusalFor = (
   if (closesUnheard !== undefined) {
     const gate = PRIORITY_LISTEN_GATES[closesUnheard.id]!
     return (
-      `${PRIORITY_STEP_LABELS[closesUnheard.id]} stays open until ` +
-      `constituents have answered the check on ${PRIORITY_STEP_LABELS[gate]}` +
-      ', or the official decides not to ask. Leave it open with a caveat ' +
-      'naming who you are waiting on, and keep working.'
+      `${PRIORITY_STEP_LABELS[closesUnheard.id]} waits on what ` +
+      `constituents say about ${PRIORITY_STEP_LABELS[gate]}, and they have ` +
+      'not answered yet. It stays open until they do, or the official ' +
+      'decides not to ask. Leave it open with a caveat naming who you are ' +
+      'waiting on, and keep working.'
     )
   }
   const afterUpdate = current.steps.map((step) => ({
@@ -175,13 +231,37 @@ const refusalFor = (
   if (settlesPastListening !== undefined) {
     const listen = openListenBefore(afterUpdate, settlesPastListening.id)!
     return (
-      `You can work on ${PRIORITY_STEP_LABELS[settlesPastListening.id]} ` +
-      `now, but it cannot be done until ${PRIORITY_STEP_LABELS[listen]} ` +
-      'closes, because it rests on what people have not said yet. Keep it ' +
-      'active, and say plainly what it is waiting on.'
+      `${PRIORITY_STEP_LABELS[settlesPastListening.id]} waits on what ` +
+      'constituents say, and they have not answered yet, so it cannot be ' +
+      `done until ${PRIORITY_STEP_LABELS[listen]} closes. You can keep ` +
+      'working on it: keep it active, and say plainly what it is waiting on.'
     )
   }
   return null
+}
+
+// A refused call writes nothing, and the model has to know that, so the
+// result says which steps stayed where they were and how to tell the
+// official. Left to itself it explained the refusal as "the system".
+const refusalResult = (
+  current: PriorityStatus,
+  update: UpdatePriorityStatusInput,
+  reason: string,
+): { error: string } => {
+  const moves = update.steps.filter(
+    (patch) =>
+      current.steps.find((step) => step.id === patch.id)?.state !== patch.state,
+  )
+  const unmoved = (moves.length > 0 ? moves : update.steps).map(
+    (patch) => PRIORITY_STEP_LABELS[patch.id],
+  )
+  return {
+    error:
+      `Nothing was recorded. These did not move: ${unmoved.join(', ')}. ` +
+      `${reason} When you tell the official, say it in their terms, like ` +
+      '"the plan waits on what residents say", never how the app or a ' +
+      'system works.',
+  }
 }
 
 // A gate settled in this call with no check yet: the tool result reminds the
@@ -269,12 +349,103 @@ export interface PriorityStatusResult {
 // it; anything else writing them reintroduces that drift.
 @Injectable()
 export class PriorityStatusService extends createPrismaBase(MODELS.Priority) {
+  constructor(private readonly analytics: AnalyticsService) {
+    super()
+  }
+
+  // One event per step or check side whose state moved, so a funnel can count
+  // how far priorities get and where checks stall. Summary-only edits and a
+  // deferral raised again leave the state alone and fire nothing.
+  private async trackStatusChanges(
+    priorityId: string,
+    before: PriorityStatus,
+    after: PriorityStatus,
+    trigger: 'agent' | 'send' | 'reminder',
+    extra: SegmentTrackEventProperties = {},
+  ): Promise<void> {
+    const base = { priorityId, trigger, ...extra }
+    const events: [string, SegmentTrackEventProperties][] = []
+    after.steps.forEach((step, index) => {
+      const prior = before.steps.find((candidate) => candidate.id === step.id)
+      if (prior?.state !== step.state) {
+        events.push([
+          EVENTS.Priorities.StepStateChanged,
+          {
+            ...base,
+            stepId: step.id,
+            stepNumber: index + 1,
+            fromState: prior?.state ?? null,
+            toState: step.state,
+          },
+        ])
+      }
+      const sides = [
+        ['main', prior?.check?.state, step.check?.state],
+        [
+          'contrast',
+          prior?.check?.contrast?.state,
+          step.check?.contrast?.state,
+        ],
+      ] as const
+      for (const [side, fromState, toState] of sides) {
+        if (toState === undefined || fromState === toState) continue
+        events.push([
+          EVENTS.Priorities.CheckStateChanged,
+          {
+            ...base,
+            stepId: step.id,
+            side,
+            fromState: fromState ?? null,
+            toState,
+          },
+        ])
+      }
+    })
+    const allSettled = (status: PriorityStatus) =>
+      status.steps.every((step) => step.state === STEP_STATE.settled)
+    if (!allSettled(before) && allSettled(after)) {
+      events.push([EVENTS.Priorities.PlanCompleted, base])
+    }
+    await trackForOffice(
+      this.client,
+      this.analytics,
+      { priorities: { some: { id: priorityId } } },
+      events,
+    )
+  }
+
   async read(priorityId: string): Promise<PriorityStatus> {
     const row = await this.model.findUnique({
       where: { id: priorityId },
       select: { status: true },
     })
     return parsePriorityStatus(row?.status)
+  }
+
+  private async officialNextAction(
+    priorityId: string,
+    nextAction: string | null,
+  ): Promise<string | null> {
+    if (nextAction === null) return null
+    const row = await this.model.findUnique({
+      where: { id: priorityId },
+      select: {
+        electedOffice: {
+          select: { user: { select: { firstName: true, lastName: true } } },
+        },
+      },
+    })
+    const user = row?.electedOffice.user
+    const problem = nextActionProblem(nextAction, [
+      user?.firstName,
+      user?.lastName,
+    ])
+    if (problem === null) return nextAction
+    this.logger.warn(
+      { priorityId, problem },
+      'dropped a nextAction not written to the official',
+    )
+    return null
   }
 
   async applyUpdate(
@@ -343,12 +514,16 @@ export class PriorityStatusService extends createPrismaBase(MODELS.Priority) {
       firstInState(STEP_STATE.active) ??
       firstInState(STEP_STATE.stale) ??
       firstInState(STEP_STATE.open)
-    const nextAction = update.nextAction.trim() || null
+    const nextAction = await this.officialNextAction(
+      priorityId,
+      update.nextAction.trim() || null,
+    )
 
     await this.model.update({
       where: { id: priorityId },
       data: { status, currentStep, nextAction },
     })
+    await this.trackStatusChanges(priorityId, current, status, 'agent')
 
     return { status, currentStep, nextAction }
   }
@@ -423,6 +598,7 @@ export class PriorityStatusService extends createPrismaBase(MODELS.Priority) {
       where: { id: args.priorityId },
       data: { status },
     })
+    await this.trackStatusChanges(args.priorityId, current, status, 'reminder')
     return check === undefined ? { error: 'Nothing recorded.' } : { check }
   }
 
@@ -446,8 +622,13 @@ export class PriorityStatusService extends createPrismaBase(MODELS.Priority) {
         priorityId: true,
         priorityStepId: true,
         priorityCheckSide: true,
+        outreachType: true,
+        voterFileFilter: { select: { sampleSize: true, sampledAt: true } },
       },
     })
+    // A round 2 text is paid for long before it goes: its check is out once
+    // its draw hands it off, which is when its list stops being undrawn.
+    if (isUndrawnSample(outreach?.voterFileFilter ?? null)) return
     const stepId = PriorityStepIdSchema.safeParse(outreach?.priorityStepId)
     const side = PriorityCheckSideSchema.safeParse(outreach?.priorityCheckSide)
     if (
@@ -478,6 +659,16 @@ export class PriorityStatusService extends createPrismaBase(MODELS.Priority) {
       where: { id: outreach.priorityId },
       data: { status },
     })
+    await this.trackStatusChanges(
+      outreach.priorityId,
+      current,
+      status,
+      'send',
+      {
+        outreachId,
+        outreachType: outreach.outreachType,
+      },
+    )
   }
 
   // For callers whose send has already committed: the send stands whatever
@@ -546,11 +737,15 @@ export class PriorityStatusService extends createPrismaBase(MODELS.Priority) {
           'and say what changed in caveat. A detail added, a number ' +
           'confirmed, or the topic coming up again is not enough. Always ' +
           'pass nextAction: one short sentence the official could act on ' +
-          'today.',
+          'today, written to them as "you". The app shows it to the ' +
+          'official, so never use their name, he, she or they for them, ' +
+          'or a step id like define. A nextAction with their name or a ' +
+          'step id is dropped.',
         inputSchema: UpdatePriorityStatusInputSchema,
         execute: async (input) => {
-          const refusal = refusalFor(await this.read(priorityId), input, turn)
-          if (refusal !== null) return { error: refusal }
+          const current = await this.read(priorityId)
+          const refusal = refusalFor(current, input, turn)
+          if (refusal !== null) return refusalResult(current, input, refusal)
           const result = await this.applyUpdate(
             priorityId,
             input,

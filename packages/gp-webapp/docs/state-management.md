@@ -8,6 +8,44 @@ Three layers, in order of "which to reach for first":
 
 There is no Redux / Zustand / Jotai. Don't add one.
 
+## Load gp-api data in the browser
+
+**A page loads its gp-api data in the browser, with React Query, by
+default.** The webapp is a single-page app: the shell renders at once, and
+each section shows its own loading and error state while its data arrives.
+
+A page's server render may call gp-api (`serverRequest`) only for what it
+cannot render without:
+
+- deciding access or a 404 (does this priority exist, is this user allowed);
+- the few fields the shell itself needs (a title, a slug), from a cheap
+  lookup of one record.
+
+Never in the server render: a read that does real work (a warehouse query, a
+model, an LLM call, a list of any size, anything slow on a large org), and
+never something a single section shows. Those go in a client component that
+calls `clientRequest` through `useQuery`.
+
+Why: a page that waits on gp-api in its server render is only as fast as its
+slowest call and fails whole when that call fails, and every reload or "Try
+again" sends it again. On 2026-11-04 the priority page waited on its read in
+the server render; the read was slow, and the reloads froze every gp-api
+server (post-mortem "Statewide read freeze").
+
+Reference implementations: the priority page fetches its read as the
+workspace opens (`fetchPriorityReadStatus` in
+`app/dashboard/priorities/[priorityId]/components/PriorityWorkspace.tsx`),
+and the results page renders `PriorityResultsLoader`
+(`app/dashboard/priorities/[priorityId]/results/components/PriorityResultsView.tsx`):
+a spinner, then the view, or a one-line error, while the server page only
+fetches the priority to 404 on.
+
+`npm run check:server-fetch` counts the pages and layouts that call
+`serverRequest` and fails above its baseline, so a new page cannot copy the
+old pattern. Moving a page's data to the browser can add a client component;
+that is the justified kind of raise the `'use client'` ratchet asks you to
+note in the PR.
+
 ## App-wide providers
 
 Mounted at the root in `app/layout.tsx` (or close to it). Order matters — children of a provider can read its context.
@@ -49,7 +87,8 @@ Server components: `helpers/userServerHelper.ts` (reads cookie via `next/headers
 
 - Query keys follow `[entity, scope, params]` shape (e.g. `['campaign', campaignId, 'status']`). Keep them stable.
 - 5-minute stale time is the default; override per query only with a reason.
-- After mutations, invalidate the smallest affected key. Don't `invalidateQueries()` with no key — it nukes the whole cache.
+- After mutations, invalidate the smallest affected key. Don't `invalidateQueries()` with no key — it nukes the whole cache, and a mutation only ever invalidated one entity's worth of it.
+- The exception is a change of **scope** rather than of data. Switching organization (`organization-picker.tsx`) is one action that remounts and clears: `OrganizationProvider`, which is always mounted, empties the query cache whenever the effective org changes (a selection, or the org list changing under it, and from onboarding where no scope is mounted), and everything under `OrganizationScope` (mounted by the `dashboard/` and `volunteer/` route-group layouts, so it sits above the page) unmounts and mounts again in the same commit. The exhaustiveness is the point — a consumer that stays mounted would rebuild its own entry under the incoming org's header, which is how a departed row's `outreach-detail` 404'd (ENG-10991). Only two keys survive, and neither is org-scoped: `organizations` (a caller that creates an org refreshes the list and then selects the new slug) and `eligibility` (per-user, and it gates onboarding mid-wizard). Nothing clears its own data on a switch and nothing keys a query by org slug for this.
 
 ## When to add a new provider
 

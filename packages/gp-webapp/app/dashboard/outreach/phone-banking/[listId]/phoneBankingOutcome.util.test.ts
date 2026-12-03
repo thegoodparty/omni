@@ -56,6 +56,7 @@ const makeList = (entries: PhoneBankingListEntry[]): PhoneBankingList => ({
   purpose: 'introduce_myself',
   createdAt: new Date('2026-01-01'),
   isServe: false,
+  civicPanelOnly: false,
   entries,
 })
 
@@ -83,6 +84,8 @@ describe('totalPeopleCount / calledPeopleCount / outcomeCounts', () => {
               supportAnswer: 'supporter',
               willVote: 'yes',
               followUp: null,
+              joinCivicPanel: null,
+              stayOnCivicPanel: null,
               occurredAt: new Date(),
             },
           }),
@@ -127,6 +130,8 @@ describe('isEntrySuppressed', () => {
             supportAnswer: null,
             willVote: null,
             followUp: null,
+            joinCivicPanel: null,
+            stayOnCivicPanel: null,
             occurredAt: new Date(),
           },
         }),
@@ -145,6 +150,8 @@ describe('isEntrySuppressed', () => {
             supportAnswer: null,
             willVote: null,
             followUp: null,
+            joinCivicPanel: null,
+            stayOnCivicPanel: null,
             occurredAt: new Date(),
           },
         }),
@@ -167,6 +174,8 @@ describe('isEntrySuppressed', () => {
             supportAnswer: null,
             willVote: null,
             followUp: null,
+            joinCivicPanel: null,
+            stayOnCivicPanel: null,
             occurredAt: new Date(),
           },
         }),
@@ -192,6 +201,21 @@ describe('engagementStatusFor', () => {
 })
 
 describe('cascade state machine (draftWith*)', () => {
+  it('clearing will-vote clears the support answer it revealed', () => {
+    const draft = draftWithSupportAnswer(
+      draftWithWillVote(draftWithOutcome({}, 'answered'), 'already_voted'),
+      'supporter',
+    )
+    expect(draft).toMatchObject({
+      willVote: 'already_voted',
+      supportAnswer: 'supporter',
+    })
+
+    const cleared = draftWithWillVote(draft, undefined)
+    expect(cleared.willVote).toBeUndefined()
+    expect(cleared.supportAnswer).toBeUndefined()
+  })
+
   it('changing the outcome clears support and will-vote', () => {
     const draft = draftWithWillVote(
       draftWithSupportAnswer(draftWithOutcome({}, 'answered'), 'supporter'),
@@ -251,6 +275,8 @@ describe('cascade state machine (draftWith*)', () => {
           supportAnswer: 'supporter',
           willVote: 'unsure',
           followUp: null,
+          joinCivicPanel: null,
+          stayOnCivicPanel: null,
           occurredAt: new Date(),
         },
         false,
@@ -275,6 +301,8 @@ describe('cascade state machine (draftWith*)', () => {
       supportAnswer: 'supporter' as const,
       willVote: 'unsure' as const,
       followUp: null,
+      joinCivicPanel: null,
+      stayOnCivicPanel: null,
       occurredAt: new Date(),
     }
 
@@ -302,6 +330,8 @@ describe('cascade state machine (draftWith*)', () => {
           supportAnswer: null,
           willVote: null,
           followUp: 'yes',
+          joinCivicPanel: null,
+          stayOnCivicPanel: null,
           occurredAt: new Date(),
         },
         false,
@@ -317,6 +347,8 @@ describe('cascade state machine (draftWith*)', () => {
           supportAnswer: null,
           willVote: null,
           followUp: null,
+          joinCivicPanel: null,
+          stayOnCivicPanel: null,
           occurredAt: new Date(),
         },
         false,
@@ -331,6 +363,8 @@ describe('cascade state machine (draftWith*)', () => {
         supportAnswer: null,
         willVote: null,
         followUp: null,
+        joinCivicPanel: null,
+        stayOnCivicPanel: null,
         occurredAt: new Date(),
       },
       false,
@@ -350,6 +384,8 @@ describe('cascade state machine (draftWith*)', () => {
         supportAnswer: null,
         willVote: null,
         followUp: null,
+        joinCivicPanel: null,
+        stayOnCivicPanel: null,
         occurredAt: new Date(),
       },
       false,
@@ -523,6 +559,8 @@ describe('applyCallResults (fan-out rendering)', () => {
           supportAnswer: null,
           willVote: null,
           followUp: null,
+          joinCivicPanel: null,
+          stayOnCivicPanel: null,
           occurredAt,
         },
       },
@@ -533,6 +571,8 @@ describe('applyCallResults (fan-out rendering)', () => {
           supportAnswer: null,
           willVote: null,
           followUp: null,
+          joinCivicPanel: null,
+          stayOnCivicPanel: null,
           occurredAt,
         },
       },
@@ -559,6 +599,8 @@ describe('applyCallResults (fan-out rendering)', () => {
           supportAnswer: null,
           willVote: null,
           followUp: null,
+          joinCivicPanel: null,
+          stayOnCivicPanel: null,
           occurredAt: new Date(),
         },
       },

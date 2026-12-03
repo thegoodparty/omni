@@ -1,18 +1,37 @@
 import Link from 'next/link'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRightIcon, cn, DrawerTitle } from '@styleguide'
+import { MessageSquareOff } from 'lucide-react'
+import {
+  ChevronRightIcon,
+  cn,
+  DrawerTitle,
+  Skeleton,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
 import { useOrganization } from '@shared/organization-picker'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
+import { outreachChannel } from 'app/dashboard/outreach/util/outreachAnalytics'
 import {
   OUTREACH_OPTIONS,
   OUTREACH_TYPES,
 } from 'app/dashboard/outreach/constants'
 import { CHANNEL_META } from 'app/dashboard/outreach/v2/channelMeta'
 import {
+  SMS_CUTOFF_COPY,
+  formatSmsCutoffDate,
+} from 'app/dashboard/campaign-verification/verificationCopy'
+import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
+import {
   formatOutreachCost,
   outreachCostCents,
 } from 'app/dashboard/outreach/util/outreachPricing'
-import { getContactsLabels } from '../../../../shared/contactsLabels'
+import {
+  getContactsLabels,
+  WIN_NEW_CONTACTS_LABELS,
+} from '../../../../shared/contactsLabels'
 import { useContactsTable } from '../../ContactsTableProvider'
 import { recommendedListDetailQueryOptions } from '../../recommended/recommendedListDetail.query'
 import CrmSheet from '../CrmSheet'
@@ -58,6 +77,30 @@ const pricePerContact = (channel: ChannelPickerChannel): number =>
 const costLabel = (reach: number, price: number): string =>
   formatOutreachCost(outreachCostCents(reach, price))
 
+// A recommendation that already matches a saved list travels as that list,
+// the same way channelPickerHref links it.
+const trackChannelSelected = (
+  channel: ChannelPickerChannel,
+  target: ChannelPickerTarget,
+  isWinContext: boolean,
+): void => {
+  const listId =
+    target.kind === 'list'
+      ? target.segment.id
+      : target.kind === 'recommended'
+        ? target.recommendation.existingFilterId
+        : null
+  trackEvent(EVENTS.Contacts.OutreachChannelSelected, {
+    medium: outreachChannel(channel),
+    target: target.kind,
+    context: isWinContext ? 'win' : 'serve',
+    ...(listId !== null ? { listId } : {}),
+    ...(target.kind === 'recommended'
+      ? { variant: target.recommendation.variant }
+      : {}),
+  })
+}
+
 // The prototype's "Choose a channel" drawer: the list name and size in the
 // header, one row per channel with how many of the list it can reach and
 // what that costs. Picking a row links into the hub with that flow named,
@@ -70,6 +113,11 @@ export default function ChannelPickerSheet({
   const { canUseProFeatures, isWinContext, voterDataUnavailable } =
     useContactsTable()
   const labels = getContactsLabels(isWinContext)
+  const { smsCompliance, smsCutoffDate } = useSmsCompliance()
+  const smsClosed = smsCompliance === 'closed'
+  const smsClosedReason = SMS_CUTOFF_COPY.closedReason(
+    smsCutoffDate ? formatSmsCutoffDate(smsCutoffDate) : null,
+  )
   const enabled = target !== null && canUseProFeatures && !voterDataUnavailable
 
   // Same keys the detail sheets and the list rows use, so a picker opened
@@ -106,12 +154,20 @@ export default function ChannelPickerSheet({
   const detailQuery =
     target?.kind === 'recommended' ? recommendedDetailQuery : listDetailQuery
 
+  // Win names the new contacts an import added next to the voters, the way
+  // the list's card does. A recommendation's count carries no split.
+  const newContactsCount =
+    isWinContext && target?.kind !== 'recommended'
+      ? (detailQuery.data?.demographics.newContactsCount ?? 0)
+      : 0
   const name =
     target?.kind === 'list'
       ? target.segment.name || 'Untitled list'
       : target?.kind === 'recommended'
         ? target.recommendation.copy.title
-        : labels.allContactsTitle
+        : newContactsCount > 0
+          ? WIN_NEW_CONTACTS_LABELS.allContactsTitle
+          : labels.allContactsTitle
   const count =
     target?.kind === 'recommended'
       ? target.recommendation.count
@@ -126,10 +182,15 @@ export default function ChannelPickerSheet({
 
   // The prototype orders rows by how many of the list each channel reaches;
   // social has no audience and always sits last. Left in channel order until
-  // the counts land, so the rows do not reshuffle under the pointer.
-  const rows = reachability
+  // the counts land, so the rows do not reshuffle under the pointer. Once
+  // gp-api closes texting, SMS drops below social: it is the one row that
+  // goes nowhere.
+  const sortedRows = reachability
     ? [...CHANNELS].sort((a, b) => (reachOf(b) ?? -1) - (reachOf(a) ?? -1))
     : CHANNELS
+  const rows: ChannelPickerChannel[] = smsClosed
+    ? [...sortedRows.filter((channel) => channel !== 'text'), 'text']
+    : sortedRows
 
   return (
     <CrmSheet
@@ -142,11 +203,17 @@ export default function ChannelPickerSheet({
           <DrawerTitle className="text-base font-semibold">
             Choose a channel
           </DrawerTitle>
-          <p className="text-sm text-muted-foreground">
-            {count !== undefined
-              ? `${name} · ${count.toLocaleString()} voters`
-              : name}
-          </p>
+          {count === undefined && detailQuery.isLoading ? (
+            <Skeleton className="h-5 w-56" />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {count === undefined
+                ? name
+                : newContactsCount > 0
+                  ? `${name} · ${WIN_NEW_CONTACTS_LABELS.votersAndNewContacts(count - newContactsCount, newContactsCount)}`
+                  : `${name} · ${count.toLocaleString()} voters`}
+            </p>
+          )}
         </div>
       }
     >
@@ -154,6 +221,34 @@ export default function ChannelPickerSheet({
         <div className="flex flex-col gap-3">
           {rows.map((channel) => {
             const meta = CHANNEL_META[OUTREACH_TYPES[channel]]
+            // Touch has no hover, so the reason is the subtitle there.
+            if (channel === 'text' && smsClosed) {
+              return (
+                <Tooltip key={channel}>
+                  <TooltipTrigger asChild>
+                    <div
+                      aria-disabled="true"
+                      tabIndex={0}
+                      className="flex cursor-default items-center gap-3 rounded-2xl border border-border bg-muted px-4 py-3 opacity-70"
+                    >
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-grayscale-200 text-foreground [&>svg]:size-4">
+                        <MessageSquareOff aria-hidden />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <h3 className="text-sm font-semibold">{meta.label}</h3>
+                        <span className="block text-xs text-muted-foreground pointer-coarse:hidden">
+                          {SMS_CUTOFF_COPY.closedLabel}
+                        </span>
+                        <span className="hidden text-xs text-muted-foreground pointer-coarse:block">
+                          {smsClosedReason}
+                        </span>
+                      </span>
+                    </div>
+                  </TooltipTrigger>
+                  <TooltipContent>{smsClosedReason}</TooltipContent>
+                </Tooltip>
+              )
+            }
             const reach = reachOf(channel)
             const price = pricePerContact(channel)
             const detail =
@@ -170,6 +265,9 @@ export default function ChannelPickerSheet({
               <Link
                 key={channel}
                 href={channelPickerHref(channel, target)}
+                onClick={() =>
+                  trackChannelSelected(channel, target, isWinContext)
+                }
                 className="flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 no-underline shadow-xs transition-colors hover:border-primary/50"
               >
                 <span

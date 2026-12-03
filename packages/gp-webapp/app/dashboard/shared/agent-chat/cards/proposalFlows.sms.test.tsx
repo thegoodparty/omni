@@ -32,8 +32,13 @@ vi.mock('app/dashboard/shared/dictation/useDictationAppend', () => ({
 // has no Peerly phone list of its own yet — replacing this derivation with
 // the org-scoped create is the hub-wiring ticket's job, not the surface's.
 vi.mock('helpers/createP2pPhoneList', () => ({
-  createP2pPhoneList: vi.fn(async () => ({ ok: true, token: 'tok-1' })),
-  getP2pPhoneListStatus: vi.fn(async () => ({
+  createP2pPhoneList: vi.fn(async () => ({
+    ok: true,
+    token: 'tok-1',
+    buildId: 'build-1',
+  })),
+  getP2pPhoneListBuildStatus: vi.fn(async () => ({
+    buildStatus: 'ready',
     phoneListId: 77,
     leadsLoaded: 1200,
     excludedOptedOutCount: 0,
@@ -110,6 +115,7 @@ describe('a text card, through the drawer', () => {
           robocall: null,
           phoneBanking: null,
           doorKnocking: null,
+          email: 0,
           polls: null,
         },
         outreachHistory: [],
@@ -148,7 +154,9 @@ describe('a text card, through the drawer', () => {
     vi.useRealTimers()
   })
 
-  it('reaches the compose step with exactly one introduction', async () => {
+  // The card settled the purpose and who gets it, so the standard flow opens
+  // on the message with both steps done behind it, never on the builder.
+  it('opens on the message with exactly one introduction, every step counted', async () => {
     render(
       <ProposalFlowsProvider>
         <Opener />
@@ -157,15 +165,6 @@ describe('a text card, through the drawer', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Start the text' }),
     )
-    await userEvent.click(
-      await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
-    )
-    await userEvent.click(
-      await screen.findByRole('button', {
-        name: /^Friday, September 4(?!\d)/,
-      }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
     // The field holds the whole message: greeting, body and opt-out.
     const box = await screen.findByRole('textbox', { name: 'Message body' })
@@ -174,7 +173,9 @@ describe('a text card, through the drawer', () => {
         blockSeparator: '\n',
       })
     await waitFor(() =>
-      expect(message()).toMatch(/^Hello \{\{first_name\}\}, this is Jane, /),
+      expect(message()).toMatch(
+        /^Hello \{\{first_name\}\}, this is Jane Doe, /,
+      ),
     )
     expect(message().match(/this is/gi)).toHaveLength(1)
     expect(message()).not.toContain('[')
@@ -182,5 +183,41 @@ describe('a text card, through the drawer', () => {
       "We're working on expanding composting options.",
     )
     expect(message().match(/\b(?:hello|hi|hey)\b/gi)).toHaveLength(1)
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuetext',
+      'Step 3 of 5',
+    )
+    expect(screen.queryByTestId('proposal-audience-summary')).toBeNull()
+    expect(screen.queryByText('Change who gets this')).toBeNull()
+  })
+
+  it("goes back to the card's list, picked, then to the purpose", async () => {
+    render(
+      <ProposalFlowsProvider>
+        <Opener />
+      </ProposalFlowsProvider>,
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Start the text' }),
+    )
+    await screen.findByRole('textbox', { name: 'Message body' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByText('Northside residents')).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Message 1,200 constituents/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Choose a constituent list')).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(
+      await screen.findByRole('button', { name: 'Explain a recent decision' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Explain a recent decision' }),
+    )
+    expect(await screen.findByText('Northside residents')).toBeInTheDocument()
   })
 })

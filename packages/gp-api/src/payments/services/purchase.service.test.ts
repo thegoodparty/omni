@@ -1,8 +1,9 @@
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { Test, TestingModule } from '@nestjs/testing'
-import { Campaign, User } from '../../generated/prisma'
+import { Campaign, CampaignPlanLevel, User } from '../../generated/prisma'
 import { PinoLogger } from 'nestjs-pino'
 import { StripeService } from 'src/vendors/stripe/services/stripe.service'
+import { FeaturesService } from '@/features/services/features.service'
 import Stripe from 'stripe'
 import {
   beforeEach,
@@ -114,14 +115,23 @@ describe('PurchaseService', () => {
     campaignEmail: null,
     data: {},
     details: {},
-    aiContent: {},
     vendorTsData: {},
     userId: 1,
     canDownloadFederal: false,
     completedTaskIds: [],
     hasFreeTextsOffer: true,
     freeTextsOfferRedeemedAt: null,
+    plan: CampaignPlanLevel.free,
+    planPricingModel: null,
+    planPaidAt: null,
+    planEndsAtOverride: null,
+    planEndedAt: null,
+    outreachCreditCents: 0,
   }
+
+  // Defaults OFF (pre-feature behavior, matching the old env var's default);
+  // the hold-billing tests below flip it to true per-call.
+  const mockIsFeatureEnabled = vi.fn()
 
   beforeEach(async () => {
     mockStripeService = {
@@ -130,6 +140,7 @@ describe('PurchaseService', () => {
       retrievePaymentIntent: vi.fn(),
       updatePaymentIntentMetadata: vi.fn(),
     }
+    mockIsFeatureEnabled.mockReset().mockResolvedValue(false)
 
     mockCheckoutSessionPostPurchaseHandler = vi.fn().mockResolvedValue({
       success: true,
@@ -142,6 +153,10 @@ describe('PurchaseService', () => {
         {
           provide: StripeService,
           useValue: mockStripeService,
+        },
+        {
+          provide: FeaturesService,
+          useValue: { isFeatureEnabled: mockIsFeatureEnabled },
         },
       ],
     }).compile()
@@ -175,7 +190,6 @@ describe('PurchaseService', () => {
           type: PurchaseType.TEXT,
           metadata: {
             contactCount: 500,
-            pricePerContact: 3.5,
           },
         },
         metadata: { campaignId: mockCampaign.id },
@@ -185,7 +199,7 @@ describe('PurchaseService', () => {
       expect(
         mockStripeService.createCustomCheckoutSession,
       ).toHaveBeenCalledWith(
-        { id: mockUser.id, email: mockUser.email, customerId: undefined },
+        mockUser,
         expect.objectContaining({
           purchaseType: PurchaseType.TEXT,
           amount: 5000,
@@ -200,6 +214,137 @@ describe('PurchaseService', () => {
       )
       expect(result.id).toBe('cs_test_abc123')
       expect(result.clientSecret).toBe('cs_secret_xyz')
+      // Named after pricing, with the amount, so it can say what was bought.
+      expect(mockHandler.getProductName).toHaveBeenCalledWith(
+        expect.objectContaining({ contactCount: 500, campaignId: 111 }),
+        5000,
+      )
+    })
+
+    // Win SMS hold billing: a p2p TEXT checkout under the flag asks the Stripe
+    // layer to authorize a manual-capture hold instead of charging.
+    it('requests a manual-capture hold for a Win p2p checkout when the flag is on', async () => {
+      mockIsFeatureEnabled.mockResolvedValue(true)
+      const mockHandler: PurchaseHandler<unknown> = {
+        validatePurchase: vi.fn().mockResolvedValue(undefined),
+        calculateAmount: vi.fn().mockResolvedValue(10500),
+        getProductName: vi.fn().mockReturnValue('SMS Outreach'),
+      }
+      service.registerPurchaseHandler(PurchaseType.TEXT, mockHandler)
+      mockStripeService.createCustomCheckoutSession.mockResolvedValue({
+        id: 'cs_hold',
+        clientSecret: 'cs_hold_secret',
+        amount: 105,
+      })
+
+      const result = await service.createCheckoutSession({
+        user: mockUser,
+        dto: {
+          type: PurchaseType.TEXT,
+          metadata: { contactCount: 3000, outreachType: 'p2p' },
+        },
+        metadata: { campaignId: mockCampaign.id },
+      })
+
+      expect(result.isHold).toBe(true)
+      // A hold takes promo codes like any checkout, and the session carries
+      // the hold decision for a code that leaves it no PaymentIntent.
+      expect(
+        mockStripeService.createCustomCheckoutSession,
+      ).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          manualCapture: true,
+          allowPromoCodes: true,
+          metadata: expect.objectContaining({ winSmsHoldBilling: 'true' }),
+        }),
+      )
+      // ENTRY: evaluated once for the paying user against the managed flag,
+      // and threaded into calculateAmount's metadata (the SAME value reused
+      // for manualCapture above — never a second read).
+      expect(mockIsFeatureEnabled).toHaveBeenCalledWith({
+        user: mockUser,
+        feature: 'win_sms_hold_billing',
+      })
+      expect(mockHandler.calculateAmount).toHaveBeenCalledWith(
+        expect.objectContaining({ winSmsHoldBillingEnabled: true }),
+      )
+    })
+
+    it('leaves a Win p2p checkout on immediate capture when the flag is off', async () => {
+      const mockHandler: PurchaseHandler<unknown> = {
+        validatePurchase: vi.fn().mockResolvedValue(undefined),
+        calculateAmount: vi.fn().mockResolvedValue(10500),
+        getProductName: vi.fn().mockReturnValue('SMS Outreach'),
+      }
+      service.registerPurchaseHandler(PurchaseType.TEXT, mockHandler)
+      mockStripeService.createCustomCheckoutSession.mockResolvedValue({
+        id: 'cs_auto',
+        clientSecret: 'cs_auto_secret',
+        amount: 105,
+      })
+
+      const result = await service.createCheckoutSession({
+        user: mockUser,
+        dto: {
+          type: PurchaseType.TEXT,
+          // A client cannot mark its own checkout a hold.
+          metadata: {
+            contactCount: 3000,
+            outreachType: 'p2p',
+            winSmsHoldBilling: 'true',
+          },
+        },
+        metadata: { campaignId: mockCampaign.id },
+      })
+
+      expect(result.isHold).toBe(false)
+
+      // An immediate-capture checkout keeps promo-code support.
+      expect(
+        mockStripeService.createCustomCheckoutSession,
+      ).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          manualCapture: false,
+          allowPromoCodes: true,
+          metadata: expect.objectContaining({ winSmsHoldBilling: undefined }),
+        }),
+      )
+    })
+
+    it('does not request a hold for a non-p2p TEXT checkout even when the flag is on', async () => {
+      mockIsFeatureEnabled.mockResolvedValue(true)
+      const mockHandler: PurchaseHandler<unknown> = {
+        validatePurchase: vi.fn().mockResolvedValue(undefined),
+        calculateAmount: vi.fn().mockResolvedValue(3500),
+        getProductName: vi.fn().mockReturnValue('SMS Outreach'),
+      }
+      service.registerPurchaseHandler(PurchaseType.TEXT, mockHandler)
+      mockStripeService.createCustomCheckoutSession.mockResolvedValue({
+        id: 'cs_text',
+        clientSecret: 'cs_text_secret',
+        amount: 35,
+      })
+
+      await service.createCheckoutSession({
+        user: mockUser,
+        dto: {
+          type: PurchaseType.TEXT,
+          metadata: { contactCount: 1000, outreachType: 'text' },
+        },
+        metadata: { campaignId: mockCampaign.id },
+      })
+
+      expect(
+        mockStripeService.createCustomCheckoutSession,
+      ).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ manualCapture: false }),
+      )
+      // Scoped BEFORE the Amplitude round-trip: a non-p2p TEXT checkout never
+      // even evaluates the flag.
+      expect(mockIsFeatureEnabled).not.toHaveBeenCalled()
     })
 
     // getPaymentType's default branch THROWS, so an unmapped PurchaseType
@@ -231,7 +376,7 @@ describe('PurchaseService', () => {
       expect(
         mockStripeService.createCustomCheckoutSession,
       ).toHaveBeenCalledWith(
-        { id: mockUser.id, email: mockUser.email, customerId: undefined },
+        mockUser,
         expect.objectContaining({
           type: PaymentType.OUTREACH_PURCHASE,
           purchaseType: PurchaseType.SERVE_TEXT,
@@ -284,7 +429,7 @@ describe('PurchaseService', () => {
       expect(
         mockStripeService.createCustomCheckoutSession,
       ).toHaveBeenCalledWith(
-        { id: mockUser.id, email: mockUser.email, customerId: undefined },
+        mockUser,
         expect.objectContaining({
           productName: 'Poll Credits',
         }),
@@ -311,7 +456,6 @@ describe('PurchaseService', () => {
           type: PurchaseType.TEXT,
           metadata: {
             contactCount: 298,
-            pricePerContact: 3.5,
             campaignId: 111,
           },
         },
@@ -327,6 +471,7 @@ describe('PurchaseService', () => {
       expect(result.id).toMatch(/^free_\d+_1$/)
       expect(result.clientSecret).toBe('')
       expect(result.amount).toBe(0)
+      expect(result.isHold).toBe(false)
 
       // Assert: Should NOT execute post-purchase handler during session creation
       // Post-purchase is deferred to completeFreePurchase() when user explicitly confirms
@@ -351,7 +496,7 @@ describe('PurchaseService', () => {
         user: mockUser,
         dto: {
           type: PurchaseType.TEXT,
-          metadata: { contactCount: 200, pricePerContact: 3.5 },
+          metadata: { contactCount: 200 },
         },
         metadata: {},
       })
@@ -565,6 +710,207 @@ describe('PurchaseService', () => {
       expect(result.deferred).toBe(true)
       expect(result.result).toBeUndefined()
       expect(mockCheckoutSessionPostPurchaseHandler).not.toHaveBeenCalled()
+      // The live PI IS read (to durably check capture_method, never a flag) —
+      // it comes back with no capture_method (the mock's default), so this
+      // correctly falls through to the ACH-style defer below.
+      expect(mockStripeService.retrievePaymentIntent).toHaveBeenCalledWith(
+        'pi_test_payment',
+      )
+      expect(
+        mockStripeService.updatePaymentIntentMetadata,
+      ).not.toHaveBeenCalled()
+    })
+
+    // A Win SMS hold completes the session 'unpaid' (funds authorized, not
+    // captured). Unlike ACH, it is ready to fulfill now, so it must NOT defer.
+    // Detected off the live PI's capture_method — NOT a flag read, and NOT
+    // reset between this call and session-creation — so a flag flip after
+    // entry can never make an already-placed hold fall through to the ACH
+    // deferral below (which would strand it: a manual-capture hold has no
+    // async_payment_succeeded follow-up to ever retrigger fulfillment).
+    it('fulfills an unpaid session whose PI is an authorized manual-capture hold', async () => {
+      const sessionId = 'cs_test_hold_unpaid'
+      service.registerCheckoutSessionPostPurchaseHandler(
+        PurchaseType.TEXT,
+        mockCheckoutSessionPostPurchaseHandler,
+      )
+
+      mockStripeService.retrieveCheckoutSession.mockResolvedValue(
+        mockCheckoutSession({
+          id: sessionId,
+          status: 'complete',
+          payment_status: 'unpaid',
+          payment_intent: 'pi_hold',
+          metadata: { purchaseType: PurchaseType.TEXT, userId: '1' },
+        }),
+      )
+      mockStripeService.retrievePaymentIntent.mockResolvedValue(
+        mockPaymentIntent({
+          id: 'pi_hold',
+          status: 'requires_capture',
+          capture_method: 'manual',
+        }),
+      )
+
+      const result = await service.completeCheckoutSession({
+        checkoutSessionId: sessionId,
+      })
+
+      expect(result.deferred).toBeUndefined()
+      expect(mockCheckoutSessionPostPurchaseHandler).toHaveBeenCalledWith(
+        sessionId,
+        expect.objectContaining({ purchaseType: PurchaseType.TEXT }),
+      )
+      // NO-STRAND GUARANTEE: this suite's FeaturesService mock defaults to
+      // OFF (see beforeEach) and is never flipped on here — proving the
+      // fulfillment above happened WITHOUT consulting the flag at all.
+      expect(mockIsFeatureEnabled).not.toHaveBeenCalled()
+    })
+
+    // A manual-capture hold has no async follow-up event, so deferring would
+    // strand the send forever. While the PI is not yet requires_capture, THROW
+    // (not defer) so checkout.session.completed redelivers and fulfills once the
+    // synchronous authorization lands.
+    it('throws (forcing retry) for a Win-SMS hold whose PI is not yet requires_capture', async () => {
+      const sessionId = 'cs_test_hold_pending'
+      service.registerCheckoutSessionPostPurchaseHandler(
+        PurchaseType.TEXT,
+        mockCheckoutSessionPostPurchaseHandler,
+      )
+
+      mockStripeService.retrieveCheckoutSession.mockResolvedValue(
+        mockCheckoutSession({
+          id: sessionId,
+          status: 'complete',
+          payment_status: 'unpaid',
+          payment_intent: 'pi_pending',
+          metadata: { purchaseType: PurchaseType.TEXT, userId: '1' },
+        }),
+      )
+      mockStripeService.retrievePaymentIntent.mockResolvedValue(
+        mockPaymentIntent({
+          id: 'pi_pending',
+          status: 'processing',
+          capture_method: 'manual',
+        }),
+      )
+
+      await expect(
+        service.completeCheckoutSession({ checkoutSessionId: sessionId }),
+      ).rejects.toThrow(/not yet authorized/)
+      expect(mockCheckoutSessionPostPurchaseHandler).not.toHaveBeenCalled()
+    })
+
+    // A genuine delayed-notification (ACH) session is a non-hold unpaid session:
+    // it must keep deferring (an async_payment_succeeded re-enters later), never
+    // throw. Flag off keeps it out of the hold branch entirely.
+    it('still defers a non-hold (automatic-capture, e.g. ACH) unpaid session, never throws', async () => {
+      const sessionId = 'cs_test_ach_unpaid'
+      service.registerCheckoutSessionPostPurchaseHandler(
+        PurchaseType.TEXT,
+        mockCheckoutSessionPostPurchaseHandler,
+      )
+
+      mockStripeService.retrieveCheckoutSession.mockResolvedValue(
+        mockCheckoutSession({
+          id: sessionId,
+          status: 'complete',
+          payment_status: 'unpaid',
+          payment_intent: 'pi_ach',
+          metadata: { purchaseType: PurchaseType.TEXT, userId: '1' },
+        }),
+      )
+      mockStripeService.retrievePaymentIntent.mockResolvedValue(
+        mockPaymentIntent({
+          id: 'pi_ach',
+          status: 'processing',
+          capture_method: 'automatic',
+        }),
+      )
+
+      const result = await service.completeCheckoutSession({
+        checkoutSessionId: sessionId,
+      })
+
+      expect(result.deferred).toBe(true)
+      expect(mockCheckoutSessionPostPurchaseHandler).not.toHaveBeenCalled()
+      // The live PI IS read (durable capture_method check, not a flag) — an
+      // automatic-capture PI correctly still defers like any other ACH-style
+      // pending payment.
+      expect(mockStripeService.retrievePaymentIntent).toHaveBeenCalledWith(
+        'pi_ach',
+      )
+    })
+
+    // manualCapture is only ever set for PurchaseType.TEXT at session
+    // creation, so no other purchase type can ever carry a manual-capture
+    // PI — checking capture_method for a domain/poll/pro-plan purchase would
+    // be a wasted Stripe round trip and a new failure mode (a transient read
+    // error throwing instead of deferring) for every ACH-paid purchase of
+    // every other type.
+    it('defers a non-TEXT unpaid session (e.g. an ACH-paid domain) without reading the PI at all', async () => {
+      const sessionId = 'cs_test_domain_unpaid'
+      service.registerCheckoutSessionPostPurchaseHandler(
+        PurchaseType.DOMAIN_REGISTRATION,
+        mockCheckoutSessionPostPurchaseHandler,
+      )
+
+      mockStripeService.retrieveCheckoutSession.mockResolvedValue(
+        mockCheckoutSession({
+          id: sessionId,
+          status: 'complete',
+          payment_status: 'unpaid',
+          payment_intent: 'pi_domain_ach',
+          metadata: {
+            purchaseType: PurchaseType.DOMAIN_REGISTRATION,
+            userId: '1',
+          },
+        }),
+      )
+
+      const result = await service.completeCheckoutSession({
+        checkoutSessionId: sessionId,
+      })
+
+      expect(result.deferred).toBe(true)
+      expect(mockCheckoutSessionPostPurchaseHandler).not.toHaveBeenCalled()
+      expect(mockStripeService.retrievePaymentIntent).not.toHaveBeenCalled()
+    })
+
+    it('fulfills a session a promotion code covered in full', async () => {
+      // Stripe completes a $0 session with payment_status
+      // no_payment_required and no PaymentIntent; there is nothing to wait
+      // for, so deferring it would leave the purchase unfulfilled forever.
+      const sessionId = 'cs_test_full_promo'
+      service.registerCheckoutSessionPostPurchaseHandler(
+        PurchaseType.TEXT,
+        mockCheckoutSessionPostPurchaseHandler,
+      )
+
+      mockStripeService.retrieveCheckoutSession.mockResolvedValue(
+        mockCheckoutSession({
+          id: sessionId,
+          status: 'complete',
+          payment_status: 'no_payment_required',
+          payment_intent: null,
+          amount_total: 0,
+          metadata: {
+            purchaseType: PurchaseType.TEXT,
+            userId: '1',
+          },
+        }),
+      )
+
+      const result = await service.completeCheckoutSession({
+        checkoutSessionId: sessionId,
+      })
+
+      expect(result.deferred).toBeUndefined()
+      expect(result.alreadyProcessed).toBe(false)
+      expect(mockCheckoutSessionPostPurchaseHandler).toHaveBeenCalledWith(
+        sessionId,
+        expect.objectContaining({ purchaseType: PurchaseType.TEXT }),
+      )
       expect(mockStripeService.retrievePaymentIntent).not.toHaveBeenCalled()
       expect(
         mockStripeService.updatePaymentIntentMetadata,
@@ -798,7 +1144,6 @@ describe('PurchaseService', () => {
           purchaseType: PurchaseType.TEXT,
           metadata: {
             contactCount: 298,
-            pricePerContact: 3.5,
             outreachType: 'p2p',
             audienceSize: 500,
           },
@@ -841,7 +1186,6 @@ describe('PurchaseService', () => {
             purchaseType: PurchaseType.TEXT,
             metadata: {
               contactCount: 100,
-              pricePerContact: 3.5,
               outreachType: 'p2p',
               audienceSize: 200,
             },
@@ -874,7 +1218,6 @@ describe('PurchaseService', () => {
             purchaseType: PurchaseType.TEXT,
             metadata: {
               contactCount: 100,
-              pricePerContact: 3.5,
               outreachType: 'p2p',
               audienceSize: 200,
             },
@@ -895,7 +1238,6 @@ describe('PurchaseService', () => {
           purchaseType: PurchaseType.TEXT,
           metadata: {
             contactCount: 50,
-            pricePerContact: 3.5,
             outreachType: 'p2p',
             audienceSize: 100,
           },
@@ -934,7 +1276,6 @@ describe('PurchaseService', () => {
             purchaseType: PurchaseType.TEXT,
             metadata: {
               contactCount: 6000,
-              pricePerContact: 3.5,
               outreachType: 'p2p',
               audienceSize: 10000,
             },

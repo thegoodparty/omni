@@ -1,9 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { proposalListSample, proposalSampleLine } from './proposalPresentation'
+import {
+  outreachDetailHref,
+  peopleCount,
+  proposalListSample,
+  proposalSampleLine,
+} from './proposalPresentation'
 
 const KEY = '3f2c1a90-1111-4222-8333-444455556666'
 
 describe('proposalListSample', () => {
+  // A report back is everyone one send reached, frozen, whatever its count.
+  it('freezes a report back to the people the send reached', () => {
+    expect(
+      proposalListSample({
+        proposalKey: KEY,
+        count: 236,
+        reportBackForOutreachId: 77,
+      }),
+    ).toEqual({ size: 236, seedKey: KEY, recipientsOfOutreachId: 77 })
+  })
+
   it('draws the list as the sample, keyed on the proposal', () => {
     expect(
       proposalListSample({
@@ -43,16 +59,27 @@ describe('proposalListSample', () => {
   })
 })
 
-// A widen can end up holding everyone not yet asked, so it is never called
-// random.
+// A widen can end up holding everyone not yet asked, so it says who it
+// reaches.
 describe('proposalSampleLine', () => {
-  it('calls a first sample random', () => {
+  it('gives a first sample as part of its audience', () => {
     expect(
       proposalSampleLine({ channel: 'text', count: 58_520, sampleSize: 4_000 }),
-    ).toBe('Text 4,000 of 58,520, picked at random')
+    ).toBe('Text 4,000 of 58,520')
   })
 
-  it('says a widen reaches people not asked yet, never at random', () => {
+  it('gives the total of a two-round text, then how it splits', () => {
+    expect(
+      proposalSampleLine({
+        channel: 'text',
+        count: 58_520,
+        sampleSize: 1_000,
+        roundTwoSize: 1_000,
+      }),
+    ).toBe('Text 2,000 of 58,520: 1,000 now, 1,000 two weeks later')
+  })
+
+  it('says a widen reaches people not asked yet', () => {
     expect(
       proposalSampleLine({
         channel: 'text',
@@ -69,5 +96,25 @@ describe('proposalSampleLine', () => {
         widensOutreachIds: [12],
       }),
     ).toBe('Call everyone of the 300 not asked yet')
+  })
+})
+
+describe('peopleCount', () => {
+  it('counts constituents in Serve and voters in Win', () => {
+    expect(peopleCount(1)).toBe('1 constituent')
+    expect(peopleCount(1_200, 'serve')).toBe('1,200 constituents')
+    expect(peopleCount(1, 'win')).toBe('1 voter')
+    expect(peopleCount(1_200, 'win')).toBe('1,200 voters')
+  })
+})
+
+describe('outreachDetailHref', () => {
+  it("leads to each product's own outreach page", () => {
+    expect(outreachDetailHref(7)).toBe(
+      '/dashboard/constituent-outreach?outreachId=7',
+    )
+    expect(outreachDetailHref(7, 'win')).toBe(
+      '/dashboard/outreach?outreachId=7',
+    )
   })
 })

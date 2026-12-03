@@ -1,12 +1,20 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
 import {
+  AgentMessageRole,
   ChatFeedbackKind,
-  ChatMessageFeedback,
   ChatMessageRole,
   ChatScope,
 } from '../../../generated/prisma'
-import type { ChatMessageFeedback as ChatMessageFeedbackDTO } from '@goodparty_org/contracts'
-import { ChatMessageFeedbackService } from '@/chats/services/chatMessageFeedback.prisma'
+import {
+  MANAGED_CIVIC_PANEL_EXHAUSTED_MESSAGE,
+  START_MANAGED_CIVIC_PANEL_MESSAGE,
+  type ChatMessageFeedback as ChatMessageFeedbackDTO,
+} from '@goodparty_org/contracts'
+import {
+  type RatedFeedback,
+  ChatMessageFeedbackService,
+} from '@/chats/services/chatMessageFeedback.prisma'
+import { cannedReplyId } from '@/chats/services/chatAgentMessages.util'
 import {
   ChatMessageWithSegments,
   ChatStoreService,
@@ -19,6 +27,7 @@ import { ChatScopeRegistry } from './chatScopeRegistry.service'
 import { GeneralChatStoreService } from './generalChatStore.prisma'
 import {
   ChatScopeHandler,
+  hasFinalizeAssistantText,
   ResolveConversationParams,
   ResolveConversationResult,
 } from '../types/chatScopeHandler'
@@ -38,7 +47,7 @@ export interface LoadedConversation {
   title: string | null
   messages: ChatMessageWithSegments[]
   // The caller's own ratings on this thread, keyed by message id.
-  feedbackByMessageId: Map<string, ChatMessageFeedback>
+  feedbackByMessageId: Map<string, RatedFeedback>
 }
 
 export interface MessageFeedbackScope {
@@ -56,11 +65,21 @@ export interface SendMessageArgs {
   organizationSlug: string | null
   userMessage: string
   signal?: AbortSignal
-  clientMessageId?: string
+  userMessageId?: string
   attachmentIds?: string[]
+  pagePath?: string
 }
 
+// The managed panel's hidden turns would title the conversation with their
+// markers, which the history list then shows the official.
+const START_MANAGED_CIVIC_PANEL_TITLE = 'Build my civic panel'
+const MANAGED_CIVIC_PANEL_EXHAUSTED_TITLE = 'Fill the rest of my civic panel'
+
 const toTitle = (message: string): string => {
+  if (message === START_MANAGED_CIVIC_PANEL_MESSAGE)
+    return START_MANAGED_CIVIC_PANEL_TITLE
+  if (message === MANAGED_CIVIC_PANEL_EXHAUSTED_MESSAGE)
+    return MANAGED_CIVIC_PANEL_EXHAUSTED_TITLE
   const trimmed = message.trim().replace(/\s+/g, ' ')
   return trimmed.length <= TITLE_MAX_LENGTH
     ? trimmed
@@ -259,11 +278,11 @@ export class GeneralChatsService {
 
       const canned = handler.maybeCannedReply?.(args.userMessage, ctx) ?? null
       if (canned !== null) {
-        if (!args.clientMessageId) {
+        if (!args.userMessageId) {
           yield {
             type: 'error',
             code: 'internal',
-            message: 'clientMessageId is required for this request.',
+            message: 'A message id is required for this request.',
             retryable: false,
           }
           return
@@ -271,14 +290,23 @@ export class GeneralChatsService {
         // Persist the user (sentinel) turn BEFORE the canned assistant reply
         // so history alternates user/assistant. Anthropic rejects two
         // consecutive assistant turns on the candidate's next real message.
-        // The user turn dedups on clientMessageId; the assistant reply carries
-        // a derived idempotency key so a retry with the same clientMessageId
-        // re-streams the same reply without appending a second assistant row.
+        // A retry finds the reply already stored under its derived id and
+        // replays it instead of appending a second one.
+        const reply = await self.chatStore.replayedReplyTo({
+          userMessageId: args.userMessageId,
+          conversationId: args.conversationId,
+          ownerUserId: args.userId,
+        })
+        if (reply) {
+          yield { type: 'text', delta: reply.content }
+          yield { type: 'done', assistantMessageId: reply.id }
+          return
+        }
         const userTurn = await self.chatStore.appendUserMessageIfAlive({
           conversationId: args.conversationId,
           ownerUserId: args.userId,
           content: args.userMessage,
-          clientMessageId: args.clientMessageId,
+          id: args.userMessageId,
         })
         if (!userTurn) {
           yield {
@@ -293,7 +321,15 @@ export class GeneralChatsService {
           conversationId: args.conversationId,
           role: ChatMessageRole.assistant,
           content: canned,
-          clientMessageId: `${args.clientMessageId}:assistant`,
+          agentMessages: [
+            {
+              id: cannedReplyId(args.userMessageId),
+              role: AgentMessageRole.assistant,
+              parts: [{ type: 'text', text: canned }],
+              inputTokens: 0,
+              outputTokens: 0,
+            },
+          ],
         })
         yield { type: 'text', delta: canned }
         yield { type: 'done', assistantMessageId: saved.id }
@@ -307,9 +343,15 @@ export class GeneralChatsService {
         )
       }
 
-      const systemPrompt = handler.buildSystemPrompt(ctx)
+      const page = args.pagePath
+        ? (handler.describePage?.(args.pagePath, ctx) ?? null)
+        : null
+      const systemPrompt = page
+        ? `${handler.buildSystemPrompt(ctx)}\n\n${page}`
+        : handler.buildSystemPrompt(ctx)
       const tools = handler.buildTools(ctx)
 
+      const finalizing = hasFinalizeAssistantText(handler) ? handler : null
       const inner = self.chatStream.stream({
         conversationId: args.conversationId,
         ownerUserId: args.userId,
@@ -321,13 +363,14 @@ export class GeneralChatsService {
         scope: handler.scope,
         ...(handler.maxSteps && { maxSteps: handler.maxSteps }),
         ...(args.signal && { signal: args.signal }),
-        ...(args.clientMessageId && { clientMessageId: args.clientMessageId }),
+        ...(args.userMessageId && { userMessageId: args.userMessageId }),
         ...(args.attachmentIds && { attachmentIds: args.attachmentIds }),
         ...(handler.onTurnUsage && {
           onUsage: (usage, model) => handler.onTurnUsage!(ctx, usage, model),
         }),
-        ...(handler.finalizeAssistantText && {
-          finalizeText: (text) => handler.finalizeAssistantText!(text),
+        ...(finalizing && {
+          finalizeText: (text, turn) =>
+            finalizing.finalizeAssistantText(text, turn, ctx),
         }),
       })
 

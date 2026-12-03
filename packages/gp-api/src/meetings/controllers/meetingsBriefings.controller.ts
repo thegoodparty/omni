@@ -54,8 +54,16 @@ import {
 import { BriefingSeedService } from '../services/briefingSeed.service'
 import { MeetingBriefingsService } from '../services/meetingBriefings.service'
 import { UserAgendaUploadService } from '../services/userAgendaUpload.service'
+import { isJsonObject } from '@/shared/util/objects.util'
+import type { Prisma } from '../../generated/prisma'
 
-type UserAgendaStatus = 'processing' | 'failed' | 'completed' | 'unknown'
+import type { UserAgendaStatus } from '../services/userAgendaUpload.service'
+
+// The JSONB cache, when it is a plain object. `null`, an absent column and a
+// non-object all read as "no cache", which sends the caller to the S3 fallback.
+const jsonObjectOrNull = (
+  value: Prisma.JsonValue | undefined,
+): Record<string, unknown> | null => (isJsonObject(value) ? value : null)
 
 type MeetingListItem = {
   meetingDate: string
@@ -66,6 +74,12 @@ type MeetingListItem = {
   location: string
   hasBriefing: boolean
   userAgendaStatus: UserAgendaStatus | null
+  /**
+   * Why gp-api declined to publish the user's agenda run, when
+   * userAgendaStatus is 'rejected'. Machine string; the web app turns it
+   * into a label. Null otherwise.
+   */
+  userAgendaReason: string | null
 }
 
 @Controller('meetings')
@@ -127,6 +141,7 @@ export class MeetingsBriefingsController {
           location: knownSchedule.location,
           hasBriefing: false,
           userAgendaStatus: null,
+          userAgendaReason: null,
         })
       }
     }
@@ -154,6 +169,7 @@ export class MeetingsBriefingsController {
           '',
         hasBriefing: true,
         userAgendaStatus: existing?.userAgendaStatus ?? null,
+        userAgendaReason: existing?.userAgendaReason ?? null,
       })
     }
 
@@ -172,10 +188,14 @@ export class MeetingsBriefingsController {
         from: windowFrom,
         to: windowTo,
       })
-    for (const [date, status] of userAgendaStatuses) {
+    for (const [date, { status, reason }] of userAgendaStatuses) {
       const existing = byDate.get(date)
       if (existing) {
-        byDate.set(date, { ...existing, userAgendaStatus: status })
+        byDate.set(date, {
+          ...existing,
+          userAgendaStatus: status,
+          userAgendaReason: reason,
+        })
         continue
       }
       // Off-list date: user uploaded an agenda for a meeting we don't have a
@@ -190,6 +210,7 @@ export class MeetingsBriefingsController {
         location: '',
         hasBriefing: false,
         userAgendaStatus: status,
+        userAgendaReason: reason,
       })
     }
 
@@ -231,6 +252,16 @@ export class MeetingsBriefingsController {
       }
     }
 
+    // The row is the read: a gp-api run keeps its artifact in the JSONB column
+    // and writes no object, and every row written since carries it. The S3
+    // fallback is for a PMF Engine row from before this column had one, and
+    // for a row whose cache was never filled.
+    const cached = jsonObjectOrNull(row.artifact)
+    if (cached !== null) return { ...cached, briefing_id: row.id }
+
+    if (row.artifactBucket === null || row.artifactKey === null) {
+      throw new NotFoundException()
+    }
     const raw = await this.s3.getFile(row.artifactBucket, row.artifactKey)
     if (!raw) throw new NotFoundException()
 

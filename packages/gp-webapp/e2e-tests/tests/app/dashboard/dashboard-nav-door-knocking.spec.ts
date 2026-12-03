@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from 'src/fixtures/test'
 import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import { setupProCampaignUser } from 'src/helpers/organizations'
 import { createFlowStepHeading } from 'src/helpers/door-knocking-e2e'
@@ -44,7 +44,7 @@ test.describe('door knocking is entered from Voter Outreach', () => {
       waitUntil: 'domcontentloaded',
     })
     await expect(
-      page.getByRole('heading', { name: 'Create a campaign' }),
+      page.getByRole('heading', { name: 'Send outreach' }),
     ).toBeVisible({ timeout: 30_000 })
     await page.waitForURL((url) => !url.searchParams.has('listId'), {
       timeout: 30_000,

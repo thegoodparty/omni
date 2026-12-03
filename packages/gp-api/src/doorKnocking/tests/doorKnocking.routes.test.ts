@@ -1,3 +1,4 @@
+import { subDays } from 'date-fns'
 import { Readable } from 'node:stream'
 import {
   beforeAll,
@@ -30,6 +31,9 @@ import { DoorKnockingNotesService } from '../services/doorKnockingNotes.service'
 import { DoorKnockingServeService } from '../services/doorKnockingServe.service'
 import { DoorKnockingStatsService } from '../services/doorKnockingStats.service'
 import { DoorKnockingTurfCountsService } from '../services/doorKnockingTurfCounts.service'
+import { DoorKnockingPackService } from '../services/doorKnockingPack.service'
+import { PACK_BUILD_FAILED_EVENT } from '../utils/packStream.util'
+import { VoterPackTooLargeError } from '@/peopleDb/services/voterPack.service'
 import {
   Campaign,
   OrganizationRole,
@@ -278,7 +282,7 @@ describe('door-knocking routes', () => {
   let filter: VoterFileFilter
 
   beforeAll(() => {
-    process.env.GEOAPIFY_API_KEY ??= 'test-key'
+    vi.stubEnv('GEOAPIFY_API_KEY', 'test-key')
   })
 
   beforeEach(async () => {
@@ -782,6 +786,29 @@ describe('door-knocking routes', () => {
       expect(logged.status).toBe(201)
       expect(await service.prisma.contactInteractionDoorKnock.count()).toBe(1)
     })
+
+    it('refuses a knock on a turf with no outreach envelope', async () => {
+      const { turf, routeId } = await routedTurf()
+      const target =
+        await service.prisma.doorKnockingStopTarget.findFirstOrThrow({
+          where: { stop: { turf: { route: { id: routeId } } } },
+        })
+      await service.prisma.outreach.delete({
+        where: { id: (await envelopeFor(turf.id)).id },
+      })
+
+      const logged = await service.client.post(
+        '/v1/door-knocking/interactions',
+        {
+          stopTargetId: target.id,
+          clientKey: 'cccccccc-dddd-4eee-8fff-aaaaaaaaaaaa',
+          outcome: 'answered',
+        },
+        { ...orgHeaders(), validateStatus: () => true },
+      )
+      expect(logged.status).toBe(404)
+      expect(await service.prisma.contactInteractionDoorKnock.count()).toBe(0)
+    })
   })
 
   // Creating a list IS the purchase. One request, one transaction: turf,
@@ -1225,6 +1252,28 @@ describe('door-knocking routes', () => {
       })
       expect(turf.purpose).toBe('election_day_turnout')
       expect((await envelopeFor(turf.id)).script).toBe(talkingPoints)
+      // Returned too, so the completion event can report it.
+      expect(res.data.purpose).toBe('election_day_turnout')
+    })
+
+    // "Hear from voters" asks one question, kept on the turf so issue capture
+    // can read every memo on this walk against it.
+    it('freezes the hear-from-voters question with the turf', async () => {
+      stubVendors()
+
+      const res = await postTurf({
+        purpose: 'community_input',
+        communityInputQuestion: 'How do you feel about the road bond?',
+      })
+
+      expect(res.status).toBe(201)
+      const turf = await service.prisma.doorKnockingTurf.findUniqueOrThrow({
+        where: { id: res.data.id },
+      })
+      expect(turf.purpose).toBe('community_input')
+      expect(turf.communityInputQuestion).toBe(
+        'How do you feel about the road bond?',
+      )
     })
 
     // Both fields are optional, and every list created before the step existed
@@ -1947,9 +1996,31 @@ describe('door-knocking routes', () => {
       ).toBe(1)
     })
 
-    it('keeps a proposal link off the Win create', async () => {
+    it("links a Campaign Manager card's key on the Win create's anchor", async () => {
+      const proposalKey = '9f4a6eb2-3c5d-4e7f-8a81-c2d3e4f5a6b7'
+
+      const first = await postTurf({ proposalKey })
+      const second = await postTurf({ proposalKey, name: 'Oak St turf' })
+
+      expect(first.status).toBe(201)
+      expect(second.status).toBe(201)
+      expect(
+        await service.prisma.outreach.findFirstOrThrow({
+          where: { doorKnockingTurfId: first.data.id },
+        }),
+      ).toMatchObject({ proposalKey, priorityId: null })
+      // A key already spent on a walk leaves the next walk unlinked.
+      expect(
+        await service.prisma.outreach.findFirstOrThrow({
+          where: { doorKnockingTurfId: second.data.id },
+        }),
+      ).toMatchObject({ proposalKey: null })
+    })
+
+    it('keeps a priority link off the Win create', async () => {
       const res = await postTurf({
         proposalKey: '7d2e4c90-1a3b-4c5d-8e6f-a0b1c2d3e4f5',
+        priorityId: 'priority-1',
       })
 
       expect(res.status).toBe(400)
@@ -2020,11 +2091,108 @@ describe('door-knocking routes', () => {
         expect(siblingRes.status).toBe(201)
 
         // The anchor's own name wins over anything on the wire, so a late
-        // "Add another turf" cannot retitle a campaign it is only joining.
+        // "Add turf" cannot retitle a campaign it is only joining.
         const sibling = await envelopeFor(siblingRes.data.id)
         expect(sibling.name).toBe('Fall canvass')
         const anchorAfter = await envelopeFor(anchorRes.data.id)
         expect(anchorAfter.name).toBe('Fall canvass')
+      })
+    })
+
+    // "Add turf" from the campaign drawer goes straight to the map,
+    // so a joining turf is never asked for an audience, a purpose or a card.
+    // It walks the campaign's, whatever the wire says.
+    describe('campaign settings', () => {
+      it('gives a joining turf the campaign audience, purpose and card', async () => {
+        const talkingPoints = [
+          'What would you fix around here first?',
+          'Fix our roads with a real maintenance plan.',
+          'Point them to janedoe.org to learn more.',
+          'Ask whether we can count on them.',
+        ].join('\n')
+        const anchorRes = await postTurf({
+          name: 'Turf 1',
+          purpose: 'community_input',
+          communityInputQuestion: 'How do you feel about the road bond?',
+          talkingPoints,
+        })
+        expect(anchorRes.status).toBe(201)
+        const anchor = await envelopeFor(anchorRes.data.id)
+        const otherFilter = await service.prisma.voterFileFilter.create({
+          data: { organizationSlug: orgSlug, name: 'Another audience' },
+        })
+
+        const siblingRes = await postTurf({
+          name: 'Turf 2',
+          campaignOutreachId: anchor.id,
+          voterFileFilterId: otherFilter.id,
+          purpose: 'election_day_turnout',
+          talkingPoints: 'Something else entirely',
+        })
+        expect(siblingRes.status).toBe(201)
+
+        const sibling = await service.prisma.doorKnockingTurf.findUniqueOrThrow(
+          { where: { id: siblingRes.data.id } },
+        )
+        expect(sibling.voterFileFilterId).toBe(filter.id)
+        expect(sibling.purpose).toBe('community_input')
+        expect(sibling.communityInputQuestion).toBe(
+          'How do you feel about the road bond?',
+        )
+        const envelope = await envelopeFor(sibling.id)
+        expect(envelope.voterFileFilterId).toBe(filter.id)
+        expect(envelope.script).toBe(talkingPoints)
+      })
+
+      it('refuses to join a campaign whose every turf is done', async () => {
+        const anchorRes = await postTurf({ name: 'Turf 1' })
+        const anchor = await envelopeFor(anchorRes.data.id)
+        const siblingRes = await postTurf({
+          name: 'Turf 2',
+          campaignOutreachId: anchor.id,
+        })
+        const sibling = await envelopeFor(siblingRes.data.id)
+        await service.prisma.outreach.updateMany({
+          where: { id: { in: [anchor.id, sibling.id] } },
+          data: { status: OutreachStatus.completed },
+        })
+
+        const joinRes = await postTurf({
+          name: 'Turf 3',
+          campaignOutreachId: anchor.id,
+        })
+        expect(joinRes.status).toBe(400)
+      })
+
+      it('joins a campaign whose first turf is done but not the rest', async () => {
+        const anchorRes = await postTurf({ name: 'Turf 1' })
+        const anchor = await envelopeFor(anchorRes.data.id)
+        await postTurf({ name: 'Turf 2', campaignOutreachId: anchor.id })
+        await service.prisma.outreach.update({
+          where: { id: anchor.id },
+          data: { status: OutreachStatus.completed },
+        })
+
+        const joinRes = await postTurf({
+          name: 'Turf 3',
+          campaignOutreachId: anchor.id,
+        })
+        expect(joinRes.status).toBe(201)
+      })
+
+      it('refuses to join an archived campaign', async () => {
+        const anchorRes = await postTurf({ name: 'Turf 1' })
+        const anchor = await envelopeFor(anchorRes.data.id)
+        await service.prisma.outreach.update({
+          where: { id: anchor.id },
+          data: { archivedAt: new Date() },
+        })
+
+        const siblingRes = await postTurf({
+          name: 'Turf 2',
+          campaignOutreachId: anchor.id,
+        })
+        expect(siblingRes.status).toBe(400)
       })
     })
 
@@ -2479,6 +2647,80 @@ describe('door-knocking routes', () => {
             OutreachStatus.completed,
           )
         }
+      })
+
+      // The completion event counts a walk toward the priority whose card
+      // opened it, and a sibling turf has no link of its own to read.
+      it("names the card's priority on every turf of its campaign", async () => {
+        const { slug, headers, filterId } = await serveOrg('campaign-priority')
+        const office = await service.prisma.electedOffice.findFirstOrThrow({
+          where: { organizationSlug: slug },
+        })
+        const priority = await service.prisma.priority.create({
+          data: {
+            electedOfficeId: office.id,
+            title: 'Fix the flooding on Maple',
+            description: 'The drains back up every storm.',
+            source: PrioritySource.user_stated,
+          },
+        })
+        const body = {
+          voterFileFilterId: filterId,
+          color: '#3355ff',
+          geoPoly: GEO_POLY,
+          mode: 'walk',
+          loop: false,
+        }
+        const first = await service.client.post(
+          '/v1/door-knocking/serve/turfs',
+          {
+            ...body,
+            name: 'Maple 1',
+            proposalKey: '0a5b7fc3-4d6e-4f80-9b92-d3e4f5a6b7c8',
+            priorityId: priority.id,
+          },
+          headers,
+        )
+        expect(first.status).toBe(201)
+        expect(first.data.priorityId).toBe(priority.id)
+        const second = await service.client.post(
+          '/v1/door-knocking/serve/turfs',
+          {
+            ...body,
+            name: 'Maple 2',
+            campaignOutreachId: first.data.outreachId,
+          },
+          headers,
+        )
+        expect(second.status).toBe(201)
+        expect(second.data.priorityId).toBe(priority.id)
+        const unlinked = await service.client.post(
+          '/v1/door-knocking/serve/turfs',
+          { ...body, name: 'Elsewhere' },
+          headers,
+        )
+        expect(unlinked.data.priorityId).toBeNull()
+
+        const done = await service.client.post(
+          `/v1/door-knocking/turfs/${second.data.id}/complete`,
+          {},
+          headers,
+        )
+        expect(done.data).toMatchObject({
+          completed: true,
+          priorityId: priority.id,
+        })
+
+        const campaign = await service.client.post(
+          `/v1/door-knocking/campaigns/${first.data.outreachId}/complete`,
+          {},
+          headers,
+        )
+        expect(
+          campaign.data.map(
+            (turf: { priorityId: string | null }) => turf.priorityId,
+          ),
+        ).toEqual([priority.id, priority.id])
       })
     })
   })
@@ -3438,10 +3680,10 @@ describe('door-knocking routes', () => {
       ).toHaveLength(0)
     })
 
-    // ADR 0009. The feed rides the route payload rather than a per-person
+    // The feed rides the route payload rather than a per-person
     // fetch, so these assertions are what the walk has to work from when the
     // canvasser is a block into a dead zone.
-    describe('per-resident activity feed (ADR 0009)', () => {
+    describe('per-resident activity feed', () => {
       const historyFor = (
         res: { data: { stops: unknown } },
         personId: string,
@@ -3620,7 +3862,7 @@ describe('door-knocking routes', () => {
       })
 
       // The cap is what keeps the payload's cost independent of how long a
-      // person's CRM history runs — see ADR 0009's measurements.
+      // person's CRM history runs; uncapped history made the payload too big.
       it(`caps a long history at ${ROUTE_TARGET_ACTIVITY_LIMIT} rows, keeping the newest`, async () => {
         await service.prisma.contactInteractionText.createMany({
           data: Array.from({ length: 12 }, (_, index) => ({
@@ -3667,10 +3909,10 @@ describe('door-knocking routes', () => {
       })
     })
 
-    // ADR 0011. Notes ride the payload for the reason the feed does: the
+    // Notes ride the payload for the reason the feed does: the
     // at-the-door sheet is fetch-free, so anything it cannot show from what
     // the walk opened with is not there when a canvasser is out of signal.
-    describe('resident notes (ADR 0011)', () => {
+    describe('resident notes', () => {
       const notesFor = (res: { data: { stops: unknown } }, personId: string) =>
         (
           res.data.stops as Array<{
@@ -3992,6 +4234,26 @@ describe('door-knocking routes', () => {
       it('declares the surface on the payload', async () => {
         expect((await serveTurf('flag')).data.isServe).toBe(true)
         expect((await knockAndServe()).res.data.isServe).toBe(false)
+      })
+
+      // The walk asks a panel member whether they want to stay on rather
+      // than whether they want to join, read off the turf's own list.
+      it('says when the turf is civic panel members only', async () => {
+        const res = await serveTurf('panelonly')
+        expect(res.data.civicPanelOnly).toBe(false)
+
+        const turf = await service.prisma.doorKnockingTurf.findFirstOrThrow({
+          where: { id: res.data.route.doorKnockingTurfId },
+        })
+        const filter = await service.prisma.voterFileFilter.update({
+          where: { id: turf.voterFileFilterId },
+          data: { civicPanelMember: true },
+        })
+        const again = await service.client.get(
+          `/v1/door-knocking/turfs/${turf.id}/route`,
+          { headers: { 'x-organization-slug': filter.organizationSlug } },
+        )
+        expect(again.data.civicPanelOnly).toBe(true)
       })
 
       // Whose campaign the walk is for, riding the payload for the same reason
@@ -4431,6 +4693,172 @@ describe('door-knocking routes', () => {
       expect(row.occurredAt).toBeInstanceOf(Date)
     })
 
+    // A person can sit in two turfs, so the person alone cannot say which
+    // effort a knock counted toward. The envelope is resolved here anyway to
+    // authorize volunteers; storing it is what gives an effort its own count.
+    it('stamps the knock with its turf’s outreach envelope', async () => {
+      const turf = await createTurf()
+      const target =
+        await service.prisma.doorKnockingStopTarget.findFirstOrThrow({
+          where: { stop: { doorKnockingTurfId: turf.id } },
+        })
+
+      const res = await record({
+        stopTargetId: target.id,
+        clientKey: CLIENT_KEY,
+        outcome: 'answered',
+      })
+
+      expect(res.status).toBe(201)
+      const envelope = await envelopeFor(turf.id)
+      const row =
+        await service.prisma.contactInteractionDoorKnock.findFirstOrThrow({
+          where: { organizationSlug: orgSlug },
+        })
+      expect(row.outreachId).toBe(envelope.id)
+    })
+
+    it('reports the campaign outcomes by door, not by person', async () => {
+      const turf = await createTurf()
+      const targets = await service.prisma.doorKnockingStopTarget.findMany({
+        where: { stop: { doorKnockingTurfId: turf.id } },
+        orderBy: { id: 'asc' },
+      })
+      const doorOf = (target: (typeof targets)[number]) =>
+        `${target.doorKnockingStopId}|${target.addressKey}`
+      const [first] = targets
+      expect(first).toBeDefined()
+      const firstDoor = doorOf(first!)
+      const doors = new Set(targets.map(doorOf))
+
+      for (const [index, target] of targets.entries()) {
+        const res = await record({
+          stopTargetId: target.id,
+          clientKey: `aaaaaaaa-bbbb-4ccc-8ddd-${String(index).padStart(12, '0')}`,
+          ...(index === 0
+            ? {
+                outcome: 'answered',
+                supportAnswer: 'supporter',
+                willVote: 'yes',
+              }
+            : { outcome: 'not_home' }),
+        })
+        expect(res.status).toBe(201)
+      }
+
+      const envelope = await envelopeFor(turf.id)
+      const res = await service.client.get(
+        `/v1/door-knocking/campaigns/${envelope.id}/results`,
+        orgHeaders(),
+      )
+
+      expect(res.status).toBe(200)
+      expect(res.data.doorsKnocked).toBe(doors.size)
+      // A housemate logged not home does not undo the door that opened.
+      expect(res.data.byOutcome.answered).toBe(1)
+      expect(res.data.byOutcome.not_home).toBe(
+        [...doors].filter((door) => door !== firstDoor).length,
+      )
+      expect(res.data.bySupport).toEqual({
+        supporter: 1,
+        unsure: 0,
+        non_supporter: 0,
+      })
+      expect(res.data.byWillVote.yes).toBe(1)
+    })
+
+    it('counts a knock once when the campaign has overlapping turfs', async () => {
+      const first = await postTurf({ name: 'Turf 1', campaignName: 'Fall' })
+      expect(first.status).toBe(201)
+      const anchor = await envelopeFor(first.data.id)
+      const second = await postTurf({
+        name: 'Turf 2',
+        campaignOutreachId: anchor.id,
+      })
+      expect(second.status).toBe(201)
+      const target =
+        await service.prisma.doorKnockingStopTarget.findFirstOrThrow({
+          where: { stop: { doorKnockingTurfId: first.data.id } },
+        })
+      // The same resident is on the second, overlapping turf too.
+      expect(
+        await service.prisma.doorKnockingStopTarget.count({
+          where: {
+            personId: target.personId,
+            stop: { doorKnockingTurfId: second.data.id },
+          },
+        }),
+      ).toBeGreaterThan(0)
+
+      const knock = await record({
+        stopTargetId: target.id,
+        clientKey: CLIENT_KEY,
+        outcome: 'answered',
+      })
+      expect(knock.status).toBe(201)
+      const res = await service.client.get(
+        `/v1/door-knocking/campaigns/${anchor.id}/results`,
+        orgHeaders(),
+      )
+
+      expect(res.status).toBe(200)
+      expect(res.data.doorsKnocked).toBe(1)
+      expect(res.data.byOutcome.answered).toBe(1)
+    })
+
+    it('counts an unstamped walk knock from after the campaign began, never a manual log or an older one', async () => {
+      const turf = await createTurf()
+      const envelope = await envelopeFor(turf.id)
+      const targets = await service.prisma.doorKnockingStopTarget.findMany({
+        where: { stop: { doorKnockingTurfId: turf.id } },
+        orderBy: { id: 'asc' },
+      })
+      const oneTargetPerDoor = [
+        ...new Map(
+          targets.map((target) => [
+            `${target.doorKnockingStopId}|${target.addressKey}`,
+            target,
+          ]),
+        ).values(),
+      ]
+      expect(oneTargetPerDoor.length).toBeGreaterThanOrEqual(3)
+      const [legacy, manual, older] = oneTargetPerDoor
+      const unstamped = (
+        personId: string,
+        occurredAt: Date,
+        isManual: boolean,
+      ) =>
+        service.prisma.contactInteractionDoorKnock.create({
+          data: {
+            organizationSlug: orgSlug,
+            personId,
+            occurredAt,
+            outcome: 'not_home',
+            manual: isManual,
+          },
+        })
+      await unstamped(legacy!.personId, new Date(), false)
+      await unstamped(manual!.personId, new Date(), true)
+      await unstamped(older!.personId, subDays(envelope.createdAt, 1), false)
+
+      const res = await service.client.get(
+        `/v1/door-knocking/campaigns/${envelope.id}/results`,
+        orgHeaders(),
+      )
+
+      expect(res.status).toBe(200)
+      expect(res.data.doorsKnocked).toBe(1)
+      expect(res.data.byOutcome.not_home).toBe(1)
+    })
+
+    it('404s results for a campaign that is not yours', async () => {
+      const res = await service.client.get(
+        '/v1/door-knocking/campaigns/999999/results',
+        { ...orgHeaders(), validateStatus: () => true },
+      )
+      expect(res.status).toBe(404)
+    })
+
     // What comes back recolors the dot on the phone without re-fetching the
     // route, so it has to answer for the PERSON the way every other surface
     // does. Deriving it from the row just written made this the last place
@@ -4656,9 +5084,10 @@ describe('door-knocking routes', () => {
       ).toBe('non_supporter')
     })
 
-    // ADR 0009. The walk patches its own cache so the card updates without a
-    // refetch; this is the other half — a re-serve agrees with what the phone
-    // already showed, so leaving and re-entering the walk doesn't drop it.
+    // Activity feed. The walk patches its own cache so the card updates
+    // without a refetch; this is the other half — a re-serve agrees with what
+    // the phone already showed, so leaving and re-entering the walk doesn't
+    // drop it.
     it("the recorded knock shows up in that resident's feed on the next serve", async () => {
       stubVendors({ residents: { addresses: [] } })
       const turf = await createTurf()
@@ -5069,6 +5498,234 @@ describe('door-knocking routes', () => {
       })
     })
 
+    describe('join civic panel, the Serve closing question', () => {
+      const serveTarget = async (label: string) => {
+        const { slug: eoSlug, filterId, headers } = await serveOrg(label)
+        await service.client.post(
+          '/v1/door-knocking/serve/turfs',
+          {
+            voterFileFilterId: filterId,
+            name: `EO ${label} turf`,
+            color: '#3355ff',
+            geoPoly: GEO_POLY,
+            mode: 'walk',
+            loop: false,
+          },
+          headers,
+        )
+        const eoTarget =
+          await service.prisma.doorKnockingStopTarget.findFirstOrThrow({
+            orderBy: { id: 'asc' },
+          })
+        const recordEo = (clientKey: string, joinCivicPanel: string) =>
+          service.client.post(
+            '/v1/door-knocking/interactions',
+            {
+              stopTargetId: eoTarget.id,
+              clientKey,
+              outcome: 'answered',
+              followUp: 'no',
+              joinCivicPanel,
+            },
+            { headers: { 'x-organization-slug': eoSlug } },
+          )
+        return { eoSlug, eoTarget, recordEo }
+      }
+
+      it('a yes makes them a member, and a replayed knock adds no event', async () => {
+        const { eoSlug, eoTarget, recordEo } = await serveTarget('panelyes')
+
+        expect((await recordEo(CLIENT_KEY, 'yes')).status).toBe(201)
+        expect((await recordEo(CLIENT_KEY, 'yes')).status).toBe(201)
+
+        const events = await service.prisma.contactStatusEvent.findMany({
+          where: { organizationSlug: eoSlug, field: 'civic_panel' },
+        })
+        expect(events).toHaveLength(1)
+        expect(events[0]).toMatchObject({
+          personId: eoTarget.personId,
+          fromValue: 'left',
+          toValue: 'member',
+          source: 'door_knock',
+        })
+        const knock =
+          await service.prisma.contactInteractionDoorKnock.findFirstOrThrow({
+            where: { organizationSlug: eoSlug },
+          })
+        expect(knock.joinCivicPanel).toBe('yes')
+      })
+
+      it('a later no at another knock leaves a member on the panel', async () => {
+        const { eoSlug, recordEo } = await serveTarget('panelno')
+
+        await recordEo(CLIENT_KEY, 'yes')
+        expect(
+          (await recordEo('bbbbbbbb-cccc-4ddd-8eee-ffffffffffff', 'no')).status,
+        ).toBe(201)
+
+        const current =
+          await service.prisma.contactCurrentStatus.findFirstOrThrow({
+            where: { organizationSlug: eoSlug, field: 'civic_panel' },
+          })
+        expect(current.value).toBe('member')
+        expect(
+          await service.prisma.contactStatusEvent.count({
+            where: { organizationSlug: eoSlug, field: 'civic_panel' },
+          }),
+        ).toBe(1)
+      })
+
+      it('writes no civic_panel event for a Win organization', async () => {
+        const target = await knockAndGetTarget()
+        const res = await record({
+          stopTargetId: target.id,
+          clientKey: CLIENT_KEY,
+          outcome: 'answered',
+          joinCivicPanel: 'yes',
+        })
+        expect(res.status).toBe(201)
+
+        const events = await service.prisma.contactStatusEvent.findMany({
+          where: { organizationSlug: orgSlug, field: 'civic_panel' },
+        })
+        expect(events).toHaveLength(0)
+      })
+
+      it('refuses the answer on a door that never answered', async () => {
+        const target = await knockAndGetTarget()
+        const res = await record({
+          stopTargetId: target.id,
+          clientKey: CLIENT_KEY,
+          outcome: 'not_home',
+          joinCivicPanel: 'yes',
+        })
+        expect(res.status).toBe(400)
+      })
+    })
+
+    describe('stay on civic panel, on a turf of panel members', () => {
+      const panelTarget = async (label: string, panelOnly: boolean) => {
+        const { slug: eoSlug, filterId, headers } = await serveOrg(label)
+        await service.client.post(
+          '/v1/door-knocking/serve/turfs',
+          {
+            voterFileFilterId: filterId,
+            name: `EO ${label} turf`,
+            color: '#3355ff',
+            geoPoly: GEO_POLY,
+            mode: 'walk',
+            loop: false,
+          },
+          headers,
+        )
+        // Marked after the turf is drawn: the fixture district has no panel
+        // members, so a panel-only list would draw an empty turf.
+        if (panelOnly) {
+          await service.prisma.voterFileFilter.update({
+            where: { id: filterId },
+            data: { civicPanelMember: true },
+          })
+        }
+        const eoTarget =
+          await service.prisma.doorKnockingStopTarget.findFirstOrThrow({
+            orderBy: { id: 'asc' },
+          })
+        await service.prisma.contactCurrentStatus.create({
+          data: {
+            organizationSlug: eoSlug,
+            personId: eoTarget.personId,
+            field: 'civic_panel',
+            value: 'member',
+          },
+        })
+        const recordEo = (stayOnCivicPanel: string) =>
+          service.client.post(
+            '/v1/door-knocking/interactions',
+            {
+              stopTargetId: eoTarget.id,
+              clientKey: CLIENT_KEY,
+              outcome: 'answered',
+              followUp: 'no',
+              stayOnCivicPanel,
+            },
+            { headers: { 'x-organization-slug': eoSlug } },
+          )
+        const panelStatus = async () =>
+          (
+            await service.prisma.contactCurrentStatus.findFirstOrThrow({
+              where: { organizationSlug: eoSlug, field: 'civic_panel' },
+            })
+          ).value
+        return { eoSlug, eoTarget, recordEo, panelStatus }
+      }
+
+      it('a no takes them off the panel, and a replayed knock adds no event', async () => {
+        const { eoSlug, eoTarget, recordEo, panelStatus } = await panelTarget(
+          'stayno',
+          true,
+        )
+
+        expect((await recordEo('no')).status).toBe(201)
+        expect((await recordEo('no')).status).toBe(201)
+
+        expect(await panelStatus()).toBe('left')
+        const events = await service.prisma.contactStatusEvent.findMany({
+          where: { organizationSlug: eoSlug, field: 'civic_panel' },
+        })
+        expect(events).toHaveLength(1)
+        expect(events[0]).toMatchObject({
+          personId: eoTarget.personId,
+          fromValue: 'member',
+          toValue: 'left',
+          source: 'door_knock',
+        })
+      })
+
+      it('a yes leaves them on the panel and writes nothing', async () => {
+        const { eoSlug, recordEo, panelStatus } = await panelTarget(
+          'stayyes',
+          true,
+        )
+
+        expect((await recordEo('yes')).status).toBe(201)
+
+        expect(await panelStatus()).toBe('member')
+        expect(
+          await service.prisma.contactStatusEvent.count({
+            where: { organizationSlug: eoSlug, field: 'civic_panel' },
+          }),
+        ).toBe(0)
+      })
+
+      it('ignores the answer on a turf that reaches beyond the panel', async () => {
+        const { eoSlug, recordEo, panelStatus } = await panelTarget(
+          'staywide',
+          false,
+        )
+
+        expect((await recordEo('no')).status).toBe(201)
+
+        expect(await panelStatus()).toBe('member')
+        const knock =
+          await service.prisma.contactInteractionDoorKnock.findFirstOrThrow({
+            where: { organizationSlug: eoSlug },
+          })
+        expect(knock.stayOnCivicPanel).toBeNull()
+      })
+
+      it('refuses both panel questions on one knock', async () => {
+        const target = await knockAndGetTarget()
+        const res = await record({
+          stopTargetId: target.id,
+          clientKey: CLIENT_KEY,
+          outcome: 'answered',
+          joinCivicPanel: 'yes',
+          stayOnCivicPanel: 'no',
+        })
+        expect(res.status).toBe(400)
+      })
+    })
+
     describe('willVote -> voter_likelihood override events (ENG-10841)', () => {
       const recordWillVote = async (willVote: string) => {
         const target = await knockAndGetTarget()
@@ -5212,7 +5869,7 @@ describe('door-knocking routes', () => {
         expect(events).toHaveLength(0)
       })
     })
-    describe('do-not-knock (ADR 0007)', () => {
+    describe('do-not-knock', () => {
       const setDoNotKnock = (body: Record<string, unknown>) =>
         service.client.post('/v1/door-knocking/do-not-knock', body, {
           ...orgHeaders(),
@@ -5420,7 +6077,7 @@ describe('door-knocking routes', () => {
       // this route handed the adapter, which is the value under test's input
       // rather than its output.
     })
-    describe('not-a-voter (ADR 0008)', () => {
+    describe('not-a-voter', () => {
       const setNotAVoter = (body: Record<string, unknown>) =>
         service.client.post('/v1/door-knocking/not-a-voter', body, {
           ...orgHeaders(),
@@ -5663,7 +6320,7 @@ describe('door-knocking routes', () => {
         ).toBe(true)
       })
 
-      // The point of the feature, and the ADR 0007 trap: this turf's saved
+      // The point of the feature, and the do-not-knock trap: this turf's saved
       // list carries no filters at all, which is exactly the case where an
       // `idOverrides`-shaped exclusion would contribute nothing. Both reasons
       // suppress, and a person who is also do-not-knock appears once.
@@ -5949,6 +6606,39 @@ describe('door-knocking routes', () => {
       )
     })
 
+    // A statewide district is refused the same way every time it is opened,
+    // so paging on it would page on a known limit, not an incident.
+    it('refuses a district over the pack limit without paging', async () => {
+      vi.spyOn(
+        service.app.get(DoorKnockingPeopleApiService),
+        'pack',
+      ).mockRejectedValue(new VoterPackTooLargeError(21_515_109))
+      const { logger } = service.app.get(DoorKnockingPackService)
+      const error = vi.spyOn(logger, 'error')
+      const warn = vi.spyOn(logger, 'warn')
+
+      const res = await service.client.get('/v1/door-knocking/pack', {
+        ...orgHeaders(),
+        responseType: 'arraybuffer',
+        validateStatus: () => true,
+      })
+
+      expect(res.status).toBe(200)
+      expect(
+        Buffer.from(res.data as ArrayBuffer).readUInt32LE(
+          PACK_STREAM_MAGIC_BYTES,
+        ),
+      ).toBe(PACK_STREAM_FRAME_KINDS.error)
+      expect(error).not.toHaveBeenCalledWith(
+        expect.objectContaining({ event: PACK_BUILD_FAILED_EVENT }),
+        expect.anything(),
+      )
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ rows: 21_515_109 }),
+        expect.any(String),
+      )
+    })
+
     // Cancellation is wired to the response stream's `close`, which assumes
     // Fastify destroys the stream it is sending when the client goes away. It
     // does, but that is a fact about the adapter rather than about this code,
@@ -5961,7 +6651,7 @@ describe('door-knocking routes', () => {
       })
       const packSpy = vi
         .spyOn(service.app.get(DoorKnockingPeopleApiService), 'pack')
-        .mockImplementation((_request, signal) => {
+        .mockImplementation((_request, _dataset, signal) => {
           startBuild(signal)
           return new Promise<Buffer>(() => undefined)
         })
@@ -6049,7 +6739,7 @@ describe('door-knocking routes', () => {
     })
   })
 
-  // ADR 0010. The knock's own evaluation, run without the vendor call, so the
+  // The knock's own evaluation, run without the vendor call, so the
   // draw step can name the doors before anything is bought.
   describe('address preview', () => {
     const previewOpts = () => ({ ...orgHeaders(), validateStatus: () => true })
@@ -6170,7 +6860,7 @@ describe('door-knocking routes', () => {
       expect(res.data).toMatchObject({ stops: 0, audienceEmpty: true })
     })
 
-    it('asks evaluation to drop the org suppressed people (ADR 0007/0008)', async () => {
+    it('asks evaluation to drop the org suppressed people', async () => {
       await createTurf()
       const target =
         await service.prisma.doorKnockingStopTarget.findFirstOrThrow({
@@ -6213,6 +6903,45 @@ describe('door-knocking routes', () => {
         minLng: -87.66,
         maxLng: -87.64,
       })
+    })
+
+    // A list's boundary is frozen member rows the draft cannot carry. The
+    // create resolves them off the list, so a preview sent the bare draft
+    // counted doors the save then refused as an empty turf.
+    it('narrows by a picked list the way the create does', async () => {
+      const bounded = await service.prisma.voterFileFilter.create({
+        data: {
+          organizationSlug: orgSlug,
+          name: 'Bounded',
+          geoPoly: GEO_POLY,
+          geoMembersResolvedAt: new Date(),
+        },
+      })
+
+      const res = await preview({ voterFileFilterId: bounded.id })
+
+      expect(res.status).toBe(201)
+      expect(res.data).toMatchObject({ stops: 0, audienceEmpty: true })
+    })
+
+    it('refuses a list from another organization', async () => {
+      await service.prisma.organization.create({
+        data: { slug: 'someone-else', ownerId: service.user.id },
+      })
+      const foreign = await service.prisma.voterFileFilter.create({
+        data: { organizationSlug: 'someone-else', name: 'not yours' },
+      })
+      const evaluateCalls = () => {
+        const { evaluate } = service.app.get(DoorKnockingPeopleApiService)
+        return (evaluate as unknown as ReturnType<typeof vi.fn>).mock.calls
+          .length
+      }
+      const before = evaluateCalls()
+
+      const res = await preview({ voterFileFilterId: foreign.id })
+
+      expect(res.status).toBe(404)
+      expect(evaluateCalls()).toBe(before)
     })
 
     it('spends no vendor credit and freezes nothing', async () => {
@@ -6314,7 +7043,7 @@ describe('door-knocking routes', () => {
     })
 
     // The whole reason this can fire on a list pick rather than on a press.
-    // ADR 0010 made the address preview explicit because it buys a people-db
+    // The address preview is an explicit request because it buys a people-db
     // scan; if this one did too, moving the check earlier would just move that
     // cost earlier with it.
     it('reads no voter data and spends no vendor credit', async () => {
@@ -6369,7 +7098,7 @@ describe('door-knocking routes', () => {
         ['get', `/v1/door-knocking/turfs/${turfId}`, undefined],
         ['put', `/v1/door-knocking/turfs/${turfId}`, { name: 'Renamed' }],
         ['get', `/v1/door-knocking/turfs/${turfId}/route`, undefined],
-        // ADR 0010: a read of voter data, so it is gated with the rest.
+        // Address preview: a read of voter data, so it is gated with the rest.
         [
           'post',
           '/v1/door-knocking/address-preview',
@@ -6458,7 +7187,7 @@ describe('door-knocking routes', () => {
     })
 
     // The four reads the create flow needs before Build route are open to a
-    // free campaign (outreach-pro-gating-v2): it can list, draw and shape a
+    // free campaign: it can list, draw and shape a
     // list behind the in-flow gate; only the paid create is refused.
     it('admits a non-Pro organization to the reads the create flow needs', async () => {
       await createTurf()

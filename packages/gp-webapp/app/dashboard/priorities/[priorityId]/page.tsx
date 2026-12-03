@@ -17,13 +17,27 @@ const meta = pageMetaData({
 export const metadata = meta
 export const dynamic = 'force-dynamic'
 
+// A "Report back" card opens the priority on the send to report back on.
+const parseReportBack = (
+  value: string | string[] | undefined,
+): number | null => {
+  const id = typeof value === 'string' ? Number(value) : NaN
+  return Number.isInteger(id) && id > 0 ? id : null
+}
+
 export default async function Page({
   params,
+  searchParams,
 }: {
   params: Promise<{ priorityId: string }>
+  searchParams: Promise<{
+    reportBack?: string | string[]
+    getAnswers?: string | string[]
+  }>
 }): Promise<React.JSX.Element> {
   await serveAccess()
   const { priorityId } = await params
+  const { reportBack, getAnswers } = await searchParams
 
   const [priorityResult, statusResult] = await Promise.all([
     serverRequest('GET /v1/priorities/:id', { id: priorityId }).catch(
@@ -58,6 +72,9 @@ export default async function Page({
         description={priority.description}
         initialStatus={status}
         initialNextAction={statusResult?.data?.nextAction ?? null}
+        initialCurrentStep={statusResult?.data?.currentStep ?? null}
+        reportBackOutreachId={parseReportBack(reportBack)}
+        getAnswersOnOpen={getAnswers === '1'}
       />
     </DashboardLayout>
   )

@@ -1,4 +1,8 @@
-import type { PeerlyCvVerificationStatus } from '@goodparty_org/contracts'
+import type {
+  CampaignPlanName,
+  PeerlyCvVerificationStatus,
+  SmsComplianceWindow,
+} from '@goodparty_org/contracts'
 /**
  * Shared type definitions for helper utilities and domain models
  * Based on Prisma schema definitions
@@ -314,9 +318,6 @@ export interface VoterFileFilters {
   ethnicityUnknown?: boolean
   businessOwnerYes?: boolean
   businessOwnerUnknown?: boolean
-  registeredVoterTrue?: boolean
-  registeredVoterFalse?: boolean
-  registeredVoterUnknown?: boolean
   hasChildrenYes?: boolean
   hasChildrenNo?: boolean
   hasChildrenUnknown?: boolean
@@ -324,6 +325,8 @@ export interface VoterFileFilters {
   homeownerLikely?: boolean
   homeownerNo?: boolean
   homeownerUnknown?: boolean
+  // Encoded county and precinct pairs (contracts' encodePrecinctPair).
+  precincts?: string[]
   voterCount?: number
 }
 
@@ -343,24 +346,6 @@ export interface CustomVoterFile {
   channel?: string
   purpose?: string
   filters?: string[]
-}
-
-export interface AiContentData {
-  name: string
-  content: string
-  updatedAt: number
-  inputValues?: Partial<Record<string, string>>
-}
-
-export interface CampaignAiContent {
-  generationStatus?: Partial<Record<string, { status?: string }>>
-  campaignPlanAttempts?: Partial<Record<string, number>>
-  [key: string]:
-    | AiContentData
-    | Partial<Record<string, string>>
-    | Partial<Record<string, number>>
-    | Partial<Record<string, { status?: string }>>
-    | undefined
 }
 
 export interface RaceCandidate {
@@ -488,6 +473,12 @@ export interface Campaign {
   isActive: boolean
   isVerified?: boolean | null
   isPro?: boolean | null
+  plan?: CampaignPlanName
+  planPricingModel?: 'subscription' | 'one_time' | null
+  planPaidAt?: Date | string | null
+  planEndsAt?: Date | string | null
+  planEndedAt?: Date | string | null
+  outreachCreditCents?: number
   isDemo: boolean
   didWin?: boolean | null
   primaryResult?: 'won' | 'lost' | null
@@ -499,12 +490,17 @@ export interface Campaign {
   placeId?: string | null
   data: CampaignData
   details: CampaignDetails
-  aiContent: CampaignAiContent
   vendorTsData: VendorTsData
   raceTargetMetrics?: RaceTargetMetrics | null
   // Owner's display name from GET /v1/campaigns/mine — the campaign's
   // candidate for team members whose own session-user name is not it.
   ownerName?: string | null
+  // The SMS compliance cutoff from GET /v1/campaigns/mine, computed in gp-api.
+  // Missing means 'open'; read it through useSmsCompliance.
+  smsCompliance?: SmsComplianceWindow
+  smsCutoffDate?: string | null
+  generalElectionDate?: string | null
+  ownerAvatar?: string | null
   user?: User
   organization?: {
     positionId?: string | null
@@ -637,20 +633,6 @@ export interface Article {
 }
 
 // ===== AI Content Generation Types =====
-
-export interface ChatMessage {
-  role: 'user' | 'assistant' | 'system'
-  content: string
-}
-
-export interface GenerateAIContentResponse {
-  success: boolean
-  chat?: ChatMessage[]
-  newChat?: ChatMessage[]
-  content?: string
-  error?: string
-  status?: string
-}
 
 export interface Version {
   id?: string

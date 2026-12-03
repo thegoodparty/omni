@@ -28,7 +28,8 @@
 #                     .env files even when they already validate, so keys
 #                     an admin added after your first run reach you. Bundle
 #                     values replace yours; every other value you set is
-#                     kept. Device flow only, so not with --from.
+#                     kept. Device flow only, so not with --from. Also
+#                     re-vends the Grafana MCP token into .env.mcp.local.
 #   --user-state <state>
 #                     Product state for the login this script seeds at the
 #                     end (default free-win; see
@@ -49,16 +50,16 @@ source "$ROOT/scripts/setup-config.sh"
 # The packages this script provisions locally: gp-api and gp-webapp, spelled
 # out per-package below rather than looped over an associative array — macOS
 # ships bash 3.2 (no `declare -A`), and every engineer's Mac is exactly the
-# machine this script has to run on. election-api is deliberately excluded —
-# gp-webapp talks to the deployed dev election-api URL it already defaults to
-# (see packages/election-api/src/shared/env/env.schema.ts), and nothing here
-# runs it. gp-admin is out of scope for the same reason: it is not part of
-# the stack scripts/dev.sh boots.
+# machine this script has to run on. gp-admin is out of scope: it is not part
+# of the stack scripts/dev.sh boots.
 #
 # Next.js only reads .env.local (gitignored) locally, never .env — see
 # docs/development.md and gp-webapp/package.json's `dev` script.
 GP_API_ENV="$ROOT/packages/gp-api/.env"
 GP_WEBAPP_ENV="$ROOT/packages/gp-webapp/.env.local"
+# Not a package: the repo's MCP servers' tokens, read by scripts/mcp/*.sh.
+# Gitignored by *.local; worktree-setup.sh's root .env.* copy carries it.
+MCP_ENV="$ROOT/.env.mcp.local"
 
 FROM=""
 API_URL="https://gp-api-dev.goodparty.org"
@@ -168,12 +169,6 @@ if [ "$SECRETS_ONLY" != true ]; then
   fi
   indent "docker OK"
 
-  if [ -z "$(ls -A "$ROOT/ai-rules" 2>/dev/null)" ]; then
-    indent "ai-rules/ submodule empty; initializing"
-    git -C "$ROOT" submodule update --init --recursive
-  fi
-  indent "ai-rules/ OK"
-
   # `npm ci` runs here rather than with the rest of step 4's build commands: the
   # secrets step below shells out to `npx tsx` against a schema module that
   # imports zod, and on a genuinely fresh clone there is no node_modules yet for
@@ -200,7 +195,7 @@ plan_action() {
   if [ -f "$path" ] && npx tsx "$ROOT/scripts/setup/lib/cli.ts" check "$pkg" "$path" >/dev/null 2>&1; then
     PLAN_ACTION="skip"
     [ "$REFRESH" = true ] && PLAN_ACTION="write"
-    return
+    return 0
   fi
   if [ -f "$path" ] && [ "$FORCE" != true ]; then
     echo "ERROR: $path exists but fails schema validation:" >&2
@@ -278,9 +273,15 @@ elif [ "$need_from" = true ]; then
   npm run build -w packages/contracts >/dev/null
   # $missing is a bash word-split list of literal package names this script
   # built above ("gp-api gp-webapp"), never external input — safe unquoted.
+  # mcp rides along on every device flow rather than starting one of its
+  # own, so a blob with no mcp entry never re-prompts on each run.
+  # The local election seed rides along on the same sign-in so setup never
+  # prompts twice; election-db.sh loads it in step 6. Best-effort: a missing
+  # seed only warns.
   # shellcheck disable=SC2086
-  if ! npx tsx "$ROOT/scripts/setup/lib/cli.ts" device-flow \
-    "$GITHUB_OAUTH_CLIENT_ID" "$API_URL" "$TMP_ENV_DIR" $missing; then
+  if ! ELECTION_SEED_OUT="$ROOT/packages/gp-api/prisma-election/seed/election-seed.sql.gz" \
+    npx tsx "$ROOT/scripts/setup/lib/cli.ts" device-flow \
+    "$GITHUB_OAUTH_CLIENT_ID" "$API_URL" "$TMP_ENV_DIR" $missing mcp; then
     echo "ERROR: could not fetch dev env bundles via the GitHub device flow." >&2
     echo "Re-run with --from <path-to-a-working-checkout> instead, or see" >&2
     echo "the epic's ops prerequisites for help." >&2
@@ -328,6 +329,16 @@ fi
 if [ "$GP_WEBAPP_ACTION" = "write" ]; then
   mv "$TMP_ENV_DIR/gp-webapp.env" "$GP_WEBAPP_ENV"
   indent "wrote packages/gp-webapp/.env.local"
+fi
+# An empty vended token means LOCAL_DEV_ENV has no mcp entry yet; keep
+# whatever token the file already holds rather than blanking it.
+MCP_TOKEN_LINE='^GRAFANA_SERVICE_ACCOUNT_TOKEN=.'
+if grep -q "$MCP_TOKEN_LINE" "$TMP_ENV_DIR/device-mcp.env" 2>/dev/null; then
+  mv "$TMP_ENV_DIR/device-mcp.env" "$MCP_ENV"
+  indent "wrote .env.mcp.local (Grafana MCP token; restart Claude Code to pick it up)"
+elif ! grep -q "$MCP_TOKEN_LINE" "$MCP_ENV" 2>/dev/null; then
+  indent "no Grafana MCP token yet: the grafana MCP stays off until an admin"
+  indent "adds one to LOCAL_DEV_ENV, then run npm run setup -- --secrets-only --refresh"
 fi
 rm -rf "$TMP_ENV_DIR"
 TMP_ENV_DIR=""
@@ -399,6 +410,14 @@ if [ "$skip_reset" != true ]; then
   npm run migrate:reset -w gp-api
 fi
 
+# gp-api reads election data (races, positions, districts) from a second
+# database. Locally that is `electiondb` in the same container, loaded from
+# the seed the device flow fetched. Not fatal: gp-api boots without it.
+if ! bash "$ROOT/scripts/setup/election-db.sh" --api-url "$API_URL"; then
+  indent "WARNING: the local election database is not ready; election data will be"
+  indent "missing until you run: npm run seed:election"
+fi
+
 # --- 7/8: launch + wait healthy ----------------------------------------------
 log "[7/8] Launching dev stack"
 # Portable across BSD and GNU mktemp: -t <prefix> is macOS-only; GNU
@@ -413,12 +432,15 @@ webapp_ok=false
 # 450 * 2s = 15min, matching the setup-smoke job's outer poll budget: a cold
 # first boot compiles gp-webapp + gp-api on a 2-core CI runner, and this
 # inner gate must never give up before the workflow's own deadline does.
+# Each probe is capped: a dev server mid-compile accepts the connection and
+# answers nothing, and an uncapped curl then parks this loop past the job's
+# own timeout, so the dev log below never prints and the run reads as a hang.
 timeout_iters=450
 for _ in $(seq 1 "$timeout_iters"); do
-  if [ "$api_ok" != true ] && curl -fsS "http://localhost:3000/v1/health" >/dev/null 2>&1; then
+  if [ "$api_ok" != true ] && curl -fsS --max-time 5 "http://localhost:3000/v1/health" >/dev/null 2>&1; then
     api_ok=true
   fi
-  if [ "$webapp_ok" != true ] && curl -fsS "http://localhost:4000" >/dev/null 2>&1; then
+  if [ "$webapp_ok" != true ] && curl -fsS --max-time 5 "http://localhost:4000" >/dev/null 2>&1; then
     webapp_ok=true
   fi
   if [ "$api_ok" = true ] && [ "$webapp_ok" = true ]; then
@@ -511,7 +533,7 @@ fi
 cat <<SUMMARY
 
 ==================== omni bootstrap: ready ====================
-  preflight            ok  (node ${have_node}, docker, ai-rules)
+  preflight            ok  (node ${have_node}, docker)
   secrets              $secrets_summary
   env files            gp-api=${GP_API_ACTION}  gp-webapp=${GP_WEBAPP_ACTION}
   install/build        ok

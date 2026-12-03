@@ -19,6 +19,7 @@ import {
   IconButton,
   Input,
   Label,
+  seamlessFieldHost,
   TokenField,
   type TokenSpec,
 } from '@styleguide'
@@ -33,6 +34,7 @@ import {
   SunIcon,
   TargetIcon,
 } from '@styleguide/components/ui/icons'
+import { LengthCounter } from 'app/dashboard/shared/compose/LengthCounter'
 import { useDictationAppend } from 'app/dashboard/shared/dictation/useDictationAppend'
 import { Intro } from '../social/Intro'
 
@@ -52,6 +54,14 @@ const CONTACT_NAME_TOKEN: Record<'win' | 'serve', TokenSpec> = {
   },
 }
 
+// An elected official makes the calls themselves, so Serve's body names no
+// volunteers.
+const DEFAULT_INTRO_BODY = {
+  win: 'This is the script your volunteers will read on the phone. Edit it to sound like you.',
+  serve:
+    "This is the script you'll read on the phone. Edit it to sound like you.",
+}
+
 const TONE_LABELS: Record<SocialTone, string> = {
   warm: 'Warm',
   direct: 'Direct',
@@ -67,6 +77,8 @@ const TONE_ICONS: Record<SocialTone, ReactNode> = {
 }
 
 interface ScriptStepProps {
+  // A script handed over whole asks for a review instead of a draft.
+  intro?: { title: string; body: string }
   isServe: boolean
   name: string
   onNameChange: (name: string) => void
@@ -79,6 +91,8 @@ interface ScriptStepProps {
   onInstructionsChange: (instructions: string) => void
   onRegenerate: () => void
   onImprove: () => void
+  // Repeats the call that failed, Regenerate or Improve.
+  onRetry: () => void
   canImprove: boolean
   isDrafting: boolean
   isDraftError: boolean
@@ -86,6 +100,7 @@ interface ScriptStepProps {
 }
 
 export const ScriptStep = ({
+  intro: introOverride,
   isServe,
   name,
   onNameChange,
@@ -98,11 +113,16 @@ export const ScriptStep = ({
   onInstructionsChange,
   onRegenerate,
   onImprove,
+  onRetry,
   canImprove,
   isDrafting,
   isDraftError,
   isCustomPurpose,
 }: ScriptStepProps) => {
+  const intro = introOverride ?? {
+    title: 'Write your call script',
+    body: isServe ? DEFAULT_INTRO_BODY.serve : DEFAULT_INTRO_BODY.win,
+  }
   const dictation = useDictationAppend({
     analyticsLabel: 'outreach-phone-banking-script',
     value: script,
@@ -115,23 +135,19 @@ export const ScriptStep = ({
 
   return (
     <div className="space-y-6">
-      <Intro
-        channel="phoneBanking"
-        title="Write your call script"
-        body="This is the script your volunteers will read on the phone. Edit it to sound like you."
-      />
+      <Intro channel="phoneBanking" title={intro.title} body={intro.body} />
 
       <div className="space-y-2">
-        <Label htmlFor="phone-banking-campaign-name">Campaign name</Label>
+        <Label htmlFor="phone-banking-campaign-name">Name</Label>
         <Input
           id="phone-banking-campaign-name"
           value={name}
           maxLength={PHONE_BANKING_NAME_MAX_LENGTH}
           onChange={(e) => onNameChange(e.target.value)}
-          placeholder="Name this campaign"
+          placeholder="Name this call list"
         />
         <p className="text-sm text-muted-foreground">
-          Internal name to identify this campaign in your history.
+          Only you see this name, in your outreach history.
         </p>
       </div>
 
@@ -184,17 +200,13 @@ export const ScriptStep = ({
               We couldn&apos;t draft your script just now. Try again, or write
               your own below.
             </p>
-            <Button
-              type="button"
-              size="small"
-              onClick={isCustomPurpose ? onImprove : onRegenerate}
-            >
+            <Button type="button" size="small" onClick={onRetry}>
               Try again
             </Button>
           </Card>
         )}
 
-        <Card className="gap-3 p-4">
+        <Card className={cn('gap-3 p-4', seamlessFieldHost)}>
           <TokenField
             value={script}
             onChange={onScriptChange}
@@ -215,6 +227,10 @@ export const ScriptStep = ({
             maxLength={PHONE_BANKING_SCRIPT_MAX_LENGTH}
             variant="seamless"
             className="min-h-[140px]"
+          />
+          <LengthCounter
+            length={script.length}
+            max={PHONE_BANKING_SCRIPT_MAX_LENGTH}
           />
           <div className="border-border -mx-4 -mb-4 mt-4 flex items-center justify-end gap-1 border-t p-2">
             {canImprove && (

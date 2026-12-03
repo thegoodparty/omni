@@ -2,15 +2,14 @@
 // that fire on each step. Inlined only into the product map build, which renders the
 // explorer template with this in place of the events table, so the map page carries
 // the explorer's search, filters and cards and its own tree. It reads the page's
-// `DATA.events` (the explorer snapshot), `DATA.map.anchor_state` from build.py, and the
-// shared `EventCard`, `USAGE` from the page.
+// `DATA.events` (the explorer snapshot) and the shared `EventCard`, `USAGE` from the page.
 var ProductMap = (function () {
   'use strict'
   // One row per event, from the same snapshot the cards render, so a step's status and
   // volume can never disagree with the card that opens under it. Positional because the
   // renderers below were written against the seeded rows:
   // [status, count_30d, count_total, series, url, description, fires_on, pr,
-  //  instrumented_date, last_seen, anchor_state, (unused), display_name if it differs]
+  //  instrumented_date, last_seen, (unused), (unused), display_name if it differs]
   const EV = {}
   ;(DATA.events || []).forEach((e) => {
     const p = e.provenance || {}
@@ -25,7 +24,7 @@ var ProductMap = (function () {
       (p.instrumented_pr || '').replace(/\/+$/, '').split('/').pop(),
       p.instrumented_date || '',
       e.last_seen,
-      (DATA.map.anchor_state || {})[e.event_type] || 'none',
+      0,
       0,
       e.display_name !== e.event_type ? e.display_name : '',
     ]
@@ -97,14 +96,9 @@ var ProductMap = (function () {
         step: {
           id: 'manual-office-entry',
           t: 'Tell us about your office',
-          state: 'anchorgap',
+          state: 'ok',
           rec: ['2026-09-04', 1, 1],
           evs: ['Onboarding V2 - Manual Office Viewed'],
-          note: [
-            'warn',
-            'No anchor',
-            'Active in the registry, absent from <b>event_anchors.json</b>. The step is instrumented; the anchor pipeline does not know where it fires.',
-          ],
         },
       },
       right: {
@@ -153,20 +147,15 @@ var ProductMap = (function () {
       {
         id: 'signup-goal',
         t: 'What do you most want help with?',
-        state: 'anchorgap',
+        state: 'ok',
         evs: [
           'Onboarding V2 - Signup Goal Viewed',
           'Onboarding V2 - Signup Goal Completed',
         ],
-        note: [
-          'warn',
-          'No anchor',
-          'Both events are active and both were instrumented this month. Neither is in <b>event_anchors.json</b>, so this step reads as a hole in any anchor-derived map.',
-        ],
       },
       {
         id: 'pledge',
-        t: 'Take our pledge to get your campaign plan',
+        t: 'Take the People First Pledge to get your campaign plan',
         state: 'ok',
         rec: ['2026-07-16', 1, 1],
         evs: [
@@ -183,7 +172,7 @@ var ProductMap = (function () {
     name: 'SMS outreach wizard',
     route: '/dashboard/outreach',
     src: 'packages/gp-webapp/app/dashboard/outreach/v2/sms/SmsFlow.tsx + v2/OutreachFlowShell.tsx',
-    note: 'five steps behind one route, instrumented by a property rather than by name',
+    note: 'five steps behind one route, plus two that show only for event invites or behind a flag; instrumented by a property rather than by name',
     intro: [
       'warn',
       'One event pair covers every step',
@@ -201,6 +190,21 @@ var ProductMap = (function () {
         ],
       },
       {
+        id: 'details',
+        t: 'When and where is the event?',
+        state: 'shared',
+        note: [
+          'warn',
+          'Event invites only',
+          'Shows after <b>purpose</b> only when the purpose is an event invite.',
+        ],
+        evs: [],
+        shared: [
+          ['Voter Outreach - Flow Step Viewed', 'details'],
+          ['Voter Outreach - Flow Step Completed', 'details'],
+        ],
+      },
+      {
         id: 'audience',
         t: 'Who do you want to reach?',
         state: 'shared',
@@ -208,16 +212,6 @@ var ProductMap = (function () {
         shared: [
           ['Voter Outreach - Flow Step Viewed', 'audience'],
           ['Voter Outreach - Flow Step Completed', 'audience'],
-        ],
-      },
-      {
-        id: 'schedule',
-        t: 'When do you want to send it?',
-        state: 'shared',
-        evs: [],
-        shared: [
-          ['Voter Outreach - Flow Step Viewed', 'schedule'],
-          ['Voter Outreach - Flow Step Completed', 'schedule'],
         ],
       },
       {
@@ -231,8 +225,34 @@ var ProductMap = (function () {
         ],
       },
       {
+        id: 'preview',
+        t: 'Does this look right?',
+        state: 'shared',
+        flag: 'win-sms-preview-edit-results',
+        note: [
+          'warn',
+          'Win only',
+          'Shows after <b>compose</b> on the Win text flow when the flag is on; Serve and managed sends skip it.',
+        ],
+        evs: [],
+        shared: [
+          ['Voter Outreach - Flow Step Viewed', 'preview'],
+          ['Voter Outreach - Flow Step Completed', 'preview'],
+        ],
+      },
+      {
+        id: 'schedule',
+        t: 'When do you want to send?',
+        state: 'shared',
+        evs: [],
+        shared: [
+          ['Voter Outreach - Flow Step Viewed', 'schedule'],
+          ['Voter Outreach - Flow Step Completed', 'schedule'],
+        ],
+      },
+      {
         id: 'review',
-        t: 'Review and send',
+        t: 'Review & pay',
         state: 'shared',
         evs: [],
         shared: [
@@ -262,7 +282,7 @@ var ProductMap = (function () {
     intro: [
       'drift',
       'A page is not a sequence',
-      'Seventeen events are anchored to the single route <b>/dashboard</b>, from six different naming families. There is no step 3 here, so the nodes below are <b>zones</b> — the banner, the modal, the panel a person actually sees — grouped from each event’s own <code>fires_on</code> sentence. Nothing in the code declares these zones, which is the honest weakness of this view: for a page the grouping is inferred, not read.',
+      'Seventeen events are recorded at the single route <b>/dashboard</b>, from six different naming families. There is no step 3 here, so the nodes below are <b>zones</b> — the banner, the modal, the panel a person actually sees — grouped from each event’s own <code>fires_on</code> sentence. Nothing in the code declares these zones, which is the honest weakness of this view: for a page the grouping is inferred, not read.',
     ],
     zones: [
       {
@@ -327,8 +347,8 @@ var ProductMap = (function () {
       },
     ],
     unplaced: {
-      title: 'Five events anchored here that say they fire somewhere else',
-      body: 'Each of these is anchored to <b>/dashboard</b>, and each one’s own <code>fires_on</code> sentence puts it in Voter Data at <b>/dashboard/contacts</b>. The two List Wizard events are drawn on Create a list. The anchor and the anchor’s own prose disagree, which is a cheap check nothing currently runs.',
+      title: 'Five events recorded here that say they fire somewhere else',
+      body: 'Each of these is recorded at <b>/dashboard</b>, and each one’s own <code>fires_on</code> sentence puts it in Voter Data at <b>/dashboard/contacts</b>. The two List Wizard events are drawn on Create a list. The recorded route and the event’s own description disagree.',
       evs: [
         'Contacts - List Wizard Method Viewed',
         'Contacts - List Wizard Conditions Viewed',
@@ -344,7 +364,7 @@ var ProductMap = (function () {
     name: 'Serve onboarding',
     route: '/serve/onboarding',
     src: 'packages/gp-webapp/app/serve/onboarding/ServeOnboardingFlow.tsx + serveOnboardingConfig.ts',
-    note: 'two branches on whether the office record is already prefilled; they share the first three steps and the last two',
+    note: 'two branches on whether the office record is already prefilled; they share the first three steps and everything after the term',
     head: [
       {
         id: 'welcome',
@@ -375,7 +395,7 @@ var ProductMap = (function () {
     ],
     branch: {
       key: 'ServeBranch',
-      rejoin: 'constituents',
+      rejoin: 'story-represent, or pledge without the flag',
       left: {
         cond: "branch === 'prefill'",
         step: {
@@ -395,18 +415,71 @@ var ProductMap = (function () {
             'Serve Onboarding - Office Viewed',
             'Serve Onboarding - Office Completed',
             'Serve Onboarding - Term Dates Viewed',
+            'Serve Onboarding - Term Dates Completed',
           ],
         },
       },
     },
     tail: [
       {
-        id: 'constituents',
-        t: 'Know your constituents',
+        id: 'story-represent',
+        t: 'You were elected to represent the people living in your district',
         state: 'ok',
+        flag: 'serve-citizen-panels',
         evs: [
-          'Serve Onboarding - Know Your Constituents Viewed',
-          'Serve Onboarding - Know Your Constituents Completed',
+          'Serve Onboarding - You Represent Viewed',
+          'Serve Onboarding - You Represent Completed',
+        ],
+      },
+      {
+        id: 'story-loudest',
+        t: 'Most of what officials hear comes from the loudest voices',
+        state: 'ok',
+        flag: 'serve-citizen-panels',
+        evs: [
+          'Serve Onboarding - Hear From The Loudest Voices Viewed',
+          'Serve Onboarding - Hear From The Loudest Voices Completed',
+        ],
+      },
+      {
+        id: 'story-sample',
+        t: 'Hear from every part of your community',
+        state: 'ok',
+        flag: 'serve-citizen-panels',
+        evs: [
+          'Serve Onboarding - Where Your Community Stands Viewed',
+          'Serve Onboarding - Where Your Community Stands Completed',
+        ],
+        note: [
+          'drift',
+          'Name gap',
+          'The step is <b>story-sample</b> and its headline is "Hear from every part of your community"; the event is <b>Where Your Community Stands</b>.',
+        ],
+      },
+      {
+        id: 'story-grow',
+        t: "We'll help you hear from more of your community over time",
+        state: 'ok',
+        flag: 'serve-citizen-panels',
+        evs: [
+          'Serve Onboarding - Build And Grow Your List Viewed',
+          'Serve Onboarding - Build And Grow Your List Completed',
+        ],
+      },
+      {
+        id: 'priorities',
+        t: 'Turn what you ran on into what you work on',
+        state: 'ok',
+        flag: 'serve-citizen-panels',
+        evs: [
+          'Serve Onboarding - Priorities Viewed',
+          'Serve Onboarding - Priorities Completed',
+          'Serve Onboarding - Priorities Errored',
+        ],
+        note: [
+          'warn',
+          'Viewed waits for the list',
+          'Priorities Viewed fires once the issue search has settled, not when the step opens, so time spent waiting on the search sits between the story and this event.',
         ],
       },
       {
@@ -477,7 +550,7 @@ var ProductMap = (function () {
         evs: [],
         empty: {
           src: 'packages/gp-webapp/app/polls/onboarding/components/steps/PickSendDateStep.tsx',
-          why: 'Step 5 of 7 in a live flow. No <code>trackEvent</code> call in the component, nothing in the EVENTS registry matching a send date, and no event anchored to this step. Every step around it fires a Viewed event, so the drop-off between Strategy and Add Image cannot be attributed.',
+          why: 'Step 5 of 7 in a live flow. No <code>trackEvent</code> call in the component, nothing in the EVENTS registry matching a send date, and no event placed on this step. Every step around it fires a Viewed event, so the drop-off between Strategy and Add Image cannot be attributed.',
         },
       },
       {
@@ -564,7 +637,7 @@ var ProductMap = (function () {
       {
         id: 'plan-download',
         t: 'Downloading the plan',
-        state: 'anchorgap',
+        state: 'ok',
         evs: ['Dashboard - Campaign Plan: Plan Downloaded'],
         note: [
           'warn',
@@ -580,11 +653,11 @@ var ProductMap = (function () {
     name: 'Create a website',
     route: '/dashboard/website/create',
     src: 'packages/gp-webapp/app/dashboard/website/create/components/WebsiteCreateFlow.tsx',
-    note: 'six build steps and a finish screen; resumes at the saved step',
+    note: 'being discontinued; six build steps and a finish screen, resuming at the saved step',
     intro: [
       'warn',
       'Six steps, no events, no link in',
-      'The flow opens from the website hub and ends in a publish, and nothing fires in between. <b>Candidate Website - Published</b> is a backend event on first publish only, so drop-off between the link and the publish button cannot be seen. Since the website nav item was removed in June, no link in the app reaches the website hub, yet <b>Candidate Website - Continued</b> still fires there, so people arrive another way (a saved link, an email, or typing the URL).',
+      'The flow opens from the website hub and ends in a publish, and nothing fires in between. <b>Candidate Website - Published</b> is a backend event on first publish only, so drop-off between the link and the publish button cannot be seen. The build-your-own website is being discontinued. Since June, candidates who bought a domain through us see a notice on the dashboard and a Transfer button on Profile, and the website nav item was removed as part of that, so no link in the app reaches the website hub. <b>Candidate Website - Continued</b> still fires there, from saved links and typed URLs.',
     ],
     steps: [
       {
@@ -650,11 +723,11 @@ var ProductMap = (function () {
     name: 'Website editor',
     route: '/dashboard/website/editor',
     src: 'packages/gp-webapp/app/dashboard/website/editor/components/WebsiteEditFlow.tsx',
-    note: 'six sections behind one Save, and one event for all of them',
+    note: 'being discontinued; six sections behind one Save, and one event for all of them',
     intro: [
       'warn',
       'One event for every section',
-      'Each section saves through the same handler, which fires <b>Candidate Website - Edited</b> with no property naming the section, and only when the site is already published. Which section people change cannot be told apart. Since the website nav item was removed in June, no link in the app reaches the website hub, yet <b>Candidate Website - Continued</b> still fires there, so people arrive another way (a saved link, an email, or typing the URL).',
+      'Each section saves through the same handler, which fires <b>Candidate Website - Edited</b> with no property naming the section, and only when the site is already published. Which section people change cannot be told apart. The build-your-own website is being discontinued. Since June, candidates who bought a domain through us see a notice on the dashboard and a Transfer button on Profile, and the website nav item was removed as part of that, so no link in the app reaches the website hub. <b>Candidate Website - Continued</b> still fires there, from saved links and typed URLs.',
     ],
     zones: [
       {
@@ -781,8 +854,8 @@ var ProductMap = (function () {
         evs: [
           'Ordinances - Draft Details Viewed',
           'Ordinances - Draft Chat Opened',
-          'Ordinances - Draft Chat Message Sent',
         ],
+        shared: [['AI Chat - Message Sent', 'ordinance_draft', 'surface']],
         note: [
           'warn',
           'A different page',
@@ -859,12 +932,11 @@ var ProductMap = (function () {
           'Voter Data - List Created',
           'Constituent Data - List Created',
           'Voter Data - Activity List Created',
-          'Constituent Data - Activity List Created',
         ],
         note: [
           'warn',
           'Completed means saved',
-          'Every event here except Viewed fires only when the list saves. One of the four List Created events fires, by product and by how the list was built; Serve cannot reach the activity one.',
+          'Every event here except Viewed fires only when the list saves. One of the three List Created events fires, by product and by how the list was built; only Win can build an activity list.',
         ],
       },
     ],
@@ -1028,7 +1100,7 @@ var ProductMap = (function () {
     name: 'Create a door-knocking route',
     route: '/dashboard/door-knocking',
     src: 'packages/gp-webapp/app/dashboard/door-knocking/native/createFlow/CreateListFlow.tsx + createFlowSteps.ts',
-    note: 'five steps on the outreach shell, and a sixth for an event invite',
+    note: 'five steps on the outreach shell, and a sixth for an event invite or a question',
     intro: [
       'warn',
       'One event pair covers every step',
@@ -1057,7 +1129,22 @@ var ProductMap = (function () {
         note: [
           'warn',
           'Event invites only',
-          'This step shows only when the purpose is inviting people to an event. Every other purpose goes straight to who.',
+          'This step shows only when the purpose is inviting people to an event.',
+        ],
+      },
+      {
+        id: 'question',
+        t: 'What do you want to learn?',
+        state: 'shared',
+        evs: [],
+        shared: [
+          ['Voter Outreach - Flow Step Viewed', 'question'],
+          ['Voter Outreach - Flow Step Completed', 'question'],
+        ],
+        note: [
+          'warn',
+          'Community input only',
+          'This step shows only when the purpose is hearing from voters (Win) or community input (Serve). It is never shown together with details.',
         ],
       },
       {
@@ -1240,7 +1327,18 @@ var ProductMap = (function () {
         note: [
           'warn',
           'New office only',
-          'Skipped when the candidate runs for the same office again. Choosing to enter the office by hand swaps the next step for <b>Tell us about your office</b>.',
+          'Skipped when the candidate runs for the same office again.',
+        ],
+      },
+      {
+        id: 'manual-office-entry',
+        t: 'Tell us about your office',
+        state: 'none',
+        evs: [],
+        note: [
+          'warn',
+          'Manual entry only',
+          'Shows only when the candidate chooses to enter the office by hand on the step before, and never on the same-office path.',
         ],
       },
       {
@@ -1251,7 +1349,7 @@ var ProductMap = (function () {
       },
       {
         id: 'pledge',
-        t: 'Take our pledge to get your campaign plan',
+        t: 'Take the People First Pledge to get your campaign plan',
         state: 'none',
         evs: [],
       },
@@ -1266,8 +1364,7 @@ var ProductMap = (function () {
     kind: 'flow',
     name: 'Pro upgrade flow',
     route: '/dashboard/pro-upgrade',
-    src: 'packages/gp-webapp/app/dashboard/pro-upgrade/components/ProUpgradeWizard.tsx + ProUpgradeFlow.tsx + proUpgradeStep.ts',
-    note: 'drawn in the purchase-only order; with outreach-pro-gating-v2 off, the route wizard adds steps not drawn here',
+    src: 'packages/gp-webapp/app/dashboard/pro-upgrade/components/ProUpgradeWizard.tsx + ProUpgradeFlow.tsx + ../proUpgradeStep.ts',
     intro: [
       'warn',
       'Two shells, one set of events',
@@ -1276,7 +1373,7 @@ var ProductMap = (function () {
     steps: [
       {
         id: 'interstitial',
-        t: 'Join Pro to send this campaign',
+        t: 'Join Pro to send this text',
         state: 'ok',
         evs: [
           'Pro Upgrade - Upgrade Interstitial Viewed',
@@ -1339,6 +1436,21 @@ var ProductMap = (function () {
         ],
       },
       {
+        id: 'filing-details',
+        t: 'What are your campaign filing details?',
+        state: 'ok',
+        evs: [
+          'Pro Upgrade - Filing Details Viewed',
+          'Pro Upgrade - Filing Details Submitted',
+          'Pro Upgrade - Filing Details Submit Error',
+        ],
+        note: [
+          'warn',
+          'Not unique to this step',
+          'The step embeds the texting compliance filing form, and the same three events fire when that form is filled in from the profile page.',
+        ],
+      },
+      {
         id: 'payment',
         t: 'Complete your upgrade',
         state: 'ok',
@@ -1373,14 +1485,21 @@ var ProductMap = (function () {
     name: 'Phone banking wizard',
     route: '/dashboard/outreach',
     src: 'packages/gp-webapp/app/dashboard/outreach/v2/phone-banking/PhoneBankingFlow.tsx',
-    note: 'five steps on the same shell as SMS, and a sixth for an event invite',
+    note: 'five steps on the same shell as SMS, and a sixth for an event invite or a question',
     steps: [
       shellStep('purpose', 'What do you want to do?'),
       shellStep('details', 'When and where is the event?', {
         note: [
           'warn',
           'Event invites only',
-          'This step shows only when the purpose is inviting people to an event. Every other purpose goes straight to who.',
+          'This step shows only when the purpose is inviting people to an event.',
+        ],
+      }),
+      shellStep('question', 'What do you want to learn?', {
+        note: [
+          'warn',
+          'Community input only',
+          'This step shows only when the purpose is hearing from voters (Win) or community input (Serve). It is never shown together with details.',
         ],
       }),
       shellStep('who', 'Who do you want to reach?', {
@@ -1428,8 +1547,8 @@ var ProductMap = (function () {
     note: 'not a sequence: one screen chosen by what the account still needs before it can send',
     intro: [
       'warn',
-      'Behind a flag, and silent so far',
-      'The gate shows only under <b>outreach-pro-gating-v2</b>. Every event only the gate fires is never observed or newer than the snapshot. The Pro and verification screens are their own flows on this map, and their counts are mostly from elsewhere.',
+      'Silent so far',
+      'Every event only the gate fires is never observed or newer than the snapshot. The Pro and verification screens are their own flows on this map, and their counts are mostly from elsewhere.',
     ],
     zones: [
       {
@@ -1469,6 +1588,20 @@ var ProductMap = (function () {
         t: 'Verification in review (text only)',
         state: 'ok',
         evs: ['Outreach - Gate In Review Viewed'],
+      },
+      {
+        id: 'closed',
+        t: 'Texting is closed for this campaign (text only)',
+        state: 'ok',
+        evs: [
+          'Outreach - SMS Cutoff Notice Viewed',
+          'Outreach - SMS Cutoff Notice Completed',
+        ],
+        note: [
+          'warn',
+          'Not unique to this screen',
+          'The cutoff notice is shared, and its events fire wherever it shows. <code>surface</code> = outreach_gate picks out this screen.',
+        ],
       },
     ],
   }
@@ -1587,6 +1720,79 @@ var ProductMap = (function () {
     },
   ]
 
+  // Every area the app declares in productMap.ts (build.py passes them in) joins the
+  // tree, so a released area appears without anyone editing this file. One already
+  // drawn above, matched by name or route, keeps its drawing; the rest list the events
+  // filed under them instead of steps. Explorer area names that differ from the app's
+  // are aliased here; anything else unmatched stays in "not on the map yet".
+  const AREA_ALIASES = {
+    'constituent data': 'constituents',
+    'issue capture': 'what we heard',
+    'civic panel': 'chief of staff',
+  }
+  const norm = (s) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim()
+  const routeBase = (r) => (r || '').split('?')[0].split('/[')[0]
+  const listedEvents = (pa) => {
+    const base = routeBase(pa.path)
+    const want = norm(pa.name)
+    return (DATA.events || [])
+      .filter((e) => {
+        if (e.status === 'retired') return false
+        const tags = e.tags || []
+        if (!pa.modes.includes('win') && tags.includes('product:win'))
+          return false
+        if (!pa.modes.includes('serve') && tags.includes('product:serve'))
+          return false
+        const area = norm(e.area)
+        if (area === want || AREA_ALIASES[area] === want) return true
+        const url = routeBase(e.url)
+        return (
+          base.length > '/dashboard'.length &&
+          (url === base || url.startsWith(base + '/'))
+        )
+      })
+      .sort((a, b) => (b.count_30d || 0) - (a.count_30d || 0))
+      .map((e) => e.event_type)
+  }
+  ;(DATA.product_areas || []).forEach((pa) => {
+    if (!pa.path.startsWith('/')) return
+    const product =
+      pa.modes.length > 1
+        ? 'Win and Serve'
+        : pa.modes[0] === 'serve'
+          ? 'Serve'
+          : 'Win'
+    // Win and Serve reuse routes and names for different areas (/dashboard/contacts
+    // is Voter Data in one and Constituents in the other), so an area counts as drawn
+    // only within its own product. A both-products area counts as drawn anywhere.
+    const drawn = TREE.some(
+      (p) =>
+        (product === 'Win and Serve' || p.product === product) &&
+        p.areas.some(
+          (a) => norm(a.name) === norm(pa.name) || a.route === pa.path,
+        ),
+    )
+    if (drawn) return
+    let p = TREE.find((x) => x.product === product)
+    if (!p) {
+      p = { product, blurb: 'Areas both products share.', areas: [] }
+      TREE.push(p)
+    }
+    p.areas.push({
+      name: pa.name,
+      route: pa.path,
+      inMap: true,
+      surfaces: [
+        {
+          kind: 'list',
+          name: pa.name,
+          route: pa.path,
+          evs: listedEvents(pa),
+        },
+      ],
+    })
+  })
+
   // --------------------------------------------------------------- helpers
   const AMP_ORG = 'goodparty'
   const ampUrl = (t) =>
@@ -1595,26 +1801,6 @@ var ProductMap = (function () {
     '?view=All&eventsTab=Events&tab=DETAILS&propertyValidityFilter=All%2520Properties'
   const prUrl = (pr) => `https://github.com/thegoodparty/omni/pull/${pr}`
 
-  // The explorer blanks every 'n/a (...)' route, which hides three different
-  // situations behind one empty string. Each wants a different next action.
-  const ANCHOR = {
-    ok: null,
-    none: [
-      'warn',
-      'no anchor',
-      'No anchor record exists. The route this fires on is unrecorded.',
-    ],
-    nosite: [
-      'warn',
-      'call site unknown',
-      'Anchored, but no call site was found — usually dynamic dispatch.',
-    ],
-    noroute: [
-      'mute',
-      'no route',
-      'Anchored as deliberately routeless. Nothing to place on a page.',
-    ],
-  }
   // Compare the first path segment, not the whole route: /onboarding and
   // /onboarding/[slug]/[step] are the same surface; /polls/onboarding is not.
   const family = (r) => (r || '').split('/').filter(Boolean)[0] || ''
@@ -1657,9 +1843,7 @@ var ProductMap = (function () {
       `Where it sits: ${ctx}`,
       `Status: ${st}, ${num(c30)} events in the last 30 days.`,
       fires ? `Fires on: ${fires}` : '',
-      url
-        ? `Route: ${url}`
-        : `Route: not anchored — no record of where this fires.`,
+      url ? `Route: ${url}` : '',
       desc ? `Answers: ${desc}` : '',
       pr
         ? `Instrumented in https://github.com/thegoodparty/omni/pull/${pr}${idate ? ` on ${idate}` : ''}`
@@ -1674,7 +1858,7 @@ var ProductMap = (function () {
 
   // The event card is the shared one (surfaces/shared/card.js), rendered into this slot
   // the first time the row opens. What the map adds underneath is what only the map
-  // knows: how the event is anchored to this step, and a prepared prompt.
+  // knows: a prepared prompt.
   function detail(name, e, ctx) {
     return `<div class="cardslot" data-card="${esc(name)}" data-ctx="${esc(ctx)}"></div>`
   }
@@ -1686,11 +1870,6 @@ var ProductMap = (function () {
       e = EV[name]
     slot.appendChild(EventCard.render(name))
     const extras = []
-    const A = e && ANCHOR[e[10]]
-    if (A)
-      extras.push(
-        `<div class="mnote ${A[0] === 'mute' ? 'drift' : 'warn'}"><span class="mk">${esc(A[1])}</span><span>${esc(A[2])}</span></div>`,
-      )
     if (e)
       extras.push(
         `<div class="acts"><button class="act" data-copy="${esc(claudePrompt(name, e, ctx))}">Copy a prompt for Claude ${ICON_COPY}</button></div>`,
@@ -1753,11 +1932,9 @@ var ProductMap = (function () {
     const st = e[0],
       tags = []
     if (propVal) tags.push(['ok', (propKey || 'step') + ' = ' + propVal])
-    if (forceUnclean) tags.push(['warn', 'anchor disagrees'])
+    if (forceUnclean) tags.push(['warn', 'route disagrees'])
     if (opts && opts.legacy && name.startsWith(opts.legacy))
       tags.push(['drift', 'legacy'])
-    const A = ANCHOR[e[10]]
-    if (A) tags.push([A[0], A[1]])
     const card = (DATA.event_cards || {})[name]
     if (card && (card.okr_metrics || []).some((m) => !m.historical))
       tags.push(['okr', 'OKR'])
@@ -1765,7 +1942,6 @@ var ProductMap = (function () {
     const clean =
       !forceUnclean &&
       st === 'active' &&
-      e[10] === 'ok' &&
       !(opts && opts.legacy && name.startsWith(opts.legacy))
     // The label is what a person reads in Amplitude; the type is what every chart
     // filters on. They match for 589 of 593 events, so the type is only spelled
@@ -1846,7 +2022,7 @@ var ProductMap = (function () {
     <div class="sharednote">counted per event, not per step — splitting it needs a property breakdown in Amplitude</div>`
       : ''
     return `<article class="node" data-state="${s.state}" data-clean="${clean ? 1 : 0}" data-anyclean="${anyclean ? 1 : 0}"${miss ? ' data-miss="1"' : ''}>
-    <div class="nhead"><span class="nidx">${idx ?? '↳'}</span><h3 class="ntitle">${esc(s.t)}</h3><span class="nid">${esc(s.id)}</span></div>
+    <div class="nhead"><span class="nidx">${idx ?? '↳'}</span><h3 class="ntitle">${esc(s.t)}</h3><span class="nid">${esc(s.id)}</span>${s.flag ? `<span class="tag drift">flag: ${esc(s.flag)}</span>` : ''}</div>
     ${rline}${volRow}
     ${own.length ? `<div class="evs">${own.map((n) => evRow(n, s, ctx)).join('')}</div>` : ''}
     ${sharedRows}
@@ -1857,9 +2033,59 @@ var ProductMap = (function () {
 
   const conn = '<div class="conn"><i></i></div>'
 
+  // The drift guard's result for a drawn surface (drift.py, run by build.py): how its
+  // steps are checked against the code, and what no longer matches.
+  const driftOf = (f) => (DATA.map_drift || {})[f.name]
+  const codeList = (ids) => ids.map((x) => `<code>${esc(x)}</code>`).join(', ')
+  function srcHTML(f, d) {
+    if (!d)
+      return `${f.kind === 'page' ? 'zones inferred from each event’s fires_on · ' : 'steps declared in '}${esc(f.src)}`
+    const files = d.files.map(esc).join(' · ')
+    if (d.level === 'list')
+      return `steps checked against the list declared in ${files}`
+    if (d.level === 'ids')
+      return `step names checked against ${files} · a step added in the code will not show here`
+    return `not checked: ${esc(d.why_unchecked)}${files ? ` · ${files}` : ''}`
+  }
+  function driftHTML(f, d) {
+    const unit = f.kind === 'page' ? 'zone' : 'step'
+    const lines = []
+    if (d.added.length)
+      lines.push(`In the code, not drawn: ${codeList(d.added)}.`)
+    if (d.removed.length)
+      lines.push(`Drawn, no longer in the code: ${codeList(d.removed)}.`)
+    if (d.missing_files.length)
+      lines.push(`Source file gone: ${codeList(d.missing_files)}.`)
+    if (d.unreadable.length)
+      lines.push(
+        `The ${unit} list could not be read: ${d.unreadable.map(esc).join('; ')}.`,
+      )
+    const p = [
+      `The product map's drawing of the "${f.name}" flow at ${f.route} no longer matches its code.`,
+      d.added.length ? `In the code but not drawn: ${d.added.join(', ')}.` : '',
+      d.removed.length
+        ? `Drawn but no longer in the code: ${d.removed.join(', ')}.`
+        : '',
+      d.missing_files.length
+        ? `Source files gone: ${d.missing_files.join(', ')}.`
+        : '',
+      d.unreadable.length
+        ? `Step list unreadable: ${d.unreadable.join('; ')}.`
+        : '',
+      ``,
+      `Read ${d.files.join(', ')}, then redraw the surface in packages/runbooks/surfaces/product-map/map.js`,
+      `(and its entry in sources.json if a file moved), following that folder's README. Attach each step's`,
+      `events from the EVENTS registry, label flag-gated steps with their flag, and rebuild with build.py.`,
+    ]
+      .filter((l, i) => l !== '' || i === 5)
+      .join('\n')
+    return `<div class="mnote alert" style="margin:0 0 14px"><span class="mk">Changed since drawn</span><span>The code for this flow has changed since it was drawn, so the drawing below may be out of date. ${lines.join(' ')}
+    <span class="acts"><button class="act" data-copy="${esc(p)}">Copy a prompt for Claude ${ICON_COPY}</button></span></span></div>`
+  }
+
   function relabelHTML(r) {
     const p =
-      'Nine analytics events display in Amplitude as "Serve Onboarding - ..." but every one is anchored to /polls/onboarding, which is the poll onboarding flow, not Serve onboarding. Serve onboarding is a separate flow at /serve/onboarding with its own events.\n\n' +
+      'Nine analytics events display in Amplitude as "Serve Onboarding - ..." but every one is recorded at /polls/onboarding, which is the poll onboarding flow, not Serve onboarding. Serve onboarding is a separate flow at /serve/onboarding with its own events.\n\n' +
       r.pairs.map(([a, b]) => `${a}  ->  ${b}`).join('\n') +
       '\n\nThese are display-name changes, not renames: the event type stays as it is. All nine are ingested and active, so Amplitude should set displayName only and leave the type alone — confirm that, check whether anything downstream reads the display name rather than the type, and tell me whether to go ahead.'
     return `<div class="rename"><h4>${esc(r.title)}</h4><p>${r.body}</p>
@@ -1899,6 +2125,26 @@ var ProductMap = (function () {
       Until then the events that fire on it are in the explorer, not on this map.</p></div></details>`,
       }
     }
+    if (f.kind === 'list') {
+      if (!whole && !f.evs.some(isHit)) return null
+      const clean = f.evs.every((n) => EV[n] && EV[n][0] === 'active')
+      const fired = f.evs.filter((n) => EV[n] && EV[n][1] > 0).length
+      const ctx = `the ${f.name} area at ${f.route}`
+      const body = f.evs.length
+        ? `<div class="evs">${f.evs.map((n) => evRow(n, {}, ctx)).join('')}</div>`
+        : `<p class="notyet">No event is filed under this area yet. If one fires here, it may be filed under another name; search for it above.</p>`
+      return {
+        clean,
+        html: `<details class="flow" data-clean="${clean ? 1 : 0}" data-key="${esc('flow:' + f.name)}"${openAttr}><summary class="fsum">${ICON_CARET}
+      <div class="fmain">
+        <div class="ftitle"><h2>${esc(f.name)}</h2><span class="route">${esc(f.route)}</span>
+          <span class="fkind">events only</span></div>
+        <div class="fmeta"><span>steps not drawn</span><span>${fired} of ${f.evs.length} fired in the last 30 days</span></div>
+      </div>
+      <div class="fstats"><span class="stat ok">${f.evs.length} events</span></div>
+    </summary><div class="fbody">${body}<div class="allclear">Everything else in this area is active.</div></div></details>`,
+      }
+    }
     const nodes = nodesOf(f)
     f._whole = whole
     if (!whole) {
@@ -1917,30 +2163,29 @@ var ProductMap = (function () {
       ...nodes.flatMap((s) => (s.evs || []).map((n) => (EV[n] ? EV[n][1] : 0))),
     )
     const all = [...new Set(nodes.flatMap(stepNames))]
-    const gaps = all.filter(
-      (n) => EV[n] && (EV[n][10] === 'none' || EV[n][10] === 'nosite'),
-    ).length
     const overlap = nodes.filter((s) => s.state === 'overlap').length
     const bare = nodes.filter((s) => s.state === 'none').length
     const unit = f.kind === 'page' ? 'zone' : 'step'
+    const d = driftOf(f)
+    const changed = !!(d && d.changed)
     const stats = [`<span class="stat ok">${all.length} events</span>`]
     if (bare)
       stats.push(
         `<span class="stat alert">${bare} ${unit}${bare === 1 ? '' : 's'} with none</span>`,
       )
-    if (gaps) stats.push(`<span class="stat warn">${gaps} unplaceable</span>`)
     if (overlap)
       stats.push(`<span class="stat drift">${overlap} overlapping</span>`)
     if (f.unplaced)
       stats.push(
-        `<span class="stat warn">${f.unplaced.evs.length} misanchored</span>`,
+        `<span class="stat warn">${f.unplaced.evs.length} misplaced</span>`,
       )
     if (f.relabel)
       stats.push(
         `<span class="stat drift">${f.relabel.pairs.length} relabel</span>`,
       )
 
-    let body = f.intro
+    let body = changed ? driftHTML(f, d) : ''
+    body += f.intro
       ? `<div class="mnote ${f.intro[0]}" style="margin:0 0 14px"><span class="mk">${esc(f.intro[1])}</span><span>${f.intro[2]}</span></div>`
       : ''
     if (f.kind === 'page') {
@@ -1975,19 +2220,19 @@ var ProductMap = (function () {
     }
     if (f.relabel) body += relabelHTML(f.relabel)
     body +=
-      '<div class="allclear">Everything else on this surface is active and anchored.</div>'
+      '<div class="allclear">Everything else on this surface is active.</div>'
 
-    const clean = !gaps && !overlap && !bare && !f.relabel && !f.unplaced
+    const clean = !overlap && !bare && !f.relabel && !f.unplaced && !changed
     return {
       clean,
       html: `<details class="flow" data-clean="${clean ? 1 : 0}" data-key="${esc('flow:' + f.name)}"${openAttr}><summary class="fsum">${ICON_CARET}
     <div class="fmain">
       <div class="ftitle"><h2>${esc(f.name)}</h2><span class="route">${esc(f.route)}</span>
-        <span class="fkind">${f.kind === 'page' ? 'page' : 'flow'}</span></div>
+        <span class="fkind">${f.kind === 'page' ? 'page' : 'flow'}</span>${changed ? '<span class="fkind changed">Changed since drawn</span>' : ''}</div>
       <div class="fmeta"><span>${nodes.length} ${unit}s</span><span>${f.note}</span></div>
     </div>
     <div class="fstats">${stats.join('')}</div>
-  </summary><div class="fbody"><div class="srcline">${f.kind === 'page' ? 'zones inferred from each event’s fires_on · ' : 'steps declared in '}${esc(f.src)}</div>${body}</div></details>`,
+  </summary><div class="fbody"><div class="srcline">${srcHTML(f, d)}</div>${body}</div></details>`,
     }
   }
 
@@ -2010,12 +2255,13 @@ var ProductMap = (function () {
     const areas = p.areas.map(areaHTML).filter(Boolean)
     if (!areas.length) return ''
     const all = p.areas.flatMap((a) => a.surfaces)
-    const drawn = all.filter((s) => !s.building).length,
-      pending = all.length - drawn
+    const listed = all.filter((s) => s.kind === 'list').length,
+      pending = all.filter((s) => s.building).length,
+      drawn = all.length - listed - pending
     const openAttr = isOpen('product:' + p.product, true) ? ' open' : ''
     return `<details class="product" data-key="${esc('product:' + p.product)}"${openAttr}><summary class="psum">${ICON_CARET}
     <div class="pmain"><h2>${esc(p.product)}</h2><p>${esc(p.blurb)}</p></div>
-    <span class="pcount">${p.areas.length} areas · ${drawn} drawn${pending ? ` · ${pending} still being built` : ''}</span>
+    <span class="pcount">${p.areas.length} areas · ${drawn} drawn${listed ? ` · ${listed} events only` : ''}${pending ? ` · ${pending} still being built` : ''}</span>
   </summary><div class="pbody">${areas.join('')}</div></details>`
   }
 
@@ -2046,6 +2292,7 @@ var ProductMap = (function () {
         <dt>Page</dt><dd>One screen with several parts that can appear in any order, like the dashboard. Each part is a <b>zone</b>.</dd>
         <dt>Event</dt><dd>One action we record, with how many times it happened in the last 30 days.</dd>
         <dt>Still being built</dt><dd>We know this flow exists but have not drawn its steps on this map yet.</dd>
+        <dt>Events only</dt><dd>An area of the product with no screens drawn yet. It lists every event we record there, busiest first.</dd>
       </dl>
     </section>
     <section>
@@ -2064,29 +2311,21 @@ var ProductMap = (function () {
       </dl>
     </section>
     <section>
-      <h4>Do we know where it happens?</h4>
-      <p class="gnote">Separately from recording the action, we keep a note of which web page it happens on. That note is called an <b>anchor</b>.</p>
-      <dl>
-        <dt>No anchor</dt><dd>The event records fine, but we have no note of which page it happens on. A gap in our records, not a broken feature.</dd>
-        <dt>Call site unknown</dt><dd>We have a note, but could not find the line of code that sends it.</dd>
-        <dt>No route</dt><dd>It does not belong to any one page, for example something recorded by our servers.</dd>
-        <dt>Anchor disagrees</dt><dd>Our note says one page, but the event's own description says another.</dd>
-      </dl>
-    </section>
-    <section>
       <h4>The counts on each flow</h4>
       <dl>
         <dt>N events</dt><dd>How many different actions we record anywhere in this flow.</dd>
         <dt>Steps with none</dt><dd>Screens where we record nothing, so we cannot tell how many people saw them or left there.</dd>
-        <dt>Unplaceable</dt><dd>Events in this flow we cannot tie to a page, because of the anchor gaps above.</dd>
         <dt>Overlapping</dt><dd>Steps where an old and a new version of the same events both record, which can double count.</dd>
-        <dt>Misanchored</dt><dd>Events whose page note points somewhere other than where they really happen.</dd>
+        <dt>Misplaced</dt><dd>Events whose recorded page is somewhere other than where they really happen.</dd>
         <dt>Relabel</dt><dd>Suggested name changes for how an event is displayed. The underlying name stays, so reports keep working.</dd>
+        <dt>Changed since drawn</dt><dd>The code for this flow has changed since its steps were drawn here, so the drawing may be out of date. The note at the top of the flow says which steps.</dd>
       </dl>
     </section>
     <section>
       <h4>Other labels</h4>
       <dl>
+        <dt>Route disagrees</dt><dd>The page we have recorded for it and its own description name different places.</dd>
+        <dt>flag: name</dt><dd>This step only shows when that feature flag is on for the person.</dd>
         <dt>step = audience</dt><dd>One event covers several steps, and a detail sent with it says which step. Its count is for all steps together.</dd>
         <dt>Declared in productMap</dt><dd>This area is on the list our in-product assistants use to tell people where things are, and a check keeps that list up to date.</dd>
         <dt>Not in productMap</dt><dd>The assistants cannot point people here, and nothing checks this area when it changes. Onboarding is the main example.</dd>
@@ -2108,8 +2347,7 @@ var ProductMap = (function () {
       pill('data-show', 'healthy', 'Healthy only', SHOW === 'healthy') +
       `</div>` +
       `<div class="maplegend">
-      <span><i class="sw ok"></i> Instrumented and anchored</span>
-      <span><i class="sw warn"></i> Fires, but no anchor — route unknown</span>
+      <span><i class="sw ok"></i> Instrumented</span>
       <span><i class="sw drift"></i> Two event generations live at once</span>
       <span><i class="sw alert"></i> Step with no event at all</span>
     </div>` +
@@ -2131,6 +2369,10 @@ var ProductMap = (function () {
   const BUILDING_COUNT = TREE.flatMap((p) => p.areas)
     .flatMap((a) => a.surfaces)
     .filter((f) => f.building).length
+  const DRIFT = Object.entries(DATA.map_drift || {})
+  const CHANGED = DRIFT.filter(([, d]) => d.changed).map(([n]) => n)
+  const WEAK = DRIFT.filter(([, d]) => d.level === 'ids').map(([n]) => n)
+  const UNCHECKED = DRIFT.filter(([, d]) => d.level === 'none').map(([n]) => n)
   const BUILDING_NOTE = `<div class="building">
   <h3>Still being built</h3>
   <p>This is a first version, shared to find out what you can do with it. What is not finished:</p>
@@ -2140,16 +2382,16 @@ var ProductMap = (function () {
         ? `<li><b>${BUILDING_COUNT} flow${BUILDING_COUNT === 1 ? ' is' : 's are'} placed but not yet drawn.</b> Each sits under its area above with a "Still being built" tag and opens to the file its steps live in; each needs its step list read out of the code once.</li>`
         : ''
     }
+    <li><b>Areas marked "events only" have no screens drawn.</b> Every area the product declares is on the map; the ones nobody has drawn list their events instead of steps.</li>
     <li><b>Page zones are inferred.</b> A flow's steps are declared in code; a page's zones are not, so on Campaign Manager and Campaign Tracker the grouping is a reading of each event's own description, not a fact.</li>
     <li><b>Per-step volume on the outreach wizards</b> needs a property breakdown in Amplitude that the snapshot does not hold, so those steps show the event's total, not the step's.</li>
-    <li><b>Steps are drawn by hand.</b> Event numbers refresh with the explorer twice a week; the steps themselves are read from each flow's code once and do not yet notice when a flow changes.</li>
+    <li><b>Steps are drawn by hand, and checked against the code on every rebuild.</b> A flow whose code has changed since it was drawn is marked "Changed since drawn"${CHANGED.length ? ` (${CHANGED.length} now: ${CHANGED.map(esc).join(', ')})` : ''}.${WEAK.length ? ` ${WEAK.length === 1 ? 'One flow has' : `${WEAK.length} flows have`} only its step names checked, so a step added in the code would not show: ${WEAK.map(esc).join(', ')}.` : ''}${UNCHECKED.length ? ` Not checked at all, mostly pages whose zones nothing in the code names: ${UNCHECKED.map(esc).join(', ')}.` : ''}</li>
   </ul>
 </div>
-<p class="mapfoot">Coverage here is a best guess. An event missing from a step can mean uninstrumented, instrumented
-  but unanchored, or a step that does not warrant one. This view separates the first two and cannot
-  yet judge the third. Steps come from each flow's own config in <code>gp-webapp</code>; event
-  status, volume, weekly series and provenance from the explorer snapshot; routes from
-  <code>event_anchors.json</code>.</p>`
+<p class="mapfoot">Coverage here is a best guess. An event missing from a step can mean the step is
+  uninstrumented or does not warrant one, and this view cannot yet tell which. Steps come from each
+  flow's own config in <code>gp-webapp</code>; event status, volume, weekly series, provenance and
+  routes from the explorer snapshot.</p>`
 
   document.addEventListener('click', (ev) => {
     const sum = ev.target.closest(
@@ -2215,7 +2457,7 @@ var ProductMap = (function () {
       `<div class="mapview">${controlsHTML()}` +
       (tree
         ? `<div class="flows">${tree}</div>`
-        : `<div class="mapempty">No flow on the map matches. The map draws ${mapDrawn().filter((s) => !s.building).length} flows and pages so far, so a match can still be an event on a flow it has not drawn.</div>`) +
+        : `<div class="mapempty">No flow on the map matches. The map draws ${mapDrawn().filter((s) => !s.building && s.kind !== 'list').length} flows and pages so far, so a match can still be an event on a flow it has not drawn.</div>`) +
       (view ? '' : BUILDING_NOTE) +
       `</div>`
     VIEW = null
@@ -2228,7 +2470,7 @@ var ProductMap = (function () {
       .flatMap((a) => a.surfaces)
       .filter((f) => !f.building)
       .flatMap((f) => [
-        ...nodesOf(f).flatMap(stepNames),
+        ...(f.kind === 'list' ? f.evs : nodesOf(f).flatMap(stepNames)),
         ...((f.offstep || {}).evs || []),
         ...((f.unplaced || {}).evs || []),
       ]),

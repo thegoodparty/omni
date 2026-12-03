@@ -6,6 +6,10 @@ import {
   type MergeTagChannel,
   type MergeTagId,
 } from './MergeTag.const'
+import {
+  findCivicPanelJoinLine,
+  findCivicPanelLeaveLine,
+} from './CivicPanelJoin'
 
 // The CAS SMS console (gp-admin): approval queue, per-campaign monitor,
 // and the message-standards verdict. gp-admin consumes these through the
@@ -42,6 +46,8 @@ export const SMS_STANDARDS_RULE_VALUES = [
   'paid_for_by',
   'length',
   'link_shortener',
+  'restricted_word',
+  'invalid_url',
 ] as const
 export const SmsStandardsRuleSchema = z.enum(SMS_STANDARDS_RULE_VALUES)
 export type SmsStandardsRule = z.infer<typeof SmsStandardsRuleSchema>
@@ -102,6 +108,141 @@ const LINK_SHORTENER_PATTERN = new RegExp(
   'i',
 )
 
+// Bold and italic in a text are Unicode lookalike letters (the compose bar
+// writes them), which no plain-text test matches. The word, link and name
+// rules read the message through this, so a styled restricted word cannot
+// slip past and a styled name still counts; the opt-out and disclaimer are
+// checked as sent. Only that block is folded: NFKC on the whole
+// message would also rewrite characters the candidate typed on purpose.
+export const toPlainSmsText = (script: string): string =>
+  script.replace(/[\u{1D400}-\u{1D7FF}]/gu, (char) => char.normalize('NFKC'))
+
+// Words the texting vendor refuses outright. Like the shortener hosts above,
+// the vendor checks this only at job creation, after the candidate has paid:
+// "Message cannot contain the content-restricted word(s): 'sexual'" put a
+// $192.61 hold on a candidate's card with nothing scheduled, and they paid
+// again to send the reworded text (2026-10-15, ENG-11310). The vendor does
+// not publish its list and has no endpoint to check a message before a job
+// exists, so this list holds only the words prod has seen it refuse, and the
+// vendor stays the backstop for the rest. "transfer" was refused the same
+// way on 2026-10-22 (ENG-11439).
+//
+// Whole words, case-insensitive, matched as `findWords` matches a name:
+// "(Stop2End)" is caught, "sexuality" is not, because nothing shows the vendor
+// refuses it.
+export const SMS_RESTRICTED_WORDS = ['sexual', 'stop2end', 'transfer'] as const
+
+// The restricted words a script contains, so a refusal can name them.
+export const findSmsRestrictedWords = (script: string): string[] =>
+  SMS_RESTRICTED_WORDS.filter((word) =>
+    new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, 'iu').test(
+      toPlainSmsText(script),
+    ),
+  )
+
+// A link the texting vendor cannot deliver: a period or comma typed straight
+// after it (the vendor keeps it as part of the address), or an address that
+// is not well formed ("htps://", "https:/", "goodparty..org"). Like the
+// shortener check, the vendor only fails these after the candidate has paid.
+export type SmsUrlIssueKind = 'trailing_punctuation' | 'malformed'
+
+export interface SmsUrlIssue {
+  url: string
+  issue: SmsUrlIssueKind
+  // What to write instead: the address without its trailing punctuation.
+  fixed?: string
+}
+
+// Bare domains are only read as links under these endings, so "St. Louis",
+// "e.g." and "U.S." are never mistaken for one.
+const BARE_DOMAIN_TLDS = [
+  'com',
+  'org',
+  'net',
+  'gov',
+  'edu',
+  'us',
+  'io',
+  'co',
+  'info',
+  'vote',
+  'app',
+  'me',
+  'biz',
+  'site',
+  'page',
+  'link',
+  'ly',
+]
+
+const BARE_DOMAIN_PATTERN = new RegExp(
+  `^[a-z0-9-]+(?:\\.[a-z0-9-]*)*\\.(?:${BARE_DOMAIN_TLDS.join('|')})(?=$|[^a-z0-9-])`,
+  'i',
+)
+const SCHEME_LIKE_PATTERN = /^[a-z]+:\/|^[a-z]+\/\//i
+const VALID_SCHEME_PATTERN = /^https?:\/\/(?!\/)/i
+// Whatever ends the token after the address: punctuation, a closing bracket
+// or quote, in any order ("(see janedoe.com).").
+const TRAILING_CHARS = /[.,!?;:)\]"'”’>]+$/
+const LEADING_WRAPPERS = /^[(\["'“‘<]+/
+
+const isWellFormedHost = (host: string): boolean => {
+  if (!/^[a-z0-9.-]+$/i.test(host)) return false
+  const labels = host.split('.')
+  if (labels.length < 2) return false
+  if (labels.some((label) => !label || /^-|-$/.test(label))) return false
+  return /^[a-z]{2,}$/i.test(labels[labels.length - 1] ?? '')
+}
+
+const isLinkLike = (token: string): boolean =>
+  SCHEME_LIKE_PATTERN.test(token) ||
+  /^www\./i.test(token) ||
+  BARE_DOMAIN_PATTERN.test(token)
+
+// Where each link sits in the message, so the composer can keep bold and
+// italic off it.
+export const findSmsLinks = (
+  script: string,
+): { start: number; end: number }[] =>
+  [...script.matchAll(/\S+/g)].flatMap((match) => {
+    const lead = LEADING_WRAPPERS.exec(match[0])?.[0].length ?? 0
+    const token = toPlainSmsText(match[0].slice(lead))
+    if (token === '' || token.includes('@') || !isLinkLike(token)) return []
+    const start = match.index + lead
+    return [{ start, end: match.index + match[0].length }]
+  })
+
+export const findSmsUrlIssues = (script: string): SmsUrlIssue[] =>
+  script
+    .split(/\s+/)
+    .map((token) => token.replace(LEADING_WRAPPERS, ''))
+    .filter((token) => token !== '' && !token.includes('@'))
+    .flatMap((styled): SmsUrlIssue[] => {
+      const token = toPlainSmsText(styled)
+      const schemeLike = SCHEME_LIKE_PATTERN.test(token)
+      if (!isLinkLike(token)) return []
+      // A styled link is not a link a phone can open.
+      if (token !== styled) return [{ url: styled, issue: 'malformed' }]
+      const tail = TRAILING_CHARS.exec(token)?.[0] ?? ''
+      const url = token.slice(0, token.length - tail.length)
+      // Only punctuation typed right after the address breaks it; a bracket
+      // or quote first, then a period, is how sentences end.
+      const unwrapped = url + (/^[.,!?;:]+/.exec(tail)?.[0] ?? '')
+      const address = url.replace(/^https?:\/\//i, '')
+      const host = address.split(/[/?#:]/)[0] ?? ''
+      if (
+        (schemeLike && !VALID_SCHEME_PATTERN.test(url)) ||
+        !isWellFormedHost(host) ||
+        // "www.janedoe" has no ending of its own, so `www` alone is not one.
+        (/^www\./i.test(host) && host.split('.').length < 3)
+      ) {
+        return [{ url: unwrapped, issue: 'malformed' }]
+      }
+      return url === unwrapped
+        ? []
+        : [{ url: unwrapped, issue: 'trailing_punctuation', fixed: url }]
+    })
+
 // A name's words of 3+ letters, in their original case. Whole-word
 // matching (`findWords`) is already case-insensitive, and lowercasing first
 // is not safe for it: "İ".toLowerCase() is two characters ("i" plus a
@@ -120,24 +261,28 @@ const nameTokensOf = (names: (string | null | undefined)[]): string[] =>
   nameWordsOf(names).map((token) => token.toLowerCase())
 
 export const checkSmsStandards = (
-  script: string,
+  message: string,
   context: { candidateNames?: string[]; committeeName?: string | null } = {},
 ): SmsStandardsVerdict => {
+  const script = toPlainSmsText(message)
   const failures: SmsStandardsRule[] = []
-  const lower = script.toLowerCase()
+  // The opt-out and the disclaimer are checked as sent: a carrier reads the
+  // lookalike letters, not the plain ones they fold to.
+  const lower = message.toLowerCase()
 
-  // Whole word, as the composer's lock matches it (deriveSmsProtectedParts):
-  // "reply stoppage" must fail here rather than pass with nothing locked,
-  // where the opt-out instruction could then be deleted before the send.
-  if (!/reply\s+stop\b/i.test(script)) {
+  // Whole word, as deriveSmsProtectedParts matches it: "reply stoppage"
+  // must fail here rather than pass with nothing for Improve to keep.
+  // A quoted STOP ("Reply "STOP" to opt out") is the same instruction, so a
+  // person retyping the line is not held to our exact punctuation.
+  if (!/reply\s+["'“”‘’]?stop\b/i.test(message)) {
     failures.push('opt_out_line')
   }
   if (!script.includes('{first_name}')) {
     failures.push('first_name_token')
   }
-  // Whole words, as the composer's lock finds the name: "chen" inside
+  // Whole words, as deriveSmsProtectedParts finds the name: "chen" inside
   // "kitchen" is not an identification, and a verdict that accepted it
-  // would show the rule met with nothing locked to keep it met.
+  // would show the rule met with nothing for Improve to keep.
   // The full name first, then its words of 3+ letters, exactly as the lock
   // looks for it. A short name ("Al Bo") has no such words, so it must
   // appear in full: before, it passed this rule with no name in the script.
@@ -152,27 +297,34 @@ export const checkSmsStandards = (
     failures.push('candidate_name')
   }
   const committeeTokens = nameTokensOf([context.committeeName])
-  const hasPaidForBy = /paid\s+for\s+by/i.test(script)
+  const hasPaidForBy = /paid\s+for\s+by/i.test(message)
   const hasCommitteeToken =
     committeeTokens.length === 0 ||
     committeeTokens.some((token) => lower.includes(token))
   if (!hasPaidForBy || !hasCommitteeToken) {
     failures.push('paid_for_by')
   }
-  if (script.length > P2P_SCRIPT_MAX_LENGTH) {
+  if (message.length > P2P_SCRIPT_MAX_LENGTH) {
     failures.push('length')
   }
   if (LINK_SHORTENER_PATTERN.test(script)) {
     failures.push('link_shortener')
   }
+  if (findSmsRestrictedWords(script).length > 0) {
+    failures.push('restricted_word')
+  }
+  if (findSmsUrlIssues(message).length > 0) {
+    failures.push('invalid_url')
+  }
 
   return { passed: failures.length === 0, failures }
 }
 
-// What a composer locks so a message cannot be edited out of compliance:
-// for each rule above, the exact text in `script` that satisfies it. It
-// lives beside `checkSmsStandards`, takes the same inputs and finds text the
-// same way, so a rule change moves the lock and the verdict together.
+// What Improve keeps word for word so a rewrite cannot take a message out of
+// compliance: for each rule above, the exact text in `script` that
+// satisfies it. It lives beside `checkSmsStandards`, takes the same inputs
+// and finds text the same way, so a rule change moves the lock and the
+// verdict together.
 //
 // Each part is the minimum its rule tests for, with one exception: the
 // paid-for-by disclaimer is the phrase AND the committee as one unit. A gap
@@ -191,7 +343,15 @@ export type SmsProtectedPart =
       text: string
     }
   | {
-      rule: Exclude<SmsStandardsRule, 'first_name_token' | 'length'>
+      // civic_panel_join is not a standards rule: no send fails for lacking
+      // it. It is locked because the reply reader only recognizes JOIN on a
+      // send that carries the exact sentence. civic_panel_leave is locked
+      // for the same reason one step removed: the create stamps the send as
+      // offering LEAVE only when the exact sentence is in it.
+      rule:
+        | Exclude<SmsStandardsRule, 'first_name_token' | 'length'>
+        | 'civic_panel_join'
+        | 'civic_panel_leave'
       kind: 'phrase'
       text: string
       // Where the locked copy starts in the script. The same words can
@@ -274,7 +434,7 @@ export const deriveSmsProtectedParts = (
       // in it included ("St. Louis"). It stops short of an opt-out on the
       // same line, which is a part of its own.
       const line = /^[^\n]*/.exec(after)?.[0] ?? ''
-      const optOutAt = line.search(/\s+reply\s+stop\b/i)
+      const optOutAt = line.search(/\s+reply\s+["'“”‘’]?stop\b/i)
       const rest = (optOutAt === -1 ? line : line.slice(0, optOutAt)).trimEnd()
       return { start: index, text: phrase[0] + rest }
     }
@@ -342,11 +502,37 @@ export const deriveSmsProtectedParts = (
     })
   }
 
+  {
+    const join = findCivicPanelJoinLine(script)
+    if (join) {
+      parts.push({
+        rule: 'civic_panel_join',
+        kind: 'phrase',
+        text: join.text,
+        start: join.start,
+      })
+    }
+  }
+
+  {
+    const leave = findCivicPanelLeaveLine(script)
+    if (leave) {
+      parts.push({
+        rule: 'civic_panel_leave',
+        kind: 'phrase',
+        text: leave.text,
+        start: leave.start,
+      })
+    }
+  }
+
   if (!ignored.has('opt_out_line')) {
     // The last one: the composed opt-out line closes the message, and a body
     // that mentions replying STOP earlier must not take the lock from it.
     const optOut = [
-      ...script.matchAll(/reply\s+stop\b(?:\s+to\s+opt[\s-]?out)?\.?/gi),
+      ...script.matchAll(
+        /reply\s+["'“”‘’]?stop\b["'“”‘’]?(?:\s+to\s+opt[\s-]?out)?\.?/gi,
+      ),
     ].pop()
     if (optOut) {
       parts.push({
@@ -393,9 +579,20 @@ export const SmsApprovalQueueItemSchema = z.object({
   canvassRequestedAt: zCoerceDate().nullable(),
   adminEditedAt: zCoerceDate().nullable(),
   adminEditedBy: z.string().nullable(),
+  // Set when the candidate edited the text themselves before approval.
+  candidateEditedAt: zCoerceDate().nullable(),
   canceledAt: zCoerceDate().nullable(),
   canceledBy: z.string().nullable(),
   canceledByAdmin: z.boolean(),
+  // Set when staff moved the send to a replacement vendor job (one the
+  // console made, or one made by hand at the vendor and linked); the old
+  // job's id is kept for lookups in the vendor's own console.
+  jobReplacedAt: zCoerceDate().nullable(),
+  jobReplacedBy: z.string().nullable(),
+  previousJobId: z.string().nullable(),
+  // The Peerly job the send follows now.
+  jobId: z.string().nullable(),
+  jobReplaceReason: z.string().nullable(),
   standards: SmsStandardsVerdictSchema.nullable(),
   // Live Peerly job readiness; null when the live read failed (the queue
   // must not 502 because one identity's vendor read did).
@@ -517,6 +714,78 @@ export type EditSmsOutreachDateRequest = z.infer<
   typeof EditSmsOutreachDateRequestSchema
 >
 
+// Why staff replaced a send's vendor job. The console offers these as
+// fixed choices; "other" carries the staff member's own words. The stored
+// reason is the label, or that text for "other".
+export const SMS_JOB_REPLACE_REASON_LABELS = {
+  bad_sending_number: 'Peerly flagged the sending number',
+  delivery_failure: 'Peerly delivery failure',
+  message_or_schedule_change: 'Message or schedule change',
+  other: 'Other',
+} as const
+export const SmsJobReplaceReasonSchema = z.enum(
+  Object.keys(SMS_JOB_REPLACE_REASON_LABELS) as [
+    keyof typeof SMS_JOB_REPLACE_REASON_LABELS,
+    ...(keyof typeof SMS_JOB_REPLACE_REASON_LABELS)[],
+  ],
+)
+export type SmsJobReplaceReason = z.infer<typeof SmsJobReplaceReasonSchema>
+
+const requireOtherReason = (
+  value: { reason: SmsJobReplaceReason; otherReason?: string },
+  ctx: z.RefinementCtx,
+) => {
+  if (value.reason === 'other' && !value.otherReason) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['otherReason'],
+      message: 'Say why the job is being replaced',
+    })
+  }
+}
+
+// Staff replace a send's vendor job before it sends (e.g. the vendor flags
+// the sending number): the current job is canceled and a new one made from
+// the row's stored script, image, identity and list, on the day picked.
+// Same picker pair as the date edit.
+export const ReplaceSmsOutreachJobRequestSchema = z
+  .object({
+    sendAt: zCoerceDate(),
+    scheduledLocalDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use yyyy-MM-dd')
+      .refine(
+        (value) => !Number.isNaN(Date.parse(value)),
+        'Not a real calendar day',
+      ),
+    // The job the admin saw when they chose to replace it. A retry after
+    // the replacement landed names a job the send no longer has, and is
+    // refused instead of replacing the new job too.
+    currentJobId: z.string().min(1),
+    reason: SmsJobReplaceReasonSchema,
+    otherReason: z.string().trim().min(1).max(500).optional(),
+    replacedBy: z.string().min(1).max(255),
+  })
+  .superRefine(requireOtherReason)
+export type ReplaceSmsOutreachJobRequest = z.infer<
+  typeof ReplaceSmsOutreachJobRequestSchema
+>
+
+// Staff already made the replacement job by hand at the vendor: point the
+// send at that job instead of making another.
+export const LinkSmsOutreachJobRequestSchema = z
+  .object({
+    jobId: z.string().trim().min(1).max(64),
+    currentJobId: z.string().min(1),
+    reason: SmsJobReplaceReasonSchema,
+    otherReason: z.string().trim().min(1).max(500).optional(),
+    linkedBy: z.string().min(1).max(255),
+  })
+  .superRefine(requireOtherReason)
+export type LinkSmsOutreachJobRequest = z.infer<
+  typeof LinkSmsOutreachJobRequestSchema
+>
+
 export const SmsTestMessageRequestSchema = z.object({
   // E.164-ish: digits with optional leading +, 10-15 digits.
   phone: z
@@ -530,4 +799,21 @@ export const SmsTestMessageResponseSchema = z.object({
 })
 export type SmsTestMessageResponse = z.infer<
   typeof SmsTestMessageResponseSchema
+>
+
+// Staff queue the Win reply backfill: reads Peerly's reply reports for every
+// Win send in retention and writes the missing reply text. A dry run counts
+// only. The result lands in the logs, so the response is just the job id.
+export const SmsReplyBackfillRequestSchema = z.object({
+  dryRun: z.boolean(),
+})
+export type SmsReplyBackfillRequest = z.infer<
+  typeof SmsReplyBackfillRequestSchema
+>
+
+export const SmsReplyBackfillResponseSchema = z.object({
+  jobId: z.string(),
+})
+export type SmsReplyBackfillResponse = z.infer<
+  typeof SmsReplyBackfillResponseSchema
 >

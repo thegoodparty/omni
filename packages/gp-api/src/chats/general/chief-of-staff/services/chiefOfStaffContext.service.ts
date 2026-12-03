@@ -1,8 +1,15 @@
+import type { ReportBackSend } from '@/outreach/services/outreachReportBack.service'
 import { Injectable, NotFoundException } from '@nestjs/common'
 import { ChatScope, type Organization } from '../../../../generated/prisma'
-import type { MandatoryFilter } from '@/llm/tools/districtInsights.tool'
+import type { MandatoryFilter } from '@/llm/tools/constituentSql.validator'
+import type { PeopleDataset } from '@/peopleDb/services/peopleDataset.service'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
-import { ChatAnchorSchema, type ChatAnchor } from '@goodparty_org/contracts'
+import {
+  ChatAnchorSchema,
+  type ChatAnchor,
+  type ManagedCivicPanel,
+  type PriorityReadStatus,
+} from '@goodparty_org/contracts'
 import { PrioritiesToolPort, PriorityRecord } from './prioritiesPort'
 
 export interface ChiefOfStaffContext {
@@ -17,6 +24,8 @@ export interface ChiefOfStaffContext {
   userLastName: string | null
   officeTitle: string | null
   jurisdiction: string | null
+  // Two-letter state from the resolved district, for the date line's zone.
+  state?: string | null
   swornInDate: Date | null
   party: string | null
   electedDate: Date | null
@@ -38,6 +47,23 @@ export interface ChiefOfStaffContext {
   // table configured). The context service defaults it false; the handler
   // resolves the real value from the provider + table allowlist.
   constituentToolEnabled: boolean
+  // Which people table the constituent-data tool reads. The context service
+  // defaults it to 'voters'; the handler resolves it per turn from
+  // PeopleDatasetService for the conversation's org.
+  peopleDataset: PeopleDataset
+  // Whether read_outreach_feedback registers: the serve-citizen-panels flag
+  // for the chatting user, resolved per turn by the handler.
+  outreachFeedbackEnabled?: boolean
+  // The panel GoodParty builds for the office, null before the official
+  // approves it. Read per turn behind the same flag; undefined while it is
+  // off, or where the managed panel is not wired in.
+  managedPanel?: ManagedCivicPanel | null
+  // The office's priority texts whose replies are in, and whether each has
+  // been reported back on. Read per turn behind the same flag.
+  reportBacks?: ReportBackSend[]
+  // Each active priority's answers against what a good read of the district
+  // needs, keyed by priority id. Read per turn behind the same flag.
+  priorityReads?: Map<string, PriorityReadStatus>
 }
 
 // Loads the static CoS context from the conversation's owning user + their
@@ -89,7 +115,7 @@ export class ChiefOfStaffContextService extends createPrismaBase(
         // otherwise match every null-slug conversation instead of none.
         organizationSlug: conversation.organizationSlug ?? '',
         deletedAt: null,
-        messages: { some: {} },
+        agentMessages: { some: {} },
       },
     })
 
@@ -126,6 +152,7 @@ export class ChiefOfStaffContextService extends createPrismaBase(
       anchor,
       districtFilters: null,
       constituentToolEnabled: false,
+      peopleDataset: { base: 'voters' },
     }
   }
 }

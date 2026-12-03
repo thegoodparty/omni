@@ -2,8 +2,11 @@
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[4]
 HOOK = REPO / ".claude" / "hooks" / "analytics-guard-check.sh"
@@ -49,6 +52,36 @@ def test_warnings_only_become_a_nudge():
     assert "Warnings" in json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
 
 
+@pytest.fixture
+def scratch_app_dir():
+    """A throwaway folder inside the real app tree: the hook decides by repo-relative path,
+    so the file has to live in this checkout, but it must not be a real page someone may
+    instrument later."""
+    d = REPO / "packages/gp-webapp/app/__analytics_hook_test__"
+    d.mkdir()
+    try:
+        yield d
+    finally:
+        shutil.rmtree(d)
+
+
+def test_a_page_with_no_event_in_it_still_runs_the_guard(scratch_app_dir):
+    """DATA-2754: a new page that fires nothing has nothing in it to match, so pages are
+    checked by path."""
+    page = scratch_app_dir / "page.tsx"
+    page.write_text("export default function P() { return <div/> }\n")
+    r = _run(str(page), 0, "**Warnings**")
+    assert r.returncode == 0
+    assert "Warnings" in json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+
+
+def test_a_component_with_no_event_in_it_is_still_skipped(scratch_app_dir):
+    component = scratch_app_dir / "Card.tsx"
+    component.write_text("export const Card = () => <div/>\n")
+    r = _run(str(component), 0, "**Warnings**")
+    assert r.returncode == 0 and r.stdout == ""
+
+
 def test_a_clean_run_is_silent():
     r = _run(str(REPO / "packages/gp-webapp/helpers/analyticsHelper.ts"), 0, "No analytics governance problems found.")
     assert r.returncode == 0 and r.stdout == ""
@@ -57,43 +90,31 @@ def test_a_clean_run_is_silent():
 def test_a_real_run_works_without_gnu_timeout(tmp_path):
     """`timeout` is GNU coreutils, not stock on macOS. A PATH with neither `timeout`
     nor `gtimeout` must still run the real guard command, not silently skip it."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("the hook parses its payload with node")
     stub_bin = tmp_path / "bin"
     stub_bin.mkdir()
-    stub_uv = stub_bin / "uv"
-    stub_uv.write_text("#!/usr/bin/env bash\necho 'No analytics governance problems found.'\nexit 0\n")
-    stub_uv.chmod(0o755)
+    (stub_bin / "node").symlink_to(node)
+    for d in ("/usr/bin", "/bin"):
+        for tool in Path(d).iterdir():
+            link = stub_bin / tool.name
+            if tool.name not in ("timeout", "gtimeout", "npx", "node") and not os.path.lexists(link):
+                link.symlink_to(tool)
+    ran = tmp_path / "ran"
+    stub_npx = stub_bin / "npx"
+    stub_npx.write_text(f"#!/usr/bin/env bash\necho \"$@\" > {ran}\n"
+                        "echo 'No analytics governance problems found.'\nexit 0\n")
+    stub_npx.chmod(0o755)
 
-    env = {**os.environ, "PATH": f"{stub_bin}:/usr/bin:/bin"}
+    env = {**os.environ, "PATH": str(stub_bin)}
     env.pop("ANALYTICS_GUARD_CMD", None)
     payload = json.dumps(
         {"tool_input": {"file_path": str(REPO / "packages/gp-webapp/helpers/analyticsHelper.ts")}}
     )
     r = subprocess.run(["bash", str(HOOK)], input=payload, capture_output=True, text=True, env=env)
     assert r.returncode == 0 and r.stdout == ""
-
-
-def _stub_uv(tmp_path, body: str) -> dict:
-    stub_bin = tmp_path / "bin"
-    stub_bin.mkdir()
-    stub_uv = stub_bin / "uv"
-    stub_uv.write_text("#!/usr/bin/env bash\n" + body)
-    stub_uv.chmod(0o755)
-    env = {**os.environ, "PATH": f"{stub_bin}:/usr/bin:/bin"}
-    env.pop("ANALYTICS_GUARD_CMD", None)
-    return env
-
-
-def test_uv_failing_with_exit_2_is_not_a_block(tmp_path):
-    """uv and argparse also exit 2. Without a guard json saying block, that is the guard
-    failing to run, and it must never stop the edit."""
-    env = _stub_uv(tmp_path, "echo 'Failed to download distribution' >&2\nexit 2\n")
-    payload = json.dumps(
-        {"tool_input": {"file_path": str(REPO / "packages/gp-webapp/helpers/analyticsHelper.ts")}}
-    )
-    r = subprocess.run(["bash", str(HOOK)], input=payload, capture_output=True, text=True, env=env)
-    assert r.returncode == 0
-    context = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
-    assert "could not run" in context and "Failed to download distribution" in context
+    assert "governance-guard.ts check" in ran.read_text()
 
 
 def test_a_file_in_another_checkout_runs_that_checkouts_guard(tmp_path):

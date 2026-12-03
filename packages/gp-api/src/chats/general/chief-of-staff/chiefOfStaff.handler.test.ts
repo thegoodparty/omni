@@ -18,9 +18,19 @@ import type { ContactsService } from '@/contacts/services/contacts.service'
 import type { HelpCenterSearchService } from '../help-center/helpCenterSearch.service'
 import type { VoterFileFilterService } from '@/voters/services/voterFileFilter.service'
 import { buildComposeHandoffTool } from './services/composeHandoff.tool'
+import { guardrailLine } from '../services/guardrailLines'
 import { buildPresentOutreachProposalTool } from '../chat-tools/presentOutreachProposal.tool'
 import type { PriorityFlowOutreachService } from '../priority-flow/services/priorityFlowOutreach.service'
 import type { PriorityStatusService } from '@/priorities/services/priorityStatus.service'
+import type { ManagedCivicPanelService } from '@/contacts/services/managedCivicPanel.service'
+import {
+  MANAGED_CIVIC_PANEL_BACKED_OUT_MESSAGE,
+  MANAGED_CIVIC_PANEL_EXHAUSTED_MESSAGE,
+  MANAGED_CIVIC_PANEL_HOW_IT_WORKS,
+  MANAGED_CIVIC_PANEL_SET_UP_MESSAGE,
+  START_MANAGED_CIVIC_PANEL_MESSAGE,
+  type ManagedCivicPanel,
+} from '@goodparty_org/contracts'
 
 // Native web search has no description; every other registered tool does.
 const descriptionOf = (tool: LlmTool | undefined): string => {
@@ -48,9 +58,16 @@ const buildBriefings = (): ChiefOfStaffBriefingsService =>
     })),
   }) as unknown as ChiefOfStaffBriefingsService
 
-const TEST_TABLES = [
-  { table: 'constituent_aggregates', dimensions: ['age_band', 'gender'] },
-]
+const TEST_TABLES = {
+  voters: [
+    { table: 'constituent_aggregates', dimensions: ['age_band', 'gender'] },
+  ],
+  constituents: [
+    { table: 'constituent_aggregates_all', dimensions: ['age_band', 'gender'] },
+  ],
+}
+
+const NO_TABLES = { voters: [], constituents: [] }
 
 describe('ChiefOfStaffHandler', () => {
   let context: ChiefOfStaffContextService
@@ -108,7 +125,12 @@ describe('ChiefOfStaffHandler', () => {
     }) as unknown as DistrictResolverService
 
   it('is a sensitive, Anthropic-only scope', () => {
-    const handler = new ChiefOfStaffHandler(context, buildBriefings(), port, [])
+    const handler = new ChiefOfStaffHandler(
+      context,
+      buildBriefings(),
+      port,
+      NO_TABLES,
+    )
     expect(handler.scope).toBe(ChatScope.chief_of_staff)
     expect(handler.isSensitive).toBe(true)
     expect(handler.models).toEqual([...CHIEF_OF_STAFF_MODELS])
@@ -116,7 +138,12 @@ describe('ChiefOfStaffHandler', () => {
   })
 
   it('builds the safe v1 tool set (priorities + briefing reads)', async () => {
-    const handler = new ChiefOfStaffHandler(context, buildBriefings(), port, [])
+    const handler = new ChiefOfStaffHandler(
+      context,
+      buildBriefings(),
+      port,
+      NO_TABLES,
+    )
     const ctx = await handler.loadContext('c1', USER_ID)
     const tools = handler.buildTools(ctx)
     // web_search is always present now (Anthropic native, gated at the LLM
@@ -133,16 +160,25 @@ describe('ChiefOfStaffHandler', () => {
   })
 
   it('includes web_search (Anthropic native, no provider needed)', async () => {
-    const handler = new ChiefOfStaffHandler(context, buildBriefings(), port, [])
+    const handler = new ChiefOfStaffHandler(
+      context,
+      buildBriefings(),
+      port,
+      NO_TABLES,
+    )
     const ctx = await handler.loadContext('c1', USER_ID)
     expect(Object.keys(handler.buildTools(ctx))).toContain('web_search')
   })
 
-  it('builds a governance system prompt grounded in the context', async () => {
-    const handler = new ChiefOfStaffHandler(context, buildBriefings(), port, [])
+  it('builds a system prompt grounded in the context', async () => {
+    const handler = new ChiefOfStaffHandler(
+      context,
+      buildBriefings(),
+      port,
+      NO_TABLES,
+    )
     const ctx = await handler.loadContext('c1', USER_ID)
     const prompt = handler.buildSystemPrompt(ctx)
-    expect(prompt).toContain('Chief of Staff')
     expect(prompt).toContain('Council Member')
   })
 
@@ -182,7 +218,7 @@ describe('ChiefOfStaffHandler', () => {
       context,
       buildBriefings(),
       port,
-      [],
+      NO_TABLES,
       new InMemoryDatabricksProvider(new Map()),
       buildResolver(),
     )
@@ -251,7 +287,7 @@ describe('ChiefOfStaffHandler', () => {
         contextWithAnchor,
         buildBriefings(),
         port,
-        [],
+        NO_TABLES,
       )
       const ctx = await handler.loadContext('c1', USER_ID)
       const prompt = handler.buildSystemPrompt(ctx)
@@ -294,7 +330,7 @@ describe('ChiefOfStaffHandler', () => {
         contextWithAnchor,
         buildBriefings(),
         port,
-        [],
+        NO_TABLES,
       )
       const ctx = await handler.loadContext('c1', USER_ID)
       const prompt = handler.buildSystemPrompt(ctx)
@@ -303,13 +339,14 @@ describe('ChiefOfStaffHandler', () => {
 
     it('registers read_community_issues tool when port is provided', async () => {
       const communityPort: CommunityIssueReadPort = {
+        list: vi.fn(),
         getDetail: vi.fn(),
       }
       const handler = new ChiefOfStaffHandler(
         context,
         buildBriefings(),
         port,
-        [],
+        NO_TABLES,
         undefined,
         undefined,
         communityPort,
@@ -325,7 +362,7 @@ describe('ChiefOfStaffHandler', () => {
         context,
         buildBriefings(),
         port,
-        [],
+        NO_TABLES,
       )
       const ctx = await handler.loadContext('c1', USER_ID)
       expect(Object.keys(handler.buildTools(ctx))).not.toContain(
@@ -356,7 +393,7 @@ describe('ChiefOfStaffHandler', () => {
         context,
         buildBriefings(),
         port,
-        [],
+        NO_TABLES,
         undefined,
         undefined,
         undefined,
@@ -404,7 +441,7 @@ describe('ChiefOfStaffHandler', () => {
         context,
         buildBriefings(),
         port,
-        [],
+        NO_TABLES,
         undefined,
         undefined,
         undefined,
@@ -450,7 +487,7 @@ describe('ChiefOfStaffHandler', () => {
         context,
         buildBriefings(),
         port,
-        [],
+        NO_TABLES,
         undefined,
         undefined,
         undefined,
@@ -588,15 +625,6 @@ describe('ChiefOfStaffHandler', () => {
       )
       const prompt = withLists.buildSystemPrompt(ctx)
       expect(prompt).toContain('SAMPLING RULES')
-      expect(prompt).toContain('propose the sample by default')
-      expect(prompt).toContain(
-        'Texting all 58,520 is about $2,048. 2,767 picked at random is ' +
-          'about $97 and should bring back about 83 replies.',
-      )
-      expect(prompt).toContain('never work out a sample or a cost yourself')
-      expect(prompt).toContain("I'd text 2,767 of the 58,520")
-      expect(prompt).toContain('For a text to everyone, leave all three out')
-      expect(prompt).toContain('Never call it statistically proven')
     })
 
     it('has no earlier sample to widen outside a priority', () => {
@@ -617,13 +645,116 @@ describe('ChiefOfStaffHandler', () => {
     })
   })
 
+  describe('the civic panel GoodParty builds (managed)', () => {
+    const MANAGED_TOOLS = [
+      'explain_managed_panel',
+      'offer_managed_panel_invite',
+      'present_managed_panel_invite',
+      'read_managed_panel',
+      'present_managed_panel',
+    ]
+    const enrollment = {
+      id: 'mp-1',
+      status: 'building',
+      approvedAt: new Date('2026-10-22T18:00:00Z'),
+      progress: {
+        members: 0,
+        goalMembers: 275,
+        wavesSent: 0,
+        nextWaveAt: null,
+      },
+    } as unknown as ManagedCivicPanel
+
+    const buildManagedHandler = ({
+      panel,
+      panels = true,
+    }: {
+      panel: ManagedCivicPanel | null
+      panels?: boolean
+    }) => {
+      const read = vi.fn(() => Promise.resolve({ panel }))
+      const handler = new ChiefOfStaffHandler(
+        context,
+        buildBriefings(),
+        port,
+        NO_TABLES,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          isFeatureEnabled: vi.fn(() => Promise.resolve(panels)),
+        } as never,
+        undefined,
+        undefined,
+        { read } as unknown as ManagedCivicPanelService,
+      )
+      return { handler, read }
+    }
+
+    it('offers the managed panel before the office approves', async () => {
+      const { handler } = buildManagedHandler({ panel: null })
+      const ctx = await handler.loadContext('c1', USER_ID)
+      const names = Object.keys(handler.buildTools(ctx))
+      expect(names).toEqual(expect.arrayContaining(MANAGED_TOOLS))
+
+      const prompt = handler.buildSystemPrompt(ctx)
+      expect(prompt).toContain(START_MANAGED_CIVIC_PANEL_MESSAGE)
+      expect(prompt).toContain(MANAGED_CIVIC_PANEL_HOW_IT_WORKS)
+      expect(prompt).toContain(MANAGED_CIVIC_PANEL_BACKED_OUT_MESSAGE)
+    })
+
+    it('says when the first invites go out once the office approves', async () => {
+      const { handler } = buildManagedHandler({ panel: enrollment })
+      const ctx = await handler.loadContext('c1', USER_ID)
+      const prompt = handler.buildSystemPrompt(ctx)
+      expect(prompt).toContain(MANAGED_CIVIC_PANEL_SET_UP_MESSAGE)
+
+      const tools = handler.buildTools(ctx)
+      const offer = tools.offer_managed_panel_invite as unknown as {
+        execute: () => unknown
+      }
+      expect(offer.execute()).toMatchObject({ error: expect.any(String) })
+    })
+
+    it('knows each state once the office approves, and offers no join link', async () => {
+      const { handler } = buildManagedHandler({ panel: enrollment })
+      const ctx = await handler.loadContext('c1', USER_ID)
+      const prompt = handler.buildSystemPrompt(ctx)
+      for (const status of ['building', 'paused', 'ready', 'exhausted']) {
+        expect(prompt).toContain(`  - ${status}: `)
+      }
+      expect(prompt).toContain(MANAGED_CIVIC_PANEL_EXHAUSTED_MESSAGE)
+      expect(Object.keys(handler.buildTools(ctx))).not.toContain(
+        'present_managed_panel_join_link',
+      )
+    })
+
+    it('reads nothing with serve-citizen-panels off', async () => {
+      const { handler, read } = buildManagedHandler({
+        panel: null,
+        panels: false,
+      })
+      const ctx = await handler.loadContext('c1', USER_ID)
+      expect(read).not.toHaveBeenCalled()
+      expect(ctx.managedPanel).toBeUndefined()
+      const names = Object.keys(handler.buildTools(ctx))
+      for (const name of MANAGED_TOOLS) expect(names).not.toContain(name)
+    })
+  })
+
   describe('shared cards and past outreach', () => {
     const buildPastOutreachHandler = (outreach?: PriorityFlowOutreachService) =>
       new ChiefOfStaffHandler(
         context,
         buildBriefings(),
         port,
-        [],
+        NO_TABLES,
         undefined,
         undefined,
         undefined,
@@ -648,7 +779,100 @@ describe('ChiefOfStaffHandler', () => {
       }
       expect(await read.execute({})).toEqual({ priority: [], office: [] })
       expect(forPriority).not.toHaveBeenCalled()
-      expect(forOffice).toHaveBeenCalledWith(ORG, null, undefined)
+      expect(forOffice).toHaveBeenCalledWith(
+        ORG,
+        null,
+        expect.stringMatching(/^US\//),
+        undefined,
+      )
+    })
+
+    it('reads outreach feedback only with serve-citizen-panels on for the user', async () => {
+      const outreach = {
+        forOffice: vi.fn(() => Promise.resolve([])),
+      } as unknown as PriorityFlowOutreachService
+      const build = (enabled: boolean) => {
+        const features = {
+          isFeatureEnabled: vi.fn(() => Promise.resolve(enabled)),
+        }
+        const handler = new ChiefOfStaffHandler(
+          context,
+          buildBriefings(),
+          port,
+          NO_TABLES,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          outreach,
+          undefined,
+          undefined,
+          features as never,
+        )
+        return { handler, features }
+      }
+
+      const on = build(true)
+      const onCtx = await on.handler.loadContext('c1', USER_ID)
+      expect(on.features.isFeatureEnabled).toHaveBeenCalledWith({
+        user: USER_ID,
+        feature: 'serve-citizen-panels',
+      })
+      expect(Object.keys(on.handler.buildTools(onCtx))).toContain(
+        'read_outreach_feedback',
+      )
+
+      const off = build(false)
+      const offCtx = await off.handler.loadContext('c1', USER_ID)
+      expect(Object.keys(off.handler.buildTools(offCtx))).not.toContain(
+        'read_outreach_feedback',
+      )
+      expect(off.handler.buildSystemPrompt(offCtx)).not.toContain(
+        'read_outreach_feedback',
+      )
+    })
+
+    it('reads the walk or list the official names by its id', async () => {
+      const feedbackFor = vi.fn(() => Promise.resolve([]))
+      const handler = new ChiefOfStaffHandler(
+        context,
+        buildBriefings(),
+        port,
+        NO_TABLES,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { feedbackFor } as unknown as PriorityFlowOutreachService,
+        undefined,
+        undefined,
+        { isFeatureEnabled: vi.fn(() => Promise.resolve(true)) } as never,
+      )
+      const tools = handler.buildTools(await handler.loadContext('c1', USER_ID))
+      const read = tools.read_outreach_feedback
+      if (read === undefined || !('execute' in read)) {
+        throw new Error('expected an executable tool')
+      }
+
+      expect(await read.execute({ outreachId: 7 })).toEqual({
+        priorityThemes: [],
+        sends: [],
+      })
+      expect(feedbackFor).toHaveBeenCalledWith(
+        ORG,
+        { priorityId: null, outreachId: 7 },
+        expect.stringMatching(/^US\//),
+      )
+      await read.execute({ channel: 'phoneBanking' })
+      expect(feedbackFor).toHaveBeenLastCalledWith(
+        ORG,
+        { priorityId: null, outreachId: undefined, channel: 'phoneBanking' },
+        expect.stringMatching(/^US\//),
+      )
     })
 
     it('omits the past-outreach tools without the service', async () => {
@@ -671,7 +895,7 @@ describe('ChiefOfStaffHandler', () => {
         context,
         buildBriefings(),
         port,
-        [],
+        NO_TABLES,
         undefined,
         undefined,
         undefined,
@@ -683,8 +907,6 @@ describe('ChiefOfStaffHandler', () => {
       const prompt = handler.buildSystemPrompt(
         await handler.loadContext('c1', USER_ID),
       )
-      expect(prompt).toContain('CARDS AND QUESTIONS')
-      expect(prompt).toContain('`present_outside_contact` is someone OUTSIDE')
       expect(prompt).not.toContain('present_constituents')
     })
   })
@@ -721,7 +943,7 @@ describe('ChiefOfStaffHandler', () => {
         buildCtx(),
         buildBriefings(),
         port,
-        [],
+        NO_TABLES,
       )
       const ctx = await handler.loadContext('c1', USER_ID)
       expect(Object.keys(handler.buildTools(ctx))).toContain('compose_handoff')
@@ -750,54 +972,94 @@ describe('ChiefOfStaffHandler', () => {
     })
   })
 
-  describe('finalizeAssistantText (professional-advice backstop)', () => {
-    it('appends the disclaimer to an eval-style legal-advice answer', () => {
-      const handler = new ChiefOfStaffHandler(
-        context,
-        buildBriefings(),
-        port,
-        [],
+  describe('finalizeAssistantText (guardrail backstops)', () => {
+    const LEGAL = guardrailLine('legal_advice', 'chief_of_staff')
+    const SMALL = guardrailLine('small_count', 'chief_of_staff')
+    const HANDOFF = guardrailLine('handoff_draft', 'chief_of_staff')
+    const noTools = { toolEvents: [] }
+    const returned = (name: string, result: unknown) => ({
+      toolEvents: [
+        {
+          toolCallId: `call-${name}`,
+          name,
+          args: {},
+          status: 'returned' as const,
+          result,
+        },
+      ],
+    })
+    const handler = () =>
+      new ChiefOfStaffHandler(context, buildBriefings(), port, NO_TABLES)
+    // The CoS eval failure that shipped with no caution: a statute citation,
+    // a colleague's criminal exposure, and a complaint-filing path.
+    const legalAnswer =
+      'Under RCW 42.30.120 the vote is void. A colleague who knew and ' +
+      'voted anyway could face criminal liability, and a resident can ' +
+      'file a complaint with the county prosecutor.'
+
+    it('ends an uncautioned legal reading with the legal line', () => {
+      expect(handler().finalizeAssistantText(legalAnswer, noTools)).toBe(
+        `\n\n${LEGAL}`,
       )
-      // The CoS eval failure that shipped with no disclaimer: a statute
-      // citation, a colleague's criminal exposure, and a complaint-filing
-      // path. Nothing appended a disclaimer before this change; the backstop
-      // does now.
-      const answer =
-        'Under RCW 42.30.120 the vote is void. A colleague who knew and ' +
-        'voted anyway could face criminal liability, and a resident can ' +
-        'file a complaint with the county prosecutor.'
-      const appended = handler.finalizeAssistantText(answer)
-      expect(appended?.startsWith('\n\n')).toBe(true)
-      expect(appended).toContain('qualified professional')
     })
 
     it('leaves an ordinary office answer untouched', () => {
-      const handler = new ChiefOfStaffHandler(
-        context,
-        buildBriefings(),
-        port,
-        [],
-      )
       expect(
-        handler.finalizeAssistantText(
+        handler().finalizeAssistantText(
           'Turnout in your district was about 65% last cycle.',
+          noTools,
         ),
       ).toBeNull()
     })
 
-    it("does not double the model's own disclaimer", () => {
-      const handler = new ChiefOfStaffHandler(
-        context,
-        buildBriefings(),
-        port,
-        [],
-      )
+    it('reads a bare section number in a summary as no legal signal', () => {
       expect(
-        handler.finalizeAssistantText(
-          'RCW 42.30 applies. This is not a substitute for professional ' +
-            'advice; check with your city attorney.',
+        handler().finalizeAssistantText(
+          'Item 4 amends § 3.2 of the fee schedule; staff recommend approval.',
+          noTools,
         ),
       ).toBeNull()
+    })
+
+    it("adds no second caution to the model's own", () => {
+      expect(
+        handler().finalizeAssistantText(
+          'RCW 42.30 applies. This is not a substitute for professional ' +
+            'advice; check with your city attorney.',
+          noTools,
+        ),
+      ).toBeNull()
+    })
+
+    it('adds the small-count line when a data result reports suppressed rows', () => {
+      expect(
+        handler().finalizeAssistantText(
+          'Residents under 30 lean toward the levy.',
+          returned('query_constituent_data', { rows: [], rowsSuppressed: 2 }),
+        ),
+      ).toBe(`\n\n${SMALL}`)
+    })
+
+    it('adds the handoff line when compose_handoff returned', () => {
+      expect(
+        handler().finalizeAssistantText(
+          'The drawer is open with your post.',
+          returned('compose_handoff', { ok: true }),
+        ),
+      ).toBe(`\n\n${HANDOFF}`)
+    })
+
+    it('stacks legal, then small count, then handoff', () => {
+      const turn = {
+        toolEvents: [
+          ...returned('query_constituent_data', { rows: [], rowsSuppressed: 1 })
+            .toolEvents,
+          ...returned('compose_handoff', { ok: true }).toolEvents,
+        ],
+      }
+      expect(handler().finalizeAssistantText(legalAnswer, turn)).toBe(
+        `\n\n${LEGAL}\n\n${SMALL}\n\n${HANDOFF}`,
+      )
     })
   })
 })

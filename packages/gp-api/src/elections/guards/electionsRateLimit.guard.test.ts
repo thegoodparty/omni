@@ -22,6 +22,26 @@ describe('ElectionsRateLimitGuard', () => {
     vi.useRealTimers()
   })
 
+  it('never meters a verified machine caller', () => {
+    const ctx = {
+      switchToHttp: () => ({
+        getRequest: () => ({
+          ip: '9.9.9.9',
+          serviceReader: {
+            source: 'vercel-oidc',
+            projectId: 'prj_marketing',
+            project: 'gp-marketing',
+            environment: 'production',
+          },
+        }),
+      }),
+    } as unknown as ExecutionContext
+    for (let i = 0; i < 200; i++) {
+      expect(guard.canActivate(ctx)).toBe(true)
+    }
+    expect(guard.canActivate(ctxForIp('9.9.9.9'))).toBe(true)
+  })
+
   it('allows requests within the burst capacity', () => {
     for (let i = 0; i < 60; i++) {
       expect(guard.canActivate(ctxForIp('1.2.3.4'))).toBe(true)

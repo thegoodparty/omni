@@ -17,6 +17,8 @@ import {
   Prisma,
 } from '../../generated/prisma'
 import { DoorKnockingPeopleApiService } from './doorKnockingPeopleApi.service'
+import type { PeopleDataset } from '@/peopleDb/services/peopleDataset.service'
+import { VoterPackTooLargeError } from '@/peopleDb/services/voterPack.service'
 import {
   deriveKnockStatus,
   firmestAnswerPerPerson,
@@ -53,28 +55,41 @@ export class DoorKnockingPackService extends createPrismaBase(
   // gateway's 120s idle timeout. The gap the envelope exists to remove is the
   // district scan, which is 12.7-43.5s.
   async stream(organization: Organization): Promise<Readable> {
-    const districtId =
-      await this.contacts.resolveEligibleDistrictId(organization)
+    const { districtId, dataset } =
+      await this.contacts.resolveEligibleDistrict(organization)
 
     return streamPack({
-      build: (signal) => this.build(organization, districtId, signal),
+      build: (signal) => this.build(organization, districtId, dataset, signal),
       // `districtId` is always present here now, and that is the point: the
       // scan's cost is a property of the district and of nothing else, so the
       // same org fails every time on a district too large for the current query
       // plan and succeeds immediately after it is reassigned. Without this
       // field that pattern is invisible and each firing reads as a fresh
       // unexplained failure.
+      //
+      // A district over the pack limit is refused the same way every time, so
+      // it is a known limit rather than an incident and must not page.
       onFailure: (err, elapsedMs) =>
-        this.logger.error(
-          {
-            event: PACK_BUILD_FAILED_EVENT,
-            organizationSlug: organization.slug,
-            districtId,
-            elapsedMs,
-            err,
-          },
-          'door-knocking pack build failed after the response had started',
-        ),
+        err instanceof VoterPackTooLargeError
+          ? this.logger.warn(
+              {
+                organizationSlug: organization.slug,
+                districtId,
+                rows: err.rows,
+                elapsedMs,
+              },
+              'door-knocking pack refused: district is over the pack limit',
+            )
+          : this.logger.error(
+              {
+                event: PACK_BUILD_FAILED_EVENT,
+                organizationSlug: organization.slug,
+                districtId,
+                elapsedMs,
+                err,
+              },
+              'door-knocking pack build failed after the response had started',
+            ),
     })
   }
 
@@ -96,6 +111,7 @@ export class DoorKnockingPackService extends createPrismaBase(
   async build(
     organization: Organization,
     districtId: string,
+    dataset: PeopleDataset,
     signal?: AbortSignal,
   ): Promise<Buffer> {
     // Concurrent: these two are independent of each other, and both are small
@@ -123,10 +139,10 @@ export class DoorKnockingPackService extends createPrismaBase(
             followUp: true,
           },
         }),
-        // ADR 0007 and ADR 0008, read exactly as `doorKnockingPreview` and
-        // `doorKnockingCreate` read them — same fields, same values, deduped
-        // below into one list. Every server-side evaluation already drops
-        // these people; the map was the last surface still drawing them.
+        // Do-not-knock and not-a-voter, read exactly as `doorKnockingPreview`
+        // and `doorKnockingCreate` read them — same fields, same values,
+        // deduped below into one list. Every server-side evaluation already
+        // drops these people; the map was the last surface still drawing them.
         this.contactStatus.personIdsByFieldValue(
           organization.slug,
           ContactStatusField.do_not_knock,
@@ -172,6 +188,7 @@ export class DoorKnockingPackService extends createPrismaBase(
 
     return this.peopleApi.pack(
       { districtId, knockStatuses, contactsMade, excludedPersonIds },
+      dataset,
       signal,
     )
   }

@@ -1,21 +1,48 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Label } from '@styleguide'
+import { useRouter } from 'next/navigation'
+import { Button, Checkbox, Input, Label, Textarea } from '@styleguide'
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+} from '@styleguide/components/ui/alert'
+import { InfoIcon } from '@styleguide/components/ui/icons'
+import { useIsImpersonating } from '@shared/hooks/useIsImpersonating'
+import { dismissElectionResult } from 'app/dashboard/election-result/dismissal'
 import { cn } from '@styleguide/lib/utils'
-import { Check, LoaderCircle, Pencil } from 'lucide-react'
+import { LoaderCircle, Pencil } from 'lucide-react'
 import { clientRequest } from 'gpApi/typed-request'
-import type { ElectedOffice, Organization } from 'gpApi/api-endpoints'
+import type {
+  ElectedOffice,
+  MyElectedOffice,
+  Organization,
+} from 'gpApi/api-endpoints'
+import type { OnboardingPriorityOption } from '@goodparty_org/contracts'
 import { setCookie } from 'helpers/cookieHelper'
-import { ORG_SLUG_COOKIE } from '@shared/organizations/constants'
-import { reportErrorToSentry } from '@shared/sentry'
+import {
+  ORG_SLUG_COOKIE,
+  ORG_SLUG_HEADER,
+} from '@shared/organizations/constants'
+import { servePartyFromCampaign } from './winParty'
+import { reportClientError } from '@shared/observability/reportClientError'
 import { useSnackbar } from 'helpers/useSnackbar'
 import type { SelectedOffice } from 'app/onboarding/components/onboardingTypes'
-import { VoterDemographicsStep } from 'app/onboarding/components/VoterDemographicsStep'
+import { RadioCardGroup } from 'app/onboarding/components/RadioCardGroup'
 import { WhyThisMatters } from 'app/onboarding/components/WhyThisMatters'
 import OnboardingTopBar from 'app/onboarding/shared/OnboardingTopBar'
 import { MajorPartyBlockedAlert } from 'app/onboarding/shared/partisanParty'
-import ServeOfficePicker from './ServeOfficePicker'
+import { PRIORITY_FORM_COPY } from 'app/dashboard/priorities/priorityFormCopy'
+import { useServeCitizenPanelsFlag } from '@shared/experiments/serveCitizenPanelsFlag'
+import { servePlaceOf } from 'app/dashboard/contacts/citizens-panel/managedPanelCopy'
+import ServeOfficePicker, { type OfficePick } from './ServeOfficePicker'
+import {
+  DistrictStoryStep,
+  districtPointsQueryOptions,
+} from './districtStory/DistrictStoryStep'
+import { onboardingDistrictStatsQueryOptions } from 'app/onboarding/components/VoterDemographicsStep'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   buildDisabledRanges,
   CALENDAR_END,
@@ -30,12 +57,19 @@ import {
   type DisabledRange,
 } from './termDates.shared'
 import {
+  BRANCH_PROPERTY,
   buildBrSuggestionChangedPayload,
+  OFFICE_STATUS_PROPERTY,
+  officeLevelProperty,
+  termYearsProperty,
   trackServeOnboarding,
   SERVE_ONBOARDING_EVENTS,
+  SERVE_STORY_EVENTS,
   type BrPrefillSnapshot,
 } from './serveOnboardingAnalytics'
 import {
+  firstStepAfterTerm,
+  isServeStoryStep,
   resolveConfirmEntryStep,
   resolveServeBranch,
   resolveServeResumeStep,
@@ -44,30 +78,76 @@ import {
   isServeMajorParty,
   SERVE_IN_OFFICE_OPTIONS,
   SERVE_PARTY_OPTIONS,
+  SERVE_CITIZEN_PANELS_PLEDGE_BUTTON,
+  SERVE_PRIORITIES_LIST_COPY,
+  SERVE_CITIZEN_PANELS_STEP_COPY,
+  SERVE_CITIZEN_PANELS_WELCOME_VALUE_PROPS,
   SERVE_PLEDGE_COMMITMENTS,
   SERVE_STEP_COPY,
   SERVE_WELCOME_VALUE_PROPS,
   type InOfficeStatus,
+  SERVE_STORY_STEPS,
   type ServeBranch,
   type ServeStepId,
 } from './serveOnboardingConfig'
 
 const DEFAULT_OFFICE_LABEL = 'your elected office'
 
+// An office from a win with no party of its own still has the campaign's, so
+// the party step comes preselected. Best-effort: a miss leaves it to them.
+const campaignParty = async (
+  eo: ElectedOffice,
+): Promise<string | undefined> => {
+  if (eo.campaignId == null) return undefined
+  try {
+    const res = await clientRequest(
+      'GET /v1/campaigns/mine',
+      {},
+      {
+        headers: { [ORG_SLUG_HEADER]: `campaign-${eo.campaignId}` },
+        ignoreResponseError: true,
+      },
+    )
+    return res.ok ? servePartyFromCampaign(res.data.details) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// The priorities step waits this long for starter issues, then shows what it
+// has and keeps checking in the background so late issues still appear.
+const STARTER_ISSUES_WAIT_MS = 10_000
+const STARTER_ISSUES_POLL_MS = 4_000
+const STARTER_ISSUES_POLL_LIMIT_MS = 120_000
+
 // Screens whose "Viewed" event fires once on view (in a useEffect). The two
 // selection screens (`inOffice`, `party`) are deliberately absent: their
 // "Viewed" events carry the chosen card title and so fire on Continue instead.
+// `priorities` fires once its list has loaded, with how long that took.
 const SERVE_STEP_VIEWED_EVENTS: Partial<Record<ServeStepId, string>> = {
   welcome: SERVE_ONBOARDING_EVENTS.WelcomeViewed,
   office: SERVE_ONBOARDING_EVENTS.OfficeViewed,
   confirm: SERVE_ONBOARDING_EVENTS.ConfirmViewed,
   'term-dates': SERVE_ONBOARDING_EVENTS.TermDatesViewed,
-  constituents: SERVE_ONBOARDING_EVENTS.KnowYourConstituentsViewed,
   pledge: SERVE_ONBOARDING_EVENTS.PledgeViewed,
+  'story-represent': SERVE_STORY_EVENTS['story-represent'].viewed,
+  'story-loudest': SERVE_STORY_EVENTS['story-loudest'].viewed,
+  'story-sample': SERVE_STORY_EVENTS['story-sample'].viewed,
+  'story-grow': SERVE_STORY_EVENTS['story-grow'].viewed,
 }
 
 export default function ServeOnboardingFlow(): React.JSX.Element {
   const { errorSnackbar } = useSnackbar()
+  const router = useRouter()
+  const queryClient = useQueryClient()
+  // An impersonating admin can leave a winner's handoff without finishing it,
+  // the way they can leave the election-result question; the dashboard reads
+  // the same flag before sending them back here.
+  const isImpersonating = useIsImpersonating()
+  // The load effect waits on `ready`, so the step list and resume target are
+  // chosen once with the real answer and the wrong welcome never flashes.
+  const { ready: flagReady, enabled: citizenPanels } =
+    useServeCitizenPanelsFlag()
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -78,6 +158,8 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
   // advancing through the net-new order.
   const [returnToConfirm, setReturnToConfirm] = useState(false)
   const [switchToCampaign, setSwitchToCampaign] = useState(false)
+  // The district story's intro plays once a session, not on every visit.
+  const [storyIntroPlayed, setStoryIntroPlayed] = useState(false)
 
   const [currentEO, setCurrentEO] = useState<ElectedOffice | null>(null)
   // Mirror of `currentEO` for synchronous reads inside async save handlers, so
@@ -92,12 +174,22 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
   const [party, setParty] = useState<string | null>(null)
 
   const [office, setOffice] = useState<SelectedOffice | undefined>(undefined)
+  // The picker's list when the office was picked, for Office Completed.
+  const officePickRef = useRef<OfficePick | null>(null)
+  // The EO org's L2 district name. A picked office often has no city, so
+  // the district story names the place from this.
+  const [orgDistrictName, setOrgDistrictName] = useState<string | null>(null)
   const [customOfficeName, setCustomOfficeName] = useState('')
   const [officeLabel, setOfficeLabel] = useState<string>(DEFAULT_OFFICE_LABEL)
   const [orgPositionId, setOrgPositionId] = useState<string | undefined>(
     undefined,
   )
-  const [orgState, setOrgState] = useState<string | undefined>(undefined)
+  // True once the office is on the EO org server-side, which is what the
+  // community issues search reads. A pick that is not saved yet does not count.
+  const [officeOnOrg, setOfficeOnOrg] = useState(false)
+  // The issues they ran on, carried over from their Win campaign, already give
+  // the priorities step something to offer.
+  const [hasWinIssues, setHasWinIssues] = useState(false)
   const [zip, setZip] = useState<string | undefined>(undefined)
   const [manualEntry, setManualEntry] = useState(false)
 
@@ -105,6 +197,41 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
     undefined,
   )
   const [termEndDate, setTermEndDate] = useState<Date | undefined>(undefined)
+
+  // Null until the priorities step loads them; reset on Back from the pledge
+  // so a return visit shows what was saved, including a typed issue as its
+  // own option.
+  const [priorityOptions, setPriorityOptions] = useState<
+    OnboardingPriorityOption[] | null
+  >(null)
+  const [priorityLoadFailed, setPriorityLoadFailed] = useState(false)
+  const [communityIssuesFailed, setCommunityIssuesFailed] = useState(false)
+  // Whether the queued starter-issue search is still out, from the read's own
+  // `searchPending`: the queue is the only thing that knows the work is over,
+  // and a job stuck behind others looks the same to a timer as one that found
+  // nothing (the 2026-11-03 robocall post-mortem's lesson 3). A start sets it,
+  // and every read carries the queue's answer.
+  const [starterSearchPending, setStarterSearchPending] = useState(false)
+  const starterSearchPendingRef = useRef(false)
+  useEffect(() => {
+    starterSearchPendingRef.current = starterSearchPending
+  }, [starterSearchPending])
+  const [selectedPriorityKeys, setSelectedPriorityKeys] = useState<Set<string>>(
+    new Set(),
+  )
+  const [otherPrioritySelected, setOtherPrioritySelected] = useState(false)
+  // When the priorities step stops checking for late starter issues.
+  const starterIssuesPollUntilRef = useRef(0)
+  // A start's queue insert can land after the step's first read, which would
+  // report no job yet. Until the start settles, an empty queue is "on its way",
+  // not "nothing was found".
+  const communityIssuesStartSettledRef = useRef(true)
+  const [otherPriorityTitle, setOtherPriorityTitle] = useState('')
+  const [otherPriorityDescription, setOtherPriorityDescription] = useState('')
+  const otherPriorityComplete =
+    otherPrioritySelected &&
+    otherPriorityTitle.trim().length > 0 &&
+    otherPriorityDescription.trim().length > 0
 
   // Snapshot of the BallotReady-officeholder prefill the lead landed on, frozen
   // at load before the user edits anything. Null = net-new (no officeholder
@@ -114,6 +241,11 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
   const [brPrefill, setBrPrefill] = useState<BrPrefillSnapshot | null>(null)
 
   useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [step, loading, switchToCampaign])
+
+  useEffect(() => {
+    if (!flagReady) return
     void (async () => {
       try {
         const [currentRes, mineRes] = await Promise.all([
@@ -132,19 +264,25 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
         const currentEOData = currentRes.ok
           ? (currentRes.data as ElectedOffice)
           : null
-        const mine = mineRes.ok ? (mineRes.data as ElectedOffice[]) : []
+        const mine = mineRes.ok ? (mineRes.data as MyElectedOffice[]) : []
         // `current` resolves only the active-slug org's office, so it 404s when
         // a campaign org is the active org. Fall back to the user's own offices
         // (preferring one whose onboarding is unfinished) before treating them
         // as net-new — otherwise persist() would POST a duplicate office
         // instead of editing the EO sales already provisioned for this lead.
+        // A prepared office is never a candidate here: its campaign has no
+        // result yet, so the page sent its holder to report one.
+        const onboardable = mine.filter((office) => !office.prepared)
         const eo =
           currentEOData ??
-          mine.find((office) => !office.onboardingCompletedAt) ??
-          mine[0] ??
+          onboardable.find((office) => !office.onboardingCompletedAt) ??
+          onboardable[0] ??
           null
         setCurrentEO(eo)
         currentEORef.current = eo
+        setHasWinIssues(
+          !!eo && !!mine.find((office) => office.id === eo.id)?.hasWinIssues,
+        )
 
         let officePrefilled = false
         let prefillPositionId: string | undefined = undefined
@@ -156,7 +294,7 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
           // from this org's position) targets `eo-<id>` rather than a stale
           // candidate org — not just at persist().
           setCookie(ORG_SLUG_COOKIE, `eo-${eo.id}`)
-          setParty(eo.party ?? null)
+          setParty(eo.party ?? (await campaignParty(eo)) ?? null)
           setTermStartDate(toDate(eo.termStartDate))
           setTermEndDate(toDate(eo.termEndDate))
 
@@ -167,6 +305,7 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
           )
           if (orgRes.ok) {
             const org = orgRes.data as Organization
+            setOrgDistrictName(org.district?.l2Name ?? null)
             if (org.positionName) {
               setOfficeLabel(org.positionName)
               prefillPositionName = org.positionName
@@ -177,9 +316,9 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
               prefillPositionId = org.position.brPositionId
               officePrefilled = true
             }
-            if (org.position?.state) setOrgState(org.position.state)
           }
         }
+        if (officePrefilled) setOfficeOnOrg(true)
 
         const disabledRanges = buildDisabledRanges(mine, eo?.id)
         setOtherRanges(disabledRanges)
@@ -189,7 +328,10 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
         // real answer (welcome/inOffice persist nothing), so it signals the
         // user has started; term dates count as set only when BOTH bounds are
         // present, mirroring the flow's both-bounds requirement.
-        const hasParty = !!eo?.party
+        // A major party does not count: GoodParty doesn't serve partisan
+        // officials, and only the party step's own gate can say so. A win
+        // carries the campaign's party onto the office, majors included.
+        const hasParty = !!eo?.party && !isServeMajorParty(eo.party)
         const hasDates = !!(eo?.termStartDate && eo?.termEndDate)
 
         // Branch off the explicit `selfReported` marker rather than inferring
@@ -237,6 +379,7 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
           resolvedBranch,
           eo?.onboardingStep as ServeStepId | null | undefined,
           { hasParty, hasOffice: officePrefilled, hasDates },
+          citizenPanels,
         )
         // Prompt-first confirm gating: a prefill that resumes onto the `confirm`
         // hub with a missing office or invalid/absent term dates is routed to
@@ -266,13 +409,13 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
         if (shouldSeedInOfficeOnResume(landingStep)) setInOffice('in-office')
         setStep(landingStep)
       } catch (err) {
-        reportErrorToSentry(err, { context: 'serveOnboarding.load' })
+        reportClientError(err, { context: 'serveOnboarding.load' })
         setBranch('net-new')
       } finally {
         setLoading(false)
       }
     })()
-  }, [])
+  }, [flagReady])
 
   // Disqualification event: picking a major party (Democrat/Republican) surfaces
   // the blocking alert and keeps Continue disabled. Dedupe to once per session
@@ -318,6 +461,185 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
     })
   }, [loading, step, branch, currentEO?.id])
 
+  // Research is paid. Without issues they ran on, it starts as early as it
+  // can so the priorities step has something to offer. With them, it waits
+  // until the official has said they are in office, so nobody who is still
+  // campaigning or just testing spends it.
+  const researchAllowed =
+    !hasWinIssues ||
+    (inOffice === 'in-office' && step !== 'welcome' && step !== 'inOffice')
+
+  useEffect(() => {
+    if (
+      loading ||
+      step !== 'priorities' ||
+      priorityOptions !== null ||
+      priorityLoadFailed
+    ) {
+      return
+    }
+    let cancelled = false
+    starterIssuesPollUntilRef.current =
+      Date.now() + STARTER_ISSUES_POLL_LIMIT_MS
+    void (async () => {
+      try {
+        await ensureElectedOffice()
+        const starting =
+          communityIssuesStartRef.current ??
+          (researchAllowed ? startCommunityIssues() : Promise.resolve())
+        await Promise.race([
+          starting,
+          new Promise((resolve) => setTimeout(resolve, STARTER_ISSUES_WAIT_MS)),
+        ])
+        const res = await clientRequest('GET /v1/priorities/onboarding', {})
+        if (cancelled) return
+        // The queue's own answer, so the step stops saying "searching" when
+        // the work is over rather than when a clock says it should be. Until
+        // the start request settles, no job is expected yet.
+        if (res.data.searchPending) setStarterSearchPending(true)
+        else if (communityIssuesStartSettledRef.current) {
+          setStarterSearchPending(false)
+        }
+        setPriorityOptions(res.data.options)
+        setSelectedPriorityKeys(
+          new Set(res.data.options.filter((o) => o.selected).map((o) => o.key)),
+        )
+      } catch (err) {
+        reportClientError(err, { context: 'serveOnboarding.loadPriorities' })
+        if (!cancelled) setPriorityLoadFailed(true)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [loading, step, priorityOptions, priorityLoadFailed])
+
+  // Priorities Viewed waits for the list, so it can say how long that took.
+  const prioritiesEnteredAtRef = useRef<number | null>(null)
+  const prioritiesViewedRef = useRef(false)
+  useEffect(() => {
+    if (loading || step !== 'priorities') return
+    prioritiesEnteredAtRef.current ??= Date.now()
+  }, [loading, step])
+  // The queued search answers before it runs, so the step's first read lands
+  // before any starter issues exist. While the queue still has the job, an
+  // empty list means "still looking": the step stays in its loading state and
+  // does not record the search as having found nothing, however long the job
+  // waits. The queue clears it, not a window counted from the step.
+  const waitingForStarterIssues =
+    starterSearchPending &&
+    step === 'priorities' &&
+    priorityOptions !== null &&
+    priorityOptions.length === 0 &&
+    !priorityLoadFailed &&
+    !communityIssuesFailed
+  const prioritiesSettled =
+    (priorityOptions !== null || priorityLoadFailed) && !waitingForStarterIssues
+  useEffect(() => {
+    if (step !== 'priorities' || !prioritiesSettled) return
+    if (prioritiesViewedRef.current) return
+    prioritiesViewedRef.current = true
+    const enteredAt = prioritiesEnteredAtRef.current ?? Date.now()
+    trackServeOnboarding(SERVE_ONBOARDING_EVENTS.PrioritiesViewed, {
+      branch,
+      electedOfficeId: currentEO?.id,
+      loadMs: Date.now() - enteredAt,
+    })
+  }, [step, prioritiesSettled, branch, currentEO?.id])
+
+  // Once each time the list lands on an error state: the search failed (the
+  // Try again states) or it found nothing.
+  const prioritiesError: 'search_failed' | 'none_found' | null =
+    step !== 'priorities'
+      ? null
+      : priorityLoadFailed ||
+          (priorityOptions !== null &&
+            communityIssuesFailed &&
+            !priorityOptions.some((option) => option.kind === 'community'))
+        ? 'search_failed'
+        : priorityOptions !== null &&
+            priorityOptions.length === 0 &&
+            !waitingForStarterIssues
+          ? 'none_found'
+          : null
+  const prioritiesRetriesRef = useRef(0)
+  const prioritiesErrorRef = useRef<typeof prioritiesError>(null)
+  useEffect(() => {
+    const previous = prioritiesErrorRef.current
+    prioritiesErrorRef.current = prioritiesError
+    if (prioritiesError === null || prioritiesError === previous) return
+    trackServeOnboarding(SERVE_ONBOARDING_EVENTS.PrioritiesErrored, {
+      electedOfficeId: currentEO?.id,
+      reason: prioritiesError,
+      retried: prioritiesRetriesRef.current > 0,
+    })
+  }, [prioritiesError, currentEO?.id])
+
+  // Starter issues can land after the list first loads. Keep checking until
+  // they do, then add them without touching what the official already picked.
+  const priorityOptionsLoaded = priorityOptions !== null
+  const hasCommunityOptions =
+    priorityOptions?.some((option) => option.kind === 'community') ?? false
+  useEffect(() => {
+    if (
+      step !== 'priorities' ||
+      !priorityOptionsLoaded ||
+      hasCommunityOptions ||
+      communityIssuesFailed
+    ) {
+      return
+    }
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const check = async () => {
+      if (cancelled) return
+      if (
+        Date.now() >= starterIssuesPollUntilRef.current &&
+        !starterSearchPendingRef.current
+      ) {
+        return
+      }
+      try {
+        const res = await clientRequest('GET /v1/priorities/onboarding', {})
+        if (cancelled) return
+        if (res.data.searchPending) setStarterSearchPending(true)
+        else if (communityIssuesStartSettledRef.current) {
+          setStarterSearchPending(false)
+        }
+        const community = res.data.options.filter(
+          (option) => option.kind === 'community',
+        )
+        if (community.length > 0) {
+          setPriorityOptions((prev) => {
+            const shown = new Set((prev ?? []).map((option) => option.key))
+            return [
+              ...(prev ?? []),
+              ...community.filter((option) => !shown.has(option.key)),
+            ]
+          })
+          setSelectedPriorityKeys((prev) => {
+            const next = new Set(prev)
+            for (const option of community) {
+              if (option.selected) next.add(option.key)
+            }
+            return next
+          })
+          return
+        }
+      } catch (err) {
+        reportClientError(err, {
+          context: 'serveOnboarding.pollStarterIssues',
+        })
+      }
+      timer = setTimeout(check, STARTER_ISSUES_POLL_MS)
+    }
+    timer = setTimeout(check, STARTER_ISSUES_POLL_MS)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [step, priorityOptionsLoaded, hasCommunityOptions, communityIssuesFailed])
+
   // One-shot guards for the two selection screens whose "Viewed" event fires on
   // Continue (with the chosen card title) rather than on view, so re-advancing
   // after a Back doesn't double-count them.
@@ -331,6 +653,14 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
     // never re-picked in this session.
     (branch === 'prefill' && officeLabel !== DEFAULT_OFFICE_LABEL),
   )
+
+  // Start the search the moment the office is on the org and research is
+  // allowed: on load for a prefill or resumed official, right after the
+  // office is saved for a net-new one.
+  useEffect(() => {
+    if (loading || !citizenPanels || !officeOnOrg || !researchAllowed) return
+    void startCommunityIssues()
+  }, [loading, citizenPanels, officeOnOrg, researchAllowed])
 
   const datesValid =
     !!termStartDate &&
@@ -350,16 +680,46 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
       : officeLabel
 
   // Both the freshly-picked office id and the prefilled org position id are
-  // BallotReady position ids. The constituents step routes exclusively through
-  // orgPositionId so voter-issues / contacts-stats derive the L2 district from
-  // the EO org's position pointer (param-less) — the same path the Win flow
-  // uses — instead of campaign-scoped resolution an EO has no campaign for.
-  const constituentsPositionId = office?.positionId ?? orgPositionId
+  // BallotReady position ids. The district story routes exclusively through
+  // orgPositionId so contacts-stats derives the L2 district from the EO org's
+  // position pointer (param-less) — the same path the Win flow uses — instead
+  // of campaign-scoped resolution an EO has no campaign for.
+  const storyPositionId = office?.positionId ?? orgPositionId
 
-  const progress = getServeProgress(branch, step)
+  // The story draws its stand-in district if its data is not back within
+  // DISTRICT_DATA_WAIT_MS of the first story step, and never swaps it after.
+  // A district-wide read can take longer than that, so it starts as soon as
+  // the office is already on the org when the flow loads (a winner or a
+  // prefill) instead of when the story mounts. Only that office: a pick made
+  // this session reaches the org later, and reading before then would cache
+  // the old district under the new office.
+  const eoId = currentEO?.id
+  const prefetchPositionId = office ? undefined : orgPositionId
+  useEffect(() => {
+    if (loading || !citizenPanels || !officeOnOrg) return
+    if (!eoId || !prefetchPositionId) return
+    void queryClient.prefetchQuery(
+      districtPointsQueryOptions(eoId, prefetchPositionId),
+    )
+    void queryClient.prefetchQuery(
+      onboardingDistrictStatsQueryOptions({
+        orgPositionId: prefetchPositionId,
+      }),
+    )
+  }, [
+    loading,
+    citizenPanels,
+    officeOnOrg,
+    eoId,
+    prefetchPositionId,
+    queryClient,
+  ])
+
+  const progress = getServeProgress(branch, step, citizenPanels)
+  const afterTerm = firstStepAfterTerm(citizenPanels)
 
   // Tracks which BR position id we've already written to the EO org so a
-  // back-and-forth through the constituents step doesn't re-PATCH needlessly.
+  // back-and-forth through the district story doesn't re-PATCH needlessly.
   const patchedOfficeRef = useRef<string | undefined>(undefined)
 
   // Create-on-first-answer: a truly net-new user has no ElectedOffice to write
@@ -409,6 +769,33 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
   // Folding the checkpoint into the data PUT keeps them atomic — a failed write
   // leaves neither the answer nor a checkpoint that outruns it. onboardingCompletedAt
   // is never sent here, so the completion guard stays untouched.
+  // Writes quick starter issues for the office, then starts the full community
+  // issues research, so the priorities step can offer real local issues. Kept
+  // as a promise so that step can wait on it. A failed start is retried once
+  // on its own; one that fails again stays in the ref so later steps never
+  // refire it, and only the priorities step's Try again starts a fresh one.
+  const communityIssuesStartRef = useRef<Promise<void> | null>(null)
+  const communityIssuesFailedRef = useRef(false)
+  const startCommunityIssues = (): Promise<void> => {
+    if (communityIssuesStartRef.current) return communityIssuesStartRef.current
+    setStarterSearchPending(true)
+    communityIssuesStartSettledRef.current = false
+    const post = () => clientRequest('POST /v1/community-issues/onboarding', {})
+    const started = post()
+      .catch(post)
+      .then(() => undefined)
+      .catch((err: Error) => {
+        reportClientError(err, { context: 'serveOnboarding.communityIssues' })
+        communityIssuesFailedRef.current = true
+        setCommunityIssuesFailed(true)
+      })
+      .finally(() => {
+        communityIssuesStartSettledRef.current = true
+      })
+    communityIssuesStartRef.current = started
+    return started
+  }
+
   const saveProgress = async ({
     targetStep,
     eoFields,
@@ -433,12 +820,14 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
         officeToPatch.ballotReadyPositionId ??
         `custom:${officeToPatch.customPositionName ?? ''}`
       if (patchedOfficeRef.current !== patchKey) {
-        await clientRequest('PATCH /v1/organizations/:slug', {
+        const patched = await clientRequest('PATCH /v1/organizations/:slug', {
           slug: `eo-${eo.id}`,
           ballotReadyPositionId: officeToPatch.ballotReadyPositionId,
           customPositionName: officeToPatch.customPositionName,
         })
+        setOrgDistrictName(patched.data?.district?.l2Name ?? null)
         patchedOfficeRef.current = patchKey
+        setOfficeOnOrg(true)
       }
     }
     await clientRequest('PUT /v1/elected-office/:id', {
@@ -448,8 +837,8 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
     })
   }
 
-  // Run a best-effort incremental save, then advance. A failed save logs to
-  // Sentry but never blocks navigation — the session keeps the answer in state
+  // Run a best-effort incremental save, then advance. A failed save reports
+  // an error but never blocks navigation — the session keeps the answer in state
   // and the final persist() rewrites everything at completion, so resume just
   // misses that one checkpoint rather than trapping the user.
   const persistAndAdvance = async (
@@ -461,11 +850,85 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
     try {
       await saveProgress(args)
     } catch (err) {
-      reportErrorToSentry(err, { context })
+      reportClientError(err, { context })
     } finally {
       setSaving(false)
       applyNav()
     }
+  }
+
+  // Priorities are the point of this step, so unlike the other checkpoints a
+  // failed save keeps the user here to retry instead of advancing silently.
+  const savePrioritiesAndAdvance = async (): Promise<void> => {
+    if (priorityOptions === null) return
+    const trackCompleted = () =>
+      trackServeOnboarding(SERVE_ONBOARDING_EVENTS.PrioritiesCompleted, {
+        branch,
+        electedOfficeId: currentEO?.id,
+        shownCount: priorityOptions.length,
+        selectedCount: selectedPriorityKeys.size,
+        wroteOwn: otherPriorityComplete,
+      })
+    if (priorityOptions.length === 0 && !otherPriorityComplete) {
+      trackCompleted()
+      await persistAndAdvance(
+        { targetStep: 'pledge' },
+        () => setStep('pledge'),
+        'serveOnboarding.checkpoint.priorities',
+      )
+      return
+    }
+    setSaving(true)
+    try {
+      const eo = await ensureElectedOffice()
+      if (!eo) throw new Error('No elected office to save priorities to')
+      await clientRequest('PUT /v1/priorities/onboarding', {
+        shownKeys: priorityOptions.map((option) => option.key),
+        selectedKeys: [...selectedPriorityKeys],
+        other: otherPriorityComplete
+          ? [
+              {
+                title: otherPriorityTitle.trim(),
+                description: otherPriorityDescription.trim(),
+              },
+            ]
+          : [],
+      })
+    } catch (err) {
+      reportClientError(err, { context: 'serveOnboarding.savePriorities' })
+      errorSnackbar('We couldn’t save your priorities. Please try again.')
+      setSaving(false)
+      return
+    }
+    trackCompleted()
+    await persistAndAdvance(
+      { targetStep: 'pledge' },
+      () => setStep('pledge'),
+      'serveOnboarding.checkpoint.priorities',
+    )
+  }
+
+  const retryPriorities = () => {
+    prioritiesRetriesRef.current += 1
+    if (communityIssuesFailedRef.current) {
+      communityIssuesFailedRef.current = false
+      communityIssuesStartRef.current = null
+      setCommunityIssuesFailed(false)
+      setPriorityOptions(null)
+    }
+    setPriorityLoadFailed(false)
+  }
+
+  const togglePriority = (key: string) => {
+    setSelectedPriorityKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) {
+        next.delete(key)
+      } else {
+        next.add(key)
+      }
+      return next
+    })
   }
 
   const persist = async (): Promise<void> => {
@@ -561,11 +1024,13 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
       if (electedOfficeId) {
         setCookie(ORG_SLUG_COOKIE, `eo-${electedOfficeId}`)
       }
-      window.location.href = `/post-auth-redirect?next=${encodeURIComponent(
-        '/dashboard/chief-of-staff',
-      )}`
+      const handoff = new URLSearchParams({
+        next: '/dashboard/chief-of-staff',
+      })
+      if (electedOfficeId) handoff.set('org', `eo-${electedOfficeId}`)
+      window.location.href = `/post-auth-redirect?${handoff.toString()}`
     } catch (err) {
-      reportErrorToSentry(err, { context: 'serveOnboarding.persist' })
+      reportClientError(err, { context: 'serveOnboarding.persist' })
       errorSnackbar('We couldn’t save your office. Please try again.')
       setSaving(false)
     }
@@ -616,6 +1081,10 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
         // onboardingCompletedAt:null record that the `mine` resume fallback would
         // later drag them back into serve onboarding with. Create-on-first-answer
         // is deferred to the inOffice Continue (the first real "I'm in office").
+        trackServeOnboarding(SERVE_ONBOARDING_EVENTS.WelcomeCompleted, {
+          branch: BRANCH_PROPERTY[branch],
+          electedOfficeId: currentEO?.id,
+        })
         setStep('inOffice')
         return
       case 'inOffice': {
@@ -632,6 +1101,12 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
             electedOfficeId: currentEO?.id,
             selection: SERVE_IN_OFFICE_OPTIONS.find((o) => o.value === inOffice)
               ?.title,
+          })
+        }
+        if (inOffice) {
+          trackServeOnboarding(SERVE_ONBOARDING_EVENTS.OfficeStatusCompleted, {
+            electedOfficeId: currentEO?.id,
+            officeStatus: OFFICE_STATUS_PROPERTY[inOffice],
           })
         }
         if (inOffice === 'campaigning') {
@@ -664,6 +1139,12 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
               ?.title,
           })
         }
+        if (party) {
+          trackServeOnboarding(
+            SERVE_ONBOARDING_EVENTS.PartyDesignationCompleted,
+            { electedOfficeId: currentEO?.id, party },
+          )
+        }
         // The party PUT also stamps the net-new `selfReported` marker (the
         // record's first user-driven write): the office the user picks next
         // lands on the org indistinguishably from a prefill, so we record HERE
@@ -693,6 +1174,13 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
           branch,
           electedOfficeId: currentEO?.id,
           selection: officeDisplayLabel,
+          officesFound: officePickRef.current?.officesFound ?? null,
+          officeLevel: officeLevelProperty(
+            office?.positionId ? office.level : undefined,
+          ),
+          usedFilter: office?.positionId
+            ? (officePickRef.current?.usedFilter ?? false)
+            : false,
         })
         // On the prefill detour, re-enter the confirm hub through the gate
         // (enterConfirmHub) — picking an office may still leave term dates to
@@ -706,7 +1194,13 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
         return
       }
       case 'term-dates': {
-        const target = returnToConfirm ? 'confirm' : 'constituents'
+        if (termStartDate && termEndDate) {
+          trackServeOnboarding(SERVE_ONBOARDING_EVENTS.TermDatesCompleted, {
+            electedOfficeId: currentEO?.id,
+            termYears: termYearsProperty(termStartDate, termEndDate),
+          })
+        }
+        const target = returnToConfirm ? 'confirm' : afterTerm
         void persistAndAdvance(
           {
             targetStep: target,
@@ -715,35 +1209,48 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
               termEndDate: toApiDate(termEndDate),
             },
             // Carry the office pointer forward to the EO org before the
-            // constituents step (idempotent if already patched) so its
-            // org-derived voter sections can resolve a district. Skipped on the
-            // confirm detour, which only edits dates.
-            ...(target === 'constituents' ? { office: officePayload() } : {}),
+            // district story (idempotent if already patched) so its
+            // org-derived district data can resolve. Skipped on the confirm
+            // detour, which only edits dates.
+            ...(returnToConfirm ? {} : { office: officePayload() }),
           },
           // Continue is gated on valid dates here, so the confirm detour returns
           // straight to the (now satisfiable) hub via enterConfirmHub.
-          returnToConfirm ? enterConfirmHub : () => setStep('constituents'),
+          returnToConfirm ? enterConfirmHub : () => setStep(afterTerm),
           'serveOnboarding.persistTermDatesProgress',
         )
         return
       }
       case 'confirm':
         void persistAndAdvance(
-          { targetStep: 'constituents', office: officePayload() },
-          () => setStep('constituents'),
+          { targetStep: afterTerm, office: officePayload() },
+          () => setStep(afterTerm),
           'serveOnboarding.persistOfficeProgress',
         )
         return
-      case 'constituents':
-        trackServeOnboarding(
-          SERVE_ONBOARDING_EVENTS.KnowYourConstituentsCompleted,
-          { branch, electedOfficeId: currentEO?.id },
+      case 'story-represent':
+      case 'story-loudest':
+      case 'story-sample':
+      case 'story-grow': {
+        // The story collects nothing, so it moves on at once and saves the
+        // checkpoint behind it: waiting on the save would hold the next
+        // step's motion.
+        const next =
+          SERVE_STORY_STEPS[SERVE_STORY_STEPS.indexOf(step) + 1] ?? 'priorities'
+        trackServeOnboarding(SERVE_STORY_EVENTS[step].completed, {
+          branch,
+          electedOfficeId: currentEO?.id,
+        })
+        setStep(next)
+        saveProgress({ targetStep: next }).catch((err: Error) =>
+          reportClientError(err, {
+            context: 'serveOnboarding.checkpoint.story',
+          }),
         )
-        void persistAndAdvance(
-          { targetStep: 'pledge' },
-          () => setStep('pledge'),
-          'serveOnboarding.checkpoint.constituents',
-        )
+        return
+      }
+      case 'priorities':
+        void savePrioritiesAndAdvance()
         return
       case 'pledge':
         void persist()
@@ -784,11 +1291,27 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
       case 'confirm':
         setStep('party')
         return
-      case 'constituents':
+      case 'story-represent':
         setStep(branch === 'prefill' ? 'confirm' : 'term-dates')
         return
+      case 'story-loudest':
+      case 'story-sample':
+      case 'story-grow':
+        setStep(SERVE_STORY_STEPS[SERVE_STORY_STEPS.indexOf(step) - 1]!)
+        return
+      case 'priorities':
+        setStep('story-grow')
+        return
       case 'pledge':
-        setStep('constituents')
+        if (citizenPanels) {
+          setPriorityOptions(null)
+          setOtherPrioritySelected(false)
+          setOtherPriorityTitle('')
+          setOtherPriorityDescription('')
+          setStep('priorities')
+        } else {
+          setStep(branch === 'prefill' ? 'confirm' : 'term-dates')
+        }
         return
       default:
         return
@@ -809,10 +1332,29 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
         return datesValid
       case 'confirm':
         return officeIsChosen && datesValid
+      case 'priorities':
+        // A checked Other must be filled in, so it is never dropped silently.
+        // With nothing found to pick, the step can be skipped.
+        return (
+          priorityOptions !== null &&
+          (otherPrioritySelected
+            ? otherPriorityComplete
+            : selectedPriorityKeys.size > 0 || priorityOptions.length === 0)
+        )
       default:
         return true
     }
-  }, [step, inOffice, party, officeIsChosen, datesValid])
+  }, [
+    step,
+    inOffice,
+    party,
+    officeIsChosen,
+    datesValid,
+    priorityOptions,
+    selectedPriorityKeys,
+    otherPrioritySelected,
+    otherPriorityComplete,
+  ])
 
   if (loading) {
     return (
@@ -837,7 +1379,9 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
   // The current step's explainer copy. When present it renders in the right
   // rail on wide viewports and stacks below the content on narrow ones — the
   // same responsive treatment as the Win flow's "Why this matters" aside.
-  const whyThisMatters = SERVE_STEP_COPY[step].whyWeAsk
+  const whyThisMatters = isServeStoryStep(step)
+    ? undefined
+    : SERVE_STEP_COPY[step].whyWeAsk
 
   return (
     <div className="min-h-screen bg-base-surface pb-28 text-foreground">
@@ -847,6 +1391,27 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
       />
 
       <main className="mx-auto w-full max-w-4xl px-4 pt-24 pb-6 sm:px-8 sm:pt-28 sm:pb-8">
+        {isImpersonating && currentEO?.campaignId != null && (
+          <Alert variant="info" icon={<InfoIcon />} className="mb-8">
+            <AlertDescription>
+              Impersonation mode: leave this without finishing it. It won&apos;t
+              change the account, and they&apos;ll still see it next time.
+            </AlertDescription>
+            <AlertAction>
+              <Button
+                type="button"
+                variant="alertFilled"
+                size="small"
+                onClick={() => {
+                  dismissElectionResult()
+                  router.push('/dashboard')
+                }}
+              >
+                Dismiss
+              </Button>
+            </AlertAction>
+          </Alert>
+        )}
         <div
           className={cn(
             'grid grid-cols-1 gap-8',
@@ -857,7 +1422,9 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
           <section
             className={cn('space-y-8', step === 'welcome' && 'text-center')}
           >
-            {step === 'welcome' && <WelcomeStep />}
+            {step === 'welcome' && (
+              <WelcomeStep citizenPanels={citizenPanels} />
+            )}
             {step === 'inOffice' && (
               <InOfficeStep value={inOffice} onChange={setInOffice} />
             )}
@@ -871,8 +1438,9 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
                 manualEntry={manualEntry}
                 zip={zip}
                 onZipChange={setZip}
-                onSelectOffice={(selected) => {
+                onSelectOffice={(selected, pick) => {
                   setOffice(selected)
+                  officePickRef.current = pick ?? null
                   setCustomOfficeName('')
                 }}
                 onCustomOfficeNameChange={setCustomOfficeName}
@@ -901,15 +1469,38 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
                 onChangeDates={goToDatesFromConfirm}
               />
             )}
-            {step === 'constituents' && (
-              <ConstituentsStep
-                orgPositionId={constituentsPositionId}
-                office={officeDisplayLabel}
-                city={office?.city}
-                state={office?.state ?? orgState}
+            {isServeStoryStep(step) && (
+              <DistrictStoryStep
+                step={step}
+                eoId={currentEO?.id}
+                positionId={storyPositionId}
+                place={
+                  office?.city?.trim() ||
+                  servePlaceOf(orgDistrictName) ||
+                  undefined
+                }
+                introPlayed={storyIntroPlayed}
+                onIntroPlayed={() => setStoryIntroPlayed(true)}
               />
             )}
-            {step === 'pledge' && <PledgeStep />}
+            {citizenPanels && step === 'priorities' && (
+              <PrioritiesStep
+                options={priorityOptions}
+                loadFailed={priorityLoadFailed}
+                searchFailed={communityIssuesFailed}
+                searching={waitingForStarterIssues}
+                onRetry={retryPriorities}
+                selectedKeys={selectedPriorityKeys}
+                onToggle={togglePriority}
+                otherSelected={otherPrioritySelected}
+                onOtherSelectedChange={setOtherPrioritySelected}
+                otherTitle={otherPriorityTitle}
+                onOtherTitleChange={setOtherPriorityTitle}
+                otherDescription={otherPriorityDescription}
+                onOtherDescriptionChange={setOtherPriorityDescription}
+              />
+            )}
+            {step === 'pledge' && <PledgeStep citizenPanels={citizenPanels} />}
           </section>
 
           {whyThisMatters && (
@@ -944,7 +1535,11 @@ export default function ServeOnboardingFlow(): React.JSX.Element {
             disabled={!canContinue || saving}
             loading={saving}
           >
-            {step === 'pledge' ? 'Agree & Continue' : 'Continue'}
+            {step !== 'pledge'
+              ? 'Continue'
+              : citizenPanels
+                ? SERVE_CITIZEN_PANELS_PLEDGE_BUTTON
+                : 'Agree & Continue'}
           </Button>
         </div>
       </div>
@@ -979,34 +1574,35 @@ const StepHeading = ({
   center?: boolean
 }): React.JSX.Element => (
   <div className={center ? 'text-center' : undefined}>
-    <h1
-      className="text-3xl leading-tight font-semibold tracking-tight text-foreground md:text-4xl"
-      style={{ fontFamily: 'var(--font-geist)' }}
-    >
-      {title}
-    </h1>
+    <h1 className="text-4xl font-bold text-foreground sm:text-5xl">{title}</h1>
     <p className="mt-4 text-base leading-relaxed text-muted-foreground">
       {description}
     </p>
   </div>
 )
 
-const WelcomeStep = (): React.JSX.Element => {
-  const copy = SERVE_STEP_COPY.welcome
+const WelcomeStep = ({
+  citizenPanels,
+}: {
+  citizenPanels: boolean
+}): React.JSX.Element => {
+  const copy = citizenPanels
+    ? SERVE_CITIZEN_PANELS_STEP_COPY.welcome
+    : SERVE_STEP_COPY.welcome
+  const valueProps = citizenPanels
+    ? SERVE_CITIZEN_PANELS_WELCOME_VALUE_PROPS
+    : SERVE_WELCOME_VALUE_PROPS
   return (
     <div>
-      <h1
-        className="text-4xl leading-tight font-semibold tracking-tight text-foreground md:text-5xl"
-        style={{ fontFamily: 'var(--font-geist)' }}
-      >
+      <h1 className="text-4xl font-bold text-foreground sm:text-5xl">
         {copy.title}
       </h1>
-      <p className="mt-4 text-base leading-relaxed text-muted-foreground md:text-lg">
+      <p className="mt-4 text-base leading-relaxed text-muted-foreground">
         {copy.description}
       </p>
 
       <div className="mt-10 grid gap-4 text-left sm:grid-cols-2">
-        {SERVE_WELCOME_VALUE_PROPS.map((prop) => {
+        {valueProps.map((prop) => {
           const Icon = prop.icon
           return (
             <Panel key={prop.title} className="p-5">
@@ -1023,53 +1619,9 @@ const WelcomeStep = (): React.JSX.Element => {
           )
         })}
       </div>
-
-      <p className="mt-8 text-sm text-muted-foreground">
-        Ready? Hit{' '}
-        <span className="font-semibold text-foreground">Continue</span> to get
-        started.
-      </p>
     </div>
   )
 }
-
-const OptionCard = ({
-  selected,
-  title,
-  desc,
-  onClick,
-}: {
-  selected: boolean
-  title: string
-  desc: string
-  onClick: () => void
-}): React.JSX.Element => (
-  <button
-    type="button"
-    onClick={onClick}
-    className={cn(
-      'w-full rounded-xl border border-base-border bg-card p-5 text-left transition-all hover:border-primary/50',
-      selected && 'border-primary bg-primary/5 ring-2 ring-primary/20',
-    )}
-  >
-    <div className="flex items-start gap-3">
-      <span
-        className={cn(
-          'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2',
-          selected
-            ? 'border-primary bg-primary text-primary-foreground'
-            : 'border-muted-foreground/40',
-        )}
-      >
-        {selected && <Check className="h-3 w-3" />}
-      </span>
-      <div>
-        <div className="font-semibold text-foreground">{title}</div>
-        <div className="mt-1 text-sm text-muted-foreground">{desc}</div>
-      </div>
-    </div>
-  </button>
-)
 
 const InOfficeStep = ({
   value,
@@ -1082,16 +1634,17 @@ const InOfficeStep = ({
   return (
     <div>
       <StepHeading title={copy.title} description={copy.description} />
-      <div className="mt-8 space-y-3">
-        {SERVE_IN_OFFICE_OPTIONS.map((option) => (
-          <OptionCard
-            key={option.value}
-            selected={value === option.value}
-            title={option.title}
-            desc={option.desc}
-            onClick={() => onChange(option.value)}
-          />
-        ))}
+      <div className="mt-8">
+        <RadioCardGroup
+          name="serve-in-office"
+          value={value ?? undefined}
+          onChange={onChange}
+          options={SERVE_IN_OFFICE_OPTIONS.map((option) => ({
+            value: option.value,
+            title: option.title,
+            description: option.desc,
+          }))}
+        />
       </div>
     </div>
   )
@@ -1113,16 +1666,17 @@ const PartyStep = ({
           <MajorPartyBlockedAlert />
         </div>
       )}
-      <div className="mt-8 space-y-3">
-        {SERVE_PARTY_OPTIONS.map((option) => (
-          <OptionCard
-            key={option.value}
-            selected={value === option.value}
-            title={option.title}
-            desc={option.desc}
-            onClick={() => onChange(option.value)}
-          />
-        ))}
+      <div className="mt-8">
+        <RadioCardGroup
+          name="serve-party"
+          value={value ?? undefined}
+          onChange={onChange}
+          options={SERVE_PARTY_OPTIONS.map((option) => ({
+            value: option.value,
+            title: option.title,
+            description: option.desc,
+          }))}
+        />
       </div>
     </div>
   )
@@ -1144,7 +1698,10 @@ const OfficeStep = ({
   manualEntry: boolean
   zip: string | undefined
   onZipChange: (zip: string) => void
-  onSelectOffice: (office: SelectedOffice | undefined) => void
+  onSelectOffice: (
+    office: SelectedOffice | undefined,
+    pick?: OfficePick,
+  ) => void
   onCustomOfficeNameChange: (value: string) => void
   onEnableManual: () => void
   onDisableManual: () => void
@@ -1158,20 +1715,20 @@ const OfficeStep = ({
         {manualEntry ? (
           <div className="space-y-2">
             <Label htmlFor="custom-office">Office name</Label>
-            <input
+            <Input
               id="custom-office"
-              className="w-full rounded-md border border-base-border px-3 py-2"
               placeholder="e.g. Springfield City Council, Ward 3"
               value={customOfficeName}
               onChange={(event) => onCustomOfficeNameChange(event.target.value)}
             />
-            <button
+            <Button
               type="button"
-              className="text-sm font-medium text-primary hover:underline"
+              variant="link"
+              size="small"
               onClick={onDisableManual}
             >
               Search for my office instead
-            </button>
+            </Button>
           </div>
         ) : (
           <ServeOfficePicker
@@ -1247,14 +1804,10 @@ const ConfirmRow = ({
         {value}
       </div>
     </div>
-    <button
-      type="button"
-      onClick={onChange}
-      className="flex shrink-0 items-center gap-1.5 text-sm font-medium text-primary hover:underline"
-    >
-      <Pencil className="h-3.5 w-3.5" />
+    <Button type="button" variant="link" size="small" onClick={onChange}>
+      <Pencil />
       {changeLabel}
-    </button>
+    </Button>
   </div>
 )
 
@@ -1301,68 +1854,195 @@ const ConfirmStep = ({
   )
 }
 
-const ConstituentsStep = ({
-  orgPositionId,
-  office,
-  city,
-  state,
+const CheckboxCard = ({
+  id,
+  checked,
+  title,
+  desc,
+  disabled = false,
+  onCheckedChange,
 }: {
-  orgPositionId?: string
-  office: string
-  city?: string
-  state?: string
+  id: string
+  checked: boolean
+  title: string
+  desc?: string
+  disabled?: boolean
+  onCheckedChange: (checked: boolean) => void
+}): React.JSX.Element => (
+  <Label
+    htmlFor={id}
+    className={cn(
+      'flex w-full items-start gap-3 rounded-xl border border-base-border bg-card p-5 text-left transition-all',
+      disabled ? 'cursor-default' : 'cursor-pointer hover:border-primary/50',
+      checked && 'border-primary bg-primary/5 ring-2 ring-primary/20',
+    )}
+  >
+    <Checkbox
+      id={id}
+      checked={checked}
+      disabled={disabled}
+      onCheckedChange={(value) => onCheckedChange(value === true)}
+      className="mt-0.5"
+    />
+    <span className="block">
+      <span className="block font-semibold text-foreground">{title}</span>
+      {desc && (
+        <span className="mt-1 block text-sm font-normal text-muted-foreground">
+          {desc}
+        </span>
+      )}
+    </span>
+  </Label>
+)
+
+const PRIORITY_KIND_ORDER: OnboardingPriorityOption['kind'][] = [
+  'ran_on',
+  'community',
+  'other',
+]
+
+const PrioritiesStep = ({
+  options,
+  loadFailed,
+  searchFailed,
+  searching,
+  onRetry,
+  selectedKeys,
+  onToggle,
+  otherSelected,
+  onOtherSelectedChange,
+  otherTitle,
+  onOtherTitleChange,
+  otherDescription,
+  onOtherDescriptionChange,
+}: {
+  options: OnboardingPriorityOption[] | null
+  loadFailed: boolean
+  searchFailed: boolean
+  searching: boolean
+  onRetry: () => void
+  selectedKeys: Set<string>
+  onToggle: (key: string) => void
+  otherSelected: boolean
+  onOtherSelectedChange: (checked: boolean) => void
+  otherTitle: string
+  onOtherTitleChange: (value: string) => void
+  otherDescription: string
+  onOtherDescriptionChange: (value: string) => void
 }): React.JSX.Element => {
-  const copy = SERVE_STEP_COPY.constituents
-  // The local-news endpoint requires a 2-letter state code (the query schema
-  // rejects anything else with a 400). Only enable the section when we have a
-  // valid code so a missing/full-name state never fires a doomed request.
-  const hasValidState = /^[A-Za-z]{2}$/.test(state ?? '')
+  const copy = SERVE_STEP_COPY.priorities
   return (
     <div>
-      <h1
-        className="text-3xl leading-tight font-semibold tracking-tight text-foreground md:text-4xl"
-        style={{ fontFamily: 'var(--font-geist)' }}
-      >
-        {copy.title}
-      </h1>
-      <p className="mt-4 text-base leading-relaxed text-muted-foreground">
-        We crunch constituent data and local news to prioritize the most
-        important issues for{' '}
-        <span className="font-semibold text-foreground">{office}</span>.
-      </p>
+      <StepHeading title={copy.title} description={copy.description} />
 
-      <div className="mt-8">
-        {/* Reuse the Win flow's demographics step, but override its
-            candidate-facing "voter" copy with constituent wording for the
-            elected-official audience. Defaults keep the Win flow unchanged. */}
-        <VoterDemographicsStep
-          orgPositionId={orgPositionId}
-          office={office}
-          city={city}
-          state={state}
-          showLocalNewsSources={hasValidState}
-          demographicsHeading="Constituent Demographics"
-          totalLabel="Total Constituents"
-          ageDistributionDescription="We'll help you tailor your outreach mix to each age group — leaning into SMS and social for younger constituents, and prioritizing mail and door-knocks for older ones."
-          topIssuesHeading="Top issues for your constituents"
-          topIssuesDescription="The issues constituents in your district care about most right now."
-        />
-      </div>
+      {loadFailed ? (
+        <div className="mt-8 flex flex-col items-center gap-3 text-sm text-muted-foreground">
+          <p>We couldn’t load issues for your community.</p>
+          <Button type="button" variant="outline" onClick={onRetry}>
+            Try again
+          </Button>
+        </div>
+      ) : options === null ? (
+        <div className="mt-8 flex flex-col items-center gap-3 text-sm text-muted-foreground">
+          <LoaderCircle className="animate-spin" />
+          {SERVE_PRIORITIES_LIST_COPY.searching}
+        </div>
+      ) : (
+        <div className="mt-8 space-y-3">
+          {searchFailed &&
+          !options.some((option) => option.kind === 'community') ? (
+            <div className="flex flex-col items-start gap-3 text-sm text-muted-foreground">
+              <p>{SERVE_PRIORITIES_LIST_COPY.searchFailed}</p>
+              <Button type="button" variant="outline" onClick={onRetry}>
+                {SERVE_PRIORITIES_LIST_COPY.retry}
+              </Button>
+            </div>
+          ) : searching ? (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <LoaderCircle className="h-4 w-4 animate-spin" />
+              {SERVE_PRIORITIES_LIST_COPY.searching}
+            </p>
+          ) : (
+            options.length === 0 && (
+              <p className="text-sm text-muted-foreground">
+                {SERVE_PRIORITIES_LIST_COPY.empty}
+              </p>
+            )
+          )}
+          {PRIORITY_KIND_ORDER.flatMap((kind) =>
+            options
+              .filter((option) => option.kind === kind)
+              .map((option) => (
+                <CheckboxCard
+                  key={option.key}
+                  id={`priority-${option.key}`}
+                  checked={selectedKeys.has(option.key)}
+                  title={option.title}
+                  desc={option.description || undefined}
+                  disabled={kind === 'ran_on'}
+                  onCheckedChange={() => onToggle(option.key)}
+                />
+              )),
+          )}
+
+          <CheckboxCard
+            id="priority-other"
+            checked={otherSelected}
+            title="Other"
+            desc="Add an issue that isn't listed here."
+            onCheckedChange={onOtherSelectedChange}
+          />
+          {otherSelected && (
+            <div className="space-y-3 pt-2">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="priority-other-title">
+                  {PRIORITY_FORM_COPY.titleLabel}
+                </Label>
+                <Input
+                  id="priority-other-title"
+                  placeholder={PRIORITY_FORM_COPY.titlePlaceholder}
+                  maxLength={PRIORITY_FORM_COPY.titleMaxLength}
+                  value={otherTitle}
+                  onChange={(event) => onOtherTitleChange(event.target.value)}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="priority-other-description">
+                  {PRIORITY_FORM_COPY.descriptionLabel}
+                </Label>
+                <Textarea
+                  id="priority-other-description"
+                  rows={3}
+                  placeholder={PRIORITY_FORM_COPY.descriptionPlaceholder}
+                  maxLength={PRIORITY_FORM_COPY.descriptionMaxLength}
+                  value={otherDescription}
+                  onChange={(event) =>
+                    onOtherDescriptionChange(event.target.value)
+                  }
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
 
-const PledgeStep = (): React.JSX.Element => {
-  const copy = SERVE_STEP_COPY.pledge
+const PledgeStep = ({
+  citizenPanels,
+}: {
+  citizenPanels: boolean
+}): React.JSX.Element => {
+  const copy = citizenPanels
+    ? SERVE_CITIZEN_PANELS_STEP_COPY.pledge
+    : SERVE_STEP_COPY.pledge
   return (
     <div>
       <StepHeading title={copy.title} description={copy.description} />
 
       <Panel className="mt-8 p-6 sm:p-8">
-        <h2
-          className="mb-6 text-xl font-semibold text-foreground"
-          style={{ fontFamily: 'var(--font-geist)' }}
-        >
+        <h2 className="mb-6 text-2xl leading-[1.08] font-bold text-foreground sm:text-3xl">
           I pledge to be...
         </h2>
         <div className="space-y-6">
@@ -1372,10 +2052,7 @@ const PledgeStep = (): React.JSX.Element => {
               <div key={commitment.title}>
                 <div className="flex items-center gap-2">
                   <Icon className="h-5 w-5 text-foreground" />
-                  <h3
-                    className="text-lg font-semibold text-foreground"
-                    style={{ fontFamily: 'var(--font-geist)' }}
-                  >
+                  <h3 className="text-xl font-semibold text-foreground">
                     {commitment.title}
                   </h3>
                 </div>
@@ -1424,16 +2101,12 @@ const SwitchToCampaignStep = ({
   return (
     <>
       <main className="mx-auto w-full max-w-4xl px-4 pt-24 pb-6 sm:px-8 sm:pt-28 sm:pb-8">
-        <h1
-          className="text-3xl leading-tight font-semibold tracking-tight text-foreground md:text-4xl"
-          style={{ fontFamily: 'var(--font-geist)' }}
-        >
-          Let&apos;s switch you to campaign mode
+        <h1 className="text-4xl font-bold text-foreground sm:text-5xl">
+          Let&apos;s get you set up for your campaign
         </h1>
         <p className="mt-4 text-base leading-relaxed text-muted-foreground">
-          The elected-official experience is built for sitting officials. Since
-          you&apos;re still campaigning, we&apos;ll set you up with a winning
-          campaign plan instead.
+          This part of GoodParty.org is for officials already in office, so
+          we&apos;ll take you to the campaign tools.
         </p>
       </main>
 

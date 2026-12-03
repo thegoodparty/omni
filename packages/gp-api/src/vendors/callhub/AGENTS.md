@@ -6,18 +6,18 @@ HTTP routes of its own.
 
 ## Key files
 
-| File | Role |
-|------|------|
-| `callhub.module.ts` | Registers + exports every service below |
-| `config/callhubBaseConfig.ts` | Base URL + key; key asserted at first use, not import |
-| `services/callhubHttp.service.ts` | Token auth + retry (429/idempotent-5xx); callers Zod-parse |
-| `services/callhubErrorHandling.service.ts` | Maps any CallHub failure to `BadGatewayException` (502) |
-| `services/callhubNumbers.service.ts` | Rent/list the caller-ID number (`phone_number`) |
-| `services/callhubMedia.service.ts` | Multipart audio upload → `media_file_id` |
-| `services/callhubPhonebook.service.ts` | Create phonebook + poll loaded count |
-| `services/callhubBulkImport.service.ts` | Async CSV contact load (no job id) |
-| `services/callhubCampaign.service.ts` | Create + schedule a voice broadcast; `launchVoiceBroadcast` (START) dials it; `abortVoiceBroadcast` (ABORT, status 3) retires a PAUSED one so it never dials |
-| `services/callhubDnc.service.ts` | DNC list lookup |
+| File                                       | Role                                                                                                                                                         |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `callhub.module.ts`                        | Registers + exports every service below                                                                                                                      |
+| `config/callhubBaseConfig.ts`              | Base URL + key; key asserted at first use, not import                                                                                                        |
+| `services/callhubHttp.service.ts`          | Token auth + retry (429/idempotent-5xx); callers Zod-parse                                                                                                   |
+| `services/callhubErrorHandling.service.ts` | Maps any CallHub failure to `BadGatewayException` (502)                                                                                                      |
+| `services/callhubNumbers.service.ts`       | Rent/list the caller-ID number (`phone_number`)                                                                                                              |
+| `services/callhubMedia.service.ts`         | Multipart audio upload → `media_file_id`                                                                                                                     |
+| `services/callhubPhonebook.service.ts`     | Create phonebook + poll loaded count                                                                                                                         |
+| `services/callhubBulkImport.service.ts`    | Async CSV contact load (no job id)                                                                                                                           |
+| `services/callhubCampaign.service.ts`      | Create + schedule a voice broadcast; `launchVoiceBroadcast` (START) dials it; `abortVoiceBroadcast` (ABORT, status 3) retires a PAUSED one so it never dials |
+| `services/callhubDnc.service.ts`           | DNC list lookup                                                                                                                                              |
 
 ## Gotchas
 
@@ -48,9 +48,67 @@ HTTP routes of its own.
 - **`dont_call_dnc` / `block_cellphone_numbers` may be account-gated.** They can
   read back `false` even when sent `true`, depending on the CallHub plan; we
   still send them as the intended config.
+- **`frequency` (calls/min) is the per-campaign dial rate, defaulted to the
+  whole account pool.** CallHub's total Voice Broadcast capacity is ~120
+  calls/min, SHARED across RUNNING campaigns — two at 60 each tripped
+  `over_cps_limit` when both ran (incident 2026-10-08). The default is the full
+  pool because the serial send sweep runs exactly ONE campaign at a time, so a
+  single run never contends with our own others; a stray `over_cps` self-heals
+  via `startCampaign`'s throttle revert. Raising total throughput ABOVE ~120
+  needs CallHub to raise the account cap (support@callhub.io, billed monthly),
+  not this knob.
+  - **The create endpoint CLAMPS frequency — a PATCH is what sets it.** CallHub's
+    `POST /v1/vb_campaign/` ignores the `frequency` we send and applies an account
+    default (observed **60**/min, verified Oct 2026 across three real campaigns),
+    whatever `CALLHUB_VB_CALLS_PER_MINUTE` is. The earlier "a live PATCH confirmed
+    120" note was a PATCH on an existing campaign, not a create, and the create
+    was silently landing at 60 while our records read the requested 120. So
+    `createVoiceBroadcast` now PATCHes the fresh (PAUSED) campaign up to
+    `CALLHUB_VB_CALLS_PER_MINUTE` (default 120, set 2026-10-15; 10 → 30 → 120 as
+    the serial model let the rate climb) on the `/v1/voice_broadcasts/{pk}/`
+    detail route — the only method CallHub honors — and reads the APPLIED
+    frequency back (`raiseFrequency`). The PATCH is best-effort: a failure leaves
+    the campaign at the created (clamped) rate, which still dials, so that LOWER
+    rate is what gets frozen (the money-safe direction — a frozen rate above the
+    real dial frees the pool early and aborts a still-dialing run).
+  - **The serial send sweep reads this value via
+    `getConfiguredCallsPerMinute()`** to estimate when a dialing run finishes and
+    the shared pool can be freed (`outreachRobocallSend.service.ts`). The rate
+    each campaign was created with is FROZEN per-run at stage time
+    (`OutreachRobocall.stagedCallsPerMinute`; `createVoiceBroadcast` returns the
+    APPLIED `frequency` it read back from the PATCH, NOT the one we requested), and
+    the dial-completion estimate (plus the backlog projection) reads THAT, falling
+    back to this live value only for a run staged before the freeze. The estimate walks the frozen rate at a fixed ratio
+    (`ROBOCALL_DIAL_SAFETY_RATE_DIVISOR`), so raising this env never shortens an
+    in-flight run's ceiling AND a higher rate shortens the estimate for new runs
+    in step — no manual drain needed. The once-open caveat (does CallHub reserve
+    the pool for merely-SCHEDULED PAUSED campaigns?) was settled AGAINST by the
+    Oct incident: leroy ran at 60 while others sat Paused at 60, so only RUNNING
+    campaigns consume the cap — which is why the full-pool default is safe under
+    serial even though the staging sweep does not enforce one-staged-at-a-time.
+
+- **No reliable per-campaign dialed-call count read — the serial completion seam
+  lives in `outreachRobocallSend.service.ts`, not here.** CallHub's
+  `POST /v2/credits_usage/` (`campaign_type=6`) `voice_calls` turned out
+  ACCOUNT-WIDE, not per-broadcast, and omitted a required `start_date`, so the old
+  per-campaign `CallhubCreditsService` read was retired (settlement moved to time).
+  Because of that, the serial send sweep decides a dialed run is finished through a
+  completion SEAM (`isDoneDialing`) whose wired signal is a money-SAFE TIME FLOOR —
+  `estimateRobocallDialCompletion` walked at a conservative rate haircut (so it can
+  never abort a still-dialing run) plus a buffer. Correctness does NOT depend on the
+  serial model: the floor works in any mode. A serial-ONLY SPEEDUP — an account-wide
+  `voice_calls` delta (valid because exactly one robocall dials at a time, so the
+  account-wide count IS that campaign's) — is the documented extension point behind
+  the seam but is DEFERRED until a reliable account-wide read (with `start_date`, its
+  field semantics verified against a real completed run) or a true per-campaign CDR
+  signal lands. If you add such a read here, wire it as that speedup and keep the
+  time floor as the fallback. A `dialing` row whose status read never resolves is
+  force-failed by the sweep's deadlock backstop (it VOIDs the hold) so it can't
+  block the serial queue — that lives in `outreachRobocallSend.service.ts` too.
 
 ## Config
 
-`CALLHUB_API_KEY` (required, asserted lazily), `CALLHUB_API_BASE_URL`
+`CALLHUB_API_KEY` (required in live mode, asserted lazily; mock mode uses a constant mock key), `CALLHUB_API_BASE_URL`
 (regional, defaults to the NA host — the generic host 403s),
-`CALLHUB_HTTP_TIMEOUT`.
+`CALLHUB_HTTP_TIMEOUT`, `CALLHUB_VB_CALLS_PER_MINUTE` (per-campaign `frequency`,
+default 120 — see the account-cap gotcha above).
