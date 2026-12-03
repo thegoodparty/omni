@@ -35,9 +35,10 @@ src/
 
 ## Adding a component
 
-A new component, or a new variant, needs the team's approval in
-#tmp-design-agent first, per `docs/product-design.md` §7: propose it in Part 4
-of `docs/product-design-gaps.md`.
+A new component, or a new variant, is decided by the designer in its PR, per
+`docs/product-design.md` §7: record it in Part 4 of `docs/product-design-gaps.md`
+as `approved by <name> <date>`. The PR posts itself to #design-system-changes as
+a notice; an objection there becomes a fast-follow PR.
 
 1. Create `src/components/ui/newcomponent.tsx`
 2. Add `data-slot="component-name"` to the root element

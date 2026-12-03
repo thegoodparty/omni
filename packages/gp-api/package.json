@@ -164,6 +164,7 @@
     "nestjs-zod": "^5.4.0",
     "ngeohash": "^0.6.3",
     "node-sql-parser": "^5.4.0",
+    "p-limit": "^6.2.0",
     "p-map": "^7.0.4",
     "p-throttle": "^8.1.0",
     "passport": "^0.7.0",

@@ -41,7 +41,12 @@ export default function PollsPage({
         {},
         { ignoreResponseError: true },
       )
-      if (ok) setRows(data.filter((row) => row.outreachType === 'poll'))
+      if (ok)
+        setRows(
+          data.filter(
+            (row) => row.outreachType === 'poll' && row.status !== 'draft',
+          ),
+        )
     } catch {
       // The previously loaded rows stay; the next page load reads again.
     }

@@ -223,7 +223,7 @@ export const EMAIL_CONTENT_EXAMPLES = {
   photo_letter: {
     win: {
       layout: 'photo_letter',
-      theme: 'cyan',
+      theme: 'teal',
       subject: 'Let’s fix Maplewood’s roads',
       blocks: [
         {

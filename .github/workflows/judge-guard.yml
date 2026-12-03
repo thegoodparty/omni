@@ -231,6 +231,9 @@ jobs:
           JUDGE_REQUIRE_PAIRWISE: 'true'
           JUDGE_VERDICTS_FILE: /tmp/guard-verdicts.json
           JUDGE_RESULTS_FILE: /tmp/guard-results.json
+          # A suite that stops the invocation leaves its reason here, so a file
+          # still queued in the same Vitest run starts nothing.
+          JUDGE_STOP_FILE: /tmp/guard-stop.json
         run: |
           set -euo pipefail
           filters=()

@@ -1,11 +1,14 @@
 'use client'
 
+import { shortOutreachDate } from '../outreachDate.util'
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useMutation } from '@tanstack/react-query'
 import { FetchError } from 'ofetch'
 import {
   PHONE_BANKING_MAX_SHEET_COUNT,
+  type OutreachDetail,
+  type PhoneBankingDraftState,
   PHONE_BANKING_SHEET_SIZE,
   type PhoneBankingCreate,
   type PhoneBankingCreateResponse,
@@ -20,7 +23,9 @@ import {
   BUILD_CITIZENS_PANEL_PURPOSE,
   COMMUNITY_INPUT_PURPOSE,
 } from '@goodparty_org/contracts'
+import { Alert, AlertDescription, toast } from '@styleguide'
 import { clientRequest } from 'gpApi/typed-request'
+import { createFlowDraft, updateFlowDraft } from 'helpers/createOutreachDraft'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
   outreachEventProps,
@@ -54,6 +59,7 @@ import { ProGatePitch } from '../gate/ProGatePitch'
 import { OutreachGate } from '../gate/OutreachGate'
 import { useOutreachGate } from '../gate/useOutreachGate'
 import { useLockedAtOpen } from '../gate/useLockedAtOpen'
+import { DRAFT_AUTOSAVE_COPY, useDraftAutosave } from '../gate/useDraftAutosave'
 import { useContextualPlanPitch } from 'app/dashboard/shared/plan/usePlanPitch'
 import { PurposeStep } from '../PurposeStep'
 // Intro is a channel-generic v2 component that currently lives under
@@ -238,6 +244,8 @@ interface PhoneBankingFlowCreateInput extends ProposalLink {
   // Win only: the campaign-plan task the flow was opened from, which the
   // task list marks done once the list is built.
   trackerTaskId?: string
+  // The saved draft this list was finished from, removed by the same create.
+  sourceDraftOutreachId?: number
 }
 
 // A caller-supplied surface parametrizes purpose cards, the name-suggestion
@@ -286,6 +294,7 @@ const WIN_PHONE_BANKING_SURFACE: PhoneBankingFlowSurface = {
       voterFileFilterId,
       trackerTaskId,
       proposalKey,
+      sourceDraftOutreachId,
     }) => {
       // Named, not rest-spread: Win's create is strict and takes a
       // Campaign Manager card's key alone, never the rest of a Serve link.
@@ -297,6 +306,7 @@ const WIN_PHONE_BANKING_SURFACE: PhoneBankingFlowSurface = {
         communityInputQuestion,
         voterFileFilterId,
         trackerTaskId,
+        sourceDraftOutreachId,
         ...(proposalKey !== undefined && { proposalKey }),
       } as PhoneBankingCreate)
       return data
@@ -333,7 +343,20 @@ export const SERVE_PHONE_BANKING_SURFACE: PhoneBankingFlowSurface = {
 interface PhoneBankingFlowProps {
   open: boolean
   onClose: () => void
-  onSaved?: (outreachId: number, name: string) => void
+  // `replacedDraftId` is the saved draft the list was finished from, which
+  // the create removed.
+  onSaved?: (
+    outreachId: number,
+    name: string,
+    replacedDraftId: number | null,
+  ) => void
+  // A paid candidate or an official: the call list saves as a draft from the
+  // script step on, and Exit keeps it. Off, Exit asks to discard changes.
+  savesDrafts?: boolean
+  // The saved draft the flow reopens on.
+  resumeDraft?: OutreachDetail | null
+  // Exit saved the draft: the caller refreshes its history.
+  onDraftSaved?: () => Promise<void> | void
   surface?: PhoneBankingFlowSurface
   // A ?listId= deep link's saved list, handed over by the hub tile's click —
   // applied to the who step's picker once the saved lists resolve.
@@ -374,14 +397,15 @@ interface PhoneBankingFlowProps {
   civicPanelInvite?: { script: string }
 }
 
-// Flow state is flat client state owned here (phase 1 TDD, same convention
-// as SocialFlow/RobocallFlow): no server drafts — nothing persists until the
-// audience is picked/built and the final create call, and reopening starts
-// fresh.
+// Flow state is flat client state owned here. With `savesDrafts` it is also
+// kept as a draft from the script step on, and reopens from one.
 export const PhoneBankingFlow = ({
   open,
   onClose,
   onSaved,
+  savesDrafts = false,
+  resumeDraft = null,
+  onDraftSaved,
   surface = WIN_PHONE_BANKING_SURFACE,
   preselectedListId,
   preselectedRecommendedVariant,
@@ -396,6 +420,10 @@ export const PhoneBankingFlow = ({
   initialEvent,
   civicPanelInvite,
 }: PhoneBankingFlowProps) => {
+  // A draft reopened from history carries its campaign-plan task, which the
+  // hub does not hand back as `tracker`.
+  const trackerTaskId =
+    tracker?.trackerTaskId ?? resumeDraft?.trackerTaskId ?? null
   const router = useRouter()
   // Milestone 2's in-flow gate. Phone banking saves no draft — the list is
   // the deliverable and nothing exists until create — so the gate stands in
@@ -427,10 +455,17 @@ export const PhoneBankingFlow = ({
   // community_input purpose. Required there by contract, so the step's
   // Continue stays disabled until it is filled in.
   const [question, setQuestion] = useState('')
+  const resumedState =
+    resumeDraft?.draftState?.channel === 'phoneBanking'
+      ? resumeDraft.draftState
+      : null
+  // The step a reopened draft lands on: where the flow stood at its last
+  // save. Read when the save runs, so it is a ref.
+  const draftStepRef = useRef<PhoneBankingDraftState['step']>('script')
   const eventDetails = useEventDetails({
     enabled: open && isEventInvite(purpose),
     isServe: surface.isServe,
-    proposed: initialEvent,
+    proposed: resumedState?.event ?? initialEvent,
   })
   const { reset: resetEventDetails } = eventDetails
   // The details the current script was written from, so an unchanged
@@ -512,9 +547,10 @@ export const PhoneBankingFlow = ({
         ...(purpose === COMMUNITY_INPUT_PURPOSE
           ? { communityInputQuestion: question.trim() }
           : {}),
-        ...(tracker && !surface.isServe
-          ? { trackerTaskId: tracker.trackerTaskId }
-          : {}),
+        ...(trackerTaskId && !surface.isServe ? { trackerTaskId } : {}),
+        ...(autosave.draftId !== null && {
+          sourceDraftOutreachId: autosave.draftId,
+        }),
         ...proposalLink,
       })
     },
@@ -561,9 +597,104 @@ export const PhoneBankingFlow = ({
       })
       rememberLaunchSource('phoneBanking', response.id, launchSource)
       if (response.outreachId != null) {
-        onSaved?.(response.outreachId, response.name)
+        onSaved?.(response.outreachId, response.name, autosave.draftId)
       }
     },
+  })
+
+  const draftState = (): PhoneBankingDraftState | null =>
+    purpose && script.trim().length > 0
+      ? {
+          channel: 'phoneBanking',
+          step: draftStepRef.current,
+          purpose,
+          ...(purpose === COMMUNITY_INPUT_PURPOSE && question.trim()
+            ? { communityInputQuestion: question.trim() }
+            : {}),
+          ...(isEventInvite(purpose) && eventDetails.event
+            ? { event: eventDetails.event }
+            : {}),
+          tone,
+          script,
+          ownWords,
+          instructions,
+          sheetCount,
+        }
+      : null
+  // "Write my own" names nothing, so its drafts carry the day they were
+  // started to tell them apart.
+  const draftDayRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!open) draftDayRef.current = null
+  }, [open])
+  const draftName = () => {
+    if (name.trim()) return name.trim()
+    if (!purpose) return ''
+    if (purpose !== 'custom') return surface.nameSuggestion(purpose)
+    draftDayRef.current ??= shortOutreachDate(
+      resumeDraft?.createdAt ?? new Date(),
+    )
+    return `${surface.nameSuggestion(purpose)}, ${draftDayRef.current}`
+  }
+  const draftListId =
+    audience.selectedListId ?? resumeDraft?.voterFileFilterId ?? null
+  const draftRecipientCount =
+    audience.selectedListId !== null
+      ? audience.reachableCount
+      : (resumeDraft?.plannedRecipientCount ?? null)
+  const draftPayload = (state: PhoneBankingDraftState) => ({
+    outreachType: 'nativePhoneBanking' as const,
+    name: draftName(),
+    // A reopened draft's list is picked only once the saved lists load; a
+    // save before that keeps the list it had rather than clearing it.
+    ...(draftListId !== null && { voterFileFilterId: draftListId }),
+    ...(draftRecipientCount !== null && {
+      plannedRecipientCount: draftRecipientCount,
+    }),
+    draftState: state,
+    ...(trackerTaskId && !surface.isServe ? { trackerTaskId } : {}),
+  })
+
+  // A chat card's list carries its proposal link, and a civic panel invite
+  // is one press: neither is saved as a draft.
+  const autosavesDraft =
+    savesDrafts && !saved && !proposalLink && !civicPanelInvite
+  const autosave = useDraftAutosave({
+    enabled: autosavesDraft,
+    open,
+    initialDraft: resumeDraft,
+    create: () => {
+      const state = draftState()
+      return state
+        ? createFlowDraft(surface.isServe, draftPayload(state))
+        : Promise.resolve(null)
+    },
+    update: (id) => {
+      const state = draftState()
+      return state
+        ? updateFlowDraft(surface.isServe, id, draftPayload(state))
+        : Promise.resolve(null)
+    },
+    onCreated: (created) =>
+      trackEvent(
+        EVENTS.Outreach.Draft.Saved,
+        outreachEventProps({
+          channel: 'phoneBanking',
+          isServe: surface.isServe,
+          campaignName: created.name ?? draftName(),
+          outreachCampaignId: created.id,
+          ...(audience.reachableCount !== null
+            ? { recipientCount: audience.reachableCount }
+            : {}),
+          ...(audience.selectedListId !== null
+            ? { listId: audience.selectedListId }
+            : {}),
+          audienceSource: audience.audienceSource,
+          ...(tracker ? { tracker } : {}),
+          launchSource,
+          ...(purpose ? { purpose } : {}),
+        }),
+      ),
   })
 
   const { mutate: draftMutate, reset: resetDraftMutation } = draftMutation
@@ -618,6 +749,23 @@ export const PhoneBankingFlow = ({
     resetAudience()
     resetEventDetails()
     draftedEventRef.current = null
+    draftStepRef.current = resumedState?.step ?? 'script'
+    if (resumedState) {
+      setPurpose(resumedState.purpose as PhoneBankingFlowPurpose)
+      setQuestion(resumedState.communityInputQuestion ?? '')
+      setTone(resumedState.tone)
+      setScript(resumedState.script)
+      setOwnWords(resumedState.ownWords)
+      setInstructions(resumedState.instructions)
+      setSheetCount(resumedState.sheetCount)
+      setSheetCountEdited(true)
+      setName(resumeDraft?.name ?? '')
+      setNameEdited(Boolean(resumeDraft?.name))
+      // The list lands once the saved lists resolve; a draft saved with none
+      // reopens on choosing one.
+      setStepId(resumeDraft?.voterFileFilterId ? resumedState.step : 'who')
+      return
+    }
     if (civicPanelInvite) {
       setStepId('script')
       setPurpose(BUILD_CITIZENS_PANEL_PURPOSE)
@@ -658,6 +806,8 @@ export const PhoneBankingFlow = ({
     initialPurpose,
     initialName,
     civicPanelInvite,
+    resumeDraft,
+    resumedState,
   ])
 
   // Applies the handed-over preselected list to the who step's picker once
@@ -670,20 +820,33 @@ export const PhoneBankingFlow = ({
   // dismissed. Declared after the fresh-open reset above so its selection
   // lands on top of the reset in the same commit.
   const preselectSpentRef = useRef(false)
+  const resumedListId = resumedState
+    ? (resumeDraft?.voterFileFilterId ?? undefined)
+    : undefined
   useEffect(() => {
     if (!open) {
       preselectSpentRef.current = false
       return
     }
-    if (preselectSpentRef.current || preselectedListId === undefined) return
+    const listId = resumedListId ?? preselectedListId
+    if (preselectSpentRef.current || listId === undefined) return
     // isFetching, not isLoading: a re-opened flow serves stale cached lists
     // during its refetch (staleTime 0), and matching against that cache could
     // select a list deleted since the last open — spent-ref means no
     // recovery. Wait for settled fresh data.
     if (audienceListsFetching) return
     preselectSpentRef.current = true
-    if (audienceLists.some((list) => list.id === preselectedListId)) {
-      selectAudienceList(preselectedListId)
+    if (resumedListId !== undefined) {
+      // A reopened draft whose list is gone asks for another.
+      if (audienceLists.some((list) => list.id === resumedListId)) {
+        selectAudienceList(resumedListId)
+      } else {
+        setStepId('who')
+      }
+      return
+    }
+    if (audienceLists.some((list) => list.id === listId)) {
+      selectAudienceList(listId)
       if (civicPanelInvite) return
       // A caller that handed over the script, or a purpose to draft one for
       // (a civic panel plan's call step), as well as the list lands on the
@@ -712,6 +875,7 @@ export const PhoneBankingFlow = ({
     initialScript,
     initialPurpose,
     civicPanelInvite,
+    resumedListId,
   ])
 
   // Sizes the default sheet count to the audience once it resolves, instead
@@ -800,11 +964,24 @@ export const PhoneBankingFlow = ({
   }
 
   const handleSelectPurpose = (selected: PhoneBankingFlowPurpose) => {
+    // Picking the purpose already chosen keeps the script: a duplicate, or a
+    // handed-over script, opens on `custom` with its words, and Back then that
+    // same card must not wipe them. Robocall's handler does the same.
+    if (selected === purpose && script.trim()) {
+      setStepId(
+        isEventInvite(selected)
+          ? 'details'
+          : selected === COMMUNITY_INPUT_PURPOSE
+            ? 'question'
+            : 'who',
+      )
+      return
+    }
     // A draft that failed for another purpose is not this one's to retry.
     if (selected !== purpose) resetDraftMutation()
     setPurpose(selected)
-    // Reset tone/script/instructions state on every purpose pick (including
-    // re-picks after Back), not just the first one — otherwise picking
+    // Reset tone/script/instructions state on every pick of a new purpose
+    // (including re-picks after Back), not just the first one — otherwise picking
     // 'custom' after viewing another purpose's script carries that script
     // over instead of starting blank (custom skips the draft call, so
     // nothing else clears it), the tone pill can show a stale selection that
@@ -931,7 +1108,28 @@ export const PhoneBankingFlow = ({
     setStepId(previous)
   }
 
-  const dirty = !saved && purpose !== null
+  const reachedScript =
+    stepId === 'script' || stepId === 'sheets' || stepId === 'download'
+  const holdsDraft =
+    autosavesDraft &&
+    (autosave.draftId !== null ||
+      autosave.saving ||
+      (reachedScript && draftState() !== null))
+
+  // Exit keeps the draft: it saves what is on screen, then closes. A save
+  // that fails keeps the flow open, saying so above the buttons.
+  const closeFlow = holdsDraft
+    ? async () => {
+        draftStepRef.current = stepId === 'sheets' ? 'sheets' : 'script'
+        if (!(await autosave.save())) return
+        toast(DRAFT_AUTOSAVE_COPY.saved)
+        await Promise.resolve(onDraftSaved?.()).catch(() => undefined)
+        onClose()
+      }
+    : onClose
+
+  // A saved draft is the opposite of unsaved work: closing loses nothing.
+  const dirty = !saved && purpose !== null && !holdsDraft
 
   const createErrorMessage = createMutation.isError
     ? (extractApiErrorInfo(
@@ -1079,7 +1277,11 @@ export const PhoneBankingFlow = ({
             : stepId === 'script'
               ? {
                   label: 'Continue',
-                  onClick: () => setStepId('sheets'),
+                  onClick: () => {
+                    setStepId('sheets')
+                    draftStepRef.current = 'sheets'
+                    void autosave.save()
+                  },
                   disabled:
                     script.trim().length === 0 ||
                     draftMutation.isPending ||
@@ -1089,7 +1291,10 @@ export const PhoneBankingFlow = ({
                 ? {
                     label: 'Continue',
                     onClick: createOrPreview,
-                    disabled: createMutation.isPending,
+                    disabled:
+                      createMutation.isPending ||
+                      autosave.saving ||
+                      audience.selectedListId === null,
                     loading: createMutation.isPending,
                   }
                 : stepId === 'download'
@@ -1113,7 +1318,7 @@ export const PhoneBankingFlow = ({
   return (
     <OutreachFlowShell
       open={open}
-      onClose={onClose}
+      onClose={closeFlow}
       title={
         civicPanelInvite && stepId === 'script'
           ? CIVIC_PANEL_SCRIPT_INTRO.title
@@ -1152,6 +1357,11 @@ export const PhoneBankingFlow = ({
       settled={saved}
       dirty={dirty}
     >
+      {autosave.failed && !saved && !gateOpen && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>{DRAFT_AUTOSAVE_COPY.failed}</AlertDescription>
+        </Alert>
+      )}
       <GateExplainerModal
         channel="phone-bank"
         state={gate}

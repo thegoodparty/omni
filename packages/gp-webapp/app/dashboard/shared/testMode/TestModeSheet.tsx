@@ -53,7 +53,10 @@ interface Props {
 }
 
 export function TestModeSheet({ open, onOpenChange }: Props) {
-  const { query, createMutation, applyMutation, deleteMutation } = useTestMode()
+  // The sheet stays mounted while closed, so read the state only once it opens.
+  const { query, createMutation, applyMutation, deleteMutation } = useTestMode({
+    enabled: open,
+  })
   const [type, setType] = useState<TestModeOrganizationType>('campaign')
 
   // Race form state

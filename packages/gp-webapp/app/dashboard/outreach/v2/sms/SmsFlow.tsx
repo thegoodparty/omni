@@ -154,6 +154,7 @@ import { SmsPreviewStep } from './SmsPreviewStep'
 import { SmsTestSendForm } from './SmsTestSendForm'
 import { SmsComposeStep, type SmsRequiredPart } from './SmsComposeStep'
 import { SmsReviewStep } from './SmsReviewStep'
+import { duplicateName } from '../duplicateOutreach'
 import { PHONE_LIST_BUILD_POLL_LIMIT } from './smsPhoneListPollLimit'
 import {
   MANAGED_PANEL_COPY,
@@ -472,6 +473,10 @@ interface SmsFlowProps {
   // A saved draft the candidate is picking back up (milestone 2). The flow
   // opens on it instead of asking the questions it already answered.
   resumeDraft?: OutreachDetail | null
+  // An outreach the candidate is copying: its list, name and message seed a
+  // new text. Unlike a resume it never writes to the original row, and its
+  // send date is not carried over.
+  duplicateOf?: OutreachDetail | null
   // Fired once a draft is written or discarded, so the hub's history reflects
   // it; the same refetch a completed send does.
   onDraftSaved?: () => Promise<void>
@@ -763,6 +768,7 @@ export const SmsFlow = ({
   openProGate = false,
   preselectedRecommendedVariant,
   resumeDraft = null,
+  duplicateOf = null,
   onDraftSaved,
   resumeStartsOnWizard = false,
   resumeCta,
@@ -999,17 +1005,20 @@ export const SmsFlow = ({
     if (open && awaitingPro && stepId === 'schedule') setStepId('review')
   }, [open, awaitingPro, stepId])
 
-  // A Win candidate who can send keeps their text as they build it, the way
-  // an email draft is kept: saved on each step from the message on and on
-  // Exit, so leaving loses nothing. A chat card's text has its own keyed
-  // draft, and build mode saves through the gate instead.
+  // A Win candidate who can send, and every elected official, keeps their
+  // text as they build it, the way an email draft is kept: saved on each step
+  // from the message on and on Exit, so leaving loses nothing. A chat card's
+  // text has its own keyed draft, build mode saves through the gate instead,
+  // and the managed invite, a report back and a priority's two rounds are
+  // written from their card.
   const lastSavedImageRef = useRef<File | null>(null)
   // A reopened draft whose image never loaded is converted in place when
   // review opens: from then on the row is the send, and a PUT to it 409s.
   const [convertedInPlace, setConvertedInPlace] = useState(false)
   const autosavesDraft =
-    !surface.isServe &&
     !managed &&
+    reportBackForOutreachId === undefined &&
+    roundTwoSize === undefined &&
     !buildMode &&
     proposalLink === undefined &&
     !scheduled &&
@@ -1069,6 +1078,21 @@ export const SmsFlow = ({
       setResumeImageLoading(false)
     }
   }, [open, resumeImageUrl])
+  // A copy carries its original's image as a new upload: the original keeps
+  // its own, and the copy's draft saves this one like any picked image.
+  const duplicateImageUrl = duplicateOf?.imageUrl ?? null
+  useEffect(() => {
+    if (!open || !duplicateImageUrl) return
+    let cancelled = false
+    void profilePhotoFile(duplicateImageUrl).then((file) => {
+      if (cancelled || !file) return
+      setImage((current) => current ?? file)
+      setUploadedImage((current) => current ?? file)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [open, duplicateImageUrl])
   // The draft is first written once the message is written: leaving compose
   // (or its preview) saves it.
   // Null between opens, so a reopened draft's landing step is never read as
@@ -1149,7 +1173,7 @@ export const SmsFlow = ({
   // count and its Peerly phone list.
   const resumedListId = resumed
     ? (savedDraft?.voterFileFilterId ?? undefined)
-    : undefined
+    : (duplicateOf?.voterFileFilterId ?? undefined)
 
   const audience = useOutreachAudience({
     open,
@@ -1257,17 +1281,22 @@ export const SmsFlow = ({
     setStepId(
       resumeDraft
         ? 'schedule'
-        : landing === 'purpose'
-          ? 'purpose'
-          : !initialScript && isEventInvite(carriedPurpose)
-            ? 'details'
-            : landing === 'message'
-              ? 'compose'
-              : 'audience',
+        : duplicateOf
+          ? 'audience'
+          : landing === 'purpose'
+            ? 'purpose'
+            : !initialScript && isEventInvite(carriedPurpose)
+              ? 'details'
+              : landing === 'message'
+                ? 'compose'
+                : 'audience',
     )
     // A card that names its purpose as well as its words (a report back)
     // keeps that purpose, so the flow treats the send as the purpose's own.
-    setPurpose(initialPurpose ?? (initialScript ? 'custom' : carriedPurpose))
+    setPurpose(
+      initialPurpose ??
+        (initialScript || duplicateOf ? 'custom' : carriedPurpose),
+    )
     resetEventDetails()
     confirmedEventRef.current = null
     setTone('warm')
@@ -1275,14 +1304,14 @@ export const SmsFlow = ({
     // back to it edits the saved words.
     const seeded = initialScript
       ? surface.composeMessage(initialScript, null)
-      : (resumeDraft?.script ?? '').replace(/\r\n/g, '\n')
+      : ((resumeDraft ?? duplicateOf)?.script ?? '').replace(/\r\n/g, '\n')
     const seededShown = loadMessage(seeded)
     setSeededMessage(initialScript ? seededShown : null)
     setAiDraft(null)
     setAiDraftTemplate(null)
     usedImproveRef.current = false
     seedUncheckedRef.current = initialScript || null
-    setOwnWords(Boolean(initialScript || resumeDraft?.script))
+    setOwnWords(Boolean(initialScript || (resumeDraft ?? duplicateOf)?.script))
     setUndoText(null)
     setToneDrafts({})
     toneTemplatesRef.current = {}
@@ -1294,8 +1323,9 @@ export const SmsFlow = ({
     setStopPolling(false)
     setPhoneList(null)
     setPhoneListBuildFailed(false)
-    setName(resumeDraft?.name ?? '')
-    setNameEdited(Boolean(resumeDraft?.name))
+    const copiedName = duplicateOf ? duplicateName(duplicateOf.name) : null
+    setName(resumeDraft?.name ?? copiedName ?? '')
+    setNameEdited(Boolean(resumeDraft?.name ?? copiedName))
     lastAutoName.current = ''
     lastDatePart.current = ''
     // A paid draft reopens on the day and time it was planned for.
@@ -1337,6 +1367,7 @@ export const SmsFlow = ({
     initialSendDate,
     preselectedRecommendedVariant,
     resumeDraft,
+    duplicateOf,
     surface,
     landing,
     carriedPurpose,
@@ -1356,6 +1387,7 @@ export const SmsFlow = ({
     if (
       !open ||
       resumeDraft ||
+      duplicateOf ||
       !profilePhotoUrl ||
       profilePhotoAppliedRef.current === imageResetCount
     ) {
@@ -1375,7 +1407,7 @@ export const SmsFlow = ({
       if (!settled) profilePhotoAppliedRef.current = null
       settled = true
     }
-  }, [open, resumeDraft, profilePhotoUrl, imageResetCount])
+  }, [open, resumeDraft, duplicateOf, profilePhotoUrl, imageResetCount])
 
   // Object URL lifecycle for the image preview.
   useEffect(() => {
@@ -1553,7 +1585,9 @@ export const SmsFlow = ({
   // are. Serve stamps its fixed hour onto the day itself (browser-local).
   const scheduledAt = useMemo(() => {
     if (!date) return null
-    if (fixedMorningSchedule) return date
+    // A reopened draft's day comes back at midnight; Serve always sends at
+    // its fixed hour.
+    if (fixedMorningSchedule) return serveSmsScheduledAt(date)
     const slot = TIME_OPTIONS.find((t) => t.id === timeSlot)
     const timeStr = timeSlot === 'custom' ? customTime : slot?.time
     if (!timeStr || !/^\d{2}:\d{2}$/.test(timeStr)) return null
@@ -1606,6 +1640,8 @@ export const SmsFlow = ({
       !resumeDraft && { reportBackForOutreachId }),
     ...(roundTwoSize !== undefined && !resumeDraft && { roundTwoSize }),
     launchSource,
+    sourceDraftOutreachId: autosave.draftId,
+    holdForDraft: autosave.saving || resumeImageLoading,
     create: surface.endpoints.create,
     setStepId,
     setDraftOutreachId,
@@ -1742,6 +1778,13 @@ export const SmsFlow = ({
   }
 
   const handleSelectPurpose = (selected: SmsFlowPurpose) => {
+    // Picking the purpose already chosen keeps the message: a duplicate or a
+    // resumed draft opens on `custom` with its words, and Back then that
+    // same card must not wipe them. Robocall's handler does the same.
+    if (selected === purpose && message.trim()) {
+      setStepId(isEventInvite(selected) ? 'details' : 'audience')
+      return
+    }
     setPurpose(selected)
     setTone('warm')
     setUndoText(null)
@@ -2111,14 +2154,16 @@ export const SmsFlow = ({
   // What every save of this text writes, a full replace on an update. The
   // name falls back to the list's until the schedule step names the send.
   const draftFields = (voterFileFilterId: number) => ({
-    outreachType: 'p2p' as const,
+    outreachType: surface.isServe ? ('text' as const) : ('p2p' as const),
     name: name.trim() || selectedList?.name || 'Text campaign',
     voterFileFilterId,
     script: composedMessage,
     ...(audience.reachableCount !== null
       ? { plannedRecipientCount: audience.reachableCount }
       : {}),
-    ...(tracker ? { trackerTaskId: tracker.trackerTaskId } : {}),
+    ...(tracker && !surface.isServe
+      ? { trackerTaskId: tracker.trackerTaskId }
+      : {}),
     ...(scheduledAt ? { plannedSendAt: scheduledAt } : {}),
   })
 
@@ -2639,7 +2684,9 @@ export const SmsFlow = ({
                       // The draft carries its planned day before review
                       // turns it into the send.
                       if (!(await autosave.save())) return
-                      if (resumed) {
+                      // Serve has no phone list to derive: its create
+                      // resolves the audience at review.
+                      if (resumed && !surface.isServe) {
                         void handleResumeScheduleContinue()
                         return
                       }
@@ -2650,9 +2697,9 @@ export const SmsFlow = ({
                       scheduledAt === null ||
                       violates48h ||
                       outsideWindow ||
-                      // The resume derives its phone list from this list:
-                      // nothing to press until it resolves, and nothing at all
-                      // if it has been deleted since the draft was saved.
+                      // The resume sends to this list: nothing to press until
+                      // it resolves, and nothing at all if it has been deleted
+                      // since the draft was saved.
                       (resumed && !selectedList),
                     loading: autosave.saving || (resumed && phoneListCreating),
                   }

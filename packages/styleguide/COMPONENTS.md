@@ -50,18 +50,19 @@ change the tag, then run `npm run docs:components -w packages/styleguide`.
 - **Overline** (`overline.tsx`): Use rarely, for a tiny uppercase label. Rule 19 in learned.md says no overlines above headings or card titles; let the title lead.
 - **PageHeader** (`page-header.tsx`): Use for a sticky bar with the page title, plus an optional sub-bar for a back arrow and actions. For a trail of parent pages, use BreadcrumbNav.
 - **Pagination** (`pagination.tsx`): Use for page links under a list or Table that shows one page at a time. DataTable has its own paging, so don't add this to it.
+- **PhoneFrame** (`phone-frame.tsx`): Use to show any screen or content as it sits on a phone, with an optional header and footer. For a text message in a messages app, use PhoneMessagePreview.
 - **PhoneMessagePreview** (`phone-message-preview.tsx`): Use to show a text message with an optional image as a phone displays it. For a message the user types, use Textarea.
 - **Popover** (`popover.tsx`): Use for a small menu or hint tied to one element. Never a form; use Dialog. For a list of actions, use DropdownMenu.
 - **ProBadge** (`pro-badge.tsx`): Use to mark a feature or action as part of the paid Pro plan. For any other tag or count, use Badge.
 - **Progress** (`progress.tsx`): Use for a bar showing how far along a known task or set of steps is. For a wait of unknown length use Spinner; for loading content, Skeleton.
 - **RadioCardItem** (`radio-group.tsx`): Use for picking one of a few options shown as cards with a title and short description. Place inside a RadioGroup; for plain options, use RadioGroupItemLabel.
-- **RadioGroup** (`radio-group.tsx`): Use for picking one of up to about five visible options. For more options, use Combobox; never a Select for two or three.
+- **RadioGroup** (`radio-group.tsx`): Use for picking one of up to about five visible options, or one color from a row of swatches (RadioGroupItem variant="swatch"). For more options, use Combobox; never a Select for two or three.
 - **ScrollArea** (`scroll-area.tsx`): Use for a fixed-height box whose content scrolls on its own, like a long list in a panel. Pages and DrawerBody already scroll; don't wrap them.
 - **Select** (`select.tsx`): Use to pick one value from a short fixed list in a form. For five or fewer options, use RadioGroup or ToggleGroup; to search many, use Combobox.
 - **Separator** (`separator.tsx`): Use for a thin horizontal or vertical line between groups of content. To set a whole block apart, use Card, which has its own border.
 - **Sheet** (`sheet.tsx`): Use for a quick look at one item, like a contact, while the list behind it stays in view. For short input from the bottom, use Drawer.
 - **SidebarProvider** (`sidebar.tsx`): Use to build an app shell with a collapsible side nav beside the page content. Inside the dashboard, use DashboardLayout instead.
-- **Skeleton** (`skeleton.tsx`): Use for gray placeholder shapes that hold the layout while content loads. For a wait with no layout to preview, use Spinner.
+- **Skeleton** (`skeleton.tsx`): Use for gray placeholder shapes that hold the layout while content loads; `variant="shimmer"` while AI writes it. For a wait with no layout to preview, use Spinner.
 - **Slider** (`slider.tsx`): Use for picking a value or range by dragging along a scale, when a rough value is fine. For an exact number, use Input.
 - **SourceCitation** (`source-citation.tsx`): Use to cite the source behind a factual claim, as a small chip beside it that opens the source details. Every factual claim needs one.
 - **Spinner** (`spinner.tsx`): Use for any wait of unknown length, like a fetch or a page loading. For placeholders shaped like the content, use Skeleton; for known progress, Progress.

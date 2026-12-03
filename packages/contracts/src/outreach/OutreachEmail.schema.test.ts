@@ -159,4 +159,23 @@ describe('EmailAiDraftRequestSchema', () => {
         .success,
     ).toBe(false)
   })
+
+  it('lets Improve take a draft with no subject yet', () => {
+    const request = { goal: 'g', tone: 'warm', layout: 'photo_letter' }
+    const currentDraft = {
+      subject: '',
+      headline: null,
+      body: 'Come say hello.',
+      buttonLabel: null,
+    }
+    expect(
+      EmailAiDraftRequestSchema.safeParse({ ...request, currentDraft }).success,
+    ).toBe(true)
+    expect(
+      EmailAiDraftRequestSchema.safeParse({
+        ...request,
+        currentDraft: { ...currentDraft, body: ' ' },
+      }).success,
+    ).toBe(false)
+  })
 })

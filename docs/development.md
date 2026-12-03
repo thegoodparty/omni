@@ -189,8 +189,10 @@ See `packages/gp-api/prisma/AGENTS.md`.
 ## Dev environment: simulated vendors
 
 Dev uses mock vendors — no traffic reaches Peerly, CallHub, Geoapify, Vercel,
-or Route53. Timings, the rollback lever (`VENDOR_MODE=live`), and a note on
-campaigns created before the cutover: `docs/vendor-mock-dev.md`.
+or Route53. Scale to Win alone calls its sandbox account (`LIVE_VENDORS`); a
+Docker-built dev or preview refuses to boot in global live mode, and dev refuses
+a live Peerly, Vercel or Route53. Timings and a note on campaigns created before
+the cutover: `docs/vendor-mock-dev.md`.
 
 ## Per-app detail
 

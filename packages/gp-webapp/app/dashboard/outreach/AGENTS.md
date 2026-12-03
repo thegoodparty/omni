@@ -20,6 +20,55 @@ list, and the check that enforces it: **`docs/product-vocabulary.md`**.
 
 **Email** lives in `v2/email/` (see its `AGENTS.md`) and is reached at `/dashboard/outreach/email` behind `win-email-outreach`; the hub's Email tile navigates there. An email draft's drawer footer reads Schedule email, and the hub's `handleResumeDraft` sends it to `/dashboard/outreach/email?draft=<id>` rather than through `DRAFT_CHANNELS`, which mounts text and robocall in place. Email rows carry `outreachType: 'email'`, which the hand-rolled `OutreachType` does not list, so they are matched with `isEmailRow`. In the history an email reads Scheduled while paid and waiting, Sending while it goes out, then Done (`historyStatus.util.ts`); the Results column reads "N clicked (X% CTR)" off the send's `deliveryCounts`, clicks over sent (a dash until it starts); the channel filter offers Email once an email row is listed; a non-draft email row's drawer shows `EmailDrawerSections` (its delivery Statistics and the email).
 
+## Duplicate and the row menu
+
+Every history row ends in a More actions menu (`OutreachHistoryTable`'s
+`rowActions`), and the details drawer has a Duplicate menu beside its close
+(`ListDetailsSheetShell`'s `headerActions`); its other actions stay in its
+footer. While that menu is open the sheet is not dismissible. Duplicate
+clears the drawer's row, which unmounts the menu before it reports itself
+closed, so the drawer drops that guard whenever it has no row; otherwise the
+next drawer opened could not be closed. Duplicate copies a text, robocall
+or phone banking list into a new one of the same kind: the hub reads the row's
+detail (and, for phone banking, its call list for the script) and opens the
+channel's flow seeded from it. `SmsFlow` and `RobocallFlow` take
+`duplicateOf`, which seeds the list, the name (`duplicateName`: "Duplicate -
+{name}") and the message or script, opens on the audience step on the `custom`
+purpose, and never touches the original row: no `draftOutreachId`, no
+autosave of it, no date. A copy saves its own draft the way a new outreach
+does, from the message on. Phone banking rides its existing `initialScript`,
+`initialName` and `preselectedListId` seeds. Each opens with flow source
+`duplicate`. A free campaign that already holds a draft of that channel gets
+no Duplicate for it, since gp-api keeps one draft per channel. An email row
+(while `win-email-outreach` is on) duplicates on the email page:
+`/dashboard/outreach/email?duplicate=<id>` reads the send and mounts
+`EmailFlow` with `duplicateOf` (`v2/email/AGENTS.md`). The Serve hub
+(`constituent-outreach/`) wires the same menu: Duplicate on phone banking,
+on texts while `serve-sms-outreach` mounts the text flow, and on emails while
+`serve-email-outreach` mounts the email flow (in place, from
+`GET /v1/outreach/serve/email/:id`), and on sent polls while
+`serve-self-serve-polls` mounts the poll flow (`constituent-outreach/AGENTS.md`). A social post duplicates on both
+hubs through `SocialFlow`'s `duplicateOf`: the post's purpose, message and
+platforms and a "Duplicate -" name, opening on compose, never its row or
+draft. A social draft offers none: it has no post yet, only draft state. A door knocking campaign duplicates on its own page on both hubs:
+`/dashboard/door-knocking?create=1&source=duplicate&duplicate=<id>` reads the
+anchor's detail and opens `CreateListFlow` with `duplicateOf` (a "Duplicate -"
+name and its talking points) and its list preselected, on the who step. Its
+turfs are never copied; a door knocking draft offers none. The row menu also
+archives a Done or Canceled row (and restores an archived one) through `PATCH
+/v1/outreach/:id/archive`; door knocking keeps archive in its drawer, since a
+campaign archives through its own routes.
+
+The row menu also carries the row's drawer footer actions, in the drawer's
+words (`listDetails/rowFooterActions.ts`, which the drawer's own footer reads
+its resume channel, cancel copy and lifecycle from too): a draft's way forward
+and Delete, Update card and resend, Edit message and Cancel text or robocall,
+Continue calling (or Call this list), a phone banking list's Delete, and Mark
+outreach done. The ones that leave the page run from the hub; the ones with a
+confirm or sheet open the drawer with it up (`OutreachDetailsDrawer`'s
+`initialAction`), which waits for the detail or turfs that action needs and
+opens nothing when the row no longer allows it.
+
 ## Results
 
 Every channel's results use one card and one vocabulary:

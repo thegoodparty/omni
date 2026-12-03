@@ -1,9 +1,11 @@
 import { Injectable } from '@nestjs/common'
 import { Readable } from 'stream'
 import {
+  JobStartedResponse,
+  JobStartedResponseSchema,
+} from '../schemas/scaleToWinCampaign.schema'
+import {
   CsvUploadBodySchema,
-  CsvUploadResponse,
-  CsvUploadResponseSchema,
   PresignedPutBodySchema,
   PresignedPutResponse,
   PresignedPutResponseSchema,
@@ -68,7 +70,7 @@ export class ScaleToWinContactsService {
   async csvUpload(
     campaignId: string,
     input: CsvUploadInput,
-  ): Promise<CsvUploadResponse> {
+  ): Promise<JobStartedResponse> {
     const endpoint = `${CONTACTS_ENDPOINT}/csv-upload`
     const body = CsvUploadBodySchema.parse({
       uploadToken: input.uploadToken,
@@ -77,7 +79,7 @@ export class ScaleToWinContactsService {
       contactFieldMapping: CONTACT_FIELD_MAPPING,
     })
     return this.http.parse(
-      CsvUploadResponseSchema,
+      JobStartedResponseSchema,
       await this.http.post(
         this.http.subaccountPath(`${contactsPath(campaignId)}/csv-upload`),
         endpoint,

@@ -1,0 +1,152 @@
+# Which user journey stage each analytics event belongs to, for the analytics event explorer.
+# The stages are the user journey dashboard's: acquisition, activation, retention, revenue,
+# referral, results. Questions carry their stage in monitored_events.yaml (`stages:`); events
+# get theirs here, by rule, so a new event in a mapped area lands in a stage on its own.
+#
+# An event may sit in more than one stage. The explorer is a way to browse, not a ledger.
+#
+# Read by journey_stages.py, applied by event_explorer_snapshot.py. Rules per stage, all
+# optional, unioned:
+#   areas:    every event in these product areas
+#   events:   these display names
+#   match:    display names matching any of these regexes
+#   exclude:  display names never in this stage, whatever the rules above say
+#   metrics:  semantic-layer metrics; their current (non-historical) events are the stage's
+#             headline events, shown first and always included
+#   headline: more headline events by display name, for stages no governed metric covers
+#   fallback: true on one stage: every event no other stage claimed lands here
+#
+# Only live events are staged (active, dormant, never seen). Retired events and the automated
+# ones below are not.
+
+# Fired by the system rather than by a person doing something: Amplitude autocapture, session
+# and page events, backend jobs, failure signals, navigation clicks. Hidden from every stage,
+# still searchable. Regexes on the display name. A headline event is never hidden.
+automated:
+  - "^\\[(Amplitude|Experiment|AI Visibility)\\]"
+  - "^(session_start|session_end|screen|page|page_view|Page|Page Viewed|page viewed|Scroll Depth)$"
+  - "^gtm\\."
+  - "^Viewed /"
+  - "Dispatch Skipped"
+  - "Issues Refreshed$"
+  - "Initial Issues Generated"
+  - "Weekly Tasks Digest"
+  - "Generation (Started|Completed)$"
+  - "(Media|Strategic Landscape) (Requested|Results Received|Displayed)$"
+  - "^Campaign Verify Token"
+  - "^Peerly Identity"
+  - "^Robocall - (Receipt|Reminder|Hold Placed|Hold Failed|Send Failed)$"
+  - "Link Fetch Failed"
+  - "Upload Guard Shown"
+  - "Source Unreachable Prompt Shown"
+  - "^Person Profile - Completion Requested"
+  - "^Poll - Results Synthesis Complete"
+  - "Agenda (Not Created|Created|Submission Failed)$"
+  - "(Errored|Failed)$"
+  - "^Contacts - Voter Data Unavailable"
+  - "^Navigation"
+
+stages:
+  - key: acquisition
+    label: Acquisition
+    intro: Signing up and onboarding, for candidates and elected officials.
+    headline:
+      - Onboarding - Registration Completed
+      - Onboarding V2 - Welcome Completed
+      - Serve Onboarding - Welcome Completed
+    areas: [Onboarding, Onboarding V2, Serve Onboarding, Questions, Win Onboarding]
+    events:
+      - "Sign Up: Click Login"
+      - Org Switcher - Run For Office Clicked
+    match:
+      - "^Profile - Office Details: (Click Next|Office Completed|Office Selected|Office Searched|Click Can)"
+    exclude:
+      - Serve Onboarding - SMS Poll Sent
+
+  - key: activation
+    label: Activation
+    intro: >-
+      Contacting voters or constituents: texts, calls, robocalls, door knocking, polls, and
+      the steps that lead straight to a send.
+    metrics: [win_activated_users, activated_serve_users]
+    areas: [Outreach, Voter Outreach, Robocall, Door Knocking, Polls, Email, 10DLC, 10 DLC Compliance]
+    events:
+      - Serve Onboarding - SMS Poll Sent
+      - Voter Data - Send Outreach Clicked
+      - Contacts - Outreach Channel Selected
+      - Team - Outreach Assigned
+      - Team - Outreach Assignment Removed
+      - Community Issues - Run Poll Clicked
+      - Priorities - Outreach Proposed
+      - Priorities - Report Back Sent
+      - Contacts - Civic Panel Invite Submitted
+      - Contacts - Civic Panel Invite Approved
+      - Contacts - Civic Panel Wave Sent
+      - Payment - Completed
+      - Payment - Schedule and Pay Viewed
+      - Payment - Review and Pay Screen Viewed
+    match:
+      - "^10DLC - "
+    exclude:
+      - Polls - Poll Reply Favorited
+      - Polls - Poll Results Issue Details Viewed
+      - Polls - Poll Results Overview Viewed
+      - Issue Capture - Memo Confirmed
+      - Issue Capture - Memo Recorded
+      - Issue Capture - Memo Skipped
+      - Outreach - Gate Banner Viewed
+      - Outreach - Gate Explainer Viewed
+      - "Outreach - Gate Explainer: Click CTA"
+      - Outreach - Gate In Review Viewed
+
+  - key: retention
+    label: Retention
+    intro: >-
+      Coming back and using the product. The headline events define who counts as active;
+      the rest is what people come back to.
+    metrics: [win_active_candidates_30d]
+    fallback: true
+    events:
+      - "Settings - Notifications: Toggle Email"
+      - Org Switcher - Organization Switched
+      - "Settings - Delete Account: Click Delete"
+      - "Settings - Delete Account: Cancel Delete"
+      - "Settings - Delete Account: Submit Delete"
+      - Account - User Deleted
+
+  - key: revenue
+    label: Revenue
+    intro: Pro, payments, and the gates and prompts that lead to them.
+    headline: [pro_upgrade_complete]
+    areas: [Pro Upgrade, P2P Upgrade, Payment, 10DLC, 10 DLC Compliance]
+    events:
+      - Candidate Website - Purchased domain
+      - Voter Outreach - Free Texts Offer Redeemed
+      - Account - Paid Plan Updated
+    match:
+      - "^10DLC - "
+      - "^Voter Outreach - 10DLC"
+      - "Pro Subscription"
+      - "Upgrade"
+      - "Gate"
+
+  - key: referral
+    label: Referral
+    intro: >-
+      Nothing here yet: there is no referral motion. Team invites are the nearest thing and sit
+      under Retention.
+
+  - key: results
+    label: Results
+    intro: The outcome. Did the candidate win, and did the official hear from their constituents.
+    headline: [Candidacy - Did You Win Modal Completed]
+    areas: [Candidacy, What We Heard, Constituent Feedback]
+    events:
+      - Polls - Poll Reply Favorited
+      - Polls - Poll Results Issue Details Viewed
+      - Polls - Poll Results Overview Viewed
+      - Priorities - Results Viewed
+      - Priorities - Plan Completed
+      - Issue Capture - Synthesis Completed
+    match:
+      - "Civic Panel (Milestone Reached|Membership Changed|Ready)"
