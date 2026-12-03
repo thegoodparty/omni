@@ -3,7 +3,7 @@ title: A new eval case is stable after ten ties, possible regressions included
 status: active
 decided_by: [dealvz]
 date: 2026-12-03
-code: ['#PR']
+code: ['#4242']
 scope:
   - packages/judge/src/stability/**
   - .github/workflows/judge-case-stability.yml
