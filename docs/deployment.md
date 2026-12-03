@@ -252,15 +252,18 @@ the lock, then "Re-run failed jobs". The rules are in
 The stages:
 
 1. **`await-checks`.** Waits for this commit's per-service check workflows
-   (gp-api, gp-webapp, gp-admin, candidate-sites, gp-ai) to go green on dev. A
-   red check stops the train
-   for that SHA; a later merge forms the next train. When `main` has already
-   moved past the SHA, the run first waits for the newer commit's runs of the
-   red checks. If they all pass there, the run cancels itself instead of
-   failing, because the newer commit fixed the problem and a merge burst
-   should not raise a false alert. If any fails there too, the run fails.
-   The cancel happens before any deploy starts, so it cannot strand a Pulumi
-   lock.
+   (gp-api, gp-webapp, gp-admin, candidate-sites, gp-ai) to pass on a `main`
+   push. If the per-workflow listing is empty or unreadable, the gate finds run
+   IDs through the commit's check runs. It reads each linked workflow run
+   directly to verify its path, push event, branch, SHA and result. The gate
+   reports workflows it cannot confirm separately from workflows still running.
+   Either state stops the release if it lasts until the deadline.
+
+   A failed workflow stops the train for that SHA. For push-triggered releases,
+   if `main` has moved ahead and its tip has a newer release run, the gate
+   waits for the failed workflows to finish on that tip. It cancels only if
+   those workflows pass there. This happens before any deploy starts, so it
+   cannot strand a Pulumi lock.
 2. **Dev stage.** Deploys every service to dev at the SHA (backends build +
    push the SHA-tagged image then Pulumi/Terraform apply; frontends deploy to
    Vercel and alias `dev.goodparty.org`).
