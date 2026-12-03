@@ -435,9 +435,7 @@ describe('phone banking routes', () => {
         orgHeaders(),
       )
       expect(third.status).toBe(400)
-      expect(third.data.message).toContain(
-        'already in a previous phone banking campaign',
-      )
+      expect(third.data.message).toContain('already on an earlier call list')
     })
 
     it('prior batches on a different filter exclude nobody', async () => {
@@ -640,9 +638,7 @@ describe('phone banking routes', () => {
         orgHeaders(),
       )
       expect(res.status).toBe(400)
-      expect(res.data.message).toContain(
-        'already in a previous phone banking campaign',
-      )
+      expect(res.data.message).toContain('already on an earlier call list')
     })
 
     it('a full collision with usable people still dropped 400s as retryable, not exhausted', async () => {
@@ -703,7 +699,7 @@ describe('phone banking routes', () => {
         orgHeaders(),
       )
       expect(res.status).toBe(400)
-      expect(res.data.message).toContain('try again to get the next batch')
+      expect(res.data.message).toContain('Try again to get the next batch')
     })
 
     it('a prior-batch person whose number got suppressed 400s as empty, not exhausted', async () => {

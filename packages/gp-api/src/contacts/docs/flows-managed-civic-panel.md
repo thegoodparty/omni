@@ -33,14 +33,17 @@ and its Review the invite opens it again; that flow is where they are shown
 and edited. The body is the official's full name, office and place, and it
 never names the civic panel; "Reply JOIN to share your perspectives." and
 "Reply STOP to opt out." follow as one block. There is no checkbox: Set up my
-civic panel is the approval (POST, with contracts'
-`MANAGED_CIVIC_PANEL_CONSENT_VERSION`), right under one line: "By continuing,
-you agree to GoodParty texting this invite to <place> residents in your name."
+civic panel, on the flow's second step after the official picks when the
+first invites go out, is the approval (POST, with contracts'
+`MANAGED_CIVIC_PANEL_CONSENT_VERSION` and `firstSendDate`), right under one
+line: "By continuing, you agree to GoodParty texting this invite to <place>
+residents in your name."
 The flow's
 close sends a hidden `MANAGED_CIVIC_PANEL_SET_UP_MESSAGE` or
 `MANAGED_CIVIC_PANEL_BACKED_OUT_MESSAGE`; on set up the agent reads
-`read_managed_panel` (status, members, goal, the first send date,
-`nextManagedSendDate` from the approval, and the week it should be
+`read_managed_panel` (status, members, goal, the first send date (the
+day the official chose, or `nextManagedSendDate` from the approval when
+they chose none), and the week it should be
 ready, two weeks of waves later) and shows `present_managed_panel`.
 Until the first wave sends, `read_managed_panel` also returns `headsUp`
 (the Chief of Staff only, which passes the official's name): contracts'
@@ -97,8 +100,10 @@ or another kind of outreach; the priority page shows it under the read
 webapp's `priorities/[priorityId]/AGENTS.md`. The civic panel page's rail shows
 `ManagedPanelControls` (the Invites card): the status, the next send day
 and ready week while building, Pause while building and Resume while
-paused, each the `PATCH` below. The webapp never sends `stop`; the route
-keeps it, and a stopped enrollment still reads and re-approves as below.
+paused, each the `PATCH` below. Nothing stops a panel any more: a panel
+stopped before that, with a wave already sent and no free send still
+pending, was moved to `paused` so it can resume; any other stopped panel
+still reads and re-approves as below.
 
 `ManagedCivicPanel` is one row per office (`organizationSlug` unique), kept
 when stopped so `freeTextsUsed` still counts against `freeTextCap` (15,000)
@@ -153,11 +158,18 @@ panel route: 404 with the flag off, 400 for a non-`eo-` org.
   day), else null, and
   `firstSendDate` / `readyWeekOf` (yyyy-MM-dd, `managedPanelSchedule` in
   `utils/managedPanelSchedule.util.ts`): wave 1's own send date once it has
-  one (so a wave dated under an earlier rule keeps its day), else
-  `nextManagedSendDate` from the approval, and the Monday of the week two
+  one (so a wave dated under an earlier rule keeps its day, unless it is
+  before the chosen day, as a wave from before a stop is), else the day
+  the official chose, else `nextManagedSendDate` from the approval, and
+  the Monday of the week two
   weeks of waves later, the same days `read_managed_panel` and the priority
   flow tell the official.
-- `POST { inviteMessage, consentVersion }` approves. The invite must carry
+- `POST { inviteMessage, consentVersion, firstSendDate? }` approves. The
+  first send date (`assertManagedFirstSendDateAllowed`: tomorrow at the
+  earliest, at most 30 days out, never a weekend, 400 otherwise) is stored
+  on the enrollment; with none the first wave takes the two-day lead.
+  `docs/adr/2026-11-17-managed-panel-first-wave-on-the-chosen-day.md`.
+  The invite must carry
   a JOIN line (the current `CIVIC_PANEL_JOIN_LINE`, "Reply JOIN to share
   your perspectives.", or an earlier civic panel wording a draft may
   already hold, never a citizens' panel one), no LEAVE line, and pass
@@ -170,8 +182,8 @@ panel route: 404 with the flag off, 400 for a non-`eo-` org.
   Constituents section and the cards never count to a different goal
   than the one that turns the civic panel ready. Idempotent per office: an enrollment that is not
   stopped comes back unchanged; a stopped one is approved again in place.
-- `PATCH { action }`: `pause` from building, `resume` from paused, `stop`
-  from building, paused, ready or exhausted. Anything else is a 409; no enrollment is a 404. Each write is conditional on the status it leaves from.
+- `PATCH { action }`: `pause` from building, `resume` from paused.
+  Anything else is a 409; no enrollment is a 404; any other action is a 400. Each write is conditional on the status it leaves from.
   A 409 means the status moved since the page loaded, so the Invites card
   reads the enrollment again and redraws instead of offering Try again.
 
@@ -204,7 +216,10 @@ drawing nothing, `goal_reached`, `out_of_free_texts`, `not_building`, or
 `exhausted` when nobody is left to text. A wave goes out on
 `nextManagedSendDate(now)` (`outreach/services/outreachServeSmsCreate.service.ts`):
 two days out (`MANAGED_SEND_LEAD_DAYS`), a Saturday or Sunday moved to the
-Monday. That is a shorter lead than other Serve texts get, so the wave path
+Monday. The exception is the official's chosen first send date: the job
+draws nothing until the day before it (`managedStartIsLater`), and while it
+is still ahead (`managedStartDate`) a wave goes out on it, an agent wave at
+11am local that day (`agentSendSlotOn`). That is a shorter lead than other Serve texts get, so the wave path
 does not call `assertServeSmsSendDateAllowed`.
 
 **The wave job** (`src/managedPanelWaves/`, `ManagedPanelWaveJobService`,
@@ -278,12 +293,26 @@ changes: the send date is the next 11am slot in the office state's zone
 no `assertServeSmsSendDateAllowed`. `claimFree` carries
 `{ mode, sendAt, timeZone }` on the `outreachTextSend` job, and the
 sender records the `OutreachTextHandoff` row from it. The wave is marked
-sent with `replyWindowEndsAt` left null until the replies arrive (below). A sent wave with a null window waits while its hand-off row
-is not yet `replies_submitted`, or, with no row, while its send has not left
-`pending` / `in_progress`; a manual wave
-always has a window, so a null one with neither closes as before. A wave
-already handed off keeps its choice: it is an agent wave if the row exists,
-whatever the flag says now.
+sent with `replyWindowEndsAt` left null until the replies arrive (below). A
+null window on a wave with a hand-off row is dated from that row's own `sendAt`
+plus `MANAGED_WAVE_REPLY_HOURS`, so the stall notice (two days past it, daily)
+and the five-day close reach an agent wave the same way they reach a manual
+one, and a wave the swarm never reported cannot hold the panel open for good.
+Before the row exists the step just waits: while the send has not left
+`pending` / `in_progress`, or until the replies land. A manual wave always has
+a window, so a null one with neither closes as before. A wave already handed
+off keeps its choice: it is an agent wave if the row exists, whatever the flag
+says now.
+
+**Api-handled waves.** The `api_shadow` and `api_auto` variants take the same
+send step, with `handler: api` on `agentHandoff` and so on the hand-off row.
+They are gated by `S2W_PANEL_WAVE_API_ENABLED` until the Scale to Win sweep
+ships (`src/managedPanelWaves/AGENTS.md`); off the gate they stay manual. The
+Slack post still goes out as the audit trail, with `handler: api`, no
+`repliesKey`, and a note that gp-api is building the wave. The browser runner
+never builds an api wave; it only exports replies at `sendAt` + 48 hours, once
+Scale to Win shows the campaign as sent. Decision:
+`docs/adr/2026-11-23-panel-waves-send-through-the-scale-to-win-api.md`.
 
 **Agent replies.** The swarm uploads its Scale to Win export to
 `agent-replies/<outreachId>.csv` in the tevyn bucket. S3 emits an EventBridge
@@ -291,13 +320,16 @@ event, a rule on dev and prod turns it into a `panelRepliesUploaded` message on
 the main queue, and the consumer forwards it to the `panelRepliesUploaded`
 pg-boss job, which calls `OutreachPanelRepliesService`
 (`outreach/services/outreachPanelReplies.service.ts`). It completes without writing
-a key that is not that shape or an outreach with no `agent` hand-off row.
+a key that is not that shape or an outreach with no `agent` or `api` hand-off row.
 Otherwise it ingests the inbound rows (`sourceLabel` `delegate_swarm_agent`),
 opens the reply window (`openAgentReplyWindow`, shared with the staff results
 upload below): `replyWindowEndsAt` becomes the earliest outbound row's time plus
 48 hours (the wave's `sentAt` when the export has no outbound rows) with a
-`replyWindowEndsAt: null` CAS, and Wave Sent (`handoff: 'agent'`) fires only
-when that CAS won. It then stamps the hand-off `replies_submitted`. A reply export that
+`replyWindowEndsAt: null` CAS, and Wave Sent (`handoff` the row's handler;
+an api wave adds `loadedCount` and `removedCount`) fires only when that CAS
+won. An api wave's window is normally dated earlier, by the Scale to Win
+sweep when it sees the campaign's send begin (outreach `docs/services.md`),
+so its export moves no window and fires nothing. It then stamps the hand-off `replies_submitted`. A reply export that
 matches nobody posts once to `#bot-tevyn-api`, with the outreach id only. It
 never calls `claimFree`; the wave job closes the wave once the window has
 passed. A redelivery or re-upload changes nothing. Decision:
@@ -307,7 +339,7 @@ passed. A redelivery or re-upload changes nothing. Decision:
 send with `managedPanelWaveId` stamps the wave's `repliesUploadedAt` (first
 upload only; a wave nobody answered takes a file of only its outbound rows,
 which any other send refuses as having no usable rows), sets its `OutreachTextHandoff` row to `replies_submitted`,
-only from `queued`, and for an agent wave opens the reply window the same way
+only from `queued`, and for an agent or api wave opens the reply window the same way
 the S3 path does (from the file's earliest outbound row), so Wave Sent fires
 once whichever path delivers first and the other changes nothing. It does not step the panel, because no request may reach
 `claimFree`: the wave job closes the wave on its next run (an agent wave's

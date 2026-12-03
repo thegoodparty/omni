@@ -916,37 +916,7 @@ describe('evaluation error handling', () => {
       'gp-api-fleet-down',
       'ses-bounce-rate',
       'ses-complaint-rate',
-      'gp-ai-slack-notifier-failing',
     ])
-  })
-})
-
-describe('gp-ai-slack-notifier-failing', () => {
-  const alert = GLOBAL_ALERTS.find(
-    (a) => a.slug === 'gp-ai-slack-notifier-failing',
-  )
-
-  it('is registered', () => {
-    expect(alert).toBeDefined()
-  })
-
-  it('counts the notifier Lambda errors, not every Lambda in the account', () => {
-    const model = JSON.parse(alertQueryModel(alert!, 'prod'))
-    expect(model).toMatchObject({
-      namespace: 'AWS/Lambda',
-      metricName: 'Errors',
-      dimensions: { FunctionName: ['shared-slack-notifier'] },
-      statistic: 'Sum',
-    })
-  })
-
-  it('fires on the latest delivery attempt failing', () => {
-    expect(alert?.threshold).toBe(0)
-    expect(alert?.for).toBe('0m')
-  })
-
-  it('looks back past the longest quiet spell between deliveries', () => {
-    expect(alert?.timeRangeSeconds).toBe(7 * 24 * 60 * 60)
   })
 })
 
@@ -1045,6 +1015,36 @@ describe('win-domain-email-forwarding-rejected', () => {
     expect(alert?.expr).toContain(
       '|= "Forward Email rejected email forwarding setup; not retrying"',
     )
+  })
+})
+
+// A refused registrar order answers 409, which the route rule ignores on
+// purpose, so this line is the only report of a declined charge on our own
+// Vercel account (ENG-11775).
+describe('win-domain-registrar-order-rejected', () => {
+  const alert = GLOBAL_ALERTS.find(
+    (a) => a.slug === 'win-domain-registrar-order-rejected',
+  )
+
+  it('pages on the refusal line completeDomainRegistration logs', () => {
+    expect(alert?.threshold).toBe(0)
+    expect(alert?.expr).toContain(
+      '|= "Domain registrar rejected the purchase order; not retryable"',
+    )
+  })
+
+  it('promises the reader the window it actually queried', () => {
+    expect(promisedSeconds(alert!.message)).toEqual(
+      widestRangeSeconds(alert!.expr),
+    )
+  })
+
+  // The paid checkout path charges the candidate before it places the order,
+  // so a refusal there strands a charge (ENG-11775 review).
+  it('tells on-call that a paid refusal left the candidate charged', () => {
+    const message = alert!.message
+    expect(message).toContain('`paid`')
+    expect(message).toContain('refund')
   })
 })
 

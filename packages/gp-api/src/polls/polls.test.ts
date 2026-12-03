@@ -1,6 +1,7 @@
 import { StatsResponse } from '@/contacts/contacts.types'
 import { ContactsService } from '@/contacts/services/contacts.service'
 import { useTestService } from '@/test-service'
+import { S3Service } from '@/vendors/aws/services/s3.service'
 import { Poll } from '../generated/prisma'
 import { v7 as uuidv7 } from 'uuid'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -338,6 +339,29 @@ describe('GET /polls/:pollId/download-responses', () => {
     expect(result.status).toBe(200)
     const body = Buffer.from(result.data as ArrayBuffer).toString('utf-8')
     expect(body).toBe('\uFEFFEmpty Poll\nmessage_content,associated_clusters\n')
+  })
+})
+
+describe('POST /polls/image-upload-url', () => {
+  it('gives every upload its own key, even under the same file name', async () => {
+    const signed = vi
+      .spyOn(service.app.get(S3Service), 'getSignedUrlForUpload')
+      .mockResolvedValue('https://signed.example')
+    const request = () =>
+      service.client.post(
+        '/v1/polls/image-upload-url',
+        { fileName: 'profile-photo.jpeg', contentType: 'image/jpeg' },
+        { headers: { 'x-organization-slug': eoOrgSlug } },
+      )
+
+    const first = await request()
+    const second = await request()
+
+    expect(first.status).toBe(201)
+    const keys = signed.mock.calls.map(([, key]) => key)
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).not.toBe(keys[1])
+    expect(first.data.publicUrl).not.toBe(second.data.publicUrl)
   })
 })
 

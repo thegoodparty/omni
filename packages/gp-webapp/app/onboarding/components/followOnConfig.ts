@@ -35,7 +35,7 @@ export const FOLLOW_ON_STEPS: NonEmptyArray<OnboardingStepConfig> = [
     // for a returning candidate starting a follow-on campaign.
     title: "Let's set up your new campaign",
     description:
-      "We'll reuse what we can from your record and build a fresh plan for this race.",
+      "We'll reuse what we can from your record and build a fresh plan for this campaign.",
   },
   ...laterStepsWithoutStory.map((step) => {
     if (step.id === 'office-selection') {

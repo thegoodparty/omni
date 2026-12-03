@@ -36,6 +36,12 @@ const {
   }
 })
 
+// The per-campaign flag decides the checkout; the plan checkout has its own
+// spec (PlanPaymentStep.test.tsx), so this file pins the legacy side.
+vi.mock('app/shared/experiments/winPerCampaignPricingFlag', () => ({
+  useWinPerCampaignPricingFlag: () => ({ ready: true, enabled: false }),
+}))
+
 vi.mock('./ProUpgradeWizard', () => ({
   useProUpgradeWizard: vi.fn(),
 }))
@@ -86,7 +92,6 @@ describe('PaymentStep', () => {
     confirmMock.mockResolvedValue({ type: 'success' })
     mockUseProUpgradeWizard.mockReturnValue({
       currentStep: 'payment',
-      purchaseOnly: false,
       channel: null,
       goToStep,
       goToNextStep: vi.fn(),
@@ -129,7 +134,9 @@ describe('PaymentStep', () => {
     ).toBeInTheDocument()
 
     expect(requestBody?.embedded).toBe(true)
-    expect(requestBody?.returnUrl).toMatch(/\/dashboard\/pro-upgrade\/success$/)
+    expect(requestBody?.returnUrl).toBe(
+      `${window.location.origin}/dashboard/pro-upgrade/success`,
+    )
 
     // Order summary reads the live amount from the session, not a hardcode.
     expect(screen.getByText('Pro subscription')).toBeInTheDocument()
@@ -137,6 +144,7 @@ describe('PaymentStep', () => {
 
     expect(trackEventMock).toHaveBeenCalledWith(
       EVENTS.ProUpgrade.Compliance.PaymentViewed,
+      { plan: 'free' },
     )
   })
 
@@ -242,7 +250,6 @@ describe('PaymentStep', () => {
     const launchFrom = (channel: 'sms' | 'robocall' | null) =>
       mockUseProUpgradeWizard.mockReturnValue({
         currentStep: 'payment',
-        purchaseOnly: true,
         channel,
         goToStep,
         goToNextStep: vi.fn(),

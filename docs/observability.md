@@ -218,6 +218,46 @@ Slack notifications, Faro payloads, SQS payloads, HTTP responses — is not
 redacted, so don't hand a serialized Axios error (its `config.headers` carries
 the credential) to those paths.
 
+## Chat and agent runs (Grafana Agent Observability)
+
+https://goodparty.grafana.net/a/grafana-agento11y-app
+
+Every chat turn's model calls and tool calls appear as generations in Agent
+Observability, grouped by conversation and labelled with the chat scope the
+caller declares (`chief_of_staff`, `campaign_assistant`, `ordinance_flow`,
+`priority_flow`), or `chat` when it declares none. Briefing chat declares no
+scope (scope also decides attachment injection and which product a citation is
+attributed to), so its route names its agent on the turn instead and appears as
+`briefing_annotation`. Its **Conversations** view answers what a
+single turn did — which tools ran, in what order, what each model call cost —
+without a Tempo query.
+
+Spans reach it through the same OTel exporter as everything else. What gets
+them in is `agentTrace.ts`, which stamps `agento11y.record`,
+`gen_ai.conversation.id` and `gen_ai.agent.name` on the AI SDK's spans and names
+each one's operation. It is set only on a chat turn; a background model call or
+a non-chat LLM call is a plain Tempo trace.
+
+Prompt and reply text are **not** recorded (`recordInputs` and `recordOutputs`
+are off in `llm.service.ts`), because prompts here carry voter and campaign
+data. A span shows the model, the token counts, the finish reason and the tool
+names — never a message body, tool arguments or a tool result. Don't turn those
+on to debug a prompt; use the Braintrust trace or the stored `AgentMessage` rows.
+
+Background agents (`packages/gp-api/src/agents`) reach the same app on their own
+path: `agentRunSpanProcessor` stamps the run's id and agent on every span, so a
+run's `execute_tool <name>` spans answer whether that agent's tools worked. Each
+one reports a failure the standard OTel way, per the GenAI `gen_ai.execute_tool`
+span: status `ERROR` and `error.type` set to the tool's code (`rejected`,
+`timeout`, `no_scope`), `schema` or `no_data` for a refused `submitOutput`,
+`thrown` for a throw, `_OTHER` when there is no clean code. A tool that worked
+sets neither, so its span reads `UNSET`. `error.type` is a code only, never a
+URL, SQL or message text; see `src/agents/AGENTS.md` § Observability.
+
+Grafana Cloud must have Agent Observability enabled on the stack before
+data appears. If the Conversations view is empty but Tempo has the spans, check
+that before the instrumentation.
+
 ## Front-end errors (Grafana Frontend Observability)
 
 gp-webapp's browser errors go to Grafana Cloud Frontend Observability through
@@ -234,9 +274,17 @@ E2E or QA test user is signed in.
 - **Report an error.** Faro catches uncaught errors and unhandled
   rejections on its own. The `error.tsx` boundaries (`app/error.tsx`,
   `app/dashboard/error.tsx`, `app/global-error.tsx`) report what they catch,
-  and code that catches an error it still wants seen calls
+  except when a route boundary can retry a script chunk load. The root route
+  and dashboard boundaries log the retry as a warning and reload once per
+  route per tab in a minute. If loading fails again within that window, or
+  the browser cannot store the retry marker, they report the exception.
+  Code that catches an error it still wants seen calls
   `reportClientError` (`app/shared/observability/reportClientError.tsx`),
-  the one way to push an error to Faro.
+  the one way to push an error to Faro. A failure the browser raises about
+  something we asked it for, which no change of ours can prevent, is a log
+  line instead (`faro.api.pushLog`) so it stays queryable without reading as
+  an exception we shipped. For example, see the service worker registration
+  refusal in `app/shared/AppServiceWorker.tsx`.
 - **Find an error.** Grafana, Frontend, Frontend Apps, `gp-webapp-prod`,
   Errors. Stack traces are source-mapped when the build uploaded its maps
   (`scripts/upload-faro-sourcemaps.mjs`), and each error carries the user, the
@@ -277,8 +325,31 @@ E2E or QA test user is signed in.
 
   An error group is its type and message. Each firing carries them as
   `error_type` and `error_message`, which is what a ticket is deduplicated
-  on. Both rules drop network failures (`Failed to fetch`, `Load failed` and
-  the like) and errors thrown from browser-extension frames.
+  on. Both rules also drop network failures (`Failed to fetch`, `Load failed`
+  and the like), and — the filter that does most of the work — they count only
+  an exception with a stack frame in the bundle we shipped: a frame at
+  `/_next/static/…`, or at the `turbopack:///…` path Faro source-maps it to.
+
+  That one condition is why a browser-injected script cannot page a human. A
+  script the browser or an extension injects runs in the page's own context,
+  so its frame is the DOCUMENT URL with a synthetic line and column, not
+  `chrome-extension://`: on 2026-11-11 Brave's wallet injector on iOS threw
+  `window.ethereum.selectedAddress = undefined` 12 times in one session and
+  every event framed at `https://app.goodparty.org/dashboard:1:16`. The same
+  filter drops the redacted `Script error.` a cross-origin script produces, a
+  third-party tag runtime (Google Tag Manager's `gtag` failing to load), and
+  an exception with no stack at all. In the 7 days to 2026-11-11 those were 76
+  of the stream's 85 exception lines — 72 with no frame in our build and 4
+  network failures — so the 9 that reached a group were real app errors.
+
+  The cost: an error thrown by inline script in our own HTML has no chunk
+  frame and is dropped with them. gp-webapp's app code is all chunks.
+
+  They also drop a DOM `NotFoundError` whose message is the standard's "is not
+  a child of this node": `insertBefore` or `removeChild` failing because
+  something outside React moved a node under it, which on 2026-11-11 was Chrome
+  translating an English page for a `ko-KR` browser. The frame is react-dom, in
+  our bundle, so the frame filter keeps it; the message filter drops it.
 
 ## Debugging an incident with the MCPs
 

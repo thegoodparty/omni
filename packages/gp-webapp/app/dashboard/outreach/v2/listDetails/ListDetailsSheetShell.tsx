@@ -29,6 +29,8 @@ interface ListDetailsSheetShellProps {
   // still needs a plain string of its own.
   title: string
   header: ReactNode
+  // Controls about the whole record, beside the close button.
+  headerActions?: ReactNode
   children: ReactNode
   footer?: ReactNode
   // A caller whose confirm dialogs portal outside the drawer content needs
@@ -49,6 +51,7 @@ export const ListDetailsSheetShell = ({
   onOpenChange,
   title,
   header,
+  headerActions,
   children,
   footer,
   onInteractOutside,
@@ -82,10 +85,13 @@ export const ListDetailsSheetShell = ({
       <div className="border-b border-border px-4 pt-6 pb-4 lg:px-6 lg:pt-14">
         <div className="mx-auto flex w-full max-w-[608px] items-start justify-between gap-2">
           {header}
-          <DrawerClose className="inline-flex size-10 shrink-0 items-center justify-center rounded-full opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-primary-focus focus-visible:outline-none">
-            <XMarkIcon className="size-4" />
-            <span className="sr-only">Close</span>
-          </DrawerClose>
+          <div className="flex shrink-0 items-center gap-1">
+            {headerActions}
+            <DrawerClose className="inline-flex size-10 shrink-0 items-center justify-center rounded-full opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-primary-focus focus-visible:outline-none">
+              <XMarkIcon className="size-4" />
+              <span className="sr-only">Close</span>
+            </DrawerClose>
+          </div>
         </div>
       </div>
       {/* `pt-6` to match the bottom: the body opens directly under the

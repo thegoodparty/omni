@@ -104,8 +104,8 @@ persisted in normalized Postgres tables.
 that reads real runs' artifacts and traces out of S3 and gates prompt changes — a
 mechanical performance gate that can block, and an LLM-as-judge quality rubric that
 only advises. Across both kinds, the **Universal Judge** compares a PR's branch
-with its base for any registered agent: comment `/judge` on a PR. How to ask and how
-to read the verdict: `packages/gp-api/src/chats/evals/judge/README.md`.
+with its base for any registered agent: comment `/judge-eval <suites>` on a PR. How
+to ask and how to read the verdict: `docs/agent-evals.md`.
 
 ## Glossary
 
@@ -133,5 +133,6 @@ to read the verdict: `packages/gp-api/src/chats/evals/judge/README.md`.
 | Understanding / changing a background agent             | [`cap-background-agents.md`](cap-background-agents.md)                                       |
 | Understanding / changing an interactive chat            | [`cap-interactive-agents.md`](cap-interactive-agents.md)                                     |
 | The gp-api transport layer for runs                     | `packages/gp-api/src/agentExperiments/AGENTS.md`                                             |
+| Agents that run inside gp-api, not the PMF Engine       | `packages/gp-api/src/agents/AGENTS.md`                                                       |
 | Writing/running an eval, changing a prompt safely       | `packages/runbooks/books/pmf-eval-system.md`                                                 |
 | The agent runtime, broker, dispatch internals           | `packages/gp-ai/pmf_engine/control_plane/README.md`, `packages/gp-ai/broker/ARCHITECTURE.md` |
