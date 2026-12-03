@@ -205,7 +205,6 @@ export const useDraftGate = ({
     }
     const { draft, conflictId } = result
     if (draft) {
-      trackEvent(EVENTS.Outreach.Draft.Saved, { channel })
       // The campaign now exists and has reached nobody — which is exactly
       // what Campaign Created reports. Fired once, here, for a gated
       // candidate; the Pro path reports it off the pending_payment draft
