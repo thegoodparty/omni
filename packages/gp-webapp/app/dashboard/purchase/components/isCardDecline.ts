@@ -35,3 +35,19 @@ export const isCardDecline = (error: StripeFailure): boolean =>
   error.code === 'paymentFailed' ||
   (typeof error.code === 'string' && CARD_DECLINE_CODES.has(error.code)) ||
   typeof error.decline_code === 'string'
+
+/**
+ * Whether a Stripe confirm failure is one Stripe wrote for the buyer to act on,
+ * rather than something wrong with our integration.
+ *
+ * The embedded checkout contract declares exactly one failure code,
+ * `paymentFailed`, for an attempt the bank refused. Every other failure is the
+ * `AnyBuyerError` shape — `{message, code: null}` — a field the buyer mistyped
+ * or a condition Stripe words for them (@stripe/stripe-js `checkout.d.ts`). A
+ * null or absent code is therefore the buyer-facing branch, not a defect of
+ * ours. Keyed on the shape and never on `message`: Stripe owns that string and
+ * can reword it without telling us, and a classifier keyed on it would silently
+ * start paging on a typo again (ENG-11836).
+ */
+export const isBuyerFacingFailure = (error: StripeFailure): boolean =>
+  isCardDecline(error) || error.code === null || error.code === undefined
