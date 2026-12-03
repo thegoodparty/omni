@@ -1,8 +1,6 @@
 name: Analytics guard
 
-# DATA-2432. No path filters: this becomes a required check, and a required job that a
-# path filter skips leaves every unrelated PR waiting on it forever. The job decides
-# inside itself what to run.
+# Keep the existing required guard until the default-branch intent check is verified.
 on:
   pull_request:
 
@@ -13,7 +11,6 @@ concurrency:
   group: analytics-guard-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
-# Rollout and alert routing for the required check.
 env:
   # block | warn | off
   GOVERNANCE_GUARD_MODE: block
@@ -35,7 +32,7 @@ jobs:
       - name: Check for Analytics Governance Changes
         id: changes
         run: |
-          if ! git diff --quiet HEAD^1 HEAD -- 'scripts/analytics-event-diff*' scripts/analytics-governance packages/runbooks/scripts/python/monitored_events.yaml packages/runbooks/scripts/python/instrumentation_data/sem package.json package-lock.json .nvmrc .claude/hooks/analytics-guard-check.sh .github/workflows/analytics-guard.yml .github/workflows/analytics-approval.yml; then
+          if ! git diff --quiet HEAD^1 HEAD -- 'scripts/analytics-event-diff*' scripts/analytics-governance docs/analytics-intents packages/runbooks/scripts/python/monitored_events.yaml packages/runbooks/scripts/python/instrumentation_data/sem package.json package-lock.json .nvmrc .claude/hooks/analytics-guard-check.sh .github/workflows/analytics-guard.yml .github/workflows/analytics-guard-target.yml .github/workflows/analytics-approval.yml .github/workflows/analytics-approval-target.yml; then
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -112,8 +109,17 @@ jobs:
             cd "$RUNNER_TEMP/analytics-guard"
           fi
           npm ci --workspaces=false --ignore-scripts
+          # Only the guard that will actually run can be asked for a trusted policy base,
+          # and this greps the same file the next line executes: the base branch's copy
+          # when it has one, otherwise the PR's own. The PR that adds the flag to a base
+          # branch that lacks it would otherwise fail on an argument the old guard rejects.
+          policy=()
+          if grep -q -e '--policy-base' scripts/analytics-governance/governance-guard.ts; then
+            policy=(--policy-base "$BASE_SHA")
+          fi
           code=0
           npx --no-install tsx scripts/analytics-governance/governance-guard.ts check --base "$base" --head "$HEAD_SHA" \
+            "${policy[@]}" \
             --markdown "$RUNNER_TEMP/guard.md" --summary "$RUNNER_TEMP/guard-full.md" \
             --json "$RUNNER_TEMP/guard.json" || code=$?
           # Normalise. Only 0 (clean) and a 2 that guard.json itself confirms as a real

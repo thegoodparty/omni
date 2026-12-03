@@ -96,7 +96,7 @@ def load_dismissals(path: Path) -> list[dict]:
     doc = yaml.safe_load(path.read_text()) or {}
     return [
         row for row in (doc.get("dismissed") or [])
-        if isinstance(row, Mapping) and row.get("event") and row.get("metric")
+        if isinstance(row, Mapping) and row.get("event") and row.get("metric") and not row.get("intent_file")
     ]
 
 
@@ -108,7 +108,9 @@ _INTENT_ACTIONS = {
 }
 
 
-def intent_findings(watchlist_path: Path, anchors: Mapping[str, Sequence[Any]]) -> list[dict]:
+def intent_findings(
+    watchlist_path: Path, anchors: Mapping[str, Sequence[Any]], *, intent_dir: Path | None = None,
+) -> list[dict]:
     """Intent rows written to clear a pre-merge guard block (DATA-2432). Each is a decision
     already taken in omni that the semantic layer has not caught up with, which is case 2.
     Once the metric stops watching the event (no leg, or only a historical one, which the
@@ -125,21 +127,47 @@ def intent_findings(watchlist_path: Path, anchors: Mapping[str, Sequence[Any]]) 
     if not path.exists():
         return []
     doc = yaml.safe_load(path.read_text()) or {}
+    rows = [(row, None) for row in doc.get("intents") or []]
+    file_dismissals = {
+        (row.get("intent_file"), row.get("metric"), row.get("event"))
+        for row in doc.get("dismissed") or []
+        if isinstance(row, Mapping) and row.get("intent_file")
+    }
+    if intent_dir is not None:
+        for record_path in sorted(intent_dir.glob("*.yaml")):
+            if record_path.is_symlink() or not record_path.is_file():
+                continue
+            record = yaml.safe_load(record_path.read_text())
+            if not isinstance(record, Mapping) or record.get("intent") not in _INTENT_ACTIONS:
+                continue
+            metrics = record.get("metrics") or [record.get("metric")]
+            rows.extend(({**record, "metric": metric}, record_path.name) for metric in metrics)
     out = []
-    for row in doc.get("intents") or []:
+    for row, record_name in rows:
         if not isinstance(row, Mapping) or not row.get("metric") or row.get("intent") == "moved":
             continue
         metric, event = str(row.get("metric")), str(row.get("event"))
-        watched = {leg.event for leg in anchors.get(metric, []) if leg.watched}
-        if anchors and event not in watched:
+        watched = [leg for leg in anchors.get(metric, []) if leg.watched and leg.event == event]
+        if record_name is not None:
+            if (record_name, metric, event) in file_dismissals or row.get("intent") == "not_a_change":
+                continue
+            paths = {leg.path for leg in watched if leg.path}
+            if row.get("intent") == "relocated" and (not paths or row.get("route") in paths):
+                continue
+        if not watched:
+            if record_name is not None:
+                continue
             out.append(_finding(1, "intent_row_resolved", metric=metric, event_key=event,
                                 headline=f"'{metric}' no longer watches {event}, so its intent row in "
                                          "monitored_events.yaml has done its job here. Queue F syncs it to Govern, then clears it."))
             continue
         action = _INTENT_ACTIONS.get(str(row.get("intent")), "review").format(
             successor=row.get("successor"), route=row.get("route"))
+        evidence = dict(row)
+        if record_name is not None:
+            evidence["intent_file"] = record_name
         out.append(_finding(2, "declared_leg_changed_by_pr", metric=metric, event_key=event,
-                            suggested=str(row.get("successor") or ""), evidence=dict(row),
+                            suggested=str(row.get("successor") or ""), evidence=evidence,
                             headline=f"A PR changed {event}, which '{metric}' counts: "
                                      f"{row.get('intent')}, \"{row.get('reason')}\" ({row.get('date')}). "
                                      f"Draft the anchored_on change: {action}."))

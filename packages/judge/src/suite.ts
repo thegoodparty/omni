@@ -25,11 +25,6 @@ export type SuiteProfile = {
   // id is what gives the org a district; an unbound office resolves no district
   // and every district-scoped agent read comes back unavailable.
   positionId?: string
-  // serve: the office name used instead of a bound position.
-  // win: the office name shown over the race's position, which stays bound,
-  // so the district and its voter data are still the race's. For a suite whose
-  // record names a place that is not the race's: without it the agent reads
-  // the race's real office beside the record's.
   positionName?: string
   termStartDate?: string
   termEndDate?: string

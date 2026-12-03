@@ -1,71 +1,199 @@
-name: Analytics approval prototype
+name: Analytics approval (trusted)
 
-run-name: 'Analytics approval prototype #${{ github.event.pull_request.number }} ${{ github.event.pull_request.head.sha }}'
+run-name: 'Analytics approval #${{ github.event.pull_request.number }} ${{ github.event.pull_request.head.sha }}'
 
+# GitHub reads this workflow and its evaluator from main. The approval job never checks
+# out or executes PR code; Git objects and GitHub reviews are inputs to the decision.
+# Required check names remain global to the Actions app, not pinned to this file.
 on:
   pull_request_target:
     branches: [main]
-    types: [opened, reopened, synchronize]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
   workflow_run:
+    # The PR's own unprivileged 'Analytics approval' workflow is only a signal that a review
+    # landed. This job reruns the check for the PR's current commit and reads the reviews
+    # itself; nothing from that run, and no artifact it uploads, is used for the decision.
     workflows: [Analytics approval]
     types: [completed]
 
 permissions: {}
 
+concurrency:
+  # Keyed by head SHA, so a rerun of an older commit cannot cancel the run for the live one.
+  group: analytics-approval-trusted-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha || github.event.workflow_run.id }}
+  cancel-in-progress: true
+
 jobs:
   approval:
-    name: Analytics Approval Prototype
-    if: github.event_name == 'pull_request_target' && github.event.pull_request.number == 4237
+    name: Analytics Approval
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
     env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
-      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
       ANALYTICS_APPROVERS: ${{ vars.ANALYTICS_APPROVERS }}
+    outputs:
+      decision: ${{ steps.decision.outputs.decision }}
+      pending: ${{ steps.decision.outputs.pending }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
-      - name: Run the Main Branch Evaluator
+      - name: Check Analytics Approval
         env:
           GH_TOKEN: ${{ github.token }}
+          ANALYTICS_APPROVAL_REPORT: ${{ runner.temp }}/analytics-approval.json
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
-          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
           npm ci --workspaces=false --ignore-scripts --no-audit
           npm exec --no -- tsx scripts/analytics-governance/check-analytics-approval.ts
+      # The decision as data, so a separate step or job (a Slack notice, say) can read it
+      # without re-deriving it: needs.approval.outputs.decision is
+      # {"required":bool,"approved":bool,"events":[...],"metrics":[...]}; `pending` is true
+      # only when a review is what is missing. Both are empty when the check errored.
+      - name: Publish the decision
+        id: decision
+        if: always()
+        env:
+          ANALYTICS_APPROVAL_REPORT: ${{ runner.temp }}/analytics-approval.json
+        run: |
+          set -euo pipefail
+          if [ -f "$ANALYTICS_APPROVAL_REPORT" ]; then
+            jq -e 'type == "object"' "$ANALYTICS_APPROVAL_REPORT" > /dev/null
+            echo "decision=$(jq -c . "$ANALYTICS_APPROVAL_REPORT")" >> "$GITHUB_OUTPUT"
+            echo "pending=$(jq -r '.required and (.approved | not)' "$ANALYTICS_APPROVAL_REPORT")" >> "$GITHUB_OUTPUT"
+            jq . "$ANALYTICS_APPROVAL_REPORT" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'The check did not reach a decision.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  notify:
+    name: Notify Analytics Approvers
+    needs: approval
+    if: ${{ !cancelled() && needs.approval.outputs.pending == 'true' && vars.ANALYTICS_APPROVAL_SLACK_CHANNEL != '' }}
+    concurrency:
+      group: analytics-approval-slack-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Notify Once for This PR
+        env:
+          APPROVAL_DECISION: ${{ needs.approval.outputs.decision }}
+          ANALYTICS_APPROVAL_REPORT: ${{ runner.temp }}/analytics-approval.json
+          ANALYTICS_APPROVAL_SLACK_CHANNEL: ${{ vars.ANALYTICS_APPROVAL_SLACK_CHANNEL }}
+          ANALYTICS_APPROVAL_SLACK_USERS: ${{ vars.ANALYTICS_APPROVAL_SLACK_USERS }}
+          ANALYTICS_APPROVERS: ${{ vars.ANALYTICS_APPROVERS }}
+          SLACK_APP_BOT_TOKEN: ${{ secrets.SLACK_APP_BOT_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s\n' "$APPROVAL_DECISION" > "$ANALYTICS_APPROVAL_REPORT"
+          node scripts/analytics-governance/notify-analytics-approval.ts
 
   refresh:
-    name: Refresh Analytics Approval Prototype
+    name: Refresh Analytics Approval
+    # A review is the only thing this relays, and it relays unconditionally: a cancelled or
+    # failed signal run still means a review landed, and the cost of one extra rerun is far
+    # below the cost of a review nobody acted on.
     if: >-
-      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request_review' &&
-      github.event.workflow_run.head_branch == 'analytics-approval-rollout-test'
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request_review'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 15
     permissions:
       actions: write
       pull-requests: read
     steps:
-      - name: Rerun the Main Branch Check for the Current Commit
+      - name: Rerun the Check for the PR's Current Commit
         env:
           GH_TOKEN: ${{ github.token }}
-          REVIEW_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/4237" --jq 'select(.state == "open") | .head.sha')
-          [ "$current" = "$REVIEW_SHA" ] || exit 0
-          run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/analytics-approval-target.yml/runs" \
-            -f event=pull_request_target -F per_page=100 \
-            --jq '[.workflow_runs[] | select(.display_title == "Analytics approval prototype #4237 '"$current"'") | .id] | first // empty')
-          test -n "$run"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/rerun"
+          repo="$GITHUB_REPOSITORY"
+          event="$GITHUB_EVENT_PATH"
+          # A review belongs to exactly one PR: one is the normal answer, so take one. The
+          # whole relay is then about fifty API calls and minutes of waiting, not hundreds.
+          numbers=$(jq -r --arg repo "$repo" '
+            .workflow_run
+            | (.pull_requests // [])[]
+            | select(.base.ref == "main" and .base.repo.full_name == $repo)
+            | .number' "$event" | sort -un | head -1)
+          if [ -z "$numbers" ]; then
+            # Review runs do not always carry pull_requests. The head repo and branch name
+            # the PR exactly, fork included; every fact below still comes from the API.
+            owner=$(jq -r '.workflow_run.head_repository.owner.login // empty' "$event")
+            branch=$(jq -r '.workflow_run.head_branch // empty' "$event")
+            [ -n "$owner" ] && [ -n "$branch" ] || exit 0
+            numbers=$(gh api --method GET "repos/$repo/pulls" \
+              -f state=open -f head="$owner:$branch" -F per_page=10 \
+              --jq '.[] | select(.base.ref == "main") | .number' | sort -un | tail -1)
+          fi
+
+          for number in $numbers; do
+            pr=$(gh api "repos/$repo/pulls/$number")
+            jq -e --arg repo "$repo" '
+              .state == "open" and .base.ref == "main" and .base.repo.full_name == $repo' \
+              > /dev/null <<<"$pr" || continue
+            head=$(jq -r .head.sha <<<"$pr")
+            [[ "$head" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            title="Analytics approval #$number $head"
+
+            run=''
+            for _ in $(seq 1 12); do
+              run=$(gh api --method GET \
+                "repos/$repo/actions/workflows/analytics-approval-target.yml/runs" \
+                -f event=pull_request_target -f head_sha="$head" -F per_page=100 \
+                --jq '.workflow_runs | map(select(.display_title == "'"$title"'")) | sort_by(.created_at) | last | .id // empty')
+              [ -n "$run" ] && break
+              sleep 5
+            done
+            if [ -z "$run" ]; then
+              echo "::warning::No Analytics Approval run for PR #$number at $head to refresh."
+              continue
+            fi
+
+            # A review can arrive while the run for this commit is still queued or going,
+            # so the new attempt has to read the reviews after that run finishes. The wait
+            # is bounded: a run still going after nine minutes takes no rerun, which leaves
+            # the check red until the next push rather than rerunning on a stale read.
+            status=''
+            attempt=0
+            for _ in $(seq 1 36); do
+              read -r status attempt <<<"$(gh api "repos/$repo/actions/runs/$run" \
+                --jq '"\(.status) \(.run_attempt)"')"
+              [ "$status" = completed ] && break
+              sleep 15
+            done
+            if [ "$status" != completed ]; then
+              echo "::warning::Analytics Approval run $run for PR #$number is still going."
+            elif [ "${attempt:-0}" -ge 10 ]; then
+              echo "::warning::Analytics Approval run $run has already been restarted $attempt times."
+            else
+              gh api --method POST "repos/$repo/actions/runs/$run/rerun" \
+                || echo "::warning::Could not refresh run $run for PR #$number."
+            fi
+          done

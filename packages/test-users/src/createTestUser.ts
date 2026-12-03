@@ -90,9 +90,6 @@ export type CreateTestUserOptions = {
   positionId?: string
   // serve: the office name used instead of a bound position, which keeps the
   // org "prefilled" with no BallotReady lookup.
-  // win: the office name the org shows over its race's position (the org's
-  // customPositionName). The race still binds the position, so the district
-  // and its voter data are the race's.
   positionName?: string
   termStartDate?: string
   termEndDate?: string
@@ -249,16 +246,6 @@ export const createTestUser = async (
   result.orgSlug = `campaign-${campaign.id}`
 
   client.defaults.headers.common['x-organization-slug'] = result.orgSlug
-
-  // Without ballotReadyPositionId in the body the route leaves the bound
-  // position alone and only sets the name.
-  if (options.positionName) {
-    await withGatewayRetry('PATCH /v1/organizations/:slug', () =>
-      client.patch(`/v1/organizations/${result.orgSlug}`, {
-        customPositionName: options.positionName,
-      }),
-    )
-  }
 
   await withGatewayRetry('PUT /v1/campaigns/mine', () =>
     client.put('/v1/campaigns/mine', {

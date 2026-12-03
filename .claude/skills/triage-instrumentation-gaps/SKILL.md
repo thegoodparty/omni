@@ -16,7 +16,7 @@ routes. **Read a queue's file only when that queue has rows this run.**
 | C | A behavior and the governed metric it points at disagree | report `anchor_alignment` | `## alignment` | `queue-c-alignment.md` |
 | D | An event's label no longer matches where it fires | `surface_drift.json` | `## surface` | `queue-d-e-labels.md` |
 | E | An event with no, or conflicting, Govern `product:` tag | report `label_findings` | `## labels` | `queue-d-e-labels.md` |
-| F | Intent rows PRs recorded, to sync into Govern and delete | `intents:` in `monitored_events.yaml` | none | `queue-f-intents.md` |
+| F | Event intents waiting to sync into Govern | `intent_inbox` and dated records | none | `queue-f-intents.md` |
 
 Other files, loaded only when needed:
 
@@ -112,7 +112,7 @@ credentials. Never rule on a guessed report.
 - **Read `books/analytics-governance-gotchas.md` before ruling on anything.** It is the
   symptom table of traps that produced confident, wrong verdicts here.
 - **Every write to `monitored_events.yaml` goes through `monitored_events_edit.py`**
-  (`add-event`, `dismiss`, `keep`, `remove-event`, `clear-intent`). It checks membership
+  (`add-event`, `dismiss`, `keep`, `remove-event`, `clear-intent`, `mark-intent-synced`). It checks membership
   and edits as text. A hand edit is only for what it does not cover
   (a behavior surface, a caveat), and then as text, never through a YAML dumper.
 - **Never edit product code.** An accepted gap becomes a ticket or goes to

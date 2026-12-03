@@ -107,18 +107,21 @@ Ask, verbatim: "Should `<metric>` count `<event_key>`?" Never decide it yourself
   backlog ticket (list `901326391561`) carrying the drafted addition; otherwise the draft goes in the omni PR
   body under a Queue C heading.
 
-## `intents:` rows
+## Analytics intent decisions
 
-Rows a PR wrote to clear an analytics guard block.
+Dated files and legacy rows record decisions a PR used to clear the analytics guard.
 
 - `declared_leg_changed_by_pr`: draft the `anchored_on` change the headline names, as any
-  case 2.
-- `intent_row_resolved`: the upstream change landed (or the metric now keeps the event only
-  as a historical leg). Hand the row to Queue F (`queue-f-intents.md`), which syncs it to
-  Govern and then clears it with `clear-intent`; do not delete it by hand.
+  case 2. A dated record names its file in the evidence. If the reviewer decides to keep
+  the old leg, record a dismissal for that file, event and metric as described in
+  `docs/analytics-intents/README.md`.
+- `intent_row_resolved`: the upstream change landed for a legacy row. Hand it to Queue F
+  (`queue-f-intents.md`), which syncs it to Govern and clears it with `clear-intent`.
+- Once a dated record no longer needs a metric follow-up, hand it to Queue F. Sync it
+  without editing or deleting the file.
 - `not_a_change`: a possible guard false positive. Check the PR; if the guard was wrong,
   file the fix.
-- Rows with no `metric:`, and `moved` rows, are Queue F's (`queue-f-intents.md`).
+- Intents with no `metric:` or `metrics:`, and `moved` intents, go to Queue F.
 
 Queue C writes two repos: the omni edit and the gp-data-platform PR are separate PRs, and
 the omni PR body links the other. A finding disappears when the declaration changes, never
