@@ -3,7 +3,7 @@ title: The release gate verifies workflow runs by ID when the index is unreadabl
 status: active
 decided_by: [agent]
 date: 2026-12-03
-code: []
+code: ['#4254']
 scope:
   - .github/scripts/await-checks.py
   - .github/workflows/release.yml
