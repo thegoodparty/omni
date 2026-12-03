@@ -209,10 +209,7 @@ describe('<OpponentFreePreview>', () => {
       .mocked(trackEvent)
       .mock.calls.filter(([name]) => name === EVENTS.RaceOpponent.UpgradeViewed)
     expect(viewed).toEqual([
-      [
-        EVENTS.RaceOpponent.UpgradeViewed,
-        { previewState: 'candidates', candidateCount: 3 },
-      ],
+      [EVENTS.RaceOpponent.UpgradeViewed, { previewState: 'candidates' }],
     ])
   })
 
@@ -224,7 +221,6 @@ describe('<OpponentFreePreview>', () => {
 
     expect(trackEvent).toHaveBeenCalledWith(EVENTS.RaceOpponent.UpgradeViewed, {
       previewState: 'empty',
-      candidateCount: 0,
     })
   })
 })

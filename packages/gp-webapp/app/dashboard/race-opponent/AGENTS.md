@@ -258,7 +258,7 @@ races a 30s deadline + re-sync so a hung POST can't strand the user mid-run.
 
 Fire via `trackEvent`, once per trigger: `Win - Opponent Upgrade Viewed` (the free
 preview, once per mount after the field read settles, with `previewState`
-`candidates`|`empty`|`failed` and `candidateCount`; opening the gate fires
+`candidates`|`empty`|`failed`; opening the gate fires
 `ProUpgrade.Compliance.InterstitialViewed` with `channel: 'opponent'`, and the
 wizard's Flow Started carries `source: 'opponent_research'`), `Win - Opponents Manually Added` (manual submit, with `opponentCount`),
 `Win - Opponent Research Started` (a run starts — ref-guarded + seeded from

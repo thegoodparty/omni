@@ -247,11 +247,8 @@ const OpponentFreePreview = (): React.JSX.Element => {
   useEffect(() => {
     if (previewState === null || viewedRef.current) return
     viewedRef.current = true
-    trackEvent(EVENTS.RaceOpponent.UpgradeViewed, {
-      previewState,
-      candidateCount: candidates.length,
-    })
-  }, [previewState, candidates.length])
+    trackEvent(EVENTS.RaceOpponent.UpgradeViewed, { previewState })
+  }, [previewState])
 
   const openGate = (trigger: OpponentGateTrigger) => {
     setGateTrigger(trigger)
