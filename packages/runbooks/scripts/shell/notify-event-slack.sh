@@ -2,16 +2,14 @@
 # Announce an analytics-event metadata change in Slack (DATA-2057, Source A). The terminal
 # hook for the event-metadata skill: runs event_state_slack.py notify-metadata, passing
 # through its flags (--event, --change, --status, --product, --family, --purpose, --source,
-# --author, --supersession, --sheet-url, --changed).
+# --author, --supersession, --changed).
 #
 # Requires: uv; a shared Slack bot token (SLACK_APP_BOT_TOKEN, chat:write) and the target
 # channel (SLACK_EVENT_LIFECYCLE_CHANNEL_ID) in scripts/.env. Never a personal token.
 #
 # Host gate: on a machine NOT set up for Slack (either var unset) this exits 0 without
 # posting, so the event-metadata trigger is a clean, silent no-op for engineers without the
-# shared bot credentials — never a prompt or a bottleneck. Kept separate from
-# refresh-event-state.sh so the Slack and Sheets surfaces gate independently (a host may
-# have one credential and not the other).
+# shared bot credentials — never a prompt or a bottleneck.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,7 +17,7 @@ PY_DIR="$HERE/../python"
 ENV_FILE="$HERE/../.env"
 
 # Load non-secret fallback config, but let an already-exported shell env value win. Only
-# fill vars that are currently unset. (Same loader as refresh-event-state.sh.)
+# fill vars that are currently unset.
 if [[ -f "$ENV_FILE" ]]; then
   while IFS='=' read -r _k _v; do
     [[ "$_k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue   # skip comments/blank lines

@@ -5,13 +5,17 @@ import {
   Injectable,
 } from '@nestjs/common'
 import {
+  AdminCampaignPayment,
+  AdminCampaignPayments,
   AdminExtendPlan,
+  AdminPlanRefundEligibility,
   AdminRefundPlanResponse,
   AdminSetPlan,
   CampaignPlanState,
   planEndsAt,
 } from '@goodparty_org/contracts'
-import { differenceInDays, isAfter } from 'date-fns'
+import { differenceInDays, fromUnixTime, isAfter } from 'date-fns'
+import Stripe from 'stripe'
 import { AdminUpdateCampaignSchema } from './schemas/adminUpdateCampaign.schema'
 import {
   Campaign,
@@ -33,6 +37,34 @@ import { OrganizationsService } from '@/organizations/services/organizations.ser
 import { StripeService } from 'src/vendors/stripe/services/stripe.service'
 
 const DELETE_CAMPAIGN_TX_TIMEOUT_MS = 60_000
+// Up to 300 payments a read. A campaign with more is shown its newest.
+const CAMPAIGN_PAYMENT_PAGES = 3
+
+const toAdminPayment = (intent: Stripe.PaymentIntent): AdminCampaignPayment => {
+  const { metadata } = intent
+  const payerUserId = Number(metadata.userId)
+  return {
+    id: intent.id,
+    createdAt: fromUnixTime(intent.created).toISOString(),
+    description:
+      intent.description ??
+      metadata.purchaseType ??
+      metadata.channel ??
+      metadata.kind ??
+      null,
+    amountCents: intent.amount,
+    amountReceivedCents: intent.amount_received,
+    currency: intent.currency,
+    status: intent.status,
+    payerUserId:
+      Number.isInteger(payerUserId) && payerUserId > 0 ? payerUserId : null,
+    customerId:
+      typeof intent.customer === 'string'
+        ? intent.customer
+        : (intent.customer?.id ?? null),
+    livemode: intent.livemode,
+  }
+}
 
 const toPlanState = (campaign: Campaign): CampaignPlanState => ({
   plan: campaign.plan,
@@ -168,38 +200,20 @@ export class AdminCampaignsService {
   // transaction with the purchase row; the row is marked last for that reason.
   async refundPlan(id: number): Promise<AdminRefundPlanResponse> {
     const campaign = await this.campaigns.findUniqueOrThrow({ where: { id } })
-    const purchase = await this.campaigns.client.campaignPlanPurchase.findFirst(
-      {
-        where: { campaignId: id, status: CampaignPlanPurchaseStatus.paid },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      },
-    )
+    const { purchase, eligibility } = await this.assessRefund(campaign)
     if (!purchase) {
       throw new ConflictException({
         message: 'This campaign has no paid plan purchase to refund',
         errorCode: 'NO_REFUNDABLE_PURCHASE',
       })
     }
-
-    const backToPro = purchase.kind === CampaignPlanPurchaseKind.team_upgrade
-    if (!backToPro && campaign.details?.subscriptionId) {
+    if (eligibility.reason === 'ACTIVE_SUBSCRIPTION') {
       throw new ConflictException({
         message: 'Cancel the Stripe subscription before refunding this plan',
         errorCode: 'ACTIVE_SUBSCRIPTION',
       })
     }
-
-    const outreachSent =
-      (await this.campaigns.client.outreach.count({
-        where: {
-          campaignId: id,
-          createdAt: { gte: purchase.createdAt },
-          status: {
-            in: [OutreachStatus.in_progress, OutreachStatus.completed],
-          },
-        },
-      })) > 0
-    const daysSincePurchase = differenceInDays(new Date(), purchase.createdAt)
+    const backToPro = purchase.kind === CampaignPlanPurchaseKind.team_upgrade
 
     let refundedCents = 0
     if (purchase.stripePaymentIntentId) {
@@ -240,10 +254,89 @@ export class AdminCampaignsService {
       change: 'refunded',
       reason: 'admin_refund',
     })
-    return {
-      refundedCents,
-      eligibility: { daysSincePurchase, outreachSent },
+    return { refundedCents, eligibility }
+  }
+
+  // Only payments made since checkout, holds and fresh charges started
+  // stamping campaignId on the PaymentIntent carry it, so older ones and Pro
+  // subscription invoices are not listed.
+  async listPayments(id: number): Promise<AdminCampaignPayments> {
+    await this.campaigns.findUniqueOrThrow({ where: { id } })
+    let found: { intents: Stripe.PaymentIntent[]; hasMore: boolean }
+    try {
+      found = await this.stripe.searchPaymentIntentsByCampaign(
+        id,
+        CAMPAIGN_PAYMENT_PAGES,
+      )
+    } catch (err) {
+      this.logger.error(
+        { err, campaignId: id },
+        'Failed to search the campaign payments',
+      )
+      throw new BadGatewayException('Failed to read the campaign payments')
     }
+    return {
+      payments: found.intents
+        .sort((a, b) => b.created - a.created)
+        .map(toAdminPayment),
+      hasMore: found.hasMore,
+    }
+  }
+
+  async getRefundEligibility(id: number): Promise<AdminPlanRefundEligibility> {
+    const campaign = await this.campaigns.findUniqueOrThrow({ where: { id } })
+    return (await this.assessRefund(campaign)).eligibility
+  }
+
+  // The one computation behind both the refund and the read staff see before
+  // confirming it, so the dialog and the refund cannot disagree.
+  private async assessRefund(campaign: Campaign) {
+    const purchase = await this.campaigns.client.campaignPlanPurchase.findFirst(
+      {
+        where: {
+          campaignId: campaign.id,
+          status: CampaignPlanPurchaseStatus.paid,
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      },
+    )
+    if (!purchase) {
+      const eligibility: AdminPlanRefundEligibility = {
+        refundable: false,
+        reason: 'NO_REFUNDABLE_PURCHASE',
+        purchaseId: null,
+        kind: null,
+        amountCents: null,
+        purchasedAt: null,
+        daysSincePurchase: null,
+        outreachSent: null,
+      }
+      return { purchase: null, eligibility }
+    }
+
+    const backToPro = purchase.kind === CampaignPlanPurchaseKind.team_upgrade
+    const blocked = !backToPro && Boolean(campaign.details?.subscriptionId)
+    const outreachSent =
+      (await this.campaigns.client.outreach.count({
+        where: {
+          campaignId: campaign.id,
+          createdAt: { gte: purchase.createdAt },
+          status: {
+            in: [OutreachStatus.in_progress, OutreachStatus.completed],
+          },
+        },
+      })) > 0
+    const eligibility: AdminPlanRefundEligibility = {
+      refundable: !blocked,
+      reason: blocked ? 'ACTIVE_SUBSCRIPTION' : null,
+      purchaseId: purchase.id,
+      kind: purchase.kind,
+      amountCents: purchase.amountCents,
+      purchasedAt: purchase.createdAt.toISOString(),
+      daysSincePurchase: differenceInDays(new Date(), purchase.createdAt),
+      outreachSent,
+    }
+    return { purchase, eligibility }
   }
 
   private async track(

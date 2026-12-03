@@ -1,7 +1,11 @@
 import { ComponentProps, ReactNode, useEffect, useRef } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { DoorKnockingTurf, DoorKnockStatus } from '@goodparty_org/contracts'
+import {
+  DoorKnockingTurf,
+  DoorKnockStatus,
+  type OutreachDetail,
+} from '@goodparty_org/contracts'
 import type { SegmentResponse } from 'app/dashboard/contacts/crm/shared/contacts-types'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
@@ -475,7 +479,7 @@ const openFlowAndDraw = async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
   // name step: type a campaign name so its Continue enables, then advance
   // to draw.
-  fireEvent.change(await screen.findByLabelText('Campaign name'), {
+  fireEvent.change(await screen.findByLabelText('Name'), {
     target: { value: 'Test campaign' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -1265,7 +1269,7 @@ describe('NativeDoorKnockingPage create flow', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Create campaign' }),
+      await screen.findByRole('button', { name: 'Create outreach' }),
     )
 
     // Two bought, one lost — so the step keeps exactly the one still owed.
@@ -1312,9 +1316,9 @@ describe('NativeDoorKnockingPage create flow', () => {
     fireEvent.click(tapMap)
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Create campaign' }),
+      await screen.findByRole('button', { name: 'Create outreach' }),
     )
-    await screen.findByText('Your campaign is ready')
+    await screen.findByText('Your outreach is ready')
 
     fireEvent.click(screen.getByRole('button', { name: /^Start knocking$/ }))
     expect(
@@ -1328,7 +1332,7 @@ describe('NativeDoorKnockingPage create flow', () => {
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Build route' })).toBeNull(),
     )
-    expect(screen.getByText('Your campaign is ready')).toBeInTheDocument()
+    expect(screen.getByText('Your outreach is ready')).toBeInTheDocument()
   })
 
   it('does not reopen the flow when creating a campaign refetches the rail', async () => {
@@ -1381,13 +1385,13 @@ describe('NativeDoorKnockingPage create flow', () => {
     // container the turfs are cut into.
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Create campaign' }),
+      await screen.findByRole('button', { name: 'Create outreach' }),
     )
 
     // The flow ends on its own screen rather than handing over to a walk:
     // nothing has bought a route, so there is nothing to walk yet.
     expect(
-      await screen.findByText('Your campaign is ready'),
+      await screen.findByText('Your outreach is ready'),
     ).toBeInTheDocument()
 
     // The rail refetching behind it, which is what the create's own
@@ -1397,7 +1401,7 @@ describe('NativeDoorKnockingPage create flow', () => {
       await testQueryClient.invalidateQueries({ queryKey: TURFS_QUERY_KEY })
     })
 
-    expect(screen.getByText('Your campaign is ready')).toBeInTheDocument()
+    expect(screen.getByText('Your outreach is ready')).toBeInTheDocument()
     expect(screen.queryByText(/Introduce myself/)).toBeNull()
   })
 
@@ -1825,9 +1829,7 @@ describe('NativeDoorKnockingPage draw step', () => {
     // way: `changeFlowStep` arms drawing on arriving at `draw` from
     // anywhere, so every way back in runs the same branch.
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
-    expect(await screen.findByLabelText('Campaign name')).toHaveValue(
-      'Test campaign',
-    )
+    expect(await screen.findByLabelText('Name')).toHaveValue('Test campaign')
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
     // Resumed rather than restarted: drawing mode is re-armed and the ring is
@@ -2321,6 +2323,119 @@ describe('NativeDoorKnockingPage end of walk', () => {
     expect(router.push).toHaveBeenCalledWith(SERVE_HUB)
     expect(router.push).not.toHaveBeenCalledWith(
       `${OUTREACH_HUB}?outreachId=42`,
+    )
+  })
+})
+
+describe('NativeDoorKnockingPage saved drafts', () => {
+  beforeEach(() => {
+    testQueryClient.clear()
+  })
+
+  const proCampaign = { id: 9, isPro: true } as ComponentProps<
+    typeof NativeDoorKnockingPage
+  >['campaign']
+
+  const savedDraft = {
+    id: 61,
+    outreachType: 'nativeDoorKnocking',
+    name: 'Saturday walk',
+    status: 'draft',
+    voterFileFilterId: null,
+    draftState: {
+      channel: 'doorKnocking',
+      stage: 'name',
+      purpose: 'introduce_myself',
+      savedListId: null,
+      audiencePicked: true,
+      filters: {},
+      precincts: [],
+      votedStatus: [],
+      talkingPoints: '• Say hello',
+      pointsEdited: true,
+      instructions: '',
+      name: 'Saturday walk',
+      turfs: [
+        {
+          name: 'Elm St',
+          color: '#2563eb',
+          assigneeId: null,
+          polygon: [
+            [-87.66, 41.92],
+            [-87.65, 41.92],
+            [-87.65, 41.93],
+          ],
+        },
+      ],
+    },
+  }
+
+  it('reopens a saved draft on the step it was left on', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: savedDraft as unknown as OutreachDetail,
+    })
+    renderPage({ campaign: proCampaign, resumeDraftId: 61 })
+
+    expect(await screen.findByLabelText('Name')).toHaveValue('Saturday walk')
+  })
+
+  it('puts the draft turfs back on the draw step', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: {
+        ...savedDraft,
+        draftState: { ...savedDraft.draftState, stage: 'draw' },
+      } as unknown as OutreachDetail,
+    })
+    renderPage({ campaign: proCampaign, resumeDraftId: 61 })
+
+    expect(await drawnTurfCard('Elm St')).toBeInTheDocument()
+  })
+
+  it('opens a fresh flow when the draft is gone', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 404,
+      data: { message: 'Not found' },
+    })
+    renderPage({ campaign: proCampaign, resumeDraftId: 61 })
+
+    expect(
+      await screen.findByRole('button', { name: /Introduce myself/ }),
+    ).toBeInTheDocument()
+  })
+  it('opens a duplicate past the purpose, on who to reach', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: {
+        id: 70,
+        outreachType: 'nativeDoorKnocking',
+        name: 'Ward walk',
+        status: 'completed',
+        voterFileFilterId: 9,
+        script: '• Ask about the park',
+      } as unknown as OutreachDetail,
+    })
+    renderPage({ campaign: proCampaign, duplicateOutreachId: 70 })
+
+    expect(
+      (await screen.findAllByText('Who do you want to reach?')).length,
+    ).toBeGreaterThan(0)
+    expect(vi.mocked(useSnackbar)().errorSnackbar).not.toHaveBeenCalled()
+  })
+
+  it('says so when the campaign to copy is gone', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 404,
+      data: { message: 'Not found' },
+    })
+    renderPage({ campaign: proCampaign, duplicateOutreachId: 70 })
+
+    expect(
+      await screen.findByRole('button', { name: /Introduce myself/ }),
+    ).toBeInTheDocument()
+    expect(vi.mocked(useSnackbar)().errorSnackbar).toHaveBeenCalledWith(
+      "Couldn't duplicate this outreach. Please try again.",
     )
   })
 })

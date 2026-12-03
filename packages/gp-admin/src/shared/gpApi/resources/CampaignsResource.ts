@@ -1,5 +1,7 @@
 import type {
+  AdminCampaignPayments,
   AdminExtendPlan,
+  AdminPlanRefundEligibility,
   AdminRefundPlanResponse,
   AdminSetPlan,
   CampaignPlanState,
@@ -126,4 +128,12 @@ export class CampaignsResource extends BaseResource {
       `/admin/campaigns/${id}/plan/refund`,
       {}
     )
+
+  getRefundEligibility = (id: number): Promise<AdminPlanRefundEligibility> =>
+    this.getRequest<AdminPlanRefundEligibility>(
+      `/admin/campaigns/${id}/plan/refund-eligibility`
+    )
+
+  listPayments = (id: number): Promise<AdminCampaignPayments> =>
+    this.getRequest<AdminCampaignPayments>(`/admin/campaigns/${id}/payments`)
 }

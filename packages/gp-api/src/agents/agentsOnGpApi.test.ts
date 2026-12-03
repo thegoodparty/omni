@@ -10,8 +10,9 @@ describe('agentsOnGpApi', () => {
     expect(agentsOnGpApi('preview').split(',')).toEqual(Object.keys(AGENTS))
   })
 
-  it('leaves dev and prod to the agents the judge has cleared', () => {
-    expect(agentsOnGpApi('dev')).toBe('trending_issues')
-    expect(agentsOnGpApi('prod')).toBe('trending_issues')
+  it('names every registered agent in dev and prod', () => {
+    const everyAgent = [...Object.keys(AGENTS)].sort()
+    expect([...agentsOnGpApi('dev').split(',')].sort()).toEqual(everyAgent)
+    expect([...agentsOnGpApi('prod').split(',')].sort()).toEqual(everyAgent)
   })
 })

@@ -2,7 +2,6 @@
 
 import { useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
-import { ProBadge } from '@styleguide'
 import {
   ArrowRightIcon,
   ShieldCheckIcon,
@@ -19,10 +18,11 @@ import type { MembershipState } from './deriveMembershipState'
 import { useMembershipState } from './useMembershipState'
 import type { PlanPitch } from '../plan/planPitch'
 import { usePlanPitch } from '../plan/usePlanPitch'
-import { SeeAllPlansLink } from '../plan/SeeAllPlansLink'
+import { PlanBadge } from '../plan/PlanBadge'
 import { MEMBERSHIP_COPY, membershipPlanCopy } from './membershipCopy'
 import { ProPitchDialog } from './ProPitchDialog'
 import { PinDialog } from './PinDialog'
+import { useSeeAllPlans } from 'app/dashboard/shared/plan/useSeeAllPlans'
 
 export type MembershipAction = 'pitch' | 'verify' | 'pin' | 'schedule' | null
 
@@ -113,6 +113,7 @@ export const MembershipBanner = (): React.JSX.Element | null => {
   const { ready, state, tcrCompliance } = useMembershipState()
   const { smsCompliance, smsCutoffDate } = useSmsCompliance()
   const planPitch = usePlanPitch()
+  const seeAllPlans = useSeeAllPlans()
   const [pitchOpen, setPitchOpen] = useState(false)
   const [pinOpen, setPinOpen] = useState(false)
 
@@ -135,8 +136,12 @@ export const MembershipBanner = (): React.JSX.Element | null => {
     if (action) {
       trackEvent(MEMBERSHIP_CLICK_EVENTS[action], { path: pathname })
     }
-    if (action === 'pitch') setPitchOpen(true)
-    else if (action === 'verify') router.push(CAMPAIGN_VERIFICATION_PATH)
+    if (action === 'pitch') {
+      // Flag on, the banner opens the plan comparison page instead of the
+      // pitch dialog.
+      if (planPitch.enabled) seeAllPlans.go(planPitch.allPlansHref)
+      else setPitchOpen(true)
+    } else if (action === 'verify') router.push(CAMPAIGN_VERIFICATION_PATH)
     else if (action === 'pin') setPinOpen(true)
     else if (action === 'schedule') router.push(MEMBERSHIP_SCHEDULE_HREF)
   }
@@ -144,7 +149,7 @@ export const MembershipBanner = (): React.JSX.Element | null => {
   const body = (
     <>
       {state.tier === 'free' ? (
-        <ProBadge size="small" />
+        <PlanBadge plan={planPitch.enabled ? planPitch.plan : 'pro'} />
       ) : (
         <ShieldCheckIcon className="size-4 text-primary" aria-hidden />
       )}
@@ -176,12 +181,6 @@ export const MembershipBanner = (): React.JSX.Element | null => {
         <div role="status" className={BANNER_CLASS_NAME}>
           {body}
         </div>
-      )}
-      {state.tier === 'free' && planPitch.enabled && (
-        <SeeAllPlansLink
-          href={planPitch.allPlansHref}
-          className="mb-2 text-[13px] font-medium text-primary underline"
-        />
       )}
       {pitchOpen && (
         <ProPitchDialog

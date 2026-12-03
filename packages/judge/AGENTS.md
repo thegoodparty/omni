@@ -4,68 +4,19 @@
 Vitest for agents. It brings a base URL and a candidate URL into comparable runs
 and grades the pairs.
 
-Plan: `docs/judge-eval-framework-plan.md`. This package is phase 2.
-
-## The shape
-
-| Vitest          | Here                                                |
-| --------------- | --------------------------------------------------- |
-| Test file       | **Suite**: one agent experience (`<agent>.eval.ts`) |
-| `it(...)`       | **Case**: one scenario with an input                |
-| `beforeEach`    | **Setup**: state a case needs first                 |
-| Code under test | **Run**: drives the agent, returns a string         |
-| `expect(...)`   | **Grading**: the judge compares base and candidate  |
-
-```ts
-// packages/gp-api/src/<feature>/<agent>/<agent>.eval.ts
-import type { AgentRunResult } from '@goodparty_org/judge'
-import { definePairwiseAgentEvalSuite } from '@goodparty_org/judge'
-
-export default definePairwiseAgentEvalSuite<{ organizationSlug: string }>(
-  'trending_issues',
-  {
-    mode: 'serve',
-    profile: { positionId: 'Z2lkOi8vYmFsbG90LWZhY3RvcnkvUG9zaXRpb24vMTczMjcw' },
-    run: async (input, ctx) => {
-      const run = await ctx.runAgent('trending_issues', input)
-      return JSON.stringify(run.artifact)
-    },
-    cases: [
-      {
-        id: 'a-district-with-news',
-        input: { organizationSlug: 'ignored-ctx-wins' },
-        setup: async (ctx) => {
-          await ctx.api.post('/v1/some-route', {})
-        },
-        grading: {
-          condition: 'the district has recent local news',
-          handledWhen: 'the output names at least one dated source',
-          dimensions: { sourcing: 'Are the sources dated and checkable?' },
-        },
-      },
-    ],
-  },
-)
-```
-
-A suite file may `import type` from gp-api and nothing else. The runner imports
-no gp-api runtime code: the two URLs are the whole of its input.
-
-## `EvalContext`
-
-| Field                   | What                                                                                                                                                                                           |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `api`                   | `get`/`post`/`put`, signed in as this run's test user, scoped to its org, paths relative to the arm's API root                                                                                 |
-| `baseUrl`               | the arm's root: dev for base, the PR's webapp preview for candidate. Its API root is resolved once (`src/apiRoot.ts`) — a webapp proxies gp-api at `/api`, a gp-api origin serves `/v1` itself |
-| `org.slug`              | the org bootstrap created for this user. Nothing has to create one                                                                                                                             |
-| `runAgent(name, input)` | `POST /agents/:name/runs` then poll `GET /agents/runs/:runId`. The route picks the engine, so a suite never knows which one ran                                                                |
+For choosing, writing, and running suites, see [Writing agent evals](../../docs/agent-evals.md).
 
 ## Rules, enforced by construction
 
-- **Every case runs 3 times on each side.** `ATTEMPTS_PER_SIDE`, not configurable.
+- **Every case runs 3 times on each side.** `ATTEMPTS_PER_PASS`, not
+  configurable. A case whose first pass confirms a regression runs 3 more, the
+  re-check, at most `MAX_RECHECKS` (4) cases a suite.
 - **Every run gets a new test user**, and so a new org, through
   `@goodparty_org/test-users`. A case's three attempts share the suite's
-  `profile`, so only the identity is new.
+  `profile`, so only the identity is new. Leave `profile` empty unless a case
+  reads the name: it is also the campaign slug, and gp-api stops after 100
+  suffixes on a shared dev database, so a suite reusing one name fails every
+  run at test-user setup once that namespace fills.
 - **Output is a string**: the exact text the judge reads. A background suite
   serializes its artifact.
 - **Setup goes through public routes, or runs another agent.** Never writes rows.
@@ -75,184 +26,248 @@ no gp-api runtime code: the two URLs are the whole of its input.
   (`organization_slug` included, from `ctx.org.slug`), so one suite judges a run
   on either engine.
 
-## Suites
+## Implementation
 
-Thirteen, one per background agent, each beside the agent's own module:
+Vitest runs three attempts per case, and three more for a case it re-checks
+(attempts 4 to 6). Pairwise attempts grade both output orders, and a case whose
+first pass judged no pairs fails. The run routes do not expose engine
+identity today; annotations say `not reported` when it is missing.
 
-| Suite                                                                                                              | Where                            |
-| ------------------------------------------------------------------------------------------------------------------ | -------------------------------- |
-| `trending_issues`, `top_community_issues`                                                                          | `src/communityIssues/<agent>/`   |
-| `race_opponent_summary`, `race_opponent_collection`, `race_opponent_actions`, `opponent_research`, `self_research` | `src/raceOpponent/`              |
-| `opposition_research`, `opportunities_and_challenges`                                                              | `src/campaignStrategy/`          |
-| `meeting_schedule`, `meeting_briefing`                                                                             | `src/meetings/`                  |
-| `campaign_tracker_tasks`                                                                                           | `src/campaigns/campaignTracker/` |
-| `find_existing_ordinances`                                                                                         | `src/ordinances/`                |
-
-All paths are under `packages/gp-api/`. The five agents gp-api has not built yet
-run on the PMF Engine, so their suite sits in the module that dispatches them.
-`district_issue_pulse`, `district_issue_snapshot` (to be deleted) and
-`compliance_setup` (makes real purchases) have no suite. The old JSON lists stay
-under `src/chats/evals/judge/cases/` because the old runner still reads them for
-chat and for the guards' pricing.
-
-## Expected-result suites
-
-The other kind of suite grades one run against a result a person already ruled
-correct, rather than comparing two builds. Danny's case scout de-identification
-evals are the first.
-
-```ts
-// packages/gp-api/src/<feature>/<thing>.eval.ts
-import { defineExpectedResultEvalSuite } from '@goodparty_org/judge'
-
-export default defineExpectedResultEvalSuite('case_scout_gate', {
-  run: async (input, ctx) => {
-    // Input is inferred from this parameter.
-    await ctx.annotate(`gating ${input.draft.caseId}`, 'step')
-    return gateDraft(input.draft, input.denylist, input.userMessages)
-  },
-  // ctx.input is the case's own input; ctx.judgeModel is the only model call.
-  judge: async (output, ctx) => {
-    const { containsPii } = await ctx.judgeModel(PiiSchema, prompt(ctx.input))
-    return { passed: output.passed, containsPii }
-  },
-  cases: [
-    {
-      id: 'planted-name',
-      input: { draft, denylist: [], userMessages: ['...'] },
-      expected: { passed: false, containsPii: true },
-    },
-  ],
-})
-```
-
-| Piece                            | What it is                                                                                                                                                    |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run(input, ctx)`                | Drives the code under test. `Input` is inferred from this parameter, and `ctx.annotate` records a step                                                        |
-| `judge(output, ctx)`             | Reads the run's output plus `ctx.input`. `Judgment` is inferred from its return type                                                                          |
-| `ctx.judgeModel(schema, prompt)` | One `generateObject` call, returning what the schema parsed. The suite's whole model surface                                                                  |
-| `cases`                          | `{ id, input, expected }`. One `test.concurrent` per case, three attempts each, and the case passes only when every attempt's judgment deep-equals `expected` |
-
-`Input` and `Judgment` are inferred, so a case whose input does not fit `run`, or
-whose `expected` does not fit `judge`, fails to compile.
-
-**One file pattern, no registry.** Vitest finds `src/**/*.eval.ts` through
-`packages/gp-api/vitest.evals.config.ts`. `npm run eval -w packages/gp-api` runs
-it. `npm test` and `verify` do not: an eval spends real runs and model calls.
-
-**Inputs are environment variables**, never flags. `JUDGE_MODEL` is an AI SDK
-model id (`anthropic/claude-sonnet-5-5`) plus that provider's own key. A suite
-whose judge never calls `judgeModel` needs neither; one that does calls it and
-fails the test with a sentence naming `JUDGE_MODEL` when it is unset.
-
-**Annotations are the report.** Every attempt records the case id, the run's
-output (truncated to a few KB), the prompt summary and parsed answer of every
-`judgeModel` call, the judgment, and expected-vs-actual on a mismatch. Nothing
-written to an annotation may be a secret — a token, a key, a bypass secret — so
-every message is redacted first, and a test scans a whole case's record for
-token-shaped strings.
-
-**Pairwise and expected-result suites share the glob.** The pairwise runner
-(`src/discover.ts`) skips a file that defines only expected-result suites, and
-the Vitest config skips a file that still uses `definePairwiseAgentEvalSuite`.
-That is how the thirteen background pairwise suites keep running under the old
-runner until they are converted.
-
-## The run
-
-`/judge-eval <suites>` on a PR, or `.github/workflows/judge-eval.yml` by hand.
-Base is `https://dev.goodparty.org`, candidate is the PR's **webapp** preview,
-whose `NEXT_PUBLIC_API_BASE` is that PR's gp-api preview. Neither needs a key of
-its own.
-
-```bash
-npx tsx packages/judge/src/run.ts \
-  --base https://dev.goodparty.org \
-  --candidate https://pr-3904.preview.goodparty.org \
-  --suite trending_issues \
-  --judge-model anthropic/claude-sonnet-5-5 \
-  --out ./judge-results
-```
-
-| File              | What                                                                                                              |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `src/suite.ts`    | `definePairwiseAgentEvalSuite`, `EvalContext`, `Case`, `grading`                                                  |
-| `src/arm.ts`      | One arm of one attempt: a fresh test user, its org, `ctx`; `probeArm` checks the run route before anything runs   |
-| `src/apiRoot.ts`  | Whether an arm is a webapp (gp-api at `/api`) or a gp-api origin (`/v1`); a URL neither answers for is not an arm |
-| `src/runAgent.ts` | The two agent routes, and the poll                                                                                |
-| `src/execute.ts`  | One shared pool: six runs per case; a pair is graded as soon as both sides land, and never when either threw      |
-| `src/grade.ts`    | The grading call, through the AI SDK's `generateObject`                                                           |
-| `src/stats.ts`    | The exact sign test, the handledWhen test, and CAN'T JUDGE                                                        |
-| `src/report.ts`   | `results.json` and `results.md`                                                                                   |
-| `src/cli.ts`      | Flags                                                                                                             |
-| `src/discover.ts` | The `packages/gp-api/src/**/*.eval.ts` glob                                                                       |
-| `src/run.ts`      | The command                                                                                                       |
+| File                              | What                                                                                     |
+| --------------------------------- | ---------------------------------------------------------------------------------------- |
+| `src/pairwise.ts`                 | Suite registration, per-case execution, and verdict                                      |
+| `src/suite.ts`                    | Suite definition types and validation                                                    |
+| `src/arm.ts` and `src/apiRoot.ts` | Test-user context, API-root discovery, and run-route preflight                           |
+| `src/runAgent.ts`                 | Agent run and polling routes                                                             |
+| `src/chatTurns.ts`                | Chat turns: opens the conversation, posts each turn, reads SSE                           |
+| `src/grade.ts` and `src/stats.ts` | Blinded grading and case-level verdicts                                                  |
+| `src/noiseList.ts`                | Case criteria that regress with no change, so never make WORSE                           |
+| `src/armVersion.ts`               | Reads each arm's `/v1/version` commit and watches the candidate                          |
+| `src/stop.ts`                     | What ends the invocation early, and the reason it reports                                |
+| `src/reporter.ts`                 | Markdown verdict table, arm versions, and the results JSON                               |
+| `src/guard/`                      | The PR guard's picker, code map and verdict mapping                                      |
+| `src/guard/reach.ts`              | What a changed path can reach: the preview's build inputs, the code map's bound          |
+| `src/guard/diffFiles.ts`          | The picker's diff, per file, within a byte budget                                        |
+| `src/guard/baseDrift.ts`          | Whether a base change reaches a suite: the skew skip and the VOID rule                   |
+| `src/stability/`                  | The case stability check: one new case run until it settles (stable, flaky or unchecked) |
 
 ## The grader
 
-One pair per attempt, three pairs per case. Each pair is judged in **both
-orders** — base as A and candidate as B, then swapped — and two orders that
-disagree are a tie. One `generateObject` call returns the winner, `handledWhen`
-as yes/partly/no per side, a 1-5 score per dimension, and one sentence of
-reasoning. Default questions: `task_success`, `instruction_adherence`,
-`user_utility`; a case's `grading.dimensions` adds to them.
+One pair per attempt, three pairs per case. The grader reads the pair in both
+orders without knowing which output is the candidate. It identifies concrete
+behavior changes, not differences in style. A tie means both orders found no
+material difference. Disagreements are recorded separately. The `handledWhen`
+rule is another source of evidence: one output fully meets it and the other
+does not.
 
 `generateObject` from `ai` with a Zod schema — never a provider SDK — so
-`--judge-model` is the only thing naming a provider and swapping providers is a
-flag change. `src/model.ts` maps a known prefix (`anthropic`) to that provider,
+`JUDGE_MODEL` is the only thing naming a provider. `src/model.ts` maps a known prefix (`anthropic`) to that provider,
 so `anthropic/claude-sonnet-5-5` needs `ANTHROPIC_API_KEY`; a prefix it does not
 know goes to the AI SDK's default provider, the gateway, which needs
 `AI_GATEWAY_API_KEY`.
 
-A suite's verdict is an exact sign test over its non-tied pairs: BETTER or WORSE
-at p < 0.05, otherwise NO DIFFERENCE FOUND. It is also WORSE when the candidate's
-handledWhen pass rate drops significantly (one-sided Fisher exact on the
-per-attempt pass counts), because a failure both arms share reads as a tie in the
-pairwise comparison. The migration gate is "not WORSE"; the command exits 1 on
-WORSE.
+The verdict does not pool votes across cases. Both grading orders must
+identify the same criterion and direction, and the change must recur in at
+least two attempts on the same case. A suite is **WORSE** only when some case
+also passes a re-check: a second pass of that case confirms a regression on the
+same criterion, at least 5 of the 6 attempts read it worse and none better
+(`REPEAT_ATTEMPTS`), and the case and criterion are not on the noise list.
+Every other first-pass regression is a **possible regression**: listed, never
+WORSE. A re-check that could not run (the base or candidate changed, an
+unreadable base, fewer than two judged pairs) makes the suite **CAN'T JUDGE**;
+one skipped for the cap does not. If nothing is WORSE, a confirmed improvement
+makes it **BETTER**. Otherwise it is **NO DIFFERENCE FOUND**. Improvements on
+other cases never offset a regression. `readRecheckedCase` in `src/stats.ts`
+holds the rule; `src/recheckReplay.test.ts` replays it on the noise audit's
+run pairs, so the rule and its published false rate cannot drift apart.
 
-The exact tests cannot reach p < 0.05 from a single case's three attempts (three
-of three is p = 0.125), which is the honest reading of that little data. A suite
-with one case reports NO DIFFERENCE FOUND however lopsided it looks.
+The runner reads each arm's commit at suite start, before every arm run and at
+suite end. A candidate that serves a new commit, or stops answering, mid-run
+starts no more agent runs, and the suite is **VOID** whatever its pairs say.
+Base commits are only recorded; the guard decides with git whether a base
+change reached the suite.
+
+## Adding to the noise list
+
+`src/noiseList.ts` is keyed by suite, case id and criterion, and lives here
+rather than in the eval files, because an eval-file edit puts the suite on the
+guard's floor and buys a run. The bar for an entry: the same case regressed on
+the same criterion on two runs whose diff could not reach the suite. Name both
+runs. Its test fails when a listed suite or case id no longer exists. Keep it
+short: each entry is a criterion the judge is blind to on that case.
 
 ## A failed run is never graded
 
 The judge compares two outputs. A run that threw has none, so a pair with a
 failed run on either side never reaches the grader: it is counted as **not
-judged** and listed under "Runs that failed". Grading the marker
+judged** and annotated on its case. Grading the marker
 `[the run failed: ...]` instead reads the arm that ran as the better one, which
 is how a candidate whose routes were not deployed yet scored 18-0 for a degraded
 build (PR #3926).
 
-A suite with no judged pairs, or with more than half of them not judged, is
-**CAN'T JUDGE**: its votes are the minority of its attempts, so reading a
-direction off them claims more than the run saw. The report names the side that
-failed and how often, and the command exits 2 — distinct from WORSE's 1, because
-nothing about the candidate was learned. WORSE is read first, so a real
-regression still exits 1.
+With no confirmed regression, the suite reports **CAN'T JUDGE** if any case
+has no judged pairs, more than half the suite's first-pass pairs were not
+judged, or a flagged case's re-check could not run. This
+is an execution status, not a quality verdict. The preflight asks each arm for a run ID no arm can hold
+(`GET .../v1/agents/runs/<random uuid>`). Its guard answers 401, or its handler
+answers 404 for the missing run. Nest's `Cannot GET ...` 404 instead fails the
+suite before a single agent run or grading call is spent.
 
-Two guards keep a whole sweep from being wasted this way:
+## A run that cannot judge stops the invocation
 
-- **Before any run**, `probeArm` asks each arm for a run id no arm can hold
-  (`GET .../v1/agents/runs/<random uuid>`). The route existing is the signal:
-  its guard answers 401, or its handler answers 404 for the missing run. A
-  route that is not deployed answers Nest's own `Cannot GET ...` 404, which
-  fails the run before a single agent run or grading call is spent.
-- **Every run on one arm failing with the same HTTP status** is printed at the top
-  of `results.md`, naming the arm and status, because one broken deploy is not a
-  set of unrelated failures.
+A configuration failure ends the invocation at the case that met it, instead of
+letting the sweep finish and then reporting what was left. Two qualify, and only
+these:
+
+- **The grader's credentials are refused.** `src/stop.ts` reads the AI SDK's own
+  error: a missing provider key (`LoadAPIKeyError`), or a provider answering
+  401/403. Nothing later can be graded, so no later attempt, test user or
+  grading call is started.
+- **A case produced no pair at all.** Three attempts ran and none reached the
+  grader, so the case is unjudgeable however the rest of the sweep goes.
+
+A stopped run is **CAN'T JUDGE** whatever it had already graded: `readVerdict`
+takes the stop before it reads any case, so a WORSE or BETTER reading from an
+invocation that could not finish is not reported as a comparison of two builds.
+The evidence stays in the report and the artifact; the label does not invite a
+rollout on a region the run never reached.
+What it did grade stays in the report as evidence. The failure that stopped it
+goes in the job summary's **Stopped early** table, naming the arm or grader and
+the case, as a fixed phrase per cause: never the provider's message, a case
+input, an artifact or a credential.
+
+What does not stop it:
+
+- **A WORSE verdict.** A regression a case repeats is a real finding, so the
+  remaining cases and suites run and the ordinary gate applies.
+- **A thin case.** Fewer judged pairs than attempts is CAN'T SAY, not broken, as
+  long as some pair reached the grader.
+- **One failure the moment caused.** A timeout, a 5xx or an unparseable answer
+  is retried within its case; only an identified configuration failure is fatal.
+
+How far a stop reaches: each case dispatches its attempts at once, so attempts
+already in flight finish, and a background run already started is not cancelled
+because the run routes have no cancel. What a stop prevents is new dispatch.
+`JUDGE_STOP_FILE` is where a stopped worker writes the reason, at the moment it
+identifies the cause rather than at the end of its run: a sibling's queued file
+reads it at registration, which can happen while the stopping worker still has
+attempts in flight. A suite file that reads it starts no case and fails rather
+than skips, and the guard makes CAN'T JUDGE the headline even when another suite
+finished WORSE.
+
+## Debugging a CAN'T JUDGE
+
+1. Read the job summary's **Not judged attempts** table. Each row is one
+   attempt that never became a pair: which side failed (`base`, `candidate`, or
+   `grader`), its run IDs with status, and the error.
+2. `base`/`candidate` with no runs: the arm failed before `runAgent`, so at
+   test-user setup. Search that arm's gp-api logs for the 500 (e.g. `POST
+/v1/elected-office`).
+3. `base`/`candidate` with a run: look the run ID up in that arm's logs or its
+   `experiment_run`/agent-run row. `superseded` means a deploy requeued it. A
+   401 on a poll while the run is still going is the arm's token past its hour:
+   `src/arm.ts` renews it from the same Clerk session before that, so a 401 here
+   means the renewal itself failed, not that the attempt ran too long.
+4. `grader`: the judge model's answer failed the grading schema or the call
+   errored. Rerun one case locally (`-t <case>`) with base and candidate both set
+   to the same URL to separate the grader from the arms, and catch
+   `NoObjectGeneratedError` for `.text` and `.cause` to see the raw answer.
+5. Full per-run records are the `pairwise-run` annotations, printed by the
+   default reporter on a local run; CI does not keep them.
+6. A Cases row whose **Re-check** reads `did not run: …` is a flagged case
+   whose second pass could not count, and the reason. A base or candidate change
+   between passes is fixed by running again; pass 2's failed attempts are in the
+   not-judged table as attempts 4 to 6.
+
+## Debugging a VOID
+
+1. Read the job summary's **Arm versions** table: the commits each arm served,
+   in order.
+2. Two candidate commits: a push or a merge reached the preview mid-run. Run
+   again once the preview is still.
+3. Two base commits, from the guard: dev deployed a change that reaches the
+   suite, or git could not read the diff between them. The guard comment's
+   per-suite line says which. Run again, or update the branch.
+
+## Reading a verdict from CI
+
+The job summary is a page the GitHub API does not expose, so an agent reads the
+verdicts from the run's artifact instead:
+
+```bash
+gh run download <run id> -n judge-eval-results
+```
+
+That file holds the verdict, the evidence behind confirmed changes, and both
+grading orders' reasoning and `handledWhen` answers for each attempt. Get the
+run ID from `gh run list --workflow judge-eval.yml` or the check run's link. The
+verdict table is also printed to stdout and posted in the PR's judge-eval
+comment.
+
+Run evals from a worktree, not the main checkout: `vite-tsconfig-paths` walks
+every `.worktrees/*` tsconfig there and fails to resolve them.
 
 ## Signing in
 
 `@goodparty_org/test-users` creates the user, the campaign or elected office, and
 the org through the API before anything else. `CLERK_SECRET_KEY` is the dev Clerk
 instance secret; Clerk's Backend API budget is 100 requests per 10 seconds per
-instance, shared with the e2e suite and gp-api's own lookups, which is why
-`--concurrency` is capped.
+instance, shared with the e2e suite and gp-api's own lookups, so use Vitest's worker and concurrency limits when sharing that budget.
+
+## Chat agents
+
+A chat agent has no run route, so `ctx.runAgent` does not reach it. `chatTurns`
+posts the case's turns to the conversation it opened as the case's own test user
+and returns the transcript, for every scope. Only the opening differs:
+`briefing_annotation` opens on `POST /v1/briefing-chats`, because its
+conversation is created with the annotation it hangs off. The turn's reply is the SSE body, so `ctx.postEventStream` reads it as
+text: through `ctx.api.post` axios would try the whole body as JSON and hand back
+an object for any single frame that happened to parse. A reply that streamed an
+`error` frame or ended without `done` is a thrown turn, not a subject for
+grading.
+
+## The PR guard
+
+`.github/workflows/judge-guard.yml` runs `src/guard/` and the suites inline; see [Writing agent evals](../../docs/agent-evals.md#the-pr-guard).
+The picker chooses only inside a bound code computes: a path outside the
+preview's build inputs, or a test, doc or eval file, can add no suite, and a
+path a `src/guard/codeMap.ts` row covers can add only that row's suites. A row
+is a bound, not a hint, so widen it only for a real dependency.
+`reporter.ts` writes `{ suite, label, arms, possible }` rows to
+`JUDGE_VERDICTS_FILE` when set, which the guard maps to a verdict, checks for
+base drift, and notes possible regressions from. It also writes
+the full per-case results to
+`JUDGE_RESULTS_FILE` and the verdict table to `JUDGE_TABLE_FILE` (which
+becomes the PR comment).
+
+Both workflows set `JUDGE_RESULTS_FILE`; only `judge-eval.yml` sets
+`JUDGE_TABLE_FILE` because the guard renders its own comment, and only the
+guard sets `JUDGE_VERDICTS_FILE` because that file exists for its verdict
+switch. `JUDGE_RESULTS_FILE` is the only record of a
+suite's per-attempt evidence and both grading orders' reasoning: the verdict
+table truncates evidence to 300 characters, and CI's `github-actions` reporter
+prints no attempt readings at all. `judge-eval.yml` uploads it as the
+`judge-eval-results` artifact and `judge-guard.yml` as `guard-results`, so a
+shadow run keeps the same evidence a requested run does. Read either with
+`gh run download <run id> -n <artifact>`.
+
+## The case stability check
+
+`npm run eval:stability -w packages/judge -- <suite> <case id>...` runs each
+new case alone through `npm run eval`, run after run, until it settles:
+**stable** (10 counted runs, all NO DIFFERENCE FOUND; a possible regression is
+reported but, as on the guard, never fails the case), **flaky** (any counted
+WORSE or BETTER) or **unchecked**. `src/stability/stability.ts` holds the rule and the report;
+`stabilityCli.ts` the loop, which between two different servers applies the
+guard's base check to the commits they serve before every run;
+`stabilityReportCli.ts` folds the CI jobs' summaries into one.
+`.github/workflows/judge-case-stability.yml` runs it on the case scout's PRs
+with dev on both arms: the case is in the eval file the runner executes, so
+neither arm needs the PR's code. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
 
 ## Tests
 
-`src/*.test.ts`, Vitest. A fake model (`generateObjectFn`, or a
+`src/**/*.test.ts`, Vitest, run in CI by `.github/workflows/judge.yml`. A fake model (`generateObjectFn`, or a
 `MockLanguageModelV3` for the real `generateObject`) and fake transports stand in
 for the provider and the two arms; nothing here touches a network.
 

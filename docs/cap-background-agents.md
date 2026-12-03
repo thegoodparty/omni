@@ -87,53 +87,6 @@ The dispatch message (what gp-api actually sends today):
 > does send. There is no top-level `prior_artifact_versions` or `input_files` field on
 > the gp-api side — uploads ride inside `params._input_files`.
 
-Two optional top-level fields gp-api never sends, both for the Universal Judge. The
-first is `_judge_override`. A judge sweep dispatches straight to this queue, bypassing gp-api, and may name
-a `_judge/<agentId>/<configDigest>/` key pair whose `manifest.json` + `instruction.md`
-the run executes in place of the published `<experiment_type>/*` pair:
-
-```js
-{
-  // ...the fields above, plus:
-  run_id, // MUST be prefixed `_judge-` when `_judge_override` is present
-  _judge_override: { manifest_key, instruction_key },
-}
-```
-
-Honored in `dev` only (at the broker as well as at dispatch), never for a write-action
-experiment. A judge run can change what the agent is **told** to do, never what it is
-**allowed** to touch: the scope ticket, ECS routing and `input_schema` still come from
-the published manifest, and the override manifest may set only `model`, `max_turns`,
-`timeout_seconds`, `output_schema` and `runtime` — anything else, `scope` above all, is
-refused loudly. Both objects' S3 VersionIds are pinned at dispatch and ride the scope
-ticket, so the broker serves exactly the bytes dispatch vetted.
-
-The run id is the other half of the contract, and it is what gates the run — not the
-presence of `_judge_override`, because a sweep's base arm carries a judge run id and no
-override. `_judge-` marks a run as having no gp-api `experiment_run` row: the mint sets
-`is_eval` (so the broker suppresses the results callback _and_ leaves the org's
-`latest.json` pointer alone), the scheduler drops its `started`/`failed` callbacks, the
-task reaper skips the reconciling callback for a dead task, and `send_error_callback` suppresses every
-dispatch-side rejection callback, sending the message to the DLQ instead. Any run id
-carrying the prefix is also refused outside `dev`, refused for a write-action
-experiment, and required to match `^_judge-[A-Za-z0-9_-]{1,29}$` — ECS caps `startedBy`
-at 36 characters and dispatch passes the run id through verbatim, so use `judgeRunId()`
-from `@goodparty_org/contracts`. Detail in
-`packages/gp-ai/pmf_engine/control_plane/README.md`.
-
-The second is `_judge_replay: { mode, key }`, which names a `_judge/replay/` store for
-the broker to record the run's page fetches into (`record`) or serve them from
-(`replay`), so a sweep's two arms see the same pages. It takes the same judge gate
-(judge run id, `dev` only), and the broker refuses the mint unless its own
-`REPLAY_ENABLED` switch is on.
-
-A judge dispatch omits `clerk_user_id`, so the broker's `/agent/mcp` proxy refuses
-the run, except for the three agents that read gp-api (`meeting_briefing`,
-`top_community_issues`, `trending_issues`). Those name a seeded dev account,
-`user_judge_fixture` on organization `judge-fixture`, which has no campaign so
-every campaign-scoped write tool 404s. See
-`packages/gp-api/src/chats/evals/judge/README.md`.
-
 `dispatchRun` is generic over `keyof AgentJobContracts`, and `params` is typed
 against `src/generated/agent-job-contracts.ts` — **generated from the per-experiment
 `manifest.json` files** in the `agent-experiment-metadata-dev` S3 bucket via
@@ -229,9 +182,11 @@ at the pledge that stamps `onboardingCompletedAt`; an unfinished office is
 dormant and dispatches nothing.
 
 - **Meeting briefings** (`src/meetings/services/meetingBriefings.service.ts`) — two
-  experiments, `meeting_schedule` then `meeting_briefing`. Signup dispatches the
+  agent types, `meeting_schedule` then `meeting_briefing`. Signup dispatches the
   schedule; schedule completion chains a briefing if the **imminence gate** passes (a
-  projected meeting within `IMMINENCE_WINDOW_DAYS = 3`). The `meetingBriefingsDaily`
+  projected meeting within `IMMINENCE_WINDOW_DAYS = 3`). `meeting_schedule` can
+  instead run on gp-api's own agents (`AGENTS_ON_GP_API`, which
+  `deploy/agentsOnGpApi.ts` sets per environment; `src/agents/AGENTS.md`). The `meetingBriefingsDaily`
   pg-boss schedule (`0 7 * * *` UTC) sends one `meetingBriefingDispatch` job per
   candidate office, and each job dispatches if the office is still eligible. The "brief now" UI path
   bypasses the gate and widens the window to 60 days. User-supplied agendas ride as
@@ -242,11 +197,39 @@ dormant and dispatches nothing.
   `communityIssueDispatch` job per org; cap at `DISPATCH_CAP_PER_TICK = 200`.
   `onExperimentRunCompleted` re-reads S3, validates, **verifies the artifact's
   `organization_slug` and `generated_for_run_id` match the run** (anti-cross-
-  contamination), then upserts. `trending_issues` can instead run on gp-api's
-  own agents (`AGENTS_ON_GP_API`, set in dev and prod, unset in preview;
-  `src/agents/AGENTS.md`).
+  contamination), then upserts. `trending_issues` and `top_community_issues`
+  can instead run on gp-api's own agents (`AGENTS_ON_GP_API`, which
+  `deploy/agentsOnGpApi.ts` sets per environment; `src/agents/AGENTS.md`).
 - **Campaign strategy** (`src/campaignStrategy/`) — experiments `opposition_research`
-  - `opportunities_and_challenges`, persisted section by section.
+  and `opportunities_and_challenges`, persisted section by section. Each
+  experiment can run on gp-api's own agents, and `CampaignStrategyService` picks
+  its dispatch from that per-agent switch, so a section the switch moves lands
+  on the plan exactly as before. Read `deploy/agentsOnGpApi.ts` for which
+  environment runs which.
+- **Opposition research** (`src/raceOpponent/`) — the relaxed chain
+  `race_opponent_collection` -> `race_opponent_summary` ->
+  `race_opponent_actions`, one experiment per link. Each link can run on
+  gp-api's own agents; the switch moves the dispatch, and the chain's readers
+  (`services/raceOpponentRun.ts`) query both engines' run tables so a revert of
+  the switch is a safe rollback. Read `deploy/agentsOnGpApi.ts` for the current
+  per-environment state.
+- **Campaign Tracker** (`src/campaigns/campaignTracker/`) — `campaign_tracker_tasks`,
+  the weekly dynamic task list beside the deterministic static catalog. The
+  weekly cron (`campaignTrackerWeekly`) and the bootstrap both dispatch it;
+  `campaignTrackerTasks.service.ts` picks the engine from the switch, and the
+  weekly coverage gate (`services/campaignTrackerRun.ts`) reads both engines'
+  run tables so a revert cannot dispatch a duplicate paid run. Both completion
+  paths append through one per-campaign locked, `sourceRunId`-stamped insert, so
+  a redelivery of a completed run appends nothing. Details:
+  `src/campaigns/campaignTracker/AGENTS.md`.
+- **Ordinance sourcing** (`src/ordinances/`) — `find_existing_ordinances`, the
+  municipal-code lookup behind the Ordinances feature. `ordinanceDispatch`
+  dispatches it on the signup hook and on the `ordinanceRefreshDaily` cron, and
+  picks its engine from the switch. Its readers are two-way: the dispatch gates
+  and the refresh selection query both engines' run tables, so a revert cannot
+  double-dispatch, and the product's `OrdinanceCodeRecord` carries either
+  engine's provenance so its artifact read works across a flip. Details:
+  `src/ordinances/AGENTS.md`.
 
 ### Admin / bulk-dispatch surface
 
@@ -254,7 +237,12 @@ dormant and dispatches nothing.
   for any office; `useImminenceGate: true` matches the cron exactly.
 - `POST /v1/community-issues/dispatch` (`AdminOrM2MGuard`) → `dispatchForCohort`.
 - `admin/agent-runs` (`src/admin/agentRuns`, `M2MOnly`) — list, detail (incl. S3
-  artifact + `conversation.log`), and retry (`compliance_setup` only).
+  artifact + `conversation.log`), and retry (`compliance_setup` only). This
+  view reads compliance runs from both engines, including their artifacts and
+  transcripts. Staff retry checks both engines for active work before it uses
+  the current engine switch. A delayed SDK successor counts as active even
+  before its pg-boss job is due. The nightly 10DLC report resolves its run
+  pointers against both tables.
 - `admin/background-agent-runs` (`src/admin/backgroundAgentRuns`, `M2MOnly`) —
   read-only list and detail (run + its `AgentMessage` rows) for the agents that
   run on gp-api's own engine (`src/agents/AGENTS.md`).

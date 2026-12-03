@@ -10,7 +10,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "run": "tsx src/run.ts",
+    "eval:stability": "tsx src/stability/stabilityCli.ts",
     "test": "vitest run"
   },
   "dependencies": {

@@ -124,7 +124,8 @@ export const states: States = {
 
 // Every path a person takes through the flow, from entry. A screen key clicks the
 // data-go to it; { click: '<control text>' } makes a choice on the screen showing;
-// { wait: '<key>' } waits for a screen that opens by itself (a draft that finishes).
+// { wait: '<key>' } waits for a screen that opens by itself (a draft that finishes);
+// { key: 'Escape' } presses a key, to close a popover or dialog the way a person does.
 // shoot.mjs walks each path at 375 and 1280 and screenshots every step.
 export const paths: Paths = {
   'Happy path': ['1'],

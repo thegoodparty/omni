@@ -5,7 +5,6 @@ import axios from 'axios'
 import sanitizeHtml from 'sanitize-html'
 import TurndownService from 'turndown'
 import { isPublicAddress, ssrfSafeLookup } from '@/websites/util/ssrf.util'
-import { AgentPageReplayService } from './judgeReplay'
 import type { ToolContext } from './tool'
 
 const TIMEOUT_MS = 30_000
@@ -32,7 +31,7 @@ export type WebFailure = {
 
 export type WebResponse = {
   ok: true
-  via: 'http' | 'replay'
+  via: 'http'
   status: number
   contentType: string
   finalUrl: string
@@ -41,7 +40,7 @@ export type WebResponse = {
 
 export type WebHead = {
   ok: true
-  via: 'http' | 'replay'
+  via: 'http'
   status: number
   finalUrl: string
 }
@@ -118,8 +117,7 @@ export const markdownFromHtml = (html: string): string =>
     )
     .trim()
 
-// The public web as agent tools see it: the judge's recording of the page
-// when the run carries a replay ticket, else plain HTTP. Every hop of a
+// The public web as agent tools see it. Every hop of a
 // redirect chain is checked before it is requested: its URL here, and the
 // address its hostname resolves to by ssrfSafeLookup when the connection
 // opens (Node skips that lookup for an IP literal, which is why the literal
@@ -127,16 +125,14 @@ export const markdownFromHtml = (html: string): string =>
 // one bad URL does not end a run.
 @Injectable()
 export class AgentWebService {
-  constructor(private readonly replay: AgentPageReplayService) {}
-
-  async get(ctx: ToolContext, url: string): Promise<WebResponse | WebFailure> {
+  async get(
+    ctx: ToolContext,
+    url: string,
+    maxBytes = MAX_BYTES,
+  ): Promise<WebResponse | WebFailure> {
     const refused = urlRefusal(url)
     if (refused) return refused
-    const replayed = ctx.judgeReplay
-      ? await this.replay.lookupFetch(ctx.judgeReplay, url)
-      : undefined
-    if (replayed) return { ok: true, via: 'replay', ...replayed }
-    const response = await this.follow('GET', url, ctx.signal)
+    const response = await this.follow('GET', url, ctx.signal, maxBytes)
     if (!response.ok) return response
     return { ...response, via: 'http' }
   }
@@ -144,10 +140,6 @@ export class AgentWebService {
   async head(ctx: ToolContext, url: string): Promise<WebHead | WebFailure> {
     const refused = urlRefusal(url)
     if (refused) return refused
-    const replayed = ctx.judgeReplay
-      ? await this.replay.lookupHead(ctx.judgeReplay, url)
-      : undefined
-    if (replayed) return { ok: true, via: 'replay', ...replayed }
     const response = await this.follow('HEAD', url, ctx.signal)
     if (!response.ok) return response
     return {
@@ -162,6 +154,7 @@ export class AgentWebService {
     method: 'GET' | 'HEAD',
     url: string,
     signal: AbortSignal,
+    maxBytes = MAX_BYTES,
   ): Promise<Omit<WebResponse, 'via'> | WebFailure> {
     let current = url
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
@@ -169,7 +162,7 @@ export class AgentWebService {
       if (refused) return refused
       let hop: WebHop
       try {
-        hop = await this.request(method, current, signal)
+        hop = await this.request(method, current, signal, TIMEOUT_MS, maxBytes)
       } catch (err) {
         return failureFor(err)
       }
@@ -198,6 +191,7 @@ export class AgentWebService {
     url: string,
     signal: AbortSignal,
     deadlineMs = TIMEOUT_MS,
+    maxBytes = MAX_BYTES,
   ): Promise<WebHop> {
     const deadline = AbortSignal.timeout(deadlineMs)
     const res = await axios
@@ -212,8 +206,8 @@ export class AgentWebService {
         proxy: false,
         validateStatus: () => true,
         responseType: 'arraybuffer',
-        maxContentLength: MAX_BYTES,
-        maxBodyLength: MAX_BYTES,
+        maxContentLength: maxBytes,
+        maxBodyLength: maxBytes,
         headers: {
           'User-Agent': USER_AGENT,
           Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',

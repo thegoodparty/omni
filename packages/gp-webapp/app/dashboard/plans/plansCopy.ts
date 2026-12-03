@@ -1,4 +1,17 @@
-import { PLAN_PRICING } from '@goodparty_org/contracts'
+import {
+  PLAN_PRICING,
+  PRICE_PER_TEXT_TENTH_CENTS,
+} from '@goodparty_org/contracts'
+import type { ComponentType } from 'react'
+import {
+  BookOpenIcon,
+  DoorOpenIcon,
+  ListChecksIcon,
+  MessageSquareIcon,
+  ShieldCheckIcon,
+  UsersIcon,
+  UsersRoundIcon,
+} from '@styleguide/components/ui/icons'
 import { formatPlanCents } from '../shared/plan/planPitch'
 
 export type PlanKey = 'free' | 'pro' | 'team'
@@ -16,30 +29,35 @@ export const PLAN_COLUMNS: PlanColumn[] = [
   {
     plan: 'free',
     name: 'Free',
-    caption: 'To get started',
+    caption: 'Just getting started',
     price: formatPlanCents(0),
     cta: null,
   },
   {
     plan: 'pro',
     name: 'Pro',
-    caption: 'For you on your own',
+    caption: 'Best for smaller races',
     price: formatPlanCents(PLAN_PRICING.proCents),
     cta: `Join Pro for ${formatPlanCents(PLAN_PRICING.proCents)}`,
   },
   {
     plan: 'team',
     name: 'Team',
-    caption: 'For you and your team',
+    caption: 'Best for bigger races with a team',
     price: formatPlanCents(PLAN_PRICING.teamCents),
     cta: `Join Team for ${formatPlanCents(PLAN_PRICING.teamCents)}`,
   },
 ]
 
-// A Pro campaign pays only the difference to move to Team.
-export const planColumnsFor = (currentPlan: PlanKey): PlanColumn[] =>
+// A campaign holding a Pro plan pays only the difference to move to Team (the
+// held plan, as gp-api prices it, not the legacy-aware access plan). A monthly
+// subscriber can't buy Team, so their Team column keeps the full price.
+export const planColumnsFor = (
+  heldPlan: PlanKey,
+  onSubscription = false,
+): PlanColumn[] =>
   PLAN_COLUMNS.map((column) =>
-    column.plan === 'team' && currentPlan === 'pro'
+    column.plan === 'team' && heldPlan === 'pro' && !onSubscription
       ? {
           ...column,
           cta: `Join Team for ${formatPlanCents(
@@ -52,47 +70,61 @@ export const planColumnsFor = (currentPlan: PlanKey): PlanColumn[] =>
 export interface PlanFeature {
   title: string
   caption: string
+  icon: ComponentType<{ className?: string }>
   // The first plan that includes it; Team includes everything Pro does.
   from: PlanKey
   // Shown beside the check on the plans that include it.
   offer?: string
 }
 
+// How many texts the included credit buys, from the same constants that price
+// a text. Cents times ten is tenth-cents, the unit PRICE_PER_TEXT is stored in.
+export const INCLUDED_CREDIT_TEXTS = Math.round(
+  (PLAN_PRICING.includedCreditCents * 10) / PRICE_PER_TEXT_TENTH_CENTS,
+)
+
 export const PLAN_FEATURES: PlanFeature[] = [
   {
-    title: 'Campaign plan and agent',
-    caption: 'Your step-by-step plan, with an agent to help',
+    title: 'Campaign plan and manager',
+    icon: ListChecksIcon,
+    caption: 'Get a step-by-step plan to win',
     from: 'free',
   },
   {
     title: 'Your story and public profile',
-    caption: "Tell voters who you are and why you're running",
+    icon: BookOpenIcon,
+    caption: 'Tell voters who you are',
     from: 'free',
   },
   {
     title: 'Voter data and lists',
-    caption: 'Find the voters who matter and build targeted lists',
+    icon: UsersRoundIcon,
+    caption: 'Find voters and build target lists',
     from: 'pro',
   },
   {
-    title: 'Texts and robocalls',
-    caption: 'Introduce yourself and share your message',
+    title: 'Voter outreach tools',
+    icon: MessageSquareIcon,
+    caption: 'Texts, robocalls, and more',
     from: 'pro',
     offer: `${formatPlanCents(PLAN_PRICING.includedCreditCents)} credit`,
   },
   {
-    title: 'Door knocking and phone banking',
-    caption: 'Routes and call lists for you and your volunteers',
+    title: 'Campaign verification',
+    icon: ShieldCheckIcon,
+    caption: 'Get registered to text voters, a $120 value',
     from: 'pro',
   },
   {
-    title: 'Campaign verification',
-    caption: 'We register your campaign with the carriers',
+    title: 'Door knocking and phone banking',
+    icon: DoorOpenIcon,
+    caption: 'Routes and call lists for volunteers',
     from: 'pro',
   },
   {
     title: 'Logins for your team',
-    caption: 'Your campaign manager and volunteers get their own',
+    icon: UsersIcon,
+    caption: 'Add a campaign manager and volunteers',
     from: 'team',
   },
 ]
@@ -105,12 +137,18 @@ export const planIncludes = (plan: PlanKey, feature: PlanFeature): boolean =>
   PLAN_RANK[plan] >= PLAN_RANK[feature.from]
 
 export const PLANS_COPY = {
-  title: 'Plans',
-  back: 'Back to dashboard',
-  intro:
-    'Pay once, good for your whole campaign. Start with Pro and move to Team later by paying the difference.',
+  back: 'Back',
+  heading: 'Unlock voter data and outreach',
+  subtitle: 'Pay once for your plan, good for your whole campaign.',
+  creditIncluded: `${formatPlanCents(PLAN_PRICING.includedCreditCents)} credit included`,
+  creditWorth: `(worth ${INCLUDED_CREDIT_TEXTS.toLocaleString('en-US')} texts)`,
+  everythingInPlus: (plan: string) => `Everything in ${plan}, plus`,
+  everythingInExcept: (plan: string) => `Everything in ${plan}, except`,
   compare: 'Compare plans',
+  bonus: 'Bonus',
   currentBadge: 'Current plan',
+  subscriptionNote:
+    "You're on Pro at $10 a month. Team isn't available on a monthly plan.",
   included: 'Included',
   notIncluded: 'Not included',
 } as const

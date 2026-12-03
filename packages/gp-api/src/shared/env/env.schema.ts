@@ -310,6 +310,16 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   CALLHUB_HTTP_TIMEOUT: { tier: 'optional', default: '30000' },
   CALLHUB_VB_CALLS_PER_MINUTE: { tier: 'optional', default: '120' },
 
+  // Scale to Win Text API. Dev only, for the S2W sandbox account, until the
+  // main account has API access. Prod, preview and tests run without them,
+  // so the client asserts these at first use, never at boot.
+  S2W_API_KEY_ID: { tier: 'optional' },
+  S2W_API_KEY_SECRET: { tier: 'optional' },
+  S2W_SUBACCOUNT_ID: { tier: 'optional' },
+  // The staff phone a built panel wave's preview text goes to. Not secret.
+  // Unset skips the preview.
+  S2W_PREVIEW_PHONE: { tier: 'optional' },
+
   ENABLE_DOMAIN_PURCHASE: { tier: 'optional', default: 'false' },
 
   CAMPAIGN_PLAN_SHARES_BUCKET: { tier: 'optional' },
@@ -378,14 +388,26 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   ORDINANCES_AUTOMATION_ENABLED: { tier: 'optional' },
   CAMPAIGN_MANAGER_DATE_CHECK_LINE_ENABLED: { tier: 'optional' },
   ORDINANCE_RESOLVE_TIMEOUT_MS: { tier: 'optional' },
-  // The nightly case scout (src/caseScout/AGENTS.md). Plain settings, no
-  // secrets: the bucket and Lambda names, the two caps and the on switch.
+  // The nightly case scout (src/caseScout/AGENTS.md): the bucket name, the
+  // caps, the first night's window, the on switch and the switch that sends
+  // the night to Delegate.
   CASE_SCOUT_ENABLED: { tier: 'optional', default: 'false' },
+  CASE_SCOUT_SEND_TO_DELEGATE: { tier: 'optional', default: 'false' },
   CASE_SCOUT_BUCKET: { tier: 'optional' },
-  CASE_SCOUT_LAMBDA_FUNCTION_NAME: { tier: 'optional' },
   CASE_SCOUT_SPEND_CAP_USD: { tier: 'optional', default: '50' },
   CASE_SCOUT_SESSION_CAP: { tier: 'optional', default: '75' },
-  CASE_SCOUT_JUDGE_RECORDS_BUCKET: { tier: 'optional' },
+  // Unset, the nightly draft cap follows the merge-share ladder.
+  CASE_SCOUT_NIGHTLY_CAP: { tier: 'optional' },
+  CASE_SCOUT_FIRST_NIGHT_WINDOW_HOURS: { tier: 'optional', default: '24' },
+  // Secrets, read only when CASE_SCOUT_SEND_TO_DELEGATE is on.
+  CASE_SCOUT_DELEGATE_WEBHOOK_URL: {
+    tier: 'degradable',
+    feature: 'case-scout-delegate-handoff',
+  },
+  CASE_SCOUT_DELEGATE_WEBHOOK_SECRET: {
+    tier: 'degradable',
+    feature: 'case-scout-delegate-handoff',
+  },
 
   CV_SCAN_PROFILE_SPACING_MS: { tier: 'optional' },
   CV_SCAN_RETRIEVE_SPACING_MS: { tier: 'optional' },
@@ -401,13 +423,21 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   // Routes vendor HTTP clients at in-process mocks instead of live APIs.
   // Accepted values: 'live' | 'mock'. Default logic lives in
   // appEnvironment.util.ts — absent (local/test), 'preview', or 'dev' →
-  // mock; 'prod' → always live (never overridable). VENDOR_MODE=live on
-  // dev is the rollback lever (see docs/vendor-mock-dev.md).
+  // mock; 'prod' → always live (never overridable). A Docker-built dev or
+  // preview refuses 'live' at startup (assertVendorModeBoot), so only a
+  // local process sets it (see docs/vendor-mock-dev.md).
   VENDOR_MODE: { tier: 'optional' },
+  // Comma list of vendors that call their live API while VENDOR_MODE is
+  // mock. Read on dev only, so a preview or test never reaches a vendor.
+  // peerly, vercel and route53 are refused at startup on a Docker-built dev.
+  LIVE_VENDORS: { tier: 'optional' },
   // One known approved Peerly identity id for the nightly vendor drift probe's
   // get_usecases call (vendors/vendorDriftProbe.service.ts). An id, not a
   // credential. Unset skips that one probe with a note.
   DRIFT_PROBE_PEERLY_IDENTITY_ID: { tier: 'optional' },
+  // A Scale to Win campaign id (a template) the drift probe reads with GET.
+  // An id, not a credential. Unset skips that probe with a note.
+  DRIFT_PROBE_S2W_CAMPAIGN_ID: { tier: 'optional' },
 
   // Set per-deploy by deploy/index.ts to 'preview' | 'dev' | 'prod'. Also
   // drives IS_PROD_DEPLOY / IS_NON_PROD_DEPLOY in appEnvironment.util.ts —

@@ -31,7 +31,8 @@ export const creditLines = (
 
 export interface OutreachCredit {
   // Credit lines show only with the pricing flag on, and never for a campaign
-  // still on the free-texts offer, which gp-api bills on its old path.
+  // still on the free-texts offer, which gp-api bills on its old path, or for
+  // a monthly subscriber, who has no credit and pays the card as before.
   active: boolean
   balanceCents: number
 }
@@ -39,9 +40,9 @@ export interface OutreachCredit {
 export const useOutreachCredit = (): OutreachCredit => {
   const [campaign] = useCampaign()
   const { enabled } = useWinPerCampaignPricingFlag(false)
-  const { creditCents } = usePlan()
+  const { creditCents, onSubscription } = usePlan()
   return {
-    active: enabled && !campaign?.hasFreeTextsOffer,
+    active: enabled && !campaign?.hasFreeTextsOffer && !onSubscription,
     balanceCents: creditCents,
   }
 }
@@ -49,8 +50,10 @@ export const useOutreachCredit = (): OutreachCredit => {
 export const creditLeftNote = (leftCents: number): string =>
   `${formatOutreachCost(leftCents)} outreach credit left after it sends.`
 
-export const creditSourceLabel = (balanceCents: number): string =>
-  `From your ${formatOutreachCost(balanceCents)} outreach credit`
+// The one credit row on a review card: what is left once the send has used
+// its share, shown even when that is $0.00.
+export const creditRowLabel = (leftCents: number): string =>
+  `Outreach credit (${formatOutreachCost(leftCents)} left after)`
 
 // Read off the outreach row rather than the checkout, because every channel
 // stamps the same column when it reserves. Its own key and no stale time: the

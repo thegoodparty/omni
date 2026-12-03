@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common'
+import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { addDays, addHours, isAfter } from 'date-fns'
 import { RobocallAuthorizeResponse } from '@goodparty_org/contracts'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
@@ -424,6 +425,10 @@ export class OutreachRobocallHoldService extends createPrismaBase(
           campaignId: String(campaign.id),
           userId: String(user.id),
         },
+        description: outreachPaymentDescription(
+          'call',
+          authorizedBillableCount,
+        ),
       })
     } catch (err) {
       if (err instanceof StripeHoldDeclinedError) {
@@ -441,7 +446,9 @@ export class OutreachRobocallHoldService extends createPrismaBase(
       // Infra failure (502): no confirmed hold to void. Release the claim
       // WITHOUT bumping payAttempt — a retry reuses the same idempotency key so
       // Stripe replays (recovering a PI that may in fact be live) instead of
-      // stacking a second hold.
+      // stacking a second hold. The credit reserve stays too: the retry's
+      // amount must match the replayed key. The deferred-hold sweep returns
+      // the reserve of a draft nobody retries once that key has expired.
       await this.revertClaim(outreachId)
       throw err
     }

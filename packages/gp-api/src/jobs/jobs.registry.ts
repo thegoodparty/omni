@@ -9,6 +9,7 @@ import { ContactUploadProcessJobService } from '@/contactUploads/services/contac
 import { ContactUploadStuckService } from '@/contactUploads/services/contactUploadStuck.service'
 import { WeeklyTasksDigestService } from '@/campaigns/tasks/services/weeklyTasksDigest.service'
 import { WeeklyTasksDigestHandlerService } from '@/campaigns/tasks/services/weeklyTasksDigestHandler.service'
+import { CampaignPlanSendRemindersService } from '@/campaigns/campaignTracker/services/campaignPlanSendReminders.service'
 import { PaymentHoldsSweepService } from '@/paymentHolds/services/paymentHoldsSweep.service'
 import { AnnotationAttachmentService } from '@/annotations/services/annotationAttachment.service'
 import { ChatAttachmentsService } from '@/chats/services/chatAttachments.service'
@@ -61,6 +62,7 @@ import { OutreachRobocallCallhubCleanupService } from '@/outreach/services/outre
 import { OutreachRobocallCaptureService } from '@/outreach/services/outreachRobocallCapture.service'
 import { OutreachRobocallCompletionService } from '@/outreach/services/outreachRobocallCompletion.service'
 import { OutreachRobocallDeferredHoldService } from '@/outreach/services/outreachRobocallDeferredHold.service'
+import { OutreachRobocallReturnToDraftService } from '@/outreach/services/outreachRobocallReturnToDraft.service'
 import { OutreachRobocallFreshChargeService } from '@/outreach/services/outreachRobocallFreshCharge.service'
 import { OutreachRobocallHoldFailureService } from '@/outreach/services/outreachRobocallHoldFailure.service'
 import { OutreachRobocallHoldReconcileService } from '@/outreach/services/outreachRobocallHoldReconcile.service'
@@ -74,6 +76,7 @@ import { OutreachInboundSweepService } from '@/outreach/services/outreachInbound
 import { OutreachP2pSmsCaptureService } from '@/outreach/services/outreachP2pSmsCapture.service'
 import { OutreachP2pSmsReconcileService } from '@/outreach/services/outreachP2pSmsReconcile.service'
 import { OutreachTextHandoffService } from '@/outreach/services/outreachTextHandoff.service'
+import { S2wPanelWaveSweepService } from '@/outreach/services/s2wPanelWaveSweep.service'
 import { OutreachTextSendJobService } from '@/outreach/services/outreachTextSendJob.service'
 import { P2pPhoneListUploadService } from '@/vendors/peerly/services/p2pPhoneListUpload.service'
 import { RunIdSchema } from '@/caseScout/schemas/caseScoutBucket.schema'
@@ -81,7 +84,6 @@ import { CaseScoutDraftService } from '@/caseScout/services/caseScoutDraft.servi
 import { CaseScoutNightlyService } from '@/caseScout/services/caseScoutNightly.service'
 import { CaseScoutScoreService } from '@/caseScout/services/caseScoutScore.service'
 import { AgentsService } from '@/agents/agents.service'
-import { AgentRunReplaySchema } from '@/agents/tools/judgeReplay'
 
 // Every agent shares the agentRun queue, and a run is a paid model loop, so
 // one cap fleet-wide is its only throttle. 100 is what the PMF Engine the
@@ -170,6 +172,17 @@ export const JOBS = {
     // Rows insert with skipDuplicates and only pending rows are matched, so
     // a retry resumes where the last attempt stopped.
     attempts: 6,
+    concurrency: 4,
+  }),
+  campaignPlanSendRemindersCampaign: defineJob({
+    schema: z.object({
+      campaignId: z.number().int().positive(),
+      date: z.iso.date(),
+    }),
+    worker: (job, { get }) =>
+      get(CampaignPlanSendRemindersService).sendCampaignReminder(job),
+    alertAfterWaitingMinutes: 60,
+    attempts: 3,
     concurrency: 4,
   }),
   weeklyTasksDigestCampaign: defineJob({
@@ -331,7 +344,6 @@ export const JOBS = {
   agentRun: defineJob({
     schema: z.object({
       runId: z.string().min(1),
-      judgeReplay: AgentRunReplaySchema.optional(),
     }),
     worker: (job, context) => context.get(AgentsService).execute(job, context),
     alertAfterWaitingMinutes: 60,
@@ -349,7 +361,11 @@ export const JOBS = {
   // (each one an S3 read, election-db lookups and a dispatch), so their jobs
   // keep that fleet-wide.
   meetingBriefingDispatch: defineJob({
-    schema: z.object({ electedOfficeId: z.uuid() }),
+    // `elected_office.id` is TEXT with no format constraint, and prod holds
+    // rows whose id is v7-shaped but not an RFC 4122 UUID. Every row the
+    // fan-out selects must be able to become a job, or `sendMany` throws on
+    // the whole batch and the day's briefings never dispatch (ENG-11627).
+    schema: z.object({ electedOfficeId: z.string().min(1) }),
     worker: (job, { get }) =>
       get(MeetingBriefingsService).dispatchDailyBriefing(job),
     alertAfterWaitingMinutes: 60,
@@ -366,6 +382,26 @@ export const JOBS = {
     alertAfterWaitingMinutes: 60,
     concurrency: 2,
     maxConcurrent: 10,
+  }),
+  // Serve onboarding's own start, off the request path: a Gemini search for
+  // starter issues plus both dispatches took 25 to 55 seconds, longer than a
+  // mobile browser holds a fetch open (ENG-11702).
+  communityIssueOnboarding: defineJob({
+    schema: z.object({ organizationSlug: z.string().min(1) }),
+    worker: (job, { get }) =>
+      get(CommunityIssueDispatchService).startOnboarding(job),
+    // The step keeps saying "searching" until this job is done, so a job
+    // waiting is an official waiting, not one already told nothing was found.
+    // Queues are reported and wait pressure sampled once a minute, so a job
+    // that waits half a minute pages and starts scaling out within that
+    // minute: it protects the officials behind it in a burst, while the one
+    // already waiting is the reason it fires.
+    alertAfterWaitingMinutes: 0.5,
+    // Each job holds its slot for a 25 to 55 second search, so the default
+    // one slot per task would queue a burst behind those searches. The
+    // org-slug key is what prevents a duplicate paid generation, so no cap on
+    // top of this.
+    concurrency: 15,
   }),
   ordinanceRefreshDispatch: defineJob({
     schema: z.object({ organizationSlug: z.string().min(1) }),
@@ -673,6 +709,12 @@ export const JOBS = {
     // has expired before robocallHoldPendingRecover can find the row stale.
     timeoutMinutes: 10,
   }),
+  robocallReturnToDraft: defineJob({
+    schema: z.object({ outreachId: z.number().int().positive() }),
+    worker: (job, { get }) =>
+      get(OutreachRobocallReturnToDraftService).returnAbandonedToDraft(job),
+    alertAfterWaitingMinutes: 60,
+  }),
   robocallDeferredCancel: defineJob({
     schema: z.object({ outreachId: z.number().int().positive() }),
     worker: (job, { get }) =>
@@ -715,6 +757,9 @@ export const JOBS = {
       // hand-off row from it. No PII.
       agentHandoff: z
         .strictObject({
+          // Absent on payloads queued before the api handler existed: read
+          // as 'agent'. Optional so a rolling deploy accepts both shapes.
+          handler: z.enum(['agent', 'api']).optional(),
           mode: z.enum(['shadow', 'auto']),
           sendAt: z.iso.datetime(),
           timeZone: z.string().refine((timeZone) => {
@@ -807,8 +852,8 @@ export const JOBS = {
     schema: z.object({ runId: RunIdSchema }),
     worker: (job, { get }) => get(CaseScoutDraftService).draftNight(job),
     alertAfterWaitingMinutes: 60,
-    // Up to five drafts and gates of 60-second calls, then a publish the
-    // Lambda may spend 300 seconds on.
+    // Up to five drafts and gates of 60-second calls, then the handoff's
+    // 30-second webhook call and the Slack note.
     timeoutMinutes: 30,
     maxConcurrent: 1,
   }),
@@ -831,6 +876,14 @@ export const SCHEDULES = {
     worker: async (_job, { get }) => {
       await get(ContactUploadStuckService).failStuck()
     },
+    alertAfterWaitingMinutes: 30,
+  }),
+  // 14:09 UTC: mid-morning Eastern. Sends one
+  // campaignPlanSendRemindersCampaign job per campaign with a text or robocall
+  // plan send 3 days out, today or yesterday that nothing was scheduled for.
+  campaignPlanSendReminders: defineSchedule({
+    cron: '9 14 * * *',
+    worker: (_job, { get }) => get(CampaignPlanSendRemindersService).fanOut(),
     alertAfterWaitingMinutes: 30,
   }),
   // Monday 04:00 UTC: Sunday evening Central all year (10 PM in winter,
@@ -1250,6 +1303,14 @@ export const SCHEDULES = {
       get(OutreachRobocallHoldReconcileService).sweepOrphanedHolds(job),
     alertAfterWaitingMinutes: 30,
   }),
+  // Hourly: an unpaid checkout older than ABANDONED_CHECKOUT_HOURS goes back
+  // to the candidate's drafts. Moves no money, so no vendor-cron gate.
+  robocallAbandonedCheckoutSweep: defineSchedule({
+    cron: '34 * * * *',
+    worker: (job, { get }) =>
+      get(OutreachRobocallReturnToDraftService).sweepAbandonedCheckouts(job),
+    alertAfterWaitingMinutes: 60,
+  }),
   // 13:13 UTC: 8:13 AM Eastern in winter, 9:13 AM in summer. Daily is
   // plenty: a draft that enters the 3-day window is still days from its send.
   robocallDeferredHoldSweep: defineSchedule({
@@ -1366,14 +1427,18 @@ export const SCHEDULES = {
     timeoutMinutes: 55,
   }),
   // Hourly, dev and prod only: Peerly's own opt-out flags, each job's report
-  // read at most every six hours. No report starts after 20 minutes and none
-  // runs past 5, so a pass is done well inside its timeout.
+  // read at most every six hours, and again on days 12 and 13. No report
+  // starts after 20 minutes and none runs past 5, so a pass is done well
+  // inside its timeout. Every read is stamped, and a run that throws (an
+  // unrecognized flag, or every read failing) has one attempt: a retry
+  // would only skip the stamped jobs and pass, so it dead-letters at once.
   outreachOptOutReconcile: defineSchedule({
     cron: '45 * * * *',
     worker: (job, { get }) =>
       get(OutreachInboundSweepService).reconcileOptOutFlags(job),
     alertAfterWaitingMinutes: 60,
     timeoutMinutes: 45,
+    attempts: 1,
   }),
   // Hourly: P2P outreach statuses moved forward from their Peerly jobs.
   outreachCompletionSweep: defineSchedule({
@@ -1389,6 +1454,15 @@ export const SCHEDULES = {
     cron: '8,23,38,53 * * * *',
     worker: async (_job, { get }) => {
       await get(OutreachTextHandoffService).sweepOverdue()
+    },
+    alertAfterWaitingMinutes: 30,
+  }),
+  // Every 5 minutes, dev and prod only: moves each api hand-off one step
+  // through Scale to Win.
+  s2wPanelWaveSweep: defineSchedule({
+    cron: '*/5 * * * *',
+    worker: async (_job, { get }) => {
+      await get(S2wPanelWaveSweepService).sweep()
     },
     alertAfterWaitingMinutes: 30,
   }),

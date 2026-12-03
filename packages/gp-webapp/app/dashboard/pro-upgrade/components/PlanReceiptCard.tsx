@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type { PlanReceipt } from '@goodparty_org/contracts'
+import { PLAN_PRICING, type PlanReceipt } from '@goodparty_org/contracts'
 import { Button } from '@styleguide'
 import {
   ChevronDownIcon,
@@ -8,6 +8,8 @@ import {
   DownloadIcon,
 } from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
+import { formatPlanCents } from 'app/dashboard/shared/plan/planPitch'
+import { formatPlanEndDate } from 'app/dashboard/shared/plan/formatPlanEndDate'
 import type { ProUpgradePlan } from '../proUpgradePlanParams'
 
 export const PLAN_RECEIPT_QUERY_KEY = ['plan-receipt']
@@ -40,13 +42,6 @@ export const formatReceiptDate = (date: Date) =>
     year: 'numeric',
   })
 
-export const formatGoodThrough = (iso: string) =>
-  new Date(iso).toLocaleDateString('en-US', {
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-  })
-
 const Row = ({
   label,
   value,
@@ -64,12 +59,15 @@ const Row = ({
 // charge: no "/mo", and the date the plan stays good through. Nothing draws
 // until gp-api answers, so a receipt is never made up. A promo that covered
 // the plan in full has no card and no Stripe receipt, so those rows drop out.
+// Afterpay has no card, so it gets its own row.
 export const PlanReceiptCard = ({
   receipt,
   plan,
+  isUpgrade = false,
 }: {
   receipt: PlanReceipt | undefined
   plan: ProUpgradePlan
+  isUpgrade?: boolean
 }): React.JSX.Element | null => {
   const [open, setOpen] = useState(false)
   if (!receipt) return null
@@ -107,19 +105,34 @@ export const PlanReceiptCard = ({
           <div className="h-px bg-base-border" />
           <Row label="Date" value={formatReceiptDate(paidAt)} />
           <Row
-            label={plan === 'team' ? 'Team plan' : 'Pro plan'}
+            label={
+              isUpgrade
+                ? 'Team plan upgrade'
+                : `${plan === 'team' ? 'Team' : 'Pro'} plan with ${formatPlanCents(PLAN_PRICING.includedCreditCents)} outreach credit`
+            }
             value={amount}
           />
-          {receipt.cardBrand && receipt.cardLast4 && (
-            <Row
-              label="Card"
-              value={`${cardBrandLabel(receipt.cardBrand)} •••• ${receipt.cardLast4}`}
-            />
+          {receipt.paymentMethod === 'afterpay' ? (
+            <Row label="Paid with" value="Afterpay" />
+          ) : (
+            receipt.cardBrand &&
+            receipt.cardLast4 && (
+              <Row
+                label="Card"
+                value={`${cardBrandLabel(receipt.cardBrand)} •••• ${receipt.cardLast4}${
+                  receipt.paymentMethod === 'apple_pay'
+                    ? ' via Apple Pay'
+                    : receipt.paymentMethod === 'google_pay'
+                      ? ' via Google Pay'
+                      : ''
+                }`}
+              />
+            )
           )}
           {receipt.planEndsAt && (
             <Row
               label="Good through"
-              value={formatGoodThrough(receipt.planEndsAt)}
+              value={formatPlanEndDate(receipt.planEndsAt, 'long')}
             />
           )}
           <div className="h-px bg-base-border" />
@@ -128,11 +141,11 @@ export const PlanReceiptCard = ({
             <span>{amount}</span>
           </div>
           {receipt.receiptUrl && (
-            <div className="mt-1 flex sm:justify-end">
+            <div className="mt-1 flex lg:justify-end">
               <Button
                 variant="outline"
                 size="small"
-                className="w-full sm:w-auto"
+                className="w-full lg:w-auto"
                 onClick={() =>
                   window.open(receipt.receiptUrl ?? '', '_blank', 'noopener')
                 }

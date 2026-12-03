@@ -10,8 +10,9 @@ step, the code lives in `outreach/v2/` and BOTH surfaces feel it — read
 
 **Vocabulary.** This surface has regressed four times on one bug: Win nouns
 reaching an elected official. They have constituents, an office and a term —
-never voters, an election, a candidate or a ballot, and "campaign" only in the
-outreach sense ("Campaign name" is fine, "your campaign tone" is not). The history table and
+never voters, an election, a candidate or a ballot, and never "campaign"
+except "campaign verification" (texting registration). A send is "outreach"
+or its channel noun ("Name", not "Campaign name"). The history table and
 drawer read `outreach/v2/outreachHistoryCopy.ts` (`getOutreachHistoryCopy`):
 Serve says "Your outreach", an "Outreach" column and "N need follow-up" on a
 call list, never "campaign" or "supporters". Every
@@ -22,11 +23,11 @@ rule, the models, and the check that gates it:
 
 ## Files
 
-| File                          | Role                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `page.tsx`                    | Server component: `serveAccess()` (redirects non-serve users; switches orgs through `/post-auth-redirect` when the user owns an eo- org that isn't selected), then fetches history via `GET /v1/outreach/serve` with `ignoreResponseError` — an empty array is a valid fresh-org response, never a 404                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `ConstituentOutreachPage.tsx` | Client hub: `OutreachProvider` seeded with the server rows, channel cards, the serve flows (social, phone banking, door knocking, SMS behind `serve-sms-outreach`, and Email behind `serve-email-outreach` via `EmailFlow` + `SERVE_EMAIL_SURFACE`), the shared history table + details drawer with `fetchServeOutreachDetail` threaded in (email rows open too, whatever the flag: a sent one shows `EmailDrawerSections`; a draft's Schedule email reads `GET /v1/outreach/serve/email/:id` and mounts a second `EmailFlow` keyed by the draft's id, since the flow reads its draft once on mount; its Delete goes to `DELETE /v1/outreach/serve/email/:id`), and the same save→seed-cache handlers as Win's `OutreachHubPage`. It is the treatment reader of `useServeSmsFlag()`; the chat cards' `ProposalFlowsProvider` reads it without exposure, to mount the text flow behind the same flag                                                                                                                                                                                                                                                                                                    |
-| `ServeChannelCards.tsx`       | The channel grid — Social media, SMS, Phone banking and Door knocking, at `max-w-3xl grid-cols-2 sm:grid-cols-3` (four cards widen it to `max-w-4xl ... sm:grid-cols-4`, so the tiles stay the same size on either side of the SMS flag) rather than the candidate grid's five-column breakpoints. SMS renders only when the page passes an `onSmsClick`; the component itself reads no flag and stays hookless, so it needs no `'use client'`. Door knocking's card was removed for a while and is back: it had no serve wiring, and a permanently disabled placeholder reads as broken. Door knocking 3.0 wired it, and unlike the other two it navigates (`/dashboard/door-knocking?create=1`) instead of opening a flow in place — the map is its own page. So the grid shows three to six cards; the Email card, like SMS, renders only when the page passes `onEmailClick` |
+| File                          | Role                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page.tsx`                    | Server component: `serveAccess()` (redirects non-serve users; switches orgs through `/post-auth-redirect` when the user owns an eo- org that isn't selected), then fetches history via `GET /v1/outreach/serve` with `ignoreResponseError` — an empty array is a valid fresh-org response, never a 404                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `ConstituentOutreachPage.tsx` | Client hub: `OutreachProvider` seeded with the server rows, channel cards, the serve flows (social, phone banking, door knocking, SMS behind `serve-sms-outreach`, and Email behind `serve-email-outreach` via `EmailFlow` + `SERVE_EMAIL_SURFACE`), the shared history table + details drawer with `fetchServeOutreachDetail` threaded in (email rows open too, whatever the flag: a sent one shows `EmailDrawerSections`; a draft's Schedule email reads `GET /v1/outreach/serve/email/:id` and mounts a second `EmailFlow` keyed by the draft's id, since the flow reads its draft once on mount; its Delete goes to `DELETE /v1/outreach/serve/email/:id`; a social or phone banking draft, saved as the official goes (`savesDrafts`), reopens in its flow through `resumeDraftRow`, and its Delete goes to `DELETE /v1/outreach/serve/drafts/:id`), and the same save→seed-cache handlers as Win's `OutreachHubPage`. It is the treatment reader of `useServeSmsFlag()`; the chat cards' `ProposalFlowsProvider` reads it without exposure, to mount the text flow behind the same flag |
+| `ServeChannelCards.tsx`       | The channel grid — Social media, SMS, Phone banking and Door knocking, at `max-w-3xl grid-cols-2 sm:grid-cols-3` (four cards widen it to `max-w-4xl ... sm:grid-cols-4`, so the tiles stay the same size on either side of the SMS flag) rather than the candidate grid's five-column breakpoints. SMS renders only when the page passes an `onSmsClick`; the component itself reads no flag and stays hookless, so it needs no `'use client'`. Door knocking's card was removed for a while and is back: it had no serve wiring, and a permanently disabled placeholder reads as broken. Door knocking 3.0 wired it, and unlike the other two it navigates (`/dashboard/door-knocking?create=1`) instead of opening a flow in place — the map is its own page. So the grid shows three to six cards; the Email card, like SMS, renders only when the page passes `onEmailClick`. Each card prices itself from the Win grid's `TILE_PRICES` (`outreach/v2/channelPrices.ts`), Free for the unpaid channels                                                                                    |
 
 ## Connection to Win outreach — one machine, two callers
 
@@ -70,6 +71,25 @@ byte-identical when they're omitted):
   card-copy-vs-campaign-name gotcha in `outreach/AGENTS.md`).
 - **Archive/restore is Win's endpoint unchanged** —
   `PATCH /v1/outreach/:id/archive` is already `organizationSlug`-scoped.
+- **The row menu is Win's** (`rowActions` + the drawer's `initialAction`
+  and `onDuplicate`, `outreach/AGENTS.md` § Duplicate and the row menu),
+  wired here with Serve's detail route. Duplicate covers social posts,
+  phone banking,
+  texts only while the SMS flow is mounted, and emails only while the email
+  flow is: an email copy reads `GET /v1/outreach/serve/email/:id` and mounts
+  its own `EmailFlow` with `duplicateOf`, refusing with a snackbar, as the
+  draft resume does, a `photo_letter` send while Serve's letter editor flag
+  is off. Door knocking copies on its own page, as on Win. A sent poll (while
+  `serve-self-serve-polls` mounts `PollFlow`) copies through `PollFlow`'s
+  `duplicateOf`: its text, image and list, opening on the audience step under
+  the `custom` topic. The question comes from the row's `script`; a poll sent
+  before gp-api stored it there has its question cut out of `message`
+  (`pollQuestionFromMessage`) only when the intro matches the official's
+  current name and office, and opens empty otherwise. There
+  is no "Duplicate -" name: gp-api names a poll from its topic. A poll draft
+  offers none. Robocall is not a Serve channel.
+  Footer actions read `getHistoryStatusLabel(row, null, true)`, and a draft's
+  way forward goes through `resumeDraftRow`, as the drawer's does.
 
 ## The delta — Win vs Serve
 
@@ -179,13 +199,15 @@ isServe)` / `answerHeading(isServe)`, because paper is the only thing a
   and renders no assignees section for it: the roles the assign modal offers
   are campaign roles, so an elected official gets no assignment rather than
   one in Win's vocabulary.
-- **Org switching must not replay detail queries.** `outreachDetailQueryKey`
-  is not org-scoped, and the org picker's switch invalidation runs before
-  `router.push` unmounts this page — a plain `invalidateQueries` refired every
-  mounted detail id under the incoming org's slug header and 404'd
-  (ENG-10991, both directions). `organization-picker.tsx` marks the
-  `outreachDetailQueryPrefix` family stale WITHOUT refetching; keep any new
-  per-org query family out of that trap the same way.
+- **Org switching remounts this page.** `outreachDetailQueryKey` is not
+  org-scoped, and a consumer that stays mounted across a switch rebuilds its
+  cache entry and re-fetches immediately, under the incoming org's slug header,
+  which 404s (ENG-10991, both directions). `OrganizationScope`
+  (`organization-picker.tsx`, mounted by `app/dashboard/layout.tsx`, so above
+  the page) unmounts it on a switch, so no row query is left with an observer to
+  rebuild it — including one a page calls in its own body. A new per-row family needs no exemption of its own
+  — but a switch resets this page's local state, including any rows held in
+  `useState`.
 - **Nav visibility mirrors page access**: `isElectedOffice` in
   `DashboardMenu.tsx`, the same elected-office existence the server-side
   `serveAccess()` gate on the route enforces. The mobile title comes from

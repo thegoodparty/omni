@@ -640,3 +640,124 @@ describe('OrdinanceCodePersistService.onExperimentRunCompleted', () => {
     expect(record?.verifiedAt.getTime()).toBeLessThanOrEqual(Date.now())
   })
 })
+
+describe('OrdinanceCodePersistService.onAgentArtifact', () => {
+  const AGENT_OUTPUT = {
+    schema_version: 1 as const,
+    jurisdiction: {
+      state: 'MA',
+      place: 'Amherst',
+      verified_evidence:
+        'Read the General Bylaws of the Town of Amherst, effective June 15 2026',
+    },
+    code_found: true,
+    code_source: {
+      host_type: 'city_gov' as const,
+      url: 'https://www.amherstma.gov/DocumentCenter/View/87221/general-bylaws',
+      edition_or_date: 'Effective June 15, 2026',
+    },
+    confidence: 'high' as const,
+    data_quality: 'ok' as const,
+    toc: [{ number: 'Article 3', title: 'Town Meetings' }],
+    code_capture: { saved: false as const, files: [] as never[], note: null },
+  }
+
+  const seedAgentRun = async (id: string) =>
+    service.prisma.agentRun.create({
+      data: {
+        id,
+        agentName: 'find_existing_ordinances',
+        organizationSlug: ORG,
+        status: 'running',
+        manifest: {},
+        shapeHash: 'hash',
+        input: {
+          organizationSlug: ORG,
+          state: 'MA',
+          office: 'Amherst Town Council',
+        },
+      },
+    })
+
+  const readRecord = () =>
+    service.prisma.ordinanceCodeRecord.findUnique({
+      where: { organizationSlug: ORG },
+    })
+
+  beforeEach(() => seedOrg())
+
+  it('writes the record with the agent run as its provenance and no S3 pointer', async () => {
+    const run = await seedAgentRun('agent-run-persist-1')
+
+    await persist().onAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      AGENT_OUTPUT,
+    )
+
+    expect(await readRecord()).toMatchObject({
+      codeFound: true,
+      dataQuality: OrdinanceDataQuality.OK,
+      confidence: OrdinanceConfidence.HIGH,
+      hostType: OrdinanceHostType.CITY_GOV,
+      url: 'https://www.amherstma.gov/DocumentCenter/View/87221/general-bylaws',
+      editionOrDate: 'Effective June 15, 2026',
+      place: 'Amherst',
+      state: 'MA',
+      artifactBucket: null,
+      artifactKey: null,
+      agentRunId: run.id,
+      experimentRunId: null,
+    })
+  })
+
+  it('is a no-op on the second call for the same run, so a replay cannot rewrite it', async () => {
+    const run = await seedAgentRun('agent-run-persist-2')
+    const subject = persist()
+
+    await subject.onAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      AGENT_OUTPUT,
+    )
+    const first = await readRecord()
+    await subject.onAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      AGENT_OUTPUT,
+    )
+
+    expect(await readRecord()).toEqual(first)
+  })
+
+  it('clears the PMF link, so the record points at exactly one run', async () => {
+    const key = 'find_existing_ordinances/run-pmf-before-flip/artifact.json'
+    const pmfRun = await seedRun({
+      artifactKey: key,
+      createdAt: subMinutes(new Date(), 30),
+    })
+    mockS3({ [key]: JSON.stringify(municodeArtifact(pmfRun.runId)) })
+    await persist().onExperimentRunCompleted(pmfRun)
+    expect((await readRecord())?.experimentRunId).toBe(pmfRun.runId)
+
+    const run = await seedAgentRun('agent-run-persist-3')
+    await persist().onAgentArtifact(
+      { runId: run.id, organizationSlug: ORG },
+      AGENT_OUTPUT,
+    )
+
+    expect(await readRecord()).toMatchObject({
+      agentRunId: run.id,
+      experimentRunId: null,
+    })
+  })
+
+  it('refuses a run whose org is not the one it was handed', async () => {
+    const run = await seedAgentRun('agent-run-persist-4')
+
+    await expect(
+      persist().onAgentArtifact(
+        { runId: run.id, organizationSlug: 'some-other-org' },
+        AGENT_OUTPUT,
+      ),
+    ).rejects.toThrow(/belongs to org/)
+    expect(await readRecord()).toBeNull()
+  })
+})

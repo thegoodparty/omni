@@ -86,7 +86,7 @@ export const CampaignTurfList = ({
         )}
         {query.isError && (
           <p className="text-sm text-destructive">
-            Couldn&apos;t load this campaign&apos;s turfs.
+            Couldn&apos;t load these turfs.
           </p>
         )}
         {turfs.map((turf) => (

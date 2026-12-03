@@ -25,10 +25,12 @@ export const MEMBERSHIP_COPY = {
     },
   },
   chip: {
-    // The free chip reads as three inline parts so the Pro badge sits between
-    // the words rather than leading them: "Join [PRO] for $10/mo".
+    // Flag off: the free chip reads as three inline parts so the Pro badge sits
+    // between the words rather than leading them: "Join [PRO] for $10/mo".
     joinLead: 'Join',
     joinTail: 'for $10/mo',
+    // Flag on: one generic label, with an arrow.
+    upgrade: 'Upgrade',
     needsVerification: 'Verification needed',
     inReview: 'Verification in review',
     awaitingPin: 'Enter your PIN',
@@ -59,29 +61,98 @@ export const MEMBERSHIP_COPY = {
   },
 } as const
 
+// Flag on: the pitch rows, one line each (design: GpdPitchProDesk). Team adds
+// its logins row first.
+export const PLAN_PITCH_ROWS = {
+  team: {
+    title: 'Logins for your team',
+    body: 'Your campaign manager and volunteers each get their own login.',
+  },
+  voterData: {
+    title: 'Voter data',
+    body: 'Find the voters who matter and build targeted lists.',
+  },
+  outreach: {
+    title: 'Texts and robocalls',
+    body: 'Introduce yourself and share your message.',
+  },
+  doors: {
+    title: 'Door knocking and phone banking',
+    body: 'Routes and call lists for you and your volunteers.',
+  },
+  verification: {
+    title: 'Campaign verification',
+    body: 'We register your campaign with the carriers so your texts go through.',
+  },
+} as const
+
 // Flag on (win_per_campaign_pricing): the pitched plan and its price come from
 // PLAN_PRICING through the PlanPitch, never literals.
 export const membershipPlanCopy = (
   pitch: PlanPitch,
 ): {
   bannerFree: { body: string; cta: string }
-  chipJoinTail: string
   pitchTitle: string
   pitchPill: string
   pitchJoin: string
 } => ({
   bannerFree: {
-    body: `Unlock voter data and outreach with ${pitch.name} for ${pitch.price}.`,
+    body: `Unlock voter data and outreach for ${pitch.price} a campaign.`,
     cta: MEMBERSHIP_COPY.banner.free.cta,
   },
-  chipJoinTail: `for ${pitch.price}`,
   pitchTitle: `Join ${pitch.name} to unlock voter data and outreach`,
-  pitchPill: `${pitch.price} for your campaign, with ${pitch.credit} in outreach credit`,
-  pitchJoin: `Join ${pitch.name}`,
+  pitchPill: `${pitch.price}, one payment for your whole campaign`,
+  pitchJoin: `Join ${pitch.name} for ${pitch.price}`,
 })
 
-// Invite on a gated campaign opens the Team pitch (design: Invite). From Pro
-// only the difference is charged, so the pill and the button carry that price.
+// Flag on: Invite on a gated campaign opens the Team pitch from Free and the
+// Team cross-sell from Pro (design: G-AcctTeamProInvite and ...InviteCross).
+// Both reuse the gate layout: a headline row, then check bullets. From Pro only
+// the difference is charged and the pitch drops what Pro already has.
+export const teamInvitePitchCopy = (
+  fromPro: boolean,
+): {
+  title: string
+  headline: string
+  bullets: { text: string; bonus?: boolean }[]
+  join: string
+} => {
+  const price = formatPlanCents(
+    fromPro
+      ? PLAN_PRICING.teamCents - PLAN_PRICING.proCents
+      : PLAN_PRICING.teamCents,
+  )
+  const logins = [
+    { text: 'A campaign manager login to help you share the load' },
+    { text: 'Volunteer logins to walk door-knocking turfs' },
+  ]
+  return {
+    title: 'Upgrade to invite your campaign team',
+    headline: 'Bring your campaign manager and volunteers in',
+    bullets: fromPro
+      ? [
+          {
+            text: `Pay ${price} once to upgrade, good for your whole campaign`,
+          },
+          ...logins,
+        ]
+      : [
+          {
+            text: `Pay ${price} once for your plan, good for your whole campaign`,
+          },
+          ...logins,
+          { text: 'Voter data, texts and robocalls to reach voters' },
+          {
+            text: `${formatPlanCents(PLAN_PRICING.includedCreditCents)} outreach credit to get started`,
+            bonus: true,
+          },
+        ],
+    join: fromPro ? `Upgrade to Team for ${price}` : `Join Team for ${price}`,
+  }
+}
+
+// Flag off: Invite opens the Team pitch (design: Invite). From Pro only the
+// difference is charged, so the pill and the button carry that price.
 export const membershipInviteCopy = (
   fromPro: boolean,
 ): { pitchTitle: string; pitchPill: string; pitchJoin: string } => {

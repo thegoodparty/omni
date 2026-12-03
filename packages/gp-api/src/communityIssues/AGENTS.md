@@ -76,12 +76,24 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
   the same campaign source `seedFromWin` copies) is held back until they answer
   "I'm an elected official" and move past that question. Someone who picks
   "still campaigning" or "just testing" never triggers it in that case. Called before the PATCH it would find no serve context and
-  write nothing, so the client waits for the saved office, not the pick. The
-  priorities step keeps polling `GET /v1/priorities/onboarding` for a while
-  so starter issues that land late still appear. Writes up to 5
-  starter `top_community` issues from one Gemini Flash search (skipped if the
-  org already has a top list), then calls `onElectedOfficeCreated` to dispatch
-  the full runs. Onboarding creates the
+  write nothing, so the client waits for the saved office, not the pick.
+  **It queues `communityIssueOnboarding` and answers `{ queued: true }`**: the
+  job writes up to 5 starter `top_community` issues from one Gemini Flash
+  search (skipped if the org already has a top list), then calls
+  `onElectedOfficeCreated` to dispatch the full runs. The work moved off the
+  request in ENG-11702 because the search took 25 to 55 seconds and a mobile
+  browser gave up on the fetch first, then retried into the same handler; the
+  priorities step's own poll of `GET /v1/priorities/onboarding` (two minutes)
+  is what shows starter issues that land after the list first loads, so it
+  needs no count from this route. That read also answers `searchPending`, the
+  job's own state (`JobsService.getJobState` on the org-slug key, read by the priorities service as waiting, retrying or running), so the
+  step says "searching" for as long as the queue still has the work and only
+  reports nothing found once the job is over, however long it waited. The job
+  is keyed by org slug, so a client that retries and the tasks a burst lands
+  on queue one job, not one paid generation each; that key is what prevents a
+  duplicate generation, not a concurrency limit. The queue does run 15 of them
+  per task, since one slot would queue every burst behind a 25 to 55 second
+  search while each official waits. Onboarding creates the
   office before it has a position, so the create-time dispatch finds no serve
   context and skips; with the flag on, this is the dispatch that actually
   fires for those users.
@@ -91,8 +103,8 @@ All routes under `@Controller('community-issues')` → `/v1/community-issues`.
 `trending_issues` and `top_community_issues` each run on either engine;
 `AGENTS_ON_GP_API` (a comma-separated list of the two ids) picks gp-api's own
 agents (`src/agents/AGENTS.md`) per type, and a type left out stays on the PMF
-Engine. `trending_issues` is on in dev and prod; `top_community_issues` is off
-everywhere. `startRun` in the dispatch service is the
+Engine. `trending_issues` is on in dev and prod; `top_community_issues` is on in
+dev only. `startRun` in the dispatch service is the
 one dispatch fork: on gp-api's agents the run is an `AgentRun` with
 `agentName` set to the type, on the PMF Engine an `ExperimentRun` with that
 `experimentType`. Every gate and reader picks its table by
@@ -159,12 +171,21 @@ accepted.
   `mart_gp_api.gp_api_voters` or `gp_api_constituents`: gp-api's Databricks
   principal reads `mart_gp_api` only, and which of the two a run may read is
   `PeopleDatasetService`'s choice for its org, exactly as for every other people
-  read. The dispatcher resolves it and puts it in the run's input as
-  `peopleTable`; `topCommunityIssuesDatabricksTables` reads it back by run id
-  and the tool accepts no other table. The model writes the state and L2
-  district clauses itself, and the tool proves them against
+  read. `topCommunityIssuesDatabricksTables` resolves it when the query runs,
+  from the run's own organization, and the tool accepts no other table, so no
+  field in a run's input decides what it may read. The model writes the state
+  and L2 district clauses itself, and the tool proves them against
   `topCommunityIssuesDatabricksScope`: the run's stored `AgentRun.input`, read
-  by run id. The dispatcher builds that input from `resolveServeContext`, so in
+  by run id. That scope decides which predicates are legal, and its district is
+  optional: when the input carries no L2 pair, `City_Ward` and every other
+  district column are outside the dimension allowlist, so a query naming one is
+  refused before it reaches the warehouse. `districtDescriptor` is prose for
+  `webSearch` and never names a column, which the prompt states outright —
+  judge runs in dev on 2026-11-21 turned 8 of 13 `queryDatabricks` calls into
+  `rejected` because the model built a district clause out of that descriptor
+  (and out of Step 4's own sample SQL) on cases whose input had no pair.
+  `topCommunityIssues.prompt.test.ts` holds every SQL example in the prompt to
+  the guard. The dispatcher builds that input from `resolveServeContext`, so in
   production it equals
   `orgDatabricksScope`; a judge run, where every case shares the fixture org,
   is scoped to the case's own district. No state, or half an L2 pair, refuses
@@ -177,8 +198,8 @@ accepted.
   names is narrower than a city, and is the scope the instruction already
   asked the broker for in its own WHERE.
 - The input carries `l2DistrictType` and `l2DistrictName` only as a pair, as
-  `buildDispatchParams` does for the PMF Engine, plus the `peopleTable` its
-  queries read. Signup's `HIGH` priority is not carried over.
+  `buildDispatchParams` does for the PMF Engine. Signup's `HIGH` priority is
+  not carried over.
 - `onArtifact` is the same `ingestAgentArtifact` path: the upsert with
   archive-by-omission, carried `existing_issue_id`s (so a priority made from
   an issue stays on it), task cards on a refresh, and the Segment events below,

@@ -17,6 +17,7 @@ import {
 import { MAX_AUDIENCE_RECIPIENTS } from 'src/contacts/utils/audienceResolution.util'
 import { OrganizationsService } from 'src/organizations/services/organizations.service'
 import { PurchaseHandler } from 'src/payments/purchase.types'
+import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { FREE_TEXTS_OFFER } from 'src/shared/constants/freeTextsOffer'
 import {
   calcTextAmountInCents,
@@ -39,6 +40,7 @@ import { OutreachService } from './outreach.service'
 import { OutreachP2pSmsHoldService } from './outreachP2pSmsHold.service'
 import { OutreachP2pSmsCaptureService } from './outreachP2pSmsCapture.service'
 import { PinoLogger } from 'nestjs-pino'
+import { StripeService } from 'src/vendors/stripe/services/stripe.service'
 import { OutreachCreditsService } from 'src/outreachCredits/services/outreachCredits.service'
 
 // Stripe hands metadata values back as strings.
@@ -62,6 +64,7 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
     private readonly p2pSmsHold: OutreachP2pSmsHoldService,
     private readonly p2pSmsCapture: OutreachP2pSmsCaptureService,
     private readonly credits: OutreachCreditsService,
+    private readonly stripe: StripeService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(OutreachPurchaseHandlerService.name)
@@ -104,7 +107,7 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
     if (smsCompliance === SmsComplianceWindow.closed) {
       throw new ConflictException({
         message:
-          'Texting is closed for this race because it is too close to ' +
+          'Texting is closed for this campaign because it is too close to ' +
           'the general election to finish verification.',
         errorCode: SMS_COMPLIANCE_CUTOFF_ERROR_CODE,
       })
@@ -208,6 +211,28 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
     )
     const remainder = undiscounted - creditCents
     return remainder < WIN_SMS_HOLD_MIN_CENTS && creditCents > 0 ? 0 : remainder
+  }
+
+  // The texts this checkout pays for. A hold covers exactly the texts its
+  // amount buys (the same count the send cap is set to). Otherwise it is the
+  // count the candidate checked out with: naming must not read the list from
+  // Peerly a second time, which could disagree with the price or fail the
+  // checkout.
+  getProductName(
+    {
+      contactCount,
+      outreachType,
+      winSmsHoldBillingEnabled,
+    }: OutreachPurchaseMetadata,
+    amountInCents: number,
+  ): string {
+    const count =
+      outreachType === 'p2p' && winSmsHoldBillingEnabled
+        ? maxTextsForAmountInCents(amountInCents)
+        : contactCount
+    return count > 0
+      ? outreachPaymentDescription('text', count)
+      : 'Text messages'
   }
 
   // What reserve() would take for this send: min(balance, estimate), and
@@ -382,7 +407,7 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
       throw new BadRequestException(
         `This list reaches over ${MAX_AUDIENCE_RECIPIENTS.toLocaleString(
           'en-US',
-        )} people, which is more than one text campaign can send to. ` +
+        )} people, which is more than one text can send to. ` +
           'Narrow your filters and try again.',
       )
     }
@@ -752,8 +777,9 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
     outreachId: number,
     campaignId: number,
     phoneListBuildId: string | undefined,
-    isFreePurchase: boolean,
+    checkoutSessionId: string,
   ): Promise<void> {
+    const isFreePurchase = !checkoutSessionId.startsWith('cs_')
     if (
       !(await this.campaignsService.isPerCampaignPricingEnabled(campaignId))
     ) {
@@ -778,17 +804,30 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
       this.credits.reserve(tx, campaignId, outreachId, estimateCents),
     )
 
-    // A fully covered send was confirmed free against the balance at that
-    // moment. If a concurrent send drained part of it since, cap this send to
-    // the texts the credit still pays for rather than send unpaid ones.
-    if (
-      build &&
-      isFreePurchase &&
-      estimateCents - reservedCents >= WIN_SMS_HOLD_MIN_CENTS
-    ) {
+    // The checkout charged the estimate less the balance at session time. If a
+    // concurrent send drained part of it since, the reserve comes up short and
+    // the send is capped to the texts credit plus card actually pay for, rather
+    // than sent unpaid. A hold is exempt: it is undiscounted and capture bills
+    // the difference.
+    const shortfallCents = estimateCents - reservedCents
+    if (!build || shortfallCents < WIN_SMS_HOLD_MIN_CENTS) {
+      return
+    }
+    let paidCents = 0
+    if (!isFreePurchase) {
+      const session =
+        await this.stripe.retrieveCheckoutSession(checkoutSessionId)
+      if (session.metadata?.winSmsHoldBilling === 'true') {
+        return
+      }
+      // Before any promotion code: a code discounts what the card pays, not
+      // the texts the session bought.
+      paidCents = session.amount_subtotal ?? 0
+    }
+    if (shortfallCents - paidCents >= WIN_SMS_HOLD_MIN_CENTS) {
       await this.peerlyPhoneListCapture.persistSendCap(
         build.id,
-        maxTextsForAmountInCents(reservedCents),
+        maxTextsForAmountInCents(reservedCents + paidCents),
       )
     }
   }
@@ -851,7 +890,7 @@ export class OutreachPurchaseHandlerService implements PurchaseHandler<OutreachP
         outreachId,
         campaignId,
         phoneListBuildId,
-        !paymentIntentId.startsWith('cs_'),
+        paymentIntentId,
       )
     }
 

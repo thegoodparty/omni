@@ -5,10 +5,13 @@ import {
   Button,
   Card,
   ExternalLinkIcon,
+  IconButton,
   Popover,
   PopoverContent,
   PopoverTrigger,
+  Separator,
 } from '@styleguide'
+import { useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { PLAN_PRICING } from '@goodparty_org/contracts'
@@ -16,15 +19,20 @@ import { useCampaign } from '@shared/hooks/useCampaign'
 import { useOrganizationRole } from '@shared/organization-picker'
 import { PaymentPortalButton } from '@shared/PaymentPortalButton'
 import { SUPPORT_EMAIL } from '@shared/utils/supportContact'
-import { proUpgradeHref } from 'app/dashboard/pro-upgrade/proUpgradeAttribution'
 import { usePlan } from 'app/dashboard/shared/membership/deriveMembershipState'
+import { ProPitchDialog } from 'app/dashboard/shared/membership/ProPitchDialog'
+import { PlanBadge } from 'app/dashboard/shared/plan/PlanBadge'
 import {
   buildPlanPitch,
   formatPlanCents,
 } from 'app/dashboard/shared/plan/planPitch'
+import { plansHrefWithBackTo } from 'app/dashboard/pro-upgrade/proUpgradePlanParams'
+import { useSeeAllPlans } from 'app/dashboard/shared/plan/useSeeAllPlans'
+import { formatPlanEndDate } from 'app/dashboard/shared/plan/formatPlanEndDate'
 import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import { AccountSettingsButton } from 'app/dashboard/profile/components/AccountSettingsButton'
 import { SubscriptionPendingCancellationAlert } from 'app/dashboard/profile/components/SubscriptionPendingCancellationAlert'
+import { InfoIcon } from '@styleguide/components/ui/icons'
 import { User } from 'helpers/types'
 
 interface AccountInformationCardProps {
@@ -39,17 +47,14 @@ const formatJoined = (createdAt?: Date | string): string => {
   if (!createdAt) return '—'
   const date = new Date(createdAt)
   if (Number.isNaN(date.getTime())) return '—'
-  return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+  return date.toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
 }
 
-const formatGoodThrough = (date: Date): string =>
-  date.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  })
-
-const TEAM_UPGRADE_CTA = `Upgrade to Team for ${formatPlanCents(
+const TEAM_UPGRADE_CTA = `Upgrade for ${formatPlanCents(
   PLAN_PRICING.teamCents - PLAN_PRICING.proCents,
 )}`
 
@@ -62,7 +67,9 @@ export const AccountInformationCard = ({
 }: AccountInformationCardProps): React.JSX.Element => {
   const userType = isElectedOffice ? 'Elected official' : 'Candidate'
   const { enabled: planPricingEnabled } = useWinPerCampaignPricingFlag()
-  const { plan, planEndsAt } = usePlan()
+  const { plan, heldPlan, onSubscription, planEndsAt } = usePlan()
+  const [teamPitchOpen, setTeamPitchOpen] = useState(false)
+  const { onLinkClick } = useSeeAllPlans()
   const [campaign] = useCampaign()
   const role = useOrganizationRole()
   const paidPlan = buildPlanPitch(true, planPricingEnabled, plan === 'team')
@@ -73,7 +80,9 @@ export const AccountInformationCard = ({
     isPro &&
     !isElectedOffice &&
     campaign?.planPricingModel === 'one_time'
-  const showPlansLink = planPricingEnabled && !isPro && !isElectedOffice
+  const freePlan = planPricingEnabled && !isPro && !isElectedOffice
+  const canUpgradeToTeam =
+    oneTimePlan && !onSubscription && heldPlan === 'pro' && role === 'owner'
   const planLabel = oneTimePlan
     ? `GoodParty.org ${paidPlan.name} Plan`
     : isPro
@@ -86,18 +95,14 @@ export const AccountInformationCard = ({
     <Card className="w-full max-w-[640px] gap-4 p-6">
       <div className="flex items-center justify-between gap-4">
         <h2 className="m-0 text-xl font-semibold text-foreground">
-          Account Information
+          {planPricingEnabled ? 'Account information' : 'Account Information'}
         </h2>
         {oneTimePlan ? (
           <PaymentPortalButton variant="outline">
             Billing history
             <ExternalLinkIcon className="ml-2 size-4" />
           </PaymentPortalButton>
-        ) : showPlansLink ? (
-          <Button asChild>
-            <Link href="/dashboard/plans">See plans</Link>
-          </Button>
-        ) : (
+        ) : freePlan ? null : (
           <AccountSettingsButton
             isPro={isPro}
             isElectedOffice={isElectedOffice}
@@ -120,75 +125,114 @@ export const AccountInformationCard = ({
         <p className="m-0 text-sm text-foreground">{userType}</p>
       </div>
 
-      <div className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-muted-foreground">
-          Account type
-        </span>
-        <Badge variant="soft" className="gap-2">
-          <Image
-            src="/images/logo/heart.svg"
-            alt="GoodParty.org"
-            width={18}
-            height={14}
-          />
-          <span>{planLabel}</span>
-        </Badge>
-      </div>
-
-      {oneTimePlan && planEndsAt && (
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs font-medium text-muted-foreground">
-            Good through
-          </span>
-          <p className="m-0 text-sm text-foreground">
-            {formatGoodThrough(planEndsAt)}{' '}
-            <Popover>
-              <PopoverTrigger asChild>
+      {oneTimePlan ? (
+        <>
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-muted-foreground">
+              Account type
+            </span>
+            <div>
+              <PlanBadge plan={plan} />
+            </div>
+            {canUpgradeToTeam && (
+              <p className="m-0 text-sm text-foreground">
+                Need team logins?{' '}
                 <Button
                   type="button"
                   variant="link"
-                  className="h-auto p-0 text-sm text-muted-foreground"
+                  className="h-auto p-0 text-sm"
+                  onClick={() => setTeamPitchOpen(true)}
                 >
-                  Why this date?
+                  {TEAM_UPGRADE_CTA}
                 </Button>
-              </PopoverTrigger>
-              <PopoverContent className="text-sm">
-                <p className="m-0">
-                  Your plan runs {PLAN_PRICING.accessDaysAfterElection / 7}{' '}
-                  weeks after election day, so this date moves if the election
-                  moves. Headed to a runoff?{' '}
-                  <a href={`mailto:${SUPPORT_EMAIL}`} className="underline">
-                    Contact us
-                  </a>
-                  .
+              </p>
+            )}
+          </div>
+          {planEndsAt && (
+            <div className="flex flex-col gap-0.5">
+              <span className="text-xs font-medium text-muted-foreground">
+                Good through
+              </span>
+              <div className="flex items-center gap-1">
+                <p className="m-0 text-sm text-foreground">
+                  {formatPlanEndDate(planEndsAt, 'long')}
                 </p>
-              </PopoverContent>
-            </Popover>
-          </p>
-        </div>
-      )}
-
-      {oneTimePlan && plan === 'pro' && role === 'owner' && (
-        <div className="flex flex-col gap-2">
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <IconButton
+                      type="button"
+                      variant="ghost"
+                      size="small"
+                      aria-label="How this date is set"
+                    >
+                      <InfoIcon />
+                    </IconButton>
+                  </PopoverTrigger>
+                  <PopoverContent>
+                    <p className="m-0 text-sm">
+                      Your plan lasts until{' '}
+                      {PLAN_PRICING.accessDaysAfterElection / 7} weeks after
+                      your election. Need to extend?{' '}
+                      <Button
+                        asChild
+                        variant="link"
+                        className="h-auto p-0 text-sm"
+                      >
+                        <a href={`mailto:${SUPPORT_EMAIL}`}>Contact support</a>
+                      </Button>
+                      .
+                    </p>
+                  </PopoverContent>
+                </Popover>
+              </div>
+            </div>
+          )}
+        </>
+      ) : freePlan ? (
+        <>
+          <Separator />
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-4">
+              <Badge variant="soft">Free</Badge>
+              <span className="text-sm font-semibold text-foreground">$0</span>
+            </div>
+            <p className="m-0 text-sm text-muted-foreground">
+              Campaign plan, your campaign agent, your story and public profile.
+            </p>
+          </div>
           <p className="m-0 text-sm text-foreground">
-            Working with a campaign manager or volunteers? Upgrade to Team to
-            give them their own logins. You pay the{' '}
-            {formatPlanCents(PLAN_PRICING.teamCents - PLAN_PRICING.proCents)}{' '}
-            difference, and your outreach credit and dates stay the same.
+            Pro and Team add voter data, texts and robocalls, door knocking and
+            phone banking. From {formatPlanCents(PLAN_PRICING.proCents)}, one
+            payment for your whole campaign, with{' '}
+            {formatPlanCents(PLAN_PRICING.includedCreditCents)} in outreach
+            credit.
           </p>
-          <div>
-            <Button asChild variant="outline">
+          <div className="flex justify-end">
+            <Button asChild>
               <Link
-                href={`${proUpgradeHref({
-                  source: 'navigation',
-                  channel: 'generic',
-                  cta: TEAM_UPGRADE_CTA,
-                })}&plan=team`}
+                href={plansHrefWithBackTo('/dashboard/account')}
+                onClick={onLinkClick(plansHrefWithBackTo('/dashboard/account'))}
               >
-                {TEAM_UPGRADE_CTA}
+                See plans
               </Link>
             </Button>
           </div>
+          <Separator />
+        </>
+      ) : (
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-muted-foreground">
+            Account type
+          </span>
+          <Badge variant="soft" className="gap-2">
+            <Image
+              src="/images/logo/heart.svg"
+              alt="GoodParty.org"
+              width={18}
+              height={14}
+            />
+            <span>{planLabel}</span>
+          </Badge>
         </div>
       )}
 
@@ -200,6 +244,15 @@ export const AccountInformationCard = ({
           {formatJoined(user.createdAt)}
         </p>
       </div>
+      {canUpgradeToTeam && (
+        <ProPitchDialog
+          open={teamPitchOpen}
+          onOpenChange={setTeamPitchOpen}
+          source="account_settings"
+          channel="generic"
+          invite
+        />
+      )}
     </Card>
   )
 }

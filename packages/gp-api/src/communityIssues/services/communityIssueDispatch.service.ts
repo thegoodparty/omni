@@ -3,10 +3,9 @@ import { runsOnGpApi } from '@/agents/agents.registry'
 import { AgentsService } from '@/agents/agents.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
-import { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
-import { peopleTable as peopleTableFor } from '@/peopleDb/databricks/databricksVoterSql.util'
 import { WrapperType } from '@/shared/types/utility.types'
 import { JobsService } from '@/jobs/jobs.service'
+import { CommunityIssueStarterService } from './communityIssueStarter.service'
 import { isTestUser } from '@/users/util/users.util'
 import type { JobRun } from '@/jobs/jobs.registry'
 import { EVENTS } from '@/vendors/segment/segment.types'
@@ -30,6 +29,11 @@ import {
 } from '../communityIssueBucketing'
 
 const EXPERIMENT_TYPES = ['top_community_issues', 'trending_issues'] as const
+
+// The onboarding start's job name. Its key is the org slug, so a retry and the
+// tasks a burst lands on share one job, and a reader of the queue asks about
+// the same name and key (the priorities step's onboarding read).
+export const communityIssueOnboardingJobName = 'communityIssueOnboarding'
 
 type CommunityIssueExperimentType = (typeof EXPERIMENT_TYPES)[number]
 
@@ -58,9 +62,6 @@ type ResolvedDispatchContext = {
   districtDescriptor: string
   l2DistrictType?: string
   l2DistrictName?: string
-  // The people mart the org reads, from PeopleDatasetService. Only
-  // top_community_issues takes it: it is the table its tool may query.
-  peopleTable?: string
   lastVisitedMs?: number
 }
 
@@ -104,9 +105,45 @@ export class CommunityIssueDispatchService extends createPrismaBase(
     // dependency at DI time. forwardRef + WrapperType defers resolution.
     @Inject(forwardRef(() => AnalyticsService))
     private readonly analytics: WrapperType<AnalyticsService>,
-    private readonly peopleDatasets: PeopleDatasetService,
+    private readonly starter: CommunityIssueStarterService,
   ) {
     super()
+  }
+
+  /**
+   * Queues the onboarding start and returns, so the browser that calls it does
+   * not hold a connection open for the 25 to 55 seconds the paid search takes.
+   * Keyed by the org, so a client that retries and the tasks a burst lands on
+   * leave one job rather than one generation each.
+   */
+  async queueOnboardingStart(electedOffice: ElectedOffice): Promise<void> {
+    await this.jobs.sendMany(communityIssueOnboardingJobName, [
+      {
+        data: { organizationSlug: electedOffice.organizationSlug },
+        key: electedOffice.organizationSlug,
+      },
+    ])
+  }
+
+  // The communityIssueOnboarding job's worker: the work the onboarding request
+  // used to await. Starter issues are written before the full runs dispatch so
+  // those runs read them back as the existing feed and build on them.
+  async startOnboarding(
+    job: JobRun<{ organizationSlug: string }>,
+  ): Promise<void> {
+    const { organizationSlug } = job.data
+    const electedOffice = await this.client.electedOffice.findFirst({
+      where: { organizationSlug },
+    })
+    if (!electedOffice) {
+      this.logger.warn(
+        { organizationSlug },
+        'community-issue onboarding: no elected office for org',
+      )
+      return
+    }
+    await this.starter.seed(organizationSlug)
+    await this.onElectedOfficeCreated(electedOffice)
   }
 
   /**
@@ -456,8 +493,7 @@ export class CommunityIssueDispatchService extends createPrismaBase(
         today: new Date().toISOString().slice(0, 10),
       }
       // As in buildDispatchParams: only top_community_issues takes the L2
-      // pair, and only as a pair. It is also the only type that reads the
-      // people mart, so only it carries the table.
+      // pair, and only as a pair.
       await this.agents.run(
         experimentType,
         experimentType === 'top_community_issues'
@@ -468,7 +504,6 @@ export class CommunityIssueDispatchService extends createPrismaBase(
                   l2DistrictType: ctx.l2DistrictType,
                   l2DistrictName: ctx.l2DistrictName,
                 }),
-              ...(ctx.peopleTable && { peopleTable: ctx.peopleTable }),
             }
           : input,
       )
@@ -640,12 +675,6 @@ export class CommunityIssueDispatchService extends createPrismaBase(
       ? `${serveCtx.l2DistrictName}, ${serveCtx.state}`
       : `${serveCtx.positionName}, ${serveCtx.state}`
 
-    // The same choice every other people read makes for this org, so the agent
-    // reads exactly the mart its product surfaces read.
-    const peopleTable = organization
-      ? peopleTableFor(await this.peopleDatasets.resolve(organization))
-      : undefined
-
     return {
       userId: eo.user.id,
       clerkUserId: eo.user.clerkId,
@@ -654,7 +683,6 @@ export class CommunityIssueDispatchService extends createPrismaBase(
       districtDescriptor,
       l2DistrictType: serveCtx.l2DistrictType,
       l2DistrictName: serveCtx.l2DistrictName,
-      peopleTable,
       lastVisitedMs: eo.user.metaData?.lastVisited,
     }
   }

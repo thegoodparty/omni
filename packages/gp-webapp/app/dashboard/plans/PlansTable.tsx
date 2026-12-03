@@ -1,4 +1,5 @@
 import {
+  Card,
   Table,
   TableBody,
   TableCell,
@@ -6,9 +7,10 @@ import {
   TableHeader,
   TableRow,
 } from '@styleguide'
-import { CheckIcon, GiftIcon, MinusIcon } from '@styleguide/components/ui/icons'
+import { CheckIcon, MinusIcon } from '@styleguide/components/ui/icons'
 import { PlanCta } from './PlanCta'
 import { PlanName } from './PlanName'
+import { RecommendedPanel } from './RecommendedPanel'
 import {
   planColumnsFor,
   PLAN_FEATURES,
@@ -19,85 +21,121 @@ import {
 
 interface PlansTableProps {
   currentPlan: PlanKey
+  // What gp-api prices Team against; differs from currentPlan for a legacy subscriber.
+  heldPlan: PlanKey
+  onSubscription?: boolean
+  highlighted: PlanKey
   offerFor: (plan: PlanKey) => { href: string | null } | null
 }
 
-// Design: GpdPlansDesk. The phone design swaps this for stacked cards.
+// Design: GpdPlansDesk and PayPlansPageTeam. The phone design swaps this for
+// stacked cards.
 export const PlansTable = ({
   currentPlan,
+  heldPlan,
+  onSubscription,
+  highlighted,
   offerFor,
 }: PlansTableProps): React.JSX.Element => (
-  <Table>
-    <TableHeader>
-      <TableRow>
-        <TableHead>
-          <span className="text-base font-semibold text-foreground">
-            {PLANS_COPY.compare}
-          </span>
-        </TableHead>
-        {planColumnsFor(currentPlan).map((column) => (
-          <TableHead key={column.plan} className="text-center align-top">
-            <div className="flex flex-col items-center gap-1 py-2">
-              <PlanName plan={column.plan} name={column.name} />
-              <span className="text-sm text-muted-foreground">
-                {column.caption}
+  <Card className="px-6">
+    {/* Table clips its own overflow, which would cut off the tint's overhang. */}
+    <div className="isolate [&_[data-slot=table-container]]:overflow-visible">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead className="align-middle">
+              <span className="text-base font-semibold text-foreground">
+                {PLANS_COPY.compare}
               </span>
-              <span className="text-sm font-semibold text-foreground">
-                {column.price}
-              </span>
-              <PlanCta
-                column={column}
-                isCurrent={column.plan === currentPlan}
-                offer={offerFor(column.plan)}
-              />
-            </div>
-          </TableHead>
-        ))}
-      </TableRow>
-    </TableHeader>
-    <TableBody>
-      {PLAN_FEATURES.map((feature) => (
-        <TableRow key={feature.title}>
-          <TableCell>
-            <div className="flex flex-col">
-              <span className="text-sm font-semibold">{feature.title}</span>
-              <span className="text-xs text-muted-foreground">
-                {feature.caption}
-              </span>
-            </div>
-          </TableCell>
-          {planColumnsFor(currentPlan).map((column) => {
-            const included = planIncludes(column.plan, feature)
-            return (
-              <TableCell key={column.plan} className="text-center">
-                {included && feature.offer ? (
-                  <span className="inline-flex items-center gap-1 text-sm font-medium">
-                    <GiftIcon className="size-4" aria-hidden />
-                    {feature.offer}
+            </TableHead>
+            {planColumnsFor(heldPlan, onSubscription).map((column) => (
+              <TableHead
+                key={column.plan}
+                className="relative text-center align-top whitespace-normal"
+              >
+                {column.plan === highlighted && <RecommendedPanel />}
+                <div className="flex flex-col items-center gap-2 py-2">
+                  <PlanName plan={column.plan} name={column.name} />
+                  <span className="text-sm font-normal text-muted-foreground">
+                    {column.caption}
                   </span>
-                ) : (
-                  <span
-                    role="img"
-                    aria-label={
-                      included ? PLANS_COPY.included : PLANS_COPY.notIncluded
-                    }
-                    className="inline-flex"
-                  >
-                    {included ? (
-                      <CheckIcon className="size-4" aria-hidden />
-                    ) : (
-                      <MinusIcon
-                        className="size-4 text-muted-foreground"
-                        aria-hidden
-                      />
-                    )}
-                  </span>
-                )}
+                  {/* The design has no price line: paid prices sit in the button label and Free is $0 by being the plan you start on. */}
+                  <PlanCta
+                    column={column}
+                    isCurrent={column.plan === currentPlan}
+                    offer={offerFor(column.plan)}
+                    highlighted={column.plan === highlighted}
+                  />
+                </div>
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {PLAN_FEATURES.map((feature) => (
+            <TableRow key={feature.title}>
+              {/* Cells default to nowrap, which held the table wider than
+                  the card on a narrow screen. */}
+              <TableCell className="whitespace-normal">
+                <div className="flex items-center gap-3">
+                  <feature.icon
+                    className="size-5 shrink-0 text-muted-foreground"
+                    aria-hidden
+                  />
+                  <div className="flex flex-col">
+                    <span className="text-sm font-semibold">
+                      {feature.title}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {feature.caption}
+                    </span>
+                  </div>
+                </div>
               </TableCell>
-            )
-          })}
-        </TableRow>
-      ))}
-    </TableBody>
-  </Table>
+              {planColumnsFor(heldPlan, onSubscription).map((column) => {
+                const included = planIncludes(column.plan, feature)
+                return (
+                  <TableCell key={column.plan} className="text-center">
+                    {included && feature.offer ? (
+                      <span className="text-sm">
+                        <span className="font-semibold">
+                          {PLANS_COPY.creditIncluded}
+                        </span>
+                        <br />
+                        <span className="text-xs text-muted-foreground">
+                          {PLANS_COPY.creditWorth}
+                        </span>
+                      </span>
+                    ) : (
+                      <span
+                        role="img"
+                        aria-label={
+                          included
+                            ? PLANS_COPY.included
+                            : PLANS_COPY.notIncluded
+                        }
+                        className="inline-flex"
+                      >
+                        {included ? (
+                          <CheckIcon
+                            className="size-4 text-primary"
+                            aria-hidden
+                          />
+                        ) : (
+                          <MinusIcon
+                            className="size-4 text-muted-foreground"
+                            aria-hidden
+                          />
+                        )}
+                      </span>
+                    )}
+                  </TableCell>
+                )
+              })}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  </Card>
 )

@@ -1,5 +1,6 @@
 import type { TestModeElectionPreset } from '@goodparty_org/contracts'
 import type { TestRace } from '@goodparty_org/test-users'
+import type { Annotate } from './annotation'
 
 // A suite declares which kind of test user its cases need, and one profile for
 // all of them: a case's three attempts are three identities with that same
@@ -8,7 +9,10 @@ export type EvalMode = 'win' | 'serve'
 
 export type SuiteProfile = {
   // The name the test identity is given, so a case's attempts read as one
-  // person under three accounts.
+  // person under three accounts. Leave it unset unless a case reads the name:
+  // it is also the campaign slug, and gp-api gives up after 100 suffixes on a
+  // shared dev database, so a suite that reuses one name fails every run at
+  // test-user setup once that namespace is full.
   firstName?: string
   lastName?: string
   // win: the real office the campaign runs for. The district the agent sees is
@@ -36,6 +40,7 @@ export type AgentRunStatus =
 // One background agent run, read through the base URL alone.
 export type AgentRunResult = {
   runId: string
+  engine?: string
   status: AgentRunStatus
   // The validated artifact, as the route returns it. Absent until the run has
   // completed.
@@ -57,6 +62,16 @@ export type EvalApi = {
 
 export type EvalContext = {
   api: EvalApi
+  // A POST whose body is an SSE stream, returned as the raw text. A chat turn
+  // is the stream itself, so there is no JSON body to read: reading it through
+  // `api.post` would have axios try the whole thing as JSON and hand back an
+  // object for any single-frame body that happened to parse.
+  postEventStream: (path: string, body: { content: string }) => Promise<string>
+  // Writes one line of evidence onto the running test. A chat is several turns
+  // of prose and the grader sees only the transcript, so the turns are what a
+  // reader of a failed attempt needs to see.
+  annotate: Annotate
+
   // The arm's webapp root: dev for the base arm, a PR preview for the candidate.
   baseUrl: string
   // The org the bootstrap created for this run's test user, so nothing has to
@@ -72,8 +87,9 @@ export type CaseGrading = {
   condition?: string
   // A pass/fail rule the judge checks on each run, as a sentence.
   handledWhen?: string
-  // Extra questions, name to question, each scored 1 to 5 on both sides. They
-  // come on top of the suite's default dimensions.
+  // Extra criteria, name to question, on top of the suite's default ones. The
+  // grader reads each on its own: which output behaves materially better, or
+  // neither.
   dimensions?: Record<string, string>
 }
 
@@ -111,7 +127,7 @@ export type PairwiseAgentEvalSuiteDefinition<Input> = {
   cases: EvalCase<Input>[]
 }
 
-export const definePairwiseAgentEvalSuite = <Input>(
+export const createPairwiseAgentEvalSuite = <Input>(
   name: string,
   definition: PairwiseAgentEvalSuiteDefinition<Input>,
 ): PairwiseAgentEvalSuite<Input> => {

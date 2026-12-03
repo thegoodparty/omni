@@ -1,3 +1,104 @@
+## 2026-12-03
+
+### Potential instrumentation gaps
+
+Coverage: 71 tracked — 19 new, 0 open, 12 accepted, 9 dismissed, 7 resolved, 24 retired.
+Scan: 517 surfaces enumerated, 126 already tracked, 391 candidates.
+
+| rank | surface | type | rubric rule | dashboard question | fix | location |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | packages/gp-webapp/app/dashboard/priorities/components/PrioritiesHub.tsx#wizard_stage | wizard_stage | multi-step flow: URL-stable stage Viewed/Completed | Where do users drop off across the priorities setup steps? | new event | packages/gp-webapp/app/dashboard/priorities/components/PrioritiesHub.tsx |
+| 1 | packages/gp-webapp/app/dashboard/outreach/v2/email/EmailStatusPage.tsx#wizard_stage | wizard_stage | multi-step flow / outcome | Of candidates who start an email outreach flow, what share actually send, and where do the rest stop? | new event | packages/gp-webapp/app/dashboard/outreach/v2/email/EmailStatusPage.tsx |
+| 1 | packages/gp-webapp/app/dashboard/outreach/v2/poll/gather/GatherMoreFlow.tsx#wizard_stage | wizard_stage | multi-step flow stage | Of candidates who start an outreach flow, what share actually send, and where do the rest stop? | new event | packages/gp-webapp/app/dashboard/outreach/v2/poll/gather/GatherMoreFlow.tsx |
+| 1 | packages/gp-webapp/app/dashboard/polls/create/CreatePoll.tsx#wizard_stage | wizard_stage | multi-step-flow-stage | Where do users drop off in the poll creation wizard, by step? | new event | packages/gp-webapp/app/dashboard/polls/create/CreatePoll.tsx |
+| 1 | packages/gp-webapp/app/dashboard/pro-upgrade/components/proUpgradeWizardContext.tsx#wizard_stage | wizard_stage | multi-step flow viewed/completed | At which step of the Pro Upgrade wizard do users drop off? | new event | packages/gp-webapp/app/dashboard/pro-upgrade/components/proUpgradeWizardContext.tsx |
+| 1 | packages/gp-webapp/app/dashboard/shared/FullScreenStepChrome.tsx#wizard_stage | wizard_stage | multi-step flow Viewed/Completed | At which step of this full-screen wizard flow do users drop off? | new event | packages/gp-webapp/app/dashboard/shared/FullScreenStepChrome.tsx |
+| 2 | packages/gp-webapp/app/dashboard/account/components/PersonalInformationCard.tsx#form_submit | form_submit | primary-cta-or-outcome | How many users successfully update their personal information (name) and how often does it fail? | new event | packages/gp-webapp/app/dashboard/account/components/PersonalInformationCard.tsx |
+| 2 | packages/gp-webapp/app/dashboard/briefings/components/annotations/ReportErrorSheet.tsx#form_submit#L215 | form_submit | primary CTA / blocker-error | How many briefing error reports are submitted vs. abandoned? | new event | packages/gp-webapp/app/dashboard/briefings/components/annotations/ReportErrorSheet.tsx |
+| 2 | packages/gp-webapp/app/dashboard/ordinances/components/OrdinanceFlowChat.tsx#form_submit | form_submit | AI chat open-to-send exception | Do the AI-generated Win artifacts get opened and acted on, or just generated? | new event | packages/gp-webapp/app/dashboard/ordinances/components/OrdinanceFlowChat.tsx |
+| 2 | packages/gp-webapp/app/dashboard/outreach/v2/audience/RecommendedListNameDrawer.tsx#form_submit#L112 | form_submit | form submit CTA / outcome | How many recommended audience lists are named and created via this drawer? | new event | packages/gp-webapp/app/dashboard/outreach/v2/audience/RecommendedListNameDrawer.tsx |
+
+(4 more new gaps — see the state file.)
+
+5 low-value gap(s) not listed (no question anyone asked needs them).
+
+## 2026-11-30
+
+### Potential instrumentation gaps
+
+Coverage: 71 tracked — 19 new, 0 open, 12 accepted, 9 dismissed, 7 resolved, 24 retired.
+Scan: 516 surfaces enumerated, 126 already tracked, 390 candidates.
+
+| rank | surface | type | rubric rule | dashboard question | fix | location |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | packages/gp-webapp/app/dashboard/outreach/v2/poll/gather/GatherMoreFlow.tsx#wizard_stage | wizard_stage | multi-step flow stages (URL-stable) | Of candidates who start the gather-more poll flow, what share complete each stage (size, when, paid) and where do the rest stop? | new event | packages/gp-webapp/app/dashboard/outreach/v2/poll/gather/GatherMoreFlow.tsx |
+| 0 | packages/gp-webapp/app/dashboard/priorities/components/PrioritiesHub.tsx#wizard_stage | wizard_stage | multi-step flow: URL-stable stage Viewed/Completed | Where do users drop off across the priorities setup steps? | new event | packages/gp-webapp/app/dashboard/priorities/components/PrioritiesHub.tsx |
+| 1 | packages/gp-webapp/app/dashboard/outreach/v2/email/EmailStatusPage.tsx#wizard_stage | wizard_stage | multi-step flow / outcome | Of candidates who start an email outreach flow, what share actually send, and where do the rest stop? | new event | packages/gp-webapp/app/dashboard/outreach/v2/email/EmailStatusPage.tsx |
+| 1 | packages/gp-webapp/app/dashboard/polls/create/CreatePoll.tsx#wizard_stage | wizard_stage | multi-step-flow-stage | Where do users drop off in the poll creation wizard, by step? | new event | packages/gp-webapp/app/dashboard/polls/create/CreatePoll.tsx |
+| 1 | packages/gp-webapp/app/dashboard/pro-upgrade/components/proUpgradeWizardContext.tsx#wizard_stage | wizard_stage | multi-step flow viewed/completed | At which step of the Pro Upgrade wizard do users drop off? | new event | packages/gp-webapp/app/dashboard/pro-upgrade/components/proUpgradeWizardContext.tsx |
+| 1 | packages/gp-webapp/app/dashboard/shared/FullScreenStepChrome.tsx#wizard_stage | wizard_stage | multi-step flow Viewed/Completed | At which step of this full-screen wizard flow do users drop off? | new event | packages/gp-webapp/app/dashboard/shared/FullScreenStepChrome.tsx |
+| 2 | packages/gp-webapp/app/dashboard/account/components/PersonalInformationCard.tsx#form_submit | form_submit | primary-cta-or-outcome | How many users successfully update their personal information (name) and how often does it fail? | new event | packages/gp-webapp/app/dashboard/account/components/PersonalInformationCard.tsx |
+| 2 | packages/gp-webapp/app/dashboard/briefings/components/annotations/ReportErrorSheet.tsx#form_submit#L215 | form_submit | primary CTA / blocker-error | How many briefing error reports are submitted vs. abandoned? | new event | packages/gp-webapp/app/dashboard/briefings/components/annotations/ReportErrorSheet.tsx |
+| 2 | packages/gp-webapp/app/dashboard/ordinances/components/OrdinanceFlowChat.tsx#form_submit | form_submit | engagement — chat message sent | How many messages are sent in the Ordinance flow chat? | new event | packages/gp-webapp/app/dashboard/ordinances/components/OrdinanceFlowChat.tsx |
+| 2 | packages/gp-webapp/app/dashboard/outreach/v2/audience/RecommendedListNameDrawer.tsx#form_submit#L112 | form_submit | form submit CTA / outcome | How many recommended audience lists are named and created via this drawer? | new event | packages/gp-webapp/app/dashboard/outreach/v2/audience/RecommendedListNameDrawer.tsx |
+
+(4 more new gaps — see the state file.)
+
+5 low-value gap(s) not listed (no question anyone asked needs them).
+
+Judgment unavailable this run (failed: 1 validation error for JudgeBatch
+results
+  Field required [type=missing, input_value={'$PARAMETER_VALUE': {'re...his submit outcome.'}]}}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.13/v/missing); 25 candidate(s) pending, not yet judged.
+
+## 2026-11-26
+
+### Potential instrumentation gaps
+
+Coverage: 71 tracked — 19 new, 0 open, 12 accepted, 9 dismissed, 7 resolved, 24 retired.
+Scan: 516 surfaces enumerated, 126 already tracked, 390 candidates.
+
+| rank | surface | type | rubric rule | dashboard question | fix | location |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | packages/gp-webapp/app/dashboard/outreach/v2/poll/gather/GatherMoreFlow.tsx#wizard_stage | wizard_stage | multi-step flow stages (URL-stable) | Of candidates who start the gather-more poll flow, what share complete each stage (size, when, paid) and where do the rest stop? | new event | packages/gp-webapp/app/dashboard/outreach/v2/poll/gather/GatherMoreFlow.tsx |
+| 0 | packages/gp-webapp/app/dashboard/priorities/components/PrioritiesHub.tsx#wizard_stage | wizard_stage | multi-step flow: URL-stable stage Viewed/Completed | Where do users drop off across the priorities setup steps? | new event | packages/gp-webapp/app/dashboard/priorities/components/PrioritiesHub.tsx |
+| 1 | packages/gp-webapp/app/dashboard/outreach/v2/email/EmailStatusPage.tsx#wizard_stage | wizard_stage | multi-step flow / outcome | Of candidates who start an email outreach flow, what share actually send, and where do the rest stop? | new event | packages/gp-webapp/app/dashboard/outreach/v2/email/EmailStatusPage.tsx |
+| 1 | packages/gp-webapp/app/dashboard/polls/create/CreatePoll.tsx#wizard_stage | wizard_stage | multi-step-flow-stage | Where do users drop off in the poll creation wizard, by step? | new event | packages/gp-webapp/app/dashboard/polls/create/CreatePoll.tsx |
+| 1 | packages/gp-webapp/app/dashboard/pro-upgrade/components/proUpgradeWizardContext.tsx#wizard_stage | wizard_stage | multi-step flow viewed/completed | At which step of the Pro Upgrade wizard do users drop off? | new event | packages/gp-webapp/app/dashboard/pro-upgrade/components/proUpgradeWizardContext.tsx |
+| 1 | packages/gp-webapp/app/dashboard/shared/FullScreenStepChrome.tsx#wizard_stage | wizard_stage | multi-step flow Viewed/Completed | At which step of this full-screen wizard flow do users drop off? | new event | packages/gp-webapp/app/dashboard/shared/FullScreenStepChrome.tsx |
+| 2 | packages/gp-webapp/app/dashboard/account/components/PersonalInformationCard.tsx#form_submit | form_submit | primary-cta-or-outcome | How many users successfully update their personal information (name) and how often does it fail? | new event | packages/gp-webapp/app/dashboard/account/components/PersonalInformationCard.tsx |
+| 2 | packages/gp-webapp/app/dashboard/briefings/components/annotations/ReportErrorSheet.tsx#form_submit#L215 | form_submit | primary CTA / blocker-error | How many briefing error reports are submitted vs. abandoned? | new event | packages/gp-webapp/app/dashboard/briefings/components/annotations/ReportErrorSheet.tsx |
+| 2 | packages/gp-webapp/app/dashboard/ordinances/components/OrdinanceFlowChat.tsx#form_submit | form_submit | engagement — chat message sent | How many messages are sent in the Ordinance flow chat? | new event | packages/gp-webapp/app/dashboard/ordinances/components/OrdinanceFlowChat.tsx |
+| 2 | packages/gp-webapp/app/dashboard/outreach/v2/audience/RecommendedListNameDrawer.tsx#form_submit#L112 | form_submit | form submit CTA / outcome | How many recommended audience lists are named and created via this drawer? | new event | packages/gp-webapp/app/dashboard/outreach/v2/audience/RecommendedListNameDrawer.tsx |
+
+(4 more new gaps — see the state file.)
+
+5 low-value gap(s) not listed (no question anyone asked needs them).
+
+## 2026-11-19
+
+### Potential instrumentation gaps
+
+Coverage: 71 tracked — 21 new, 0 open, 12 accepted, 10 dismissed, 7 resolved, 21 retired.
+Scan: 520 surfaces enumerated, 131 already tracked, 389 candidates.
+
+| rank | surface | type | rubric rule | dashboard question | fix | location |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | packages/gp-webapp/app/dashboard/priorities/components/PrioritiesHub.tsx#wizard_stage | wizard_stage | multi-step flow: URL-stable stage Viewed/Completed | Where do users drop off across the priorities setup steps? | new event | packages/gp-webapp/app/dashboard/priorities/components/PrioritiesHub.tsx |
+| 1 | packages/gp-webapp/app/dashboard/outreach/v2/poll/gather/GatherMoreFlow.tsx#wizard_stage | wizard_stage | multi-step flow stage viewed/completed | Of candidates who start an outreach flow (poll gather more), what share actually send, and where do the rest stop? | new event | packages/gp-webapp/app/dashboard/outreach/v2/poll/gather/GatherMoreFlow.tsx |
+| 1 | packages/gp-webapp/app/dashboard/outreach/v2/robocall/RobocallPayStep.tsx#form_submit#L715 | form_submit | payment confirmation outcome/blocker | How many robocall payment setups succeed vs. fail at the card confirmation step? | new event | packages/gp-webapp/app/dashboard/outreach/v2/robocall/RobocallPayStep.tsx |
+| 1 | packages/gp-webapp/app/dashboard/polls/create/CreatePoll.tsx#wizard_stage | wizard_stage | multi-step-flow-stage | Where do users drop off in the poll creation wizard, by step? | new event | packages/gp-webapp/app/dashboard/polls/create/CreatePoll.tsx |
+| 1 | packages/gp-webapp/app/dashboard/pro-upgrade/components/proUpgradeWizardContext.tsx#wizard_stage | wizard_stage | multi-step flow viewed/completed | At which step of the Pro Upgrade wizard do users drop off? | new event | packages/gp-webapp/app/dashboard/pro-upgrade/components/proUpgradeWizardContext.tsx |
+| 1 | packages/gp-webapp/app/dashboard/shared/FullScreenStepChrome.tsx#wizard_stage | wizard_stage | multi-step flow Viewed/Completed | At which step of this full-screen wizard flow do users drop off? | new event | packages/gp-webapp/app/dashboard/shared/FullScreenStepChrome.tsx |
+| 2 | packages/gp-api/src/jobs/jobs.registry.ts#api_job#L464 | api_job | backend async job / server status change | How many candidates schedule voter outreach by channel, and do their emails actually send? | new event | packages/gp-api/src/jobs/jobs.registry.ts |
+| 2 | packages/gp-webapp/app/dashboard/account/components/PersonalInformationCard.tsx#form_submit | form_submit | primary-cta-or-outcome | How many users successfully update their personal information (name) and how often does it fail? | new event | packages/gp-webapp/app/dashboard/account/components/PersonalInformationCard.tsx |
+| 2 | packages/gp-webapp/app/dashboard/briefings/components/annotations/ReportErrorSheet.tsx#form_submit#L215 | form_submit | primary CTA / blocker-error | How many briefing error reports are submitted vs. abandoned? | new event | packages/gp-webapp/app/dashboard/briefings/components/annotations/ReportErrorSheet.tsx |
+| 2 | packages/gp-webapp/app/dashboard/ordinances/components/OrdinanceFlowChat.tsx#form_submit | form_submit | engagement — chat message sent | How many messages are sent in the Ordinance flow chat? | new event | packages/gp-webapp/app/dashboard/ordinances/components/OrdinanceFlowChat.tsx |
+
+(7 more new gaps — see the state file.)
+
+4 low-value gap(s) not listed (no question anyone asked needs them).
+
 ## 2026-10-22
 
 ### Potential instrumentation gaps

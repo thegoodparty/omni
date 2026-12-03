@@ -13,7 +13,7 @@ nearest reference wrapper.
 
 | File                                             | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `useStreamingTurn.ts`                            | **The engine.** Drives one turn: optimistic user push, the `streamMessage` event loop, interleaved text/tool `liveSegments`, smooth reveal, the idle watchdog, the late-persistence commit poll, and abort-on-unmount. This is the only streaming loop — there is no second one.                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `useStreamingTurn.ts`                            | **The engine.** Drives one turn: optimistic user push, the `streamMessage` event loop, interleaved text/tool `liveSegments`, smooth reveal, the idle watchdog, the late-persistence commit poll (also run for a stream the client reported interrupted, even when no frame arrived), and abort-on-unmount. This is the only streaming loop — there is no second one.                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `chatUI.tsx`                                     | **The display kit.** `AssistantRow`, `UserBubble`, `InlineSegments` (text + inline tool pills in stream order), `ThinkingRow`, `ChatComposer` (pill composer; pass `dictation` for the mic variant, `leadingSlot` for a history popover, `ariaLabel` for the input's name; with the attachment props the ghost paperclip opens the file picker directly and pasted http(s) URLs call `onAttachLink` — no URL form; drag-and-drop lives in `ChiefOfStaffChatBody`, not here. Offered only where `supportsAttachments(scope)` (`attachmentScopes.ts`) is true: `chief_of_staff` and `campaign_assistant`, matching gp-api's `ATTACHMENT_SCOPES`), plus `AssistantMarkdown` / `ToolPillRow` for bespoke layouts. |
 | `streaming.ts`                                   | `LiveSegment` + `segmentsToLive` (project a persisted turn into segments for rendering) + `useSmoothReveal`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `chatClient.ts`                                  | `createAgentChatClient(scope, errorSurface)` — the scope-parameterized SSE client. Every scope conforms to the one `ChatClient` interface, and this one also implements the optional `setMessageFeedback` / `clearMessageFeedback` calls. Every message carries `pagePath` (`window.location.pathname` at send time, since a dock stays open across pages); only a scope whose gp-api handler implements `describePage` reads it.                                                                                                                                                                                                                                                                            |
@@ -41,7 +41,11 @@ useStreamingTurn(chatApi, { toolLabel, onTurnStart, onTurnSettle, onTurnSuccess,
    `onError(message, retryable)` — gate a Retry affordance on `retryable`.
    `onTurnSuccess` fires at stream-done, before the late-persistence commit poll —
    use it for a prompt post-turn handoff (e.g. a deferred create's
-   cache-invalidation) that shouldn't wait out the poll. `sending` drops at
+   cache-invalidation) that shouldn't wait out the poll. Not at stream-done on a
+   stream that ended without `done` (the idle watchdog, or a connection drop the
+   client reports through `streamMessage`'s `onInterrupted`): the server may
+   still be writing the turn, so the engine defers it to the poll that finds the
+   reply, and surfaces a retryable `onError` if none ever lands. `sending` drops at
    stream-done (so the composer re-enables and a follow-up send supersedes a
    still-settling turn); use the synchronous `isStreaming()` — not `sending` — if
    a wrapper pushes its own optimistic bubble and must drop a same-tick
@@ -260,9 +264,16 @@ there is the agent's to say, once, in its message; no card repeats it.
   for the campaign alone (`winResolved`). The card's
   `proposalKey` rides Win's `POST /v1/outreach` create, and
   `GET /v1/outreach/by-proposal-key/:proposalKey` resolves it once paid.
-  The key rides a fresh draft only, never a resume: a draft built in build
-  mode and resumed later does not carry it, so that card never reads as
-  sent. A create refused while carrying the key (a 409: already sent) has
+  The key rides a fresh create only, never a resume. A free campaign's build
+  mode saves a draft instead (`POST /v1/outreach/drafts`), and that draft
+  carries the key as its own slot: it neither 409s into the draft the hub
+  saved (which resumed that draft's old audience and lost the card's) nor
+  replaces it, and saving again updates it. The draft reads as unsent until
+  its resume is paid. A card's "Join Pro to send" opens the flow, goes to the
+  review step once nothing is missing (the card's headshot is the one thing it
+  may lack, and the flow lands on its step first), and there does what the
+  review button does: saves the draft and opens the Pro gate over it. Closing
+  the gate on a card's flow leaves the review step open. A create refused while carrying the key (a 409: already sent) has
   the provider re-read the card, and a card that resolves as sent closes
   the flow. The other channels open Win's own flows with no `surface`:
   `PhoneBankingFlow` and `SocialFlow` over the chat, and door knocking on

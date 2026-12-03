@@ -23,13 +23,20 @@ conversation: no stages. Chat agents stay on `src/chats` for now.
 | `tools/renderPage.ts`           | Last resort: a page in an AgentCore managed browser, as markdown (10,000 characters), five a run                 |
 | `tools/agentBrowser.service.ts` | One AgentCore Browser session per render, stopped every time; one at a time and five a run                       |
 | `tools/agentWeb.service.ts`     | Plain HTTP behind the private-address guard, on every redirect hop                                               |
-| `tools/judgeReplay.ts`          | Serves the judge's recorded pages to a judge run                                                                 |
 | `tools/queryDatabricks.ts`      | `databricksTool({ tables, maxRows, dimensions, scope })`: one scoped, aggregate-only read off the manifest scope |
 | `agentRunRoutes.controller.ts`  | `POST /v1/agents/:name/runs`, `GET /v1/agents/runs/:runId` — the judge's door, dev and previews only            |
 
 Agents live with their product: `trending_issues` is
 `src/communityIssues/trendingIssuesAgent/`, `top_community_issues` is
-`src/communityIssues/topCommunityIssuesAgent/`.
+`src/communityIssues/topCommunityIssuesAgent/`, `meeting_schedule` is
+`src/meetings/meetingScheduleAgent/`, `campaign_tracker_tasks` is
+`src/campaigns/campaignTracker/campaignTrackerTasksAgent/`,
+`compliance_setup` is `src/campaigns/tcrCompliance/complianceSetupAgent/`,
+`find_existing_ordinances` is `src/ordinances/findExistingOrdinancesAgent/`,
+`opposition_research` is `src/campaignStrategy/oppositionResearch/`,
+`opportunities_and_challenges` is
+`src/campaignStrategy/opportunitiesAndChallengesAgent/`, and `self_research` is
+`src/raceOpponent/selfResearchAgent/`.
 
 ## Adding an agent
 
@@ -70,7 +77,21 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   `scope.data_required_unless` does.
 - `onArtifact` saves the validated output where the product reads it. It
   can run twice for one run (a crash after it, before the run is marked
-  complete), so make it an upsert.
+  complete), so make it an upsert. It also runs BEFORE the run is marked
+  complete, so a re-chain it triggers still sees its own row as `running`: an
+  in-flight dedup has to exclude `run.runId`.
+- An agent can return a `completion` directive to mark an accepted output as a
+  product failure or start a delayed successor. The runner marks the predecessor
+  superseded and queues the successor in one transaction. The successor starts
+  a new conversation from its input and reads product state again. This is for
+  waits on external state, not multiple stages within one agent run.
+- `onFailure` is optional and runs only when the run ends `failed` after a
+  completion decision or an exhausted attempt, after the row says so. A deploy
+  shutdown does not invoke it. An
+  agent whose product chains off its completion needs it, or a failed link
+  leaves the next one waiting on a run that never lands. It gets
+  `{ runId, input, error }`, and a hook that throws is logged without changing
+  the failed row.
 - A tool's `execute` gets `ToolContext`: `runId`, `stepKey` (stable across a
   resume of the same step, so key a write on `runId + stepKey`),
   `organizationSlug`, `signal` and `get` (any provider, as in a job worker).
@@ -91,7 +112,12 @@ every hop is checked before it is requested: its URL (http or https, no
 private or loopback IP literal, no `localhost`), and the address its
 hostname resolves to, by `ssrfSafeLookup` when the connection opens.
 `fetchPage` reads HTML and text; a PDF, a Word file or a page that needs
-JavaScript comes back as a failure value. It also returns the page's own
+JavaScript comes back as a failure value. An agent that must read a PDF builds
+its own tool for it: `find_existing_ordinances` has `readCodePdf`, which parses
+on a `worker_threads` thread inside a three-at-once process limit, because the
+byte cost of a code PDF is not what a run's conversation was sized for
+([ADR](../../../../docs/adr/2026-12-02-a-pdf-read-is-throttled-per-process.md)).
+It also returns the page's own
 `published` date, read from `article:published_time` and its kin, then
 `<time datetime>`, then JSON-LD — an agent that has to put a source inside a
 window dates it from the page, never from a search snippet. Failures are
@@ -111,8 +137,7 @@ and the browser does its own DNS lookup; that is acceptable because the
 browser runs in AWS's network, not gp-api's, and only the page's text comes
 back. The final URL is checked
 again. The page is cut at 10 MB and the render ends at 60 seconds or on
-`ctx.signal`. A judge run reads the recorded page first, as `fetchPage`
-does. Failures are values (`blocked_host`, `render_limit`, `timeout`,
+`ctx.signal`. Failures are values (`blocked_host`, `render_limit`, `timeout`,
 `browser_unavailable`, `http_error`, `no_text`, ...), and each one is the
 `error.type` of its `execute_tool` span like any other tool's. The task
 role's grant is in `deploy/index.ts`. `renderPage.live.test.ts` renders real
@@ -140,11 +165,12 @@ tools: {
 table is not fixed by its definition but chosen per run, as the people marts
 are (`PeopleDatasetService` picks `gp_api_voters` or `gp_api_constituents` per
 org). The resolver runs once per query and an empty list refuses every query;
-the description then says "the table named in your input" rather than listing
-one, because a table the run chooses cannot be named at definition time. Put
-the chosen name in the run's input so the model reads it from its first message,
-and have the resolver read it back from the stored `AgentRun.input` by
-`ctx.runId` — never from anything the model sends in a tool call.
+the description then says "the table this organization reads" rather than
+listing one, because a table the run chooses cannot be named at definition
+time. Resolve it from `ctx.organizationSlug` through the service that owns the
+choice, as `topCommunityIssuesDatabricksTables` does — never from anything the
+model sends in a tool call, and never from a field a caller has to remember to
+pass, because then one caller that forgets starts runs no query can serve.
 
 - **Aggregate-only, on the constituent-data tool's rules.** The chat tools
   (`query_constituent_data`, `district_insights`) hold model-written voter SQL to
@@ -165,7 +191,14 @@ and have the resolver read it back from the stored `AgentRun.input` by
   person's score. An aggregate's own argument (`AVG(hs_x)`) is unrestricted,
   because that is what the aggregate is for and the floor holds its result, but
   it must be one plain column or `*`: a CASE or comparison inside an aggregate
-  (`AVG(CASE WHEN LALVOTERID = 'x' THEN hs_x END)`) is a filter of its own. An
+  (`AVG(CASE WHEN LALVOTERID = 'x' THEN hs_x END)`) is a filter of its own. The
+  one exception is `SUM(CASE WHEN <condition> THEN 1 ELSE 0 END)`, which is a
+  count of people rather than a way around the floor: the constituent-data
+  tools' own `sumCountsPeople` decides it, and only a `CASE` whose every branch
+  yields `1`, `0` or `NULL` passes. `SUM(hs_x)`, `SUM(CASE WHEN … THEN hs_x
+  END)` and `COUNT_IF` are refused. A `SUM` that passes is held to the floor as
+  a count of people, because `findPeopleCountColumns` names its column and
+  `scrubResults` masks it below `minCellSize` exactly as it masks a `COUNT`. An
   agent lists the coarse dimensions it reasons about — `Active` and the like —
   and nothing row-level. The scope's own jurisdiction columns (the state, and the
   office's L2 district column) are sliceable without being declared, because
@@ -227,13 +260,14 @@ d.Residence_Addresses_State = 'IL'`), so a SELECT that reads the table may
   `top_community_issues` passes `topCommunityIssuesDatabricksScope`, which
   reads `AgentRun.input` by `ctx.runId` (never anything the model sends). The
   dispatcher built that input from the same `resolveServeContext`, so in
-  production the two agree (a test holds them equal), and a judge run, whose
-  cases share one fixture org, is scoped to each case's own district. It fails
+  production the two agree (a test holds them equal), and a judge run is
+  scoped to its own test user's district. It fails
   closed: no state or half an L2 pair is `no_scope`.
 - **The table must be one gp-api's principal can read**: `mart_gp_api`, the
   schema with a grant that survives a dbt rebuild. A manifest's `dbt.*` table
-  gets a mart view first, and where the table varies by org the run carries the
-  name (`top_community_issues` reads the org's own people mart).
+  gets a mart view first, and where the table varies by org the tool resolves
+  it from the run's org (`top_community_issues` reads the org's own people
+  mart).
 - **Nothing is rewritten.** gp-api has no Spark re-emitter it can trust (Spark
   reads a double-quoted identifier as a string), so the model writes the filter
   itself and the tool proves it rather than splicing SQL.
@@ -256,26 +290,84 @@ d.Residence_Addresses_State = 'IL'`), so a SELECT that reads the table may
 
 1. Register it in `AGENTS` under its experiment id, so every reader and gate
    that queries the PMF Engine's `ExperimentRun` rows of that `experimentType`
-   can be pointed at `AgentRun` rows of that `agentName` (see
+   has one that queries `AgentRun` rows of that `agentName` (see
    `communityIssueRead.service.ts` and
-   `communityIssueDispatch.service.ts` for the ones that have been). A gate
-   left on the old table is a duplicate-dispatch bug: it sees no runs and lets
-   the type run again.
+   `communityIssueDispatch.service.ts` for two that have been). A gate left on
+   the old table is a duplicate-dispatch bug: it sees no runs and lets the type
+   run again.
+   - **The row shape lands first, in its own release.** The nullable provenance
+     columns (an `agentRunId` beside `experimentRunId`) and the reader that
+     copes with either — `artifact` JSONB first, the S3 object as fallback — go
+     in a compatibility PR merged ahead of the migration, carrying no switch and
+     no new writer, exactly the way `OrdinanceCodeRecord` and `MeetingBriefing`
+     did. `migrate deploy` runs on each new task while the previous release's
+     tasks are still draining, so a schema change and the code that depends on
+     it in one deploy have a window only the old release can serve
+     ([`docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md`](../../../docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md)).
+     Landing the additive half alone leaves the migration PR purely code.
+   - Those readers pick one table from `runsOnGpApi`, which makes the flip
+     atomic. A migration's rollback is reverting its list lines, and that
+     restores the old engine only if its readers can read that engine's runs.
+     One that reads a single table cannot: a gate asks which run this org
+     already has by org, agent type and status, and a run the other engine
+     stored is invisible, so after a revert the gate dispatches a second one.
+     `meeting_schedule`'s gate and latest-schedule read
+     (`meetingBriefings.service.ts`) are that shape on main today.
+   - So a migrating agent's readers are two-way first: the gate and the
+     latest-run read query both `AgentRun` and `ExperimentRun` by org and agent
+     type, and a read by id falls through to the other table, as
+     `agentRunRoutes.service.ts`'s `read` does. This is the one place a
+     migration departs from the readers already in, it belongs to the migration
+     PR, and nothing checks it — the judge verdict never tests a revert.
 2. The prompt is the experiment's `instruction.md` with the runtime parts
    swapped: input in the first message, our tools, `submitOutput` instead of
    the file and validator. Input and output schemas come from the manifest;
    leave out fields gp-api knows (the run id) and add them in `onArtifact`.
 3. `onArtifact` calls the code that ingests the PMF Engine's artifact today.
 4. The dispatcher calls `AgentsService.run` when `runsOnGpApi(name)`: the
-   experiment ids in `AGENTS_ON_GP_API`, comma-separated. Unset means the
-   PMF Engine, so the switch flips per environment. Keep the test-user and
-   test-mode check `ExperimentRunsService.dispatchRun` makes; `run` does not
-   make it.
-5. Add it to `IN_PROCESS_AGENTS` in the judge
-   (`src/chats/evals/judge/runners/backgroundInProcess.ts`): its candidate
-   arm then runs on gp-api against the PMF Engine's base arm.
+   experiment ids in `AGENTS_ON_GP_API`, comma-separated, which
+   `deploy/agentsOnGpApi.ts` sets per environment (`preview`, `dev`, `prod`).
+   Unset means the PMF Engine, so the switch is per environment. Keep the
+   test-user and test-mode check `ExperimentRunsService.dispatchRun` makes;
+   `run` does not make it.
+5. Add it to all three lists in `deploy/agentsOnGpApi.ts` in the same PR, with
+   the agent, its readers and its judge suite — one PR is the whole migration.
+   While that PR is open, dev runs `main`'s lists, so its `/judge-eval` reads
+   the PMF Engine on the base arm and gp-api's engine on the preview; that
+   verdict is the proof. Add a pairwise migration suite. See
+   [Writing agent evals](../../../../docs/agent-evals.md).
 6. Delete its `qa/` manifest under `packages/runbooks/experiments/`. QA
    checkers are not migrated.
+7. If the agent's product row is the only place a run's outcome is read, the
+   product's own read path settles it from the run table: `onArtifact` marks the
+   row `completed`, and only a definition that declares `onFailure` flips it on a
+   failed run — one that does not, or whose hook does not touch the row, leaves it
+   `queued` forever and nothing would ever retry it. `self_research`'s
+   `reconciledSelfRow` is that read path (`selfResearch.service.ts`), for an agent
+   whose row its `onArtifact` owns but no `onFailure` does. Settle it from
+   the run the row is *bound to*, not from the `runsOnGpApi` switch: the switch
+   picks the engine for the next run, so checking it would strand every row
+   bound during a rollback. Read that id in both run tables for the same reason,
+   and read `superseded` in each engine's own vocabulary: the PMF Engine's sweep
+   writes it on a predecessor whose successor shares the run id (still live),
+   while `supersede` here starts a successor under a new id nothing links. Follow
+   it to that successor and rebind the row, and have the successor's `onArtifact`
+   adopt the row too, or a paid replacement's findings are dropped.
+   Settle only on the status the writing engine sets AFTER its persist: an
+   `AgentRun` is `completed` after `onArtifact` returns, but a PMF
+   `ExperimentRun` is `COMPLETED` before its consumer persists, so a read that
+   settled on that would open the product's gate on a pass with no findings.
+8. **Bind the run and the product row in one transaction on this engine.**
+   `run()` creates the `AgentRun` and queues its job on the `tx` it is given, so
+   a dispatch and a separate bind leave a window in which a worker persists an
+   artifact for a row that does not name its run yet — and a persist that then
+   falls back to the organization picks the wrong row. `selfResearch.service.ts`'s
+   `dispatchRun` is the pattern.
+9. An agent whose manifest fans out to researcher subagents has no equivalent
+   here: a run is one long conversation
+   ([`docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md`](../../../../docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md)),
+   so the prompt works the categories in sequence. `self_research`'s six
+   categories are that rewrite.
 
 ## How a run works
 
@@ -300,9 +392,6 @@ d.Residence_Addresses_State = 'IL'`), so a SELECT that reads the table may
   `superseded` and a fresh run with the same input starts. Prompts, tools and
   models change freely.
 - The step budget is 120 steps per run across all attempts.
-- `run(name, input, { judgeReplay })` is for the judge's candidate arm only.
-  The ticket rides on the `agentRun` job (and onto a superseding run's), and
-  reaches tools as `ctx.judgeReplay`.
 - Ending: `completed` after `onArtifact`, or `failed` with `error` on the last
   attempt. A failure is surfaced by the `agentRun` queue's dead-letter and
   backed-up alerts; there is no separate output-failure metric.
@@ -382,8 +471,9 @@ GET  /v1/agents/runs/:runId             -> { status, artifact, error }
   because a judge run is never resumed: the resume loop re-dispatches through
   the test-user guard that only `POST` bypasses, so a parked judge run can only
   cycle the sweep until `MAX_RESUME_ATTEMPTS` fails it. The error says so.
-- **`compliance_setup` is refused by name**: it buys domains and submits to
-  Peerly, so a judge run of it spends real money.
+- **`compliance_setup`** can be started by test users for an organization they
+  own. Its pairwise suite uses a synthetic campaign per arm and the existing
+  Vercel and Peerly mocks in dev and previews.
 - **A suite writes one input, in the manifest's snake_case shape**, which is
   the shape every agent has. The route converts the keys to gp-api's
   camelCase when it dispatches to gp-api and fills `today` when the definition

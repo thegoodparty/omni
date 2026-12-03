@@ -10,6 +10,7 @@ import { ElectionsModule } from 'src/elections/elections.module'
 import { StripeModule } from 'src/vendors/stripe/stripe.module'
 import { AdminCampaignsController } from './campaigns/adminCampaigns.controller'
 import { AdminCampaignPlanController } from './campaigns/adminCampaignPlan.controller'
+import { AdminCampaignPaymentsController } from './campaigns/adminCampaignPayments.controller'
 import { AdminCampaignMagicLinkController } from './campaigns/adminCampaignMagicLink.controller'
 import { AdminCampaignsService } from './campaigns/adminCampaigns.service'
 import { AdminUsersController } from './users/adminUsers.controller'
@@ -20,6 +21,8 @@ import { AdminBackgroundAgentRunsController } from './backgroundAgentRuns/adminB
 import { AdminBackgroundAgentRunsService } from './backgroundAgentRuns/services/adminBackgroundAgentRuns.service'
 import { AdminBriefingsController } from './briefings/adminBriefings.controller'
 import { AdminBriefingsService } from './briefings/services/adminBriefings.service'
+import { AdminJobDeadLettersController } from './jobDeadLetters/adminJobDeadLetters.controller'
+import { AdminJobDeadLettersService } from './jobDeadLetters/services/adminJobDeadLetters.service'
 
 @Module({
   imports: [
@@ -37,17 +40,20 @@ import { AdminBriefingsService } from './briefings/services/adminBriefings.servi
     AdminCampaignsController,
     AdminCampaignMagicLinkController,
     AdminCampaignPlanController,
+    AdminCampaignPaymentsController,
     AdminUsersController,
     AdminElectedOfficeController,
     AdminAgentRunsController,
     AdminBackgroundAgentRunsController,
     AdminBriefingsController,
+    AdminJobDeadLettersController,
   ],
   providers: [
     AdminCampaignsService,
     AdminAgentRunsService,
     AdminBackgroundAgentRunsService,
     AdminBriefingsService,
+    AdminJobDeadLettersService,
   ],
 })
 export class AdminModule {}

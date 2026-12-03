@@ -1,9 +1,9 @@
 import type { TestContext } from 'vitest'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { z } from 'zod'
+import { annotateWith } from './annotation'
 import {
   ATTEMPTS_PER_CASE,
-  annotateWith,
   defineExpectedResultEvalSuite,
   registerSuite,
   vitestGlobals,
@@ -309,52 +309,50 @@ describe('registerSuite', () => {
 })
 
 describe('annotateWith', () => {
-  it('redacts a token-shaped string before it reaches the report', async () => {
+  it('writes the message a case hands it, unchanged', async () => {
     const { context, annotations } = recordingContext()
-    await annotateWith(context)('token mt_abcdefghijklmnop', 'step')
-    expect(annotations[0]!.message).toBe('token [redacted]')
+    const message = 'case triangulation-distinctive-group-under-thin-context'
+    await annotateWith(context)(message, 'step')
+    expect(annotations[0]!.message).toBe(message)
   })
 
-  // A test user's token, a Clerk key, a model key and a Vercel bypass secret
-  // are the four things that must never reach a report. This drives one full
-  // case with all four in flight and scans everything it recorded.
-  it('leaves no token-shaped string in any annotation a whole case records', async () => {
-    const tokens = [
-      'mt_abcdefghijklmnopqrstuvwxyz',
-      'sk_test_abcdefghijklmnopqrstuvwxyz',
-      'sk-ant-api03-abcdefghijklmnopqrstuvwxyz',
-      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXZhbHVl',
-      'a1b2c3d4e5f60718293a4b5c6d7e8f90',
-    ]
+  // Every string a whole case records comes back as the case wrote it, at every
+  // depth: the run's own annotate, the prompt a judge model was given, its
+  // answer, and the judgment.
+  it('keeps every annotation a whole case records exactly as it was written', async () => {
+    const prompt = 'Judge with a prompt the case wrote'
+    const answer = 'the model answer, verbatim'
     const { globals, tests } = fakeVitest()
     registerSuite(
       {
-        name: 'leaky',
+        name: 'verbatim',
         isExpectedResultEvalSuite: true,
         run: async (_input, ctx) => {
-          await ctx.annotate(`user token ${tokens[0]}`, 'step')
-          return { body: tokens.join(' ') }
+          await ctx.annotate('a step the case wrote', 'step')
+          return { body: 'the run output' }
         },
         judge: async (_output, ctx) => ({
           answer: (
-            await ctx.judgeModel(
-              z.object({ answer: z.string() }),
-              `Judge with ${tokens[2]}`,
-            )
+            await ctx.judgeModel(z.object({ answer: z.string() }), prompt)
           ).answer,
         }),
-        cases: [{ id: 'leaky', input: {}, expected: { answer: 'x' } }],
+        cases: [{ id: 'verbatim', input: {}, expected: { answer: 'x' } }],
       },
       globals,
-      judgeModelWith(modelAnswering({ answer: tokens[1] })),
+      judgeModelWith(modelAnswering({ answer })),
     )
     const { context, annotations } = recordingContext()
     // The case fails on the mismatch, which is what makes it record the
     // expected-vs-actual annotation too.
     await tests[0]!.run(context).catch(() => undefined)
-    expect(annotations.length).toBeGreaterThan(0)
-    for (const { message } of annotations) {
-      for (const token of tokens) expect(message).not.toContain(token)
-    }
+    const messages = annotations.map(({ message }) => message)
+    expect(messages).toContain('a step the case wrote')
+    expect(messages).toContain('run output: {\n  "body": "the run output"\n}')
+    expect(messages).toContain(`judge prompt: ${prompt}`)
+    expect(messages).toContain(`judge answer: {\n  "answer": "${answer}"\n}`)
+    const mismatch = annotations.find(
+      ({ type }) => type === 'expected-vs-actual',
+    )!
+    expect(mismatch.message).toContain(`actual: {\n  "answer": "${answer}"\n}`)
   })
 })
