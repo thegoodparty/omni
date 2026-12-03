@@ -79,6 +79,13 @@ export type LedgerSnapshot = {
 
 export type Renames = Map<string, string>
 
+/** Which ledger a change is judged against. */
+export type Era = 'legacy' | 'files'
+
+/** The trusted base branch, which decides whether the ledger is files yet. It is read from
+ * the base branch's tip by CI, never from the PR, and carries only what the switch needs. */
+export type LedgerPolicy = { hasMarker: boolean }
+
 export const APP = 'packages/gp-webapp/app/'
 const ROUTE_FILE_STEMS = new Set([
   'page',
@@ -256,9 +263,15 @@ export const parseRecord = (path: string, source: string): RecordParse => {
  * record file is the only current intent and the rows still in monitored_events.yaml are
  * frozen history. Without it, the base predates records, so fixtures, historical replays
  * and the PR that introduces the marker all keep the row behavior they had. A PR cannot
- * switch back either: deleting the marker is a block of its own. */
-export const intentEra = (base: LedgerSnapshot): Era =>
-  base.hasMarker ? 'files' : 'legacy'
+ * switch back either: deleting the marker is a block of its own.
+ *
+ * The marker can reach the base branch after a PR's merge base was cut. The policy is the
+ * trusted tip of that branch, so a branch that is merely behind main is still judged by
+ * the ledger main has, and cannot clear a block with rows main no longer accepts. */
+export const intentEra = (
+  base: LedgerSnapshot,
+  policy: LedgerPolicy = base,
+): Era => (base.hasMarker || policy.hasMarker ? 'files' : 'legacy')
 
 export const readRecords = (snap: LedgerSnapshot) => {
   const rows: Row[] = []
@@ -274,8 +287,12 @@ export const readRecords = (snap: LedgerSnapshot) => {
 export const intentRows = (snap: LedgerSnapshot, era: Era = 'legacy') =>
   era === 'files' ? readRecords(snap).rows : rowsOf(snap.watchlist, 'intents')
 
-export const addedIntentRows = (base: LedgerSnapshot, head: LedgerSnapshot) => {
-  if (intentEra(base) === 'files') {
+export const addedIntentRows = (
+  base: LedgerSnapshot,
+  head: LedgerSnapshot,
+  policy: LedgerPolicy = base,
+) => {
+  if (intentEra(base, policy) === 'files') {
     return [...head.intentFiles.entries()].flatMap(([path, text]) => {
       const before = base.intentFiles.get(path)
       if (
@@ -298,6 +315,7 @@ export const addedIntentRows = (base: LedgerSnapshot, head: LedgerSnapshot) => {
 export const intentFileFindings = (
   base: LedgerSnapshot,
   head: LedgerSnapshot,
+  policy: LedgerPolicy = base,
 ): Finding[] => {
   const out: Finding[] = []
   if (base.hasMarker && !head.hasMarker) {
@@ -312,7 +330,7 @@ export const intentFileFindings = (
       ),
     )
   }
-  if (base.hasMarker) {
+  if (intentEra(base, policy) === 'files') {
     const historical = new Set(
       intentRows(base).map((row) => JSON.stringify(row)),
     )
@@ -554,9 +572,10 @@ export const applyIntents = (
   head: LedgerSnapshot,
   renames: Renames = new Map(),
   documentedEvents: ReadonlySet<string> = new Set(),
+  policy: LedgerPolicy = base,
 ): Applied => {
-  const era = intentEra(base)
-  const added = addedIntentRows(base, head)
+  const era = intentEra(base, policy)
+  const added = addedIntentRows(base, head, policy)
   const remaining: Finding[] = []
   const cleared: Finding[] = []
   const usable: Row[] = []

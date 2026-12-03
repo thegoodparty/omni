@@ -1465,7 +1465,12 @@ describe('cli', () => {
     [SEM_WIN]: SEM_TEXT,
   }
 
-  const run = async (cwd: string, base: string, head: string) => {
+  const run = async (
+    cwd: string,
+    base: string,
+    head: string,
+    policyBase: string | null = null,
+  ) => {
     const out = join(cwd, `g-${head}.json`)
     const code = await main([
       'check',
@@ -1477,6 +1482,7 @@ describe('cli', () => {
       cwd,
       '--json',
       out,
+      ...(policyBase ? ['--policy-base', policyBase] : []),
     ])
     const report = JSON.parse(readFileSync(out, 'utf8'))
     return {
@@ -1891,6 +1897,78 @@ describe('cli', () => {
       expect(result.rules.map((item) => item.rule)).toContain(
         'intent_file_symlink',
       )
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it('judges an older branch by the ledger the base branch tip has', async () => {
+    const cwd = scratch()
+    try {
+      // The branch point predates the ledger, so this branch's merge base has no marker.
+      const branch = commit(
+        cwd,
+        { ...FILES, [SEND]: "trackEvent('Settings - Saved')" },
+        'branch point',
+      )
+      const trunk = git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')
+        .toString()
+        .trim()
+      git(cwd, 'checkout', '-q', '-b', 'pr', branch)
+      // The base branch has since switched, and its record files do not exist on this
+      // branch's side of the history at all.
+      git(cwd, 'checkout', '-q', trunk)
+      const policyBase = commit(
+        cwd,
+        {
+          ...ADOPTED,
+          ...recordFile('2026-12-01-090000-settings-saved.yaml'),
+        },
+        'base tip',
+      )
+      git(cwd, 'checkout', '-q', 'pr')
+      const legacy = commit(
+        cwd,
+        {
+          [WATCHLIST]:
+            WATCHLIST_YAML.replace(
+              'intents: []',
+              'intents:\n  - {event: "Settings - Saved", intent: not_a_change, ' +
+                'reason: "r", date: "2026-12-03"}',
+            ),
+        },
+        'legacy row',
+      )
+      // The merge base is the branch point, which has no marker: only the trusted base
+      // tip does.
+      expect(
+        execFileSync('git', ['merge-base', policyBase, legacy], {
+          cwd,
+          encoding: 'utf8',
+        }).trim(),
+      ).toBe(branch)
+      const withoutPolicy = await run(cwd, branch, legacy)
+      expect(withoutPolicy.code).toBe(0)
+      const withPolicy = await run(cwd, branch, legacy, policyBase)
+      expect(withPolicy.code).toBe(2)
+      expect(withPolicy.rules.map((item) => item.rule)).toEqual([
+        'legacy_intent_edit',
+      ])
+      // A record file merged on the base branch is not a deletion on this branch, and the
+      // marker it merged with is not one either.
+      expect(withPolicy.rules.map((item) => item.rule)).toEqual(
+        expect.not.arrayContaining(['intent_file_removed', 'intent_ledger_removed']),
+      )
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it('exits 1 when the trusted policy base does not resolve', async () => {
+    const cwd = scratch()
+    try {
+      const base = commit(cwd, FILES, 'base')
+      expect((await run(cwd, base, base, 'not-a-ref-xyz')).code).toBe(1)
     } finally {
       rmSync(cwd, { recursive: true, force: true })
     }

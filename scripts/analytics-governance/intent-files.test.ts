@@ -286,6 +286,71 @@ describe('which ledger a change is judged against', () => {
   })
 })
 
+describe('the trusted policy base', () => {
+  const legacyRow =
+    '  - {event: "Settings - Saved", intent: not_a_change, reason: "r", date: "2026-12-01"}\n'
+  const withRow = { watchlist: `behaviors: []\nintents:\n${legacyRow}` }
+
+  it('reads the dated ledger when only the trusted base has the marker', () => {
+    const base = snap({})
+    expect(intentEra(base)).toBe('legacy')
+    expect(intentEra(base, { hasMarker: true })).toBe('files')
+    expect(intentEra(snap(ADOPTED), { hasMarker: true })).toBe('files')
+    expect(intentEra(snap({}), { hasMarker: false })).toBe('legacy')
+  })
+
+  it('blocks a legacy row on a branch cut before the switch, and it clears nothing', () => {
+    const base = snap({})
+    const head = snap({}, withRow)
+    expect(
+      intentFileFindings(base, head, { hasMarker: true }).map(
+        ({ rule }) => rule,
+      ),
+    ).toEqual(['legacy_intent_edit'])
+    expect(
+      applyIntents([dead()], base, head, new Map(), new Set(), {
+        hasMarker: true,
+      }).remaining.map(({ rule }) => rule),
+    ).toEqual(['dead_listing'])
+  })
+
+  it('accepts a dated record added on that branch', () => {
+    const base = snap({})
+    const head = snap({
+      ...record('2026-12-03-101500-settings-saved.yaml', {
+        event: SAVED,
+        intent: 'not_a_change',
+        reason: 'fired through a dynamic lookup the guard cannot read',
+        date: '2026-12-03',
+      }),
+    })
+    expect(
+      applyIntents([dead()], base, head, new Map(), new Set(), {
+        hasMarker: true,
+      }).cleared,
+    ).toHaveLength(1)
+  })
+
+  it('does not treat the marker or records merged after the merge base as deleted', () => {
+    const base = snap({})
+    const head = snap({})
+    expect(intentFileFindings(base, head, { hasMarker: true })).toEqual([])
+    expect(intentFileFindings(base, head)).toEqual([])
+  })
+
+  it('keeps the row ledger when the trusted base predates the switch too', () => {
+    const base = snap({})
+    const head = snap({}, withRow)
+    expect(intentEra(base, { hasMarker: false })).toBe('legacy')
+    expect(
+      applyIntents([dead()], base, head, new Map(), new Set(), {
+        hasMarker: false,
+      }).cleared,
+    ).toHaveLength(1)
+    expect(intentFileFindings(base, head, { hasMarker: false })).toEqual([])
+  })
+})
+
 describe('append-only records', () => {
   const NAME = '2026-12-03-101500-settings-saved.yaml'
 

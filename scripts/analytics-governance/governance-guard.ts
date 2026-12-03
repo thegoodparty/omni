@@ -59,6 +59,8 @@ import {
   type Era,
   type Examined,
   type Finding,
+  type LedgerPolicy,
+  type LedgerSnapshot,
   type Level,
   type Report as LedgerReport,
   type Row,
@@ -413,8 +415,12 @@ const RETIRE_FILE_FIX =
 
 const retireFix = (era: Era) => (era === 'files' ? RETIRE_FILE_FIX : RETIRE_FIX)
 
-export const deadListings = (base: Snapshot, head: Snapshot): Finding[] => {
-  const era = intentEra(base)
+export const deadListings = (
+  base: Snapshot,
+  head: Snapshot,
+  policy?: LedgerPolicy,
+): Finding[] => {
+  const era = intentEra(base, policy)
   const out: Finding[] = []
   for (const name of [...head.registered()].sort()) {
     if (base.count(name) >= 1 && head.count(name) === 0) {
@@ -562,8 +568,9 @@ export const okrFindings = (
   eventLegs: Map<string, string[]>,
   pathLegs: Map<[string, string], string[]>,
   renames: Map<string, string>,
+  policy?: LedgerPolicy,
 ): Finding[] => {
-  const era = intentEra(base)
+  const era = intentEra(base, policy)
   const out: Finding[] = []
   for (const [event, metrics] of [...eventLegs].sort()) {
     const before = base.filesFor(event)
@@ -1090,6 +1097,7 @@ export const evaluate = (
   anchors: Record<string, readonly AnchorLeg[]>,
   semDate: string | null,
   renames: Map<string, string> = new Map(),
+  policy: LedgerPolicy = base,
 ): LedgerReport => {
   const { events: eventLegs, paths: pathLegs } = watchedLegs(anchors)
   if (!eventLegs.size && !pathLegs.size) {
@@ -1098,8 +1106,8 @@ export const evaluate = (
     )
   }
   let found = [
-    ...okrFindings(base, head, eventLegs, pathLegs, renames),
-    ...deadListings(base, head),
+    ...okrFindings(base, head, eventLegs, pathLegs, renames, policy),
+    ...deadListings(base, head, policy),
     ...staleSurfacePaths(base, head),
     ...watchlistFindings(base, head),
     ...hubspotWarnings(base, head),
@@ -1165,16 +1173,24 @@ export const evaluate = (
       ? diffAnalyticsEvents(base.ref, head.ref, base.cwd)
       : []
   const changedEvents = new Set(changes.map(({ event }) => event))
-  const applied = applyIntents(found, base, head, renames, changedEvents)
+  const applied = applyIntents(
+    found,
+    base,
+    head,
+    renames,
+    changedEvents,
+    policy,
+  )
   const missingIntent = missingIntentRows(
     base,
     head,
     changes,
     applied.remaining.filter(({ level }) => level === 'block'),
     renames,
+    policy,
   )
   const intentFiles = [
-    ...intentFileFindings(base, head),
+    ...intentFileFindings(base, head, policy),
     ...intentRecordFindings(base, head),
   ]
   // A path leg whose route matches no page is silently unguarded by okrFindings (which only
@@ -1252,12 +1268,13 @@ export const missingIntentRows = (
   changes: readonly Change[],
   explained: readonly Finding[],
   renames: Map<string, string>,
+  policy?: LedgerPolicy,
 ): Finding[] => {
   if (!changes.length) return []
   // Only a row this change adds is a decision about this change, the same rule the OKR
   // blocks use: a row left on main would pre-approve every later change of that event.
-  const era = intentEra(base)
-  const rows = addedIntentRows(base, head)
+  const era = intentEra(base, policy)
+  const rows = addedIntentRows(base, head, policy)
   const covered = new Set(explained.map((item) => item.event))
   const record = (event: string) => {
     if (era !== 'files') {
@@ -1330,6 +1347,27 @@ export type CliOptions = {
   json: string | null
   markdown: string | null
   summary: string | null
+  /** The trusted base-branch tip, which decides whether the ledger is already files.
+   * Separate from --base, which stays the merge base every comparison is made against. */
+  policyBase: string | null
+}
+
+/** Read off the ref the workflow supplies, never off the head under review: an older
+ * branch cannot keep the pre-files ledger after the base branch moved on, and cannot
+ * switch ledgers by editing its own tree. A ref that does not resolve is an error, not a
+ * quiet fall back to the old ledger. */
+export const ledgerPolicyOf = (repo: string, ref: string): LedgerPolicy => {
+  try {
+    git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
+  } catch {
+    throw new GuardError(`the trusted policy base ${ref} is not a commit`)
+  }
+  try {
+    git(repo, ['cat-file', '-e', `${ref}:${INTENT_MARKER}`])
+    return { hasMarker: true }
+  } catch {
+    return { hasMarker: false }
+  }
 }
 
 export const runCheck = async (options: CliOptions): Promise<LedgerReport> => {
@@ -1341,17 +1379,21 @@ export const runCheck = async (options: CliOptions): Promise<LedgerReport> => {
     ? new GitTree(repo, options.head)
     : new WorkTree(repo)
   const head = buildSnapshot(headTree)
+  const policy = options.policyBase
+    ? ledgerPolicyOf(repo, options.policyBase)
+    : { hasMarker: base.hasMarker }
   return evaluate(
     base,
     head,
     anchors,
     semDate,
     gitRenames(repo, options.base, options.head),
+    policy,
   )
 }
 
 const USAGE =
-  'Usage: tsx scripts/analytics-governance/governance-guard.ts check --base <ref> [--head <ref>] [--markdown out.md] [--summary full.md] [--json out.json]'
+  'Usage: tsx scripts/analytics-governance/governance-guard.ts check --base <ref> [--head <ref>] [--policy-base <ref>] [--markdown out.md] [--summary full.md] [--json out.json]'
 
 const parseArgs = (argv: string[]): CliOptions => {
   const [command, ...rest] = argv
@@ -1363,6 +1405,7 @@ const parseArgs = (argv: string[]): CliOptions => {
     json: null,
     markdown: null,
     summary: null,
+    policyBase: null,
   }
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i]!
@@ -1379,6 +1422,7 @@ const parseArgs = (argv: string[]): CliOptions => {
     else if (arg === '--json') options.json = value()
     else if (arg === '--markdown') options.markdown = value()
     else if (arg === '--summary') options.summary = value()
+    else if (arg === '--policy-base') options.policyBase = value()
     // Accepted and ignored: the model-judged choice warning is not part of the
     // deterministic merge gate. CI still passes the flag, so it must not be an error.
     else if (arg === '--judge-choices') continue

@@ -112,8 +112,17 @@ jobs:
             cd "$RUNNER_TEMP/analytics-guard"
           fi
           npm ci --workspaces=false --ignore-scripts
+          # Only the guard that will actually run can be asked for a trusted policy base,
+          # and this greps the same file the next line executes: the base branch's copy
+          # when it has one, otherwise the PR's own. The PR that adds the flag to a base
+          # branch that lacks it would otherwise fail on an argument the old guard rejects.
+          policy=()
+          if grep -q -e '--policy-base' scripts/analytics-governance/governance-guard.ts; then
+            policy=(--policy-base "$BASE_SHA")
+          fi
           code=0
           npx --no-install tsx scripts/analytics-governance/governance-guard.ts check --base "$base" --head "$HEAD_SHA" \
+            "${policy[@]}" \
             --markdown "$RUNNER_TEMP/guard.md" --summary "$RUNNER_TEMP/guard-full.md" \
             --json "$RUNNER_TEMP/guard.json" || code=$?
           # Normalise. Only 0 (clean) and a 2 that guard.json itself confirms as a real
