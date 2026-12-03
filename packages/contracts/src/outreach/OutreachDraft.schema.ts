@@ -3,17 +3,28 @@ import { OutreachDraftStateSchema } from './OutreachSocial.schema'
 
 // A candidate who cannot send a text or robocall yet keeps the work instead of
 // losing it at the pay step, and a paid one keeps any of these to finish
-// later. Social and phone banking drafts carry their flow in `draftState`.
+// later. Social, phone banking, door knocking and poll drafts carry their
+// flow in `draftState`. `text` and `poll` are an elected official's, saved on
+// the Serve route only.
 export const OUTREACH_DRAFT_TYPES = [
   'p2p',
+  'text',
   'robocall',
   'socialMedia',
   'nativePhoneBanking',
+  'nativeDoorKnocking',
+  'poll',
 ] as const
+
+// A text or robocall draft is the send's own columns; the others are flows.
+const COLUMN_DRAFT_TYPES: ReadonlyArray<(typeof OUTREACH_DRAFT_TYPES)[number]> =
+  ['p2p', 'text', 'robocall']
 
 const FLOW_DRAFT_CHANNEL = {
   socialMedia: 'social',
   nativePhoneBanking: 'phoneBanking',
+  nativeDoorKnocking: 'doorKnocking',
+  poll: 'poll',
 } as const
 
 // Multipart carries every field as a string (a p2p draft sends its image on
@@ -49,7 +60,7 @@ export const CreateOutreachDraftRequestSchema = z
     // history row. Display only: a draft holds the list, not its members, and
     // the send recounts at schedule time.
     plannedRecipientCount: z.coerce.number().int().nonnegative().optional(),
-    // Where a social or phone banking draft's flow stood.
+    // Where a social, phone banking or door knocking draft's flow stood.
     draftState: OutreachDraftStateSchema.optional(),
   })
   .superRefine((data, ctx) => {
@@ -61,7 +72,7 @@ export const CreateOutreachDraftRequestSchema = z
       })
     }
     if (
-      (data.outreachType === 'p2p' || data.outreachType === 'robocall') &&
+      COLUMN_DRAFT_TYPES.includes(data.outreachType) &&
       data.voterFileFilterId === undefined
     ) {
       ctx.addIssue({
@@ -70,12 +81,16 @@ export const CreateOutreachDraftRequestSchema = z
         message: 'voterFileFilterId is required for this draft',
       })
     }
-    if (data.outreachType === 'p2p' || data.outreachType === 'robocall') {
+    if (
+      data.outreachType === 'p2p' ||
+      data.outreachType === 'text' ||
+      data.outreachType === 'robocall'
+    ) {
       if (data.draftState) {
         ctx.addIssue({
           path: ['draftState'],
           code: z.ZodIssueCode.custom,
-          message: 'draftState is only accepted on a social or call draft',
+          message: 'draftState is only accepted on a flow draft',
         })
       }
     } else if (
@@ -87,7 +102,10 @@ export const CreateOutreachDraftRequestSchema = z
         message: 'draftState must match the draft channel',
       })
     }
-    if (data.outreachType === 'p2p' && !data.script) {
+    if (
+      (data.outreachType === 'p2p' || data.outreachType === 'text') &&
+      !data.script
+    ) {
       ctx.addIssue({
         path: ['script'],
         code: z.ZodIssueCode.custom,

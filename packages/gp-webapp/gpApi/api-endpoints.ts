@@ -161,6 +161,7 @@ import type {
   MyAssignmentsResponse,
   TrackerTaskSkipReason,
   TestModeState,
+  TestModeAccess,
   CreateTestOrganizationRequest,
   ApplyTestModeRequest,
   PriorityResults,
@@ -2709,6 +2710,13 @@ export type APIEndpoints = {
   }
 
   // Test mode — staff-only endpoints gated by TestModeGuard on gp-api.
+  // /access is the exception: any session may ask, and it answers with the
+  // guard's own check.
+  'GET /v1/test-mode/access': {
+    Request: {}
+    Response: TestModeAccess
+  }
+
   'GET /v1/test-mode': {
     Request: {}
     Response: TestModeState

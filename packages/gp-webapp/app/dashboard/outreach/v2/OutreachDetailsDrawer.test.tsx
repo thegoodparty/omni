@@ -1,3 +1,4 @@
+import type { OutreachDetail } from '@goodparty_org/contracts'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -766,6 +767,43 @@ describe('OutreachDetailsDrawer — draft rows', () => {
     expect(onResumeDraft).toHaveBeenCalledWith(socialDraftRow)
   })
 
+  it('offers Finish outreach on a saved walk and reads none of its turfs', async () => {
+    const walkDraftRow = {
+      ...draftRow,
+      outreachType: 'nativeDoorKnocking',
+      name: 'Saturday walk',
+    } as HistoryRow
+    let turfReads = 0
+    api.mock('GET /v1/door-knocking/campaigns/:anchorId', () => {
+      turfReads += 1
+      return { status: 200, data: [] }
+    })
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: { ...walkDraftRow, draftState: null } as unknown as OutreachDetail,
+    })
+    const onResumeDraft = vi.fn()
+    render(
+      <OutreachDetailsDrawer
+        row={walkDraftRow}
+        onOpenChange={vi.fn()}
+        onResumeDraft={onResumeDraft}
+      />,
+    )
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Finish outreach' }),
+    )
+
+    expect(onResumeDraft).toHaveBeenCalledWith(walkDraftRow)
+    expect(screen.queryByText(/Add another turf/)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(
+      await screen.findByText(/This deletes the saved outreach/),
+    ).toBeInTheDocument()
+    expect(turfReads).toBe(0)
+  })
+
   it("deletes an office's call list draft through the Serve route", async () => {
     const callDraftRow = {
       ...draftRow,
@@ -794,6 +832,40 @@ describe('OutreachDetailsDrawer — draft rows', () => {
       await screen.findByText(/This deletes the saved call list/),
     ).toBeInTheDocument()
     const dialog = screen.getByRole('alertdialog')
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete' }),
+    )
+
+    await waitFor(() => expect(deleted).toBe(true))
+  })
+
+  it("deletes an office's walk draft through the Serve route", async () => {
+    const walkDraftRow = {
+      ...draftRow,
+      outreachType: 'nativeDoorKnocking',
+      name: 'Saturday walk',
+    } as HistoryRow
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: { ...walkDraftRow, draftState: null } as unknown as OutreachDetail,
+    })
+    let deleted = false
+    api.mock('DELETE /v1/outreach/serve/drafts/:id', () => {
+      deleted = true
+      return { status: 200, data: undefined }
+    })
+    render(
+      <OutreachDetailsDrawer
+        row={walkDraftRow}
+        onOpenChange={vi.fn()}
+        isServe
+        onResumeDraft={vi.fn()}
+      />,
+    )
+
+    await screen.findByRole('button', { name: 'Finish outreach' })
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    const dialog = await screen.findByRole('alertdialog')
     await userEvent.click(
       within(dialog).getByRole('button', { name: 'Delete' }),
     )
@@ -1101,6 +1173,31 @@ describe('OutreachDetailsDrawer — assignees (ENG-11056 / ENG-11059)', () => {
     )
 
     expect(await screen.findByText('4 platforms')).toBeInTheDocument()
+  })
+
+  it("names a Serve post's purpose in Serve's words", async () => {
+    render(
+      <OutreachDetailsDrawer
+        row={{ ...inProgressRow, outreachType: 'socialMedia', status: 'paid' }}
+        onOpenChange={vi.fn()}
+        isServe
+        detailFetcher={async () => ({
+          ...baseDetail,
+          outreachType: 'socialMedia',
+          status: 'paid',
+          social: {
+            purpose: 'community_input',
+            draftMessage: 'What should we fix first?',
+            assets: [],
+          },
+        })}
+      />,
+    )
+
+    expect(
+      await screen.findByText('Ask for community input'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Social post')).not.toBeInTheDocument()
   })
 
   // Team accounts are a Win feature — the roles being assigned are campaign

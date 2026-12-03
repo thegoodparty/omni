@@ -12,6 +12,9 @@ export interface SuiteVerdictRow {
   readonly label: string
   readonly arms: ArmsSeen
   readonly possible?: number
+  // Present when the run stopped itself: which side failed, on which case, and
+  // a fixed phrase per cause. Never a credential or a case input.
+  readonly stopped?: { side: string; caseId: string; reason: string }
 }
 
 const LABEL_TO_OUTCOME: Readonly<Record<string, GuardOutcome>> = {
@@ -91,13 +94,24 @@ export const resolveGuardVerdict = (
       possible > 0
         ? ` ${possible} possible ${possible === 1 ? 'regression' : 'regressions'}: confirmed once, not by the re-check, so not WORSE.`
         : ''
+    const stopped = row?.stopped
+    const stoppedNote = stopped
+      ? ` The run stopped at ${stopped.side} on \`${stopped.caseId}\`: ${stopped.reason}, so the rest of the invocation never ran.`
+      : ''
     return {
       suite,
       outcome,
-      line: `- \`${suite}\`: ${outcome}${arms}.${baseNote(change)}${possibleNote}`,
+      stopped: row?.stopped !== undefined,
+      line: `- \`${suite}\`: ${outcome}${arms}.${stoppedNote}${baseNote(change)}${possibleNote}`,
     }
   })
-  const outcome = worstOutcome(perSuite.map((s) => s.outcome))
+  // A stop is about the invocation, not the suite: a suite that finished WORSE
+  // while another one could not judge still leaves the region the stopped suite
+  // never reached uncompared, so the headline is CAN'T JUDGE rather than the
+  // regression it happened to find first.
+  const outcome = perSuite.some((s) => s.stopped)
+    ? "CAN'T JUDGE"
+    : worstOutcome(perSuite.map((s) => s.outcome))
   const mapped = mapGuardOutcome(outcome)
   return {
     outcome,

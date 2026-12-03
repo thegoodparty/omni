@@ -32,6 +32,9 @@ describe('rowFooterActions', () => {
     expect(
       actions({ outreachType: 'robocall', status: 'draft' }, 'Draft'),
     ).toEqual(['resume: Schedule robocall', 'deleteDraft: Delete'])
+    expect(
+      actions({ outreachType: 'nativeDoorKnocking', status: 'draft' }, 'Draft'),
+    ).toEqual(['resume: Finish outreach', 'deleteDraft: Delete'])
   })
 
   it('offers only Delete on a draft nothing can move on', () => {

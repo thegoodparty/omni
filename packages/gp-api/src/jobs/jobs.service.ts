@@ -143,6 +143,7 @@ export type JobSendOptions = {
   // A Prisma interactive-transaction client. The job commits or rolls back
   // with the transaction.
   tx?: PrismaTransactionLike
+  startAfter?: Date
 }
 
 export type JobSendManyItem<T> = {
@@ -322,6 +323,7 @@ export class JobsService
       // active jobs of one pg-boss group across every task, so every job of
       // a capped queue shares one, named by the queue.
       ...(maxConcurrent ? { group: { id: name } } : {}),
+      ...(options.startAfter && { startAfter: options.startAfter }),
       db: fromPrisma(options.tx ?? this.prisma),
     })
     this.logger.info(
