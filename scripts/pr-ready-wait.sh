@@ -46,6 +46,7 @@ START=$(date +%s)
 DEADLINE=$(( START + TIMEOUT_MIN * 60 ))
 REVIEW_DEADLINE=$(( START + 20 * 60 ))
 URL="https://github.com/$REPO/pull/$PR"
+ACTIONS="https://github.com/$REPO/actions/runs/"
 FIRST=1
 PREVIOUS_CANCELS='[]'
 
@@ -81,33 +82,35 @@ while :; do
       elif .result == "CANCELLED" then "cancel"
       elif .result == "PENDING" or .result == "EXPECTED" or (.result // "") == "" then "pending"
       else "fail" end))' <<<"$SNAPSHOT")
-  FAILURES=$(jq -r '.[] | select(.bucket == "fail") | "- \(.name): \(.result) \(.url // "")"' <<<"$CHECKS")
-  if [ -n "$FAILURES" ]; then
-    printf 'CI failed on #%s at %s:\n%s\n' "$PR" "$SHORT" "$FAILURES"
-    exit 6
-  fi
-
-  if jq -e 'any(.[]; .bucket == "cancel")' <<<"$CHECKS" >/dev/null; then
+  if jq -e --arg actions "$ACTIONS" 'all(.[]; .bucket != "fail") and
+    any(.[]; .bucket == "cancel" and ((.url // "") | startswith($actions)))' <<<"$CHECKS" >/dev/null; then
     RUNS=$(gh api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
-      | jq -sc '[.[].workflow_runs[] | {id, workflow_id, status, conclusion}]')
-    CHECKS=$(jq -c --argjson runs "$RUNS" '
+      | jq -sc '[.[].workflow_runs[] | {id, workflow_id, status, conclusion, name, url: .html_url}]')
+    CHECKS=$(jq -c --argjson runs "$RUNS" --arg actions "$ACTIONS" '
       ($runs | INDEX(.id | tostring)) as $by_id
-      | map(if .bucket == "cancel" then
-          ($by_id[((.url // "") | [capture("/actions/runs/(?<id>[0-9]+)/")][0].id // "")]) as $run
+      | map(if .bucket == "cancel" and ((.url // "") | startswith($actions)) then
+          ($by_id[.url | ltrimstr($actions) | split("/")[0]]) as $run
           | ($runs | map(select($run != null and .workflow_id == $run.workflow_id and .id > $run.id))
               | max_by(.id)) as $replacement
           | if $replacement == null then .
-            elif $replacement.status != "completed" then .bucket = "pending" | .result = "Replacement running"
-            elif (["success", "neutral", "skipped"] | index($replacement.conclusion)) then .bucket = "skip"
-            else . end
+            else
+              .name = $replacement.name | .url = $replacement.url
+              | .result = (if $replacement.status == "completed" then ($replacement.conclusion // "" | ascii_upcase) else "PENDING" end)
+              | .bucket = (if .result == "SUCCESS" then "pass"
+                elif .result == "SKIPPED" or .result == "NEUTRAL" then "skip"
+                elif .result == "CANCELLED" then "cancel"
+                elif .result == "PENDING" or .result == "" then "pending"
+                else "fail" end)
+            end
         else . end)' <<<"$CHECKS")
-    CANCELLATIONS=$(jq -r --argjson previous "$PREVIOUS_CANCELS" '
-      .[] | select(.bucket == "cancel" and ((.url // .name) as $key | $previous | index($key)))
-      | "- \(.name): CANCELLED \(.url // "")"' <<<"$CHECKS")
-    if [ -n "$CANCELLATIONS" ]; then
-      printf 'CI cancellation still blocks #%s at %s:\n%s\n' "$PR" "$SHORT" "$CANCELLATIONS"
-      exit 6
-    fi
+  fi
+  FAILURES=$(jq -r --argjson previous "$PREVIOUS_CANCELS" '
+    [.[] | select(.bucket == "fail" or
+      (.bucket == "cancel" and ((.url // .name) as $key | $previous | index($key) != null)))
+      | "- \(.name): \(.result) \(.url // "")"] | unique[]' <<<"$CHECKS")
+  if [ -n "$FAILURES" ]; then
+    printf 'CI failed on #%s at %s:\n%s\n' "$PR" "$SHORT" "$FAILURES"
+    exit 6
   fi
   PREVIOUS_CANCELS=$(jq -c '[.[] | select(.bucket == "cancel") | .url // .name]' <<<"$CHECKS")
 

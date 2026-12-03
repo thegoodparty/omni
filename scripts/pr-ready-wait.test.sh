@@ -20,7 +20,12 @@ case "$1 $2" in
       echo 'Exceeded fixture poll limit' >&2
       exit 99
     fi
-    head=$FIXTURE_SHA mergeable=MERGEABLE merge_state=CLEAN checks=SUCCESS
+    head=$FIXTURE_SHA mergeable=MERGEABLE merge_state=CLEAN checks=SUCCESS url=https://example.test/validate
+    case "$SCENARIO" in
+      cancelled|replaced|replacement-failed) checks=CANCELLED; url=https://github.com/thegoodparty/omni/actions/runs/11/job/1 ;;
+      missing-url) checks=CANCELLED; url='' ;;
+      external-url) checks=CANCELLED; url=https://example.test/actions/runs/11/job/1 ;;
+    esac
     case "$SCENARIO:$poll" in
       conflict:1|fail-fast:1|findings:1|superseded:1) checks=PENDING ;;
       conflict:2) mergeable=CONFLICTING; merge_state=DIRTY ;;
@@ -28,17 +33,14 @@ case "$1 $2" in
       superseded:2) head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
       unknown:1) mergeable=UNKNOWN ;;
       no-checks:1) checks=ABSENT ;;
-      cancelled:*|replaced:*) checks=CANCELLED ;;
       blocked:*) merge_state=BLOCKED ;;
     esac
-    jq -nc --arg head "$head" --arg mergeable "$mergeable" --arg state "$merge_state" --arg checks "$checks" '
+    jq -nc --arg head "$head" --arg mergeable "$mergeable" --arg state "$merge_state" --arg checks "$checks" --arg url "$url" '
       {headRefOid: $head, state: "OPEN", baseRefName: "main", mergeable: $mergeable, mergeStateStatus: $state,
         statusCheckRollup: ([{__typename: "StatusContext", context: "pr-reviewer", state: "SUCCESS"}]
           + (if $checks == "ABSENT" then [] else [
-            {__typename: "CheckRun", name: "Validate",
-              detailsUrl: (if $checks == "CANCELLED" then "https://example.test/actions/runs/11/job/1" else "https://example.test/validate" end),
+            {__typename: "CheckRun", name: "Validate", detailsUrl: (if $url == "" then null else $url end),
               status: (if $checks == "PENDING" then "QUEUED" else "COMPLETED" end), conclusion: $checks},
-            {__typename: "CheckRun", name: "Required", status: "COMPLETED", conclusion: "SUCCESS"},
             {__typename: "CheckRun", name: "Optional", status: "COMPLETED", conclusion: "SKIPPED"}
           ] end))}'
     ;;
@@ -68,14 +70,16 @@ case "$1 $2" in
     case "$3" in
       */actions/runs\?head_sha="$FIXTURE_SHA"\&per_page=100)
         workflow=22 status=completed conclusion=success
-        if [ "$SCENARIO" = replaced ]; then
-          workflow=21
-          if [ "$(<"$POLLS")" = 1 ]; then
-            status=in_progress conclusion=''
-          fi
-        fi
+        case "$SCENARIO:$(<"$POLLS")" in
+          cancelled:*) ;;
+          replaced:1) workflow=21 status=in_progress conclusion='' ;;
+          replaced:*) workflow=21 ;;
+          replacement-failed:*) workflow=21 conclusion=failure ;;
+          *) exit 99 ;;
+        esac
         jq -nc --argjson workflow "$workflow" --arg status "$status" --arg conclusion "$conclusion" '{workflow_runs: [
-          {id: 12, workflow_id: $workflow, status: $status, conclusion: $conclusion},
+          {id: 12, workflow_id: $workflow, status: $status, conclusion: $conclusion,
+            name: "Validation workflow", html_url: "https://github.com/thegoodparty/omni/actions/runs/12"},
           {id: 11, workflow_id: 21, status: "completed", conclusion: "cancelled"}]}'
         ;;
       */reviews\?*)
@@ -119,7 +123,10 @@ run_case green 0 1 'all checks green'
 run_case conflict 7 2 'conflicts with main'
 run_case fail-fast 6 2 'Validate: FAILURE https://example.test/validate'
 run_case cancelled 6 2 'Validate: CANCELLED'
+run_case missing-url 6 2 'Validate: CANCELLED'
+run_case external-url 6 2 'Validate: CANCELLED https://example.test/actions/runs/11/job/1'
 run_case replaced 0 2 'all checks green'
+run_case replacement-failed 6 1 'Validation workflow: FAILURE https://github.com/thegoodparty/omni/actions/runs/12'
 run_case findings 1 1 'Inline finding'
 run_case review-failed 2 1 'Review failed'
 run_case unknown 0 2 'no merge conflicts'
