@@ -3101,7 +3101,7 @@ next free C-ID and status `proposed`.
   size, line height and weight at every width (the page decides wide or
   narrow, not the viewport) and drops the field's fill so the surface shows:
   `headingLarge` 24/32 semibold, `heading` 20/28 semibold, `body` 16/26,
-  `bodyStrong` 16/24 semibold, `small` 14/24, `smallStrong` 14/24 semibold.
+  `bodyStrong` 16/24 semibold, `small` 14/20, `smallStrong` 14/24 semibold.
 - **Replaces today:** the letter editor's `font-semibold` wrappers and the
   prototype's `!text-2xl leading-8` overrides
   (`dashboard/outreach/v2/email/EmailLetterWriteStep.tsx`).

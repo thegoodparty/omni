@@ -12,7 +12,7 @@ const TEXTAREA_TEXT_STYLES = {
   heading: 'text-xl leading-7 font-semibold',
   body: 'text-base leading-relaxed',
   bodyStrong: 'text-base leading-6 font-semibold',
-  small: 'text-sm leading-6',
+  small: 'text-sm leading-5',
   smallStrong: 'text-sm leading-6 font-semibold',
 } as const
 
