@@ -61,9 +61,11 @@ export const NETWORK_FAILURE_MESSAGES =
  *
  * Three shapes count:
  *
- * - a frame whose source-mapped path sits in one of gp-webapp's own source
- *   roots (`turbopack:///[project]/packages/gp-webapp/app/…`, the Next 16
- *   build);
+ * - a frame whose source-mapped path sits in a source root we compile into the
+ *   bundle, either one of gp-webapp's own directories
+ *   (`turbopack:///[project]/packages/gp-webapp/app/…`) or the styleguide it
+ *   transpiles from source (`…/packages/styleguide/src/…`), both in the Next
+ *   16 build;
  * - a frame the browser points at one of our built chunks, `/_next/static/…`.
  *   The chunk-load failure that names a chunk which no longer exists says so
  *   in its MESSAGE, and a line filter reads the message as readily as a frame,
@@ -108,16 +110,28 @@ export const NETWORK_FAILURE_MESSAGES =
  * (ENG-11620, ce283335f9, whose own commit message already says the frame test
  * is "necessary and not sufficient") and the ofetch wrapper (ENG-11636, #3787).
  * A fourth message would have kept the same defect, so the test now names the
- * six directories of gp-webapp that compile into the bundle. Which
- * `node_modules` the frame sits in decides the shape of the fix: hoisted
- * dependency frames read `[project]/node_modules/…`, and Next's compiled
- * react-dom frames read `packages/gp-webapp/node_modules/next/…`, so a bare
- * `packages/gp-webapp/` prefix would count a dependency's throw as ours again.
+ * source roots we compile into the bundle: the six directories of gp-webapp,
+ * and the styleguide package it transpiles from source. Which `node_modules`
+ * the frame sits in decides the shape of the fix: hoisted dependency frames
+ * read `[project]/node_modules/…`, and Next's compiled react-dom frames read
+ * `packages/gp-webapp/node_modules/next/…`, so a bare `packages/gp-webapp/`
+ * prefix would count a dependency's throw as ours again.
+ *
+ * THE STYLEGUIDE IS A SOURCE ROOT TOO. gp-webapp builds `packages/styleguide`
+ * from TypeScript rather than from a dist (`transpilePackages` in its
+ * `next.config.ts`; `@styleguide` maps to `../styleguide/src` in its
+ * `tsconfig.json`), so a throw inside a styleguide dialog, form input or data
+ * table frames there and nowhere in gp-webapp. Unnamed, it was dropped with
+ * the dependencies: no line in the prod stream carried such a frame in the 14
+ * days measured below, so naming it moves no count.
  *
  * The list cannot be a negative ("anything but node_modules") because RE2 has
  * no lookahead, so it is checked instead: frontend-error-alerts.test.ts walks
- * packages/gp-webapp's top-level directories and fails when one that ships is
+ * the top-level directories of both roots and fails when one that ships is
  * missing here, so a new source root cannot quietly drop out of the alerts.
+ * The walk spells out the install and test output it skips (`node_modules`,
+ * `coverage`, `test-results`, `playwright-report`) instead of filtering it
+ * quietly, so it asserts those are dropped too.
  *
  * The cost: an error thrown by inline script in our own HTML has no chunk
  * frame and is dropped with them. Nothing in the stream above came from
@@ -139,7 +153,7 @@ export const NETWORK_FAILURE_MESSAGES =
  * direction to be wrong in.
  */
 export const OUR_CODE_FRAMES =
-  'turbopack:///\\[project\\]/packages/gp-webapp/(app|pages|helpers|gpApi|styles|types)/' +
+  'turbopack:///\\[project\\]/packages/(gp-webapp/(app|pages|helpers|gpApi|styles|types)|styleguide/src)/' +
   '|/_next/static/' +
   '|Minified React error #41[89]|Minified React error #42[1235]'
 

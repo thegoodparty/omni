@@ -288,19 +288,20 @@ E2E or QA test user is signed in.
   on. Both rules also drop network failures (`Failed to fetch`, `Load failed`
   and the like), and — the filter that does most of the work — they count only
   an exception with a stack frame in code we wrote: a frame at the
-  `turbopack:///[project]/packages/gp-webapp/<source dir>/…` path Faro
-  source-maps our own source to, a frame at `/_next/static/…`, or a React
-  hydration mismatch, which frames in react-dom and names itself in the
-  message.
+  `turbopack:///[project]/packages/gp-webapp/<source dir>/…` or
+  `…/packages/styleguide/src/…` path Faro source-maps our own source to (the
+  styleguide is transpiled from source, not built), a frame at
+  `/_next/static/…`, or a React hydration mismatch, which frames in react-dom
+  and names itself in the message.
 
   The test used to ask only whether a frame was in the bundle we shipped, and
   the bundle contains every dependency, so a library's own throw counted as
   ours: ENG-11833 (2026-12-02) was a ticket on Clerk's script loader failing to
   fetch a script from Clerk's own CDN, thrown entirely inside `node_modules`.
   Naming the source roots is what fixes that; another message filter would not
-  have. `frontend-error-alerts.test.ts` walks `packages/gp-webapp`'s top-level
-  directories and fails when one that compiles into the bundle is missing from
-  the pattern, so a new one cannot silently drop out of the alerts.
+  have. `frontend-error-alerts.test.ts` walks the top-level directories of both
+  roots and fails when one that compiles into the bundle is missing from the
+  pattern, so a new one cannot silently drop out of the alerts.
 
   That one condition is why a browser-injected script cannot page a human. A
   script the browser or an extension injects runs in the page's own context,

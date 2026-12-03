@@ -161,6 +161,9 @@ describe('front-end error noise', () => {
   it.each([
     'at ? (https://app.goodparty.org/_next/static/chunks/2wzp7ubb6f37q.js:2:299639)',
     'at ? (turbopack:///[project]/packages/gp-webapp/gpApi/typed-request.ts:116:19)',
+    // The styleguide compiles from source, so its frames are ours: a throw in
+    // a dialog or the data table has no gp-webapp frame at all.
+    'at ? (turbopack:///[project]/packages/styleguide/src/components/ui/dialog.tsx:88:13)',
     // A stale chunk names itself in the message, and a line filter reads the
     // message: its stack has no frame of ours.
     'Error: Failed to load chunk /_next/static/chunks/2410.8f2c9d1e.js from module 73504',
@@ -203,9 +206,22 @@ describe('front-end error noise', () => {
    */
   it('name every directory of gp-webapp that compiles into the bundle', () => {
     const webapp = join(__dirname, '../../../../gp-webapp')
-    // Not compiled into the browser bundle: markdown docs, the Playwright
-    // suite, static files served as they are, and the npm tasks' node scripts.
-    const NOT_SHIPPED = new Set(['docs', 'e2e-tests', 'public', 'scripts'])
+    // Not ours: markdown docs, the Playwright suite, static files served as
+    // they are, and the npm tasks' node scripts. Nor the output of an install
+    // or a test run, which no checkout has and every machine that has run one
+    // does: the root `npm ci` installs into `packages/gp-webapp/node_modules`
+    // (package-lock.json lists nested installs there), and vitest and
+    // Playwright write the other three.
+    const NOT_SHIPPED = new Set([
+      'docs',
+      'e2e-tests',
+      'public',
+      'scripts',
+      'node_modules',
+      'coverage',
+      'test-results',
+      'playwright-report',
+    ])
     const frameIn = (dir: string) =>
       `at ? (turbopack:///[project]/packages/gp-webapp/${dir}/Component.tsx:1:1)`
 
@@ -225,6 +241,26 @@ describe('front-end error noise', () => {
           `${dir} is missing from OUR_CODE_FRAMES`,
         ).toBe(true)
       }
+    }
+  })
+
+  // gp-webapp is not the only source root in the bundle: it transpiles the
+  // styleguide (`transpilePackages`, `@styleguide` → `../styleguide/src`), so a
+  // throw in a styleguide component frames there and nowhere in gp-webapp.
+  // Walk that root too, for the same reason the walk above exists.
+  it('name the styleguide source root it transpiles', () => {
+    const styleguide = join(__dirname, '../../../../styleguide/src')
+    const dirs = readdirSync(styleguide, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+      .map((entry) => entry.name)
+
+    expect(dirs).toContain('components')
+    for (const dir of dirs) {
+      const frame = `at ? (turbopack:///[project]/packages/styleguide/src/${dir}/index.ts:1:1)`
+      expect(
+        isOurCode(frame),
+        `styleguide/src/${dir} is missing from OUR_CODE_FRAMES`,
+      ).toBe(true)
     }
   })
 
