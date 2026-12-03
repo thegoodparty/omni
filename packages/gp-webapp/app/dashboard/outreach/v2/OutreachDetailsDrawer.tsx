@@ -404,7 +404,8 @@ export const OutreachDetailsDrawer = ({
             id: String(rowId),
           })
         : isServe &&
-            (channel === 'social' ||
+            (channel === 'sms' ||
+              channel === 'social' ||
               channel === 'phone-bank' ||
               channel === 'door')
           ? clientRequest('DELETE /v1/outreach/serve/drafts/:id', {

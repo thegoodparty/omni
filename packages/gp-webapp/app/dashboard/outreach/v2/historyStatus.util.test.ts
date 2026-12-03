@@ -45,6 +45,14 @@ it('labels a Serve email draft Draft with no membership', () => {
   expect(getHistoryStatusLabel(row, null, false)).toBeNull()
 })
 
+it('labels a Serve text draft Draft with no membership', () => {
+  const row = {
+    ...p2pRow({ status: 'draft', phoneListId: null }),
+    outreachType: 'text',
+  } as HistoryRow
+  expect(getHistoryStatusLabel(row, null, true)).toBe('Draft')
+})
+
 describe('getHistoryStatusLabel — draft rows read the next step from membership', () => {
   const draftP2pRow = p2pRow({ status: 'draft', phoneListId: null })
 

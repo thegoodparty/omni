@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Editor } from '@tiptap/react'
@@ -1020,6 +1020,85 @@ describe('ConstituentOutreachPage — email rows', () => {
     )
 
     await waitFor(() => expect(deleted).toBe('31'))
+  })
+})
+
+describe('ConstituentOutreachPage — text drafts', () => {
+  const textDraftRow = [
+    {
+      id: 52,
+      date: null,
+      outreachType: 'text',
+      name: 'Saturday cleanup',
+      status: 'draft',
+    },
+  ] as unknown as HistoryRow[]
+
+  const textDraft = {
+    ...savedDetail,
+    id: 52,
+    outreachType: 'text' as const,
+    name: 'Saturday cleanup',
+    status: 'draft' as const,
+    message: 'Hello {{first_name}}, join us Saturday. Reply STOP to opt out.',
+    voterFileFilterId: 41,
+    social: undefined,
+  }
+
+  beforeEach(() => {
+    serveSmsFlag.ready = true
+    serveSmsFlag.enabled = true
+    api.mock('GET /v1/outreach/serve/:id', { status: 200, data: textDraft })
+  })
+
+  afterEach(() => {
+    serveSmsFlag.ready = true
+    serveSmsFlag.enabled = false
+  })
+
+  const openRow = async () => {
+    const row = within(desktopTable())
+      .getByText('Saturday cleanup')
+      .closest('tr')
+    await user.click(row as HTMLElement)
+    return screen.findByRole('dialog')
+  }
+
+  it('reads Draft and reopens in the text flow from Schedule text', async () => {
+    render(<ConstituentOutreachPage outreaches={textDraftRow} />)
+
+    expect(within(desktopTable()).getAllByText('Draft').length).toBeGreaterThan(
+      0,
+    )
+    const drawer = await openRow()
+    await user.click(
+      await within(drawer).findByRole('button', { name: 'Schedule text' }),
+    )
+
+    expect(
+      (await screen.findAllByText('When do you want to send?')).length,
+    ).toBeGreaterThan(0)
+  })
+
+  it('deletes through the Serve drafts route', async () => {
+    let deleted: string | undefined
+    api.mock('DELETE /v1/outreach/serve/drafts/:id', ({ params }) => {
+      deleted = params.id
+      return { status: 200, data: undefined }
+    })
+    render(<ConstituentOutreachPage outreaches={textDraftRow} />)
+
+    const drawer = await openRow()
+    await user.click(
+      await within(drawer).findByRole('button', { name: 'Delete' }),
+    )
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Delete',
+      }),
+    )
+
+    await waitFor(() => expect(deleted).toBe('52'))
   })
 })
 
