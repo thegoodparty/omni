@@ -639,8 +639,13 @@ export const EmailLetterWriteStep = ({
     try {
       const image = await loadImage(file)
       const fitted = image ? await fitEmailImage(file, image, null) : null
-      if (!fitted)
-        throw new Error("We couldn't use that image. Choose another.")
+      if (!fitted) {
+        setImageError({
+          target: 'signature',
+          message: "We couldn't use that image. Choose another.",
+        })
+        return
+      }
       const url = await uploadFile(fitted)
       if (!mounted.current) return
       setUndoTo(null)

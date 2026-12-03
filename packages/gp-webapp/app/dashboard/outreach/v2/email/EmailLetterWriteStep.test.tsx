@@ -24,10 +24,21 @@ vi.mock('app/dashboard/shared/dictation/useDictation', () => ({
   }),
 }))
 
-vi.mock('react-advanced-cropper', () => ({
-  Cropper: () => <div data-testid="cropper" />,
-  SimpleLine: () => null,
-}))
+// The cropper answers the box the user framed, in natural-image pixels.
+const FRAMED = { left: 10, top: 20, width: 300, height: 200 }
+
+vi.mock('react-advanced-cropper', async () => {
+  const React = await import('react')
+  return {
+    Cropper: React.forwardRef(function Cropper(_props, ref) {
+      React.useImperativeHandle(ref, () => ({
+        getCoordinates: () => FRAMED,
+      }))
+      return <div data-testid="cropper" />
+    }),
+    SimpleLine: () => null,
+  }
+})
 
 vi.mock('./emailLetterImage.util', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./emailLetterImage.util')>()),
@@ -350,6 +361,12 @@ describe('EmailLetterWriteStep', () => {
     await waitFor(() =>
       expect(latest.photoUrl).toBe('https://cdn.ex/photo.jpeg'),
     )
+    expect(fitEmailImage).toHaveBeenCalledWith(file, expect.any(Image), {
+      x: 10,
+      y: 20,
+      width: 300,
+      height: 200,
+    })
     expect(uploadEmailImage).toHaveBeenCalledWith(false, cut, 'image/jpeg')
     expect(
       screen.getByRole('button', { name: 'Edit photo' }),
@@ -359,6 +376,95 @@ describe('EmailLetterWriteStep', () => {
     const edit = await screen.findByRole('dialog', { name: 'Crop photo' })
     await user.click(within(edit).getByRole('button', { name: /Remove photo/ }))
     expect(latest.photoUrl).toBe('')
+  })
+
+  it('saves the whole image, uncropped, after Show whole image', async () => {
+    const user = userEvent.setup()
+    const cut = new File(['cut'], 'flyer.jpeg', { type: 'image/jpeg' })
+    vi.mocked(loadImage).mockResolvedValue(new Image())
+    vi.mocked(fitEmailImage).mockResolvedValue(cut)
+    vi.mocked(uploadEmailImage).mockResolvedValue('https://cdn.ex/flyer.jpeg')
+    render(<Harness />)
+
+    const file = new File(['img'], 'flyer.png', { type: 'image/png' })
+    await user.upload(screen.getByLabelText('Photo (optional)'), file)
+    const dialog = await screen.findByRole('dialog', { name: 'Crop photo' })
+    await user.click(
+      within(dialog).getByRole('tab', { name: 'Show whole image' }),
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(latest.photoUrl).toBe('https://cdn.ex/flyer.jpeg'),
+    )
+    expect(fitEmailImage).toHaveBeenCalledWith(file, expect.any(Image), null)
+  })
+
+  it('swaps Save for Choose another photo when the image cannot be cut', async () => {
+    const user = userEvent.setup()
+    vi.mocked(loadImage).mockResolvedValue(new Image())
+    vi.mocked(fitEmailImage).mockResolvedValue(null)
+    render(<Harness />)
+
+    await user.upload(
+      screen.getByLabelText('Photo (optional)'),
+      new File(['img'], 'huge.png', { type: 'image/png' }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Crop photo' })
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    expect(
+      await within(dialog).findByText(
+        "We couldn't crop that image. Choose another.",
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', { name: 'Choose another photo' }),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Save' })).toBeNull()
+    expect(uploadEmailImage).not.toHaveBeenCalled()
+    expect(latest.photoUrl ?? '').toBe('')
+  })
+
+  it('uploads a signature image whole, with no crop dialog', async () => {
+    const user = userEvent.setup()
+    const fitted = new File(['sig'], 'sig.jpeg', { type: 'image/jpeg' })
+    vi.mocked(loadImage).mockResolvedValue(new Image())
+    vi.mocked(fitEmailImage).mockResolvedValue(fitted)
+    vi.mocked(uploadEmailImage).mockResolvedValue('https://cdn.ex/sig.jpeg')
+    render(<Harness />)
+
+    const file = new File(['img'], 'sig.png', { type: 'image/png' })
+    await user.click(
+      screen.getByRole('button', { name: 'Add signature image' }),
+    )
+    await user.upload(screen.getByLabelText('Photo (optional)'), file)
+
+    await waitFor(() =>
+      expect(latest.signatureImageUrl).toBe('https://cdn.ex/sig.jpeg'),
+    )
+    expect(fitEmailImage).toHaveBeenCalledWith(file, expect.any(Image), null)
+    expect(screen.queryByRole('dialog', { name: 'Crop photo' })).toBeNull()
+  })
+
+  it("says a signature image that won't decode can't be used", async () => {
+    const user = userEvent.setup()
+    vi.mocked(loadImage).mockResolvedValue(null)
+    render(<Harness />)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Add signature image' }),
+    )
+    await user.upload(
+      screen.getByLabelText('Photo (optional)'),
+      new File(['bad'], 'broken.png', { type: 'image/png' }),
+    )
+
+    expect(
+      await screen.findByText("We couldn't use that image. Choose another."),
+    ).toBeInTheDocument()
+    expect(fitEmailImage).not.toHaveBeenCalled()
+    expect(uploadEmailImage).not.toHaveBeenCalled()
   })
 
   it('starts on cyan and changes color from the Color popover', async () => {

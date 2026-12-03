@@ -5,6 +5,7 @@ import {
   defaultLetterCrop,
   emailImageType,
   fitEmailImage,
+  loadImage,
 } from './emailLetterImage.util'
 
 const fileOf = (name: string, type: string, size = 10) =>
@@ -207,5 +208,36 @@ describe('emailImageType', () => {
   it('refuses any other type', () => {
     expect(emailImageType(fileOf('a.webp', 'image/webp'))).toBeUndefined()
     expect(emailImageType(fileOf('a.pdf', 'application/pdf'))).toBeUndefined()
+  })
+})
+
+describe('loadImage', () => {
+  // jsdom's images have no decode, so each case gives them one.
+  const decodeWith = (decode: () => Promise<void>) =>
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true,
+      value: decode,
+    })
+
+  beforeEach(() => {
+    URL.createObjectURL = vi.fn(() => 'blob:picked')
+    URL.revokeObjectURL = vi.fn()
+  })
+
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLImageElement.prototype, 'decode')
+  })
+
+  it('answers the decoded image and frees its object URL', async () => {
+    decodeWith(() => Promise.resolve())
+    const image = await loadImage(fileOf('a.png', 'image/png'))
+    expect(image).toBeInstanceOf(HTMLImageElement)
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:picked')
+  })
+
+  it('is null for an image that fails to decode, and still frees the URL', async () => {
+    decodeWith(() => Promise.reject(new Error('EncodingError')))
+    expect(await loadImage(fileOf('broken.png', 'image/png'))).toBeNull()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:picked')
   })
 })

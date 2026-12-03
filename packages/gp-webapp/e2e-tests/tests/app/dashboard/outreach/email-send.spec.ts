@@ -108,9 +108,28 @@ const AI_DRAFT = {
   },
 }
 
-const mockAiDraft = (page: Page) =>
+// The photo letter's draft: its subject and first message, nothing else.
+const LETTER_DRAFT = {
+  subject: 'A note from your neighbor',
+  headline: null,
+  body: 'Hi {{first_name}},\n\nI am running to fix our roads.',
+  buttonLabel: null,
+  content: {
+    layout: 'photo_letter',
+    theme: 'cyan',
+    subject: 'A note from your neighbor',
+    blocks: [
+      {
+        type: 'paragraph',
+        text: 'Hi {{first_name}},\n\nI am running to fix our roads.',
+      },
+    ],
+  },
+}
+
+const mockAiDraft = (page: Page, draft: object = AI_DRAFT) =>
   page.route('**/v1/outreach/email/draft', (route) =>
-    route.fulfill({ json: AI_DRAFT }),
+    route.fulfill({ json: draft }),
   )
 
 // Write, then look: the draft fills a personal letter, a title is added, the
@@ -358,18 +377,22 @@ test.describe('Email send — mock pipeline', () => {
     test.setTimeout(6 * 60 * 1000)
 
     const analytics = await captureAnalyticsEvents(page)
+    await mockAiDraft(page, LETTER_DRAFT)
     const { client, addresses } = await openEmailFlow(page, {
       letterEditor: true,
     })
-    // Write my own message drafts nothing, so the letter holds only what is
-    // typed here.
-    await toWriteStep(page, 'Write my own message', addresses.length)
+    await toWriteStep(page, 'Introduce myself to voters', addresses.length)
 
-    // ── Write: the letter itself ─────────────────────────────────────────
+    // ── Write: the letter itself, drafted, then typed into in place ──────
     await expect(page.getByTestId('email-letter-sheet')).toBeVisible()
-    await page.getByLabel('Subject').fill('A note from your neighbor')
-    await page.getByRole('textbox', { name: 'Message' }).click()
-    await page.keyboard.type('I am running to fix our roads.')
+    const message = page.getByRole('textbox', { name: 'Message' })
+    await expect(message).toContainText('I am running to fix our roads.', {
+      timeout: 30_000,
+    })
+    await message.click()
+    await page.keyboard.press('End')
+    await page.keyboard.type(' Say hello any time.')
+    await expect(message).toContainText('Say hello any time.')
     await page.getByRole('button', { name: /^Continue/ }).click()
 
     // ── Schedule, then Review ────────────────────────────────────────────
@@ -392,7 +415,7 @@ test.describe('Email send — mock pipeline', () => {
       sent: addresses.length,
     })
 
-    const choice = { medium: 'email', purpose: 'custom' }
+    const choice = { medium: 'email', purpose: 'introduce_myself' }
     await analytics.expectEvent('Outreach - Campaign Created', choice)
     await analytics.expectEvent('Outreach - Campaign Completed', choice)
   })
