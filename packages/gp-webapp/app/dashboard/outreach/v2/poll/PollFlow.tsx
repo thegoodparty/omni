@@ -456,7 +456,14 @@ export const PollFlow = ({
   const pollCreate = usePollCreate({
     // Waits on a save in flight, so the row links the draft it was finished
     // from and payment deletes it.
-    enabled: stepId === 'review' && open && !scheduled && !autosave.saving,
+    // The create runs once on enable, so it also waits for a payload: a
+    // reopened list draft has none until its list is selected again.
+    enabled:
+      stepId === 'review' &&
+      open &&
+      !scheduled &&
+      !autosave.saving &&
+      payload !== null,
     payload,
   })
   const { created, discard: discardCreate } = pollCreate
@@ -741,7 +748,7 @@ export const PollFlow = ({
               ? {
                   label: 'Continue',
                   onClick: handleScheduleContinue,
-                  disabled: scheduledAt === null,
+                  disabled: scheduledAt === null || pollAudience === null,
                 }
               : null
 

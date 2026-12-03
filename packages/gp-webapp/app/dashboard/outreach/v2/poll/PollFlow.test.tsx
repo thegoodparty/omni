@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, screen, waitFor } from '@testing-library/react'
 import type { Editor } from '@tiptap/react'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
 import { api, mswServer } from 'helpers/test-utils/api-mocking'
@@ -610,6 +610,53 @@ describe('PollFlow', () => {
         sourceDraftOutreachId: 55,
       })
       expect(draftCreates).toHaveLength(0)
+    })
+
+    it('waits for a reopened list draft to find its list before review', async () => {
+      let releaseLists: () => void = () => undefined
+      const listsReady = new Promise<void>((resolve) => {
+        releaseLists = resolve
+      })
+      mswServer.use(
+        http.get('*/v1/voters/voter-file/filters', async () => {
+          await listsReady
+          await delay(10)
+          return HttpResponse.json([{ id: 41, name: 'Northside residents' }])
+        }),
+      )
+      openDraftingFlow({
+        resumeDraft: draftRow({
+          voterFileFilterId: 41,
+          draftState: {
+            channel: 'poll',
+            step: 'schedule',
+            topic: 'housing',
+            tone: 'Neutral',
+            drafted: false,
+            question: 'Is housing affordable where you live?',
+            audience: { kind: 'list', voterFileFilterId: 41 },
+            scheduledLocalDate: '2026-09-04',
+          },
+        }),
+      })
+
+      await screen.findByRole('button', {
+        name: /^Friday, September 4(?!\d)/,
+      })
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+      releaseLists()
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Continue' }),
+        ).not.toBeDisabled(),
+      )
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      await waitFor(() => expect(createBodies).toHaveLength(1))
+      expect(createBodies[0]).toMatchObject({
+        audience: { kind: 'list', voterFileFilterId: 41 },
+        sourceDraftOutreachId: 55,
+      })
     })
 
     it("selects a reopened draft's saved list", async () => {
