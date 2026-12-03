@@ -99,7 +99,7 @@ def test_a_real_run_works_without_gnu_timeout(tmp_path):
     for d in ("/usr/bin", "/bin"):
         for tool in Path(d).iterdir():
             link = stub_bin / tool.name
-            if tool.name not in ("timeout", "gtimeout", "npx", "node") and not link.exists():
+            if tool.name not in ("timeout", "gtimeout", "npx", "node") and not os.path.lexists(link):
                 link.symlink_to(tool)
     ran = tmp_path / "ran"
     stub_npx = stub_bin / "npx"
