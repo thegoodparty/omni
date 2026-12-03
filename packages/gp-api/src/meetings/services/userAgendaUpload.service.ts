@@ -425,9 +425,10 @@ export class UserAgendaUploadService extends createPrismaBase(
         meetingDate: true,
         experimentRunId: true,
         agentRunId: true,
+        submissionId: true,
         refusalReason: true,
         experimentRun: { select: { status: true } },
-        agentRun: { select: { status: true } },
+        agentRun: { select: { status: true, organizationSlug: true } },
       },
     })
     const out = new Map<string, UserAgendaRowStatus>()
@@ -440,19 +441,28 @@ export class UserAgendaUploadService extends createPrismaBase(
       const date = row.meetingDate.toISOString().slice(0, 10)
       // The row names the run that read it, on whichever engine ran it, so the
       // status is that run's whichever engine is switched on.
-      const runStatus =
+      let runStatus =
         row.agentRunId !== null
           ? row.agentRun?.status
           : row.experimentRun?.status
+      if (row.agentRun?.status === AgentRunStatus.superseded) {
+        const successor = row.submissionId
+          ? await this.client.agentRun.findFirst({
+              where: {
+                agentName: BRIEFING_AGENT,
+                organizationSlug: row.agentRun.organizationSlug,
+                input: { path: ['submissionId'], equals: row.submissionId },
+                status: { not: AgentRunStatus.superseded },
+              },
+              orderBy: { createdAt: 'desc' },
+              select: { status: true },
+            })
+          : null
+        runStatus = successor?.status ?? AgentRunStatus.failed
+      }
       if (
         runStatus === AgentRunStatus.running ||
         runStatus === AgentRunStatus.queued ||
-        // A shape change retires a run and starts a successor carrying the same
-        // input and therefore the same submission, so a superseded run is work
-        // still in progress, not a dead end. Its row is gone from this read as
-        // soon as the successor names it, so this only covers the window
-        // between the two.
-        runStatus === AgentRunStatus.superseded ||
         runStatus === ExperimentRunStatus.RUNNING ||
         runStatus === ExperimentRunStatus.AWAITING_RESUME
       ) {

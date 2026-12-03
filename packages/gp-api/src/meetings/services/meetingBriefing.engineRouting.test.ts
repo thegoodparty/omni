@@ -501,20 +501,24 @@ describe('a user agenda upload binds its row to the native run in one transactio
     expect(row.agentRunId).toBe(successor.id)
   })
 
-  it('reports a superseded run as processing, because its successor carries on', async () => {
+  it('reports the terminal status of the successor to a superseded run', async () => {
     vi.stubEnv('AGENTS_ON_GP_API', BRIEFING)
     const orgSlug = `status-superseded-${Date.now()}`
     const eo = await seedOrgAndOffice(orgSlug)
     const meetingDate = isoDate(addDays(new Date(), 2))
+    const submissionId = randomUUID()
+    const runData = {
+      agentName: BRIEFING,
+      organizationSlug: orgSlug,
+      manifest: { input: {}, output: {} },
+      shapeHash: 'hash',
+      input: { organizationSlug: orgSlug, meetingDate, submissionId },
+    }
     const run = await service.prisma.agentRun.create({
-      data: {
-        agentName: BRIEFING,
-        organizationSlug: orgSlug,
-        status: AgentRunStatus.superseded,
-        manifest: { input: {}, output: {} },
-        shapeHash: 'hash',
-        input: { organizationSlug: orgSlug, meetingDate },
-      },
+      data: { ...runData, status: AgentRunStatus.superseded },
+    })
+    await service.prisma.agentRun.create({
+      data: { ...runData, status: AgentRunStatus.completed },
     })
     await service.prisma.userAgendaUpload.create({
       data: {
@@ -525,6 +529,7 @@ describe('a user agenda upload binds its row to the native run in one transactio
         uploadKey: `agendas/${eo.id}/${meetingDate}/x.pdf`,
         uploadedByUserId: service.user.id,
         agentRunId: run.id,
+        submissionId,
       },
     })
 
@@ -536,7 +541,7 @@ describe('a user agenda upload binds its row to the native run in one transactio
       })
 
     expect(statuses.get(meetingDate)).toEqual({
-      status: 'processing',
+      status: 'completed',
       reason: null,
     })
   })
