@@ -1,11 +1,11 @@
 name: Design system proposal
 
 # docs/product-design.md §7: the designer decides a component, variant or token
-# proposal in the PR, and #design-system-changes hears about it. This posts the
-# PR there when it is opened or marked ready for review, so nobody has to
-# remember to; an objection in the thread becomes a fast-follow PR.
-# A change to product-design-gaps.md posts only when it adds a gap or a
-# component (a new G- or C- heading); fixing or removing one decides nothing.
+# in the PR, and #design-system-changes hears about it, so the team reuses it
+# rather than building it again, and can object. This posts the PR there when
+# it is opened or marked ready for review; an objection in the thread becomes a
+# fast-follow PR. Only a change to the styleguide's components or tokens posts:
+# exceptions, statuses and gaps in product-design-gaps.md stay in the file.
 
 on:
   pull_request:
@@ -14,7 +14,6 @@ on:
       - 'packages/styleguide/src/components/**'
       - '!packages/styleguide/src/components/**/*.test.tsx'
       - 'packages/styleguide/src/*.css'
-      - 'docs/product-design-gaps.md'
 
 permissions:
   contents: read
@@ -55,15 +54,8 @@ jobs:
             | grep -vE '\.test\.tsx$' || true)
           if [ -n "$styleguide" ]; then
             echo "post=true" >>"$GITHUB_OUTPUT"
-            exit 0
-          fi
-          ids() { git show "$1:docs/product-design-gaps.md" 2>/dev/null | grep -oE '^### [GC]-[0-9]+' | grep -vE '[GC]-00$' | sort -u || true; }
-          added=$(comm -13 <(ids "$base") <(ids "$HEAD_SHA"))
-          if [ -n "$added" ]; then
-            echo "New gaps or components: $added"
-            echo "post=true" >>"$GITHUB_OUTPUT"
           else
-            echo "product-design-gaps.md changed, but no new gap or component: nothing to post."
+            echo "Only styleguide tests changed: nothing to post."
             echo "post=false" >>"$GITHUB_OUTPUT"
           fi
       - name: Post the PR to #design-system-changes
