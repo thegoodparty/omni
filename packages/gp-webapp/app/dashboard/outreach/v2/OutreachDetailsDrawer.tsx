@@ -119,6 +119,7 @@ import { SmsRepliesSection } from './SmsRepliesSection'
 import { OutreachAssigneesSection } from './OutreachAssigneesSection'
 import { SocialAssetCard } from './SocialAssetCards'
 import { EmailDrawerSections } from './email/EmailDrawerSections'
+import { serveSocialPurposeLabel } from './serveSocialPurposes'
 import { socialPurposeLabel } from './socialPurposes'
 import {
   CONTINUE_LABELS,
@@ -1483,7 +1484,11 @@ export const OutreachDetailsDrawer = ({
                     <Metric
                       icon={<FileTextIcon />}
                       label="Purpose"
-                      value={socialPurposeLabel(social.purpose)}
+                      value={
+                        isServe
+                          ? serveSocialPurposeLabel(social.purpose)
+                          : socialPurposeLabel(social.purpose)
+                      }
                     />
                   )}
                   {isSms && (

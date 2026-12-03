@@ -464,31 +464,39 @@ locks, and a retry on top of a half-applied run is not idempotent (see
 
 ### Analytics guard
 
-`.github/workflows/analytics-guard.yml` runs the deterministic TypeScript guard for
-all PRs. It requires a new human-confirmed `intents:` entry for each detected event
-change and retains the existing OKR and dead-listing protections. It checks the PR's
-Git objects using the base branch's guard. A guard error fails the check; a comment
-failure does not. The job summary always includes the result.
+`Analytics Intent` runs the deterministic TypeScript guard from `main`. It reads the
+PR's Git objects without checking out or running PR code. It requires a new
+human-confirmed [intent file](analytics-intents/README.md) for each detected event change
+and retains the existing OKR and dead-listing protections. Missing documentation and
+evaluation errors are failures. The guard puts the result in its job summary and may
+also comment on the PR.
 
-`GOVERNANCE_GUARD_MODE` controls blocking (`block` | `warn` | `off`). The scheduled
-Python monitoring workflow and its report builders are independent of the merge check.
-`Analytics Governance Tests` runs the TypeScript fixtures and historical replays when
-the gate changes. `Runbooks Tests` still runs Python tests on runbooks changes.
+`Analytics Governance Tests` and `Runbooks Tests` still run in a read-only PR workflow.
+Keep the existing required `Analytics Guard` until `Analytics Intent` has reported on a
+live PR. When switching, require the two test jobs separately to preserve coverage.
+The scheduled Python monitoring workflow and its report builders are independent of
+these checks.
 
 ### Analytics approval
 
-`Analytics Approval` reruns when a PR changes or a review is submitted or dismissed.
-The TypeScript evaluator and the list of active key-metric events come from the base
-branch. Only a changed protected event needs a designated Product or Analytics reviewer
-to approve the current head. The PR author cannot satisfy this check.
+The default-branch approval workflow evaluates PRs to `main` on open and update. An
+unprivileged review signal requests reevaluation on approval or dismissal; the workflow
+reads the actual reviews from GitHub and counts only designated reviewers on the current
+commit. Ordinary changes pass without an extra review. `ANALYTICS_APPROVERS` lists the
+approved GitHub logins.
 
-Before requiring `Analytics Approval` on `main`, enable **Require review from Code Owners**
-in the `main` ruleset. `.github/CODEOWNERS` protects both merge workflows and their
-TypeScript code. Without this rule a PR could edit its workflow to report success.
-This ownership rule does not require code-owner review on ordinary event edits.
-Set `ANALYTICS_APPROVERS` to the comma-separated GitHub logins of the designated reviewers.
-Verify the check passes after an eligible approval and fails again after dismissal or a
-new commit, then add `Analytics Approval` to the required checks.
+The repository Actions policy permits `pull_request_target` for the two default-branch
+workflows. This keeps PR edits from changing an evaluator or its workflow definition for
+that PR. GitHub's required status rules still identify a check by its name and provider,
+not its workflow file. Ordinary review must catch another workflow using the same name.
+
+To enable Slack notices, set `ANALYTICS_APPROVAL_SLACK_CHANNEL` to the destination's Slack
+channel ID and `ANALYTICS_APPROVAL_SLACK_USERS` to a JSON object mapping each designated
+GitHub login to their Slack user ID. The workflow uses the existing `SLACK_APP_BOT_TOKEN`.
+It reserves one notification per PR in a bot-authored PR comment before posting, then
+records the Slack message ID there. Later commits and retries do not tag reviewers again.
+If a send has an ambiguous result, the workflow retains the reservation rather than risk
+a duplicate ping.
 
 ### Dependency caching
 

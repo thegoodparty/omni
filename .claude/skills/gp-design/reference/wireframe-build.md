@@ -293,7 +293,7 @@ The rules are gp-webapp's `check:design-system` (`packages/gp-webapp/AGENTS.md`,
      job; when it finds one, that is item 1. A proposal is not a decision:
      `check.py` fails unless `<what>` is an audit C-xx id that exists in
      `docs/product-design-gaps.md`, or the same words appear under Decisions
-     needed (`#questions`) as a question for #design-system-changes
+     needed (`#questions`) as a question for the designer
      (`docs/product-design.md` §7). The same holds for a `data-gap`'s proposal.
 - **A hand-drawn look is a gap.** A plain element (`div`, `span`, `p`) with a
   visual class sits under a `data-source` (copied from the product) or carries

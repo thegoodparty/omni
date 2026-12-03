@@ -148,6 +148,7 @@ export class OutreachServePollCreateService extends createPrismaBase(
         status: OutreachStatus.pending_payment,
         name: input.topic === 'custom' ? 'Poll' : `${topic?.label} poll`,
         message,
+        script: input.question,
         imageUrl: input.imageUrl,
         scheduledLocalDate: input.scheduledLocalDate,
         voterFileFilterId,

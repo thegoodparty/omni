@@ -54,7 +54,10 @@ metadata writes (stage 4) are the agent's and the event-metadata skill's jobs.
 The three axes:
 
 1. **Declared intent** — the `gp-meta` block parsed from the Govern description
-   (`in use` / `not in use`, `supersession`). Sparse today; where absent, fall back to code x firing.
+   (`in use` / `not in use`, `supersession`), and the `intents:` rows in
+   `monitored_events.yaml` that PRs record at merge (`intent_ledger.py`). An event's newest
+   row wins over Govern, which it is newer than until triage syncs it (Queue F). Where
+   neither says anything, fall back to code x firing.
 2. **Code** — the provenance CSV: `retired_date` empty means the instrumentation is still in code.
 3. **Firing** — the catalog (`mart_analytics.amplitude_event_catalog`) plus a trailing weekly
    aggregate of the event stream (`mart_analytics.amplitude_events`).
@@ -81,6 +84,13 @@ orphaned-firing / declared-not-in-use-still-firing · 2 call-site removed, name 
 survives (DATA-2046) · 3 anomaly drop on an active elevated event · 4
 anomaly drop on any active/system event · 5 intent divergence · 6 dormant elevated · 7
 instrumented-never-observed, past its 30-day grace · 8 dormant (collapsed to a single tail line in the digest).
+
+A recorded retirement (a pending `retire_activity` or `successor` intent, or Govern `not in use`)
+unflags ranks 2, 3, 4, 6, 7 and 8: the event went quiet on purpose. It is listed under
+"Retired on purpose" in the digest instead. Ranks 0, 1 and 5 stay flagged, because a
+latched OKR leg, firing after retirement and a Govern divergence are problems a stated
+intent does not explain. Pending dated records and legacy `intents:` rows older than 30 days are listed as "Intent rows not
+synced" until triage writes them to Govern and deletes them.
 
 ## Stage 1 — run the monitor
 

@@ -87,7 +87,7 @@ export const EMAIL_LAYOUT_PRESETS = {
     label: 'Letter with photos',
     description:
       'A fixed letter: a photo, a headline, your message in two parts with a photo between them, a button and your signature.',
-    defaultTheme: 'teal',
+    defaultTheme: 'cyan',
     usualBlocks: ['image', 'heading', 'paragraph', 'paragraph', 'signature'],
     structure: [
       'image',

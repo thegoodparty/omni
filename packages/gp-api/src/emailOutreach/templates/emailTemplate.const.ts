@@ -1,5 +1,4 @@
-export const EMAIL_POSTAL_ADDRESS =
-  '916 Silver Spur Rd #310, Rolling Hills Estates, CA 90274'
+export { EMAIL_POSTAL_ADDRESS } from '@goodparty_org/contracts'
 
 // The heart beside a photo_letter's profile link. A PNG, since Gmail and
 // Outlook drop SVG; served from gp-webapp's public folder like the samples.

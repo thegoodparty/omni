@@ -46,7 +46,8 @@ no Duplicate for it, since gp-api keeps one draft per channel. An email row
 (`constituent-outreach/`) wires the same menu: Duplicate on phone banking,
 on texts while `serve-sms-outreach` mounts the text flow, and on emails while
 `serve-email-outreach` mounts the email flow (in place, from
-`GET /v1/outreach/serve/email/:id`). A social post duplicates on both
+`GET /v1/outreach/serve/email/:id`), and on sent polls while
+`serve-self-serve-polls` mounts the poll flow (`constituent-outreach/AGENTS.md`). A social post duplicates on both
 hubs through `SocialFlow`'s `duplicateOf`: the post's purpose, message and
 platforms and a "Duplicate -" name, opening on compose, never its row or
 draft. A social draft offers none: it has no post yet, only draft state. A door knocking campaign duplicates on its own page on both hubs:
