@@ -1,8 +1,9 @@
 name: Design system proposal
 
-# docs/product-design.md §7: every component, variant or token proposal is
-# decided by the team in #design-system-changes. This posts the PR there when it
-# is opened or marked ready for review, so nobody has to remember to.
+# docs/product-design.md §7: the designer decides a component, variant or token
+# proposal in the PR, and #design-system-changes hears about it. This posts the
+# PR there when it is opened or marked ready for review, so nobody has to
+# remember to; an objection in the thread becomes a fast-follow PR.
 # A change to product-design-gaps.md posts only when it adds a gap or a
 # component (a new G- or C- heading); fixing or removing one decides nothing.
 

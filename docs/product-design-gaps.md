@@ -2528,8 +2528,10 @@ A list of proposals, not rules. Before proposing a component (section 7 of
 its entry; if it was rejected, don't propose it again. A new proposal gets the
 next free C-ID and status `proposed`.
 
-- **Status:** `proposed` until the team decides in #design-system-changes, then
-  `approved`, `rejected: <why, in one line>` or `exception until <date>`.
+- **Status:** `proposed` until the designer decides in the same PR
+  (`product-design.md` §7), then `approved by <name> <date>`,
+  `rejected: <why, in one line>` or `exception until <date>`. An objection in
+  #design-system-changes changes it in a fast-follow PR.
 - **Exception:** a one-time allowance with an end date. Every open exception
   is tracked to zero.
 - **Approved:** once the component ships in the styleguide, set the status
@@ -3106,7 +3108,7 @@ next free C-ID and status `proposed`.
   prototype's `!text-2xl leading-8` overrides
   (`dashboard/outreach/v2/email/EmailLetterWriteStep.tsx`).
 - **Exists in DS?** Added with the letter editor, for the team to confirm.
-- **Priority:** medium · **Status:** proposed · ClickUp: —
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
 - **Owner:** design
 
 ### C-47 RadioGroupItem swatch
@@ -3120,7 +3122,7 @@ next free C-ID and status `proposed`.
   (`dashboard/outreach/v2/email/EmailLetterWriteStep.tsx`), which used
   `FilterPill`s with a dot inside.
 - **Exists in DS?** Added with the letter editor, for the team to confirm.
-- **Priority:** medium · **Status:** proposed · ClickUp: —
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
 - **Owner:** design
 
 ### C-48 IconButton ghost in muted text
@@ -3134,7 +3136,7 @@ next free C-ID and status `proposed`.
   `dashboard/outreach/v2/sms/SmsComposeStep.tsx:691`; the letter editor uses
   it first, and each other one moves when its screen is next touched.
 - **Exists in DS?** Added with the letter editor, for the team to confirm.
-- **Priority:** medium · **Status:** proposed · ClickUp: —
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
 - **Owner:** design
 
 ### C-49 Button inline size
@@ -3148,7 +3150,7 @@ next free C-ID and status `proposed`.
   `dashboard/outreach/v2/email/EmailReviewStep.tsx` (the original layouts'
   Change link); the letter's Review and editor use it first.
 - **Exists in DS?** Added with the letter editor, for the team to confirm.
-- **Priority:** medium · **Status:** proposed · ClickUp: —
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
 - **Owner:** design
 
 ### C-50 Skeleton shimmer
@@ -3162,7 +3164,7 @@ next free C-ID and status `proposed`.
 - **Replaces today:** nothing; the letter editor's drafting lines use it
   first.
 - **Exists in DS?** Added with the letter editor, for the team to confirm.
-- **Priority:** medium · **Status:** proposed · ClickUp: —
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
 - **Owner:** design
 
 ### C-51 PhoneFrame
@@ -3181,7 +3183,7 @@ next free C-ID and status `proposed`.
   `footer`), so the product has one phone; left as it is for now, since that
   changes the text preview's look.
 - **Exists in DS?** Added with the letter editor, for the team to confirm.
-- **Priority:** medium · **Status:** proposed · ClickUp: —
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
 - **Owner:** design
 
 ## Existing DS components to adopt
