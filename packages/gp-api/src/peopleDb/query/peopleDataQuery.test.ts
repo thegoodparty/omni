@@ -26,6 +26,7 @@ const win = { ...serve, mode: 'win', base: 'voters' } as const
 const validSql = 'SELECT FirstName FROM people_data WHERE Age >= 30 LIMIT 1'
 
 const row = (value: string) => [value]
+const logger = { error: vi.fn() }
 
 type Query = PeopleDbxStatementClient['query']
 const uploadScope = {
@@ -34,17 +35,24 @@ const uploadScope = {
 }
 const reads = {
   query: (query: Query, signal?: AbortSignal) =>
-    queryPeopleData({ client: { query }, scope: serve, signal, sql: validSql }),
+    queryPeopleData({
+      client: { query },
+      logger,
+      scope: serve,
+      signal,
+      sql: validSql,
+    }),
   describe: (query: Query, signal?: AbortSignal) =>
-    describePeopleData({ client: { query }, scope: serve, signal }),
+    describePeopleData({ client: { query }, logger, scope: serve, signal }),
   uploadCounts: (query: Query, signal?: AbortSignal) =>
     readUploadedContactCounts({
       client: { query },
+      logger,
       scope: uploadScope,
       signal,
     }),
   districtSignals: (query: Query, signal?: AbortSignal) =>
-    readDistrictIssueSignals({ query }, win, signal),
+    readDistrictIssueSignals({ client: { query }, logger, scope: win, signal }),
 }
 
 describe.each(Object.entries(reads))('%s cancellation', (_, read) => {
@@ -80,6 +88,7 @@ describe.each(Object.entries(reads))('%s cancellation', (_, read) => {
       requestAbortSignal.run(caller.signal, () => read(query)),
     ).rejects.toBe(reason)
     expect(query).toHaveBeenCalledOnce()
+    expect(logger.error).not.toHaveBeenCalled()
   })
 
   it('returns only generic unavailability for warehouse errors and deadlines', async () => {
@@ -91,7 +100,62 @@ describe.each(Object.entries(reads))('%s cancellation', (_, read) => {
 
     await expect(read(query, signal)).resolves.toEqual(PEOPLE_DATA_UNAVAILABLE)
     await expect(read(query, signal)).resolves.toEqual(PEOPLE_DATA_UNAVAILABLE)
+    expect(logger.error).not.toHaveBeenCalled()
   })
+})
+
+const shapeChecks = [
+  ['query', reads.query],
+  ['describe', reads.describe],
+  ['upload_counts', reads.uploadCounts],
+  ['issue_signals', reads.districtSignals],
+] as const
+
+it.each(shapeChecks)(
+  'reports an invalid %s result once without its contents',
+  async (operation, read) => {
+    const marker = 'synthetic private result'
+    const query = vi
+      .fn<Query>()
+      .mockResolvedValue({ columns: [], rows: [[marker]] })
+    await expect(read(query)).resolves.toEqual(PEOPLE_DATA_UNAVAILABLE)
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      {
+        category: 'invalid_result_shape',
+        operation,
+        err: expect.objectContaining({ code: 'invalid_result_shape' }),
+      },
+      'people-db agent read failed',
+    )
+    expect(JSON.stringify(logger.error.mock.calls)).not.toContain(marker)
+  },
+)
+
+it('reports an unexpected statement build error without its contents', async () => {
+  const marker = 'synthetic private build error'
+  const scope = {
+    ...serve,
+    get overlay(): PeopleDataScope['overlay'] {
+      throw new TypeError(marker)
+    },
+  }
+  const query = vi.fn<Query>()
+  await expect(
+    queryPeopleData({ client: { query }, logger, scope, sql: validSql }),
+  ).resolves.toEqual(PEOPLE_DATA_UNAVAILABLE)
+  expect(query).not.toHaveBeenCalled()
+  expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+    {
+      category: 'statement_build_failed',
+      operation: 'query',
+      err: expect.objectContaining({
+        code: 'statement_build_failed',
+        message: 'People data read failed',
+      }),
+    },
+    'people-db agent read failed',
+  )
+  expect(JSON.stringify(logger.error.mock.calls)).not.toContain(marker)
 })
 
 describe('people data read policy', () => {
@@ -150,9 +214,10 @@ describe('people data read policy', () => {
   ])('refuses unsupported SELECT: %s', async (sql) => {
     const query = vi.fn()
     await expect(
-      queryPeopleData({ client: { query }, scope: serve, sql }),
+      queryPeopleData({ client: { query }, logger, scope: serve, sql }),
     ).resolves.toEqual({ ok: false, reason: 'unsupported_select' })
     expect(query).not.toHaveBeenCalled()
+    expect(logger.error).not.toHaveBeenCalled()
   })
 
   it('permits Win party data without permitting a Win constituent mart', () => {
@@ -186,14 +251,12 @@ describe('people data read policy', () => {
     ).toBe(serve.state)
   })
 
-  it('has a warehouse cap, truncates at the requested limit and redacts failures', async () => {
-    const query = vi.fn().mockResolvedValue({
+  it('has a warehouse row cap and truncates at the requested limit', async () => {
+    const query = vi.fn<Query>().mockResolvedValue({
       columns: ['FirstName'],
       rows: [row('Example'), row('Extra')],
     })
-    await expect(
-      queryPeopleData({ client: { query }, scope: serve, sql: validSql }),
-    ).resolves.toEqual({
+    await expect(reads.query(query)).resolves.toEqual({
       ok: true,
       columns: ['FirstName'],
       rows: [row('Example')],
@@ -205,10 +268,66 @@ describe('people data read policy', () => {
       }),
       { agentRead: true, rowLimit: 2, signal: undefined },
     )
-    query.mockRejectedValueOnce(new Error('provider debug text'))
-    await expect(
-      queryPeopleData({ client: { query }, scope: serve, sql: validSql }),
-    ).resolves.toEqual(PEOPLE_DATA_UNAVAILABLE)
+  })
+
+  it('bounds serialized UTF-8 bytes and returns a prefix of whole rows', async () => {
+    const columns = ['FirstName']
+    const small = row('Example')
+    const wide = row('漢'.repeat(3_000))
+    const query = vi.fn<Query>().mockResolvedValue({
+      columns,
+      rows: [small, wide, row('Not returned')],
+    })
+    const result = await queryPeopleData({
+      client: { query },
+      logger,
+      scope: serve,
+      sql: 'SELECT FirstName FROM people_data',
+    })
+    expect(result).toEqual({
+      ok: true,
+      columns,
+      rows: [small],
+      truncated: true,
+    })
+    expect(
+      Buffer.byteLength(JSON.stringify(result), 'utf8'),
+    ).toBeLessThanOrEqual(8 * 1024)
+    expect(logger.error).not.toHaveBeenCalled()
+  })
+
+  it('counts columns, flags and JSON escapes in the byte cap', async () => {
+    const columns = ['FirstName']
+    const full = { ok: true, columns, rows: [row('')], truncated: false }
+    const capacity = 8 * 1024 - Buffer.byteLength(JSON.stringify(full), 'utf8')
+    const exact =
+      '\\'.repeat(Math.floor(capacity / 2)) + 'x'.repeat(capacity % 2)
+    const query = vi
+      .fn<Query>()
+      .mockResolvedValueOnce({ columns, rows: [row(exact)] })
+      .mockResolvedValueOnce({ columns, rows: [row(`${exact}xx`)] })
+    const result = await reads.query(query)
+    expect(result).toMatchObject({ truncated: false, rows: [row(exact)] })
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBe(8 * 1024)
+    await expect(reads.query(query)).resolves.toEqual({
+      ok: true,
+      columns,
+      rows: [],
+      truncated: true,
+    })
+    expect(logger.error).not.toHaveBeenCalled()
+  })
+
+  it('keeps a valid empty query result without logging a failure', async () => {
+    const columns = ['FirstName']
+    const query = vi.fn<Query>().mockResolvedValue({ columns, rows: [] })
+    await expect(reads.query(query)).resolves.toEqual({
+      ok: true,
+      columns,
+      rows: [],
+      truncated: false,
+    })
+    expect(logger.error).not.toHaveBeenCalled()
   })
 
   it('keeps the Serve upload join scoped and only exposes counts', async () => {
@@ -231,7 +350,7 @@ describe('people data read policy', () => {
       .fn()
       .mockResolvedValue({ columns: [], rows: [['44', '31']] })
     await expect(
-      readUploadedContactCounts({ client: { query }, scope }),
+      readUploadedContactCounts({ client: { query }, logger, scope }),
     ).resolves.toEqual({ ok: true, uploadedContacts: 44, withEmail: 31 })
     expect(query).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -244,9 +363,10 @@ describe('people data read policy', () => {
       expect.objectContaining({ rowLimit: 1, agentRead: true }),
     )
     await expect(
-      readUploadedContactCounts({ client: { query }, scope: serve }),
+      readUploadedContactCounts({ client: { query }, logger, scope: serve }),
     ).resolves.toEqual(PEOPLE_DATA_UNAVAILABLE)
     expect(query).toHaveBeenCalledOnce()
+    expect(logger.error).not.toHaveBeenCalled()
   })
 
   it('does not return a half-suppressed threshold pair', async () => {
@@ -266,12 +386,32 @@ describe('people data read policy', () => {
           ],
         }
       })
-    await expect(
-      readDistrictIssueSignals({ query }, win),
-    ).resolves.toMatchObject({
+    await expect(reads.districtSignals(query)).resolves.toMatchObject({
       ok: true,
       topics: [expect.objectContaining({ atLeast50: null, atLeast70: null })],
     })
+    expect(logger.error).not.toHaveBeenCalled()
+  })
+
+  it('keeps a district below the coverage floor quiet', async () => {
+    const query = vi.fn<Query>().mockImplementation(async ({ sql }) => ({
+      columns: [],
+      rows: [
+        [
+          '0',
+          ...Array.from({ length: (sql.match(/AVG\(/g) ?? []).length }, () => [
+            null,
+            '0',
+            '0',
+            '0',
+          ]).flat(),
+        ],
+      ],
+    }))
+    await expect(reads.districtSignals(query)).resolves.toEqual(
+      PEOPLE_DATA_UNAVAILABLE,
+    )
+    expect(logger.error).not.toHaveBeenCalled()
   })
 
   it('queries only allowed mart metadata and does not signal a data read', async () => {
@@ -285,7 +425,7 @@ describe('people data read policy', () => {
         ['internal', 'STRING', 'Do not show'],
       ],
     })
-    const result = await describePeopleData({ client: { query }, scope: serve })
+    const result = await reads.describe(query)
     expect(result).toEqual({
       relation: 'people_data',
       columns: names.map((name) => ({

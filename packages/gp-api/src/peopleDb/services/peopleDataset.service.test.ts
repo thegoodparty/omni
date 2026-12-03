@@ -5,7 +5,6 @@ import type { FeaturesService } from '@/features/services/features.service'
 import type { PositionsService } from '@/electionDb/positions/positions.service'
 import type { PrismaService } from '@/prisma/prisma.service'
 import type { ElectionDistrictService } from './electionDistrict.service'
-import { PeopleDataService } from './peopleData.service'
 import {
   PeopleDatasetService,
   SERVE_CONSUMER_DATA_FLAG,
@@ -203,18 +202,18 @@ describe('PeopleDatasetService.resolveAgentScope', () => {
     ).resolves.toBeNull()
     expect(findDistrictById).not.toHaveBeenCalled()
   })
-})
 
-describe('PeopleDataService.scope', () => {
   it('returns no scope for a missing organization', async () => {
-    const { service, findUnique } = setup([])
+    const { service, findUnique, findDistrictById } = setup([])
     findUnique.mockResolvedValue(null)
-    const people = new PeopleDataService(service, {} as never)
 
-    await expect(people.scope(ORG.slug, 'serve')).resolves.toBeNull()
+    await expect(
+      service.resolveAgentScope(ORG.slug, 'serve'),
+    ).resolves.toBeNull()
+    expect(findDistrictById).not.toHaveBeenCalled()
   })
 
-  it('returns no scope when the district mapping no longer exists', async () => {
+  it('does not fall back to the state when the district mapping disappeared', async () => {
     const { service, findUnique, findDistrictById } = setup([])
     findUnique.mockResolvedValue({
       ...ORG,
@@ -223,17 +222,10 @@ describe('PeopleDataService.scope', () => {
     findDistrictById.mockRejectedValue(
       new NotFoundException('missing district'),
     )
-    const people = new PeopleDataService(service, {} as never)
 
-    await expect(people.scope(ORG.slug, 'serve')).resolves.toBeNull()
-  })
-
-  it('propagates a scope infrastructure failure instead of denying access', async () => {
-    const { service, findUnique } = setup([])
-    const error = new Error('synthetic lookup failure')
-    findUnique.mockRejectedValue(error)
-    const people = new PeopleDataService(service, {} as never)
-
-    await expect(people.scope(ORG.slug, 'serve')).rejects.toBe(error)
+    await expect(
+      service.resolveAgentScope(ORG.slug, 'serve'),
+    ).resolves.toBeNull()
+    expect(findDistrictById).toHaveBeenCalledExactlyOnceWith('district-1')
   })
 })

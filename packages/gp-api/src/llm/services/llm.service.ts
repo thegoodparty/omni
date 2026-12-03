@@ -23,6 +23,7 @@ import {
 import retry from 'async-retry'
 import { z } from 'zod'
 import { PinoLogger } from 'nestjs-pino'
+import { peopleDataCallerSignal } from '@/peopleDb/query/peopleDataQuery'
 import {
   type LlmFunctionTool,
   type LlmMessage,
@@ -588,25 +589,29 @@ export class LlmService {
     } = options
 
     const models = this.prepareModelList(providedModels)
-    const built = tools
-      ? this.buildToolSet(tools, {
-          onToolCallStart,
-          onToolCallEnd,
-          onToolCallError,
-        })
-      : undefined
-    const toolSet = built?.toolSet
-    const providerToolNames = built?.providerToolNames
     const hasPrivatePeopleTools = Object.keys(tools ?? {}).some(
       isPrivatePeopleTool,
     )
+    const streamSignal = hasPrivatePeopleTools
+      ? peopleDataCallerSignal(abortSignal)
+      : abortSignal
+    const built = tools
+      ? this.buildToolSet(
+          tools,
+          { onToolCallStart, onToolCallEnd, onToolCallError },
+          streamSignal,
+        )
+      : undefined
+    const toolSet = built?.toolSet
+    const providerToolNames = built?.providerToolNames
     const modelMessages = toModelMessages(messages)
 
     const prepareStep: PrepareStepFunction = ({
       stepNumber,
       messages: stepMessages,
-    }) =>
-      stepNumber >= maxSteps
+    }) => {
+      if (hasPrivatePeopleTools) streamSignal?.throwIfAborted()
+      return stepNumber >= maxSteps
         ? {
             toolChoice: 'none',
             messages: [
@@ -615,6 +620,7 @@ export class LlmService {
             ],
           }
         : undefined
+    }
 
     const { model, result } = await this.withModelFallback(
       models,
@@ -654,6 +660,7 @@ export class LlmService {
             // stream) — log them so a mid-generation provider failure is not
             // silently lost.
             onError: (event) => {
+              if (hasPrivatePeopleTools && streamSignal?.aborted) return
               const status =
                 hasPrivatePeopleTools && isRecord(event.error)
                   ? [event.error.status, event.error.statusCode].find(
@@ -677,7 +684,7 @@ export class LlmService {
                 error instanceof Error ? error : new Error(String(error)),
               )
             },
-            ...(abortSignal && { abortSignal }),
+            ...(streamSignal && { abortSignal: streamSignal }),
             ...(temperature !== undefined && { temperature }),
             ...(topP !== undefined && { topP }),
             ...(maxOutputTokens !== undefined && { maxOutputTokens }),
@@ -748,6 +755,7 @@ export class LlmService {
             }),
           }),
         ),
+      streamSignal,
     )
 
     const finalText = Promise.resolve(result.text)
@@ -825,7 +833,8 @@ export class LlmService {
     hooks: Pick<
       LlmStreamOptions,
       'onToolCallStart' | 'onToolCallEnd' | 'onToolCallError'
-    > = {},
+    >,
+    streamSignal?: AbortSignal,
   ): { toolSet: ToolSet; providerToolNames: Set<string> } {
     const set: ToolSet = {}
     const providerToolNames = new Set<string>()
@@ -840,13 +849,20 @@ export class LlmService {
         inputSchema: t.inputSchema,
         execute: async (input, options) => {
           const { toolCallId, abortSignal } = options
-          hooks.onToolCallStart?.({ name, input, toolCallId })
           const privateTool = isPrivatePeopleTool(name)
+          const signal = privateTool
+            ? peopleDataCallerSignal(abortSignal, streamSignal)
+            : undefined
+          signal?.throwIfAborted()
+          hooks.onToolCallStart?.({ name, input, toolCallId })
           let result: unknown
           try {
-            result = await t.execute(input, options)
+            result = await t.execute(
+              input,
+              signal ? { ...options, abortSignal: signal } : options,
+            )
           } catch (err) {
-            if (privateTool) abortSignal?.throwIfAborted()
+            signal?.throwIfAborted()
             const error = privateTool
               ? new Error('People data tool failed')
               : err
@@ -863,6 +879,7 @@ export class LlmService {
             hooks.onToolCallError?.({ name, input, toolCallId, error })
             throw error
           }
+          signal?.throwIfAborted()
           this.logger.info(
             {
               toolName: name,

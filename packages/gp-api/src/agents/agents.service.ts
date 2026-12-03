@@ -158,6 +158,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
                 return loopOutput
               },
             )
+      timedOut.signal.throwIfAborted()
       const input = definition.input.parse(run.input)
       await definition.onArtifact(output, { runId: run.id, input }, context)
       const completion = definition.completion?.(output, input)

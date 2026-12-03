@@ -233,13 +233,18 @@ export class PeopleDbxStatementClient {
     statement: DbxStatement,
     options: { signal?: AbortSignal; rowLimit?: number; agentRead?: true } = {},
   ): Promise<PeopleDbxRows> {
-    const signal = options.agentRead
-      ? AbortSignal.any([
-          AbortSignal.timeout(30_000),
-          ...[options.signal, requestAbortSignal.getStore()].filter(
-            (value) => value !== undefined,
+    const agent = options.agentRead
+      ? {
+          caller: AbortSignal.any(
+            [options.signal, requestAbortSignal.getStore()].filter(
+              (value) => value !== undefined,
+            ),
           ),
-        ])
+          deadline: AbortSignal.timeout(30_000),
+        }
+      : undefined
+    const signal = agent
+      ? AbortSignal.any([agent.caller, agent.deadline])
       : options.signal
     return this.statementSpan(
       'INLINE',
@@ -290,7 +295,7 @@ export class PeopleDbxStatementClient {
         })
         return { columns, rows }
       },
-      options.agentRead ? signal : undefined,
+      agent,
     )
   }
 
@@ -378,7 +383,7 @@ export class PeopleDbxStatementClient {
       config: PeopleDbxConfig,
       submitted: (statementId?: string) => void,
     ) => Promise<T>,
-    agentSignal?: AbortSignal,
+    agent?: { caller: AbortSignal; deadline: AbortSignal },
   ): Promise<T> {
     return tracer.startActiveSpan(
       'databricks.statement',
@@ -392,55 +397,65 @@ export class PeopleDbxStatementClient {
       async (span) => {
         let statementId: string | undefined
         try {
+          agent?.caller.throwIfAborted()
+          agent?.deadline.throwIfAborted()
           const config = this.config()
           span.setAttributes({
             'server.address': config.hostname,
             'databricks.warehouse_id': config.warehouseId,
           })
           const result = await op(span, config, (id) => {
-            statementId = agentSignal
-              ? statementIdSchema.safeParse(id).data
-              : id
+            statementId = agent ? statementIdSchema.safeParse(id).data : id
             recordStatementId(statementId)
             if (statementId) {
               span.setAttribute('databricks.statement_id', statementId)
             }
           })
+          agent?.caller.throwIfAborted()
+          agent?.deadline.throwIfAborted()
           span.setStatus({ code: SpanStatusCode.OK })
           return result
         } catch (err) {
-          if (agentSignal) {
+          if (agent) {
+            agent.caller.throwIfAborted()
             const unavailable = err instanceof PeopleDbxUnavailableError
             const status =
               unavailable || err instanceof PeopleDbxResponseError
                 ? err.status
                 : undefined
-            if (
-              !agentSignal.aborted &&
-              !(err instanceof PeopleDbxClientAbortedError) &&
-              !(err instanceof PeopleDbxTimeoutError) &&
-              !(err instanceof PeopleDbxStatementTooLargeError) &&
-              !(
-                err instanceof DOMException &&
-                (err.name === 'AbortError' || err.name === 'TimeoutError')
-              ) &&
-              // The warehouse uses CANCELED for our on_wait_timeout: CANCEL.
-              status !== 'CANCELED' &&
-              status !== HttpStatus.REQUEST_TIMEOUT &&
-              status !== HttpStatus.GATEWAY_TIMEOUT
-            ) {
-              span.setStatus({ code: SpanStatusCode.ERROR })
-              this.logger.error(
-                {
-                  category: unavailable ? 'unavailable' : 'statement_failed',
-                  ...(typeof status === 'number' && { statusCode: status }),
-                  ...(typeof status === 'string' && { statementState: status }),
-                  ...(statementId && { statementId }),
-                },
-                'people-db agent statement failed',
-              )
-            }
-            throw new Error('People data statement failed')
+            const category =
+              agent.deadline.aborted ||
+              err instanceof PeopleDbxTimeoutError ||
+              (err instanceof DOMException && err.name === 'TimeoutError') ||
+              status === HttpStatus.REQUEST_TIMEOUT ||
+              status === HttpStatus.GATEWAY_TIMEOUT
+                ? 'timeout'
+                : status === 'CANCELED'
+                  ? 'statement_canceled'
+                  : err instanceof PeopleDbxStatementTooLargeError
+                    ? 'statement_too_large'
+                    : err instanceof z.ZodError || err instanceof SyntaxError
+                      ? 'invalid_result_shape'
+                      : unavailable
+                        ? 'unavailable'
+                        : 'statement_failed'
+            const safeError = Object.assign(
+              new Error('People data statement failed'),
+              { code: category },
+            )
+            span.recordException(safeError)
+            span.setStatus({ code: SpanStatusCode.ERROR, message: category })
+            this.logger.error(
+              {
+                err: safeError,
+                category,
+                ...(typeof status === 'number' && { statusCode: status }),
+                ...(typeof status === 'string' && { statementState: status }),
+                ...(statementId && { statementId }),
+              },
+              'people-db agent statement failed',
+            )
+            throw safeError
           }
           span.recordException(err instanceof Error ? err : String(err))
           span.setStatus({
@@ -501,7 +516,7 @@ export class PeopleDbxStatementClient {
   private cancel(
     config: PeopleDbxConfig,
     statementId?: string,
-    redactErrors?: true,
+    agentRead?: true,
   ): void {
     if (!statementId) return
     this.request(
@@ -509,12 +524,8 @@ export class PeopleDbxStatementClient {
       `/api/2.0/sql/statements/${statementId}/cancel`,
       'POST',
     ).catch((err: unknown) => {
-      this.logger.warn(
-        redactErrors
-          ? { statementId: statementIdSchema.safeParse(statementId).data }
-          : { err, statementId },
-        'Failed to cancel dbx statement',
-      )
+      if (agentRead) return
+      this.logger.warn({ err, statementId }, 'Failed to cancel dbx statement')
     })
   }
 

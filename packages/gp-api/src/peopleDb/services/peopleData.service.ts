@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { PinoLogger } from 'nestjs-pino'
 import { PeopleDbxStatementClient } from '../databricks/peopleDbxStatement.client'
 import { readDistrictIssueSignals } from '../query/districtIssueSignals'
 import {
@@ -15,7 +16,10 @@ export class PeopleDataService {
   constructor(
     private readonly datasets: PeopleDatasetService,
     private readonly client: PeopleDbxStatementClient,
-  ) {}
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext(PeopleDataService.name)
+  }
 
   scope(organizationSlug: string, mode?: PeopleDataScope['mode']) {
     return this.datasets.resolveAgentScope(organizationSlug, mode)
@@ -23,23 +27,44 @@ export class PeopleDataService {
 
   query(scope: PeopleDataScope | null, sql: string, signal?: AbortSignal) {
     return scope
-      ? queryPeopleData({ client: this.client, scope, sql, signal })
+      ? queryPeopleData({
+          client: this.client,
+          logger: this.logger,
+          scope,
+          sql,
+          signal,
+        })
       : Promise.resolve(PEOPLE_DATA_UNAVAILABLE)
   }
 
   describe(scope: PeopleDataScope | null, signal?: AbortSignal) {
     return scope
-      ? describePeopleData({ client: this.client, scope, signal })
+      ? describePeopleData({
+          client: this.client,
+          logger: this.logger,
+          scope,
+          signal,
+        })
       : Promise.resolve(PEOPLE_DATA_UNAVAILABLE)
   }
 
   uploadedContactCounts(scope: PeopleDataScope, signal?: AbortSignal) {
-    return readUploadedContactCounts({ client: this.client, scope, signal })
+    return readUploadedContactCounts({
+      client: this.client,
+      logger: this.logger,
+      scope,
+      signal,
+    })
   }
 
   issueSignals(scope: PeopleDataScope | null, signal?: AbortSignal) {
     return scope
-      ? readDistrictIssueSignals(this.client, scope, signal)
+      ? readDistrictIssueSignals({
+          client: this.client,
+          logger: this.logger,
+          scope,
+          signal,
+        })
       : Promise.resolve({
           ok: false,
           reason: 'no_authorized_district',

@@ -491,11 +491,21 @@ and the organization has matched uploads. `people_data` exposes only its fixed
 product-visible projection, with bound district and state
 predicates inside the server relation. The model’s SELECT cannot add tables or
 functions; predicates use the same visible fields and bound literals. A row
-read does not require `COUNT(*)`. A read returns up to 500 rows, fetching at
-most one extra to detect truncation. The warehouse cancels at 20 seconds;
-the agent request has a 30-second deadline. Warehouse errors and deadlines
-return generic unavailability without diagnostics; chat or run cancellation
-instead rejects the read.
+read does not require `COUNT(*)`. A read fetches up to 500 rows plus one to
+check the row limit. It returns a prefix of whole rows within 8 KiB of
+serialized UTF-8 JSON, including columns and flags. `truncated` is true if
+any rows were omitted by either limit. The warehouse cancels at 20 seconds;
+the agent read has a 30-second deadline.
+
+Warehouse failures return generic unavailability and emit one
+`people-db agent statement failed` error log and an errored Databricks span.
+Unexpected statement construction failures and result shape violations
+outside the client emit one `people-db agent read failed` error log and
+increment `people_data.agent_read_failure.count` by operation and category.
+Diagnostics never include SQL, parameters, warehouse error bodies or causes,
+or result contents. A caller abort propagates without an operational log.
+Missing scope, valid empty results, suppressed aggregates and rejected model
+SQL are not operational failures.
 
 `describe_people_data` reads column metadata for the same projection from the
 selected mart; it never samples records. `get_district_issue_signals` is a fixed

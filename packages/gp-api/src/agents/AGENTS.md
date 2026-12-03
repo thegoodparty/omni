@@ -274,10 +274,13 @@ without the payload. Chat SSE and chat history still use receipts.
   the tool message holding their results. Only assistant rows carry the model
   and its four token counts, because only they are a model call.
 - A retry loads those rows and calls the loop again. Only completed steps are
-  saved; a step in flight is redone.
+  saved; a step in flight is redone. A saved accepted submit goes straight to
+  artifact publication without a model call.
 - A deploy aborts the job's signal with `JobShutdownError`: the loop stops
-  after its current step and the job is requeued without spending an
-  attempt. pg-boss's timeout aborts model and tool calls at once.
+  after its current step and the job is requeued without spending an attempt,
+  unless the step submitted the output and the run can finish. pg-boss's
+  timeout aborts model and tool calls at once. An expired attempt can still
+  checkpoint a step the SDK already finished, but does not start publication.
 - Shape: `shapeHash` hashes the manifest's agent input and output schemas and
   registered tool names with their JSON input schemas, sorted by tool name.
   Tool descriptions, descriptive tool-input annotations, implementation and

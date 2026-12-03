@@ -1,12 +1,11 @@
-import {
-  type PeopleDbxStatementClient,
-  requestAbortSignal,
-} from '../databricks/peopleDbxStatement.client'
 import { createBag } from '../databricks/databricksVoterSql.util'
 import {
   peopleDataCallerSignal,
   PEOPLE_DATA_UNAVAILABLE,
-  type PeopleDataScope,
+  type PeopleDataReadArgs,
+  readPeopleCount,
+  reportPeopleDataReadFailure,
+  runPeopleDataRead,
   serverPeopleRelation,
   validPeopleDataScope,
 } from './peopleDataQuery'
@@ -83,93 +82,78 @@ const TOPICS = [
   'infrastructure_funding_enough_spent',
 ] as const
 
-export const readDistrictIssueSignals = async (
-  client: Pick<PeopleDbxStatementClient, 'query'>,
-  scope: PeopleDataScope,
-  signal?: AbortSignal,
-) => {
-  const caller = peopleDataCallerSignal(signal, requestAbortSignal.getStore())
-  caller?.throwIfAborted()
+export const readDistrictIssueSignals = async (args: PeopleDataReadArgs) => {
+  const { scope, logger, signal } = args
+  const caller = peopleDataCallerSignal(signal)
+  caller.throwIfAborted()
   if (!validPeopleDataScope(scope)) return PEOPLE_DATA_UNAVAILABLE
   const floor = scope.mode === 'win' ? 25 : 100
-  const { bind, params } = createBag()
-  const aggregates = TOPICS.flatMap((topic) => {
-    const score = `try_cast(\`hs_${topic}\` AS DOUBLE)`
-    return [
-      `AVG(${score})`,
-      `COUNT(${score})`,
-      `COUNT_IF(${score} >= 50)`,
-      `COUNT_IF(${score} >= 70)`,
-    ]
-  })
-  try {
+  const result = await runPeopleDataRead(args, caller, 'issue_signals', () => {
+    const { bind, params } = createBag()
+    const aggregates = TOPICS.flatMap((topic) => {
+      const score = `try_cast(\`hs_${topic}\` AS DOUBLE)`
+      return [
+        `AVG(${score})`,
+        `COUNT(${score})`,
+        `COUNT_IF(${score} >= 50)`,
+        `COUNT_IF(${score} >= 70)`,
+      ]
+    })
     const sql =
       `SELECT COUNT(*), ${aggregates.join(', ')} FROM ` +
       `${serverPeopleRelation(scope, bind)} AS scoped_people` +
       ` WHERE \`State\` = ${bind(scope.state)}` +
       ` AND \`${scope.districtType}\` = ${bind(scope.districtName)}` +
       " AND `Active` = 'A'"
-    const { rows } = await client.query(
-      { sql, params },
-      {
-        signal,
-        rowLimit: 1,
-        agentRead: true,
-      },
-    )
-    caller?.throwIfAborted()
-    const [row] = rows
-    const total = Number(row?.[0])
-    if (
-      !row ||
-      rows.length !== 1 ||
-      row.length !== 1 + aggregates.length ||
-      !Number.isSafeInteger(total) ||
-      total < floor
-    ) {
-      return PEOPLE_DATA_UNAVAILABLE
-    }
-    const topics = TOPICS.flatMap((topic, i) => {
-      const offset = 1 + i * 4
-      const average = Number(row[offset])
-      const coverage = Number(row[offset + 1])
-      if (
-        !Number.isFinite(average) ||
-        average < 0 ||
-        average > 100 ||
-        !Number.isSafeInteger(coverage) ||
-        coverage < floor ||
-        coverage > total ||
-        coverage / total < 0.8
-      )
-        return []
-      const threshold = (value?: string | null): number | null => {
-        const count = Number(value)
-        return Number.isSafeInteger(count) &&
-          count >= floor &&
-          coverage - count >= floor
-          ? count
-          : null
-      }
-      const atLeast50 = threshold(row[offset + 2])
-      const atLeast70 = threshold(row[offset + 3])
-      const complete =
-        atLeast50 !== null && atLeast70 !== null && atLeast70 <= atLeast50
-      return [
-        {
-          topic,
-          average: Math.round(average * 10) / 10,
-          coverage,
-          atLeast50: complete ? atLeast50 : null,
-          atLeast70: complete ? atLeast70 : null,
-        },
-      ]
-    })
-    return topics.length > 0
-      ? { ok: true as const, total, topics }
-      : PEOPLE_DATA_UNAVAILABLE
-  } catch {
-    caller?.throwIfAborted()
-    return PEOPLE_DATA_UNAVAILABLE
+    return { sql, params, rowLimit: 1 }
+  })
+  caller.throwIfAborted()
+  if (!result.ok) return result
+  const [row] = result.rows
+  const total = readPeopleCount(row?.[0])
+  const invalidShape = () =>
+    reportPeopleDataReadFailure(logger, 'issue_signals', 'invalid_result_shape')
+  if (
+    !row ||
+    result.rows.length !== 1 ||
+    row.length !== 1 + TOPICS.length * 4 ||
+    !Number.isSafeInteger(total)
+  ) {
+    return invalidShape()
   }
+  if (total < floor) return PEOPLE_DATA_UNAVAILABLE
+  const topics = []
+  for (const [i, topic] of TOPICS.entries()) {
+    const offset = 1 + i * 4
+    const rawAverage = row[offset]
+    const average = rawAverage?.trim() ? Number(rawAverage) : NaN
+    const coverage = readPeopleCount(row[offset + 1])
+    const atLeast50 = readPeopleCount(row[offset + 2])
+    const atLeast70 = readPeopleCount(row[offset + 3])
+    if (
+      !Number.isSafeInteger(coverage) ||
+      !Number.isSafeInteger(atLeast50) ||
+      !Number.isSafeInteger(atLeast70) ||
+      coverage > total ||
+      atLeast50 > coverage ||
+      atLeast70 > atLeast50 ||
+      (coverage === 0
+        ? rawAverage !== null
+        : !Number.isFinite(average) || average < 0 || average > 100)
+    ) {
+      return invalidShape()
+    }
+    if (coverage < floor || coverage / total < 0.8) continue
+    const complete = atLeast70 >= floor && coverage - atLeast50 >= floor
+    topics.push({
+      topic,
+      average: Math.round(average * 10) / 10,
+      coverage,
+      atLeast50: complete ? atLeast50 : null,
+      atLeast70: complete ? atLeast70 : null,
+    })
+  }
+  return topics.length > 0
+    ? { ok: true as const, total, topics }
+    : PEOPLE_DATA_UNAVAILABLE
 }

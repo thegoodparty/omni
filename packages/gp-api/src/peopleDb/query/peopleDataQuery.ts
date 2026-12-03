@@ -1,4 +1,6 @@
 import { isRecord } from '@/llm/tools/util/isRecord.util'
+import { metrics } from '@opentelemetry/api'
+import type { PinoLogger } from 'nestjs-pino'
 import { parseSingleSelect } from '@/llm/tools/util/sqlAst.util'
 import {
   PEOPLE_DBX_CATALOG,
@@ -12,11 +14,13 @@ import {
   type Bag,
   contactOverlayTable,
   createBag,
+  type DbxStatement,
   peopleTable,
 } from '../databricks/databricksVoterSql.util'
 
 export const PEOPLE_DATA_RELATION = 'people_data'
 const MAX_ROWS = 500
+const MAX_RESULT_BYTES = 8 * 1024
 const MAX_SQL_LENGTH = 10_000
 const MAX_COLUMNS = 30
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -315,19 +319,23 @@ export const buildPeopleDataStatement = (
   return { sql: parts.join(' '), params, limit, columns: [...output.values()] }
 }
 
-type ReadArgs = {
+export type PeopleDataReadArgs = {
   client: Pick<PeopleDbxStatementClient, 'query'>
+  logger: Pick<PinoLogger, 'error'>
   scope: PeopleDataScope
   signal?: AbortSignal
 }
 
+type ReadOperation = 'query' | 'describe' | 'upload_counts' | 'issue_signals'
+
 export const peopleDataCallerSignal = (
-  signal?: AbortSignal,
-  requestSignal?: AbortSignal,
-): AbortSignal | undefined =>
-  signal && requestSignal
-    ? AbortSignal.any([signal, requestSignal])
-    : (signal ?? requestSignal)
+  ...signals: (AbortSignal | undefined)[]
+): AbortSignal =>
+  AbortSignal.any(
+    [...signals, requestAbortSignal.getStore()].filter(
+      (value) => value !== undefined,
+    ),
+  )
 
 export const PEOPLE_DATA_UNAVAILABLE = {
   ok: false,
@@ -336,133 +344,168 @@ export const PEOPLE_DATA_UNAVAILABLE = {
 const UNAVAILABLE = PEOPLE_DATA_UNAVAILABLE
 const REJECTED = { ok: false, reason: 'unsupported_select' } as const
 
-export const readUploadedContactCounts = async ({
-  client,
-  scope,
-  signal,
-}: ReadArgs) => {
-  const caller = peopleDataCallerSignal(signal, requestAbortSignal.getStore())
-  caller?.throwIfAborted()
-  if (
-    !validPeopleDataScope(scope) ||
-    scope.mode !== 'serve' ||
-    !scope.overlay
-  ) {
+const readFailures = metrics
+  .getMeter('gp-api.people-data')
+  .createCounter('people_data.agent_read_failure.count')
+
+export const reportPeopleDataReadFailure = (
+  logger: PeopleDataReadArgs['logger'],
+  operation: ReadOperation,
+  category: 'statement_build_failed' | 'invalid_result_shape',
+) => {
+  const err = Object.assign(new Error('People data read failed'), {
+    code: category,
+  })
+  logger.error({ err, operation, category }, 'people-db agent read failed')
+  readFailures.add(1, { operation, category })
+  return UNAVAILABLE
+}
+
+export const runPeopleDataRead = async <T extends DbxStatement>(
+  { client, logger, signal }: PeopleDataReadArgs,
+  caller: AbortSignal,
+  operation: ReadOperation,
+  build: () => T & { rowLimit: number },
+) => {
+  let statement: T & { rowLimit: number }
+  try {
+    statement = build()
+  } catch (err) {
+    caller.throwIfAborted()
+    return err instanceof RejectedPeopleQuery
+      ? REJECTED
+      : reportPeopleDataReadFailure(logger, operation, 'statement_build_failed')
+  }
+  try {
+    const result = await client.query(statement, {
+      signal,
+      rowLimit: statement.rowLimit,
+      agentRead: true,
+    })
+    return { ok: true as const, statement, ...result }
+  } catch {
+    // The statement client reports failures; the caller checks its abort.
     return UNAVAILABLE
   }
-  const { bind, params } = createBag()
-  try {
+}
+
+export const readPeopleCount = (value?: string | null): number => {
+  const count = value != null && /^\d+$/.test(value) ? Number(value) : NaN
+  return Number.isSafeInteger(count) ? count : NaN
+}
+
+export const readUploadedContactCounts = async (args: PeopleDataReadArgs) => {
+  const { scope, logger, signal } = args
+  const caller = peopleDataCallerSignal(signal)
+  caller.throwIfAborted()
+  if (!validPeopleDataScope(scope) || scope.mode !== 'serve' || !scope.overlay)
+    return UNAVAILABLE
+  const result = await runPeopleDataRead(args, caller, 'upload_counts', () => {
+    const { bind, params } = createBag()
     const sql =
       'SELECT COUNT_IF(`OnUploadedList`),' +
       " COUNT_IF(`OnUploadedList` AND trim(`Email`) <> '')" +
       ` FROM ${serverPeopleRelation(scope, bind, true)} AS scoped_people` +
       ` WHERE ${quote('State')} = ${bind(scope.state)}` +
       ` AND ${quote(scope.districtType)} = ${bind(scope.districtName)}`
-    const { rows } = await client.query(
-      { sql, params },
-      {
-        signal,
-        rowLimit: 1,
-        agentRead: true,
-      },
-    )
-    caller?.throwIfAborted()
-    const [uploaded, email] = rows[0] ?? []
-    const uploadedContacts = Number(uploaded)
-    const withEmail = Number(email)
-    return rows.length === 1 &&
-      uploaded != null &&
-      email != null &&
-      Number.isSafeInteger(uploadedContacts) &&
-      Number.isSafeInteger(withEmail) &&
-      withEmail >= 0 &&
-      uploadedContacts >= withEmail
-      ? { ok: true as const, uploadedContacts, withEmail }
-      : UNAVAILABLE
-  } catch {
-    caller?.throwIfAborted()
-    return UNAVAILABLE
-  }
+    return { sql, params, rowLimit: 1 }
+  })
+  caller.throwIfAborted()
+  if (!result.ok) return result
+  const [row] = result.rows
+  const uploadedContacts = readPeopleCount(row?.[0])
+  const withEmail = readPeopleCount(row?.[1])
+  return result.rows.length === 1 &&
+    row?.length === 2 &&
+    withEmail >= 0 &&
+    uploadedContacts >= withEmail
+    ? { ok: true as const, uploadedContacts, withEmail }
+    : reportPeopleDataReadFailure(
+        logger,
+        'upload_counts',
+        'invalid_result_shape',
+      )
 }
 
-export const queryPeopleData = async ({
-  client,
-  scope,
-  signal,
-  sql,
-}: ReadArgs & { sql: string }) => {
-  const caller = peopleDataCallerSignal(signal, requestAbortSignal.getStore())
-  caller?.throwIfAborted()
-  try {
+export const queryPeopleData = async (
+  args: PeopleDataReadArgs & { sql: string },
+) => {
+  const { scope, logger, signal, sql } = args
+  const caller = peopleDataCallerSignal(signal)
+  caller.throwIfAborted()
+  const read = await runPeopleDataRead(args, caller, 'query', () => {
     const statement = buildPeopleDataStatement(sql, scope)
-    const { columns, rows } = await client.query(statement, {
-      signal,
-      rowLimit: statement.limit + 1,
-      agentRead: true,
-    })
-    caller?.throwIfAborted()
-    if (
-      columns.length !== statement.columns.length ||
-      columns.some(
-        (name, i) => name.toLowerCase() !== statement.columns[i]?.toLowerCase(),
-      ) ||
-      rows.some((row) => row.length !== columns.length)
-    )
-      return UNAVAILABLE
-    return {
-      ok: true as const,
-      columns: statement.columns,
-      rows: rows.slice(0, statement.limit),
-      truncated: rows.length > statement.limit,
-    }
-  } catch (error) {
-    caller?.throwIfAborted()
-    return error instanceof RejectedPeopleQuery ? REJECTED : UNAVAILABLE
+    return { ...statement, rowLimit: statement.limit + 1 }
+  })
+  caller.throwIfAborted()
+  if (!read.ok) return read
+  const { statement, columns, rows } = read
+  if (
+    columns.length !== statement.columns.length ||
+    columns.some(
+      (name, i) => name.toLowerCase() !== statement.columns[i]?.toLowerCase(),
+    ) ||
+    rows.some((row) => row.length !== columns.length)
+  ) {
+    return reportPeopleDataReadFailure(logger, 'query', 'invalid_result_shape')
   }
+  const result = {
+    ok: true as const,
+    columns: statement.columns,
+    rows: [] as typeof rows,
+    truncated: false,
+  }
+  let bytes = Buffer.byteLength(JSON.stringify(result), 'utf8')
+  for (const row of rows.slice(0, statement.limit)) {
+    bytes += Buffer.byteLength(JSON.stringify(row), 'utf8')
+    if (result.rows.length > 0) bytes++
+    if (bytes > MAX_RESULT_BYTES) break
+    result.rows.push(row)
+  }
+  result.truncated = result.rows.length < rows.length
+  return result
 }
 
-export const describePeopleData = async ({
-  client,
-  scope,
-  signal,
-}: ReadArgs) => {
-  const caller = peopleDataCallerSignal(signal, requestAbortSignal.getStore())
-  caller?.throwIfAborted()
+export const describePeopleData = async (args: PeopleDataReadArgs) => {
+  const { scope, logger, signal } = args
+  const caller = peopleDataCallerSignal(signal)
+  caller.throwIfAborted()
   if (!validPeopleDataScope(scope)) return UNAVAILABLE
   const allowed = columnsFor(scope)
-  const { bind, params } = createBag()
-  const table = peopleTable(scope).split('.').at(-1)
-  if (!table) return UNAVAILABLE
-  const sql =
-    'SELECT COLUMN_NAME, FULL_DATA_TYPE, COMMENT' +
-    ` FROM ${PEOPLE_DBX_CATALOG}.information_schema.columns` +
-    ` WHERE TABLE_SCHEMA = ${bind(PEOPLE_DBX_SCHEMA)}` +
-    ` AND TABLE_NAME = ${bind(table)}` +
-    ` AND lower(COLUMN_NAME) IN (${allowed.map((c) => bind(c.toLowerCase())).join(', ')})`
-  try {
-    const { rows } = await client.query(
-      { sql, params },
-      {
-        signal,
-        rowLimit: allowed.length,
-        agentRead: true,
-      },
+  const result = await runPeopleDataRead(args, caller, 'describe', () => {
+    const { bind, params } = createBag()
+    const table = peopleTable(scope).split('.').at(-1)
+    if (!table) throw new Error('Missing people mart table')
+    const sql =
+      'SELECT COLUMN_NAME, FULL_DATA_TYPE, COMMENT' +
+      ` FROM ${PEOPLE_DBX_CATALOG}.information_schema.columns` +
+      ` WHERE TABLE_SCHEMA = ${bind(PEOPLE_DBX_SCHEMA)}` +
+      ` AND TABLE_NAME = ${bind(table)}` +
+      ` AND lower(COLUMN_NAME) IN (${allowed.map((c) => bind(c.toLowerCase())).join(', ')})`
+    return { sql, params, rowLimit: allowed.length }
+  })
+  caller.throwIfAborted()
+  if (!result.ok) return result
+  const metadata = new Map(
+    result.rows.map(([name, type, description]) => [
+      name?.toLowerCase(),
+      { type, description },
+    ]),
+  )
+  const columns = allowed.map((name) => ({
+    name,
+    ...metadata.get(name.toLowerCase()),
+  }))
+  if (
+    metadata.size !== result.rows.length ||
+    result.rows.some((row) => row.length !== 3 || !row[0]) ||
+    columns.some(({ type }) => !type?.trim())
+  ) {
+    return reportPeopleDataReadFailure(
+      logger,
+      'describe',
+      'invalid_result_shape',
     )
-    caller?.throwIfAborted()
-    const metadata = new Map(
-      rows.map(([name, type, description]) => [
-        name?.toLowerCase(),
-        { type, description },
-      ]),
-    )
-    const columns = allowed.map((name) => ({
-      name,
-      ...metadata.get(name.toLowerCase()),
-    }))
-    if (columns.some(({ type }) => !type)) return UNAVAILABLE
-    return { relation: PEOPLE_DATA_RELATION, columns }
-  } catch {
-    caller?.throwIfAborted()
-    return UNAVAILABLE
   }
+  return { relation: PEOPLE_DATA_RELATION, columns }
 }

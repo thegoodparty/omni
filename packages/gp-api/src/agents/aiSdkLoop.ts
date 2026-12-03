@@ -212,6 +212,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
   const saved = submittedOutput(args.messages, args.output)
   if (saved.found) return saved.value
   args.abortSignal.throwIfAborted()
+  if (args.stopRequested()) throw new RunStoppedError()
   if (args.savedSteps >= args.maxSteps) {
     throw new RunBudgetError(args.agentName, args.maxSteps)
   }
@@ -254,6 +255,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
   // thousands of tokens added to the context on every miss. Zod's own list of
   // what is wrong is enough to fix it.
   const submitOutput = async ({ output }: { output?: unknown }) => {
+    args.abortSignal.throwIfAborted()
     const parsed = args.output.safeParse(output)
     if (!parsed.success) {
       const problems = describeIssues(parsed.error.issues, ['output'])
@@ -299,6 +301,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
       description: agentTool.description,
       inputSchema: agentTool.input,
       execute: async (input) => {
+        args.abortSignal.throwIfAborted()
         const value = await instrumented.execute(input, {
           ...args.toolContext,
           stepKey: stepKey(name),
@@ -336,6 +339,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
       },
       prepareStep: ({ messages: stepMessages }) => {
         args.abortSignal.throwIfAborted()
+        if (args.stopRequested()) throw new RunStoppedError()
         callsThisStep = new Map()
         return hasPrivatePeopleTools
           ? { messages: stepMessages }
@@ -351,12 +355,14 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         ({ steps }) => steps.at(-1)?.finishReason === 'length',
       ],
       onError: ({ error }) => {
-        streamError = hasPrivatePeopleTools
-          ? new Error('Model generation failed')
-          : error
+        streamError =
+          hasPrivatePeopleTools && !(error instanceof RunStoppedError)
+            ? new Error('Model generation failed')
+            : error
       },
       onStepFinish: async (step) => {
-        if (args.abortSignal.aborted) return
+        // The SDK drops finish-step on abort. One already delivered can
+        // still commit so the next attempt can resume from it.
         const fresh = step.response.messages.slice(seen)
         seen = step.response.messages.length
         const rows = stepRows(fresh, stepUsage(step), args.modelId)
