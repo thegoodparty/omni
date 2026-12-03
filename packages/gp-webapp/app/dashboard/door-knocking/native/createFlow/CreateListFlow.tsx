@@ -312,6 +312,9 @@ interface CreateListFlowProps {
   initialQuestion?: string
   // The civic panel invite's talking points, for a short group's walk.
   initialTalkingPoints?: string
+  // A campaign copied from its history row: its name and talking points.
+  // Its list rides `preselectedListId`; its turfs are never copied.
+  duplicateOf?: { name: string; talkingPoints: string }
   // Which saved list the who step is currently attached to. The draft is
   // booleans, and a list's support-status, activity and precinct clauses are
   // not, so the surface above cannot assemble the address-preview request from
@@ -491,6 +494,7 @@ export default function CreateListFlow({
   initialPurpose,
   initialQuestion,
   initialTalkingPoints,
+  duplicateOf,
   onSelectedListChange,
   siblingTurfs,
   campaignOutreachId,
@@ -561,7 +565,7 @@ export default function CreateListFlow({
   // "Finish outreach" links carry no task, so a reopened draft keeps its own.
   const trackerTaskId =
     trackerTaskIdProp ?? resumeDraft?.trackerTaskId ?? undefined
-  const [name, setName] = useState(resumed?.name ?? '')
+  const [name, setName] = useState(resumed?.name ?? duplicateOf?.name ?? '')
   // The two pre-draw stages the orchestrator cannot see: its `filters` step is
   // this flow's purpose → who phase, and which of the two is on screen is
   // nobody else's business. Survives Back from the draw step because this
@@ -570,8 +574,9 @@ export default function CreateListFlow({
   // intent maps onto: the candidate answered that question by picking the
   // card. Initial state, not an effect — this component mounts fresh on
   // every open, and Serve never carries one (the endpoint refuses it).
-  const carriedPurpose =
-    initialPurpose && serveMode
+  const carriedPurpose = duplicateOf
+    ? 'custom'
+    : initialPurpose && serveMode
       ? initialPurpose
       : preselectedRecommendedVariant !== undefined && !serveMode
         ? purposeForRecommendedVariant(preselectedRecommendedVariant)
@@ -675,9 +680,11 @@ export default function CreateListFlow({
   const [talkingPoints, setTalkingPoints] = useState(
     resumed
       ? resumed.talkingPoints
-      : civicPanelInvite
-        ? (initialTalkingPoints ?? '')
-        : '',
+      : duplicateOf
+        ? duplicateOf.talkingPoints
+        : civicPanelInvite
+          ? (initialTalkingPoints ?? '')
+          : '',
   )
   // Whether the field holds unmodified AI output or text the candidate typed.
   // It decides whether a regenerate is allowed to send the current text as
@@ -690,12 +697,16 @@ export default function CreateListFlow({
   const [pointsManuallyEdited, setPointsManuallyEdited] = useState(
     resumed
       ? resumed.pointsEdited
-      : civicPanelInvite && Boolean(initialTalkingPoints),
+      : duplicateOf
+        ? Boolean(duplicateOf.talkingPoints)
+        : civicPanelInvite && Boolean(initialTalkingPoints),
   )
   const [instructions, setInstructions] = useState(resumed?.instructions ?? '')
   // A reopened draft's points are the ones it saved, never re-drafted on
   // arrival at the step.
-  const keepResumedPointsRef = useRef(Boolean(resumed?.talkingPoints))
+  const keepResumedPointsRef = useRef(
+    Boolean(resumed?.talkingPoints || duplicateOf?.talkingPoints),
+  )
   // Discards a response that arrives after a newer request was fired, so a
   // slow first draft cannot overwrite a fast regenerate.
   const draftRequestRef = useRef(0)
@@ -1135,7 +1146,11 @@ export default function CreateListFlow({
   // stage inside the `filters` phase is this component's business alone; a
   // stage that IS a page step reports it, and the surface above turns a
   // return to `filters` into the address panel's reset.
+  // Only a step the candidate takes counts as acting: a carried-in audience
+  // moves the flow on its own as it lands, and that is not their doing.
+  const [acted, setActed] = useState(false)
   const goToStage = (next: CreateFlowStage) => {
+    setActed(true)
     const nextStep = stageStep(next)
     if (nextStep === 'filters') setPreDrawStage(next as PreDrawStage)
     if (nextStep !== step) onStepChange(nextStep)
@@ -1187,7 +1202,7 @@ export default function CreateListFlow({
   // A picked list's own name is deliberately NOT a source. It names an
   // audience that outlives this walk, and reusing it would title every turf
   // cut from that list identically.
-  const nameTouched = useRef(Boolean(resumed?.name))
+  const nameTouched = useRef(Boolean(resumed?.name || duplicateOf))
   const appliedSuggestion = useRef<string | null>(null)
   useEffect(() => {
     if (step !== 'name' || nameTouched.current) return
@@ -1455,16 +1470,28 @@ export default function CreateListFlow({
   useEffect(() => {
     if (savedAtStageRef.current === stage) return
     savedAtStageRef.current = stage
-    if (!autosavesDraft || stage === 'purpose') return
+    if (!autosavesDraft || stage === 'purpose' || !acted) return
     void autosave.save()
     // Only the move is the event; the rest is read as it stands.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage])
+  // An audience carried in from Voter Data is where the flow starts, not
+  // something the candidate did: until they act (a step, or any input on
+  // one) Exit keeps nothing and asks nothing.
+  // Read once at open: the page drops the carried id and variant the moment
+  // they are applied.
+  const [carriedAudience] = useState(
+    preselectedListId !== undefined ||
+      preselectedRecommendedVariant !== undefined,
+  )
+  const markActed = () => {
+    if (!acted) setActed(true)
+  }
   const holdsDraft =
     autosavesDraft &&
     (autosave.draftId !== null ||
       autosave.saving ||
-      (stage !== 'purpose' && draftState() !== null))
+      (acted && stage !== 'purpose' && draftState() !== null))
   // Exit keeps the draft: it saves what is on screen, then closes. A save
   // that fails keeps the flow open, saying so above the content.
   const closeFlow = holdsDraft
@@ -1971,7 +1998,7 @@ export default function CreateListFlow({
       settled={stage === 'success'}
       onBack={previousOf(stage) && !gateOpen ? back : undefined}
       // A saved draft is the opposite of unsaved work: closing loses nothing.
-      dirty={dirty && !holdsDraft}
+      dirty={dirty && !holdsDraft && (acted || !carriedAudience)}
       // A React element is truthy even when it renders null, so the caller
       // gates the JSX (see GateBanner). Not on the draw stage: the map is the
       // content there and the shape is being cut against it, so a banner over
@@ -2169,7 +2196,11 @@ export default function CreateListFlow({
           }}
         />
       ) : (
-        <div className="flex flex-col gap-6">
+        <div
+          className="flex flex-col gap-6"
+          onPointerDownCapture={markActed}
+          onKeyDownCapture={markActed}
+        >
           {autosave.failed && (
             <Alert variant="destructive">
               <AlertDescription>{DRAFT_AUTOSAVE_COPY.failed}</AlertDescription>

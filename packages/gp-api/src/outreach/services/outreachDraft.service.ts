@@ -42,23 +42,27 @@ const DRAFT_OUTREACH_TYPES: Record<
   OutreachType
 > = {
   p2p: OutreachType.p2p,
+  text: OutreachType.text,
   robocall: OutreachType.robocall,
   socialMedia: OutreachType.socialMedia,
   nativePhoneBanking: OutreachType.nativePhoneBanking,
   nativeDoorKnocking: OutreachType.nativeDoorKnocking,
+  poll: OutreachType.poll,
 }
 
 export type FlowDraftType =
   | 'socialMedia'
   | 'nativePhoneBanking'
   | 'nativeDoorKnocking'
+  | 'poll'
 
 export const isFlowDraftType = (
   outreachType: CreateOutreachDraftRequest['outreachType'],
 ): outreachType is FlowDraftType =>
   outreachType === 'socialMedia' ||
   outreachType === 'nativePhoneBanking' ||
-  outreachType === 'nativeDoorKnocking'
+  outreachType === 'nativeDoorKnocking' ||
+  outreachType === 'poll'
 
 // Who a social, phone banking or door knocking draft belongs to. A Win draft is the
 // campaign's; a Serve draft is the elected official's org, pinned to
@@ -216,6 +220,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
     name: string
     script: string | null
     voterFileFilterId: number | null
+    plannedSendAt: Date | null
     plannedRecipientCount: number | null
     trackerTaskId: string | null
     draftState: Prisma.InputJsonValue | typeof Prisma.DbNull
@@ -230,8 +235,11 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
             ? state.message
             : state?.channel === 'doorKnocking' && state.talkingPoints
               ? state.talkingPoints
-              : null,
+              : state?.channel === 'poll' && state.question.trim()
+                ? state.question.trim()
+                : null,
       voterFileFilterId: input.voterFileFilterId ?? null,
+      plannedSendAt: input.plannedSendAt ?? null,
       plannedRecipientCount: input.plannedRecipientCount ?? null,
       trackerTaskId:
         owner.kind === 'win' ? (input.trackerTaskId ?? null) : null,
@@ -250,6 +258,82 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
       throw new ConflictException('Only drafts can be deleted')
     }
     await this.deleteDraftRow(row)
+  }
+
+  // An elected official's text: the send's own columns, never `textCount`
+  // or `scheduledLocalDate`, which the purchase prices from and the send
+  // reads. Returns the id once committed; reading it back is the caller's.
+  async createServeTextDraft(
+    organizationSlug: string,
+    input: CreateOutreachDraftRequest,
+    imageUrl: string,
+  ): Promise<number> {
+    await this.requireOrgFilter(organizationSlug, input.voterFileFilterId)
+    const created = await this.model.create({
+      data: {
+        campaignId: null,
+        organizationSlug,
+        outreachType: OutreachType.text,
+        status: OutreachStatus.draft,
+        imageUrl,
+        ...this.serveTextDraftFields(input),
+      },
+      select: { id: true },
+    })
+    return created.id
+  }
+
+  // A full replace on every save. The image stays unless a new one rides
+  // along, and the old one goes once the row points at the new one.
+  async updateServeTextDraft(
+    organizationSlug: string,
+    id: number,
+    input: UpdateOutreachDraftRequest,
+    imageUrl: string | undefined,
+  ): Promise<void> {
+    const row = await this.model.findFirst({
+      where: { id, organizationSlug, campaignId: null },
+    })
+    if (!row || row.outreachType !== OutreachType.text) {
+      throw new NotFoundException('Draft not found')
+    }
+    if (row.status !== OutreachStatus.draft) throw draftNoLongerDraft()
+    await this.requireOrgFilter(organizationSlug, input.voterFileFilterId)
+    await this.writeDraftFields(id, {
+      ...this.serveTextDraftFields(input),
+      ...(imageUrl ? { imageUrl } : {}),
+    })
+    if (imageUrl && row.imageUrl && row.imageUrl !== imageUrl) {
+      await this.deleteReplacedImage(id, row.imageUrl)
+    }
+  }
+
+  private serveTextDraftFields(input: CreateOutreachDraftRequest): {
+    name: string
+    script: string | null
+    message: string | null
+    voterFileFilterId: number | null
+    plannedSendAt: Date | null
+    plannedRecipientCount: number | null
+  } {
+    return {
+      name: input.name,
+      script: input.script ?? null,
+      message: input.script ?? null,
+      voterFileFilterId: input.voterFileFilterId ?? null,
+      plannedSendAt: input.plannedSendAt ?? null,
+      plannedRecipientCount: input.plannedRecipientCount ?? null,
+    }
+  }
+
+  findServeDraftDetail(
+    organizationSlug: string,
+    id: number,
+  ): Promise<OutreachDetail> {
+    return this.socialService.findDetail(
+      { organizationSlug, campaignId: null },
+      id,
+    )
   }
 
   // Returns the row's id once it is committed; reading it back is the
@@ -605,6 +689,33 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
       this.logger.error(
         { error: serializeError(error), outreachId: id },
         'booked text left its source draft behind',
+      )
+    }
+  }
+
+  // A paid Serve text's source draft, scoped to the office's org. Best
+  // effort for the same reason as Win's: the send already stands.
+  async deleteServeSourceDraft(
+    organizationSlug: string,
+    id: number,
+    outreachType: OutreachType,
+  ): Promise<void> {
+    try {
+      const row = await this.model.findFirst({
+        where: {
+          id,
+          organizationSlug,
+          campaignId: null,
+          outreachType,
+          status: OutreachStatus.draft,
+        },
+        include: { robocall: true, email: { select: { imageUrl: true } } },
+      })
+      if (row) await this.deleteDraftRow(row)
+    } catch (error) {
+      this.logger.error(
+        { error: serializeError(error), outreachId: id },
+        'paid Serve send left its source draft behind',
       )
     }
   }

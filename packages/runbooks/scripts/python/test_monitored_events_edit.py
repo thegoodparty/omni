@@ -5,8 +5,49 @@ import pytest
 import yaml
 
 import analytics_event_health as aeh
+import intent_ledger as il
 import monitored_events_edit as me
 import sem_anchors as sa
+
+
+def test_dated_dismissal_does_not_collide_with_the_general_dismissal(tmp_path, monkeypatch):
+    records = tmp_path / "records"
+    records.mkdir()
+    monkeypatch.setattr(il, "INTENT_DIR", records)
+    filename = "2026-12-03-101500-settings-saved.yaml"
+    (records / filename).write_text("event: Settings Saved\nmetrics: [a, b]\nintent: retire_activity\n")
+    watchlist = tmp_path / "watchlist.yaml"
+    watchlist.write_text(FIXTURE)
+    args = ["--file", str(watchlist), "dismiss", "--event", "Settings Saved",
+            "--metric", "b", "--reason", "Keep it", "--date", "2026-12-03"]
+    assert me.main(args) == 0
+    assert me.main([*args, "--intent-file", filename]) == 0
+    changed = watchlist.read_text()
+    rows = [r for r in yaml.safe_load(changed)["dismissed"] if r.get("event") == "Settings Saved"]
+    assert [r.get("intent_file") for r in rows] == [None, filename]
+    assert me.main([*args, "--intent-file", filename]) == 0
+    assert watchlist.read_text() == changed
+    assert me.main([*args, "--intent-file", "missing.yaml"]) == 2
+
+
+def test_marks_a_dated_intent_synced_without_changing_the_record(tmp_path, monkeypatch):
+    records = tmp_path / "records"
+    records.mkdir()
+    monkeypatch.setattr(il, "INTENT_DIR", records)
+    filename = "2026-12-03-101500-settings-saved.yaml"
+    original = "event: Settings Saved\nintent: changed\nreason: Keep a record.\ndate: '2026-12-03'\n"
+    (records / filename).write_text(original)
+    watchlist = tmp_path / "watchlist.yaml"
+    watchlist.write_text(FIXTURE)
+    args = ["--file", str(watchlist), "mark-intent-synced", "--record", filename]
+    assert me.main(args) == 0
+    changed = watchlist.read_text()
+    assert yaml.safe_load(changed)["synced_intent_files"] == [{"file": filename}]
+    assert (records / filename).read_text() == original
+    assert me.main(args) == 0
+    assert watchlist.read_text() == changed
+    assert me.main([*args[:-1], "missing.yaml"]) == 2
+
 
 FIXTURE = """\
 # header banner that a YAML dumper would strip
@@ -175,3 +216,17 @@ def test_the_committed_registry_round_trips_through_every_command(tmp_path):
     assert {k: v for k, v in after.items() if k not in ("dismissed", "kept")} == {
         k: v for k, v in before.items() if k not in ("dismissed", "kept")
     }
+
+
+def test_clear_intent_deletes_only_the_named_row(path):
+    path.write_text(FIXTURE
+                    + '  - {event: "A", intent: added, reason: "r", date: "2026-11-01"}\n'
+                    + '  - {event: "A", intent: retire_activity, reason: "r", date: "2026-12-01"}\n'
+                    + '  - {event: "B", intent: added, reason: "r", date: "2026-11-01"}\n')
+    assert me.main(["--file", str(path), "clear-intent", "--event", "A",
+                    "--intent", "added", "--date", "2026-11-01"]) == 0
+    assert [(r["event"], r["intent"]) for r in _doc(path)["intents"]] == [
+        ("A", "retire_activity"), ("B", "added")]
+    assert "# intents banner" in path.read_text()
+    assert me.clear_intent(path, event="A", intent="added",
+                           date="2026-11-01").startswith("skipped")

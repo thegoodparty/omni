@@ -852,19 +852,20 @@ dismissed:
   - {event: "Briefing Assistant - TOC Item Clicked", reason: "UI micro-interaction, not a funnel milestone", date: "2026-08-06"}
   - {event: "Briefing Assistant - List Viewed", reason: "step impression; the paired '* Completed' event carries the funnel signal", date: "2026-08-06"}
 
-# Intent rows (DATA-2432). The pre-merge guard blocks a change that removes, moves or
-# unmounts a call site of an event an OKR counts. A row here, added in the same PR, says
-# what is happening to that activity and clears the block. One line per metric:
-#   - {metric: <sem metric>, event: "<event>", intent: <kind>, reason: "<why>", date: "YYYY-MM-DD"}
-# kind: retire_activity (stop counting it) | successor (+ successor: "<event>") |
-#       relocated (+ route: "/path") | not_a_change (the guard was wrong; say why)
-# A not_a_change row with no metric: reports a dead listing the guard got wrong (the
-# event still fires in a way it cannot see) and clears that block; triage treats it as a guard bug.
-# A call moved into another file is one line, no metric, checked against the code (the file
-# must gain a call site in that change and be imported); Queue C skips it:
-#   - {event: "<event>", intent: moved, to: "<file>", reason: "<why>", date: "YYYY-MM-DD"}
-# Queue C turns each row into the gp-data-platform anchored_on change, then deletes it.
-# Empty most of the time. Leave the key bare (not `intents: []`) so a row can be appended.
+# Intent rows (DATA-2432, widened in #4215). The Analytics Guard
+# (scripts/analytics-governance/governance-guard.ts) blocks a PR that adds, edits, renames,
+# moves or removes an analytics event until a row added in that PR says what the change is
+# and why, in the words of the person who asked for it. The guard validates the rows and
+# its PR comment gives the exact row to paste:
+#   - {event: "<event>", intent: <kind>, reason: "<why>", date: "YYYY-MM-DD"}
+# kind: added | changed | moved (+ to: "<file>") | successor (+ successor: "<event>") |
+#       retire_activity | relocated (+ route: "/path") | not_a_change (the guard was wrong)
+# Add metric: <sem metric> when the event feeds an OKR; Queue C turns that row into the
+# gp-data-platform anchored_on change.
+# This block is an inbox. The health monitor reads it (intent_ledger.py): a quiet event
+# with a retire_activity or successor row is not flagged. Triage Queue F writes each row
+# into Amplitude Govern, then deletes it. Leave the key bare (not `intents: []`) so a row
+# can be appended.
 #
 # Surface drift (DATA-2531):
 #   flow_prefixes: name prefixes that name a flow, not a place. The surface drift
@@ -902,6 +903,8 @@ relabels:
   - {event: "Win - Opponent Upgrade Viewed", surface: "know-your-opponent", display_name: "Know Your Opponent - Opponent Upgrade Viewed", reason: "Product name in the prefix; fires only on Know Your Opponent", date: "2026-10-03"}
   - {event: "Win - Opponents Manually Added", surface: "know-your-opponent", display_name: "Know Your Opponent - Opponents Manually Added", reason: "Product name in the prefix; fires only on Know Your Opponent", date: "2026-10-03"}
 intents:
+  - {event: "Outreach - Draft Saved", intent: changed, reason: "Serve poll drafts now fire it, so draft saves count polls with the other channels", date: "2026-12-03"}
+  - {event: "Outreach - Draft Resumed", intent: changed, reason: "Serve poll drafts now fire it, so draft resumes count polls with the other channels", date: "2026-12-03"}
   - {event: "Outreach - Door Knocking Door Logged", intent: moved, to: "packages/gp-webapp/app/dashboard/door-knocking/native/RecordKnockStepForm.tsx", reason: "RecordKnockForm became a switch on the issue-capture flag; the event fires the same way from the step drawer form (flag on) and RecordKnockFormLegacy.tsx (flag off, removed with the flag)", date: "2026-10-15"}
   - {event: "Outreach - Phone Banking Call Logged", intent: moved, to: "packages/gp-webapp/app/dashboard/outreach/phone-banking/[listId]/PhoneBankingOutcomeStepForm.tsx", reason: "PhoneBankingOutcomeForm became a switch on the issue-capture flag; the event fires the same way from the step drawer form (flag on) and PhoneBankingOutcomeFormLegacy.tsx (flag off, removed with the flag)", date: "2026-10-15"}
   - {event: "Outreach - Campaign Completed", intent: moved, to: "packages/gp-webapp/app/dashboard/campaign-plan/components/campaignStrategy/useCompleteTrackerTask.tsx", reason: "The voter-count window is now shared by the plan and Home's next-task card through useCompleteTrackerTask; same activity, same event", date: "2026-10-08"}

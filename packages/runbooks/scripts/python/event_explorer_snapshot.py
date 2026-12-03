@@ -24,6 +24,8 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from pathlib import Path
 
+import yaml
+
 PY = Path(__file__).resolve().parent
 sys.path.insert(0, str(PY))
 
@@ -35,6 +37,7 @@ import journey_stages                         # noqa: E402
 import sem_anchors                            # noqa: E402
 
 ANCHORS = PY / "instrumentation_data" / "event_anchors.json"
+CODE_SOURCES = PY / "code_sources.yaml"
 
 PROVENANCE_COLS = (
     "instrumented_pr", "instrumented_date", "instrumented_author_email",
@@ -153,9 +156,24 @@ def okr_legs(sem: dict) -> dict[str, list[dict]]:
     return dict(out)
 
 
+def load_code_sources(path: Path = CODE_SOURCES) -> list[dict]:
+    return yaml.safe_load(Path(path).read_text())["sources"]
+
+
+def code_source(event_type: str, sources: list[dict]) -> dict | None:
+    """Where an event's code lives when it is not omni, from code_sources.yaml."""
+    for s in sources:
+        if event_type in (s.get("events") or []) or any(
+                event_type.startswith(p) for p in s.get("prefixes") or []):
+            return {"label": s["label"], "kind": s["kind"]}
+    return None
+
+
 def build_events(rows: list[dict], anchors: dict, series: dict,
-                 okr: dict[str, list[dict]] | None = None) -> list[dict]:
+                 okr: dict[str, list[dict]] | None = None,
+                 sources: list[dict] | None = None) -> list[dict]:
     okr = okr or {}
+    sources = load_code_sources() if sources is None else sources
     out = []
     for r in rows:
         name = r["event"]
@@ -191,6 +209,7 @@ def build_events(rows: list[dict], anchors: dict, series: dict,
             "questions": [q for q in r["questions"].split("; ") if q],
             "used_by": USED_BY.get(name, []),
             "provenance": {c: r[c] for c in PROVENANCE_COLS},
+            "code_source": code_source(r["event_type"], sources),
         })
     return out
 

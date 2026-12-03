@@ -5,6 +5,7 @@ import {
   rmSync,
   writeFileSync,
   mkdirSync,
+  symlinkSync,
   unlinkSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -357,7 +358,9 @@ describe('okr legs', () => {
     const cc = 'trackEvent(EVENTS.Outreach.CampaignCompleted)'
     const [item] = okr(
       buildSnapshot(tree({ [page]: "import Walk from './Walk'", [DOOR]: cc })),
-      buildSnapshot(tree({ [page]: 'export default function P() {}', [DOOR]: cc })),
+      buildSnapshot(
+        tree({ [page]: 'export default function P() {}', [DOOR]: cc }),
+      ),
     )
     expect([item.rule, item.event]).toStrictEqual([
       'okr_file_unused',
@@ -371,7 +374,9 @@ describe('okr legs', () => {
     const cc = 'trackEvent(EVENTS.Outreach.CampaignCompleted)'
     const [item] = okr(
       buildSnapshot(tree({ [page]: "import Walk from './Walk'", [DOOR]: cc })),
-      buildSnapshot(tree({ [page]: 'export default function P() {}', [moved]: cc })),
+      buildSnapshot(
+        tree({ [page]: 'export default function P() {}', [moved]: cc }),
+      ),
       new Map([[DOOR, moved]]),
     )
     expect(item.detail.startsWith(moved)).toBe(true)
@@ -403,7 +408,10 @@ describe('okr legs', () => {
     const [item] = okr(
       buildSnapshot(tree({ [section]: cc })),
       buildSnapshot(
-        tree({ [section]: "import { t } from './useCompleteTask'", [hook]: cc }),
+        tree({
+          [section]: "import { t } from './useCompleteTask'",
+          [hook]: cc,
+        }),
       ),
     )
     expect(item.fix.startsWith('Moved the call into another file')).toBe(true)
@@ -547,9 +555,9 @@ describe('new keys', () => {
         },
       ),
     )
-    expect(newKeyWarnings(base, head).map((item) => [item.rule, item.event])).toEqual(
-      [['no_product_label', 'Settings - Opened']],
-    )
+    expect(
+      newKeyWarnings(base, head).map((item) => [item.rule, item.event]),
+    ).toEqual([['no_product_label', 'Settings - Opened']])
   })
 
   it('is quiet when the new event has a product or no row at all', () => {
@@ -770,10 +778,10 @@ describe('intent ledger', () => {
     expect(stale.cleared).toEqual([])
     // Rewording an old row's reason or date is not a new decision either.
     const edited = wl(
-      ROW.replace('Scheduling flow retired', 'Scheduling flow retired in Q3').replace(
-        '2026-10-01',
-        '2026-10-02',
-      ),
+      ROW.replace(
+        'Scheduling flow retired',
+        'Scheduling flow retired in Q3',
+      ).replace('2026-10-01', '2026-10-02'),
     )
     const reworded = applyIntents([okrFinding()], snap(ROW), snap(edited))
     expect(reworded.cleared).toEqual([])
@@ -861,8 +869,13 @@ describe('intent ledger', () => {
     const row =
       '  - {event: "Settings - Saved", intent: retire_activity, reason: "r", date: "2026-10-01"}\n'
     expect(
-      applyIntents([], snap(''), snap(row), new Map(), new Set(['Settings - Saved']))
-        .remaining,
+      applyIntents(
+        [],
+        snap(''),
+        snap(row),
+        new Map(),
+        new Set(['Settings - Saved']),
+      ).remaining,
     ).toEqual([])
   })
 
@@ -950,7 +963,11 @@ describe('moved rows', () => {
 
   it('refuses a moved row naming a bad target', () => {
     const gainedNothing = hookRefactor(movedRow(MODAL))
-    const applied = applyIntents([gainedNothing.item], gainedNothing.base, gainedNothing.head)
+    const applied = applyIntents(
+      [gainedNothing.item],
+      gainedNothing.base,
+      gainedNothing.head,
+    )
     expect(applied.cleared).toEqual([])
     expect(applied.remaining.map((entry) => entry.rule).sort()).toEqual([
       'invalid_intent',
@@ -958,9 +975,11 @@ describe('moved rows', () => {
     ])
     const unimported = hookRefactor(movedRow(HOOK), false)
     expect(
-      applyIntents([unimported.item], unimported.base, unimported.head).remaining.map(
-        (entry) => entry.rule,
-      ),
+      applyIntents(
+        [unimported.item],
+        unimported.base,
+        unimported.head,
+      ).remaining.map((entry) => entry.rule),
     ).toContain('invalid_intent')
   })
 
@@ -1446,7 +1465,12 @@ describe('cli', () => {
     [SEM_WIN]: SEM_TEXT,
   }
 
-  const run = async (cwd: string, base: string, head: string) => {
+  const run = async (
+    cwd: string,
+    base: string,
+    head: string,
+    policyBase: string | null = null,
+  ) => {
     const out = join(cwd, `g-${head}.json`)
     const code = await main([
       'check',
@@ -1458,6 +1482,7 @@ describe('cli', () => {
       cwd,
       '--json',
       out,
+      ...(policyBase ? ['--policy-base', policyBase] : []),
     ])
     const report = JSON.parse(readFileSync(out, 'utf8'))
     return {
@@ -1583,6 +1608,367 @@ describe('cli', () => {
       expect(code).toBe(2)
       expect(rules.map((item) => item.rule)).toContain('dead_listing')
       expect(rules.map((item) => item.rule)).not.toContain('missing_intent')
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  const MARKER = 'docs/analytics-intents/README.md'
+  const ADOPTED: Record<string, string> = {
+    [MARKER]: '# Analytics intents\n\nOne record per file.\n',
+  }
+  const recordFile = (
+    name: string,
+    body = 'event: "Settings - Saved"\nintent: changed\nreason: "added a property"\ndate: "2026-12-03"\n',
+  ) => ({
+    [`docs/analytics-intents/${name}`]: body,
+  })
+
+  it('blocks an event edit until a record file lands, and clears it with one', async () => {
+    const cwd = scratch()
+    try {
+      const base = commit(
+        cwd,
+        { ...FILES, ...ADOPTED, [SEND]: "trackEvent('Settings - Saved')" },
+        'base',
+      )
+      const head = commit(
+        cwd,
+        { [SEND]: "trackEvent('Settings - Saved', { a: 1 })" },
+        'head',
+      )
+      const blocked = await run(cwd, base, head)
+      expect(blocked.code).toBe(2)
+      const missing = blocked.rules.filter(
+        (item) => item.rule === 'missing_intent',
+      )
+      expect(missing.map((item) => item.event)).toEqual(['Settings - Saved'])
+      const comment = blocked.report.blocks.find(
+        (item: { rule: string }) => item.rule === 'missing_intent',
+      )
+      expect(comment.fix).toContain('docs/analytics-intents/')
+
+      const head2 = commit(
+        cwd,
+        recordFile('2026-12-03-101500-settings-saved.yaml'),
+        'record',
+      )
+      const cleared = await run(cwd, base, head2)
+      expect(cleared.code).toBe(0)
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it('blocks an unrelated edit only when a record is edited, deleted or renamed', async () => {
+    const cwd = scratch()
+    try {
+      const base = commit(
+        cwd,
+        {
+          ...FILES,
+          ...ADOPTED,
+          ...recordFile('2026-12-03-101500-settings-saved.yaml'),
+          [SEND]: "trackEvent('Settings - Saved')",
+        },
+        'base',
+      )
+      // A format-only edit to a call site asks for nothing.
+      const reformatted = commit(
+        cwd,
+        { [SEND]: "trackEvent(\n  'Settings - Saved',\n)" },
+        'format',
+      )
+      const noRecordFile = await run(cwd, base, reformatted)
+      expect(noRecordFile.code).toBe(0)
+      expect(
+        noRecordFile.rules.filter((item) => item.rule === 'missing_intent'),
+      ).toEqual([])
+
+      const edited = commit(
+        cwd,
+        recordFile(
+          '2026-12-03-101500-settings-saved.yaml',
+          'event: "Settings - Saved"\nintent: changed\nreason: "a newer story"\ndate: "2026-12-03"\n',
+        ),
+        'edit',
+      )
+      const editedRun = await run(cwd, base, edited)
+      expect(editedRun.code).toBe(2)
+      expect(editedRun.rules.map((item) => item.rule)).toContain(
+        'intent_file_edited',
+      )
+
+      const renamed = commit(
+        cwd,
+        {
+          'docs/analytics-intents/2026-12-03-101500-settings-saved.yaml': '',
+          ...recordFile('2026-12-03-101501-settings-saved.yaml'),
+        },
+        'rename',
+      )
+      const renamedRun = await run(cwd, base, renamed)
+      expect(renamedRun.code).toBe(2)
+      expect(renamedRun.rules.map((item) => item.rule)).toContain(
+        'intent_file_removed',
+      )
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it('blocks removing the marker and refuses an empty or stale record', async () => {
+    const cwd = scratch()
+    try {
+      const base = commit(
+        cwd,
+        {
+          ...FILES,
+          ...ADOPTED,
+          ...recordFile('2026-12-03-101500-settings-saved.yaml'),
+          [SEND]: "trackEvent('Settings - Saved')",
+        },
+        'base',
+      )
+      const removed = commit(cwd, { [MARKER]: '' }, 'remove marker')
+      const removedRun = await run(cwd, base, removed)
+      expect(removedRun.code).toBe(2)
+      expect(removedRun.rules.map((item) => item.rule)).toContain(
+        'intent_ledger_removed',
+      )
+
+      const broken = commit(
+        cwd,
+        recordFile(
+          '2026-12-03-101501-settings-saved.yaml',
+          'event: "Settings - Saved"\nintent: changed\nreason: "w"\ndate: "2026-12-04"\n',
+        ),
+        'bad record',
+      )
+      const brokenRun = await run(cwd, base, broken)
+      expect(brokenRun.code).toBe(2)
+      expect(brokenRun.rules.map((item) => item.rule)).toContain(
+        'invalid_intent_file',
+      )
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it('blocks an added event until a record file lands, and clears it with one', async () => {
+    const cwd = scratch()
+    const withEvent = WEB_REG.replace(
+      "  Settings: {\n    Saved: 'Settings - Saved',\n  },\n",
+      "  Settings: {\n    Saved: 'Settings - Saved',\n    Cleared: 'Settings - Cleared',\n  },\n",
+    )
+    try {
+      const base = commit(
+        cwd,
+        { ...FILES, ...ADOPTED, [SEND]: "trackEvent('Settings - Saved')" },
+        'base',
+      )
+      const added = commit(
+        cwd,
+        {
+          [WEB_REGISTRY]: withEvent,
+          [SEND]:
+            "trackEvent('Settings - Saved')\ntrackEvent('Settings - Cleared')",
+        },
+        'added',
+      )
+      const blocked = await run(cwd, base, added)
+      expect(blocked.code).toBe(2)
+      expect(
+        blocked.rules
+          .filter((item) => item.rule === 'missing_intent')
+          .map((item) => item.event),
+      ).toEqual(['Settings - Cleared'])
+
+      const recorded = commit(
+        cwd,
+        recordFile(
+          '2026-12-03-101500-settings-cleared.yaml',
+          'event: "Settings - Cleared"\nintent: added\nreason: "people can clear the saved draft"\ndate: "2026-12-03"\n',
+        ),
+        'record',
+      )
+      expect((await run(cwd, base, recorded)).code).toBe(0)
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it('blocks when an old record already names the event this change edits', async () => {
+    const cwd = scratch()
+    try {
+      const stale = recordFile(
+        '2026-12-01-090000-settings-saved.yaml',
+        'event: "Settings - Saved"\nintent: changed\nreason: "an earlier decision"\ndate: "2026-12-01"\n',
+      )
+      const base = commit(
+        cwd,
+        {
+          ...FILES,
+          ...ADOPTED,
+          ...stale,
+          [SEND]: "trackEvent('Settings - Saved')",
+        },
+        'base',
+      )
+      const head = commit(
+        cwd,
+        { [SEND]: "trackEvent('Settings - Saved', { a: 1 })" },
+        'head',
+      )
+      const { code, rules } = await run(cwd, base, head)
+      expect(code).toBe(2)
+      expect(
+        rules
+          .filter((item) => item.rule === 'missing_intent')
+          .map((i) => i.event),
+      ).toEqual(['Settings - Saved'])
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it('needs one file per changed event, and takes two independent ones', async () => {
+    const cwd = scratch()
+    const both =
+      "trackEvent('Settings - Saved')\ntrackEvent('Voter Outreach - Campaign Scheduled')"
+    const changedBoth = both
+      .replace("Settings - Saved')", "Settings - Saved', { a: 1 })")
+      .replace("Campaign Scheduled')", "Campaign Scheduled', { a: 1 })")
+    try {
+      const base = commit(cwd, { ...FILES, ...ADOPTED, [SEND]: both }, 'base')
+      // Both call sites changed, but only one event has a record: the other is asked for.
+      const partial = commit(
+        cwd,
+        {
+          [SEND]: changedBoth,
+          ...recordFile('2026-12-03-101500-settings-saved.yaml'),
+        },
+        'partial',
+      )
+      const partialRun = await run(cwd, base, partial)
+      expect(partialRun.code).toBe(2)
+      expect(
+        partialRun.rules
+          .filter((item) => item.rule === 'missing_intent')
+          .map((item) => item.event),
+      ).toEqual(['Voter Outreach - Campaign Scheduled'])
+
+      const complete = commit(
+        cwd,
+        recordFile(
+          '2026-12-03-101501-voter-outreach-campaign-scheduled.yaml',
+          'event: "Voter Outreach - Campaign Scheduled"\nintent: changed\nreason: "now carries the source"\ndate: "2026-12-03"\n',
+        ),
+        'complete',
+      )
+      const completeRun = await run(cwd, base, complete)
+      expect(completeRun.code).toBe(0)
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it('blocks a symlinked record file', async () => {
+    const cwd = scratch()
+    try {
+      const target = 'docs/analytics-intents/elsewhere.yaml'
+      const base = commit(
+        cwd,
+        {
+          ...FILES,
+          ...ADOPTED,
+          ...recordFile('2026-12-03-101500-settings-saved.yaml'),
+          [SEND]: "trackEvent('Settings - Saved')",
+        },
+        'base',
+      )
+      const link =
+        'docs/analytics-intents/2026-12-03-101501-settings-saved.yaml'
+      mkdirSync(join(cwd, dirname(link)), { recursive: true })
+      symlinkSync(target, join(cwd, link))
+      const head = commit(cwd, {}, 'symlink')
+      const result = await run(cwd, base, head)
+      expect(result.code).toBe(2)
+      expect(result.rules.map((item) => item.rule)).toContain(
+        'intent_file_symlink',
+      )
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it('judges an older branch by the ledger the base branch tip has', async () => {
+    const cwd = scratch()
+    try {
+      // The branch point predates the ledger, so this branch's merge base has no marker.
+      const branch = commit(
+        cwd,
+        { ...FILES, [SEND]: "trackEvent('Settings - Saved')" },
+        'branch point',
+      )
+      const trunk = git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')
+        .toString()
+        .trim()
+      git(cwd, 'checkout', '-q', '-b', 'pr', branch)
+      // The base branch has since switched, and its record files do not exist on this
+      // branch's side of the history at all.
+      git(cwd, 'checkout', '-q', trunk)
+      const policyBase = commit(
+        cwd,
+        {
+          ...ADOPTED,
+          ...recordFile('2026-12-01-090000-settings-saved.yaml'),
+        },
+        'base tip',
+      )
+      git(cwd, 'checkout', '-q', 'pr')
+      const legacy = commit(
+        cwd,
+        {
+          [WATCHLIST]:
+            WATCHLIST_YAML.replace(
+              'intents: []',
+              'intents:\n  - {event: "Settings - Saved", intent: not_a_change, ' +
+                'reason: "r", date: "2026-12-03"}',
+            ),
+        },
+        'legacy row',
+      )
+      // The merge base is the branch point, which has no marker: only the trusted base
+      // tip does.
+      expect(
+        execFileSync('git', ['merge-base', policyBase, legacy], {
+          cwd,
+          encoding: 'utf8',
+        }).trim(),
+      ).toBe(branch)
+      const withoutPolicy = await run(cwd, branch, legacy)
+      expect(withoutPolicy.code).toBe(0)
+      const withPolicy = await run(cwd, branch, legacy, policyBase)
+      expect(withPolicy.code).toBe(2)
+      expect(withPolicy.rules.map((item) => item.rule)).toEqual([
+        'legacy_intent_edit',
+      ])
+      // A record file merged on the base branch is not a deletion on this branch, and the
+      // marker it merged with is not one either.
+      expect(withPolicy.rules.map((item) => item.rule)).toEqual(
+        expect.not.arrayContaining(['intent_file_removed', 'intent_ledger_removed']),
+      )
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it('exits 1 when the trusted policy base does not resolve', async () => {
+    const cwd = scratch()
+    try {
+      const base = commit(cwd, FILES, 'base')
+      expect((await run(cwd, base, base, 'not-a-ref-xyz')).code).toBe(1)
     } finally {
       rmSync(cwd, { recursive: true, force: true })
     }

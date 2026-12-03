@@ -1,6 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common'
 import { z } from 'zod'
-import { OutreachStatus, OutreachType, Prisma } from 'src/generated/prisma'
+import {
+  Outreach,
+  OutreachStatus,
+  OutreachType,
+  Prisma,
+} from 'src/generated/prisma'
 import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { PurchaseHandler } from 'src/payments/purchase.types'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
@@ -10,6 +15,7 @@ import { outreachTextSendJob } from '../util/outreachTextSendJob.util'
 import { PriorityStatusService } from 'src/priorities/services/priorityStatus.service'
 import { isUndrawnSample } from 'src/priorities/util/roundTwo.util'
 import { OutreachReportBackService } from './outreachReportBack.service'
+import { OutreachDraftService } from './outreachDraft.service'
 import { StripeService } from 'src/vendors/stripe/services/stripe.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { SlackService } from 'src/vendors/slack/services/slack.service'
@@ -79,6 +85,7 @@ export class OutreachServeSmsPurchaseHandlerService
     private readonly slack: SlackService,
     private readonly analytics: AnalyticsService,
     private readonly reportBack: OutreachReportBackService,
+    private readonly drafts: OutreachDraftService,
   ) {
     super()
   }
@@ -178,6 +185,7 @@ export class OutreachServeSmsPurchaseHandlerService
       select: {
         textCount: true,
         reportBackForOutreachId: true,
+        sourceDraftOutreachId: true,
         outreachType: true,
         voterFileFilter: { select: { sampleSize: true, sampledAt: true } },
         roundTwo: { select: { id: true, textCount: true, status: true } },
@@ -241,6 +249,7 @@ export class OutreachServeSmsPurchaseHandlerService
       // A redelivery records it again, which is how a status write that
       // failed after the send was enqueued gets another try.
       if (!isPoll) await this.priorityStatus.recordOutreachSent(outreachId)
+      await this.deleteSourceDraft(row, organizationSlug)
       return
     }
 
@@ -254,6 +263,7 @@ export class OutreachServeSmsPurchaseHandlerService
         'Serve poll claimed after payment; held for review',
       )
       await this.notifyPollAwaitingReview(outreachId, organizationSlug)
+      await this.deleteSourceDraft(row, organizationSlug)
       return
     }
 
@@ -314,6 +324,8 @@ export class OutreachServeSmsPurchaseHandlerService
       { outreachId, organizationSlug, sessionId },
       'Serve SMS send claimed and enqueued after payment',
     )
+    // The saved draft the office built this from is now a paid send.
+    await this.deleteSourceDraft(row, organizationSlug)
     if (row.reportBackForOutreachId) {
       void this.trackReportBackSent(
         organizationSlug,
@@ -325,6 +337,19 @@ export class OutreachServeSmsPurchaseHandlerService
     // above: the send stands even if this write fails, and the throw makes
     // Stripe redeliver, which lands in the lost-claim branch and records it.
     await this.priorityStatus.recordOutreachSent(outreachId)
+  }
+
+  // A text's draft is a text and a poll's is a poll.
+  private async deleteSourceDraft(
+    row: Pick<Outreach, 'sourceDraftOutreachId' | 'outreachType'>,
+    organizationSlug: string,
+  ): Promise<void> {
+    if (row.sourceDraftOutreachId === null) return
+    await this.drafts.deleteServeSourceDraft(
+      organizationSlug,
+      row.sourceDraftOutreachId,
+      row.outreachType,
+    )
   }
 
   // Only the claim that won reaches this, so a redelivered webhook never

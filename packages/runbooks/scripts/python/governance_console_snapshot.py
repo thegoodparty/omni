@@ -589,7 +589,7 @@ CARD_FIELDS = (
     "fires_on_source", "anchor_confidence", "anchor_flag_reason",
     "count_30d", "count_total", "last_seen", "first_seen", "series",
     "tags", "okr", "okr_metrics", "supersession", "declared_intent", "watchlist_status",
-    "questions", "used_by", "provenance",
+    "questions", "used_by", "provenance", "code_source",
 )
 
 

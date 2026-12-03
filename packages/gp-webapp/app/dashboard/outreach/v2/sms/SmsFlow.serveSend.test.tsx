@@ -10,7 +10,9 @@ import {
 } from 'helpers/createP2pPhoneList'
 import { createOutreach } from 'helpers/createOutreach'
 import type { TcrCompliance } from 'helpers/types'
+import type { OutreachDetail } from '@goodparty_org/contracts'
 import { SERVE_SMS_SURFACE, SmsFlow } from './SmsFlow'
+import { serveSmsScheduledAt } from './ServeSmsScheduleStep'
 import {
   SMS_GREETING_PREVIEW,
   SERVE_SMS_SAMPLE_FIRST_NAME,
@@ -33,6 +35,10 @@ beforeEach(() => {
 // The gate has its own tests; here the flow's own path is under test, so the
 // hook is the shared ungated stand-in.
 // A paid flow saves its draft as it goes; these tests are about the send.
+import {
+  createOutreachDraft,
+  updateOutreachDraft,
+} from 'helpers/createOutreachDraft'
 vi.mock('helpers/createOutreachDraft', () => ({
   createOutreachDraft: vi.fn(async () => ({
     draft: { id: 77 },
@@ -355,10 +361,66 @@ describe('SmsFlow serve send path', () => {
     expect(await screen.findByText('15')).toBeInTheDocument()
   })
 
+  it("saves an office's text as a draft and names it on the send", async () => {
+    vi.mocked(createOutreachDraft).mockClear()
+    const bodies: Record<string, unknown>[] = []
+    api.mock('POST /v1/outreach/serve/sms', ({ body }) => {
+      bodies.push(body as unknown as Record<string, unknown>)
+      return {
+        status: 200,
+        data: {
+          outreachId: 91,
+          recipientCount: 1180,
+          excludedOptedOutCount: 15,
+          excludedDuplicateCount: 5,
+        },
+      }
+    })
+    openServeFlow()
+    await runServeToReview()
+
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(vi.mocked(createOutreachDraft).mock.calls[0]?.[0]).toMatchObject({
+      outreachType: 'text',
+      voterFileFilterId: 41,
+    })
+    expect(
+      vi.mocked(createOutreachDraft).mock.calls[0]?.[0],
+    ).not.toHaveProperty('trackerTaskId')
+    expect(bodies[0]).toMatchObject({ sourceDraftOutreachId: 77 })
+  })
+
+  it("keeps a reopened draft's send at the office's fixed hour", async () => {
+    vi.mocked(updateOutreachDraft).mockClear()
+    const planned = serveSmsScheduledAt(new Date(2026, 8, 4))
+    openServeFlow({
+      resumeDraft: {
+        id: 77,
+        outreachType: 'text',
+        status: 'draft',
+        name: 'Northside residents',
+        script:
+          'Hi {{first_name}}, the park opens Saturday. Reply STOP to opt out.',
+        voterFileFilterId: 41,
+        plannedSendAt: planned,
+      } as unknown as OutreachDetail,
+    })
+    await screen.findByRole('button', { name: /^Friday, September 4(?!\d)/ })
+
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(updateOutreachDraft).toHaveBeenCalled())
+    const saved = vi.mocked(updateOutreachDraft).mock.calls.at(-1)?.[1] as {
+      plannedSendAt?: Date
+    }
+    expect(saved.plannedSendAt?.getTime()).toBe(planned.getTime())
+  })
+
   // A report back card opens on its own purpose with its message written.
   // The create marks the send as a report back, and nothing asks the people
   // already asked to join the panel.
   it('creates a report back on the send it answers, never asking to join', async () => {
+    vi.mocked(createOutreachDraft).mockClear()
     const bodies: Record<string, unknown>[] = []
     api.mock('POST /v1/outreach/serve/sms', ({ body }) => {
       bodies.push(body as unknown as Record<string, unknown>)
@@ -406,6 +468,9 @@ describe('SmsFlow serve send path', () => {
     })
     expect(bodies[0]?.message).not.toContain('Reply JOIN')
     expect(bodies[0]?.name).toEqual(expect.stringContaining('Northside'))
+    // A card's text is written from its card, never kept as a draft.
+    expect(createOutreachDraft).not.toHaveBeenCalled()
+    expect(bodies[0]).not.toHaveProperty('sourceDraftOutreachId')
   })
 
   // The calendar opens a day later for round 2, as the create requires. A
