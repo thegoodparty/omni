@@ -1,6 +1,7 @@
 ---
 title: Require extra analytics approval only for key-metric changes
-status: active
+status: superseded
+superseded_by: 2026-12-03-run-analytics-checks-from-main.md
 decided_by: [swain]
 date: 2026-12-03
 code: ['#4244']

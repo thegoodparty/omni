@@ -37,9 +37,13 @@ jobs:
           git fetch --no-tags origin "refs/pull/$PR/head"
           test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
           base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          policy=()
+          if grep -q -e '--policy-base' scripts/analytics-governance/governance-guard.ts; then
+            policy=(--policy-base "$GITHUB_SHA")
+          fi
           npm ci --workspaces=false --ignore-scripts --no-audit
           npx --no-install tsx scripts/analytics-governance/governance-guard.ts check \
-            --base "$base" --head "$HEAD_SHA" --markdown "$RUNNER_TEMP/guard.md" \
+            --base "$base" --head "$HEAD_SHA" "${policy[@]}" --markdown "$RUNNER_TEMP/guard.md" \
             --summary "$RUNNER_TEMP/guard-full.md"
       - name: Publish Analytics Intent Findings
         if: ${{ !cancelled() }}
