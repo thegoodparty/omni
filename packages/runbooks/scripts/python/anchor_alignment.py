@@ -96,7 +96,7 @@ def load_dismissals(path: Path) -> list[dict]:
     doc = yaml.safe_load(path.read_text()) or {}
     return [
         row for row in (doc.get("dismissed") or [])
-        if isinstance(row, Mapping) and row.get("event") and row.get("metric")
+        if isinstance(row, Mapping) and row.get("event") and row.get("metric") and not row.get("intent_file")
     ]
 
 
@@ -128,6 +128,11 @@ def intent_findings(
         return []
     doc = yaml.safe_load(path.read_text()) or {}
     rows = [(row, None) for row in doc.get("intents") or []]
+    file_dismissals = {
+        (row.get("intent_file"), row.get("metric"), row.get("event"))
+        for row in doc.get("dismissed") or []
+        if isinstance(row, Mapping) and row.get("intent_file")
+    }
     if intent_dir is not None:
         for record_path in sorted(intent_dir.glob("*.yaml")):
             if record_path.is_symlink() or not record_path.is_file():
@@ -142,8 +147,14 @@ def intent_findings(
         if not isinstance(row, Mapping) or not row.get("metric") or row.get("intent") == "moved":
             continue
         metric, event = str(row.get("metric")), str(row.get("event"))
-        watched = {leg.event for leg in anchors.get(metric, []) if leg.watched}
-        if anchors and event not in watched:
+        watched = [leg for leg in anchors.get(metric, []) if leg.watched and leg.event == event]
+        if record_name is not None:
+            if (record_name, metric, event) in file_dismissals or row.get("intent") == "not_a_change":
+                continue
+            paths = {leg.path for leg in watched if leg.path}
+            if row.get("intent") == "relocated" and (not paths or row.get("route") in paths):
+                continue
+        if not watched:
             if record_name is not None:
                 continue
             out.append(_finding(1, "intent_row_resolved", metric=metric, event_key=event,
