@@ -5,6 +5,7 @@ import { createChatAttachmentsBucket } from './components/chat-attachments-bucke
 import { createContactUploadsBucket } from './components/contact-uploads-bucket'
 import { createCampaignPlanSharesBucket } from './components/campaign-plan-shares-bucket'
 import { createDatabricksFederation } from './components/databricks-federation'
+import { createDatabricksReplication } from './components/databricks-replication'
 import { createAssetsBucket } from './components/assets-bucket'
 import { createAssetsRouter } from './components/assets-router'
 import { createGrafanaResources } from './components/grafana'
@@ -27,6 +28,7 @@ import { createRobocallAudioBucket } from './components/robocall-audio-bucket'
 import { createService } from './components/service'
 import { createSitemapsBucket } from './components/sitemaps-bucket'
 import { createVpc } from './components/vpc'
+import { agentsOnGpApi } from './agentsOnGpApi'
 import { GP_API_SECRET_KEYS } from './gp-api-secret-keys'
 
 export = async () => {
@@ -52,7 +54,7 @@ export = async () => {
 
   const imageUri = config.require('imageUri')
 
-  // Prod-only value: the probe itself runs wherever VENDOR_MODE is live.
+  // Prod-only value: the Peerly probe runs only where Peerly is live.
   const driftProbePeerlyIdentityId =
     environment === 'prod'
       ? config.get('driftProbePeerlyIdentityId')
@@ -255,6 +257,25 @@ export = async () => {
       })
     : undefined
 
+  // The Lakeflow Connect CDC pipeline's path into Aurora: its own NLB, because
+  // RDS Proxy cannot carry replication. Dev only for now. See
+  // components/databricks-replication.ts.
+  const databricksReplicationName = select({
+    preview: undefined,
+    dev: 'gp-api-db-dev-replication',
+    prod: undefined,
+  })
+
+  // Created ahead of the RDS security group, whose inline ingress names it.
+  const databricksReplicationNlbSecurityGroup = databricksReplicationName
+    ? new aws.ec2.SecurityGroup('databricksReplicationNlbSecurityGroup', {
+        name: `${databricksReplicationName}-nlb`,
+        description:
+          'Databricks replication NLB, open to Databricks serverless',
+        vpcId,
+      })
+    : undefined
+
   // With the shared preview DB the per-PR cluster is skipped, so its security
   // group and subnet group would be orphaned — skip them too.
   const rdsSecurityGroup = skipPerPrRds
@@ -308,6 +329,17 @@ export = async () => {
                 },
               ]
             : []),
+          ...(databricksReplicationNlbSecurityGroup
+            ? [
+                {
+                  protocol: 'tcp',
+                  fromPort: 5432,
+                  toPort: 5432,
+                  description: 'databricks serverless via replication nlb',
+                  securityGroups: [databricksReplicationNlbSecurityGroup.id],
+                },
+              ]
+            : []),
           ...select({
             preview: [],
             // TODOSWAIN: investigate whether these are truly needed in dev
@@ -356,6 +388,48 @@ export = async () => {
         },
       })
 
+  // Logical replication for the Databricks Lakeflow Connect CDC pipeline.
+  // Dev only for now; other environments keep the engine default. The static
+  // parameters need a writer reboot, and aurora.enhanced_logical_replication
+  // stays off on purpose. See "Aurora parameters for Databricks CDC" in
+  // deploy/AGENTS.md before changing any of them.
+  const cdcParameterGroup =
+    environment === 'dev'
+      ? new aws.rds.ClusterParameterGroup('cdcParameterGroup', {
+          name: 'gp-api-db-cdc',
+          family: 'aurora-postgresql16',
+          description:
+            'Logical replication for the Databricks Lakeflow Connect CDC pipeline',
+          parameters: [
+            {
+              name: 'rds.logical_replication',
+              value: '1',
+              applyMethod: 'pending-reboot',
+            },
+            {
+              name: 'aurora.enhanced_logical_replication',
+              value: '0',
+              applyMethod: 'pending-reboot',
+            },
+            {
+              name: 'aurora.logical_replication_backup',
+              value: '1',
+              applyMethod: 'pending-reboot',
+            },
+            {
+              name: 'aurora.logical_replication_globaldb',
+              value: '1',
+              applyMethod: 'pending-reboot',
+            },
+            {
+              name: 'max_slot_wal_keep_size',
+              value: '10240',
+              applyMethod: 'immediate',
+            },
+          ],
+        })
+      : undefined
+
   // The master password is not managed here, so no preview reads it and no
   // state holds it. The cluster keeps the one it has, and tasks read
   // DB_PASSWORD from the secret.
@@ -375,6 +449,8 @@ export = async () => {
           databaseName: 'gpdb',
           masterUsername: 'gpuser',
           dbSubnetGroupName: subnetGroup!.name,
+          dbClusterParameterGroupName:
+            cdcParameterGroup?.name ?? 'default.aurora-postgresql16',
           vpcSecurityGroupIds: [rdsSecurityGroup!.id],
           storageEncrypted: true,
           serverlessv2ScalingConfiguration: {
@@ -423,6 +499,21 @@ export = async () => {
           proxySecurityGroup: databricksFederationProxySecurityGroup,
           rdsSecurityGroupId: rdsSecurityGroup.id,
           clusterIdentifier: rdsCluster.clusterIdentifier,
+        })
+      : undefined
+
+  const databricksReplication =
+    databricksReplicationName &&
+    databricksReplicationNlbSecurityGroup &&
+    rdsSecurityGroup &&
+    rdsCluster
+      ? createDatabricksReplication({
+          name: databricksReplicationName,
+          vpcId,
+          publicSubnetIds: vpcSubnetIds.public,
+          nlbSecurityGroup: databricksReplicationNlbSecurityGroup,
+          rdsSecurityGroupId: rdsSecurityGroup.id,
+          writerEndpoint: rdsCluster.endpoint,
         })
       : undefined
 
@@ -557,9 +648,9 @@ export = async () => {
     (name) => pulumi.interpolate`arn:aws:s3:::${name}`,
   )
 
-  // The case scout's bucket and publisher Lambda, both named case-scout-<env>
-  // and owned by gp-ai Terraform. Previews get neither. The bucket is SSE-S3
-  // with no bucket policy, so the grants below are all it needs.
+  // The case scout's bucket, case-scout-<env>, owned by gp-ai Terraform.
+  // Previews get none. The bucket is SSE-S3 with no bucket policy, so the
+  // grants below are all it needs.
   const caseScoutName = select({
     preview: '',
     dev: 'case-scout-dev',
@@ -580,13 +671,6 @@ export = async () => {
             Effect: 'Allow' as const,
             Action: ['s3:ListBucket'],
             Resource: [`arn:aws:s3:::${caseScoutName}`],
-          },
-          {
-            Effect: 'Allow' as const,
-            Action: ['lambda:InvokeFunction'],
-            Resource: [
-              `arn:aws:lambda:${region}:${accountId}:function:${caseScoutName}`,
-            ],
           },
         ]
 
@@ -673,13 +757,18 @@ export = async () => {
       HOST: '0.0.0.0',
       LOG_LEVEL: 'debug',
       OTEL_SERVICE_ENVIRONMENT: environment,
-      // Explicit so the running value is visible in the task definition
-      // and rollback is a one-line diff (set dev to 'live').
+      // Explicit so the running value is visible in the task definition.
+      // dev and preview refuse anything but 'mock' at boot; a live vendor
+      // there comes from LIVE_VENDORS alone
+      // (shared/util/appEnvironment.util.ts: assertVendorModeBoot).
       VENDOR_MODE: select({
         preview: 'mock',
         dev: 'mock',
         prod: 'live',
       }),
+      // Dev sends Scale to Win calls to the S2W sandbox account while every
+      // other vendor stays mocked. gp-api ignores LIVE_VENDORS outside dev.
+      ...(environment === 'dev' ? { LIVE_VENDORS: 'scaleToWin' } : {}),
       CORS_ORIGIN: productDomain,
       AWS_REGION: 'us-west-2',
       PYROSCOPE_ENABLED: select({
@@ -770,7 +859,6 @@ jwIDAQAB
         prod: '',
       }),
       AI_MODELS: 'claude-sonnet-4-6',
-      LLAMA_AI_ASSISTANT: 'asst_GP_AI_1.0',
       SQS_QUEUE: queueName,
       // Where the per-send button in a fulfilment Slack message points. Not
       // select()-ed by environment on purpose: gp-admin is a single
@@ -811,22 +899,31 @@ jwIDAQAB
         dev: 'robocall-free-offer-2026-11',
         prod: 'robocall-free-offer-2026-11',
       }),
-      // The nightly case scout (src/caseScout/AGENTS.md), off everywhere until
-      // a dev night is wanted. The bucket and the publisher Lambda belong to
-      // gp-ai's case-scout module; gp-api only reads, writes and invokes them.
-      CASE_SCOUT_ENABLED: 'false',
-      CASE_SCOUT_BUCKET: caseScoutName,
-      CASE_SCOUT_LAMBDA_FUNCTION_NAME: caseScoutName,
-      CASE_SCOUT_SPEND_CAP_USD: '50',
-      CASE_SCOUT_SESSION_CAP: '75',
-      // Noisy-case proposals read the judge's sweep records. Dev only: dev's
-      // task already reads its own agent-artifacts bucket, and prod reading
-      // the dev bucket is not granted.
-      CASE_SCOUT_JUDGE_RECORDS_BUCKET: select({
-        preview: '',
-        dev: agentArtifactsBucketName,
-        prod: '',
+      // The nightly case scout (src/caseScout/AGENTS.md). On in dev and prod.
+      // The bucket belongs to gp-ai's case-scout module. Dev and prod send
+      // each night's handoff to Delegate; previews never run it or send, and
+      // hold no webhook keys (deploy/gp-api-secret-keys.ts).
+      CASE_SCOUT_ENABLED: select({
+        preview: 'false',
+        dev: 'true',
+        // In prod the nightly read scans agent_message: created_at has no
+        // index. A 120-second statement timeout caps it, so a slow scan
+        // fails the job loudly instead of loading the primary. If nights
+        // run slow, the follow-up is a concurrent index build.
+        prod: 'true',
       }),
+      CASE_SCOUT_SEND_TO_DELEGATE: select({
+        preview: 'false',
+        dev: 'true',
+        prod: 'true',
+      }),
+      CASE_SCOUT_BUCKET: caseScoutName,
+      CASE_SCOUT_SPEND_CAP_USD: select({
+        preview: '50',
+        dev: '50',
+        prod: '65',
+      }),
+      CASE_SCOUT_SESSION_CAP: '75',
       // Dev and previews write to prod's HubSpot portal, so the Office Holder
       // sync and its ids are prod only.
       HUBSPOT_OFFICE_HOLDER_SYNC_ENABLED: select({
@@ -912,6 +1009,12 @@ jwIDAQAB
       ...(driftProbePeerlyIdentityId
         ? { DRIFT_PROBE_PEERLY_IDENTITY_ID: driftProbePeerlyIdentityId }
         : {}),
+      // Background agents that dispatch to gp-api's own agents instead of
+      // the PMF Engine. Every environment names every agent gp-api has; a
+      // preview must, because it is the judge's candidate arm and an agent it
+      // left out would run the PMF Engine on both arms
+      // (docs/agent-evals.md, deploy/agentsOnGpApi.ts).
+      AGENTS_ON_GP_API: agentsOnGpApi(environment),
     },
     permissions: [
       {
@@ -1031,6 +1134,23 @@ jwIDAQAB
           StringEquals: { 'cloudwatch:namespace': 'GpApi/Jobs' },
         },
       },
+      {
+        // renderPage opens one AgentCore Browser session at a time and drives
+        // it over its automation stream. Only the AWS-managed browser: the
+        // same actions and resource GpApiPreviewRoleBoundary and the
+        // gp-engineer profile allow (ops #537).
+        Effect: 'Allow',
+        Action: [
+          'bedrock-agentcore:StartBrowserSession',
+          'bedrock-agentcore:GetBrowserSession',
+          'bedrock-agentcore:ListBrowserSessions',
+          'bedrock-agentcore:StopBrowserSession',
+          'bedrock-agentcore:ConnectBrowserAutomationStream',
+        ],
+        Resource: [
+          'arn:aws:bedrock-agentcore:us-west-2:aws:browser/aws.browser.v1',
+        ],
+      },
       ...caseScoutPermissions,
       ...(emailOutreach?.taskRolePermissions ?? []),
       ...(localDevEnvSecretArns.length > 0
@@ -1077,5 +1197,6 @@ jwIDAQAB
   return {
     serviceUrl: service.url,
     databricksFederationHost: databricksFederation?.nlb.dnsName,
+    databricksReplicationHost: databricksReplication?.nlb.dnsName,
   }
 }

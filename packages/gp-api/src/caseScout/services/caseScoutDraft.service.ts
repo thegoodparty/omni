@@ -1,14 +1,13 @@
 import { Injectable } from '@nestjs/common'
 import { compareAsc, parseISO } from 'date-fns'
 import { PinoLogger } from 'nestjs-pino'
-import { ChatScope } from '@/generated/prisma'
 import type { JobRun } from '@/jobs/jobs.registry'
 import {
   CANDIDATE_MIN_SEVERITY,
   caseScoutEnabled,
   COVERED_SCOPES,
   ESTIMATED_COST_PER_CALL_USD,
-  judgeRecordsBucketName,
+  nightlyCapOverride,
   spendCapUsd,
 } from '../caseScout.config'
 import { SCORING_MODEL } from '../caseScout.prompts'
@@ -17,10 +16,10 @@ import {
   ScoreStatus,
   type Bundle,
   type BundleDraft,
+  type HeldDraft,
   type LedgerLine,
   type Manifest,
   type ManifestSession,
-  type Removal,
   type RunRecord,
   type Sources,
 } from '../schemas/caseScoutBucket.schema'
@@ -28,14 +27,21 @@ import {
   MAX_FAILURE_SUMMARY_LENGTH,
   type DraftResponse,
 } from '../schemas/caseScoutModel.schema'
-import type { DraftedCase } from '../schemas/draftedCase.schema'
 import { nightlyCapForMergeShare, trailingMergeShare } from '../util/cap.util'
+import { findDateDrift } from '../util/dateDrift.util'
 import {
-  assignSplit,
+  buildDraftedCase,
   buildDraftingPrompt,
-  parseDraftResponse,
+  draftCandidate,
+  DraftingError,
+  type Drafter,
 } from '../util/drafting.util'
-import { gateDraft, type SecondReadCall } from '../util/gate.util'
+import {
+  gateDraft,
+  gateNeedsSetup,
+  WITHHELD_NEEDS_SETUP,
+  type SecondReadCall,
+} from '../util/gate.util'
 import {
   findDuplicate,
   findRejection,
@@ -49,35 +55,16 @@ import {
   sessionsSafeToMarkProcessed,
   type Session,
 } from '../util/sessions.util'
-import {
-  renderSessionTranscript,
-  sessionDenylist,
-  sessionUserMessages,
-} from '../util/transcript.util'
+import { sessionDenylist, sessionSourceTexts } from '../util/transcript.util'
 import { CaseScoutBucketService } from './caseScoutBucket.service'
 import {
   CaseScoutCaseListsService,
   LIST_SOFT_CAP,
   type CaseListInfo,
 } from './caseScoutCaseLists.service'
-import { CaseScoutJudgeRecordsService } from './caseScoutJudgeRecords.service'
+import { CaseScoutHandoffService } from './caseScoutHandoff.service'
 import { CaseScoutMessagesService } from './caseScoutMessages.service'
 import { CaseScoutModelService } from './caseScoutModel.service'
-import { CaseScoutPublisherService } from './caseScoutPublisher.service'
-
-const DRAFT_PARSE_ATTEMPTS = 2
-
-// The judge's chat agents (CHAT_AGENT_IDS in src/chats/evals/judge/agents.ts,
-// which the production build leaves out), checked for noisy cases.
-const CHAT_AGENT_IDS: ChatScope[] = [
-  ChatScope.chief_of_staff,
-  ChatScope.campaign_assistant,
-  ChatScope.ordinance_flow,
-  ChatScope.priority_flow,
-  ChatScope.briefing_annotation,
-]
-
-class DraftingError extends Error {}
 
 export type DraftNightJob = { runId: string }
 
@@ -96,15 +83,14 @@ const totalOf = (spend: Spend): number => spend.score + spend.draft + spend.gate
 
 // The caseScoutDraft job: picks the night's worst sessions, drafts and gates
 // them one at a time (a night's drafts must not duplicate each other), writes
-// the night's files and hands them to the publisher.
+// the night's files and hands them off (CaseScoutHandoffService).
 //
 // Safe to run twice. bundle.json is written last, so its presence means the
 // night's sources, ledger lines and record are all written; a retry then only
-// re-invokes the publisher, and not even that once the marker names this run.
-// The publisher is idempotent for a run (an existing PR is reused, the marker
-// moves once), except that it posts its Slack note again. A retry before
-// bundle.json exists drafts from scratch: nothing it wrote is read back, and
-// its ledger lines replace the earlier attempt's.
+// repeats the handoff, and not even that once the marker names this run. The
+// handoff never sends a night twice, though it posts its Slack note again. A
+// retry before bundle.json exists drafts from scratch: nothing it wrote is
+// read back, and its ledger lines replace the earlier attempt's.
 @Injectable()
 export class CaseScoutDraftService {
   constructor(
@@ -112,8 +98,7 @@ export class CaseScoutDraftService {
     private readonly messages: CaseScoutMessagesService,
     private readonly model: CaseScoutModelService,
     private readonly caseLists: CaseScoutCaseListsService,
-    private readonly judgeRecords: CaseScoutJudgeRecordsService,
-    private readonly publisher: CaseScoutPublisherService,
+    private readonly handoff: CaseScoutHandoffService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(CaseScoutDraftService.name)
@@ -126,10 +111,10 @@ export class CaseScoutDraftService {
     if (await this.bucket.readBundle(runId)) {
       const marker = await this.bucket.readMarker()
       if (marker.updatedByRun === runId) {
-        this.logger.info({ runId }, 'Case scout night already published')
+        this.logger.info({ runId }, 'Case scout night already handed off')
         return
       }
-      await this.publisher.publish(runId)
+      await this.handoff.handOff(runId, job.signal)
       return
     }
 
@@ -156,7 +141,7 @@ export class CaseScoutDraftService {
       { runId, counts: night.record.counts },
       'Case scout night drafted',
     )
-    await this.publisher.publish(runId)
+    await this.handoff.handOff(runId, job.signal)
   }
 
   private async draft(
@@ -173,12 +158,16 @@ export class CaseScoutDraftService {
     const scoringErrors: string[] = []
     const spendCapped = new Set<string>()
     const spend: Spend = { score: 0, draft: 0, gate: 0 }
+    const measured: Spend = { score: 0, draft: 0, gate: 0 }
+    let scoresMeasured = true
     const candidates: Candidate[] = []
 
     for (const session of manifest.sessions) {
       if (!COVERED_SCOPES.has(session.scope)) continue
       const score = scores.get(session.sessionId)
       spend.score += score?.costUsd ?? 0
+      measured.score += score?.measuredCostUsd ?? 0
+      if (score && score.measuredCostUsd === undefined) scoresMeasured = false
       if (!score) {
         scoringErrors.push(`session ${session.sessionId}: no score`)
       } else if (score.status === ScoreStatus.spendCapped) {
@@ -208,16 +197,27 @@ export class CaseScoutDraftService {
         monthKeysCovering(now, RECENT_PROPOSALS_WINDOW_DAYS),
       )
     ).filter((entry) => entry.runId !== runId)
-    const nightlyCap = nightlyCapForMergeShare(trailingMergeShare(history, now))
+    const nightlyCap =
+      nightlyCapOverride() ??
+      nightlyCapForMergeShare(trailingMergeShare(history, now))
     const working: LedgerEntry[] = [...history]
     const caseLists = new Map<string, CaseListInfo>()
     const spendCap = spendCapUsd()
-    const secondRead: SecondReadCall = (text) =>
-      this.model.secondRead(text, job.signal)
+    const drafter: Drafter = {
+      draftCase: (system, transcript, signal) =>
+        this.model.draftCase(system, transcript, signal, (costUsd) => {
+          measured.draft += costUsd
+        }),
+    }
+    const secondRead: SecondReadCall = (text, source) =>
+      this.model.secondRead(text, source, job.signal, (costUsd) => {
+        measured.gate += costUsd
+      })
 
     const drafts: BundleDraft[] = []
     const needsSetup: Bundle['needsSetup'] = []
     const listFull: BundleDraft[] = []
+    const held: HeldDraft[] = []
     const sources: Sources = {}
     const ledgerLines: LedgerLine[] = []
     let drafted = 0
@@ -294,7 +294,8 @@ export class CaseScoutDraftService {
 
       let result: DraftResponse
       try {
-        result = await this.draftCandidate(
+        result = await draftCandidate(
+          drafter,
           session,
           buildDraftingPrompt({
             agentId,
@@ -325,14 +326,19 @@ export class CaseScoutDraftService {
         continue
       }
       if (result.outcome === 'needsSetup') {
-        needsSetup.push({
-          agentId,
-          severity: candidate.severity,
-          what: result.what,
-        })
+        const gate = await gateNeedsSetup(
+          result.what,
+          sessionDenylist(session),
+          sessionSourceTexts(session),
+          secondRead,
+        )
+        spend.gate += ESTIMATED_COST_PER_CALL_USD
+        const what = gate.passed ? result.what : WITHHELD_NEEDS_SETUP
+        needsSetup.push({ agentId, severity: candidate.severity, what })
         line(candidate, DraftOutcome.needsSetup, {
-          needsSetup: result.what,
+          needsSetup: what,
           failureSummary,
+          gateFailures: gate.passed ? [] : [gate.rule],
         })
         continue
       }
@@ -367,16 +373,7 @@ export class CaseScoutDraftService {
         continue
       }
 
-      const draftedCase: DraftedCase = {
-        caseId: result.case.caseId,
-        condition: result.case.condition,
-        handledWhen: result.case.handledWhen,
-        source: 'production',
-        split: assignSplit(result.case.caseId),
-        ...(result.case.question !== undefined
-          ? { question: result.case.question }
-          : { turns: result.case.turns }),
-      }
+      const draftedCase = buildDraftedCase(result.case)
 
       // The prompt never shows the model the raw caseId list, so a collision
       // with main or with tonight's earlier draft is caught here.
@@ -397,7 +394,7 @@ export class CaseScoutDraftService {
       const gate = await gateDraft(
         draftedCase,
         sessionDenylist(session),
-        sessionUserMessages(session),
+        sessionSourceTexts(session),
         secondRead,
       )
       spend.gate += ESTIMATED_COST_PER_CALL_USD
@@ -416,6 +413,29 @@ export class CaseScoutDraftService {
         case: draftedCase,
         failureSummary,
       }
+
+      // Held, never repaired: the year comes from the drafter, and copying
+      // one from the chat would undo its de-identification.
+      const drift = findDateDrift({
+        userTurns:
+          draftedCase.turns ??
+          (draftedCase.question === undefined ? [] : [draftedCase.question]),
+        sourceTexts: sessionSourceTexts(session),
+        sessionStartedAt: session.startedAt,
+      })
+      if (drift) {
+        held.push({ ...bundled, reason: drift.reason })
+        sources[draftedCase.caseId] = {
+          conversationId,
+          sessionId: candidate.session.sessionId,
+        }
+        line(candidate, DraftOutcome.heldForDate, {
+          caseId: draftedCase.caseId,
+          failureSummary: drift.reason,
+        })
+        continue
+      }
+
       if (caseList.caseCount >= LIST_SOFT_CAP) {
         listFull.push(bundled)
         line(candidate, DraftOutcome.listFull, {
@@ -450,7 +470,6 @@ export class CaseScoutDraftService {
       })
     }
 
-    const removals = await this.proposeRemovals(errors)
     const outcomes = (outcome: DraftOutcome) =>
       ledgerLines.filter((entry) => entry.outcome === outcome).length
     const newMarker = newMarkerCandidate(
@@ -465,7 +484,7 @@ export class CaseScoutDraftService {
     )
 
     return {
-      bundle: { runId, drafts, needsSetup, listFull, removals },
+      bundle: { runId, drafts, needsSetup, listFull, held, removals: [] },
       sources,
       ledgerLines,
       record: {
@@ -483,74 +502,17 @@ export class CaseScoutDraftService {
           capped: outcomes(DraftOutcome.capped),
           spendCapped: outcomes(DraftOutcome.spendCapped),
           listFull: outcomes(DraftOutcome.listFull),
+          heldForDate: outcomes(DraftOutcome.heldForDate),
         },
         spendUsd: { ...spend, total: totalOf(spend) },
+        measuredSpendUsd: scoresMeasured
+          ? { ...measured, total: totalOf(measured) }
+          : undefined,
         spendCapHit: totalOf(spend) > spendCap,
         model: SCORING_MODEL,
         errors: [...scoringErrors, ...errors],
         newMarker,
       },
-    }
-  }
-
-  // One Opus call, retried once when the reply cannot be read. A failed call
-  // is not retried here, as in the Python reader.
-  private async draftCandidate(
-    session: Session,
-    system: string,
-    signal: AbortSignal,
-  ): Promise<DraftResponse> {
-    const transcript = renderSessionTranscript(session)
-    let lastError = 'unknown'
-    for (let attempt = 0; attempt < DRAFT_PARSE_ATTEMPTS; attempt++) {
-      let text: string
-      try {
-        text = await this.model.draftCase(system, transcript, signal)
-      } catch (err) {
-        if (signal.aborted) throw err
-        throw new DraftingError(
-          `session ${session.sessionId}: drafting call failed`,
-        )
-      }
-      try {
-        return parseDraftResponse(text)
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : lastError
-      }
-    }
-    throw new DraftingError(
-      `session ${session.sessionId}: drafting response could not be parsed ` +
-        `after retry (${lastError})`,
-    )
-  }
-
-  // Advisory and beside tonight's drafts, never in front of them: a failure
-  // here costs the PR its removal section, not its cases.
-  private async proposeRemovals(errors: string[]): Promise<Removal[]> {
-    const judgeBucket = judgeRecordsBucketName()
-    if (!judgeBucket) {
-      this.logger.info(
-        'CASE_SCOUT_JUDGE_RECORDS_BUCKET is unset; skipping noisy cases',
-      )
-      return []
-    }
-    const lists: CaseListInfo[] = []
-    for (const agentId of CHAT_AGENT_IDS) {
-      try {
-        lists.push(await this.caseLists.read(agentId))
-      } catch (err) {
-        this.logger.warn(
-          { err, agentId },
-          'Case scout could not read a case list for noisy cases',
-        )
-      }
-    }
-    try {
-      return await this.judgeRecords.proposeRemovals(judgeBucket, lists)
-    } catch (err) {
-      this.logger.warn({ err }, 'Case scout noisy-case proposals failed')
-      errors.push('noisy-case proposals could not be computed')
-      return []
     }
   }
 }

@@ -1,5 +1,10 @@
 import { z } from 'zod'
 
+// The postal address every email's footer carries. The editor draws the
+// footer too, so it lives here rather than only in gp-api's renderer.
+export const EMAIL_POSTAL_ADDRESS =
+  '916 Silver Spur Rd #310, Rolling Hills Estates, CA 90274'
+
 // Colors come from the designer's "E-mail colors" file, which maps the
 // GoodParty palette onto the same roles in every theme so any layout can take
 // any theme. A shipped theme key is never edited in place: sends store only
@@ -28,6 +33,63 @@ export interface EmailThemeColors {
 }
 
 const WHITE = '#FFFFFF'
+
+// The photo_letter themes: one color tints the button and the profile link,
+// text stays neutral, and the page around the card is the color at 9% on
+// white (CSS color-mix, precomputed since email clients can't mix). The band
+// is that tint too, so short_cta's button never sits on its own color.
+// Design-token colors from packages/styleguide/src/design-tokens.css, by
+// variable name (Tailwind palette and brand). Email clients don't read CSS variables, so an email needs the hex
+// itself; EmailTemplate.const.test.ts checks each one against its token.
+export const EMAIL_TAILWIND_COLORS = {
+  'tw-zinc-100': '#F4F4F5',
+  'tw-zinc-800': '#27272A',
+  'tw-slate-700': '#334155',
+  'tw-teal-700': '#0F766E',
+  'tw-emerald-700': '#047857',
+  'tw-orange-700': '#C2410C',
+  'tw-rose-800': '#9F1239',
+  'tw-violet-900': '#4C1D95',
+  'tw-indigo-900': '#312E81',
+  'tw-pink-800': '#9D174D',
+  'tw-cyan-700': '#0E7490',
+  'goodparty-red-800': '#70091B',
+  'color-halo-green-700': '#257F68',
+  'color-lavender-900': '#441E9F',
+} as const
+
+// The page behind a letter: 9% of its color on white, the mix the earlier
+// letter colors were picked with.
+const letterTint = (hex: string): string =>
+  '#' +
+  [1, 3, 5]
+    .map((i) =>
+      Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.09 + 255 * 0.91)
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')
+    .toUpperCase()
+
+const letterTheme = (label: string, color: string, tint: string) => ({
+  label,
+  colors: {
+    bg: tint,
+    card: WHITE,
+    header: color,
+    headerText: WHITE,
+    rule: color,
+    band: tint,
+    headline: '#1E1F20',
+    body: '#3E4042',
+    meta: '#595C5F',
+    cta: color,
+    ctaText: WHITE,
+    accent: color,
+    accentText: WHITE,
+    divider: '#E4E4E7',
+  },
+})
 
 export const EMAIL_THEMES = {
   // The default: black text on white with blue links, for an email whose
@@ -142,6 +204,59 @@ export const EMAIL_THEMES = {
       divider: '#E0E6EC',
     },
   },
+  slate: letterTheme('Slate', EMAIL_TAILWIND_COLORS['tw-slate-700'], '#EDEEF0'),
+  burgundy: letterTheme(
+    'Burgundy',
+    EMAIL_TAILWIND_COLORS['goodparty-red-800'],
+    '#F2E9EA',
+  ),
+  pink: letterTheme('Pink', EMAIL_TAILWIND_COLORS['tw-pink-800'], '#F6EAEF'),
+  orange: letterTheme(
+    'Rust orange',
+    EMAIL_TAILWIND_COLORS['tw-orange-700'],
+    '#FAEEE9',
+  ),
+  indigo: letterTheme(
+    'Indigo',
+    EMAIL_TAILWIND_COLORS['tw-indigo-900'],
+    '#ECECF4',
+  ),
+  halo_green: letterTheme(
+    'Halo green',
+    EMAIL_TAILWIND_COLORS['color-halo-green-700'],
+    '#EBF3F1',
+  ),
+  cyan: letterTheme('Cyan', EMAIL_TAILWIND_COLORS['tw-cyan-700'], '#E9F2F5'),
+  lavender: letterTheme(
+    'Lavender',
+    EMAIL_TAILWIND_COLORS['color-lavender-900'],
+    '#EEEBF6',
+  ),
+  graphite: letterTheme(
+    'Neutral',
+    EMAIL_TAILWIND_COLORS['tw-zinc-800'],
+    EMAIL_TAILWIND_COLORS['tw-zinc-100'],
+  ),
+  teal: letterTheme(
+    'Teal',
+    EMAIL_TAILWIND_COLORS['tw-teal-700'],
+    letterTint(EMAIL_TAILWIND_COLORS['tw-teal-700']),
+  ),
+  emerald: letterTheme(
+    'Emerald',
+    EMAIL_TAILWIND_COLORS['tw-emerald-700'],
+    letterTint(EMAIL_TAILWIND_COLORS['tw-emerald-700']),
+  ),
+  cranberry: letterTheme(
+    'Cranberry',
+    EMAIL_TAILWIND_COLORS['tw-rose-800'],
+    letterTint(EMAIL_TAILWIND_COLORS['tw-rose-800']),
+  ),
+  deep_purple: letterTheme(
+    'Deep purple',
+    EMAIL_TAILWIND_COLORS['tw-violet-900'],
+    letterTint(EMAIL_TAILWIND_COLORS['tw-violet-900']),
+  ),
 } as const satisfies Record<string, { label: string; colors: EmailThemeColors }>
 
 export type EmailThemeKey = keyof typeof EMAIL_THEMES
@@ -153,7 +268,47 @@ export const EmailThemeKeySchema = z.enum([
   'warm_sunset',
   'bold_red',
   'cream_and_forest',
+  'slate',
+  'burgundy',
+  'pink',
+  'orange',
+  'indigo',
+  'halo_green',
+  'cyan',
+  'lavender',
+  'graphite',
+  'teal',
+  'emerald',
+  'cranberry',
+  'deep_purple',
 ]) satisfies z.ZodType<EmailThemeKey>
+
+// The themes the original three-preset editor offers. Saved emails may carry
+// any key; this only keeps the shipped picker as it was.
+export const EMAIL_CLASSIC_THEMES = [
+  'neutral',
+  'classic_blue',
+  'fresh_green',
+  'warm_sunset',
+  'bold_red',
+  'cream_and_forest',
+] as const satisfies readonly EmailThemeKey[]
+
+// The template colors of the fixed photo_letter email, in picker order: the
+// palette picked 2026-11-25, each a design token and dark enough for mail
+// clients' dark modes. Saved emails may carry an earlier letter color
+// (graphite, teal, emerald, cranberry, deep_purple); they still render, the
+// picker just no longer offers them.
+export const EMAIL_LETTER_THEMES = [
+  'slate',
+  'burgundy',
+  'pink',
+  'orange',
+  'indigo',
+  'halo_green',
+  'cyan',
+  'lavender',
+] as const satisfies readonly EmailThemeKey[]
 
 export const EMAIL_LAYOUTS = {
   newsletter: {

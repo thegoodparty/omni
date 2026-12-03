@@ -8,7 +8,7 @@ This infrastructure is designed for **scalable AI pipeline processing**:
 - ECS Fargate tasks for message classification, clustering, and analysis
 - Dual trigger modes: HTTP API (via ALB) and S3 file uploads
 - Serverless cost model: Pay only when pipelines run
-- Production-grade monitoring with failure alerts via SNS/Slack
+- Production-grade monitoring with failure alerts via SNS and email
 - Shared infrastructure (ALB, ECR, Route53) across all AI services
 
 ## Shared Resources
@@ -52,8 +52,9 @@ infrastructure/
 ├── modules/                        # Reusable Terraform modules
 │   ├── serve-analyze-fargate/      # ECS Fargate pipeline module
 │   │   ├── main.tf                 # ECS cluster, task definition, Lambda trigger
-│   │   ├── lambda-trigger/         # TypeScript Lambda for ALB/S3 triggers
-│   │   └── slack-notifier/         # Lambda for Slack failure alerts
+│   │   └── lambda-trigger/         # TypeScript Lambda for ALB/S3 triggers
+│   ├── swarm-alert-forwarder/      # Lambda forwarding prod failure topics to the
+│   │                              #   Delegate swarm webhook (standard-webhooks)
 │   ├── alb/                        # Application Load Balancer module
 │   │   ├── main.tf
 │   │   ├── variables.tf
@@ -62,13 +63,6 @@ infrastructure/
 │       ├── main.tf
 │       ├── variables.tf
 │       └── outputs.tf
-│
-├── shared/                         # Shared resources (deploy once)
-│   ├── ecr/                        # Docker image repository
-│   │   ├── main.tf                 # ECR repository + lifecycle policy
-│   │   └── README.md               # ECR documentation
-│   └── slack-notifier/             # Shared Slack notifier Lambda
-│       └── main.tf                 # Lambda for failure alerts
 │
 ├── deploy.sh                       # Deployment script
 └── README.md                       # This file
@@ -112,7 +106,8 @@ Application Load Balancer              S3 Notification
                        ↓
           EventBridge monitors task
                        ↓
-        Failure alerts → SNS → Slack
+     Failure alerts → SNS → email, and (prod) the
+                 swarm alert forwarder
 ```
 
 **Current Services:**
@@ -127,13 +122,14 @@ Application Load Balancer              S3 Notification
 - **ECR Repository**: Docker images for all AI projects (`gp-ai-projects`)
 - **Application Load Balancer**: HTTPS endpoint with x-api-key auth
 - **Route53**: DNS records (ai-dev.goodparty.org, ai.goodparty.org)
-- **Slack Notifier**: Failure alert Lambda (shared across environments)
 
 **Per-Environment Resources:**
 - **ECS Cluster**: Fargate cluster for pipeline tasks
 - **S3 Bucket**: Input/output data storage
 - **Lambda Trigger**: Handles ALB and S3 events
 - **SNS Topic**: Pipeline failure notifications
+- **Swarm Alert Forwarder** (prod only): Lambda that posts those failures to the
+  Delegate swarm webhook, so the swarm triages them as bugs
 - **EventBridge Rules**: Task failure monitoring
 - **IAM Roles**: ECS execution and task roles
 - **Security Groups**: ECS task network access
@@ -465,7 +461,6 @@ AWS_PROFILE=work terraform apply  # ECS cluster/S3/SNS/EventBridge
 ### Failure Monitoring (Configured)
 - **EventBridge Rule**: Captures ECS task failures (exit code ≠ 0)
 - **SNS Topic**: `serve-analyze-pipeline-failures-{env}`
-- **Slack Notifier**: Optional Lambda for Slack alerts
 - **Email Alerts**: Configurable email notifications
 - **CloudWatch Alarm**: High failure rate (>3 tasks in 5 minutes)
 
@@ -478,7 +473,7 @@ AWS_PROFILE=work terraform apply  # ECS cluster/S3/SNS/EventBridge
 For detailed monitoring setup, see:
 - `infrastructure/modules/serve-analyze-fargate/FAILURE_MONITORING.md`
 - `infrastructure/modules/serve-analyze-fargate/MONITORING_SUMMARY.md`
-- `infrastructure/modules/serve-analyze-fargate/SLACK_SETUP.md`
+- `infrastructure/modules/swarm-alert-forwarder/README.md`
 
 ## Security
 
@@ -533,7 +528,6 @@ For detailed monitoring setup, see:
 **No failure notifications:**
 - Confirm SNS subscription
 - Check EventBridge rule configuration
-- Verify Slack webhook URL (if using Slack)
 
 ### Useful Commands
 
@@ -591,7 +585,6 @@ aws s3 cp test.csv s3://serve-analyze-data-dev/input/test-$(date +%s).csv --prof
 ### Documentation
 - ✅ **FAILURE_MONITORING.md**: Complete failure detection and recovery guide
 - ✅ **MONITORING_SUMMARY.md**: Quick reference for monitoring
-- ✅ **SLACK_SETUP.md**: Slack integration for failure alerts
 - ✅ **S3_TRIGGER_DEPLOYMENT.md**: S3 event trigger deployment guide
 - ✅ **USAGE.md**: End-to-end usage examples
 - ✅ **ENVIRONMENTS.md**: Environment comparison and deployment flow

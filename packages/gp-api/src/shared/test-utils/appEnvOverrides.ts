@@ -1,12 +1,15 @@
 import { beforeEach, onTestFinished } from 'vitest'
+import type { MockedVendor } from '@/shared/util/appEnvironment.util'
 
 export type AppEnvOverrides = {
   IS_NON_PROD_DEPLOY?: boolean
   VENDOR_MODE?: 'live' | 'mock'
   VENDOR_CRONS_ENABLED?: boolean
+  LIVE_VENDORS?: ReadonlySet<MockedVendor>
   APP_ROOT?: string
   WEBAPP_ROOT?: string
   MAX_RESOLVED_ID_SET_SIZE?: number
+  SENDER_PROFILE_TIMEOUT_MS?: number
 }
 
 // The appEnvironment.util constants are evaluated once at import, so a test

@@ -29,9 +29,20 @@ import {
   completeFreePurchase,
 } from 'app/dashboard/purchase/utils/purchaseFetch.utils'
 import { Spinner } from '@styleguide'
+import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import { FREE_TEXTS_OFFER } from 'app/dashboard/outreach/constants'
+import {
+  creditLines,
+  creditRowLabel,
+  useOutreachCredit,
+} from 'app/dashboard/outreach/util/outreachCredit'
+import {
+  formatOutreachCost,
+  outreachCostCents,
+} from 'app/dashboard/outreach/util/outreachPricing'
 import { PURCHASE_TYPES } from 'helpers/purchaseTypes'
 import { z } from 'zod'
+import type { FlowShellCta } from '../OutreachFlowShell'
 import { Intro } from '../social/Intro'
 import { SMS_GREETING_PREVIEW, withSampleFirstName } from './smsCompose.util'
 
@@ -44,7 +55,14 @@ const purchaseErrorSchema = z.object({
 
 // The checkout-session endpoint returns amount in DOLLARS
 // (stripe.service.ts divides amount_total by 100).
-const money = (dollars: number): string => dollars.toFixed(2)
+const money = (dollars: number): string =>
+  dollars.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
+
+// The pay form's id, so the shell footer's Pay button can submit it.
+const PAY_FORM_ID = 'sms-review-pay-form'
 
 // What the follow-up is for, in the official's words: no draws or models.
 export const FOLLOW_UP_NOTE =
@@ -125,7 +143,13 @@ interface SmsReviewStepProps {
   readOnlySummary?: boolean
   // paid=false on the free-texts redemption path — the success screen only
   // fetches a Stripe receipt for a real charge.
-  onComplete: (paid: boolean) => Promise<void>
+  // held: the card was authorized for a hold that captures when it sends,
+  // so nothing was charged at payment.
+  onComplete: (paid: boolean, held?: boolean) => Promise<void>
+  // Win with per-campaign pricing: the flow shell's footer carries the primary
+  // button (Schedule outreach / Complete purchase), so this step reports it
+  // up and drops its own. Without it the button stays in the body.
+  onFooterCtaChange?: (cta: FlowShellCta | null) => void
 }
 
 export const SmsReviewStep = ({
@@ -155,6 +179,7 @@ export const SmsReviewStep = ({
   onRetryBuild,
   readOnlySummary = false,
   onComplete,
+  onFooterCtaChange,
 }: SmsReviewStepProps) => {
   const [campaign] = useCampaign()
   const { checkoutSession, error, setError, fetchClientSecret } =
@@ -172,10 +197,12 @@ export const SmsReviewStep = ({
   // purchase-error card read as "Failed to initialize purchase" and forced a
   // Back that minted a new draft and session (Dujuan Thomas, 2026-10-06).
   const [cardError, setCardError] = useState<string | null>(null)
+  const [paySubmitting, setPaySubmitting] = useState(false)
   const isRedeemingRef = useRef(false)
   const hasFetchedSession = useRef(false)
 
   const hasFreeTextsOffer = Boolean(campaign?.hasFreeTextsOffer)
+  const { enabled: planPricingEnabled } = useWinPerCampaignPricingFlag()
   // A send the offer fully covers is never a hold: gp-api prices it $0, and
   // the flow waits for the built list before it opens checkout for one.
   const isFree =
@@ -183,19 +210,40 @@ export const SmsReviewStep = ({
     (hasFreeTextsOffer &&
       contactCount !== null &&
       contactCount <= FREE_TEXTS_OFFER.COUNT)
-  const freeTextsDollars =
-    hasFreeTextsOffer && contactCount !== null
+  // The Nov 23 review: one wording and one credit row whether or not the send
+  // is free. A campaign on the free-texts offer, Serve and the build-mode
+  // summary keep theirs.
+  const pricingReview =
+    planPricingEnabled && !isServe && !hasFreeTextsOffer && !readOnlySummary
+  const footerMode = pricingReview && Boolean(onFooterCtaChange)
+  const credit = useOutreachCredit()
+  const costCents =
+    contactCount === null
+      ? null
+      : outreachCostCents(contactCount, pricePerContact)
+  const lines =
+    credit.active && !isServe && costCents !== null
+      ? creditLines(costCents, credit.balanceCents)
+      : null
+  const freeTextsDollars = lines
+    ? lines.creditCents / 100
+    : hasFreeTextsOffer && contactCount !== null
       ? Math.min(contactCount, FREE_TEXTS_OFFER.COUNT) * pricePerContact
       : 0
   const stripeDollars = liveTotalDollars ?? checkoutSession?.amount ?? 0
-  // An immediate charge already has the free texts off its amount. A hold
-  // does not, so the total takes them off here the way capture will.
+  // An immediate charge already has the free texts or credit off its amount.
+  // A hold does not, so the total takes them off here the way capture will.
+  // A remainder under the Stripe minimum is forgiven, as it is on the
+  // immediate path.
+  const heldRemainderDollars = Math.max(
+    0,
+    stripeDollars - (checkoutSession?.isHold ? freeTextsDollars : 0),
+  )
   const totalDollars = isFree
     ? 0
-    : Math.max(
-        0,
-        stripeDollars - (checkoutSession?.isHold ? freeTextsDollars : 0),
-      )
+    : lines && checkoutSession?.isHold && heldRemainderDollars < 0.5
+      ? 0
+      : heldRemainderDollars
   // The card is authorized for the hold, not the total, until capture.
   const showsLargerHold =
     Boolean(checkoutSession?.isHold) && stripeDollars > totalDollars
@@ -209,9 +257,11 @@ export const SmsReviewStep = ({
   const summaryDollars =
     contactCount === null
       ? null
-      : isFree
-        ? 0
-        : contactCount * pricePerContact - freeTextsDollars
+      : lines
+        ? lines.totalCents / 100
+        : isFree
+          ? 0
+          : contactCount * pricePerContact - freeTextsDollars
 
   useEffect(() => {
     if (readOnlySummary || !outreachId || hasFetchedSession.current) return
@@ -267,25 +317,175 @@ export const SmsReviewStep = ({
       setPayError(true)
       throw new Error('Failed to complete purchase')
     }
-    await onComplete(true)
+    await onComplete(true, Boolean(checkoutSession?.isHold))
   }
 
+  // What the footer button does, from the same states the body walks below.
+  const footerAction: 'free' | 'pay' | null =
+    readOnlySummary ||
+    buildFailed ||
+    prepareError ||
+    preparing ||
+    !outreachId ||
+    (!isFree && !checkoutSession && !error) ||
+    payError ||
+    sessionError
+      ? null
+      : isFree
+        ? 'free'
+        : 'pay'
+  // The footer's onClick is stable: it reads the latest handler from here.
+  const completeFreeRef = useRef(handleFreeComplete)
+  useEffect(() => {
+    completeFreeRef.current = handleFreeComplete
+  })
+  useEffect(() => {
+    if (!footerMode || !onFooterCtaChange) return
+    onFooterCtaChange(
+      footerAction === 'free'
+        ? {
+            label: 'Schedule outreach',
+            onClick: () => {
+              void completeFreeRef.current()
+            },
+            disabled: isRedeeming,
+            loading: isRedeeming,
+          }
+        : footerAction === 'pay'
+          ? {
+              label: 'Complete purchase',
+              onClick: () => {
+                const form = document.getElementById(PAY_FORM_ID)
+                if (form instanceof HTMLFormElement) form.requestSubmit()
+              },
+              loading: paySubmitting,
+            }
+          : null,
+    )
+    return () => onFooterCtaChange(null)
+  }, [footerMode, footerAction, isRedeeming, paySubmitting, onFooterCtaChange])
+
+  const payBlock = readOnlySummary ? null : buildFailed ? (
+    <Card className="items-start gap-3 border-destructive p-4">
+      <p className="text-sm text-foreground">
+        We couldn&apos;t prepare this audience. Try again.
+      </p>
+      <Button
+        type="button"
+        variant="outline"
+        onClick={onRetryBuild}
+        disabled={retryingBuild}
+        loading={retryingBuild}
+      >
+        Try again
+      </Button>
+    </Card>
+  ) : prepareError ? (
+    <Card className="items-start gap-3 border-destructive p-4">
+      <p className="text-sm text-foreground">
+        We couldn&apos;t set up your purchase. Go back a step and try again.
+      </p>
+      {prepareErrorMessage && (
+        <p className="text-sm text-muted-foreground">{prepareErrorMessage}</p>
+      )}
+    </Card>
+  ) : preparing ||
+    !outreachId ||
+    // The paid card and its "$X due today" note render only once the
+    // session amount is known — mounting earlier flashed "$0.00 due
+    // today" while Stripe loaded.
+    (!isFree && !checkoutSession && !error) ? (
+    <div className="flex justify-center py-6">
+      <Spinner />
+    </div>
+  ) : payError || sessionError ? (
+    <PurchaseError
+      serverError={
+        payErrorMessage ?? (sessionError ? error : null) ?? undefined
+      }
+    />
+  ) : isFree ? (
+    footerMode ? null : (
+      <Button
+        type="button"
+        size="large"
+        className="w-full"
+        onClick={handleFreeComplete}
+        disabled={isRedeeming}
+        loading={isRedeeming}
+      >
+        {pricingReview
+          ? 'Schedule outreach'
+          : (copy?.scheduleAction ?? 'Schedule text')}
+      </Button>
+    )
+  ) : (
+    <>
+      <Card className="gap-3 p-4">
+        <p className="font-medium text-foreground">Payment details</p>
+        <CheckoutPayment
+          onPaymentSuccess={handlePaidComplete}
+          onPaymentError={setCardError}
+          onTotalChange={setLiveTotalDollars}
+          walletsAndAccordion={planPricingEnabled}
+          {...(footerMode && {
+            formId: PAY_FORM_ID,
+            hideSubmit: true,
+            onSubmittingChange: setPaySubmitting,
+          })}
+        />
+      </Card>
+      {inlineCardError && (
+        <Alert
+          variant="destructive"
+          icon={<CircleAlertIcon className="size-4" />}
+        >
+          <AlertTitle>Your payment didn&apos;t go through</AlertTitle>
+          <AlertDescription>{inlineCardError}</AlertDescription>
+        </Alert>
+      )}
+      {!pricingReview && (
+        <Alert variant="info" icon={<InfoIcon className="size-4" />}>
+          <AlertTitle>
+            {priceIsCeiling
+              ? `Up to $${money(totalDollars)}`
+              : `$${money(totalDollars)} due today`}
+          </AlertTitle>
+          <AlertDescription>
+            <p>
+              {priceIsCeiling
+                ? 'Charged for your reachable list, up to this amount. Your Pro subscription is billed separately.'
+                : (copy?.chargeNote ??
+                  'One-time charge for this text. Your Pro subscription is billed separately.')}
+            </p>
+            {showsLargerHold && (
+              <p>{`Your bank may show a temporary hold of $${money(stripeDollars)}.`}</p>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+    </>
+  )
   return (
     <div className="space-y-6">
       <Intro
         title={
           readOnlySummary
             ? 'Review and verify'
-            : (copy?.title ?? (isFree ? 'Review and send' : 'Review & pay'))
+            : pricingReview
+              ? 'Review and pay'
+              : (copy?.title ?? (isFree ? 'Review and send' : 'Review & pay'))
         }
         body={
           readOnlySummary
-            ? 'Review your campaign details, then verify your campaign so this can send.'
-            : isFree
-              ? (copy?.freeBody ??
-                'Review your campaign details and schedule your send.')
-              : (copy?.paidBody ??
-                'Review your campaign details and complete your payment.')
+            ? 'Review your text, then verify your campaign so it can send.'
+            : pricingReview
+              ? 'Review your details and pay.'
+              : isFree
+                ? (copy?.freeBody ??
+                  'Review your text details and schedule your send.')
+                : (copy?.paidBody ??
+                  'Review your text details and complete your payment.')
         }
       />
 
@@ -370,11 +570,33 @@ export const SmsReviewStep = ({
               <dt className="text-muted-foreground">Price per outreach</dt>
               <dd className="text-foreground">${pricePerContact.toFixed(3)}</dd>
             </div>
+            {lines && costCents !== null && (
+              <>
+                <div className="flex justify-between gap-4">
+                  <dt className="text-muted-foreground">Cost</dt>
+                  <dd className="text-foreground">
+                    {formatOutreachCost(costCents)}
+                  </dd>
+                </div>
+                {lines.creditCents > 0 && (
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-muted-foreground">
+                      {creditRowLabel(lines.leftCents)}
+                    </dt>
+                    <dd className="text-foreground">
+                      {`\u2212${formatOutreachCost(lines.creditCents)}`}
+                    </dd>
+                  </div>
+                )}
+              </>
+            )}
             {hasFreeTextsOffer && (
               <div className="flex items-center justify-between gap-4 pt-1 text-sm font-medium text-link">
                 <span className="flex items-center gap-2">
                   <GiftIcon className="size-4" />
-                  {FREE_TEXTS_OFFER.COUNT.toLocaleString()} free texts included
+                  {planPricingEnabled
+                    ? 'Outreach credit applied'
+                    : `${FREE_TEXTS_OFFER.COUNT.toLocaleString()} free texts included`}
                 </span>
                 {freeTextsDollars > 0 && (
                   <span>{`\u2212$${money(freeTextsDollars)}`}</span>
@@ -394,6 +616,8 @@ export const SmsReviewStep = ({
             {readOnlySummary ? (
               summaryDollars !== null && summaryDollars > 0 ? (
                 `$${money(summaryDollars)}`
+              ) : lines ? (
+                '$0.00'
               ) : (
                 'Free'
               )
@@ -402,13 +626,19 @@ export const SmsReviewStep = ({
             ) : preparing || (!isFree && !checkoutSession) ? (
               <Loader2Icon className="size-4 animate-spin" />
             ) : isFree ? (
-              'Free'
+              lines ? (
+                '$0.00'
+              ) : (
+                'Free'
+              )
             ) : (
               `$${money(totalDollars)}`
             )}
           </span>
         </div>
       </Card>
+
+      {pricingReview && payBlock}
 
       <Button
         type="button"
@@ -459,97 +689,7 @@ export const SmsReviewStep = ({
         </p>
       )}
 
-      {readOnlySummary ? null : buildFailed ? (
-        <Card className="items-start gap-3 border-destructive p-4">
-          <p className="text-sm text-foreground">
-            We couldn&apos;t prepare this audience. Try again.
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onRetryBuild}
-            disabled={retryingBuild}
-            loading={retryingBuild}
-          >
-            Try again
-          </Button>
-        </Card>
-      ) : prepareError ? (
-        <Card className="items-start gap-3 border-destructive p-4">
-          <p className="text-sm text-foreground">
-            We couldn&apos;t set up your purchase. Go back a step and try again.
-          </p>
-          {prepareErrorMessage && (
-            <p className="text-sm text-muted-foreground">
-              {prepareErrorMessage}
-            </p>
-          )}
-        </Card>
-      ) : preparing ||
-        !outreachId ||
-        // The paid card and its "$X due today" note render only once the
-        // session amount is known — mounting earlier flashed "$0.00 due
-        // today" while Stripe loaded.
-        (!isFree && !checkoutSession && !error) ? (
-        <div className="flex justify-center py-6">
-          <Spinner />
-        </div>
-      ) : payError || sessionError ? (
-        <PurchaseError
-          serverError={
-            payErrorMessage ?? (sessionError ? error : null) ?? undefined
-          }
-        />
-      ) : isFree ? (
-        <Button
-          type="button"
-          size="large"
-          className="w-full"
-          onClick={handleFreeComplete}
-          disabled={isRedeeming}
-          loading={isRedeeming}
-        >
-          {copy?.scheduleAction ?? 'Schedule campaign'}
-        </Button>
-      ) : (
-        <>
-          <Card className="gap-3 p-4">
-            <p className="font-medium text-foreground">Payment details</p>
-            <CheckoutPayment
-              onPaymentSuccess={handlePaidComplete}
-              onPaymentError={setCardError}
-              onTotalChange={setLiveTotalDollars}
-            />
-          </Card>
-          {inlineCardError && (
-            <Alert
-              variant="destructive"
-              icon={<CircleAlertIcon className="size-4" />}
-            >
-              <AlertTitle>Your payment didn&apos;t go through</AlertTitle>
-              <AlertDescription>{inlineCardError}</AlertDescription>
-            </Alert>
-          )}
-          <Alert variant="info" icon={<InfoIcon className="size-4" />}>
-            <AlertTitle>
-              {priceIsCeiling
-                ? `Up to $${money(totalDollars)}`
-                : `$${money(totalDollars)} due today`}
-            </AlertTitle>
-            <AlertDescription>
-              <p>
-                {priceIsCeiling
-                  ? 'Charged for your reachable list, up to this amount. Your Pro subscription is billed separately.'
-                  : (copy?.chargeNote ??
-                    'One-time charge for this campaign. Your Pro subscription is billed separately.')}
-              </p>
-              {showsLargerHold && (
-                <p>{`Your bank may show a temporary hold of $${money(stripeDollars)}.`}</p>
-              )}
-            </AlertDescription>
-          </Alert>
-        </>
-      )}
+      {!pricingReview && payBlock}
     </div>
   )
 }

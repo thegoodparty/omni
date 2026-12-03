@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { HttpStatus } from '@nestjs/common'
-import { addDays, subDays } from 'date-fns'
+import {
+  addDays,
+  format,
+  isWeekend,
+  nextMonday,
+  nextSaturday,
+  parseISO,
+  subDays,
+} from 'date-fns'
+import { formatInTimeZone } from 'date-fns-tz'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   CIVIC_PANEL_JOIN_LINE,
@@ -42,6 +51,7 @@ const PATH = '/v1/contacts/civic-panel/managed'
 
 const INVITE = `Hi, it's Mayor Lee. I want to hear from you before I decide.\n\n${CIVIC_PANEL_JOIN_LINE}\n\nReply STOP to opt out.`
 const CONSENT = '2026-10-22'
+const DAY = 'yyyy-MM-dd'
 
 const seedOrg = async (prefix: 'eo' | 'campaign' = 'eo') => {
   const slug = `${prefix}-managed-panel-${randomUUID()}`
@@ -302,9 +312,12 @@ describe('POST /v1/contacts/civic-panel/managed', () => {
     const first = await approve(slug)
     await service.prisma.managedCivicPanel.update({
       where: { organizationSlug: slug },
-      data: { freeTextsUsed: 4000 },
+      data: {
+        freeTextsUsed: 4000,
+        status: ManagedCivicPanelStatus.stopped,
+        stoppedAt: new Date(),
+      },
     })
-    await act(slug, 'stop')
     const newInvite = `Another invite.\n\n${CIVIC_PANEL_JOIN_LINE}\n\nReply STOP to opt out.`
 
     const res = await approve(slug, {
@@ -411,6 +424,50 @@ describe('POST /v1/contacts/civic-panel/managed', () => {
     expect(noConsent.status).toBe(HttpStatus.BAD_REQUEST)
   })
 
+  describe('with a chosen first send date', () => {
+    // Days counted from today in Pacific, the day gp-api schedules against.
+    const pacificDay = (days: number) =>
+      addDays(
+        parseISO(formatInTimeZone(new Date(), 'America/Los_Angeles', DAY)),
+        days,
+      )
+    const weekdayFrom = (days: number) => {
+      const day = pacificDay(days)
+      return format(isWeekend(day) ? nextMonday(day) : day, DAY)
+    }
+    const withDate = (firstSendDate: string) => ({
+      inviteMessage: INVITE,
+      consentVersion: CONSENT,
+      firstSendDate,
+    })
+
+    it('starts the first invites on it, as early as tomorrow', async () => {
+      const slug = await seedOrg()
+      const firstSendDate = weekdayFrom(1)
+
+      const res = await approve(slug, withDate(firstSendDate))
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(res.data.panel?.progress.firstSendDate).toBe(firstSendDate)
+      const row = await service.prisma.managedCivicPanel.findUniqueOrThrow({
+        where: { organizationSlug: slug },
+      })
+      expect(row.firstSendDate).toBe(firstSendDate)
+    })
+
+    it('400s today, a weekend day, or more than 30 days out', async () => {
+      const today = format(pacificDay(0), DAY)
+      const weekend = format(nextSaturday(pacificDay(0)), DAY)
+      const tooFar = format(pacificDay(31), DAY)
+
+      for (const firstSendDate of [today, weekend, tooFar, '2026-02-30']) {
+        const slug = await seedOrg()
+        const res = await approve(slug, withDate(firstSendDate))
+        expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+      }
+    })
+  })
+
   it('400s for a campaign', async () => {
     const slug = await seedOrg('campaign')
 
@@ -422,10 +479,6 @@ describe('PATCH /v1/contacts/civic-panel/managed', () => {
   const VALID: [ManagedCivicPanelStatus, string, ManagedCivicPanelStatus][] = [
     ['building', 'pause', 'paused'],
     ['paused', 'resume', 'building'],
-    ['building', 'stop', 'stopped'],
-    ['paused', 'stop', 'stopped'],
-    ['ready', 'stop', 'stopped'],
-    ['exhausted', 'stop', 'stopped'],
   ]
 
   it.each(VALID)('moves %s on %s to %s', async (from, action, to) => {
@@ -448,7 +501,6 @@ describe('PATCH /v1/contacts/civic-panel/managed', () => {
     ['exhausted', 'pause'],
     ['exhausted', 'resume'],
     ['stopped', 'resume'],
-    ['stopped', 'stop'],
   ]
 
   it.each(INVALID)(
@@ -476,13 +528,12 @@ describe('PATCH /v1/contacts/civic-panel/managed', () => {
     expect(resumed.data.panel?.pausedAt).toBeNull()
   })
 
-  it('stamps stoppedAt on stop', async () => {
+  it('400s stop and leaves the panel building', async () => {
     const slug = await seedOrg()
     await approve(slug)
 
-    const res = await act(slug, 'stop')
-
-    expect(res.data.panel?.stoppedAt).not.toBeNull()
+    expect((await act(slug, 'stop')).status).toBe(HttpStatus.BAD_REQUEST)
+    expect((await get(slug)).data.panel?.status).toBe('building')
   })
 
   it('404s with no enrollment', async () => {
@@ -506,7 +557,7 @@ describe('managed civic panel org scoping', () => {
     await approve(sibling)
 
     expect((await get(mine)).data).toEqual({ panel: null })
-    expect((await act(mine, 'stop')).status).toBe(HttpStatus.NOT_FOUND)
+    expect((await act(mine, 'pause')).status).toBe(HttpStatus.NOT_FOUND)
     expect((await get(sibling)).data.panel?.status).toBe('building')
   })
 
@@ -530,7 +581,7 @@ describe('managed civic panel org scoping', () => {
     })
 
     expect((await get(theirs)).status).toBe(HttpStatus.NOT_FOUND)
-    expect((await act(theirs, 'stop')).status).toBe(HttpStatus.NOT_FOUND)
+    expect((await act(theirs, 'pause')).status).toBe(HttpStatus.NOT_FOUND)
     expect((await approve(theirs)).status).toBe(HttpStatus.NOT_FOUND)
     const row = await service.prisma.managedCivicPanel.findUniqueOrThrow({
       where: { organizationSlug: theirs },
@@ -577,7 +628,7 @@ describe('census tract names on approval', () => {
     expect(fill.mock.calls[0]?.[1]).toEqual(tracts)
 
     await approve(slug)
-    await act(slug, 'stop')
+    await setStatus(slug, ManagedCivicPanelStatus.stopped)
     expect(fill).toHaveBeenCalledTimes(1)
     await approve(slug)
     await vi.waitFor(() => expect(fill).toHaveBeenCalledTimes(2))
@@ -646,12 +697,12 @@ describe('managed civic panel analytics', () => {
     const track = spyTrack()
     const slug = await seedOffice()
     await approve(slug)
-    await act(slug, 'stop')
+    await setStatus(slug, ManagedCivicPanelStatus.stopped)
 
     await approve(slug)
 
     // Every event is fire-and-forget, so wait for each rather than clearing
-    // the spy between requests: a late one from the stop would land after.
+    // the spy between requests: a late one from the first would land after.
     await vi.waitFor(() =>
       expect(tracked(track, EVENTS.Contacts.CivicPanelInviteApproved)).toEqual(
         expect.arrayContaining([
@@ -663,7 +714,6 @@ describe('managed civic panel analytics', () => {
     await vi.waitFor(() =>
       expect(tracked(track, EVENTS.Contacts.CivicPanelStatusChanged)).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ from: 'building', to: 'stopped' }),
           expect.objectContaining({
             from: 'stopped',
             to: 'building',

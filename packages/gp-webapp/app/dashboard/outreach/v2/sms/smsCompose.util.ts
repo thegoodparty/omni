@@ -7,6 +7,7 @@ import {
   checkSmsStandards,
   CIVIC_PANEL_JOIN_LINE,
   findCivicPanelJoinLine,
+  SMS_IMAGE_MAX_BYTES,
   SMS_PURPOSE_VALUES,
 } from '@goodparty_org/contracts'
 import { SOCIAL_PURPOSE_LABELS } from '../socialPurposes'
@@ -535,7 +536,9 @@ export const withOptOutUnderLastLine = (script: string): string =>
 // The draft body, greeting included. `office` has been through
 // `grammarizeOfficeName` ("Maplewood City Council Member"), and `place` is
 // the city or district as the civic panel copy names it ("Maplewood"). It
-// never names the civic panel: residents only hear what joining means.
+// never names the civic panel: residents only hear what joining means. It is
+// two paragraphs because the text is sent as written, and staff found a
+// single block hard to skim (91081, 2026-11-18).
 export const managedInviteDraft = ({
   name,
   office,
@@ -548,7 +551,7 @@ export const managedInviteDraft = ({
   `Hi {{first_name}}, this is ${name || SERVE_SMS_IDENTIFICATION_FALLBACK.name}, ` +
   `your ${office || SERVE_SMS_IDENTIFICATION_FALLBACK.office}. I want to hear ` +
   `from people across ${place ?? 'our community'}, not just those who come to ` +
-  "meetings, so I'm inviting a group of residents to share their views. " +
+  "meetings, so I'm inviting a group of residents to share their views.\n\n" +
   "I'll text you about once a month to ask what you think. Replies only " +
   'come to me.'
 
@@ -609,7 +612,7 @@ export const addIdentificationBack = (
   return `${greeting} ${intro}${rest ? ` ${rest}` : ''}`
 }
 
-export const IMAGE_MAX_BYTES = 500000
+export const IMAGE_MAX_BYTES = SMS_IMAGE_MAX_BYTES
 export const IMAGE_ACCEPT = 'image/jpeg,image/png,image/gif'
 
 const PROFILE_PHOTO_MAX_EDGE = 1024
@@ -634,8 +637,58 @@ export const inMemoryCopy = (file: File): Promise<File> =>
     reader.readAsArrayBuffer(file)
   })
 
+// Every phone photo is 2 to 5 MB and a Mac screenshot is around 1 MB, several
+// times the 745 KB an MMS attachment allows, so an image over the cap is
+// redrawn to fit rather than refused. Unlike the profile photo below, the
+// long edge is kept generous: the compose step crops a 2:1 window out of it,
+// and the cut is read from these pixels.
+const SMS_IMAGE_MAX_EDGE = 1600
+const SMS_IMAGE_SCALES = [1, 0.75, 0.5]
+const SMS_IMAGE_QUALITIES = [0.9, 0.75, 0.5]
+
+// Null only when even the smallest redraw is over the cap; an image the
+// browser cannot decode rejects, so the caller can tell "too big" from
+// "unreadable". `from-image` because a phone photo carries its rotation in
+// EXIF, and a JPEG drawn sideways would bake it in.
+export const compressImageToSmsCap = async (
+  file: File,
+): Promise<File | null> => {
+  const bitmap = await createImageBitmap(file, {
+    imageOrientation: 'from-image',
+  })
+  try {
+    const edge = Math.max(bitmap.width, bitmap.height)
+    if (edge <= 0) return null
+    const base = Math.min(SMS_IMAGE_MAX_EDGE, edge)
+    for (const scale of SMS_IMAGE_SCALES) {
+      const ratio = (base * scale) / edge
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(bitmap.width * ratio))
+      canvas.height = Math.max(1, Math.round(bitmap.height * ratio))
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return null
+      // JPEG has no transparency: a PNG logo fills white, not black.
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+      for (const quality of SMS_IMAGE_QUALITIES) {
+        const blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob(resolve, 'image/jpeg', quality),
+        )
+        if (blob && blob.size <= IMAGE_MAX_BYTES) {
+          const name = file.name.replace(/\.[^.]+$/, '') || 'image'
+          return new File([blob], `${name}.jpeg`, { type: 'image/jpeg' })
+        }
+      }
+    }
+    return null
+  } finally {
+    bitmap.close()
+  }
+}
+
 // The profile photo the SMS image starts from. Avatars are stored at up to
-// 5 MB, ten times what an MMS attachment allows, so anything over the cap or
+// 5 MB, several times what an MMS attachment allows, so anything over the cap or
 // in another format is redrawn as a JPEG. Null on any failure: the dropzone
 // is still there, so a missing prefill only costs the candidate one upload.
 export const profilePhotoFile = async (url: string): Promise<File | null> => {

@@ -38,9 +38,11 @@ import type {
   TestModeElectionPreset,
   TestModeTermPreset,
   TestModeTenDlcPreset,
+  TestModeCivicPanelPreset,
   TestModeActiveOrganization,
   TestModeOrganization,
 } from '@goodparty_org/contracts'
+import { TEST_MODE_CIVIC_PANEL_PRESET_VALUES } from '@goodparty_org/contracts'
 import type { Race } from 'app/onboarding/[slug]/[step]/components/ballotOffices/types'
 
 const isZipValid = (zip: string) => /^\d{5}$/.test(zip)
@@ -51,7 +53,10 @@ interface Props {
 }
 
 export function TestModeSheet({ open, onOpenChange }: Props) {
-  const { query, createMutation, applyMutation, deleteMutation } = useTestMode()
+  // The sheet stays mounted while closed, so read the state only once it opens.
+  const { query, createMutation, applyMutation, deleteMutation } = useTestMode({
+    enabled: open,
+  })
   const [type, setType] = useState<TestModeOrganizationType>('campaign')
 
   // Race form state
@@ -66,6 +71,7 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
   const [election, setElection] = useState<TestModeElectionPreset>('in_8_weeks')
   const [tenDlc, setTenDlc] = useState<TestModeTenDlcPreset>('none')
   const [term, setTerm] = useState<TestModeTermPreset>('active')
+  const [civicPanel, setCivicPanel] = useState<TestModeCivicPanelPreset>('none')
 
   // Delete confirm state
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
@@ -86,7 +92,16 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
   const activeOrg = useOrganization()
   const setSelectedSlug = useSetOrganizationSlug()
 
+  // React Query keeps a mutation's isError until that same mutation runs
+  // again, so clear the others or an old failure masks the new one.
+  const resetMutations = () => {
+    createMutation.reset()
+    applyMutation.reset()
+    deleteMutation.reset()
+  }
+
   const handleCreate = () => {
+    resetMutations()
     if (type === 'campaign') {
       createMutation.mutate({
         type: 'campaign',
@@ -102,6 +117,7 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
         race: { zip: submittedZip, office: selectedOffice },
         onboarding,
         term,
+        civicPanel,
       })
     }
   }
@@ -112,6 +128,14 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
 
   const testOrgs = query.data?.organizations ?? []
   const activeTestOrg = query.data?.active ?? null
+
+  const mutationError = createMutation.isError
+    ? 'Could not create the test organization.'
+    : applyMutation.isError
+      ? 'Could not apply that preset.'
+      : deleteMutation.isError
+        ? 'Could not delete the test organization.'
+        : null
 
   return (
     <>
@@ -330,6 +354,29 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
                       </SelectContent>
                     </Select>
                   </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs text-muted-foreground">
+                      Civic panel
+                    </label>
+                    <Select
+                      value={civicPanel}
+                      onValueChange={(v) =>
+                        setCivicPanel(v as TestModeCivicPanelPreset)
+                      }
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {TEST_MODE_CIVIC_PANEL_PRESET_VALUES.map((preset) => (
+                          <SelectItem key={preset} value={preset}>
+                            {preset}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </>
               )}
 
@@ -342,8 +389,19 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
               </Button>
             </section>
 
+            {mutationError && (
+              <p role="alert" className="text-sm text-destructive">
+                {mutationError}
+              </p>
+            )}
+
             {/* Org list */}
-            {testOrgs.length > 0 && (
+            {query.isError ? (
+              <p role="alert" className="text-sm text-destructive">
+                Could not load your test organizations. Reload the page to try
+                again.
+              </p>
+            ) : testOrgs.length > 0 ? (
               <section className="space-y-4">
                 <h2 className="text-sm font-semibold">
                   Your test organizations
@@ -358,14 +416,17 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
                       onSwitch={() => {
                         setSelectedSlug(org.slug)
                       }}
-                      onApply={(req) => applyMutation.mutate(req)}
+                      onApply={(req) => {
+                        resetMutations()
+                        applyMutation.mutate(req)
+                      }}
                       onDeleteRequest={() => setDeleteTarget(org.slug)}
                       isApplying={applyMutation.isPending}
                     />
                   ))}
                 </div>
               </section>
-            )}
+            ) : null}
           </SheetBody>
         </SheetContent>
       </Sheet>
@@ -391,6 +452,7 @@ export function TestModeSheet({ open, onOpenChange }: Props) {
             <AlertDialogAction
               onClick={() => {
                 if (deleteTarget) {
+                  resetMutations()
                   deleteMutation.mutate(deleteTarget)
                   setDeleteTarget(null)
                 }
@@ -519,6 +581,19 @@ function OrgRow({
                 onApply({
                   family: 'tenDlc',
                   preset: preset as TestModeTenDlcPreset,
+                })
+              }
+              isApplying={isApplying}
+            />
+          )}
+          {families.civicPanel && (
+            <FamilyRow
+              label="civicPanel"
+              state={families.civicPanel}
+              onApply={(preset) =>
+                onApply({
+                  family: 'civicPanel',
+                  preset: preset as TestModeCivicPanelPreset,
                 })
               }
               isApplying={isApplying}

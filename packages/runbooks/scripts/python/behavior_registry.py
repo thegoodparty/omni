@@ -18,10 +18,12 @@ from analytics_event_health import WATCHLIST, load_watchlist
 
 BEHAVIOR_FIELDS = frozenset({
     "id", "question", "question_ref", "answers", "product", "metric", "surfaces",
-    "superseded", "headline", "caveats", "asked_by", "review",
+    "superseded", "headline", "caveats", "asked_by", "review", "stages",
 })
 SURFACE_FIELDS = frozenset({"path", "label", "instrumented_by", "page_path"})
 PRODUCTS = frozenset({"win", "serve", "both"})
+# The user journey dashboard's stages. The explorer groups questions and events by them.
+STAGES = ("acquisition", "activation", "retention", "revenue", "referral", "results")
 
 
 def load_behaviors(path: Path = WATCHLIST) -> list[dict]:
@@ -102,14 +104,18 @@ def validate_behaviors(
             seen_refs.setdefault(ref, bid)
 
         surfaces = b.get("surfaces") or []
-        # A behavior carrying a question_ref is an intake stub: the question was accepted before
-        # anyone enumerated where it happens, which is legal and reads as uncovered downstream.
+        # A behavior carrying a question_ref is a filed question accepted before anyone
+        # enumerated where it happens, which is legal and reads as uncovered downstream.
         # Without a ref there is no such excuse — the entry is just incomplete.
         if not surfaces and not ref:
             errors.append(f"{bid}: no surfaces declared")
 
         if b.get("product") not in PRODUCTS:
             errors.append(f"{bid}: product must be one of {sorted(PRODUCTS)}")
+
+        stages = b.get("stages")
+        if not isinstance(stages, list) or not stages or not set(stages) <= set(STAGES):
+            errors.append(f"{bid}: stages must be a non-empty list drawn from {list(STAGES)}")
 
         metric = b.get("metric")
         if metric is not None:
@@ -164,14 +170,14 @@ def validate_behaviors(
 
 
 def load_validated_behaviors(path: Path = WATCHLIST) -> list[dict]:
-    """The entry point for intake and the two question commands, so the registry's rules bind
-    the scheduled loop and not just the test suite. Raises on any error rather than degrading to
-    partial coverage. event_state_assembler.assemble deliberately stays on load_behaviors: the
-    events tab must survive a corrupt registry (blank questions column), while refresh-questions
-    in the same workflow step still fails the run loudly.
+    """The entry point for the explorer's questions layer, so the registry's rules bind the
+    scheduled loop and not just the test suite. Raises on any error rather than degrading to
+    partial coverage. event_state_assembler.assemble deliberately stays on load_behaviors: its
+    event rows must survive a corrupt registry (blank questions column), while the explorer
+    snapshot still fails its step loudly.
 
     catalog_event_types is the set of names the registry itself uses, not the live Amplitude
-    catalog: an instrumented-but-not-yet-ingested event (`Door Knocking - List Created`, PR #1220)
+    catalog: an instrumented-but-not-yet-ingested event (as `Door Knocking - List Created` was after PR #1220)
     is legitimate and would turn rule 3 red on the first scheduled run. Checking instrumented_by
     against the live catalog is deferred to DATA-2302.
     """
