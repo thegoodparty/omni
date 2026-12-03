@@ -3,7 +3,7 @@ title: Run analytics checks from the default branch
 status: active
 decided_by: [swain]
 date: 2026-12-03
-code: ['#4244']
+code: ['#4244', '#4249']
 supersedes: [2026-12-03-require-analytics-approval-only-for-key-metrics.md]
 scope:
   - .github/workflows/analytics-guard*.yml
