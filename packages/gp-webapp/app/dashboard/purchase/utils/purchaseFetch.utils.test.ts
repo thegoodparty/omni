@@ -6,6 +6,8 @@ import {
   createProSubscriptionCheckoutSession,
   completeCheckoutSession,
   completeFreePurchase,
+  CheckoutGuardError,
+  isCheckoutInterruption,
 } from './purchaseFetch.utils'
 
 describe('purchaseFetch.utils', () => {
@@ -164,6 +166,48 @@ describe('purchaseFetch.utils', () => {
       await expect(
         createProSubscriptionCheckoutSession('/return'),
       ).rejects.toThrow()
+    })
+
+    it('carries the guard errorCode so a refusal can be told from a defect (ENG-11837)', async () => {
+      api.mock('POST /v1/payments/purchase/checkout-session', {
+        status: 409,
+        data: {
+          statusCode: 409,
+          message: 'Another checkout session is already in progress',
+          errorCode: 'CHECKOUT_IN_PROGRESS',
+        },
+      })
+
+      const error: unknown = await createProSubscriptionCheckoutSession(
+        '/return',
+      ).catch((err: unknown) => err)
+
+      expect(error).toBeInstanceOf(CheckoutGuardError)
+      expect((error as CheckoutGuardError).errorCode).toBe(
+        'CHECKOUT_IN_PROGRESS',
+      )
+      expect((error as CheckoutGuardError).message).toBe(
+        'Another checkout is already in progress. Please wait a moment and try again.',
+      )
+      expect(isCheckoutInterruption(error)).toBe(true)
+    })
+
+    it('leaves every other guard failure on the exception path', async () => {
+      api.mock('POST /v1/payments/purchase/checkout-session', {
+        status: 409,
+        data: {
+          statusCode: 409,
+          message: 'Campaign already has an active Pro subscription',
+          errorCode: 'ALREADY_PRO',
+        },
+      })
+
+      const error: unknown = await createProSubscriptionCheckoutSession(
+        '/return',
+      ).catch((err: unknown) => err)
+
+      expect(error).toBeInstanceOf(CheckoutGuardError)
+      expect(isCheckoutInterruption(error)).toBe(false)
     })
   })
 })

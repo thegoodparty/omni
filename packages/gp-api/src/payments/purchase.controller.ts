@@ -146,12 +146,15 @@ export class PurchaseController {
   // Compare-and-swap so two concurrent creations can't both go payable: the
   // loser sees the winner's id already stored, withdraws its own session,
   // and rejects — leaving exactly one open Pro checkout per user.
+  //
+  // The re-read and retry in `claimCheckoutSessionId` are what keeps that
+  // guard from refusing a request that had no rival at all (ENG-11837).
   private async storeCheckoutSessionId(
     userId: number,
     previousCheckoutSessionId: string | null,
     checkoutSessionId: string,
   ) {
-    const claimed = await this.usersService.compareAndSwapCheckoutSessionId(
+    const claimed = await this.claimCheckoutSessionId(
       userId,
       previousCheckoutSessionId,
       checkoutSessionId,
@@ -174,6 +177,53 @@ export class PurchaseController {
       message: 'Another checkout session is already in progress',
       errorCode: 'CHECKOUT_IN_PROGRESS',
     })
+  }
+
+  // One swap, plus a single retry when nothing newer holds the slot.
+  //
+  // Expiring the previous session (further up) makes Stripe send
+  // `checkout.session.expired`, and that webhook clears the stored id from
+  // another instance — so this request's own cleanup can clear the slot
+  // between the id it read at the start and the swap below. Reading "the id
+  // changed" as "a rival checkout exists" refused the sale for that
+  // (ENG-11837); only a stored id that is neither empty nor the predecessor
+  // this request just expired is a rival, and only then is the swap not
+  // retried.
+  private async claimCheckoutSessionId(
+    userId: number,
+    previousCheckoutSessionId: string | null,
+    checkoutSessionId: string,
+  ): Promise<boolean> {
+    const swap = (expectedSessionId: string | null) =>
+      this.usersService.compareAndSwapCheckoutSessionId(
+        userId,
+        expectedSessionId,
+        checkoutSessionId,
+      )
+
+    if (await swap(previousCheckoutSessionId)) return true
+
+    let storedSessionId: string | null
+    try {
+      storedSessionId = await this.usersService.getCheckoutSessionId(userId)
+    } catch (error) {
+      // Keep today's conflict verdict: throwing here would answer 5xx and
+      // leave the session just created payable with no id tracked, which is
+      // the state this guard exists to prevent.
+      this.logger.error(
+        { error: serializeError(error), userId, checkoutSessionId },
+        'Failed to re-read checkout session id after a lost swap',
+      )
+      return false
+    }
+
+    if (
+      storedSessionId !== null &&
+      storedSessionId !== previousCheckoutSessionId
+    ) {
+      return false
+    }
+    return swap(storedSessionId)
   }
 
   // The purchase-only success screen's "Your receipt": the subscription's
