@@ -96,7 +96,7 @@ jobs:
                  + (if $ids != "" then " (\($ids))" else "" end)
                  + " by \($author)\n"
                  + (if $excerpt != "" then "\n\($excerpt)\n" else "" end)
-                 + "\nPlease decide in this thread: use an existing component, add this one, or allow a one-time exception (docs/product-design.md §7).")}')
+                 + "\nThe designer decided this in the PR (docs/product-design.md §7). Object in this thread and it becomes a fast-follow PR.")}')
           resp=$(curl -sS -X POST https://slack.com/api/chat.postMessage \
             -H "Authorization: Bearer $SLACK_APP_BOT_TOKEN" \
             -H 'Content-type: application/json; charset=utf-8' \
