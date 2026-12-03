@@ -159,7 +159,7 @@ def intent_findings(
                 continue
             out.append(_finding(1, "intent_row_resolved", metric=metric, event_key=event,
                                 headline=f"'{metric}' no longer watches {event}, so its intent row in "
-                                         "monitored_events.yaml has done its job. Delete the row."))
+                                         "monitored_events.yaml has done its job here. Queue F syncs it to Govern, then clears it."))
             continue
         action = _INTENT_ACTIONS.get(str(row.get("intent")), "review").format(
             successor=row.get("successor"), route=row.get("route"))

@@ -72,7 +72,7 @@ it in one template. Every `build.py` must stay dependency-free because the repub
 routines run them with a bare interpreter, and `partials.py` fails a build that leaves a
 placeholder unfilled.
 
-Business questions live in the `behaviors:` block of `scripts/python/monitored_events.yaml`, edited by hand, each with the user journey `stages:` it belongs to. The explorer groups them, and every live event, by those stages; the event half of the mapping is the rules file `scripts/python/journey_stages.yaml`. Each behavior's instrument is watched by the health monitor.
+Business questions live in the `behaviors:` block of `scripts/python/monitored_events.yaml`, edited by hand, each with the user journey `stages:` it belongs to. The explorer groups every live event by those stages, by the rules in `scripts/python/journey_stages.yaml`; questions are reached by search, not listed under a stage. Each behavior's instrument is watched by the health monitor.
 
 The pre-merge guard is `scripts/analytics-governance/governance-guard.ts` at the repo root.
 It requires a new human-confirmed [intent file](../../docs/analytics-intents/README.md)

@@ -204,6 +204,7 @@ describe('POST /v1/outreach/serve/poll', () => {
         'What would make housing easier for your family? ' +
         'Reply STOP to opt out.',
     )
+    expect(row.script).toBe('What would make housing easier for your family?')
     expect(row.pollDetails).toMatchObject({
       topic: 'housing',
       tone: 'Warm',

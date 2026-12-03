@@ -1,7 +1,7 @@
 ---
 title: Record analytics event intent before merging
 status: superseded
-superseded_by: 2026-12-02-store-analytics-intent-in-dated-files.md
+superseded_by: 2026-12-03-require-analytics-approval-only-for-key-metrics.md
 decided_by: [swain]
 date: 2026-12-02
 code: ['#4215']

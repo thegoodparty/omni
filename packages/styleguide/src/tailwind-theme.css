@@ -962,3 +962,27 @@
     var(--color-muted-foreground) 100%
   );
 }
+
+/* Skeleton variant="shimmer": the same sweep as `.text-shimmer`, a lighter
+ * band crossing the gray shape, for a placeholder whose content AI is writing
+ * now. Reuses the text-shimmer keyframes (a full 200% period, so the loop
+ * never snaps). */
+.skeleton-shimmer {
+  background-color: var(--color-inactive);
+  background-image: linear-gradient(
+    90deg,
+    var(--color-inactive) 0%,
+    var(--color-inactive) 30%,
+    color-mix(in oklab, var(--color-inactive), var(--color-background) 70%) 50%,
+    var(--color-inactive) 70%,
+    var(--color-inactive) 100%
+  );
+  background-size: 200% 100%;
+  animation: text-shimmer 1.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer {
+    animation: none;
+  }
+}

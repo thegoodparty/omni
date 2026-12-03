@@ -1,3 +1,4 @@
+import type { OutreachDetail } from '@goodparty_org/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -103,6 +104,12 @@ const serveEmailFlag = vi.hoisted(() => ({ ready: true, enabled: false }))
 vi.mock('@shared/experiments/serveEmailOutreachFlag', () => ({
   SERVE_EMAIL_OUTREACH_FLAG_KEY: 'serve-email-outreach',
   useServeEmailOutreachFlag: () => serveEmailFlag,
+}))
+
+// `serve-email-photo-letter-editor`, resolved off unless a test changes it.
+const emailLetterFlag = vi.hoisted(() => ({ ready: true, enabled: false }))
+vi.mock('@shared/experiments/emailPhotoLetterEditorFlag', () => ({
+  useEmailPhotoLetterEditorFlag: () => ({ ...emailLetterFlag }),
 }))
 
 // `serve-self-serve-polls`, off unless a test turns it on.
@@ -858,7 +865,12 @@ describe('ConstituentOutreachPage — a chat card send', () => {
 })
 
 describe('ConstituentOutreachPage — email rows', () => {
-  const emailSend = (status: string) => ({
+  afterEach(() => {
+    emailLetterFlag.ready = true
+    emailLetterFlag.enabled = false
+  })
+
+  const emailSend = (status: string, layout = 'personal_letter') => ({
     id: 31,
     status,
     goal: 'Share an update',
@@ -875,7 +887,7 @@ describe('ConstituentOutreachPage — email rows', () => {
     voterFileFilterId: null,
     recipientCount: 0,
     content: {
-      layout: 'personal_letter' as const,
+      layout: layout as 'personal_letter',
       theme: 'classic_blue' as const,
       subject: 'Ward 2 update',
       blocks: [{ type: 'paragraph' as const, text: 'Hi there' }],
@@ -957,6 +969,46 @@ describe('ConstituentOutreachPage — email rows', () => {
     ).toBeInTheDocument()
     expect(
       screen.getAllByText('Who do you want to reach?').length,
+    ).toBeGreaterThan(0)
+  })
+
+  it('holds a letter draft until the letter flag resolves, then opens it', async () => {
+    emailLetterFlag.ready = false
+    emailLetterFlag.enabled = true
+    let reads = 0
+    api.mock('GET /v1/outreach/serve/email/:id', () => {
+      reads += 1
+      return { status: 200, data: emailSend('draft', 'photo_letter') }
+    })
+    api.mock('GET /v1/outreach/serve/email/sender', {
+      status: 200,
+      data: {
+        localPart: 'dana.ruiz',
+        address: 'dana.ruiz@outreachmail.goodparty.org',
+        displayName: 'Dana Ruiz',
+        forwardToEmail: 'dana@example.com',
+        pendingForwardToEmail: null,
+        warmingStep: 0,
+        availableCap: 1000,
+      },
+    })
+    api.mock('GET /v1/voters/voter-file/filters', { status: 200, data: [] })
+    const outreaches = emailRow('draft')
+    const { rerender } = render(
+      <ConstituentOutreachPage outreaches={outreaches} />,
+    )
+
+    const drawer = await openRow()
+    await user.click(
+      within(drawer).getByRole('button', { name: 'Schedule email' }),
+    )
+    await waitFor(() => expect(reads).toBeGreaterThan(0))
+    expect(screen.queryByText('Who do you want to reach?')).toBeNull()
+
+    emailLetterFlag.ready = true
+    rerender(<ConstituentOutreachPage outreaches={outreaches} />)
+    expect(
+      (await screen.findAllByText('Who do you want to reach?')).length,
     ).toBeGreaterThan(0)
   })
 
@@ -1185,6 +1237,79 @@ describe('ConstituentOutreachPage — the row menu', () => {
     api.mock('GET /v1/outreach/serve', { status: 200, data: [row] })
     return [row]
   }
+
+  describe('polls', () => {
+    beforeEach(() => {
+      pollsFlag.enabled = true
+    })
+    afterEach(() => {
+      pollsFlag.enabled = false
+    })
+    const sentPoll = {
+      id: 91,
+      createdAt: '2026-08-30T00:00:00Z',
+      outreachType: 'poll',
+      name: 'Housing poll',
+      status: 'completed',
+    } as HistoryRow
+
+    it('copies a sent poll into the poll flow on who to poll', async () => {
+      api.mock('GET /v1/outreach/serve/:id', {
+        status: 200,
+        data: {
+          ...sentPoll,
+          message:
+            'Hi {{first_name}}, this is Jane Doe. Is rent too high? Reply STOP to opt out.',
+          voterFileFilterId: null,
+          imageUrl: null,
+        } as unknown as OutreachDetail,
+      })
+      render(<ConstituentOutreachPage outreaches={rows(sentPoll)} />)
+
+      await openRowMenu('Housing poll')
+      await user.click(
+        await screen.findByRole('menuitem', { name: 'Duplicate' }),
+      )
+
+      expect(
+        (await screen.findAllByText('Who are you polling?')).length,
+      ).toBeGreaterThan(0)
+    })
+
+    it('offers no Duplicate on a poll draft', async () => {
+      render(
+        <ConstituentOutreachPage
+          outreaches={rows({ ...sentPoll, status: 'draft' } as HistoryRow)}
+        />,
+      )
+
+      await openRowMenu('Housing poll')
+      expect(await screen.findByRole('menu')).toBeInTheDocument()
+      expect(
+        screen.queryByRole('menuitem', { name: 'Duplicate' }),
+      ).not.toBeInTheDocument()
+    })
+  })
+
+  it('offers no Duplicate on a poll while polls are off', async () => {
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 92,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'poll',
+          name: 'Parks poll',
+          status: 'completed',
+        } as HistoryRow)}
+      />,
+    )
+
+    await openRowMenu('Parks poll')
+    expect(await screen.findByRole('menu')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
 
   it('copies a door knocking campaign on the door knocking page', async () => {
     router.push?.mockClear()

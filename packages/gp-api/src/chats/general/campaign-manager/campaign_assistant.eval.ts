@@ -24,6 +24,14 @@ type CampaignAssistantEvalInput = { turns: readonly string[] }
 // synthetic 'judge-race-1', which registers get_ballot_requirements and then
 // resolves nothing, so a ballot-access answer is graded on how it handles a
 // requirement it cannot look up rather than on a real filing rule.
+//
+// The bootstrap binds the org to a real position (Cheyenne City Council -
+// Ward 1, WY), and the prompt's Office line reads the org's position before
+// details.normalizedOffice. Left alone, the assistant sees that office beside
+// Judge City, WA and answers for one or the other run to run, so the profile
+// names the office 'City Council' over it. The position stays bound because
+// the voter-file family needs a real district, so a voter breakdown by county
+// or precinct still reads that district's real rows.
 const CAMPAIGN_DETAILS = {
   normalizedOffice: 'City Council',
   ballotLevel: 'CITY',
@@ -50,7 +58,7 @@ export default definePairwiseAgentEvalSuite<CampaignAssistantEvalInput>(
   'campaign_assistant',
   {
     mode: 'win',
-    profile: {},
+    profile: { positionName: CAMPAIGN_DETAILS.normalizedOffice },
     run: ({ turns }, ctx) =>
       chatTurns(ctx, { scope: 'campaign_assistant', turns }),
     cases: [

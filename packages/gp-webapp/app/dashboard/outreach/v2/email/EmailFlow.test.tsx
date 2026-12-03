@@ -31,6 +31,15 @@ vi.mock('app/shared/experiments/serveImportContactsFlag', () => ({
   useServeImportContactsFlag: () => ({ ready: true, enabled: mockImportOn.on }),
 }))
 
+// `win-email-photo-letter-editor`, off unless a test turns it on.
+const mockLetterOn = vi.hoisted(() => ({ on: false }))
+vi.mock('app/shared/experiments/emailPhotoLetterEditorFlag', () => ({
+  useEmailPhotoLetterEditorFlag: () => ({
+    ready: true,
+    enabled: mockLetterOn.on,
+  }),
+}))
+
 vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
   ...(await importOriginal<typeof import('helpers/analyticsHelper')>()),
   trackEvent: vi.fn(),
@@ -723,7 +732,7 @@ describe('EmailFlow', () => {
     ).toBeInTheDocument()
     // Import is off here, so nothing offers an upload.
     expect(
-      screen.queryByRole('button', { name: 'Upload contacts' }),
+      screen.queryByRole('button', { name: 'Import contacts' }),
     ).not.toBeInTheDocument()
     await pickList(user)
     expect(
@@ -1482,7 +1491,7 @@ const mockImport = (listed: () => ContactUpload[]) => {
 
 const uploadVolunteers = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(
-    await screen.findByRole('button', { name: 'Upload contacts' }),
+    await screen.findByRole('button', { name: 'Import contacts' }),
   )
   expect(
     await screen.findByRole('heading', { name: 'Which file has your people?' }),
@@ -1633,6 +1642,71 @@ describe('EmailFlow uploading contacts', () => {
     expect(await screen.findByText('Draft saved')).toBeInTheDocument()
   })
 
+  it('keeps the send time and goes back to Review after an import started from a letter Review', async () => {
+    mockLetterOn.on = true
+    try {
+      const saves = mockApi()
+      api.mock('POST /v1/voters/voter-file/filter', {
+        status: 200,
+        data: {
+          id: 2,
+          name: 'Volunteer sign-up',
+          contactUploadIds: ['upload-1'],
+        },
+      })
+      mockImport(() => [makeUpload()])
+      const date = new Date()
+      date.setDate(date.getDate() + 1)
+      date.setHours(15, 0, 0, 0)
+      const content = toContent({
+        ...initialCompose(),
+        layout: 'photo_letter',
+        theme: 'teal',
+        subject: 'Meet me Saturday',
+        message: 'Hi there',
+      })
+      const user = userEvent.setup()
+      render(
+        <EmailFlow
+          open
+          onClose={vi.fn()}
+          draft={{
+            ...draft,
+            id: 42,
+            date: date.toISOString(),
+            voterFileFilterId: 1,
+            content,
+          }}
+        />,
+      )
+
+      await screen.findByRole('heading', { level: 3, name: 'Ready to send?' })
+      await user.click(
+        await screen.findByRole('button', {
+          name: 'Change audience: Renters in 98103',
+        }),
+      )
+      await uploadVolunteers(user)
+
+      expect(
+        await screen.findByRole('heading', {
+          level: 3,
+          name: 'Ready to send?',
+        }),
+      ).toBeInTheDocument()
+      await waitFor(() => expect(saves).toHaveLength(1))
+      expect(saves[0]).toEqual({
+        id: 42,
+        goal: 'Introduce myself to voters',
+        content,
+        date: date.toISOString(),
+        voterFileFilterId: 2,
+      })
+    } finally {
+      mockLetterOn.on = false
+    }
+  })
+
   it('goes back to the audience from the file step', async () => {
     mockApi()
     mockImport(() => [])
@@ -1641,7 +1715,7 @@ describe('EmailFlow uploading contacts', () => {
 
     await user.click(screen.getByText('Introduce myself to voters'))
     await user.click(
-      await screen.findByRole('button', { name: 'Upload contacts' }),
+      await screen.findByRole('button', { name: 'Import contacts' }),
     )
     await screen.findByRole('heading', { name: 'Which file has your people?' })
     await user.click(screen.getByRole('button', { name: 'Back' }))
