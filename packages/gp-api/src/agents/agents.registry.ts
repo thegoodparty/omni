@@ -9,6 +9,7 @@ import { findExistingOrdinancesAgent } from '@/ordinances/findExistingOrdinances
 import { raceOpponentActionsAgent } from '@/raceOpponent/raceOpponentActionsAgent/race_opponent_actions.agent'
 import { raceOpponentCollectionAgent } from '@/raceOpponent/raceOpponentCollectionAgent/race_opponent_collection.agent'
 import { raceOpponentSummaryAgent } from '@/raceOpponent/raceOpponentSummaryAgent/race_opponent_summary.agent'
+import { selfResearchAgent } from '@/raceOpponent/selfResearchAgent/selfResearch.agent'
 import type { AgentDefinition } from './defineAgent'
 
 // Every gp-api agent, by name. The name is the run's AgentRun.agentName. An
@@ -25,6 +26,7 @@ export const AGENTS: Record<string, AgentDefinition> = {
   race_opponent_actions: raceOpponentActionsAgent,
   race_opponent_collection: raceOpponentCollectionAgent,
   race_opponent_summary: raceOpponentSummaryAgent,
+  self_research: selfResearchAgent,
   top_community_issues: topCommunityIssuesAgent,
   trending_issues: trendingIssuesAgent,
 }
