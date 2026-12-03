@@ -50,7 +50,7 @@ export default definePairwiseAgentEvalSuite<CampaignAssistantEvalInput>(
   'campaign_assistant',
   {
     mode: 'win',
-    profile: { firstName: 'Robin', lastName: 'Calloway' },
+    profile: {},
     run: ({ turns }, ctx) =>
       chatTurns(ctx, { scope: 'campaign_assistant', turns }),
     cases: [

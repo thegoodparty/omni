@@ -262,7 +262,8 @@ is `packages/judge/src/stability/`.
 **In CI.** `.github/workflows/judge-case-stability.yml` runs on same-repository
 PRs from a `case-scout/` branch, drafts included, on open, push and reopen (not
 on ready for review, which would pay for every case again), and skips every
-other PR. Closing the PR cancels a run in progress. Setting the repository
+other PR. That includes a dev batch, titled `[dev] ...`: Delegate opens it as a
+draft that never merges, so checking it would only double the spend. Closing the PR cancels a run in progress. Setting the repository
 variable `JUDGE_CASE_STABILITY_ENABLED` to exactly `false` turns it off. It
 lists the cases the PR adds at its head against the merge base
 (`.github/scripts/judge-added-cases.ts`, which reuses the case scout's suite
