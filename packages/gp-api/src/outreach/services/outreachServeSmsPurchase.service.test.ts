@@ -16,6 +16,7 @@ import { SlackService } from 'src/vendors/slack/services/slack.service'
 import { SlackChannel } from 'src/vendors/slack/slackService.types'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import { OutreachServeSmsPurchaseHandlerService } from './outreachServeSmsPurchase.service'
+import { OutreachDraftService } from './outreachDraft.service'
 
 const OUTREACH_ID = 4242
 const ORG = 'eo-city-council'
@@ -69,6 +70,10 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
         { provide: SlackService, useValue: slack },
         { provide: AnalyticsService, useValue: analytics },
         { provide: OutreachReportBackService, useValue: {} },
+        {
+          provide: OutreachDraftService,
+          useValue: { deleteServeSourceDraft: vi.fn() },
+        },
         { provide: PinoLogger, useValue: createMockLogger() },
       ],
     }).compile()

@@ -47,7 +47,10 @@ import {
   isEmailRow,
   type HistoryRow,
 } from 'app/dashboard/outreach/v2/historyStatus.util'
-import { duplicateName } from 'app/dashboard/outreach/v2/duplicateOutreach'
+import {
+  doorKnockingDuplicateHref,
+  duplicateName,
+} from 'app/dashboard/outreach/v2/duplicateOutreach'
 import {
   rowFooterActions,
   type DrawerAction,
@@ -189,8 +192,11 @@ const ConstituentOutreachContent = () => {
   // draft since the list loaded just refreshes the list. Not gated on the
   // flag: a draft only exists if the office was let in, and its Schedule
   // email button must not do nothing.
-  // Social and phone banking drafts reopen in their flows, which save them
-  // again as the official goes.
+  // Text, social and phone banking drafts reopen in their flows, which save
+  // them again as the official goes.
+  const [smsResumeDraft, setSmsResumeDraft] = useState<OutreachDetail | null>(
+    null,
+  )
   const [socialResumeDraft, setSocialResumeDraft] =
     useState<OutreachDetail | null>(null)
   const [phoneBankingResumeDraft, setPhoneBankingResumeDraft] =
@@ -203,6 +209,7 @@ const ConstituentOutreachContent = () => {
         return
       }
       seedOutreachDetail(detail)
+      const text = detail.outreachType === 'text'
       const social = detail.outreachType === 'socialMedia'
       trackEvent(EVENTS.Outreach.Draft.Resumed, {
         ...outreachEventProps({
@@ -211,9 +218,14 @@ const ConstituentOutreachContent = () => {
           outreachCampaignId: detail.id,
           ...(detail.name ? { campaignName: detail.name } : {}),
         }),
-        channel: social ? 'social' : 'phone-bank',
+        channel: text ? 'sms' : social ? 'social' : 'phone-bank',
         source: 'row',
       })
+      if (text) {
+        setSmsResumeDraft(detail)
+        setSmsFlowOpen(true)
+        return
+      }
       if (social) {
         setSocialResumeDraft(detail)
         setSocialFlowOpen(true)
@@ -231,6 +243,11 @@ const ConstituentOutreachContent = () => {
       row.outreachType === OUTREACH_TYPES.nativePhoneBanking
     ) {
       await resumeFlowDraft(row)
+      return
+    }
+    // A text draft only exists if the office was let into texting.
+    if (row.outreachType === 'text') {
+      if (smsMounted) await resumeFlowDraft(row)
       return
     }
     // Door knocking's map page reads the draft and reopens it.
@@ -418,6 +435,9 @@ const ConstituentOutreachContent = () => {
   const [duplicateText, setDuplicateText] = useState<OutreachDetail | null>(
     null,
   )
+  const [duplicateSocial, setDuplicateSocial] = useState<OutreachDetail | null>(
+    null,
+  )
   const [duplicatePhoneBanking, setDuplicatePhoneBanking] = useState<{
     name: string
     script: string
@@ -427,11 +447,21 @@ const ConstituentOutreachContent = () => {
   // would open the flow twice.
   const openingDuplicateRef = useRef(false)
   const canDuplicate = (row: HistoryRow) =>
+    (row.outreachType === OUTREACH_TYPES.socialMedia &&
+      row.status !== 'draft') ||
     row.outreachType === OUTREACH_TYPES.nativePhoneBanking ||
+    (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking &&
+      row.status !== 'draft') ||
     (smsMounted && row.outreachType === OUTREACH_TYPES.text) ||
     (emailMounted && isEmailRow(row))
   const handleDuplicate = (row: HistoryRow) => {
     if (!canDuplicate(row) || openingDuplicateRef.current) return
+    // The map is its own page, which reads the campaign to copy by id.
+    if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) {
+      showDetails(null)
+      router.push(doorKnockingDuplicateHref(row.id))
+      return
+    }
     openingDuplicateRef.current = true
     showDetails(null)
     const failed = () => {
@@ -453,6 +483,12 @@ const ConstituentOutreachContent = () => {
     }
     fetchServeOutreachDetail(row.id).then((detail) => {
       seedOutreachDetail(detail)
+      if (row.outreachType === OUTREACH_TYPES.socialMedia) {
+        openingDuplicateRef.current = false
+        setDuplicateSocial(detail)
+        setSocialFlowOpen(true)
+        return
+      }
       if (row.outreachType === OUTREACH_TYPES.text) {
         openingDuplicateRef.current = false
         // A Serve text keeps its composed send on `message`; `script` is
@@ -567,14 +603,22 @@ const ConstituentOutreachContent = () => {
           setSocialFlowOpen(false)
           setSocialPrefill(null)
           setSocialResumeDraft(null)
+          setDuplicateSocial(null)
         }}
         onSaved={handleSocialSaved}
         savesDrafts
         resumeDraft={socialResumeDraft}
+        duplicateOf={duplicateSocial}
         onDraftSaved={refetchOutreaches}
         surface={SERVE_SOCIAL_SURFACE}
         prefill={socialPrefill ?? undefined}
-        source={socialResumeDraft ? 'draft' : 'outreach_page'}
+        source={
+          duplicateSocial
+            ? 'duplicate'
+            : socialResumeDraft
+              ? 'draft'
+              : 'outreach_page'
+        }
       />
       <PhoneBankingFlow
         open={phoneBankingFlowOpen}
@@ -613,12 +657,21 @@ const ConstituentOutreachContent = () => {
           open={smsFlowOpen}
           onClose={() => {
             setSmsFlowOpen(false)
+            setSmsResumeDraft(null)
             setDuplicateText(null)
           }}
           onScheduled={refetchOutreaches}
+          resumeDraft={smsResumeDraft}
+          onDraftSaved={refetchOutreaches}
           surface={SERVE_SMS_SURFACE}
           duplicateOf={duplicateText}
-          source={duplicateText ? 'duplicate' : 'outreach_page'}
+          source={
+            smsResumeDraft
+              ? 'draft'
+              : duplicateText
+                ? 'duplicate'
+                : 'outreach_page'
+          }
         />
       )}
       {emailMounted && (

@@ -1,3 +1,4 @@
+import type { OutreachDetail } from '@goodparty_org/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -124,6 +125,20 @@ describe('SmsFlow (Serve surface)', () => {
     })
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(FROZEN_NOW)
+    // An office's text saves as a draft from the message on.
+    const savedDraft = {
+      id: 77,
+      name: 'Northside residents',
+      status: 'draft',
+    } as OutreachDetail
+    api.mock('POST /v1/outreach/serve/drafts', {
+      status: 200,
+      data: savedDraft,
+    })
+    api.mock('PUT /v1/outreach/serve/drafts/:id', {
+      status: 200,
+      data: savedDraft,
+    })
     api.mock('GET /v1/voters/voter-file/filters', {
       status: 200,
       data: [{ id: 41, name: 'Northside residents' }],

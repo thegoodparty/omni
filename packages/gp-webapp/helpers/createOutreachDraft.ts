@@ -27,7 +27,12 @@ export const createOutreachDraft = async (
   image: File | null = null,
 ): Promise<CreateOutreachDraftResult> => {
   try {
-    const resp = await createOutreachDraftApi(payload, image)
+    // An elected official's text is `text`, saved on the Serve route.
+    const resp = await createOutreachDraftApi(
+      payload,
+      image,
+      payload.outreachType === 'text',
+    )
     if (resp.status === 409) {
       const conflict = OutreachDraftConflictSchema.safeParse(resp.data)
       return {

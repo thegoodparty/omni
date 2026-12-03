@@ -25,7 +25,10 @@ list, and the check that enforces it: **`docs/product-vocabulary.md`**.
 Every history row ends in a More actions menu (`OutreachHistoryTable`'s
 `rowActions`), and the details drawer has a Duplicate menu beside its close
 (`ListDetailsSheetShell`'s `headerActions`); its other actions stay in its
-footer. Duplicate copies a text, robocall
+footer. While that menu is open the sheet is not dismissible. Duplicate
+clears the drawer's row, which unmounts the menu before it reports itself
+closed, so the drawer drops that guard whenever it has no row; otherwise the
+next drawer opened could not be closed. Duplicate copies a text, robocall
 or phone banking list into a new one of the same kind: the hub reads the row's
 detail (and, for phone banking, its call list for the script) and opens the
 channel's flow seeded from it. `SmsFlow` and `RobocallFlow` take
@@ -43,8 +46,14 @@ no Duplicate for it, since gp-api keeps one draft per channel. An email row
 (`constituent-outreach/`) wires the same menu: Duplicate on phone banking,
 on texts while `serve-sms-outreach` mounts the text flow, and on emails while
 `serve-email-outreach` mounts the email flow (in place, from
-`GET /v1/outreach/serve/email/:id`). Social and door
-knocking don't offer it yet. The row menu also
+`GET /v1/outreach/serve/email/:id`). A social post duplicates on both
+hubs through `SocialFlow`'s `duplicateOf`: the post's purpose, message and
+platforms and a "Duplicate -" name, opening on compose, never its row or
+draft. A social draft offers none: it has no post yet, only draft state. A door knocking campaign duplicates on its own page on both hubs:
+`/dashboard/door-knocking?create=1&source=duplicate&duplicate=<id>` reads the
+anchor's detail and opens `CreateListFlow` with `duplicateOf` (a "Duplicate -"
+name and its talking points) and its list preselected, on the who step. Its
+turfs are never copied; a door knocking draft offers none. The row menu also
 archives a Done or Canceled row (and restores an archived one) through `PATCH
 /v1/outreach/:id/archive`; door knocking keeps archive in its drawer, since a
 campaign archives through its own routes.

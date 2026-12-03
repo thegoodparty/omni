@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Editor } from '@tiptap/react'
@@ -1074,6 +1074,85 @@ describe('ConstituentOutreachPage — email rows', () => {
   })
 })
 
+describe('ConstituentOutreachPage — text drafts', () => {
+  const textDraftRow = [
+    {
+      id: 52,
+      date: null,
+      outreachType: 'text',
+      name: 'Saturday cleanup',
+      status: 'draft',
+    },
+  ] as unknown as HistoryRow[]
+
+  const textDraft = {
+    ...savedDetail,
+    id: 52,
+    outreachType: 'text' as const,
+    name: 'Saturday cleanup',
+    status: 'draft' as const,
+    message: 'Hello {{first_name}}, join us Saturday. Reply STOP to opt out.',
+    voterFileFilterId: 41,
+    social: undefined,
+  }
+
+  beforeEach(() => {
+    serveSmsFlag.ready = true
+    serveSmsFlag.enabled = true
+    api.mock('GET /v1/outreach/serve/:id', { status: 200, data: textDraft })
+  })
+
+  afterEach(() => {
+    serveSmsFlag.ready = true
+    serveSmsFlag.enabled = false
+  })
+
+  const openRow = async () => {
+    const row = within(desktopTable())
+      .getByText('Saturday cleanup')
+      .closest('tr')
+    await user.click(row as HTMLElement)
+    return screen.findByRole('dialog')
+  }
+
+  it('reads Draft and reopens in the text flow from Schedule text', async () => {
+    render(<ConstituentOutreachPage outreaches={textDraftRow} />)
+
+    expect(within(desktopTable()).getAllByText('Draft').length).toBeGreaterThan(
+      0,
+    )
+    const drawer = await openRow()
+    await user.click(
+      await within(drawer).findByRole('button', { name: 'Schedule text' }),
+    )
+
+    expect(
+      (await screen.findAllByText('When do you want to send?')).length,
+    ).toBeGreaterThan(0)
+  })
+
+  it('deletes through the Serve drafts route', async () => {
+    let deleted: string | undefined
+    api.mock('DELETE /v1/outreach/serve/drafts/:id', ({ params }) => {
+      deleted = params.id
+      return { status: 200, data: undefined }
+    })
+    render(<ConstituentOutreachPage outreaches={textDraftRow} />)
+
+    const drawer = await openRow()
+    await user.click(
+      await within(drawer).findByRole('button', { name: 'Delete' }),
+    )
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Delete',
+      }),
+    )
+
+    await waitFor(() => expect(deleted).toBe('52'))
+  })
+})
+
 describe('ConstituentOutreachPage — the row menu', () => {
   const openRowMenu = async (name: string) => {
     await user.click(
@@ -1086,6 +1165,48 @@ describe('ConstituentOutreachPage — the row menu', () => {
     api.mock('GET /v1/outreach/serve', { status: 200, data: [row] })
     return [row]
   }
+
+  it('copies a door knocking campaign on the door knocking page', async () => {
+    router.push?.mockClear()
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 81,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'nativeDoorKnocking',
+          name: 'Ward walk',
+          status: 'completed',
+        })}
+      />,
+    )
+
+    await openRowMenu('Ward walk')
+    await user.click(await screen.findByRole('menuitem', { name: 'Duplicate' }))
+
+    expect(router.push).toHaveBeenCalledWith(
+      '/dashboard/door-knocking?create=1&source=duplicate&duplicate=81',
+    )
+  })
+
+  it('offers no Duplicate on a door knocking draft', async () => {
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 82,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'nativeDoorKnocking',
+          name: 'Draft walk',
+          status: 'draft',
+        })}
+      />,
+    )
+
+    await openRowMenu('Draft walk')
+    expect(await screen.findByRole('menu')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
 
   it('archives a done row', async () => {
     let archiveBody: unknown
@@ -1155,6 +1276,108 @@ describe('ConstituentOutreachPage — the row menu', () => {
     expect(scriptText()).toBe('Hi, this is the mayor calling.')
     expect(screen.getByLabelText('Name')).toHaveValue(
       'Duplicate - Introduction calls',
+    )
+  })
+
+  it('duplicates a social post into the social flow with its message', async () => {
+    api.mock('GET /v1/outreach/serve/:id', {
+      status: 200,
+      data: {
+        ...savedDetail,
+        social: {
+          purpose: 'introduce_myself',
+          draftMessage: 'Town hall on Thursday at 6pm.',
+          assets: [assetFor('facebook')],
+        },
+      },
+    })
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 77,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'socialMedia',
+          name: 'Introduction posts',
+          status: 'completed',
+        })}
+      />,
+    )
+
+    await openRowMenu('Introduction posts')
+    await user.click(await screen.findByRole('menuitem', { name: 'Duplicate' }))
+
+    await waitFor(() =>
+      expect(draftText()).toBe('Town hall on Thursday at 6pm.'),
+    )
+  })
+
+  it('offers no Duplicate on a social draft, which has no post to copy', async () => {
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 78,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'socialMedia',
+          name: 'Draft posts',
+          status: 'draft',
+        })}
+      />,
+    )
+
+    await openRowMenu('Draft posts')
+    expect(await screen.findAllByRole('menuitem')).not.toHaveLength(0)
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('closes the drawer again after a Duplicate from it was exited', async () => {
+    mockPhoneBankingAudience()
+    api.mock('GET /v1/outreach/serve/:id', {
+      status: 200,
+      data: {
+        ...savedDetail,
+        id: 88,
+        outreachType: 'nativePhoneBanking' as const,
+        name: 'Introduction calls',
+        status: 'completed' as const,
+        script: 'Hi, this is the mayor calling.',
+        social: undefined,
+      },
+    })
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 88,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'nativePhoneBanking',
+          name: 'Introduction calls',
+          status: 'completed',
+        })}
+      />,
+    )
+
+    await user.click(within(desktopTable()).getByText('Introduction calls'))
+    const drawer = await screen.findByRole('dialog')
+    await user.click(
+      within(drawer).getByRole('button', { name: 'More actions' }),
+    )
+    await user.click(await screen.findByRole('menuitem', { name: 'Duplicate' }))
+    await screen.findByText('Choose a voter list')
+    await user.click(screen.getByRole('button', { name: 'Exit' }))
+    const discard = screen.queryByRole('button', { name: 'Discard' })
+    if (discard) await user.click(discard)
+    await waitFor(() =>
+      expect(screen.queryByText('Choose a voter list')).not.toBeInTheDocument(),
+    )
+
+    await user.click(within(desktopTable()).getByText('Introduction calls'))
+    const reopened = await screen.findByRole('dialog')
+    const [closeX] = within(reopened).getAllByRole('button', { name: 'Close' })
+    await user.click(closeX as HTMLElement)
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
     )
   })
 

@@ -2404,4 +2404,38 @@ describe('NativeDoorKnockingPage saved drafts', () => {
       await screen.findByRole('button', { name: /Introduce myself/ }),
     ).toBeInTheDocument()
   })
+  it('opens a duplicate past the purpose, on who to reach', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: {
+        id: 70,
+        outreachType: 'nativeDoorKnocking',
+        name: 'Ward walk',
+        status: 'completed',
+        voterFileFilterId: 9,
+        script: '• Ask about the park',
+      } as unknown as OutreachDetail,
+    })
+    renderPage({ campaign: proCampaign, duplicateOutreachId: 70 })
+
+    expect(
+      (await screen.findAllByText('Who do you want to reach?')).length,
+    ).toBeGreaterThan(0)
+    expect(vi.mocked(useSnackbar)().errorSnackbar).not.toHaveBeenCalled()
+  })
+
+  it('says so when the campaign to copy is gone', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 404,
+      data: { message: 'Not found' },
+    })
+    renderPage({ campaign: proCampaign, duplicateOutreachId: 70 })
+
+    expect(
+      await screen.findByRole('button', { name: /Introduce myself/ }),
+    ).toBeInTheDocument()
+    expect(vi.mocked(useSnackbar)().errorSnackbar).toHaveBeenCalledWith(
+      "Couldn't duplicate this outreach. Please try again.",
+    )
+  })
 })

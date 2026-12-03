@@ -1,5 +1,6 @@
 'use client'
 
+import { duplicateName } from '../duplicateOutreach'
 import { shortOutreachDate } from '../outreachDate.util'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
@@ -211,6 +212,9 @@ interface SocialFlowProps {
   savesDrafts?: boolean
   // The saved draft the flow reopens on.
   resumeDraft?: OutreachDetail | null
+  // A post to copy into a new one: its purpose, message, platforms and a
+  // "Duplicate -" name, never the original's row. Read on open.
+  duplicateOf?: OutreachDetail | null
   // Exit saved the draft: the caller refreshes its history.
   onDraftSaved?: () => Promise<void> | void
   surface?: SocialFlowSurface
@@ -261,6 +265,7 @@ export const SocialFlow = ({
   onSaved,
   savesDrafts = false,
   resumeDraft = null,
+  duplicateOf = null,
   onDraftSaved,
   surface = WIN_SOCIAL_SURFACE,
   prefill,
@@ -505,6 +510,32 @@ export const SocialFlow = ({
       setStepId(resumed.step)
       return
     }
+    const copied = duplicateOf?.social
+    if (copied) {
+      const copiedPurpose = surface.purposes.some(
+        (p) => p.id === copied.purpose,
+      )
+        ? (copied.purpose as SocialFlowPurpose)
+        : null
+      const excluded = copiedPurpose
+        ? surface.excludedPlatforms(copiedPurpose)
+        : []
+      const copiedPlatforms = copied.assets
+        .map((a) => a.platform)
+        .filter((p) => !excluded.includes(p))
+      setPurpose(copiedPurpose)
+      setDraft(copied.draftMessage)
+      setOwnWords(true)
+      setPlatforms(
+        copiedPlatforms.length > 0
+          ? copiedPlatforms
+          : ALL_SOCIAL_PLATFORM_IDS.filter((p) => !excluded.includes(p)),
+      )
+      setName(duplicateName(duplicateOf.name))
+      setNameEdited(true)
+      setStepId('compose')
+      return
+    }
     if (prefill?.draftText) {
       const matchedPurpose = surface.purposes.find(
         (p) => p.id === prefill.purpose,
@@ -534,6 +565,7 @@ export const SocialFlow = ({
     prefill,
     surface,
     resumeDraft,
+    duplicateOf,
   ])
 
   // Entering the share step (including Back-and-return after edits, which
