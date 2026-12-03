@@ -86,10 +86,57 @@ Reproduce the template's markdown structure exactly, filling each section from t
 6. **Who it's for**: primary user/segment and when in their journey it matters (Carla for Serve, Dana Ortiz for Win).
 7. **Scope**: In scope by Phase 1/2/3 (map the brief's build sequence), plus Out of scope. Write each item as the capability being built and stop there. Do not commit a scope item to a platform, a device, or a specific UI affordance unless the user has decided it, even when the brief mentions one. Only write a phase that is actually committed. Do not pad the scope to three phases because the template has three. One phase is a complete answer, and later work that is real but not agreed belongs in Out of scope with a reason. Before writing a new status, chip, filter, feed entry, screen or page into scope, check whether something already in the product can carry it, and name what it lands in. Invent a new surface only when nothing existing fits, and say why. Check the same way before claiming a scope item needs building at all.
 8. **What it changes**: replaces/retires, pairs/overlaps, deprecations. When the feature moves or retires a route, or retires or renames a tracked event, add a "Links and tracking other teams depend on" subsection: a table of old route to new home, a rule that every old URL lands on the same thing (redirects keep IDs and UTM parameters), and a rule that marketing signs off on the change list before it ships. Add a Phase 1 scope line that makes this a gate on every phase, and end How we measure success with a line that none of the new events ship until marketing has reviewed the change list.
-9. **How we measure success**: state the top-level metric from Step 3 first, then the primary metric and leading/lagging indicators, framed as how they roll up to it. Follow with new Amplitude events, formatted as a markdown table with columns `Name | Properties | When it fires` (one row per event; leave Properties as `—` if none). Follow product-os `processes/analytics-standards.md` naming when proposing events. Before proposing a new event, check whether an existing event already fires at that moment and can carry a new property instead. Prefer the existing event with a distinguishing property, and mint a new name only when nothing existing fires there. When no new events are needed, say so and list the existing events with the properties being added. Use one property name for one concept across the table. Name the full object, not the bare action: qualify the noun with the feature when the product area covers more than one feature (`Voter Outreach - Phone Banking Call List Created`, not `Voter Outreach - Call List Created`), and with the record it acts on when the action alone is ambiguous (`Voter Data - Contact Note Added`, not `Voter Data - Note Added`).
+9. **How we measure success**: state the top-level metric from Step 3 first, then the primary metric and leading/lagging indicators, framed as how they roll up to it. Follow with the events table, shaped by Step 4a. Name the full object, not the bare action: qualify the noun with the feature when the product area covers more than one feature (`Outreach - Phone Banking Call List Created`, not `Outreach - Call List Created`), and with the record it acts on when the action alone is ambiguous (`Voter Data - Contact Note Added`, not `Voter Data - Note Added`).
 10. **What not to claim**: compliance/legal cautions and framing to avoid. Carry over the brief's consent constraints (anything `[Internal only]` is not cleared for external use).
 
 Leave a field blank rather than fabricating. Honor GoodParty voice: plain US English, no em dashes, no emoji, sentence case.
+
+## Step 4a — Shape the events with the analytics skills
+
+The events in How we measure success are a design that an engineer will later build with
+the analytics skills, so shape them with those skills now. Otherwise the one-pager proposes
+events the build will have to rename, merge or drop. Read these three skills in omni before
+writing the events table, and apply them as design rules. The one-pager does not register,
+fire or write metadata for anything; it proposes events in the shape those steps will accept.
+
+1. **`instrument-analytics-event`** (`.claude/skills/instrument-analytics-event/SKILL.md`),
+   steps 1 to 3. Apply all of them, in particular:
+   - Every event names the dashboard question it answers. No question, no event.
+   - A choice the user makes is a property on the `Created` or `Completed` event the flow
+     already fires, never a new event per option. Prefer a property over a second event.
+   - Decide whether it fires from the frontend or the backend.
+   - Naming: `{Area} - {Noun} {Verb}`, verbs from product-os
+     `processes/analytics-standards.md`, no colon and no
+     `Click X`. Never put Win or Serve in the name; Win and Serve share one event and the
+     product travels as a property, and only where the feature itself decides it (web
+     events already carry `activeProduct`). Anything both products fire uses the
+     `Outreach -` namespace; do not add to `Voter Outreach -`.
+   - Property keys are camelCase. Reuse the property name existing charts already filter
+     on for the same concept, and use one name for one concept across the table.
+   - Something the user is or has is a user property, not an event.
+   - Check the existing event constants (`packages/gp-webapp/helpers/analyticsHelper.ts`,
+     `packages/gp-api/src/vendors/segment/segment.types.ts`) before minting a name, and
+     prefer an existing event with a new property. Never propose renaming an event marked
+     `⚠️ DO NOT MODIFY`; HubSpot workflows key on it.
+2. **`event-metadata`** (`.claude/skills/event-metadata/SKILL.md`), the metadata block. For
+   each new event, give the `product:` tag (`win`, `serve` or `shared`) and a `surface:`
+   slug when the name does not name the surface it fires from. Name a `supersedes` only
+   when the event explicitly replaces a named one. For an event the feature removes or
+   renames, list it with a one-line reason: a rename is a supersession that splits the
+   event's history, so prefer a relabel unless someone has asked for the rename.
+3. **`triage-instrumentation-gaps`** (`.claude/skills/triage-instrumentation-gaps/SKILL.md`).
+   Check whether an event the feature changes, retires or renames is on the watchlist in
+   `packages/runbooks/scripts/python/monitored_events.yaml` or counted by a governed
+   metric. If it is, say so in What it changes, because the build will need an `intents:`
+   row and possibly a governed-metric change. Give every new surface in scope its main
+   event, so the weekly gap sweep does not flag it as uninstrumented.
+
+Write the table with columns `Name | Properties | When it fires | Fires from | Question it answers | Tags`, one row per event. Existing events that gain properties get a row too, marked `(existing)`, with only the new properties listed. Leave Properties as `—` if none. When no events change, say so.
+
+Each changed event will need the requester's intent recorded in `intents:` in
+`monitored_events.yaml` when it is built. Ask the user what each event is for and why,
+and close the table with their answer. If they have none yet, write that intent is still
+needed; never invent one.
 
 ## Step 5 — Set the required custom fields
 
@@ -108,7 +155,7 @@ Also set where you can: **Type** = Feature, **1- D - Driver** = the creator (peo
 - **Name the card after the problem, not the feature.** It is the Problems Roadmap, so a card earns its place by naming what is wrong for a candidate or an EO, not by labelling the thing we plan to build. Two shapes both work, so pick whichever reads better for the card:
   - the problem on its own, e.g. `Candidates need to send ads to voters`, `Candidates need to be able to self-serve robocalls`;
   - the feature, a hyphen, then the problem, e.g. `Constituent ratings - Constituents can rate and review their elected officials`, `Public Profile - EOs want a place to transparently show their constituents what they're focused on solving`.
-  Write it in plain language, as the user would describe their own situation. `Branding Studio` is a label; `Candidates need to design material or branding relative to their campaign` is a problem. If the brief's problem statement already says it well, reuse that wording rather than inventing a new phrasing.
+    Write it in plain language, as the user would describe their own situation. `Branding Studio` is a label; `Candidates need to design material or branding relative to their campaign` is a problem. If the brief's problem statement already says it well, reuse that wording rather than inventing a new phrasing.
 - Never prefix the card name with `Feature brief:`. It lands on every card, pushes the real name past the truncation point in board view, and makes cards harder to scan and search. The body title (Step 4) carries the same problem statement, so the card and the body read the same.
 - **Use absolute GitHub URLs for every product-os file link in the card body.** ClickUp will not resolve repo-relative paths, so the local body's `[file.md](path/to/file.md)` links must be rewritten to `https://github.com/<org>/<repo>/blob/<default-branch>/<path>` for the card. Build the base from **product-os**, not Omni: `git -C <product-os> remote get-url origin` (strip any credentials and the `.git` suffix), and the branch from `git -C <product-os> branch --show-current` (normally `main`). For example `customers/user-research/win/YYYY-MM-DD-participant-name.md` becomes `https://github.com/thegoodparty/product-os/blob/main/customers/user-research/win/YYYY-MM-DD-participant-name.md`. This is the one place the card body diverges from the local copy.
 - **Assign to whoever created it.** Resolve `"me"` with `clickup_resolve_assignees` and pass that user ID in `assignees`. Set the same user on the **1- D - Driver** field. ("Whoever created it" = the authenticated user running the skill, not hard-coded to anyone.)
@@ -155,3 +202,6 @@ Return the ClickUp task URL, the local file path, and the pushed commit, plus a 
     problem in the user's own terms (Step 6). The feature name still lives in the At a glance
     table's "Feature name (external)" row, which is the right place for it.
 13. **Root every hypothesis and success metric to a top-level metric.** Every feature's Hypothesis and How we measure success sections must name which of Acquisition, Activation, or Retention (see Step 3) the outcome serves, and work backwards from it. Don't leave the top-level metric implicit or invent a bespoke outcome that doesn't roll up to one of the three.
+14. **Shape events with the analytics skills.** Every proposed event follows
+    `instrument-analytics-event`, `event-metadata` and `triage-instrumentation-gaps` as
+    Step 4a describes, so the build can take the table as written.
