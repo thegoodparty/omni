@@ -101,37 +101,77 @@ export class SelfResearchService extends createPrismaBase(
     ) {
       return row
     }
-    const status = await this.statusOfRun(row.runId)
-    return status === null ? row : this.settleRow(row, status)
+    const settled = await this.followedRun(row.runId, row.id)
+    if (settled === null) return row
+    // Following a superseded run rebinds the row, so its id can be newer than the
+    // one read above; re-read rather than returning a row naming the dead
+    // predecessor.
+    const current =
+      settled.runId === row.runId
+        ? row
+        : ((await this.model.findFirst({
+            where: { id: row.id },
+          })) ?? row)
+    return settled.status === null
+      ? current
+      : this.settleRow(current, settled.status)
   }
 
-  // One run's outcome as a research status, from whichever engine ran it. Both
-  // engines mean the opposite by `superseded`: the PMF Engine's sweep writes it
-  // on a predecessor AFTER dispatching a successor that shares the run id, so
-  // that work is still live, while gp-api's `supersede` starts a successor under
-  // a new id nothing points this row at, so it can never land and re-dispatching
-  // is what recovers it — the same split `raceOpponentRun.ts` and
-  // `sectionRun.ts` read.
+  // Follows a run to the run that superseded it, rebinding the row as it goes,
+  // and reports the run's own outcome as a research status.
   //
-  // Null means "still in flight", which leaves the row as it is.
-  private async statusOfRun(
+  // `supersede` writes `superseded` on the old run and starts its replacement
+  // under a NEW id in the same transaction, and nothing links the two — the new
+  // id appears only in a log line. That replacement runs the full paid loop with
+  // the predecessor's own input, so the pass is still in progress: reading the
+  // predecessor as `failed` would show the candidate a failure while it works and
+  // spend a `MAX_SELF_RESEARCH_ATTEMPTS` attempt on a retry it does not need.
+  //
+  // A null status means the run is still in flight; `runId` is always the run the
+  // row now names, so a caller can tell a rebind happened even when nothing has
+  // settled yet.
+  private async followedRun(
     runId: string,
-  ): Promise<RaceOpponentResearchStatus | null> {
+    rowId: number,
+  ): Promise<{
+    status: RaceOpponentResearchStatus | null
+    runId: string
+  } | null> {
     const agentRun = await this.client.agentRun.findUnique({
       where: { id: runId },
-      select: { status: true },
+      select: { status: true, organizationSlug: true, agentName: true },
     })
     if (agentRun) {
       if (agentRun.status === AgentRunStatus.completed) {
-        return RaceOpponentResearchStatus.completed
+        return { status: RaceOpponentResearchStatus.completed, runId }
       }
-      if (
-        agentRun.status === AgentRunStatus.failed ||
-        agentRun.status === AgentRunStatus.superseded
-      ) {
-        return RaceOpponentResearchStatus.failed
+      if (agentRun.status === AgentRunStatus.failed) {
+        return { status: RaceOpponentResearchStatus.failed, runId }
       }
-      return null
+      if (agentRun.status !== AgentRunStatus.superseded) {
+        return { status: null, runId }
+      }
+      const successor = await this.client.agentRun.findFirst({
+        where: {
+          organizationSlug: agentRun.organizationSlug,
+          agentName: agentRun.agentName,
+          status: { not: AgentRunStatus.superseded },
+        },
+        orderBy: { createdAt: Prisma.SortOrder.desc },
+        select: { id: true },
+      })
+      // No successor means nothing is working this pass, so it is dead.
+      if (!successor) {
+        return { status: RaceOpponentResearchStatus.failed, runId }
+      }
+      // Rebind, so the row names the run that will actually produce its artifact.
+      // `ingestAgentArtifact` adopts the row for the same reason (a replacement
+      // can finish before any read settles this one).
+      await this.model.update({
+        where: { id: rowId },
+        data: { runId: successor.id },
+      })
+      return this.followedRun(successor.id, rowId)
     }
 
     const experimentRun = await this.client.experimentRun.findUnique({
@@ -140,12 +180,15 @@ export class SelfResearchService extends createPrismaBase(
     })
     if (!experimentRun) return null
     if (experimentRun.status === ExperimentRunStatus.COMPLETED) {
-      return RaceOpponentResearchStatus.completed
+      return { status: RaceOpponentResearchStatus.completed, runId }
     }
     if (experimentRun.status === ExperimentRunStatus.FAILED) {
-      return RaceOpponentResearchStatus.failed
+      return { status: RaceOpponentResearchStatus.failed, runId }
     }
-    return null
+    // The PMF Engine's resume sweep writes `superseded` on a predecessor AFTER
+    // dispatching a successor that shares this run id, so that work is live
+    // (`raceOpponentRun.ts` reads it the same way).
+    return { status: null, runId }
   }
 
   private settleRow(

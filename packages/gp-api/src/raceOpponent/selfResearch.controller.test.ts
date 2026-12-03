@@ -481,6 +481,105 @@ describe('Self-research dispatch + persist + opponent gate', () => {
       expect(untouched.findings).toHaveLength(0)
     })
 
+    // `supersede` starts its successor under a new id and leaves no link, so the
+    // row still names the predecessor. The successor is the run that did the
+    // work, so it adopts the row rather than dropping what the pass paid for.
+    it('adopts the row from the superseded run it replaced', async () => {
+      const campaign = await seedCampaign({ isPro: true })
+      const predecessor = await service.prisma.agentRun.create({
+        data: {
+          agentName: 'self_research',
+          organizationSlug: SLUG,
+          status: AgentRunStatus.superseded,
+          manifest: {},
+          shapeHash: 'old-shape',
+          input: {},
+        },
+      })
+      const successor = await service.prisma.agentRun.create({
+        data: {
+          agentName: 'self_research',
+          organizationSlug: SLUG,
+          status: AgentRunStatus.running,
+          manifest: {},
+          shapeHash: 'new-shape',
+          input: {},
+        },
+      })
+      const row = await seedSelfResearch(
+        campaign.id,
+        RaceOpponentResearchStatus.queued,
+        predecessor.id,
+      )
+      stubReachability()
+      stubTrack()
+
+      await service.app
+        .get(RaceOpponentResearchPersistService)
+        .ingestAgentArtifact(
+          { runId: successor.id, organizationSlug: SLUG },
+          { findings: [validFinding()] },
+        )
+
+      const settled =
+        await service.prisma.raceOpponentResearch.findFirstOrThrow({
+          where: { id: row.id },
+          include: { findings: true },
+        })
+      expect(settled.status).toBe(RaceOpponentResearchStatus.completed)
+      expect(settled.runId).toBe(successor.id)
+      expect(settled.findings).toHaveLength(1)
+    })
+
+    // A run that superseded a DIFFERENT org's (or another agent's) predecessor is
+    // not this campaign's to write, so the row is left alone.
+    it('refuses a run whose superseded predecessor is another run entirely', async () => {
+      const campaign = await seedCampaign({ isPro: true })
+      const other = await service.prisma.agentRun.create({
+        data: {
+          agentName: 'race_opponent_summary',
+          organizationSlug: SLUG,
+          status: AgentRunStatus.superseded,
+          manifest: {},
+          shapeHash: 'old-shape',
+          input: {},
+        },
+      })
+      const successor = await service.prisma.agentRun.create({
+        data: {
+          agentName: 'self_research',
+          organizationSlug: SLUG,
+          status: AgentRunStatus.running,
+          manifest: {},
+          shapeHash: 'new-shape',
+          input: {},
+        },
+      })
+      const row = await seedSelfResearch(
+        campaign.id,
+        RaceOpponentResearchStatus.queued,
+        other.id,
+      )
+      stubReachability()
+      stubTrack()
+
+      await service.app
+        .get(RaceOpponentResearchPersistService)
+        .ingestAgentArtifact(
+          { runId: successor.id, organizationSlug: SLUG },
+          { findings: [validFinding()] },
+        )
+
+      const untouched =
+        await service.prisma.raceOpponentResearch.findFirstOrThrow({
+          where: { id: row.id },
+          include: { findings: true },
+        })
+      expect(untouched.status).toBe(RaceOpponentResearchStatus.queued)
+      expect(untouched.runId).toBe(other.id)
+      expect(untouched.findings).toHaveLength(0)
+    })
+
     it('is idempotent when replayed for the same run', async () => {
       const campaign = await seedCampaign({ isPro: true })
       await seedSelfResearch(

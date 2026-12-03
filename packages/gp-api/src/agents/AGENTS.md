@@ -349,8 +349,9 @@ d.Residence_Addresses_State = 'IL'`), so a SELECT that reads the table may
    bound during a rollback. Read that id in both run tables for the same reason,
    and read `superseded` in each engine's own vocabulary: the PMF Engine's sweep
    writes it on a predecessor whose successor shares the run id (still live),
-   while `supersede` here starts a successor under a new id nothing points at
-   (never lands, so re-dispatching recovers it).
+   while `supersede` here starts a successor under a new id nothing links. Follow
+   it to that successor and rebind the row, and have the successor's `onArtifact`
+   adopt the row too, or a paid replacement's findings are dropped.
 8. **Bind the run and the product row in one transaction on this engine.**
    `run()` creates the `AgentRun` and queues its job on the `tx` it is given, so
    a dispatch and a separate bind leave a window in which a worker persists an

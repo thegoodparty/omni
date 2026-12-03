@@ -153,9 +153,8 @@ Three pieces hold on the gp-api side:
 - **The run and the row bind together.** `start()` claims the row, then on this
   engine creates the `AgentRun` and writes its id onto the claim in one
   transaction, so no worker can pick the run up before the row names it.
-  `ingestAgentArtifact` persists to the row bound to that exact run id and to no
-  other: falling back to "this org's self row" would settle a pass another run
-  owns.
+  `ingestAgentArtifact` persists to the row bound to that exact run id, and
+  adopts it when this run superseded the one it names (see below).
 - **A research row is settled from whichever engine ran it.** The persist marks
   it `completed` on success. Nothing flips it on an `AgentRun` failure — there is
   no completion callback — so `SelfResearchService`'s own read
@@ -163,11 +162,14 @@ Three pieces hold on the gp-api side:
   id in BOTH run tables, with no switch check: `runsOnGpApi` picks the engine for
   the *next* run, and a rollback must not strand a row bound either way.
   `superseded` is read in each engine's own vocabulary, the way
-  `raceOpponentRun.ts` and `sectionRun.ts` read it: the PMF Engine's resume sweep
+  `raceOpponentRun.ts` and `sectionRun.ts` read it. The PMF Engine's resume sweep
   writes it on a predecessor whose successor shares the run id, so that work is
-  still in flight, while gp-api's `supersede` starts a successor under a new id
-  nothing points this row at, so it can never land and re-dispatching is what
-  recovers it.
+  still in flight. gp-api's `supersede` starts a successor under a new id nothing
+  links, so there the predecessor is followed to that successor and the row
+  rebinds to it — the successor runs the same input and is the run that will
+  actually produce the artifact. `ingestAgentArtifact` makes the same adoption for
+  the same reason: a replacement can finish before any read settles the row, and
+  dropping its findings would throw away a paid run.
 - **No subagent fan-out.** The manifest has six researcher subagents; a gp-api
   run is one conversation, so the prompt works the six categories in sequence.
 
