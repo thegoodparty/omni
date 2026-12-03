@@ -125,18 +125,17 @@ export const updateFlowDraft = async (
   id: number,
   payload: UpdateOutreachDraftRequest,
 ): Promise<boolean> => {
+  const body = { id: String(id), ...payload }
+  // keepalive lets a save fired as the page unloads finish, but the browser
+  // rejects a keepalive body over 64KB, so a large draft (many door knocking
+  // turfs) goes without it.
+  const options = {
+    keepalive: new Blob([JSON.stringify(body)]).size < 60_000,
+  }
   try {
     await (isServe
-      ? clientRequest(
-          'PUT /v1/outreach/serve/drafts/:id',
-          { id: String(id), ...payload },
-          { keepalive: true },
-        )
-      : clientRequest(
-          'PUT /v1/outreach/drafts/:id',
-          { id: String(id), ...payload },
-          { keepalive: true },
-        ))
+      ? clientRequest('PUT /v1/outreach/serve/drafts/:id', body, options)
+      : clientRequest('PUT /v1/outreach/drafts/:id', body, options))
     return true
   } catch (e) {
     console.error('error updating outreach draft', e)

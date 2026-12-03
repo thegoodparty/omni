@@ -158,7 +158,9 @@ export const saveEmailDraft = async (
 ): Promise<EmailDraft> => {
   // keepalive lets a save fired as the page unloads finish, but the browser
   // refuses a keepalive body over 64KB, so a long letter goes without it.
-  const options = { keepalive: JSON.stringify(input).length < 60_000 }
+  const options = {
+    keepalive: new Blob([JSON.stringify(input)]).size < 60_000,
+  }
   return (
     await (serve
       ? clientRequest('POST /v1/outreach/serve/email', input, options)

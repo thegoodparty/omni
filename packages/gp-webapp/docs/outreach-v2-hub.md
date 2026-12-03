@@ -90,7 +90,8 @@ draft. Try again." above the buttons. Leaving the page (a hidden tab, a route
 change, a reload or a closed tab) saves a draft that exists once more, so the
 last edit is kept: draft saves go with `keepalive` so the browser finishes one
 fired as the page unloads (not a save carrying an image, which can pass the
-64KB keepalive cap; email skips it for a letter that long). A text
+64KB keepalive cap, nor one whose body is that large: a long letter or a
+door knocking draft with many turfs). A text
 carries its planned day only once the schedule step was reached, and a text
 reopened with no planned day opens on its preview (with the preview flag on)
 rather than the schedule. It runs only while the candidate can

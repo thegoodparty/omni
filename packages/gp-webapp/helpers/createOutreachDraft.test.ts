@@ -77,4 +77,19 @@ describe('updateFlowDraft', () => {
       request instanceof Request ? request.keepalive : init?.keepalive
     expect(keepalive).toBe(true)
   })
+  it('sends a draft over the 64KB keepalive cap without keepalive', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { id: 29 }))
+    const large = {
+      ...payload,
+      draftState: { notes: 'x'.repeat(70_000) },
+    } as unknown as typeof payload
+
+    const saved = await updateFlowDraft(false, 29, large)
+
+    expect(saved).toBe(true)
+    const [request, init] = fetchMock.mock.calls[0] ?? []
+    const keepalive =
+      request instanceof Request ? request.keepalive : init?.keepalive
+    expect(keepalive).toBeFalsy()
+  })
 })
