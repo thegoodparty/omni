@@ -213,7 +213,7 @@ times; a case that reads WORSE or BETTER on identical code is flaky,
 and the check fails. A dev batch's PR (`[dev]` in the title) is skipped: it is
 a draft that never merges. It is not a required check. How it works and how to run
 it locally: `docs/agent-evals.md` § The case stability check. Decision record:
-`docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`.
+`docs/adr/2026-12-03-a-possible-regression-does-not-make-a-new-case-flaky.md`.
 
 ## Retries
 

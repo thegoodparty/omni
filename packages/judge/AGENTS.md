@@ -33,22 +33,22 @@ Vitest runs three attempts per case, and three more for a case it re-checks
 first pass judged no pairs fails. The run routes do not expose engine
 identity today; annotations say `not reported` when it is missing.
 
-| File                              | What                                                            |
-| --------------------------------- | --------------------------------------------------------------- |
-| `src/pairwise.ts`                 | Suite registration, per-case execution, and verdict             |
-| `src/suite.ts`                    | Suite definition types and validation                           |
-| `src/arm.ts` and `src/apiRoot.ts` | Test-user context, API-root discovery, and run-route preflight  |
-| `src/runAgent.ts`                 | Agent run and polling routes                                    |
-| `src/chatTurns.ts`                | Chat turns: opens the conversation, posts each turn, reads SSE  |
-| `src/grade.ts` and `src/stats.ts` | Blinded grading and case-level verdicts                        |
-| `src/noiseList.ts`                | Case criteria that regress with no change, so never make WORSE  |
-| `src/armVersion.ts`               | Reads each arm's `/v1/version` commit and watches the candidate |
-| `src/stop.ts`                     | What ends the invocation early, and the reason it reports       |
-| `src/reporter.ts`                 | Markdown verdict table, arm versions, and the results JSON      |
-| `src/guard/`                      | The PR guard's picker, code map and verdict mapping             |
-| `src/guard/reach.ts`              | What a changed path can reach: the preview's build inputs, the code map's bound |
-| `src/guard/diffFiles.ts`          | The picker's diff, per file, within a byte budget               |
-| `src/guard/baseDrift.ts`          | Whether a base change reaches a suite: the skew skip and the VOID rule |
+| File                              | What                                                                                     |
+| --------------------------------- | ---------------------------------------------------------------------------------------- |
+| `src/pairwise.ts`                 | Suite registration, per-case execution, and verdict                                      |
+| `src/suite.ts`                    | Suite definition types and validation                                                    |
+| `src/arm.ts` and `src/apiRoot.ts` | Test-user context, API-root discovery, and run-route preflight                           |
+| `src/runAgent.ts`                 | Agent run and polling routes                                                             |
+| `src/chatTurns.ts`                | Chat turns: opens the conversation, posts each turn, reads SSE                           |
+| `src/grade.ts` and `src/stats.ts` | Blinded grading and case-level verdicts                                                  |
+| `src/noiseList.ts`                | Case criteria that regress with no change, so never make WORSE                           |
+| `src/armVersion.ts`               | Reads each arm's `/v1/version` commit and watches the candidate                          |
+| `src/stop.ts`                     | What ends the invocation early, and the reason it reports                                |
+| `src/reporter.ts`                 | Markdown verdict table, arm versions, and the results JSON                               |
+| `src/guard/`                      | The PR guard's picker, code map and verdict mapping                                      |
+| `src/guard/reach.ts`              | What a changed path can reach: the preview's build inputs, the code map's bound          |
+| `src/guard/diffFiles.ts`          | The picker's diff, per file, within a byte budget                                        |
+| `src/guard/baseDrift.ts`          | Whether a base change reaches a suite: the skew skip and the VOID rule                   |
 | `src/stability/`                  | The case stability check: one new case run until it settles (stable, flaky or unchecked) |
 
 ## The grader
@@ -255,9 +255,9 @@ shadow run keeps the same evidence a requested run does. Read either with
 
 `npm run eval:stability -w packages/judge -- <suite> <case id>...` runs each
 new case alone through `npm run eval`, run after run, until it settles:
-**stable** (10 counted runs, all NO DIFFERENCE FOUND with no possible
-regression), **flaky** (any counted WORSE, BETTER or possible regression) or
-**unchecked**. `src/stability/stability.ts` holds the rule and the report;
+**stable** (10 counted runs, all NO DIFFERENCE FOUND; a possible regression is
+reported but, as on the guard, never fails the case), **flaky** (any counted
+WORSE or BETTER) or **unchecked**. `src/stability/stability.ts` holds the rule and the report;
 `stabilityCli.ts` the loop, which between two different servers applies the
 guard's base check to the commits they serve before every run;
 `stabilityReportCli.ts` folds the CI jobs' summaries into one.
