@@ -3,7 +3,7 @@ title: Chat and background agents share one scoped people-data read
 status: active
 decided_by: [swain]
 date: 2026-12-03
-code: ['#PR_NUMBER']
+code: ['#4262']
 scope:
   - packages/gp-api/src/peopleDb/query/**
   - packages/gp-api/src/peopleDb/services/peopleDataset.service.ts
