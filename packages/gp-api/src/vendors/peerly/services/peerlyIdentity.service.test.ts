@@ -1509,6 +1509,56 @@ describe('PeerlyIdentityService', () => {
       )
       expect(logger.warn).not.toHaveBeenCalled()
     })
+
+    // A tax-exempt brand rejection is not a transient fault: support has to fix
+    // the brand with Peerly, and after one the sweep sets the record `error` so
+    // nothing re-reads it. The background flag therefore drops the level but
+    // keeps the 10DLC post that says what to fix.
+    it('keeps the Slack post for a tax-exempt rejection on the sweep path', async () => {
+      const httpService = module.get(PeerlyHttpService)
+      const campaignsService = module.get(CampaignsService)
+      const slackService = module.get(SlackService)
+      const usersService = module.get(UsersService)
+      const errorHandling = module.get(PeerlyErrorHandlingService)
+      vi.mocked(campaignsService.findFirstOrThrow).mockResolvedValue(
+        campaignFactory({ id: 7 }) as Campaign,
+      )
+      usersService.findByCampaign = vi.fn().mockResolvedValue(baseUser)
+      httpService.get = vi
+        .fn()
+        .mockResolvedValueOnce({ data: { profile: { status: 'pending' } } })
+      httpService.post = vi.fn().mockRejectedValueOnce({
+        isAxiosError: true,
+        status: 400,
+        config: { url: '/v2/tdlc/peerly-final/approve', method: 'post' },
+        response: {
+          status: 400,
+          data: {
+            Error:
+              'Campaign Verify cannot be used for a tax-exempt non-profit brand',
+          },
+        },
+      })
+      vi.mocked(errorHandling.handleApiError).mockRejectedValue(
+        new Error('boom'),
+      )
+
+      await expect(
+        service.submitCampaignVerifyTokenToBrand(tcr, 'cv-token-1', {
+          backgroundRead: true,
+        }),
+      ).rejects.toThrow('boom')
+
+      expect(slackService.message).toHaveBeenCalledTimes(1)
+      expect(errorHandling.handleApiError).toHaveBeenCalledWith(
+        expect.objectContaining({
+          context: expect.objectContaining({
+            backgroundRead: true,
+            expectedRejection: true,
+          }),
+        }),
+      )
+    })
   })
 
   describe('retrieveCampaignVerifyStatus', () => {

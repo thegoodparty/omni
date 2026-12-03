@@ -1167,10 +1167,17 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
     error: unknown,
     context: PeerlyApiErrorContext,
   ): Promise<never> {
+    // A classified rejection (`expectedRejection`) keeps its Slack post even
+    // from a background pass: it is not a transient fault, and the post is how
+    // support learns the brand needs a vendor-side fix. The sweep's brand
+    // writes reach it (tax-exempt rejection), and after one the record moves to
+    // `error` and leaves the sweep set, so this posts at most once — no storm.
+    // The level still follows `backgroundRead`: a warn, never the error line
+    // win-peerly-warnings pages on.
     if (
       context.campaign &&
       !context.suppressSlackAlert &&
-      !context.backgroundRead
+      (!context.backgroundRead || context.expectedRejection)
     ) {
       const user = await this.usersService.findByCampaign(context.campaign)
       if (user) {
