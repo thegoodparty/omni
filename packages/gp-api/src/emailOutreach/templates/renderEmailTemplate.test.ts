@@ -427,7 +427,7 @@ describe('renderEmailTemplate', () => {
         WIN,
       )
       expect(html).toMatch(
-        /<img alt="Dana Ortiz’s signature"[^>]*height="48"[^>]*src="https:\/\/cdn.example.com\/signature.png"/,
+        /<img alt="Dana Ortiz’s signature"[^>]*height="64"[^>]*src="https:\/\/cdn.example.com\/signature.png"/,
       )
       expect(html.indexOf('signature.png')).toBeLessThan(
         html.indexOf('Dana Ortiz<'),

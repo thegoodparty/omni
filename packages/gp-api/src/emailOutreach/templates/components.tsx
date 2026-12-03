@@ -636,12 +636,12 @@ export const EmailSignature = ({
       <Img
         src={imageUrl}
         alt={name ? `${name}’s signature` : 'Signature'}
-        height="48"
+        height="64"
         style={{
           display: 'block',
-          height: 48,
+          height: 64,
           width: 'auto',
-          maxWidth: 168,
+          maxWidth: 224,
           margin: '0 0 4px',
         }}
       />

@@ -1015,7 +1015,12 @@ export const EmailLetterWriteStep = ({
   const signatureImageUrl = value.signatureImageUrl ?? ''
   const signaturePart = (
     <div className="space-y-1" data-testid="email-letter-signature">
-      <div className="pb-1" data-part="signature-image">
+      {/* The fields' border and padding, as the profile row below takes
+          them, so the image starts on the name's text edge. */}
+      <div
+        className="border-x border-transparent px-2 pb-1"
+        data-part="signature-image"
+      >
         {signatureImageUrl ? (
           <FadeIn since={mountedAt}>
             <PartButton
@@ -1027,7 +1032,7 @@ export const EmailLetterWriteStep = ({
               <img
                 src={signatureImageUrl}
                 alt="Your signature"
-                className="block h-12 w-auto max-w-full object-contain object-left"
+                className="block h-16 w-auto max-w-56 object-contain object-left"
               />
             </PartButton>
           </FadeIn>
