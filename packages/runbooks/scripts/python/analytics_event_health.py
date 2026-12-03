@@ -413,6 +413,19 @@ def classify_status(
     return "deprecating" if (today - retired_date).days <= DORMANT_DAYS else "retired"
 
 
+def _unless_fired_after(intended: dict | None, firing_recent: bool,
+                        last_seen: date | None) -> dict | None:
+    """Drop a recorded retirement the event has fired past. A retirement that did not take
+    (a missed call site, an old client) is what the monitor exists to surface. Same gate as
+    divergence(): a missing date or last_seen is ambiguous, so it counts as firing."""
+    if intended is None or not firing_recent:
+        return intended
+    since = to_date(intended.get("date"))
+    if since is None or last_seen is None or last_seen > since + timedelta(days=ORPHAN_GRACE_DAYS):
+        return None
+    return intended
+
+
 def divergence(
     gpmeta: dict | None,
     status: str,
@@ -755,7 +768,9 @@ def reconcile(
                 "divergence": divergence(gpmeta, status, firing_recent, last_seen),
                 "gpmeta": gpmeta,
                 "has_description": has_description(description),
-                "intended": il.intended_retirement(intents.get(event_type), gpmeta),
+                "intended": _unless_fired_after(
+                    il.intended_retirement(intents.get(event_type), gpmeta),
+                    firing_recent, last_seen),
             }
         )
 
@@ -1524,6 +1539,12 @@ def run_monitor(
         if id(record) not in already_flagged:
             result["flagged"].append(record)
     result["flagged"].sort(key=lambda r: (r["rank"], -r["event_count_30d"]))
+    # A latch is set after reconcile listed the quiet events, and a latched break is never
+    # retired on purpose.
+    result["retired_on_purpose"] = [
+        r for r in result["retired_on_purpose"]
+        if not by_event.get(r["event_type"], {}).get("latched")
+    ]
 
     # The Slack gate posts on a removal once, the run it first appears, not every run it
     # stands: re-listing the same rows weekly is the noise DATA-2676 exists to cut.

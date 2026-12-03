@@ -63,10 +63,14 @@ def intended_retirement(row: Mapping | None, gpmeta: Mapping | None) -> dict | N
     if row:
         return None
     if gpmeta and gpmeta.get("intent") == "not_in_use":
+        # supersession also reads "original" or "supersedes <event>"; only "superseded by"
+        # says this event was replaced.
+        sup = (gpmeta.get("supersession") or "").strip()
+        is_successor = sup.lower().startswith("superseded by")
         return {
             "source": "govern",
-            "kind": "successor" if gpmeta.get("supersession") else "retire_activity",
-            "reason": gpmeta.get("supersession") or "declared not in use",
+            "kind": "successor" if is_successor else "retire_activity",
+            "reason": sup if is_successor else "declared not in use",
             "date": gpmeta.get("intent_date") or "",
             "successor": None,
         }

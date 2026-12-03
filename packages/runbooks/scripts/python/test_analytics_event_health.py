@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 import analytics_event_health as eh
+import intent_ledger as il
 import sem_anchors as sa
 
 TODAY = date(2026, 6, 25)  # a Thursday; current (in-progress) week starts Mon 2026-06-22
@@ -2897,7 +2898,8 @@ def test_govern_not_in_use_keeps_the_retirement_after_the_row_is_synced(tmp_path
 
 
 def test_a_retirement_row_never_hides_an_okr_latch(tmp_path):
-    catalog = [_cat(_TRACKER, "win_dashboard", "Tracker.", cnt30=8)]
+    # Quiet in the 30-day count, so nothing but the latch keeps it off the retired list.
+    catalog = [_cat(_TRACKER, "win_dashboard", "Tracker.", cnt30=0)]
     row = (f'{{event: "{_TRACKER}", intent: retire_activity, reason: "r", '
            'date: "2026-06-10"}')
     csv_path, wl_path, state_path = _monitor_env(
@@ -2908,6 +2910,7 @@ def test_a_retirement_row_never_hides_an_okr_latch(tmp_path):
         csv_path=csv_path, watchlist_path=wl_path, state_path=state_path,
         anchors={_METRIC: [sa.Leg(_TRACKER, None, None)]})
     assert [(r["event_type"], r["rank"]) for r in result["flagged"]] == [(_TRACKER, 0)]
+    assert result["retired_on_purpose"] == []
 
 
 def test_rows_older_than_the_inbox_window_are_listed_as_not_synced(tmp_path):
@@ -2919,3 +2922,27 @@ def test_rows_older_than_the_inbox_window_are_listed_as_not_synced(tmp_path):
     digest = eh.render_digest_section(result, {"new": [], "resolved": [], "still_open": [],
                                                "escalated": []})
     assert "1 of 2 row(s) in `intents:` are over 30 days old" in digest
+
+
+def test_a_retirement_the_event_fired_past_stays_flagged(tmp_path):
+    # No retired_date, zero call sites, still firing: rank 2. The row is older than the
+    # grace window and last_seen (2026-06-24) is after it, so the retirement did not take.
+    catalog = [_cat(_QUIET, "win_polls", "Poll sent.", cnt30=40)]
+    row = ('{event: "Polls - Poll Sent", intent: retire_activity, reason: "off", '
+           'date: "2026-06-01"}')
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": _QUIET, "call_site_count": 0}],
+        watchlist=_intent_watchlist(row))
+    result, _ = eh.run_monitor(_fake_query(catalog, []), today=TODAY, csv_path=csv_path,
+                               watchlist_path=wl_path, state_path=state_path, anchors={})
+    assert [(r["event_type"], r["rank"]) for r in result["flagged"]] == [(_QUIET, 2)]
+    assert result["retired_on_purpose"] == []
+
+
+def test_govern_supersession_original_is_not_a_successor():
+    gpmeta = {"intent": "not_in_use", "intent_date": "2026-06-12", "supersession": "original"}
+    assert il.intended_retirement(None, gpmeta)["kind"] == "retire_activity"
+    gpmeta["supersession"] = "superseded by Outreach - Poll Sent (one event)"
+    got = il.intended_retirement(None, gpmeta)
+    assert (got["kind"], got["reason"]) == (
+        "successor", "superseded by Outreach - Poll Sent (one event)")
