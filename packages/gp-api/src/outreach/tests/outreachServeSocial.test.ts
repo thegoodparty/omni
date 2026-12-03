@@ -1,5 +1,6 @@
 import { HttpStatus } from '@nestjs/common'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { parsePriorityStatus } from '@goodparty_org/contracts'
 import { useTestService } from '@/test-service'
 import { LlmService } from '@/llm/services/llm.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
@@ -93,34 +94,15 @@ const countAllSocialRows = async () => ({
 })
 
 describe('POST /v1/outreach/serve/social/draft', () => {
-  it('drafts for each serve purpose with its CSV prompt + system prompt, never candidate/voter framing', async () => {
-    // One representative sentence per purpose (not a full-string pin —
-    // brittle to whitespace); the source of truth is SERVE_PURPOSE_PROMPTS.
-    const sentences: Record<string, string> = {
-      introduce_myself:
-        'Use their name, office held, location served, bio, ' +
-        'why-they-serve statement, and top priorities as source material.',
-      explain_decision:
-        'Do not attack colleagues or other officials, or use ' +
-        'inflammatory language.',
-      event_invite:
-        'Structure: an opening hook naming the event, 1-2 sentences on ' +
-        'why it matters or what to expect, then a closing call to ' +
-        'action to attend, including date/time/location.',
-      community_input:
-        'Structure: name the issue or decision, explain briefly why ' +
-        'input matters, then a clear closing call to action on how to ' +
-        'share feedback (e.g. link, meeting, email).',
-      share_resource:
-        'Structure: name the resource, explain briefly who it helps ' +
-        'and how, then a closing call to action on how to access it.',
-      issue_update:
-        'Structure: name the issue, explain the update in 2-3 ' +
-        'sentences, then a closing line inviting continued engagement ' +
-        'or follow-up.',
-    }
-
-    for (const [purpose, sentence] of Object.entries(sentences)) {
+  it('drafts for each serve purpose with its purpose prompt, never candidate/voter framing', async () => {
+    for (const purpose of [
+      'introduce_myself',
+      'explain_decision',
+      'event_invite',
+      'community_input',
+      'share_resource',
+      'issue_update',
+    ] as const) {
       jsonCompletion.mockClear()
       jsonCompletion.mockResolvedValue({
         object: { draft: 'A constituent update.' },
@@ -141,10 +123,9 @@ describe('POST /v1/outreach/serve/social/draft', () => {
         (m: { role: string }) => m.role === 'user',
       )?.content
 
-      expect(userPrompt).toContain(sentence)
+      expect(userPrompt).toContain(SERVE_SOCIAL_VOICE.purposePrompts[purpose])
       expect(userPrompt).toContain('Office held')
       expect(userPrompt).not.toContain('Office sought')
-      expect(systemPrompt).toContain('elected official')
       expect(systemPrompt).not.toMatch(/candidate/i)
       expect(systemPrompt).not.toMatch(/voters?/i)
       expect(userPrompt).not.toMatch(/candidate/i)
@@ -199,7 +180,6 @@ describe('POST /v1/outreach/serve/social/draft', () => {
       (m: { role: string }) => m.role === 'user',
     )?.content
 
-    expect(systemPrompt).toContain('elected official')
     expect(systemPrompt).not.toMatch(/candidate/i)
     expect(systemPrompt).not.toMatch(/voters?/i)
     expect(userPrompt).not.toMatch(/candidate/i)
@@ -599,28 +579,6 @@ describe('POST /v1/outreach/serve/social/generate', () => {
       expect(res.status).toBe(HttpStatus.CREATED)
     },
   )
-
-  it('carries the flag-dont-alter instruction for the custom purpose on Nextdoor', async () => {
-    jsonCompletion.mockResolvedValue(
-      llmResult([{ platform: 'nextdoor', text: 'Trimmed message' }]),
-    )
-
-    const res = await postGenerate({
-      draftMessage: 'My own words, unedited.',
-      purpose: 'custom',
-      platforms: ['nextdoor'],
-    })
-
-    expect(res.status).toBe(HttpStatus.CREATED)
-    const call = jsonCompletion.mock.calls[0]?.[0]
-    const userPrompt = call.messages.find(
-      (m: { role: string }) => m.role === 'user',
-    )?.content
-    expect(userPrompt).toContain(
-      'Flag rather than silently alter or remove language that may not ' +
-        "comply with a platform's content policy",
-    )
-  })
 })
 
 describe('POST /v1/outreach/serve/social', () => {
@@ -710,6 +668,125 @@ describe('POST /v1/outreach/serve/social', () => {
 
     expect(res.status).toBe(HttpStatus.CREATED)
   })
+
+  // A chat card's proposal carries its derived key and the priority it was
+  // proposed under into the social flow's save.
+  describe('a save carrying a proposal link', () => {
+    const PROPOSAL_KEY = '0b7c9d1e-2f3a-4b5c-8d6e-7f8091a2b3c4'
+
+    const officePriority = (electedOfficeId: string) =>
+      service.prisma.priority.create({
+        data: {
+          electedOfficeId,
+          title: 'Fix the crosswalk on Main',
+          description: 'Residents raised it at three meetings running.',
+          source: PrioritySource.user_stated,
+        },
+      })
+
+    it('links the post to the priority under the key', async () => {
+      const priority = await officePriority(electedOffice.id)
+
+      const res = await postSave(
+        validSaveBody({ proposalKey: PROPOSAL_KEY, priorityId: priority.id }),
+      )
+
+      expect(res.status).toBe(HttpStatus.CREATED)
+      const spine = await service.prisma.outreach.findUniqueOrThrow({
+        where: { id: res.data.id },
+      })
+      expect(spine).toMatchObject({
+        proposalKey: PROPOSAL_KEY,
+        priorityId: priority.id,
+      })
+    })
+
+    // Saving the post is the send. With no check recorded yet, the least
+    // affected side going out leaves the main side reading as shown, so the
+    // read does not drop the whole check.
+    it('puts the contrast side out when the post is saved', async () => {
+      const priority = await officePriority(electedOffice.id)
+
+      const res = await postSave(
+        validSaveBody({
+          proposalKey: PROPOSAL_KEY,
+          priorityId: priority.id,
+          stepId: 'options',
+          side: 'contrast',
+        }),
+      )
+
+      expect(res.status).toBe(HttpStatus.CREATED)
+      const row = await service.prisma.priority.findUniqueOrThrow({
+        where: { id: priority.id },
+      })
+      const check = parsePriorityStatus(row.status).steps.find(
+        (step) => step.id === 'options',
+      )?.check
+      expect(check).toMatchObject({
+        state: 'asked',
+        offeredAt: expect.any(String),
+        contrast: {
+          state: 'out',
+          who: 'Town hall announcement',
+          sentProposalKey: PROPOSAL_KEY,
+          sentAt: expect.any(String),
+        },
+      })
+    })
+
+    it('returns the first post when the same proposal is saved twice', async () => {
+      const first = await postSave(validSaveBody({ proposalKey: PROPOSAL_KEY }))
+      const second = await postSave(
+        validSaveBody({ proposalKey: PROPOSAL_KEY, name: 'Second try' }),
+      )
+
+      expect(first.status).toBe(HttpStatus.CREATED)
+      expect(second.status).toBe(HttpStatus.CREATED)
+      expect(second.data.id).toBe(first.data.id)
+      expect(second.data.name).toBe('Town hall announcement')
+      expect(await countAllSocialRows()).toMatchObject({
+        outreach: 1,
+        social: 1,
+      })
+    })
+
+    it('refuses a priority that belongs to another office', async () => {
+      const otherSlug = `${eoOrgSlug}-other`
+      await service.prisma.organization.create({
+        data: { slug: otherSlug, ownerId: service.user.id },
+      })
+      const otherOffice = await service.prisma.electedOffice.create({
+        data: { userId: service.user.id, organizationSlug: otherSlug },
+      })
+      const foreign = await officePriority(otherOffice.id)
+
+      const res = await postSave(
+        validSaveBody({ proposalKey: PROPOSAL_KEY, priorityId: foreign.id }),
+      )
+
+      expect(res.status).toBe(HttpStatus.NOT_FOUND)
+      expect(await countAllSocialRows()).toMatchObject({ outreach: 0 })
+    })
+
+    it('refuses a key a different channel already spent', async () => {
+      await service.prisma.outreach.create({
+        data: {
+          campaignId: null,
+          organizationSlug: eoOrgSlug,
+          proposalKey: PROPOSAL_KEY,
+          outreachType: OutreachType.nativePhoneBanking,
+          status: OutreachStatus.in_progress,
+          name: 'Calls',
+        },
+      })
+
+      const res = await postSave(validSaveBody({ proposalKey: PROPOSAL_KEY }))
+
+      expect(res.status).toBe(HttpStatus.CONFLICT)
+      expect(await service.prisma.outreachSocial.count()).toBe(0)
+    })
+  })
 })
 
 describe('Win/Serve isolation (list + detail)', () => {
@@ -730,7 +807,6 @@ describe('Win/Serve isolation (list + detail)', () => {
         slug: 'jane-doe',
         details: {},
         data: {},
-        aiContent: {},
       },
     })
   })

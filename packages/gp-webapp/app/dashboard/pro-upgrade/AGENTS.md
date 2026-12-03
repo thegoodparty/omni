@@ -14,7 +14,7 @@ post-payment "Texting Compliance" card. Only ~0.86% of Pro candidates ever finis
 all compliance data is collected before the candidate pays.** Front-loading the data
 collection into the purchase flow is the lever for fixing that funnel.
 
-## Flags: wizard entry is unflagged, the step set is not
+## Flags: none
 
 The flow originally shipped behind the `pro-upgrade3` Amplitude flag (superseding the
 older `pro-upgrade1` data-card and the unflagged `pro-sign-up` payment flow). **Both
@@ -24,89 +24,147 @@ everyone. `proUpgradeFlag.ts` was deleted; `proUpgrade3Flag.ts` was trimmed to j
 `/dashboard/upgrade-to-pro` route trees and the `TextingComplianceAgentic` / legacy
 `TextingCompliance` cards are gone. Do not reintroduce a flag gate on wizard _entry_.
 
-One flag does choose which **step set** the wizard runs: `outreach-pro-gating-v2`
-(`app/shared/experiments/outreachProGatingV2Flag.ts`,
-`useOutreachProGatingV2Flag(trackExposure)`). On, the wizard is **purchase-only** and
-runs `PRO_UPGRADE_STEP_ORDER_PURCHASE_ONLY` (`GUIDANCE → STATUS → EIN → PAYMENT →
-SUCCESS`): filing details and the candidate profile are no longer collected before
-payment, they are collected after it at `/dashboard/campaign-verification`
-(`app/dashboard/campaign-verification/`, same flag via `FeatureFlagGuard`; intro →
-the shared `ElectionFilingForm` in its `verification` variant → its own submitted
-screen). Off, the default order below is exactly as it was.
+The wizard is **purchase-only**: `PRO_UPGRADE_STEP_ORDER` is `GUIDANCE → STATUS → EIN →
+FILING_DETAILS → PAYMENT → SUCCESS`. Its filing-details step is campaign
+verification's own form (the shared `ElectionFilingForm` in its `verification`
+variant, which also asks for the candidate profile when it is incomplete), asked
+before payment for every channel: a candidate who has already paid has no reason
+to come back for it. `/dashboard/campaign-verification`
+(`app/dashboard/campaign-verification/`; intro → the same form → its own submitted
+screen) is where a candidate who is already Pro with no filing on record submits it.
+`MembershipBanner` and `MembershipChip` render whenever
+`isMembershipSurfaceVisible` says so.
 
-Read the flag once, in a shell, and pass it down as `purchaseOnly` on the wizard
-context. Everything else goes through `proUpgradeStepOrder(purchaseOnly)` and
-`deriveProUpgradeStep(inputs, { purchaseOnly })` instead of re-reading the flag.
-Exposure belongs to `app/dashboard/shared/membership/` — both `MembershipBanner`
-and `MembershipChip` fire it, and only once the surface is actually visible (a
-Serve org or a cleared Pro campaign renders neither, so neither is exposed). Every
-caller, the banner and chip included, reads the flag with `useOutreachProGatingV2Flag(false)`, and
-`/dashboard/campaign-verification` passes `trackExposure={false}` to its
-`FeatureFlagGuard` for the same reason.
+## One-time plan checkout (`win_per_campaign_pricing`)
+
+With the flag on, `PaymentStep` buys a plan once through the `PLAN` purchase
+(`createPlanCheckoutSession`, which maps gp-api's `PLANS_NOT_AVAILABLE`,
+`NOT_CAMPAIGN_OWNER`, `NO_ACTIVE_CAMPAIGN`, `SUBSCRIPTION_PLAN` and
+`ALREADY_ON_PLAN` to inline errors) and completes it with
+`completeCheckoutSession`; nothing may call the subscription session, which
+answers 410. Flag off, the subscription flow is untouched. The flag is a
+hard wait in `PaymentStep` so one candidate never sees one checkout and is
+charged through the other.
+
+- **Entry URL.** `?plan=pro|team&returnTo=<path>` (plus `source`, `channel`,
+  `cta`). `ProUpgradeWizard` parses `plan`, `returnTo` and `from` once into
+  `proUpgradeCarryContext` and re-appends them to every step URL, so a reload
+  or a Stripe redirect return keeps them. `returnTo` is an exact-path
+  allowlist (`proUpgradePlanParams.ts`); anything else is dropped.
+- **Pro to Team.** "Pro holder" means `usePlan().heldPlan === 'pro'`, the plan
+  columns gp-api prices on; a legacy $10/month subscriber (plan free, `isPro`)
+  is not one. `usePlan().onSubscription` mirrors gp-api's `onLiveSubscription`; when it is true the
+  wizard routes `plan=team` visits away and no surface offers Team. A Pro holder with `plan=team` derives to `payment` alone
+  (no stepper, one line item for the difference). `from=pro` rides the
+  success return URL so the success step knows only the difference was paid.
+- **Copy and navigation (Nov 23 boards).** Guidance's Payment row reads
+  "...for $299, one payment for your whole campaign."; Back off it goes to the page
+  that carried the candidate in (`back=<path>` on the entry URL, set by
+  `planCheckoutHref`'s third argument from the plans page,
+  exact-path allowlist like `returnTo`, which also keeps a plans page's own
+  `backTo` so Plans, checkout, Back, Back reaches where the candidate started;
+  history cannot say, since every step move is a push) instead of always `/dashboard`, which stays the fallback. Checkout's verification notice is
+  an info `Alert` (clock icon, `paymentVerificationTitle` / `Detail`), the
+  closing-week warning stays; the footnote carries a lock icon and "no
+  subscription". "Unlocked now" lists the outreach credit as a row, the PIN
+  card is plain `PIN_NOTICE_BODY`, and the standalone Done opens
+  `/dashboard/outreach` (in an outreach flow `complete()` still returns to it).
+- **Success.** `PlanReceiptCard` reads `GET plan-receipt` (cents; card and
+  receipt URL null on a full promo; `paymentMethod` names Afterpay, which has
+  no card, and Apple Pay or Google Pay on top of the card). Team's button is "Invite your team",
+  going to `/dashboard/team?invite=1`, which `TeamPage` reads to open the
+  invite drawer.
+
+## SMS compliance cutoff
+
+gp-api computes `smsCompliance` (`open` / `closing` / `closed` /
+`not_applicable`), `smsCutoffDate` and `generalElectionDate` on
+`GET` and `PUT /v1/campaigns/mine`; read them through `useSmsCompliance()`
+(`app/dashboard/shared/smsCutoff/`). The webapp never does date math, a
+missing field reads as `open` (so any campaign-cache write must come from a
+response that carries them, as `EinStep` and `FilingStatusStep` do), and `closed` wins over any TCR status. Closed
+means verification never started (no filing, or details saved without
+payment). gp-api still saves filing details once closed; it only never starts
+the paid compliance work.
+
+- **Order.** Unchanged in every window. A closed candidate still walks
+  status, EIN and filing details, which verify they are a real candidate.
+- **Guidance.** Closed: the normal screen under a small info `Alert` ("The
+  {cutoff} deadline to get verified for texting has passed."), and the
+  list drops its "About 1 to 2 weeks" PIN row. This is the
+  before-purchase explanation. The banner fires `Pro Upgrade - SMS Cutoff
+Notice Viewed`, Continue fires `Completed` (`source` is the launch channel
+  or `generic`, plus both dates). Closing: the normal rows under "In order to
+  send SMS, you must finish these steps by {cutoff}."
+- **Filing details, already saved.** "Your details are saved. Verification
+  starts when you finish your upgrade." (`DETAILS_SAVED_*`), since nothing is
+  verified before payment; closed drops the second sentence.
+  `SUBMITTED_*` stays for the screens after payment.
+- **Payment.** For a texting or standalone launch, a line under the price:
+  "Verification starts when you pay. Texting usually opens 1 to 2 weeks
+  later." while open, the cutoff date while closing, nothing once closed.
+- **Success.** Closed drops the verification or PIN row for the same small
+  `Alert` with the closed reason, and the CTA reads "Go to dashboard"
+  (`complete()`, which the route shell sends to `/dashboard` when closed).
+  Non-texting launches keep their next-step row.
 
 ## The big idea: no server-side session, step derived from canonical state
 
 There is **no `ProUpgradeSession` model** (tech doc v2). The wizard holds no
 server-side progress. The current step is **derived purely from canonical state** —
-`campaign.isPro`, the filing-status answer, EIN presence/sanity, TCR filing + PIN
-completeness, and candidate-profile completeness — so a candidate who leaves and
-returns lands on the right step and prefills from those tables.
+`campaign.isPro` — so a candidate who leaves and returns lands on the right step,
+and the steps prefill from the filing-status answer, EIN and filing already saved.
 
 `proUpgradeStep.ts` is the heart of this. `deriveProUpgradeStep(inputs)` is a **pure,
-side-effect-free** router (keep it that way). First-incomplete-step-in-canonical-order
-wins; already-Pro short-circuits to the post-payment `SUCCESS` surface.
+side-effect-free** router (keep it that way). It is deliberately flat: an already-Pro
+campaign lands on the post-payment `SUCCESS` surface, everyone else on `GUIDANCE`
+(design: the wizard always opens on its overview, the same way the embedded flow does).
 
 ## Route tree & key files
 
-| File                                             | Role                                                                                                                                                                                               |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `page.tsx` → `components/ProUpgradeEntry.tsx`    | Wizard **index**. Reads the canonical-state queries, calls `deriveProUpgradeStep`, `router.replace`s to the resume step. Shows a recoverable error (not a mis-route) if any query fails.           |
-| `layout.tsx` → `components/ProUpgradeWizard.tsx` | Wizard **shell** for the route tree. Reads `outreach-pro-gating-v2` and provides the shared context. Off the flag it renders the original chrome (Exit link, desktop vertical `Stepper` labelled `Campaign EIN` / `Campaign details` / `Candidate profile` / `Payment`, the 640px card). Purchase-only renders the design's full-screen chrome instead (`renderSgModal`), the same one the outreach sheet draws around the embedded flow: an "Upgrade to Pro" overline with an Exit button, the bar `Stepper` over the five ordered steps (filing-instructions reads as the status step it branches from; success draws no header), a 608px column that scrolls on its own, and a footer bar below it that each step's `StepFooter` portals its buttons into. |
-| `components/proUpgradeWizardContext.tsx`         | The context both shells provide and every step consumes: `currentStep`, `purchaseOnly`, `channel`, `goToStep`, `goToNextStep`, `goToPreviousStep`, `exit`, `complete`. `exit` leaves the flow, `complete` is where a finished upgrade hands off (on the route shell, `exit` goes to `/dashboard` and `complete` goes to campaign verification in purchase-only mode, `/dashboard` otherwise).                                        |
-| `components/ProUpgradeFlow.tsx`                  | State-driven twin of the shell, for mounting the same steps inside another surface. Its one caller is `app/dashboard/outreach/v2/gate/OutreachGate.tsx`, which mounts it on `PRO_UPGRADE_STEP.INTERSTITIAL` right after a draft is saved (and on `PRO_UPGRADE_STEP.GUIDANCE` every other way into the gate) in place of a paused channel flow's step body, passing that channel and handing the flow back on `onComplete`. Holds the step in `useState` instead of the URL, takes `initialStep` / `channel` / `onExit` / `onComplete`, and is **always** purchase-only. **Its `onComplete` may fire on a screen whose requirement has already cleared** — the outreach gate latches its screen for exactly that reason (see `app/dashboard/outreach/AGENTS.md`'s Gate section); do not add an auto-complete here.                                                                                |
-| `components/proUpgradeStepComponents.tsx`        | `PRO_UPGRADE_STEP_COMPONENTS`: step id → step component. The route pages import their step directly; `ProUpgradeFlow` renders by id, so both shells show one set of screens.                                                                                                                                                        |
-| `proUpgradeStep.ts`                              | Pure step-derivation router + `PRO_UPGRADE_STEP`, `PRO_UPGRADE_STEP_ORDER`, `PRO_UPGRADE_STEP_ORDER_PURCHASE_ONLY`, `proUpgradeStepOrder(purchaseOnly)`, `filingStatusFromDetails`. Single source for step identity and both linear orders.                                                                                          |
-| `<step>/page.tsx`                                | One route per step; each renders its component from `components/`.                                                                                                                                                                                                                                                                  |
-| `components/*Step.tsx`                           | The screen for each step. A step that differs under the flag branches on the context's `purchaseOnly`, in one component, not a second file.                                                                                                                                                                                          |
+| File                                             | Role                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page.tsx` → `components/ProUpgradeEntry.tsx`    | Wizard **index**. Reads the canonical-state queries, calls `deriveProUpgradeStep`, `router.replace`s to the resume step. Shows a recoverable error (not a mis-route) if any query fails.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `layout.tsx` → `components/ProUpgradeWizard.tsx` | Wizard **shell** for the route tree. Provides the shared context and renders the design's full-screen chrome (`renderSgModal`), the same one the outreach sheet draws around the embedded flow: an "Upgrade to Pro" overline with an Exit button, the bar `Stepper` over the six ordered steps (filing-instructions reads as the status step it branches from; success draws no header), a 608px column that scrolls on its own, and a footer bar below it that each step's `StepFooter` portals its buttons into.                                                                                                                                                                                                                                                                                                     |
+| `components/proUpgradeWizardContext.tsx`         | The context both shells provide and every step consumes: `currentStep`, `channel`, `goToStep`, `goToNextStep`, `goToPreviousStep`, `exit`, `complete`. `exit` leaves the flow, `complete` is where a finished upgrade hands off (on the route shell, `exit` goes to `/dashboard` and `complete` goes to campaign verification while the SMS window is not closed, `/dashboard` otherwise; the success step calls `exit` instead on the route shell once a filing is on record, since campaign verification has nothing left for it).                                                                                                                                                                                                                                                                                   |
+| `components/ProUpgradeFlow.tsx`                  | State-driven twin of the shell, for mounting the same steps inside another surface. Its one caller is `app/dashboard/outreach/v2/gate/OutreachGate.tsx`, which mounts it on `PRO_UPGRADE_STEP.INTERSTITIAL` right after a draft is saved (and on `PRO_UPGRADE_STEP.GUIDANCE` every other way into the gate) in place of a paused channel flow's step body, passing that channel and handing the flow back on `onComplete`. Holds the step in `useState` instead of the URL, takes `initialStep` / `channel` / `onExit` / `onComplete`, and runs the same order as the shell. **Its `onComplete` may fire on a screen whose requirement has already cleared** — the outreach gate latches its screen for exactly that reason (see `app/dashboard/outreach/AGENTS.md`'s Gate section); do not add an auto-complete here. |
+| `components/proUpgradeStepComponents.tsx`        | `PRO_UPGRADE_STEP_COMPONENTS`: step id → step component. The route pages import their step directly; `ProUpgradeFlow` renders by id, so both shells show one set of screens.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `proUpgradeStep.ts`                              | Pure step-derivation router + `PRO_UPGRADE_STEP`, `PRO_UPGRADE_STEP_ORDER`. Single source for step identity and the linear order.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `<step>/page.tsx`                                | One route per step; each renders its component from `components/`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `components/*Step.tsx`                           | The screen for each step.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 ### Steps, routes, and runtime order
 
-Linear order: **value-prop → status → (filing-instructions dead-end | guidance) → ein
-→ filing-details → candidate-profile → payment → success**.
+Linear order: **guidance → status → (filing-instructions dead-end) → ein →
+filing-details → payment → success**. The value prop lives in the Pro pitch dialog
+and the candidate profile rides inside the filing-details form (only when
+incomplete).
 
-Purchase-only order (`outreach-pro-gating-v2` on): **guidance → status →
-(filing-instructions dead-end) → ein → payment → success**. The value prop moves to
-the Pro pitch dialog, filing details and the candidate profile move to campaign
-verification, and `guidance` becomes the first ordered step.
+| Step                       | Route                     | Component                | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------- | ------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Filing status branch       | `status`                  | `FilingStatusStep`       | "Have you already filed?" Writes `campaign.details.hasFiledForRace` (tri-state). Asks "Are you officially filed?", makes the cards a selection confirmed by a Continue held until one is picked (design), and sends Yes to the EIN step.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Filing instructions        | `filing-instructions`     | `FilingInstructionsStep` | **Dead-end** for not-yet-filed candidates (window/fee/requirements/office + "email this to me"). Only "Finish later".                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Guidance interstitial      | `guidance`                | `GuidanceStep`           | "what we'll gather" list. Presentational. It is the **first ordered step**: "Let's gather a few things to unlock Pro" over five rows for every channel: EIN, then campaign verification's own filing-details and contact-details rows, Payment, and its "About 1 to 2 weeks" PIN row last. The three verification rows come from `app/dashboard/campaign-verification/verificationCopy.ts`, shared with `VerificationIntro`. Continue → `status`, Back → `exit()`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| EIN                        | `ein`                     | `EinStep`                | Front-end EIN collection + sanity check only (no IRS/backend verification — Peerly is the backstop). Renders a plain styleguide `Input` (placeholder `12-3456789`, no tooltip) with the IRS Tax Exempt Organization Search caption, holds Continue until all nine digits are in, then an OR divider and `EinHowToCollapsible` (chevron toggle, the six IRS steps, "Email me these steps" via `POST /v1/campaigns/mine/ein-instructions/email`, "Open IRS.gov").                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Filing details             | `filing-details`          | `FilingDetailsStep`      | Committee name, filing link, PIN contact methods. **Submits to the agentic endpoint** (see below). Renders campaign verification's `ElectionFilingForm` (`variant="verification"`, the four headings from `verificationCopy.ts`, `persistDraft` (the same per-campaign `localStorage` draft campaign verification keeps, so either surface resumes what the other left; a draft is never a submission, so nothing branches on it), the candidate profile inline when incomplete, a `submitLabel` of Continue so the step reads like the rest of the wizard) and advances to payment only from its `onSubmitted`. A record already on file that `createAgentic` would return unchanged (`filingComplete`: submitted / pending / approved) shows the "Your details are saved" notice (`DETAILS_SAVED_*`; verification starts at payment) with Back / Continue instead of the form; an `error` / `rejected` one gets the form, since `createAgentic` replaces those. That check is latched once, so the form's own submit refetching the record does not swap the notice in before it advances.                                                                                                                                                                                                                                                                                                           |
+| Payment                    | `payment`                 | `PaymentStep`            | Embedded Stripe Custom Checkout (`ui_mode: 'custom'`) + order summary. No redirect.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Success                    | `success`                 | `SuccessStep`            | Stripe `return_url` landing. Polls until `isPro` flips (see seam below). Shows "Welcome to Pro" + an "Unlocked now" card. When `channel === 'sms'` or there is no channel it reads the TCR record (the entry does not read it, so the step reads it itself, behind a spinner): with a filing on record (`filingComplete`) it shows campaign verification's submitted copy and PIN notice (informational, never a PIN box) and a single centered CTA, "Done" on the standalone page (→ `exit()`, the dashboard) and "Continue" in an outreach flow (→ `complete()`, back to the gate); with none, which is an already-Pro candidate the entry short-circuited here, it keeps the "Still to do: verification" row and the "Start verification" CTA (→ `complete()`, campaign verification on the standalone page). The other channels get a "Still to do: {next step}" row and a Continue CTA. Once the SMS window has closed, a texting or standalone launch skips the TCR read and gets the closed banner and "Go to dashboard" instead (see the cutoff section). Every variant holds the CTA until Pro lands. Below the card, `ProReceiptCard` (design: receiptCard) reads `GET /v1/payments/purchase/pro-receipt` once `isPro` is true and draws the collapsed "Your receipt" row (date, plan line, card, charge, Download receipt); it draws nothing until Stripe answers, never a made-up receipt. |
+| Interstitial (milestone 2) | none — `initialStep` only | `InterstitialStep`       | Pause screen for a candidate gated out of an outreach channel mid-draft. Reads `channel` off the wizard context and renders a Pro badge, the channel's title (`EXPLAINER_COPY.titleFree`, e.g. "Join Pro to send this robocall") and `ProPitchPanel` — the same channel value card + (for `sms`) collapsible verification card the gate explainer shows. "Join Pro" → `goToNextStep` (always lands on `GUIDANCE`); "Maybe later" → `exit`. Copy is `PRO_COPY` / `PITCH_PANEL_COPY` / `INTERSTITIAL_COPY` from `app/dashboard/outreach/v2/gate/gateCopy.ts`, shared with the outreach gate surfaces (`GateBanner` / `GateExplainerModal` / `OutreachGate`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
-| Step                  | Route                 | Component                | Notes                                                                                                                          |
-| --------------------- | --------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| Value prop / paywall  | `value-prop`          | `ValuePropStep`          | "76% of candidates who use Pro win", Free-vs-Pro, "Get Pro". Not in the purchase-only order (the pitch dialog carries this).                                                                                                                                                             |
-| Filing status branch  | `status`              | `FilingStatusStep`       | "Have you already filed?" Writes `campaign.details.hasFiledForRace` (tri-state). Purchase-only asks "Are you officially filed?", makes the cards a selection confirmed by a Continue held until one is picked (design), and sends Yes to the EIN step.                                                                                                                           |
-| Filing instructions   | `filing-instructions` | `FilingInstructionsStep` | **Dead-end** for not-yet-filed candidates (window/fee/requirements/office + "email this to me"). Only "Continue to dashboard", or "Finish later" in purchase-only mode.                                                                                                                  |
-| Guidance interstitial | `guidance`            | `GuidanceStep`           | "what we'll gather" list. Presentational. Purchase-only makes it the **first ordered step**: "Let's gather a few things to unlock Pro" over EIN + Payment rows, Continue → `status`, Back → `exit()`.                                                                                     |
-| EIN                   | `ein`                 | `EinStep`                | Front-end EIN collection + sanity check only (no IRS/backend verification — Peerly is the backstop). Purchase-only renders a plain styleguide `Input` (placeholder `12-3456789`, no tooltip) with the IRS Tax Exempt Organization Search caption, holds Continue until all nine digits are in, then an OR divider and `EinHowToCollapsible` (chevron toggle, the six IRS steps, "Email me these steps" via `POST /v1/campaigns/mine/ein-instructions/email`, "Open IRS.gov").                                                                      |
-| Filing details        | `filing-details`      | `FilingDetailsStep`      | Committee name, filing link, PIN contact methods. **Submits to the agentic endpoint** (see below). Not in the purchase-only order; campaign verification collects it.                                                                                                                    |
-| Candidate profile     | `candidate-profile`   | `CandidateProfileStep`   | Bio + policy priorities via `PUT /websites/mine`. Not in the purchase-only order; campaign verification collects it.                                                                                                                                                                     |
-| Payment               | `payment`             | `PaymentStep`            | Embedded Stripe Custom Checkout (`ui_mode: 'custom'`) + order summary. No redirect.                                                                                                                                                                                                      |
-| Success               | `success`             | `SuccessStep`            | Stripe `return_url` landing. Polls until `isPro` flips (see seam below). Purchase-only shows "Welcome to Pro" + an "Unlocked now" card, adds a "Still to do: verification" row and a "Start verification" CTA when `channel === 'sms'` or there is no channel (the standalone page, where `complete()` routes to campaign verification), a "Still to do: {next step}" row and a Continue CTA for the other channels, holds the CTA until Pro lands, then `complete()`. Below the card, `ProReceiptCard` (design: receiptCard) reads `GET /v1/payments/purchase/pro-receipt` once `isPro` is true and draws the collapsed "Your receipt" row (date, plan line, card, charge, Download receipt); it draws nothing until Stripe answers, never a made-up receipt. |
-| Interstitial (milestone 2) | none — `initialStep` only | `InterstitialStep`  | "Join Pro to send this campaign" pause screen for a candidate gated out of an outreach channel mid-draft. Reads `channel` off the wizard context and renders a Pro badge, the title and `ProPitchPanel` — the same channel value card + (for `sms`) collapsible verification card the gate explainer shows. "Join Pro" → `goToNextStep` (always lands on `GUIDANCE`); "Maybe later" → `exit`. Copy is `PRO_COPY` / `PITCH_PANEL_COPY` / `INTERSTITIAL_COPY` from `app/dashboard/outreach/v2/gate/gateCopy.ts`, shared with the outreach gate surfaces (`GateBanner` / `GateExplainerModal` / `OutreachGate`). |
+**`filing-instructions` is intentionally NOT in `PRO_UPGRADE_STEP_ORDER`**: it is an
+off-order branch reached only by explicit nav from `status`, never derived by the
+router. The shell's Back button targets `status` explicitly for it (router.back would
+leave the wizard for a direct-URL arrival). `guidance` is ordered (first), so Back
+off it falls through to `router.back()`.
 
-**Two steps are intentionally NOT in `PRO_UPGRADE_STEP_ORDER`** (`filing-instructions`,
-`guidance`): they are off-order branches reached only by explicit nav from `status`,
-never derived by the router. The shell's Back button targets `status` explicitly for
-them (router.back would leave the wizard for a direct-URL arrival). In the
-purchase-only order `guidance` **is** ordered (first), so it drops out of that Back
-special case and only `filing-instructions` stays off-order.
-
-`interstitial` is a third kind of off-order step, stricter than either: it has
+`interstitial` is a stricter kind of off-order step: it has
 **no route at all** (no `<step>/page.tsx`), so `deriveProUpgradeStep` never derives
-it, neither linear order contains it, and `ProUpgradeWizard`'s `stepFromPathname`
+it, the linear order does not contain it, and `ProUpgradeWizard`'s `stepFromPathname`
 explicitly refuses to resolve it from a URL. The only way in is `ProUpgradeFlow`'s
 `initialStep` prop — an outreach flow gating a candidate mid-draft starts the
 embeddable flow there directly. From it, `goToNextStep` always lands on `GUIDANCE`
 and `goToPreviousStep` always calls `onExit`, both hardcoded in `ProUpgradeFlow`
-(index-based resolution would no-op, since it isn't in `proUpgradeStepOrder(true)`).
+(index-based resolution would no-op, since it isn't in `PRO_UPGRADE_STEP_ORDER`).
 The reverse is hardcoded too: with a `channel` set (only the embedded flow
 sets one), Back off `GUIDANCE` returns to the interstitial rather than exiting,
 so a candidate who pressed Join Pro can read the pitch again and "Maybe later"
@@ -131,11 +189,11 @@ click can list what is invalid, the submitted screen's centered Done). Every one
 those footers is a `StepFooter` (`app/dashboard/shared/StepFooter.tsx`): inside
 `FullScreenStepChrome` or `OutreachSheet` it portals the buttons into the host's
 footer bar below the scroll area, so they never scroll with the body; without a slot
-it renders inline. The wizard's purchase-only steps use the same component. The
+it renders inline. The wizard's steps use the same component. The
 positions are intro 1 / form 2 of 3 with no header on the submitted screen, the same
 in `OutreachGate`'s `reportVerifyStep` and the standalone flow. `CampaignVerificationFlow`
 is now just `FullScreenStepChrome` (`app/dashboard/shared/`, the design's renderSgModal
-chrome the purchase-only wizard shell also uses) around this component, mapping
+chrome the wizard shell also uses) around this component, mapping
 `?step=submitted` to `initialStep` and `router.replace`-ing it back on `onStepChange`
 (that URL sync is page-wrapper behavior, deliberately not inside the embeddable
 component). It also passes the design's filing-details/contact-information headings
@@ -143,6 +201,23 @@ into `ElectionFilingForm` (`title`/`caption`/`contactTitle`/`contactCaption`, ne
 optional props on both `ElectionFilingForm` and `TextingComplianceRegistrationForm`)
 — the legacy standalone election-filing page omits them and keeps its current
 heading-less look.
+
+Once the SMS window has closed the steps still collect the filing (gp-api
+saves it), but the confirmation reads "Your details are saved" with no PIN
+notice; the legacy `verification-submitted` page does the same, deciding on
+the server. Only the legacy `register` route, whose endpoint calls Peerly
+directly and still refuses a closed campaign, renders `SmsCutoffPage`
+instead, before its redirect to buy a domain.
+
+The form keeps unsubmitted input. `CampaignVerificationSteps` passes `persistDraft` to
+`ElectionFilingForm`, which saves the filing fields and, while the profile section shows,
+the bio and priorities to `localStorage` per campaign
+(`app/dashboard/campaign-verification/verificationDraft.ts`) on every change, restores
+them on mount and clears them on a successful submit. With no `initialStep`, the steps
+open on the form when a draft exists and on the intro otherwise, in both the page and
+the outreach gate. A valid EIN already on the campaign wins over a drafted one, since
+the verification variant hides that field. Nothing reaches the server before submit,
+so the draft lives in this browser only.
 
 `InterstitialStep` and this component share their channel/copy vocabulary via
 `app/dashboard/outreach/v2/gate/gateCopy.ts` (`GateChannel` = the same union as
@@ -178,21 +253,16 @@ campaign is already Pro). Before ENG-10856 that dispatch burned a
 `profile_incomplete` run whenever the profile was missing; the flow now
 closes that at three layers:
 
-- **Entry points.** `TextingSetupBanner`
-  (`app/dashboard/components/campaignManager/`, ENG-10858) prompts Pro
-  candidates with no TCR record (or a retryable `error` record) and links to
-  election-filing; post-start statuses keep their dedicated
-  `ProUpgrade3Compliance` surfaces. `/dashboard` is `CampaignManagerHome`
-  (`DashboardContent` renders it unconditionally), and both the banner (reads
-  the server-fetched `tcrCompliance` that `DashboardContent` passes down) and
-  `ProUpgrade3ComplianceCard` (every post-start state, including PIN entry)
-  must render there. This is not theoretical: `CampaignManagerHome` once
-  shipped without the card, and the banner — which hides itself as soon as a
-  TCR record exists — left every candidate awaiting a PIN with no dashboard
-  10DLC surface at all (PR #1273). `ProUpgrade3Compliance`'s "Set up texting
-  compliance" fallthrough card and the outreach ComplianceModal also land on
-  election-filing (the double surface with the banner is a deliberate
-  product decision).
+- **Entry points.** On the dashboard, every 10DLC state is the sidebar's
+  `MembershipBanner` (and the mobile `MembershipChip`,
+  `app/dashboard/shared/membership/`): no record, an `error` or a `rejected`
+  record → "Start verification", PIN issued → the PIN dialog, approved →
+  "Schedule your text". The dashboard home renders no compliance card. Keep
+  every state on that unit: before it covered PIN entry, a home that dropped
+  its compliance card left candidates awaiting a PIN with no dashboard 10DLC
+  surface at all (PR #1273). `ProUpgrade3Compliance`'s "Set up texting
+  compliance" fallthrough card on the profile page and the outreach
+  ComplianceModal land on election-filing.
 - **Inline profile collection (ENG-10857).** When
   `isCandidateProfileComplete(website)` is false, `ElectionFiling` renders
   the shared `CandidateProfileFields` **inside** the registration form via
@@ -234,11 +304,9 @@ gp-api (ENG-10323). Don't add a client-side "kick off the agent" call.
 
 After payment, `isPro` flips and the **post-payment compliance states** (PIN entry / in
 review / approved / denied) render in `ProUpgrade3Compliance` on the **profile page**
-(`app/dashboard/profile/texting-compliance/`), not in this dir. The same states also
-render on both dashboard homes via `ProUpgrade3ComplianceCard`
-(`app/dashboard/components/campaignManager/`, a Pro-gated wrapper around
-`ProUpgrade3Compliance`). The wizard's `success`
-step just lands the candidate and routes them to `/dashboard`.
+(`app/dashboard/profile/texting-compliance/`), not in this dir. On the dashboard the
+same states are the sidebar's `MembershipBanner` (see Entry points above). The
+wizard's `success` step just lands the candidate and routes them to `/dashboard`.
 
 ### Never render a PIN box off the local status alone (ENG-10866)
 
@@ -260,14 +328,51 @@ lives in shared components (`CvVerificationInProgressNotice`,
 
 ## Phase 4 entry points live elsewhere too
 
-The dashboard **entry banner** ("76% … win", `ProUpgradeBanner`) and the **locked-item
-rerouting** are in `app/dashboard/components/campaignManager/` and the shared
-`TasksList`, not here. They route into this wizard at `/dashboard/pro-upgrade`.
+The dashboard's Pro entry is the sidebar's `MembershipBanner` pitch
+(`app/dashboard/shared/membership/`), which opens `ProPitchDialog`. The
+**locked-item rerouting** is in the shared `TasksList`. Both route into this wizard
+at `/dashboard/pro-upgrade`.
+
+## Entry attribution (Flow Started)
+
+`Pro Upgrade - Flow Started` is the Pro funnel's first step and the only event
+that says where the candidate came from: `source` (which surface), `channel`
+(`generic`, or the outreach channel whose pitch it was) and `cta` (the button
+label pressed). A plan button sends one unpriced label per plan, `Join Pro` or
+`Join Team`, whatever price its visible text shows, so the funnel groups one
+plan under one value. Funnels group by it, so the step events after it carry none of
+this, and neither does the server-side `Account - Pro Subscription Confirmed`.
+
+- Every link into the wizard is built with `proUpgradeHref({ source, channel, cta })`
+  (`proUpgradeAttribution.ts`), never the bare `PRO_UPGRADE_ENTRY_PATH`. A new
+  entry point adds its value to `ProUpgradeSourceSchema`. The outreach tiles, the compose deep
+  link and the door-knocking page no longer send a free candidate here at all: the flows
+  carry their own gate.
+- `ProUpgradeEntry` fires the event once, just before its redirect, because the
+  redirect drops the query string. It allowlists `source` and `channel` (anything
+  else reads as `direct` / `generic`) and caps `cta`. An already-Pro candidate
+  routed to success does not fire it.
+- `ProUpgradeModal` takes a `source` prop from whichever surface opens it
+  (`auto_modal` from `ProUpgradePrompt`).
+- `ProPitchDialog` (`app/dashboard/shared/membership/`) takes `source` and
+  `channel` from whichever wall opens it: the nav banner and chip pass
+  `navigation` / `generic`, the CRM's voter data walls pass `contacts` /
+  `voter-data`. It fires the same `Upgrade Interstitial` events as the outreach
+  pause screen, with that `channel`, so one event family covers every pitch.
+- The embedded `ProUpgradeFlow` fires the same event once on mount, from the
+  `attribution` prop `OutreachGate` builds: the outreach flow's own source, the
+  gate channel, the label of the button that opened the gate, and the tracker
+  task when there is one. See `app/dashboard/outreach/AGENTS.md`'s Analytics
+  section.
+- `InterstitialStep` reports its own view and both choices
+  (`Upgrade Interstitial Viewed` / `Completed` for Join Pro / `Dismissed` for
+  Maybe later) with `channel`.
 
 ## Gotchas
 
-- **Webhook-latency seam (the recurring bug class).** `isPro` flips only via the async
-  `checkout.session.completed` webhook. The SSR-seeded `CAMPAIGN_QUERY_KEY` has a 5-min
+- **Webhook-latency seam (the recurring bug class).** `isPro` flips asynchronously
+  when gp-api processes `invoice.paid` for the subscription. The SSR-seeded
+  `CAMPAIGN_QUERY_KEY` has a 5-min
   `staleTime`, so a just-paid candidate reads stale `isPro=false`. `SuccessStep`
   therefore **polls** the shared campaign query (refetch on mount, then every 2s until
   `isPro` flips, capped ~30s) so the banner/derivation pick up the flip without a manual
@@ -280,34 +385,22 @@ rerouting** are in `app/dashboard/components/campaignManager/` and the shared
   gp-api now 409s that (`ALREADY_PRO` / `CHECKOUT_ALREADY_COMPLETED` /
   `CHECKOUT_IN_PROGRESS`), so the backstop is server-side, but don't add more
   POST-on-mount paths that trust the cached campaign.
-- **Purchase-only derivation has to know it is purchase-only.** `ProUpgradeEntry`
-  reads the flag and passes `{ purchaseOnly }` into `deriveProUpgradeStep`. Without
-  it the index derives `FILING_DETAILS` or `CANDIDATE_PROFILE`, which the
-  purchase-only order does not contain, and the candidate lands on a step the shell
-  will not advance from. In purchase-only mode the derivation is deliberately flat:
-  an already-Pro campaign lands on `SUCCESS`, everyone else on `GUIDANCE` (design:
-  the wizard always opens on its overview, the same way the embedded flow does), and
-  the steps prefill from the saved filing answer and EIN rather than being skipped —
-  a candidate dropped onto Payment by a resume they could not see the reason for is
-  what that replaced. For the same reason the entry **disables** the website and
-  TCR queries in purchase-only mode (nothing derives from them) and must not wait on
-  them: a disabled TanStack query reports `isPending: true` forever.
+- **The derivation is flat.** An already-Pro campaign lands on `SUCCESS`, everyone
+  else on `GUIDANCE` (design: the wizard always opens on its overview, the same way
+  the embedded flow does), and the steps prefill from the saved filing answer, EIN
+  and filing rather than being skipped — a candidate dropped onto Payment by a
+  resume they could not see the reason for is what that replaced. `ProUpgradeEntry`
+  therefore reads only the campaign and eligibility queries.
 - **Never hand `ProUpgradeFlow.goToStep` an off-order step.** It resolves next/back
-  by index in `proUpgradeStepOrder(true)`, so a step outside that order (`value-prop`,
-  `filing-details`, `candidate-profile`) renders with a dead Next.
-  `filing-instructions` is the one exception, and only because `goToPreviousStep`
-  special-cases it back to `status`.
-- **"Not filed" is a branch point, not progress** (ENG-10372/10355). A persisted
-  `not-filed` answer must NOT count as progress and the router must NOT derive
-  `filing-instructions` — otherwise a returning not-filed candidate is stranded on the
-  dead-end on every "Get Pro" click. `has-filed` _does_ count as progress (resume at
-  EIN). See the `hasProgress` logic in `deriveProUpgradeStep`.
-- **EIN presence is not enough.** Older surfaces persisted shape-valid placeholder EINs.
-  `ProUpgradeEntry` derives `hasEin` via `checkEinSanity(...).valid`, not mere presence,
-  so a bad EIN routes back to the EIN step instead of skipping it and failing later.
-- **Don't derive from partial state.** `ProUpgradeEntry` waits for all four queries
-  (campaign, website, TCR, eligibility) and bails on any error — a failed fetch leaves
-  data undefined, which would mis-derive a returning candidate back to value-prop.
+  by index in `PRO_UPGRADE_STEP_ORDER`, so a step outside that order renders with a
+  dead Next. `filing-instructions` is the one exception, and only because
+  `goToPreviousStep` special-cases it back to `status`.
+- **"Not filed" is a branch point, not progress** (ENG-10372/10355). The router must
+  NOT derive `filing-instructions` — otherwise a returning not-filed candidate is
+  stranded on the dead-end on every "Get Pro" click.
+- **Don't derive from partial state.** `ProUpgradeEntry` waits for both queries
+  (campaign, eligibility) and bails on any error — a failed fetch leaves data
+  undefined, which would mis-derive a returning Pro candidate as new.
 - **Ineligible campaigns are blocked at the entry** (ENG-10892). `ProUpgradeEntry`
   also reads `GET /v1/eligibility` (the server-derived `isActiveCampaign` predicate —
   never re-derive it client-side) and, for a non-Pro user with
@@ -361,9 +454,24 @@ priority) → Stripe test card `4242 4242 4242 4242`, any future expiry/CVC/ZIP 
 Post-payment, dev has two more gates before texting: any numeric PIN validates on
 dev, but the 10DLC "under review" state stays until the registration is APPROVED.
 
-**E2E specs** live in `e2e-tests/tests/app/dashboard/pro-upgrade/` (entry,
-happy-path, not-filed, step-resume, validation). Traps learned fixing the
-permanently-red main gate (PR #1009):
+**E2E specs** live in `e2e-tests/tests/app/dashboard/pro-upgrade/`, no flag override
+needed: `pro-upgrade-v2-*.spec.ts` (entry, happy-path, not-filed, step-resume,
+validation) cover the flow — guidance as the
+entry, the stuck-cohort path (an already-Pro candidate with no filing, made
+Pro through `setupProCampaignUser`'s test-only endpoint, lands on success
+and is sent to campaign verification), the not-filed dead end, resume (the
+saved EIN fills in, and a filing already on record shows the saved-details
+notice instead of the form), the EIN and filing-form validation gates, and
+the SMS cutoff (`pro-upgrade-v2-cutoff`: an election date 10 days out shows
+the closed banner and no PIN row on guidance, still walks status, EIN and
+filing details, and payment shows no verification line). The `v2` in the names
+is historical.
+
+The happy path runs on PR previews by delivering the real paid test invoice
+in-process. Its additional `@dev-only` variant does not inject the event: it
+requires Stripe to deliver `invoice.paid` to dev's endpoint and activate Pro.
+
+Traps learned fixing the permanently-red main gate (PR #1009):
 
 - The happy-path spec is `@dev-only` and needs `BASE_URL=https://dev.goodparty.org`
   (the alias, not the raw Vercel deploy URL) — the referer-restricted Google Maps key
@@ -385,8 +493,8 @@ permanently-red main gate (PR #1009):
 - `proUpgradeStep.test.ts` + each `*Step.test.tsx` — integration-style tests; mock only the SDK/endpoint boundary, exercise the real shared form/validator.
 - `packages/gp-api/src/campaigns/tcrCompliance/CLAUDE.md` — the backend agentic flow this wizard feeds.
 - `app/dashboard/profile/texting-compliance/` — the shared form components + the post-payment compliance card. `election-filing/components/ElectionFilingForm.tsx` is the form itself (takes `onSubmitted`), shared with campaign verification; `ElectionFiling.tsx` is the standalone page's chrome around it.
-- `app/dashboard/campaign-verification/`: where the purchase-only order collects filing details and the candidate profile, after payment. `components/CampaignVerificationSteps.tsx` is the embeddable `intro | form | submitted` state machine (see above); `CampaignVerificationFlow.tsx` is the standalone page wrapper around it.
+- `app/dashboard/campaign-verification/`: where a candidate who is already Pro with no filing on record submits it. `components/CampaignVerificationSteps.tsx` is the embeddable `intro | form | submitted` state machine (see above); `CampaignVerificationFlow.tsx` is the standalone page wrapper around it. `verificationCopy.ts` holds the copy it shares with this wizard (the form headings, the intro rows, the submitted and PIN notices), so the two surfaces cannot drift.
 - `app/dashboard/outreach/v2/gate/`: the outreach flows' in-flow gate — `gateCopy.ts` is the shared Pro-and-verification copy `InterstitialStep` also reads, and `OutreachGate.tsx` is what mounts `ProUpgradeFlow` and `CampaignVerificationSteps` inside a channel flow.
-- `app/dashboard/shared/membership/`: the flagged membership banner and chip, the Pro pitch dialog, and the PIN dialog. Under `outreach-pro-gating-v2` these are how a candidate reaches this wizard and campaign verification.
+- `app/dashboard/shared/membership/`: the membership banner and chip, the Pro pitch dialog, and the PIN dialog. These are how a candidate reaches this wizard and campaign verification.
 - `app/dashboard/campaign-story/CLAUDE.md` (Pro-upgrade sync section): the candidate-profile bio + policy priorities are the SAME `Website.content.about` fields the Campaign Story reads and writes, so they pre-fill bidirectionally with no backfill/sync work; only the story's `background` field is not shared (Pro has no counterpart).
 - Epic plan (local): `~/.claude/plans/86ah2ezny-plan.md` — full task-by-task history and design decisions.

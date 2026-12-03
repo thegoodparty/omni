@@ -1,42 +1,38 @@
 ---
 name: triage-instrumentation-gaps
-description: Run the weekly instrumentation-governance review over three queues — instrumentation gaps (instrumentation_gaps.py), watchlist proposals (analytics_event_health.py), and registry-vs-semantic-layer alignment findings (anchor_alignment.py) — entered from the Slack governance digest, ending in one PR against main. Also diagnoses the digest's red/yellow health items. Use when the user says "triage instrumentation gaps", "/triage-instrumentation-gaps", "review the watchlist proposals", "triage the alignment findings", picks up the digest's triage line, or asks to look into / diagnose a red, yellow, dormant, flatlined, or misaligned event from the digest.
+description: Run the weekly instrumentation-governance review over seven queues, flagged causes (analytics_event_health.py), instrumentation gaps (instrumentation_gaps.py), watchlist proposals (analytics_event_health.py), registry-vs-semantic-layer alignment findings (anchor_alignment.py), surface relabels (surface_drift.py), product labels (analytics_event_health.py), and recorded event intents (the intents: inbox in monitored_events.yaml), entered from the Slack governance digest or a pasted event health console handoff, ending in one PR against main. Also diagnoses the digest's red/yellow health items. Use when the user says "triage instrumentation gaps", "/triage-instrumentation-gaps", "review the watchlist proposals", "triage the alignment findings", picks up the digest's triage line, or asks to look into / diagnose a red, yellow, dormant, flatlined, or misaligned event from the digest. Also use to resolve drift between a governed metric and the product with no digest in hand: an event a semantic-layer metric counts was renamed, moved or stopped firing, or the business group changed what a governed metric means.
 ---
 
 # Triage instrumentation gaps
 
-Weekly governance review over **three re-nagging queues** that share one reviewer, one
-session, and one PR:
+The weekly governance review: seven queues, one reviewer, one session, one PR. This file
+routes. **Read a queue's file only when that queue has rows this run.**
 
-- **Queue A — instrumentation gaps** (`instrumentation_gaps.py`): candidate product
-  surfaces the weekly sweep thinks are missing an analytics event.
-- **Queue B — watchlist proposals** (`analytics_event_health.py`): catalog events in a
-  watched family that aren't yet on the curated watchlist.
-- **Queue C — registry vs semantic layer** (`anchor_alignment.py`): a behavior in
-  `monitored_events.yaml` and the governed metric it points at disagree about which
-  events count.
+| Queue | What it holds | Source | Handoff section | Read |
+| --- | --- | --- | --- | --- |
+| 0 | Flagged events, grouped by the cause that fired | report `flagged` | `## flags` | `queue-0-flags.md` |
+| A | Product surfaces the sweep thinks lack an event | `instrumentation_gaps.py --list-new` | `## gaps` | `queue-a-gaps.md` |
+| B | Watchlist additions (unwatched OKR legs) and removals (retired in code) | report `proposals`, `removal_proposals` | `## proposals` | `queue-b-watchlist.md` |
+| C | A behavior and the governed metric it points at disagree | report `anchor_alignment` | `## alignment` | `queue-c-alignment.md` |
+| D | An event's label no longer matches where it fires | `surface_drift.json` | `## surface` | `queue-d-e-labels.md` |
+| E | An event with no, or conflicting, Govern `product:` tag | report `label_findings` | `## labels` | `queue-d-e-labels.md` |
+| F | Event intents waiting to sync into Govern | `intent_inbox` and dated records | none | `queue-f-intents.md` |
 
-This skill orchestrates existing Python modules and three other skills. It never
-re-implements enumeration, judgment, or proposal detection, and it never edits product
-code directly — accepted gaps either get a ClickUp ticket or get handed to
-`instrument-analytics-event`.
+Other files, loaded only when needed:
 
-Background: DATA-2151 built the sweep, the state file, the sheet tab, and the Slack
-digest; this skill (DATA-2152) is the missing disposition surface — the only way to act
-on any queue used to be hand-editing raw JSON/YAML on GitHub.
+- `drift.md`: resolve a drift between a governed metric and the product end to end. A
+  Queue C case 2 accept, a case 3 yes, or a standalone drift (an event a metric's
+  `anchored_on` names was renamed, moved or retired, or the business group changed what a
+  metric means; go straight there).
+- `diagnose.md`: the digest's 🔴/🟡 items, or a Queue 0 `investigate`.
+- `write-back.md`: once every queue with rows is ruled. Gotchas-book proposals, then one
+  PR through `ship-pr`.
 
-## When to use
+This skill orchestrates existing modules and the `event-metadata`,
+`instrument-analytics-event` and `ship-pr` skills. It never re-implements enumeration,
+judgment or proposal detection.
 
-- The user says "triage instrumentation gaps", "/triage-instrumentation-gaps", or
-  "review the watchlist proposals".
-- The user pastes (or references) the Slack governance digest's triage line —
-  `🛠 Triage: /triage-instrumentation-gaps <run_date>` — or a permalink to that message.
-- The user asks to look into the digest's 🔴/🟡 items ("what happened to <event>",
-  "diagnose the red item", "why did these flatline") — run the Diagnose section, in
-  the same session as the queues or standalone.
-- Weekly cadence: this is the human review step that closes the loop the digest opens.
-
-## Resolve the runbooks dir
+## Setup
 
 <!-- BEGIN: resolve-runbooks-dir (keep in sync across commands/*.md) -->
 
@@ -48,585 +44,82 @@ on any queue used to be hand-editing raw JSON/YAML on GitHub.
 
 <!-- END: resolve-runbooks-dir -->
 
-All `uv run` commands below run from `<runbooks>/scripts/python`. This is also the
-`omni` checkout that gets committed to and PR'd — the ClickUp ticket, the digest read,
-and the write-back all resolve against the same repo.
+Every `uv run` below runs from `<runbooks>/scripts/python`, in the omni checkout the PR is
+opened from. Needs `uv`, `gh`, a clean working tree, `CLICKUP_API_KEY` in `scripts/.env`
+(never read that file; `clickup_api.py` loads it) and `SLACK_EVENT_LIFECYCLE_CHANNEL_ID`.
 
-**Prerequisites:**
+## Load the run
 
-- `CLICKUP_API_KEY` in `scripts/.env` (used by `clickup_api.py`; never read this file
-  yourself, the script loads it via `python-dotenv`).
-- `SLACK_EVENT_LIFECYCLE_CHANNEL_ID` (and, only if recomputing Queue B live,
-  Databricks OAuth env vars — see `docs/databricks.md`) available in the shell or
-  `scripts/.env`, matching `event_state_slack.py`'s `CHANNEL_ENV` constant.
-- `uv`, `gh`, and this repo checked out with a clean working tree before you start
-  editing state files.
+**A pasted console handoff** (starts `DATA-2546 triage handoff`): take `run_date` from its
+`run:` line and skip Slack. The reviewer already looked at the evidence and chose a verb per
+row, so do not re-ask; what is still yours is everything after the verb. Shape:
 
-## Load context (self-load)
+```
+DATA-2546 triage handoff
+run: 2026-09-28
+judgments: 12
 
-The reviewer never has to pre-load anything — this skill finds the run itself.
-
-**No argument** — find the latest digest via the Slack MCP:
-
-1. Resolve the channel id from `SLACK_EVENT_LIFECYCLE_CHANNEL_ID` (same var
-   `event_state_slack.py`'s `CHANNEL_ENV` reads).
-2. `slack_read_channel(channel_id=<id>, limit=20)` and find the newest message whose
-   text starts `📊 Analytics event health & instrumentation gaps — <run_date>` (the
-   digest's header, from `build_digest_blocks`/`_header` in `event_state_slack.py`).
-   If the channel can't be read directly (private, or not found), fall back to
-   `slack_search_public(query="Analytics event health & instrumentation gaps")` to
-   locate it.
-3. `slack_read_thread(channel_id=<id>, message_ts=<parent ts>)` to pull the full
-   thread — this carries the ranked gap table, the "Set disposition" / "Browse gaps"
-   links, and the `🛠 Triage: /triage-instrumentation-gaps <run_date>` line (Queue A),
-   plus the "Watchlist proposals (self-healing)" section (Queue B).
-4. Extract `run_date` from the header or the triage line — both carry the same
-   `YYYY-MM-DD`.
-
-**With an argument:**
-
-- A bare `YYYY-MM-DD` → use it directly as `run_date`, skip the Slack read.
-- A Slack permalink (`https://…/archives/<channel>/p<digits>`) → parse the channel id
-  and message timestamp out of the URL (`p1234567890123456` → `1234567890.123456`),
-  `slack_read_thread` on that, then extract `run_date` the same way as step 4 above.
-
-Never post to Slack during this self-load — it's read-only (`slack_read_channel` /
-`slack_read_thread` / `slack_search_public`), never `slack_send_message`.
-
-With `run_date` in hand, load all three queues scoped to that run.
-
-**Read the gotchas book before ruling on anything.** `books/analytics-governance-gotchas.md`
-is a symptom table of the traps that have produced confident, wrong verdicts in this
-process — blank vs zero call-site counts, the rank-0 counter blind spot, a 30-day window
-straddling a retirement, the rolling baseline absorbing a sustained break. Scanning it
-first is cheaper than re-deriving one of them from scratch, which is what DATA-2575 was
-filed for.
-
-## Queue A — instrumentation gaps
-
-**Get the batch:**
-
-```bash
-cd <runbooks>/scripts/python
-uv run instrumentation_gaps.py --today "$run_date" --list-new
+## flags
+- govern: call_site_removed@2026-09-01
+  reason: <why>
+  proof: <the commit or PR that deleted the call site>
+- investigate: orphaned_firing  [overridden]
+  reason: <why>
+  - ticket (34 events): <why these ones>
+      <event name>
 ```
 
-This is read-only (`load_state` + `new_this_run`, no scan, no judge) and prints this
-run's untriaged (`disposition: new`, `first_seen == run_date`) gaps as a JSON array,
-each with `id`, `surface_type`, `location`, `rubric_rule`, `dashboard_question`,
-`judge_reason`, `rank`.
-
-`resolved` and `retired` are terminal dispositions — a gap that closed itself (the
-surface got instrumented, or the surface disappeared) never comes back as `new`, so
-neither ever appears in `--list-new`. They only show up in `coverage_stats`'s counts
-and the committed state file.
-
-Some entries also carry a `prior_ruling` field: `{id, disposition, reason, ruled_on}`
-from a resplit predecessor at the same location/surface_type. When present, show the
-reviewer that earlier decision and reason alongside the judge's verdict — it is
-usually the same call, made in seconds.
-
-- **Empty batch** → say so ("no new instrumentation gaps this run") and skip straight
-  to Queue B.
-- **Otherwise**, offer **interactive** or **batch**; suggest **batch** once the batch
-  has more than 5 items (walking >5 one-by-one in chat is worse than an editor pass).
-
-Both modes write dispositions back through the **same path**: a filled review
-artifact loaded via `--load-review`. There is exactly one write path into
-`instrumentation_gaps.json` — interactive mode just fills the artifact itself instead
-of asking the reviewer to open an editor.
-
-**Interactive** (small batch):
-
-1. `uv run instrumentation_gaps.py --today "$run_date" --review-artifact /tmp/gap-review-$run_date.md`
-   writes one `## <id>` block per gap with blank `- disposition:` / `- reason:` lines
-   (`render_review_artifact` → `render_seed_artifact`).
-2. For each block, show the reviewer `rank`, `surface_type`, `location`, `rubric_rule`,
-   `dashboard_question`, `judge_reason` — and `prior_ruling`, when present, beside the
-   judge's verdict — and ask for a verb: **accept**, **dismiss** (nudge for a reason —
-   that's the field that stops the re-nag), or **defer**.
-3. Edit the artifact file in place, filling each block's disposition per the mapping
-   below (never leave `- disposition:` blank for an answered item — blank means "still
-   new" to the parser).
-4. Once every block is answered:
-   ```bash
-   uv run instrumentation_gaps.py --today "$run_date" --load-review /tmp/gap-review-$run_date.md
-   ```
-
-**Batch** (large batch):
-
-1. Same `--review-artifact` step as above.
-2. Tell the reviewer the file path and ask them to fill in `- disposition:` /
-   `- reason:` for each block in their editor, then confirm when done.
-3. Same `--load-review` step as above.
-
-**Verb → disposition mapping** (write the literal value into the artifact's
-`- disposition:` line):
-
-| Verb    | `- disposition:` value | Notes                                                          |
-| ------- | ----------------------- | --------------------------------------------------------------- |
-| accept  | `accepted`               | Then act on it (see below).                                     |
-| dismiss | `dismissed`              | Always capture `- reason:` — suppresses from every future digest/sheet. |
-| defer   | `open`                   | Collapses to a count line in the digest; re-reviewable later.    |
-
-`apply_seed_dispositions` validates against `{new, open, accepted, dismissed}` and
-skips (with a stderr warning) anything else, so don't invent other values.
-
-### Act on accepted gaps
-
-For each gap the reviewer just marked `accepted`, first check whether it's already
-handled:
-
-```bash
-uv run python -c "
-from pathlib import Path
-from instrumentation_gaps import load_state, is_actioned
-state = load_state(Path('instrumentation_data/instrumentation_gaps.json'))
-e = state['<gap_id>']
-print(is_actioned(e), e.get('ticket_url'), e.get('actioned_at'))
-"
-```
-
-If `is_actioned` is already `True`, skip it — show it to the reviewer as
-already-actioned, don't re-file or re-offer it.
-
-Otherwise offer the reviewer a choice per accepted gap:
-
-**Default — file a ClickUp ticket** in the Data backlog (list `901326391561`):
-
-1. Build the payload safely (never hand-template untrusted text into JSON — same rule
-   as `clickup-epic-create.md`):
-   ```bash
-   python3 -c '
-   import json
-   payload = {
-       "name": "<dashboard_question, or the gap id if blank>",
-       "markdown_description": (
-           "**Surface type:** <surface_type>\n"
-           "**Location:** \`<location>\`\n"
-           "**Rubric rule:** <rubric_rule>\n"
-           "**Dashboard question:** <dashboard_question>\n"
-       ),
-   }
-   print(json.dumps(payload))
-   ' > /tmp/gap-ticket-payload.json
-   ```
-2. `uv run clickup_api.py POST list/901326391561/task @/tmp/gap-ticket-payload.json`
-   — capture the returned `id`; the ticket URL is `https://app.clickup.com/t/<id>`.
-3. Stamp the gap so a re-run never double-files it:
-   ```bash
-   uv run python -c "
-   import json
-   from pathlib import Path
-   from instrumentation_gaps import load_state, stamp_gap
-   p = Path('instrumentation_data/instrumentation_gaps.json')
-   state = load_state(p)
-   stamp_gap(state, '<gap_id>', ticket_url='https://app.clickup.com/t/<id>', actioned_at='$run_date')
-   p.write_text(json.dumps(state, indent=2, sort_keys=True) + '\n')
-   "
-   ```
-
-**Inline "do it now"** — hand the surface straight to `instrument-analytics-event`
-in this session (pass it the `location` / `surface_type` / `dashboard_question` as
-context for what needs instrumenting), then stamp only `actioned_at` (no
-`ticket_url` — there's no ticket, the work is already done):
-
-```bash
-uv run python -c "
-import json
-from pathlib import Path
-from instrumentation_gaps import load_state, stamp_gap
-p = Path('instrumentation_data/instrumentation_gaps.json')
-state = load_state(p)
-stamp_gap(state, '<gap_id>', actioned_at='$run_date')
-p.write_text(json.dumps(state, indent=2, sort_keys=True) + '\n')
-"
-```
-
-`stamp_gap` only sets the fields you pass, so calling it twice (e.g. ticket first,
-then later instrumented) is safe — it never clobbers a field with `None`.
-
-## Queue B — watchlist proposals
-
-**Get the proposals** for this run, from the health monitor's result JSON (key
-`proposals`, each `{event_type, family, first_seen_date}` from
-`propose_watchlist_additions`). That JSON is written by `analytics_event_health.py
---json instrumentation_data/analytics_event_health_report.json` in the scheduled
-governance workflow, but the file is **gitignored** (not committed) — it only exists
-locally as a CI artifact or a fresh local run:
-
-1. Check `instrumentation_data/analytics_event_health_report.json` locally first.
-2. If absent, try pulling the latest `analytics-governance` workflow run's
-   `analytics-event-health-report` artifact: `gh run list --workflow
-   analytics-governance.yml --limit 1` then `gh run download <run_id> --name
-   analytics-event-health-report --dir instrumentation_data`.
-3. If neither works, recompute live (needs Databricks OAuth env vars — already global
-   per this machine's setup):
-   ```bash
-   # --no-log: this is a read-only recompute, and without it the run rewrites the
-   # git-tracked health log and state file that the scheduled run authors.
-   uv run analytics_event_health.py --today "$run_date" --no-log \
-     --json instrumentation_data/analytics_event_health_report.json
-   ```
-
-Read the `proposals` array from whichever JSON you ended up with.
-
-- **Empty** → say so and move to write-back.
-- **Otherwise**, same interactive-vs-batch choice as Queue A (suggest batch past ~5).
-  For each proposal show `event_type`, `family`, `first_seen_date` and ask for a verb.
-
-**Verb → action on `monitored_events.yaml`** (edit in place — this is a hand-maintained,
-comment-heavy YAML; never round-trip it through a YAML dumper, or the comments and
-section banners get stripped):
-
-- **accept** — append a row to the `events:` list, in the exact shape
-  `_proposal_yaml_row` builds (so the row matches every other line in the file):
-  ```yaml
-  - {event: "<event_type>", product: <win|serve>, family: <family>, floor: null, owner: TBD}
-  ```
-  `product` is `win` if `family` starts with `win`, else `serve` (mirrors
-  `_proposal_yaml_row`'s own rule). **Check membership first** — skip if an `events:`
-  row with this exact `event` string already exists (accept is meant to be
-  self-suppressing, same as today). Skip too if the event is any behavior's
-  `instrumented_by` in the `behaviors:` block: it is already monitored (the monitor
-  unions the two keys, DATA-2290) and validation rule 8 rejects the duplicate anchor.
-  The proposal queue already filters those out, so this only bites on a hand-added row.
-- **dismiss** — ask for a one-line reason, then append to `dismissed:`:
-  ```yaml
-  - {event: "<event_type>", reason: "<reason>", date: "<run_date>"}
-  ```
-  If the file still has the placeholder `dismissed: []`, replace that line with
-  `dismissed:` followed by the new block-list entry. **Check membership first** — skip
-  if this `event` is already in `dismissed:`.
-- **defer** — leave the file untouched; the proposal reappears on the next run within
-  its 90-day window. That's the point — "defer" means "ask me again," "dismiss" means
-  "stop asking."
-
-## Queue C — registry vs semantic layer
-
-**The rule, stated once.** The semantic layer defines every metric: which raw events count
-is whatever gp-data-platform's `sem_*.yml` says under `config.meta.anchored_on`. omni never
-writes a metric definition. omni's `behaviors:` are the code map: where in the product a
-question is answered and what fires there. When the two disagree, ask which side has the
-newer information about the product, and fix that side only:
-
-| Case | Who is behind | What you do |
-| --- | --- | --- |
-| 1 | omni | Edit `monitored_events.yaml`. Mechanical. |
-| 2 | the semantic layer | Draft the `anchored_on` change and, on accept, open a gp-data-platform PR. Never an omni edit that hides it. |
-| 3 | unknown, they disagree on scope | Ask the reviewer which side is wrong. Then follow that case's row. |
-
-An old caveat in the yaml saying re-anchoring is "deliberately not done" or waits for
-DATA-2421 is history, not an instruction. DATA-2421 shipped. Rewrite the caveat as part of
-the edit.
-
-**Get the findings** from the same report JSON Queue B resolved, key `anchor_alignment`.
-Each item carries `case`, `kind`, `behavior_id`, `metric`, `surface_label`, `event_key`,
-`suggested`, `evidence`, `headline`.
-
-- **Empty** → say so and move to write-back.
-- **Otherwise**, walk them in order (the list is sorted case 1, 2, 3). Apply a behavior's
-  findings as a set. A repoint that names a previously unmonitored leg also discharges
-  that leg's `declared_leg_unmonitored` finding; never add a second surface with the same
-  `instrumented_by` and `page_path`. Show `headline`, `event_key` and `suggested` for
-  each. `evidence` is populated only on case 2; for cases 1 and 3, read the event's row
-  in the report's `records` (`status`, `last_seen_date`, `event_count_30d`,
-  `call_site_count`) and show that instead. Before proposing any edit, read the
-  declaration yourself so the reviewer sees the source, not the summary:
-
-  ```bash
-  gh api -H 'Accept: application/vnd.github.raw+json' \
-    repos/thegoodparty/gp-data-platform/contents/dbt/project/models/marts/analytics/sem_analytics__users_win.yml \
-    | grep -n -A12 "name: <metric>"
-  ```
-
-  (`sem_analytics__users_serve.yml` for serve metrics.) If `gh` cannot read the private
-  repo, read the same file from a local gp-data-platform checkout instead.
-
-**Case 1 kinds and the exact edit.** Edit the yaml as text. Never round-trip it through a
-dumper.
-
-- `surface_on_historical_leg`: on the named behavior's surface, replace `instrumented_by`
-  with one of the `suggested` legs. `suggested` is a list of leg keys joined by `, `, and
-  event names carry their own spaces and hyphens, so split on the comma-space and pick the
-  leg whose event fires from the surface's `path` file. A suggested key of the form
-  `Viewed[path=/dashboard]` becomes two lines: `instrumented_by: Viewed` and
-  `page_path: /dashboard`. Read the surface's `path` file to confirm that is where the
-  live event fires. Event names live behind `EVENTS.*` constants in
-  `packages/gp-webapp/helpers/analyticsHelper.ts` (client) or
-  `packages/gp-api/src/vendors/segment/segment.types.ts` (backend); resolve the constant,
-  then grep for it. For a path-qualified leg the page event fires from the route tracker,
-  not the page component, so confirm the route tracker covers that path and keep the
-  surface `path` on the page component. If the behavior's caveat mentions the old leg,
-  rewrite it.
-- `declared_leg_unmonitored`: add a surface to the behavior that points at the metric, or
-  an `events:` row if no behavior owns the question, in the exact row shape Queue B's
-  accept uses. Same `page_path` rule.
-
-A finding's `event_key` may carry an `excluding` qualifier
-(`Voter Outreach - Campaign Completed[excluding method=manual]`). That is a scope rule the
-metric applies over one event, not a second call site, so **never mirror it onto a
-surface**: the surface names the bare event and the two still match. `suggested` never
-carries one, for the same reason. If the exclusion itself looks wrong, that is an
-`anchored_on` change in gp-data-platform, which is case 2.
-- `metric_undeclared`: either the pointer is misspelled (fix it against the sem file's
-  `name:` values) or the metric is not governed yet. In the second case remove the
-  pointer and tell the reviewer the metric is not an OKR until it is declared. Do not
-  file a ticket for that; it is the semantic-layer owners' call.
-
-Case 1 has no dismiss. A stale pointer is always wrong.
-
-**Case 2, `declared_leg_dead_with_live_successor`.** Draft the change before asking:
-
-```yaml
-# in <metric>'s config.meta.anchored_on
-- event: <event_key's event>
-  era: historical   # <evidence.retired_date, else evidence.last_seen_date, else evidence.latched_since>
-- event: <suggested's event>
-  path: <suggested's path, when the key carries one>
-```
-
-Show the reviewer the draft, the `evidence` block, and the call site: read the surface's
-`path` file and confirm the successor fires there at HEAD. Event names live behind
-`EVENTS.*` constants in `packages/gp-webapp/helpers/analyticsHelper.ts` (client) or
-`packages/gp-api/src/vendors/segment/segment.types.ts` (backend); resolve the constant,
-then grep for it. `call_site_count` is blind for many events (DATA-2427), so read the
-site, do not trust the count.
-
-- **accept** → open the gp-data-platform PR:
-  1. `cd` to a gp-data-platform checkout (ask where if unknown), `git fetch origin main`,
-     branch `data-2513/<metric-slug>-anchor` from `origin/main`.
-  2. Apply the draft to the sem file. No ticket ids in the YAML; the `era: historical`
-     date comment is enough.
-  3. Invoke that repo's `pull-request` skill. Title `[DATA-2513] Re-anchor <metric> on
-     <successor>`. Body: the evidence block, the omni behavior that surfaced it, and a
-     link to this session's omni PR once it exists. CODEOWNERS routes it to both
-     semantic-layer teams; you do not merge it.
-  4. Record the PR URL for the omni write-back body.
-- **dismiss** → the reviewer says the successor is not part of the metric. Append to
-  `dismissed:` in `monitored_events.yaml`:
-  `- {event: "<suggested>", reason: "<reason>", date: "<run_date>", metric: "<metric>"}`
-  and file nothing.
-- **defer** → leave everything; it re-nags next run.
-
-**Case 3, `live_instrument_not_declared`.** One question to the reviewer, verbatim:
-"Should `<metric>` count `<event_key>`?"
-
-- **yes** → it becomes a case 2 recommendation: draft an `anchored_on` addition (no
-  `era`, just the new leg) and follow the case 2 accept path.
-- **no** → the behavior answers a broader question than the metric. Append to
-  `dismissed:` in `monitored_events.yaml`, keyed on the finding's `event_key`:
-  `- {event: "<event_key>", reason: "<reason>", date: "<run_date>", metric: "<metric>"}`
-  so it stops re-nagging, and add one sentence to the behavior's caveat naming the
-  surface as outside the metric.
-- **defer** → leave it. If the reviewer is not the metric's owner they may defer it to
-  the semantic-layer owners; then the output is a Data backlog ticket (`901326391561`,
-  same safe-payload discipline as Queue A) carrying the drafted addition. The drafted
-  addition has the case 2 shape without `era`: `- event: <event_key's event>` plus
-  `path:` when the key carries one. Write the draft into the omni PR body under a Queue C
-  heading; that is its home when no ticket is filed.
-
-Never decide a case 3 yourself.
-
-## Settle a whole cause (digest queue)
-
-The digest's **Flagged (by cause)** section groups flags by the reason they fired, so one
-deploy that stranded twenty-two name constants is one ruling rather than twenty-two. When
-the reviewer settles a cause rather than an event, append a `cause:` row to `dismissed:`
-in `monitored_events.yaml`:
-
-```yaml
-- {cause: "<cause key>", reason: "<reason>", date: "<run_date>"}
-```
-
-The cause key is the string the digest prints for that line, qualifier included
-(`call_site_removed@2026-09-01`), or the bare key where there is none (`orphaned_firing`,
-`never_observed`, `intent_divergence`, `dormant_elevated`, `anomaly_drop`).
-
-Rules:
-
-- **Check membership first** — skip if the same `cause` is already in `dismissed:`.
-- **`okr_anchor_dormant` and `counter_blind_spot` cannot be dismissed.** The loader
-  refuses both and the digest prints "Dismissal refused" naming the row, so a dismissal
-  written anyway does nothing except tell on itself. A latched OKR anchor clears on
-  recovery or when the metric's `anchored_on` changes upstream; a counter blind spot is
-  fixed in `count_call_sites` in the provenance backfill.
-- A dismissed cause stays in the digest struck through, with its current member count, and
-  stays whole in the JSON report. It is silenced, not deleted, so a cluster that keeps
-  growing after it was settled is still visible.
-
-## Diagnose — red/yellow health items
-
-Runs when the digest has a 🔴/🟡 tier and the reviewer wants the story, not just the
-flag. Purpose: turn "event X flatlined" into a classified cause, a named owner, and a
-paste-ready follow-up message — without the reviewer hand-steering the sleuthing.
-(Origin: DATA-2278; the 2026-08-11 session that diagnosed a serve funnel break and a
-flag-rollout retirement is the reference run.)
-
-**Load the report first** — if `run_date` is not already set (i.e. Diagnose is
-running standalone, not as part of a full triage session), establish it first via the
-**Load context** steps above (Slack read or bare date argument). Then anchor the
-working directory:
-
-```bash
-cd <runbooks>/scripts/python
-```
-
-Resolve the health-report JSON the same three-way way Queue B does: local
-`instrumentation_data/analytics_event_health_report.json` if its `run_date` matches
-this run (it's gitignored, so a local copy may be stale — check, and if it predates
-the run, delete it and re-download); else find the `analytics-governance` CI run whose
-date matches `run_date` (`gh run list --workflow analytics-governance.yml --limit 20
---json databaseId,createdAt` — `createdAt` is a full ISO 8601 datetime, so match on
-its first 10 characters, not the whole string), then `gh run download <run_id> --name
-analytics-event-health-report --dir instrumentation_data` and verify the downloaded
-report's `run_date` field matches before proceeding (if not, fall through); else
-recompute live with `analytics_event_health.py --today "$run_date" --no-log --json …`
-(needs Databricks OAuth; `--no-log` because this is a read-only recompute, and
-without it the run rewrites the git-tracked health log and state file that the
-scheduled run authors).
-
-**If all three paths fail** — stale local file, no CI run matching `run_date`, and no
-Databricks OAuth for the live recompute — stop and say so: name the `run_date` you
-couldn't load a report for, and point at `docs/databricks.md` for credentials or a
-manual artifact download. Do NOT enter the steps below without a resolved report; the
-whole diagnosis is read off `records`, so guessing fabricates it.
-
-The report's `flagged` + `records` arrays are the input (each record carries
-`anomaly` current/baseline, `last_seen_date`, `event_count_30d`, `call_site_count`,
-`instrumented_pr`, `divergence`). Per flagged item, in order — each step narrows
-what the next one has to explain:
-
-1. **Sibling-cliff comparison** (localizes the break). From `records`, print every
-   event sharing the flagged event's name prefix (and family) with `last_seen_date`
-   and 30d count. Events dying on the SAME date share one cause at their common
-   surface; healthy siblings bound where the flow still works. A mid-funnel split
-   (early steps alive, terminal steps dead same-day) reads as a break; a whole
-   correlated cluster draining over days after a date reads as a rollout.
-2. **Call-site check**. Resolve the registry entry (`analyticsHelper.ts` EVENTS map
-   or `segment.types.ts`) to its trackEvent call site(s); confirm it's live at HEAD
-   and note every condition gating it (flag cohorts, success-only paths, terminal
-   guards). Don't trust `call_site_count` alone — read the site.
-3. **Git archaeology at the cliff**. `git log` the call-site file AND its
-   gating/routing code around the last_seen cliff (±1 week). No code change at the
-   cliff moves suspicion to config, flags, or traffic — that's signal, not a dead end.
-4. **Flag check** (Amplitude MCP). For every flag key the gating code references:
-   `search` entityTypes FLAG/EXPERIMENT, then `get_flags` and compare
-   `lastModifiedAt` against the cliff date. Prod project is `694490`, dev is
-   `703396` — read both; a prod rollout edit at the cliff is the usual smoking gun
-   for intentional retirement.
-5. **Owner attribution**. Commit author or flag `lastModifiedBy`. Before naming
-   anyone in a draft, verify they're still at the org (recent commit activity, or
-   just ask the reviewer) — a message addressed to someone who left is worse than
-   no name.
-6. **Classify and hand off.** Two verdicts:
-   - **Genuine break** → lay out the evidence and offer to file a ClickUp ticket
-     (Data backlog `901326391561`, same safe-payload discipline as Queue A).
-   - **Intentional retirement/supersession** → name the succeeding events, then
-     recommend the follow-up by event kind. For **`analyticsHelper.ts`
-     (Amplitude/client) events**: tell the reviewer to run the `event-metadata`
-     skill afterwards (supersede by migration/generation when there's no 1:1
-     successor) — surface the skill name as the next action, do NOT invoke it from
-     inside the diagnosis. For **`segment.types.ts` (backend) events**,
-     `event-metadata` is out of scope — instead, file a ClickUp ticket in the Data
-     backlog (`901326391561`) describing the retirement and the successor events,
-     and surface it to the verified owner for follow-up. Status writes stay
-     human-confirmed.
-
-   Either way, END with a draft follow-up Slack message: one block per finding,
-   the question on the FIRST line, evidence after, recipient = the verified owner.
-   Deliver it paste-ready: copy it with `pbcopy` where available (macOS), else
-   write it to a file and give the path — and show the text either way. Never
-   post it (the no-Slack rule below applies here too).
-
-Diagnosis is read-only — no state-file writes, no `monitored_events.yaml` edits, no
-Amplitude writes. Its conclusions route through the existing disposition paths, a
-ticket, or the reviewer's own follow-up message.
-
-## Write back — one PR
-
-Once all three queues are dispositioned:
-
-1. **Propose gotchas-book updates for sign-off.** Same shape as Queue B's watchlist
-   proposals: you propose, the reviewer picks, you apply. Never edit the book
-   unilaterally.
-
-   Run through this session's rulings and collect anything that turned out to be a
-   **tooling artifact rather than a product finding** — our counter blind, a window
-   straddling a dated change, a provenance column that meant something other than its
-   name, a judge that ruled on a premise the data does not support. Also collect any
-   **existing row this session contradicted**: a `state · as-of` row whose numbers have
-   moved, or one whose fix has since shipped.
-
-   Present them as **"Proposed updates to the gotchas book, from this session"** — one
-   block each, ready to paste:
-
-   ```
-   ADD     | <symptom, in the words a searcher would type>
-   Mitigation: <one line, linking the owning book rather than restating it>
-   Status:     invariant | state · as-of YYYY-MM
-   Evidence:   <the queue item / event / measurement this came from>
-
-   UPDATE  | <existing row>
-   Change:     <what is now wrong, and the re-measured value>
-   ```
-
-   Then: list them with a one-line why each, and let the reviewer say yes / no / edit —
-   **do not add unilaterally.** Apply only the approved ones to
-   `books/analytics-governance-gotchas.md`, and skip any symptom already covered by a row.
-
-   Two things to get right, because both are the point of the book:
-
-   - **Name the row by the symptom, not by our vocabulary.** A row headed by a rank or a
-     cause key is a row the next person cannot find — see the book's own maintenance rules.
-   - **Re-measure before writing a number.** A figure carried over from a ticket or an
-     earlier session is exactly the stale fact the Status column exists to flag.
-
-   If nothing came up, say so in one line and move on. A session with no new traps is the
-   normal case.
-
-   **Updates to this book happen only here, with a human in the loop.** The scheduled
-   Monday/Thursday runs read the book (it is pasted into both judges' prompts — see
-   `governance_gotchas.py`) and never write to it.
-2. `git status` should show at most `instrumentation_gaps.json` and (if Queue B had any
-   accept/dismiss, or Queue C had any case 1 edit or dismissal) `monitored_events.yaml`
-   under `packages/runbooks/scripts/python/instrumentation_data/` /
-   `packages/runbooks/scripts/python/`, plus `books/analytics-governance-gotchas.md` if
-   step 1 added a row.
-3. Stage exactly those files.
-4. Invoke the **`ship-pr`** skill to open one PR against `main`. Title it for the run,
-   e.g. `chore(governance): triage <run_date> — gap + watchlist + alignment review`. In
-   the body, list:
-   - Queue A: which gap ids were ticketed (with ClickUp links), which were handed to
-     `instrument-analytics-event` (with the resulting event name/PR if different from
-     this one), which were dismissed (with reason), which were deferred.
-   - Queue B: which events were added to the watchlist, which were dismissed (with
-     reason), which were deferred.
-   - Queue C: which findings were edited in omni (behavior and surface), which produced a
-     gp-data-platform PR (link), which were dismissed (with reason), which were deferred.
-
-`ship-pr` handles branch creation, pre-flight, delegate convergence, and the check
-gate — this skill's job ends at "stage the right files and describe the run."
-
-## Idempotency & safety
-
-- **Never post to Slack from this skill.** The self-load only reads
-  (`slack_read_channel` / `slack_read_thread` / `slack_search_public`). Posting stays
-  the scheduled governance workflow's job — an ad hoc post from a triage session would
-  duplicate the digest and train the channel to ignore it.
-- **Re-running this skill for the same run date must not double-file or double-edit.**
-  Before acting on an accepted gap, check `is_actioned(entry)` — skip filing/
-  instrumenting if it's already `True`.
-- **Before appending any row to `monitored_events.yaml`**, check the target section
-  (`events:` for accept, `dismissed:` for dismiss) doesn't already contain that
-  `event` string. Appending blindly on a re-run would duplicate the row.
-- **Queue C writes to two repos.** The omni edit and the gp-data-platform PR are separate
-  PRs, and the omni PR body links the other. Never edit an omni pointer to make a case 2
-  finding disappear; the finding disappears when the declaration changes.
-- **Before appending a Queue C dismissal**, check `dismissed:` for the same `event` and
-  `metric`.
-- **Never edit product code directly** from this skill. Accepted gaps either get a
-  ClickUp ticket or get handed to `instrument-analytics-event`, which owns naming,
-  registration, and metadata.
-- **Never hand-roll a YAML dump of `monitored_events.yaml`.** Edit it as text (append
-  lines) so the header comments, section banners, and existing formatting survive.
+- `[overridden]`: the reviewer did not take the suggestion. Informational only.
+- An indented `- <verb> (N events):` block is a ruling on **part** of the item above it.
+  Apply the item-level verb first, then the part.
+- **Judgments are stamped with a run.** If a newer run has landed, membership may have
+  moved: re-check before applying and report what changed.
+
+**A bare `YYYY-MM-DD`**: that is `run_date`.
+
+**A Slack permalink** (`…/archives/<channel>/p<digits>`): `p1234567890123456` is message
+ts `1234567890.123456`; `slack_read_thread` it.
+
+**Nothing**: `slack_read_channel` on `SLACK_EVENT_LIFECYCLE_CHANNEL_ID` (limit 20), take the
+newest message starting `📊 Analytics event health & instrumentation gaps — <run_date>`
+(fall back to `slack_search_public` for that phrase), and `slack_read_thread` it. The thread
+carries every queue's section and the `🛠 Triage:` line.
+
+Slack is read-only here: never `slack_send_message`. An ad hoc post duplicates the digest
+and trains the channel to ignore it.
+
+## The health report
+
+Queues 0, B, C and E and Diagnose read the monitor's JSON report, which is gitignored and
+exists only as a CI artifact or a local run. Resolve it once, in this order, and check
+that its `run_date` field matches before using it:
+
+1. `instrumentation_data/analytics_event_health_report.json`, if its `run_date` matches
+   (a stale local copy is common; delete it if it does not).
+2. The CI artifact: find the `analytics-governance` run for that date
+   (`gh run list --workflow analytics-governance.yml --limit 20 --json databaseId,createdAt`,
+   match the first 10 characters of `createdAt`), then
+   `gh run download <id> --name analytics-event-health-report --dir instrumentation_data`.
+3. Recompute (Databricks OAuth): `uv run analytics_event_health.py --today "$run_date"
+   --no-log --json instrumentation_data/analytics_event_health_report.json`. `--no-log`
+   keeps it from rewriting the git-tracked log and state the scheduled run owns.
+
+If all three fail, stop, name the run date, and point at `docs/databricks.md` for
+credentials. Never rule on a guessed report.
+
+## Rules for every queue
+
+- **Read `books/analytics-governance-gotchas.md` before ruling on anything.** It is the
+  symptom table of traps that produced confident, wrong verdicts here.
+- **Every write to `monitored_events.yaml` goes through `monitored_events_edit.py`**
+  (`add-event`, `dismiss`, `keep`, `remove-event`, `clear-intent`, `mark-intent-synced`). It checks membership
+  and edits as text. A hand edit is only for what it does not cover
+  (a behavior surface, a caveat), and then as text, never through a YAML dumper.
+- **Never edit product code.** An accepted gap becomes a ticket or goes to
+  `instrument-analytics-event`.
+- **A Govern write is not a repo change.** It appears in no diff, so the PR body names
+  every one (see `write-back.md`).
+- **A per-event `reviewed` or `ticket` inside a cause has no store.** Record it
+  in the PR body and tell the reviewer the digest will raise it again.
+- **Never decide a question that is the reviewer's** (a Queue C case 3, a drift A). Ask
+  and stop.

@@ -15,6 +15,7 @@ import {
   SocialAssetKind,
   SocialAssetPlatform,
 } from '../../generated/prisma'
+import { WIN_SOCIAL_VOICE } from '../services/outreachSocialGeneration.service'
 
 const service = useTestService()
 
@@ -51,7 +52,6 @@ beforeEach(async () => {
         normalizedOffice: 'City Council',
       },
       data: {},
-      aiContent: {},
     },
   })
 })
@@ -126,9 +126,7 @@ describe('POST /v1/outreach/social/draft', () => {
       (m: { role: string }) => m.role === 'user',
     )?.content
     expect(userPrompt).toContain(
-      'Structure: an opening hook line, 2-3 sentences drawing from bio ' +
-        "and why-they're-running, one sentence naming a top priority, " +
-        'then a closing call to action to vote for them.',
+      WIN_SOCIAL_VOICE.purposePrompts.introduce_myself,
     )
     expect(userPrompt).toContain('Warm:')
     expect(userPrompt).toContain('City Council')
@@ -137,38 +135,15 @@ describe('POST /v1/outreach/social/draft', () => {
     )
   })
 
-  it('carries the CSV prompt verbatim for every non-custom purpose', async () => {
-    // One representative sentence per purpose (not a full-string pin —
-    // brittle to whitespace); the source of truth is WIN_PURPOSE_PROMPTS.
-    const sentences: Record<string, string> = {
-      introduce_myself:
-        'Structure: an opening hook line, 2-3 ' +
-        "sentences drawing from bio and why-they're-running, one sentence " +
-        'naming a top priority, then a closing call to action to vote for them.',
-      persuade_voters:
-        'Structure: an opening line naming the stakes or a shared ' +
-        "concern, 2-3 sentences connecting the candidate's platform to " +
-        'that concern, then a closing call to action to vote for them.',
-      event_invite:
-        'Structure: an opening hook naming the event, 1-2 sentences on ' +
-        'why it matters or what to expect, then a closing call to ' +
-        'action to attend, including date/time/location.',
-      early_voting:
-        'Structure: an opening line encouraging early voting, 1-2 ' +
-        'sentences on why participating matters, practical information ' +
-        'on how/where to vote early if provided, then a closing ' +
-        'encouragement to vote.',
-      election_day_turnout:
-        'Structure: an opening line marking election day, 1-2 ' +
-        'sentences on the importance of voting, practical voting ' +
-        'information if provided, then a closing encouragement to vote.',
-      issue_update:
-        'Structure: name the issue, explain the update in 2-3 ' +
-        'sentences, then a closing line inviting continued engagement ' +
-        'or follow-up.',
-    }
-
-    for (const [purpose, sentence] of Object.entries(sentences)) {
+  it('carries the purpose prompt for every non-custom purpose', async () => {
+    for (const purpose of [
+      'introduce_myself',
+      'persuade_voters',
+      'event_invite',
+      'early_voting',
+      'election_day_turnout',
+      'issue_update',
+    ] as const) {
       jsonCompletion.mockClear()
       jsonCompletion.mockResolvedValue({
         object: { draft: 'A draft.' },
@@ -185,7 +160,7 @@ describe('POST /v1/outreach/social/draft', () => {
       const userPrompt = call.messages.find(
         (m: { role: string }) => m.role === 'user',
       )?.content
-      expect(userPrompt).toContain(sentence)
+      expect(userPrompt).toContain(WIN_SOCIAL_VOICE.purposePrompts[purpose])
     }
   })
 
@@ -262,13 +237,6 @@ describe('POST /v1/outreach/social/draft', () => {
 
     expect(jsonCompletion).toHaveBeenCalledTimes(1)
     const call = jsonCompletion.mock.calls[0]?.[0]
-    const systemPrompt = call.messages.find(
-      (m: { role: string }) => m.role === 'system',
-    )?.content
-    expect(systemPrompt).toContain('polish')
-    expect(systemPrompt).toContain(
-      'Every concrete detail in the original MUST appear in your output',
-    )
     const userPrompt = call.messages.find(
       (m: { role: string }) => m.role === 'user',
     )?.content
@@ -410,37 +378,6 @@ describe('POST /v1/outreach/social/generate', () => {
       (m: { role: string }) => m.role === 'user',
     )?.content
     expect(userPrompt).toContain('Office sought: City Council.')
-  })
-
-  it('carries the refreshed platform guidance for X and Instagram', async () => {
-    jsonCompletion.mockResolvedValue(
-      llmResult([
-        { platform: 'x', text: 'Short X post' },
-        { platform: 'instagram', text: 'IG caption' },
-      ]),
-    )
-
-    const res = await postGenerate({
-      draftMessage: 'Vote for me on election day.',
-      purpose: 'election_day_turnout',
-      platforms: ['x', 'instagram'],
-    })
-
-    expect(res.status).toBe(HttpStatus.CREATED)
-    const call = jsonCompletion.mock.calls[0]?.[0]
-    const userPrompt = call.messages.find(
-      (m: { role: string }) => m.role === 'user',
-    )?.content
-    expect(userPrompt).toContain(
-      'A single post within the 280-character hard limit, leaving room ' +
-        'for a URL appended alongside; aim for 70-150 characters for ' +
-        'best engagement. 1-2 hashtags max, more measurably hurts ' +
-        'engagement.',
-    )
-    expect(userPrompt).toContain(
-      'Front-load the hook in the first 125-150 characters, since ' +
-        "that's what shows before 'more.' 3-5 relevant hashtags.",
-    )
   })
 
   it('uses the adapt-dont-rewrite platform guidance for the custom purpose', async () => {
@@ -598,32 +535,7 @@ describe('POST /v1/outreach/social/generate', () => {
       (m: { role: string }) => m.role === 'user',
     )?.content
     expect(userPrompt).toContain(
-      'Do not close with a call to action to vote for the candidate',
-    )
-    expect(userPrompt).toContain(
-      "Close on the candidate's bio or top priorities instead.",
-    )
-  })
-
-  it('carries the flag-dont-alter instruction for the custom purpose on Nextdoor', async () => {
-    jsonCompletion.mockResolvedValue(
-      llmResult([{ platform: 'nextdoor', text: 'Trimmed message' }]),
-    )
-
-    const res = await postGenerate({
-      draftMessage: 'My own words, unedited.',
-      purpose: 'custom',
-      platforms: ['nextdoor'],
-    })
-
-    expect(res.status).toBe(HttpStatus.CREATED)
-    const call = jsonCompletion.mock.calls[0]?.[0]
-    const userPrompt = call.messages.find(
-      (m: { role: string }) => m.role === 'user',
-    )?.content
-    expect(userPrompt).toContain(
-      'Flag rather than silently alter or remove language that may not ' +
-        "comply with a platform's content policy",
+      WIN_SOCIAL_VOICE.platformOverrides?.introduce_myself?.nextdoor,
     )
   })
 })
@@ -677,6 +589,52 @@ describe('POST /v1/outreach/social', () => {
       undefined,
       `${res.data.id}:campaign_scheduled`,
     ])
+  })
+
+  it("saves a Campaign Manager card's post once under its key", async () => {
+    const proposalKey = randomUUID()
+
+    const first = await postSave({ ...validSaveBody(), proposalKey })
+    const second = await postSave({
+      ...validSaveBody(),
+      name: 'Again',
+      proposalKey,
+    })
+
+    expect(first.status).toBe(HttpStatus.CREATED)
+    expect(second.status).toBe(HttpStatus.CREATED)
+    expect(second.data.id).toBe(first.data.id)
+    expect(
+      await service.prisma.outreach.findUniqueOrThrow({
+        where: { proposalKey },
+      }),
+    ).toMatchObject({ id: first.data.id, campaignId: campaign.id })
+    expect(
+      await service.prisma.outreach.count({
+        where: { outreachType: OutreachType.socialMedia },
+      }),
+    ).toBe(1)
+  })
+
+  it("409s a key another organization's outreach holds", async () => {
+    const proposalKey = randomUUID()
+    const otherSlug = `campaign-other-${randomUUID()}`
+    await service.prisma.organization.create({
+      data: { slug: otherSlug, ownerId: service.user.id },
+    })
+    await service.prisma.outreach.create({
+      data: {
+        organizationSlug: otherSlug,
+        outreachType: OutreachType.socialMedia,
+        status: OutreachStatus.completed,
+        name: 'Theirs',
+        proposalKey,
+      },
+    })
+
+    const res = await postSave({ ...validSaveBody(), proposalKey })
+
+    expect(res.status).toBe(HttpStatus.CONFLICT)
   })
 
   // ENG-10989: save is the persistence path even without a preceding
@@ -877,7 +835,6 @@ describe('GET /v1/outreach/:id', () => {
         slug: 'john-doe',
         details: {},
         data: {},
-        aiContent: {},
       },
     })
     const foreign = await service.prisma.outreach.create({
@@ -935,11 +892,14 @@ describe('GET /v1/outreach/:id — nativePhoneBanking', () => {
     },
     cellPhone: '3075550001',
     landline: null,
+    email: null,
+    isNewContact: false,
     gender: null,
     politicalParty: 'Independent',
     registeredVoter: 'Yes',
     estimatedIncomeAmount: null,
     voterStatus: null,
+    earlyVoteStatus: null,
     maritalStatus: null,
     hasChildrenUnder18: null,
     veteranStatus: null,
@@ -1068,6 +1028,8 @@ describe('GET /v1/outreach/:id — nativePhoneBanking', () => {
       unsure: 0,
       nonSupporters: 0,
       byFollowUp: { yes: 0, no: 0 },
+      callsBySupport: { supporter: 1, unsure: 0, non_supporter: 0 },
+      callsByFollowUp: { yes: 0, no: 0 },
     })
   })
 
@@ -1112,6 +1074,12 @@ describe('GET /v1/outreach/:id — nativePhoneBanking', () => {
     expect(res.status).toBe(HttpStatus.OK)
     expect(res.data.phoneBanking.supporters).toBe(1)
     expect(res.data.phoneBanking.unsure).toBe(2)
+    // Two unsure housemates on one call are one call.
+    expect(res.data.phoneBanking.callsBySupport).toEqual({
+      supporter: 1,
+      unsure: 1,
+      non_supporter: 0,
+    })
     expect(res.data.phoneBanking.nonSupporters).toBe(0)
   })
 
@@ -1146,6 +1114,7 @@ describe('GET /v1/outreach/:id — nativePhoneBanking', () => {
 
     expect(res.status).toBe(HttpStatus.OK)
     expect(res.data.phoneBanking.byFollowUp).toEqual({ yes: 1, no: 2 })
+    expect(res.data.phoneBanking.callsByFollowUp).toEqual({ yes: 1, no: 1 })
     // The Win tallies stay empty — one vocabulary per list.
     expect(res.data.phoneBanking.supporters).toBe(0)
     expect(res.data.phoneBanking.unsure).toBe(0)

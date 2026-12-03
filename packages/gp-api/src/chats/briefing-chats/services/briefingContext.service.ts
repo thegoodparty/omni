@@ -8,7 +8,10 @@ import {
   AnnotationKind,
   AnnotationResourceType,
   MeetingBriefing,
+  Organization,
+  type Prisma,
 } from '../../../generated/prisma'
+import { isJsonObject } from '@/shared/util/objects.util'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { BriefingArtifactCacheService } from './briefingArtifactCache.service'
 
@@ -30,6 +33,15 @@ export interface BriefingContextResult {
   artifactContent: BriefingArtifactContent
   user: BriefingContextUser | null
   office: BriefingContextOffice | null
+  // The briefing's own org. Scope anything per-office (the voter-data district)
+  // by this, never by the user: a user can hold offices in several orgs.
+  organizationSlug: string
+  // The org owner decides which people table the district data reads
+  // (PeopleDatasetService keys the consumer-data flag on the owner).
+  organization: Pick<
+    Organization,
+    'ownerId' | 'overrideDistrictId' | 'positionId'
+  >
 }
 
 @Injectable()
@@ -98,7 +110,7 @@ export class BriefingContextService extends createPrismaBase(
     }
 
     const [artifactContent, user] = await Promise.all([
-      this.artifactCache.get(briefing.artifactBucket, briefing.artifactKey),
+      this.artifactText(briefing),
       this.loadUser(userId),
     ])
     const office = this.officeFromBriefing(briefing)
@@ -109,7 +121,46 @@ export class BriefingContextService extends createPrismaBase(
       artifactContent,
       user,
       office,
+      organizationSlug: briefing.electedOffice.organizationSlug,
+      organization: briefing.electedOffice.organization,
     }
+  }
+
+  // The artifact as JSON text, from the row's cache when it has one and from
+  // its object when it does not. A native briefing (a gp-api run) keeps its
+  // artifact in the row and has no object at all, so a row with neither is the
+  // not-found case rather than an S3 read of a null key.
+  private async artifactText(briefing: {
+    artifact: Prisma.JsonValue | null
+    artifactBucket: string | null
+    artifactKey: string | null
+  }): Promise<string> {
+    if (isJsonObject(briefing.artifact))
+      return JSON.stringify(briefing.artifact)
+    if (briefing.artifactBucket === null || briefing.artifactKey === null) {
+      throw new NotFoundException('Meeting briefing artifact missing')
+    }
+    return this.artifactCache.get(briefing.artifactBucket, briefing.artifactKey)
+  }
+
+  // The scope-handler entry. `Annotation.chatConversationId` is @unique, so a
+  // conversation resolves to at most one annotation; the annotation-keyed
+  // create and delete still go through `loadContext` below.
+  async loadContextByConversation(
+    conversationId: string,
+    userId: number,
+  ): Promise<BriefingContextResult> {
+    const annotation = await this.findFirst({
+      where: { chatConversationId: conversationId, authorUserId: userId },
+    })
+    if (!annotation) {
+      this.logger.warn(
+        { conversationId, userId },
+        'briefing context rejected: no annotation for conversation',
+      )
+      throw new NotFoundException('Annotation not found')
+    }
+    return this.loadContext(annotation.id, userId)
   }
 
   private async loadUser(userId: number): Promise<BriefingContextUser | null> {

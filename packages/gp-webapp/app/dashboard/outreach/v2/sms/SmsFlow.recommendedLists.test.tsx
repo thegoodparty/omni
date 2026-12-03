@@ -7,14 +7,27 @@ import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { createP2pPhoneList } from 'helpers/createP2pPhoneList'
 import { SmsFlow } from './SmsFlow'
 
+// The gate has its own tests; here the flow's own path is under test, so the
+// hook is the shared ungated stand-in.
+vi.mock('../gate/useOutreachGate', async () => {
+  const { useMockOutreachGate } =
+    await import('../gate/testing/mockReactiveGate')
+  return { useOutreachGate: useMockOutreachGate }
+})
+
 vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
   ...(await importOriginal<typeof import('helpers/analyticsHelper')>()),
   trackEvent: vi.fn(),
 }))
 
 vi.mock('helpers/createP2pPhoneList', () => ({
-  createP2pPhoneList: vi.fn(async () => ({ ok: true, token: 'tok-1' })),
-  getP2pPhoneListStatus: vi.fn(async () => ({
+  createP2pPhoneList: vi.fn(async () => ({
+    ok: true,
+    token: 'tok-1',
+    buildId: 'build-1',
+  })),
+  getP2pPhoneListBuildStatus: vi.fn(async () => ({
+    buildStatus: 'ready',
     phoneListId: 77,
     leadsLoaded: 19000,
     excludedOptedOutCount: 0,
@@ -89,7 +102,14 @@ const acceptedCalls = () =>
 const openToAudience = async () => {
   const onClose = vi.fn()
   const onScheduled = vi.fn().mockResolvedValue(undefined)
-  render(<SmsFlow open onClose={onClose} onScheduled={onScheduled} />)
+  render(
+    <SmsFlow
+      source="outreach_page"
+      open
+      onClose={onClose}
+      onScheduled={onScheduled}
+    />,
+  )
   await userEvent.click(screen.getByText('Introduce myself to voters'))
   expect(
     (await screen.findAllByText('Who do you want to reach?')).length,
@@ -134,6 +154,7 @@ describe('SmsFlow — a recommendation carried in from the voter data page', () 
     })
     render(
       <SmsFlow
+        source="outreach_page"
         open
         onClose={vi.fn()}
         onScheduled={vi.fn().mockResolvedValue(undefined)}
@@ -236,6 +257,7 @@ describe('SmsFlow — a recommendation carried in from the voter data page', () 
           robocall: null,
           phoneBanking: null,
           doorKnocking: null,
+          email: 0,
           polls: null,
         },
         outreachHistory: [],
@@ -248,6 +270,7 @@ describe('SmsFlow — a recommendation carried in from the voter data page', () 
     })
     render(
       <SmsFlow
+        source="outreach_page"
         open
         onClose={vi.fn()}
         onScheduled={vi.fn().mockResolvedValue(undefined)}
@@ -255,13 +278,14 @@ describe('SmsFlow — a recommendation carried in from the voter data page', () 
       />,
     )
 
-    // The saved list is what gets selected — never the stale card.
+    // The saved list is what gets selected — never the stale card — and the
+    // fresh card naming that list reads as picked.
     expect(
       await screen.findByRole('button', { name: 'Continue (17,000)' }),
     ).toBeEnabled()
     expect(screen.getByTestId('recommended-list-card')).toHaveAttribute(
       'aria-pressed',
-      'false',
+      'true',
     )
     await userEvent.click(
       screen.getByRole('button', { name: 'Continue (17,000)' }),
@@ -286,6 +310,7 @@ describe('SmsFlow — a recommendation carried in from the voter data page', () 
     })
     render(
       <SmsFlow
+        source="outreach_page"
         open
         onClose={vi.fn()}
         onScheduled={vi.fn().mockResolvedValue(undefined)}
@@ -393,6 +418,7 @@ describe('SmsFlow — recommended lists', () => {
           robocall: null,
           phoneBanking: null,
           doorKnocking: null,
+          email: 0,
           polls: null,
         },
         outreachHistory: [],
@@ -453,6 +479,7 @@ describe('SmsFlow — recommended lists', () => {
           robocall: null,
           phoneBanking: null,
           doorKnocking: null,
+          email: 0,
           polls: null,
         },
         outreachHistory: [],
@@ -491,14 +518,8 @@ describe('SmsFlow — recommended lists', () => {
 
     // The list exists under the typed name and is the selected audience.
     expect(created).toEqual([{ id: 88, name: 'Intro texts, week one' }])
-    // vaul keeps a closed drawer mounted in jsdom, so read its state.
     await waitFor(() =>
-      expect(
-        screen
-          .getByText('Name this list')
-          .closest('[data-vaul-drawer]')
-          ?.getAttribute('data-state'),
-      ).toBe('closed'),
+      expect(screen.queryByText('Name this list')).not.toBeInTheDocument(),
     )
     expect(await screen.findByText('Intro texts, week one')).toBeInTheDocument()
 
@@ -511,15 +532,13 @@ describe('SmsFlow — recommended lists', () => {
     ).not.toBeInTheDocument()
 
     // Retrying re-derives the phone list from the saved row — no duplicate.
-    // The closed nested drawer stays mounted in jsdom, so the shell's CTA is
-    // still aria-hidden to role queries; find it by text.
     const retry = (await screen.findByText('Try again')).closest('button')
     expect(retry).toBeDisabled()
     expect(retry).toHaveAttribute('data-loading', 'true')
     releaseListDetail?.()
     await waitFor(() => expect(retry).toBeEnabled())
     await userEvent.click(retry as HTMLButtonElement)
-    await screen.findByText('When do you want to send it?')
+    await screen.findByRole('textbox', { name: 'Message body' })
     expect(created).toHaveLength(1)
     expect(vi.mocked(createP2pPhoneList)).toHaveBeenCalledTimes(2)
     expect(vi.mocked(createP2pPhoneList).mock.calls[1]?.[1]).toBe(88)
@@ -527,7 +546,7 @@ describe('SmsFlow — recommended lists', () => {
 
   // The drawer path must reset the phone-list token the way onSelect does.
   // Otherwise a token from a list picked earlier survives the failed upload,
-  // and "Try again" short-circuits to schedule with that list's audience.
+  // and "Try again" short-circuits to compose with that list's audience.
   it("does not reuse an earlier list's phone list when the drawer upload fails", async () => {
     const LIST_A = { id: 501, name: 'Undecided persuadables' }
     const created: { id: number; name: string }[] = []
@@ -549,6 +568,7 @@ describe('SmsFlow — recommended lists', () => {
           robocall: null,
           phoneBanking: null,
           doorKnocking: null,
+          email: 0,
           polls: null,
         },
         outreachHistory: [],
@@ -560,7 +580,11 @@ describe('SmsFlow — recommended lists', () => {
       return { status: 200, data: row }
     })
     vi.mocked(createP2pPhoneList)
-      .mockResolvedValueOnce({ ok: true, token: 'tok-list-a' })
+      .mockResolvedValueOnce({
+        ok: true,
+        token: 'tok-list-a',
+        buildId: 'build-list-a',
+      })
       .mockResolvedValueOnce({ ok: false, status: 400 })
     await openToAudience()
 
@@ -570,7 +594,7 @@ describe('SmsFlow — recommended lists', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: /Continue/ }),
     )
-    await screen.findByText('When do you want to send it?')
+    await screen.findByRole('textbox', { name: 'Message body' })
     expect(vi.mocked(createP2pPhoneList).mock.calls[0]?.[1]).toBe(501)
 
     // Back to the audience, accept the recommendation, upload fails.
@@ -590,7 +614,7 @@ describe('SmsFlow — recommended lists', () => {
     const retry = (await screen.findByText('Try again')).closest('button')
     await waitFor(() => expect(retry).toBeEnabled())
     await userEvent.click(retry as HTMLButtonElement)
-    await screen.findByText('When do you want to send it?')
+    await screen.findByRole('textbox', { name: 'Message body' })
     expect(vi.mocked(createP2pPhoneList)).toHaveBeenCalledTimes(3)
     expect(vi.mocked(createP2pPhoneList).mock.calls[2]?.[1]).toBe(88)
     expect(created).toHaveLength(1)
@@ -647,7 +671,7 @@ describe('SmsFlow — recommended lists', () => {
   // The flow host stays mounted with `open` never going false between steps,
   // so without an active/mode gate this warehouse-backed query kept
   // refetching on window focus for screens that don't show it at all
-  // (schedule/compose/review) — caught by a live reviewer mutation test on
+  // (compose/schedule/review) — caught by a live reviewer mutation test on
   // the first round, now pinned here.
   it('stops refetching recommendations once the audience step is left behind', async () => {
     let requestCount = 0
@@ -668,6 +692,7 @@ describe('SmsFlow — recommended lists', () => {
           robocall: null,
           phoneBanking: null,
           doorKnocking: null,
+          email: 0,
           polls: null,
         },
         outreachHistory: [],
@@ -681,7 +706,7 @@ describe('SmsFlow — recommended lists', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: /Continue/ }),
     )
-    await screen.findByText('When do you want to send it?')
+    await screen.findByRole('textbox', { name: 'Message body' })
 
     window.dispatchEvent(new Event('visibilitychange'))
     window.dispatchEvent(new Event('focus'))

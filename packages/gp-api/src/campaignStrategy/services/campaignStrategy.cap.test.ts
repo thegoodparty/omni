@@ -1,12 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { subHours } from 'date-fns'
 import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
 import {
   BadRequestException,
   InternalServerErrorException,
 } from '@nestjs/common'
 import { ExperimentRunStatus } from '../../generated/prisma'
+import { fingerprintStory } from '@/campaignStory/services/campaignStoryState.service'
 import { CampaignStrategyService } from './campaignStrategy.service'
-import { ElectionApiRaceNotFoundError } from './electionApi.service'
+import { RaceContextNotFoundError } from './raceContext.service'
+
+// A real StoryState, because the align now hashes the answers to decide
+// whether the plan is stale: a partial mock cannot be fingerprinted, and
+// regenerateOnStoryComplete swallows the resulting error by contract, so the
+// symptom is a silent no-dispatch rather than a failure.
+const STORY = {
+  why: 'because the ward deserves better',
+  background: 'ten years organizing',
+  positions: [{ title: 'Housing', description: 'build more of it' }],
+  complete: true,
+  missing: [],
+}
 
 const campaign = (overrides: Record<string, unknown> = {}) =>
   ({
@@ -44,7 +58,6 @@ describe('CampaignStrategyService', () => {
   let service: CampaignStrategyService
   let params: { build: ReturnType<typeof vi.fn> }
   let experimentRuns: {
-    findUnique: ReturnType<typeof vi.fn>
     dispatchRun: ReturnType<typeof vi.fn>
     markFailed: ReturnType<typeof vi.fn>
   }
@@ -57,7 +70,10 @@ describe('CampaignStrategyService', () => {
   let trackerTasks: {
     bootstrapForCampaign: ReturnType<typeof vi.fn>
     materializeStaticTasks: ReturnType<typeof vi.fn>
+    dispatchGeneration: ReturnType<typeof vi.fn>
   }
+  let storyState: { read: ReturnType<typeof vi.fn> }
+  let raceContext: { getStrategyContext: ReturnType<typeof vi.fn> }
   let prisma: {
     campaignStrategy: {
       upsert: ReturnType<typeof vi.fn>
@@ -70,9 +86,13 @@ describe('CampaignStrategyService', () => {
     }
     campaignStrategyOpportunity: { deleteMany: ReturnType<typeof vi.fn> }
     campaignStrategyChallenge: { deleteMany: ReturnType<typeof vi.fn> }
-    campaignStrategyOpponent: { deleteMany: ReturnType<typeof vi.fn> }
+    campaignStrategyOpponent: {
+      deleteMany: ReturnType<typeof vi.fn>
+      findMany: ReturnType<typeof vi.fn>
+    }
     campaign: { findUnique: ReturnType<typeof vi.fn> }
-    campaignStory: { findUnique: ReturnType<typeof vi.fn> }
+    experimentRun: { findUnique: ReturnType<typeof vi.fn> }
+    agentRun: { findUnique: ReturnType<typeof vi.fn> }
     $transaction: ReturnType<typeof vi.fn>
   }
 
@@ -85,13 +105,14 @@ describe('CampaignStrategyService', () => {
     opportunitiesAttempts: 0,
     raceId: 'br-general',
     previousRaceIds: [],
+    generatedWithStory: false,
+    storyFingerprint: null,
     ...overrides,
   })
 
   beforeEach(() => {
     params = { build: vi.fn().mockResolvedValue({ race_id: 'br-general' }) }
     experimentRuns = {
-      findUnique: vi.fn().mockResolvedValue(null),
       dispatchRun: vi.fn(),
       markFailed: vi.fn().mockResolvedValue(undefined),
     }
@@ -104,7 +125,12 @@ describe('CampaignStrategyService', () => {
     trackerTasks = {
       bootstrapForCampaign: vi.fn().mockResolvedValue(undefined),
       materializeStaticTasks: vi.fn().mockResolvedValue(0),
+      dispatchGeneration: vi.fn().mockResolvedValue(undefined),
     }
+    // Default: no story, so alignPlanWithStory is a no-op and the existing
+    // cases exercise the unchanged paths.
+    storyState = { read: vi.fn().mockResolvedValue({ complete: false }) }
+    raceContext = { getStrategyContext: vi.fn() }
     prisma = {
       campaignStrategy: {
         upsert: vi.fn().mockResolvedValue(planRow()),
@@ -123,12 +149,18 @@ describe('CampaignStrategyService', () => {
       },
       campaignStrategyOpponent: {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+        findMany: vi.fn().mockResolvedValue([]),
       },
       campaign: {
         findUnique: vi.fn().mockResolvedValue({ userId: 7 }),
       },
-      campaignStory: {
-        findUnique: vi.fn().mockResolvedValue({ id: 1, campaignId: 99 }),
+      experimentRun: {
+        findUnique: vi.fn().mockResolvedValue(null),
+      },
+      // The section reader falls back to this table for a run id the PMF
+      // Engine's table does not hold.
+      agentRun: {
+        findUnique: vi.fn().mockResolvedValue(null),
       },
       // Supports both the array form and the interactive (callback) form,
       // handing the same mock delegates in as the tx client.
@@ -145,6 +177,11 @@ describe('CampaignStrategyService', () => {
       s3 as never,
       analytics as never,
       trackerTasks as never,
+      storyState as never,
+      raceContext as never,
+      // No case here reaches gp-api's engine: the switch is per agent and unset,
+      // so every dispatch in this file takes the PMF Engine path.
+      { run: vi.fn() } as never,
     )
     Object.defineProperty(service, '_prisma', { value: prisma })
     Object.assign(service, {
@@ -326,27 +363,17 @@ describe('CampaignStrategyService', () => {
     })
   })
 
-  it('materializes tracker static tasks at generation start for the story cohort', async () => {
+  it('materializes tracker static tasks at generation start', async () => {
     experimentRuns.dispatchRun
       .mockResolvedValueOnce({ runId: 'opp-run' })
       .mockResolvedValueOnce({ runId: 'oc-run' })
 
     await service.getOrGenerateStrategicLandscape(campaign())
 
-    // Static rows are materialized eagerly (story exists) so the tracker renders
-    // without waiting for the CAP-completion bootstrap.
+    // Static rows are materialized eagerly so the tracker renders without
+    // waiting for the CAP-completion bootstrap. The campaign story is not a
+    // precondition: a storyless campaign gets the same generic rows.
     expect(trackerTasks.materializeStaticTasks).toHaveBeenCalledTimes(1)
-  })
-
-  it('skips static materialization when the campaign has no story (legacy)', async () => {
-    prisma.campaignStory.findUnique.mockResolvedValueOnce(null)
-    experimentRuns.dispatchRun
-      .mockResolvedValueOnce({ runId: 'opp-run' })
-      .mockResolvedValueOnce({ runId: 'oc-run' })
-
-    await service.getOrGenerateStrategicLandscape(campaign())
-
-    expect(trackerTasks.materializeStaticTasks).not.toHaveBeenCalled()
   })
 
   it('reports failed (not generating) when NO dispatch produces a run', async () => {
@@ -451,7 +478,7 @@ describe('CampaignStrategyService', () => {
         experimentType: 'opportunities_and_challenges',
       }),
     }
-    experimentRuns.findUnique.mockImplementation(
+    prisma.experimentRun.findUnique.mockImplementation(
       (args: { where: { runId: string } }) =>
         Promise.resolve(runsById[args.where.runId] ?? null),
     )
@@ -481,7 +508,7 @@ describe('CampaignStrategyService', () => {
         experimentType: 'opportunities_and_challenges',
       }),
     }
-    experimentRuns.findUnique.mockImplementation(
+    prisma.experimentRun.findUnique.mockImplementation(
       (args: { where: { runId: string } }) =>
         Promise.resolve(runsById[args.where.runId] ?? null),
     )
@@ -515,9 +542,7 @@ describe('CampaignStrategyService', () => {
   })
 
   it('reports failed (not 500) when election-api has no data for the race', async () => {
-    params.build.mockRejectedValue(
-      new ElectionApiRaceNotFoundError('br-general'),
-    )
+    params.build.mockRejectedValue(new RaceContextNotFoundError('br-general'))
 
     const res = await service.getOrGenerateStrategicLandscape(campaign())
 
@@ -552,7 +577,7 @@ describe('CampaignStrategyService', () => {
       }),
       'oc-run': run({ runId: 'oc-run', status: ExperimentRunStatus.RUNNING }),
     }
-    experimentRuns.findUnique.mockImplementation(
+    prisma.experimentRun.findUnique.mockImplementation(
       (args: { where: { runId: string } }) =>
         Promise.resolve(runsById[args.where.runId] ?? null),
     )
@@ -575,7 +600,7 @@ describe('CampaignStrategyService', () => {
       }),
       'oc-run': run({ runId: 'oc-run', status: ExperimentRunStatus.QUEUED }),
     }
-    experimentRuns.findUnique.mockImplementation(
+    prisma.experimentRun.findUnique.mockImplementation(
       (args: { where: { runId: string } }) =>
         Promise.resolve(runsById[args.where.runId] ?? null),
     )
@@ -601,7 +626,7 @@ describe('CampaignStrategyService', () => {
         status: ExperimentRunStatus.AWAITING_RESUME,
       }),
     }
-    experimentRuns.findUnique.mockImplementation(
+    prisma.experimentRun.findUnique.mockImplementation(
       (args: { where: { runId: string } }) =>
         Promise.resolve(runsById[args.where.runId] ?? null),
     )
@@ -627,7 +652,7 @@ describe('CampaignStrategyService', () => {
         status: ExperimentRunStatus.SUPERSEDED,
       }),
     }
-    experimentRuns.findUnique.mockImplementation(
+    prisma.experimentRun.findUnique.mockImplementation(
       (args: { where: { runId: string } }) =>
         Promise.resolve(runsById[args.where.runId] ?? null),
     )
@@ -647,7 +672,7 @@ describe('CampaignStrategyService', () => {
       'opp-run': run({ runId: 'opp-run', status: ExperimentRunStatus.FAILED }),
       'oc-run': run({ runId: 'oc-run', status: ExperimentRunStatus.RUNNING }),
     }
-    experimentRuns.findUnique.mockImplementation(
+    prisma.experimentRun.findUnique.mockImplementation(
       (args: { where: { runId: string } }) =>
         Promise.resolve(runsById[args.where.runId] ?? null),
     )
@@ -676,7 +701,7 @@ describe('CampaignStrategyService', () => {
       'opp-run': run({ runId: 'opp-run', status: ExperimentRunStatus.FAILED }),
       'oc-run': run({ runId: 'oc-run', status: ExperimentRunStatus.RUNNING }),
     }
-    experimentRuns.findUnique.mockImplementation(
+    prisma.experimentRun.findUnique.mockImplementation(
       (args: { where: { runId: string } }) =>
         Promise.resolve(runsById[args.where.runId] ?? null),
     )
@@ -698,7 +723,7 @@ describe('CampaignStrategyService', () => {
       'opp-run': run({ runId: 'opp-run', status: ExperimentRunStatus.FAILED }),
       'oc-run': run({ runId: 'oc-run', status: ExperimentRunStatus.RUNNING }),
     }
-    experimentRuns.findUnique.mockImplementation(
+    prisma.experimentRun.findUnique.mockImplementation(
       (args: { where: { runId: string } }) =>
         Promise.resolve(runsById[args.where.runId] ?? null),
     )
@@ -846,11 +871,11 @@ describe('CampaignStrategyService', () => {
     expect(persister.persistOpponents).not.toHaveBeenCalled()
   })
 
-  describe('tracker bootstrap gating on campaign story', () => {
+  describe('tracker bootstrap on plan completion', () => {
     beforeEach(() => {
-      // Plan fully persisted so the plan-complete check passes and we reach the
-      // story gate. findFirst is hit twice: to locate the plan by runId, then
-      // again inside the bootstrap to re-read its persisted stamps.
+      // Plan fully persisted so the plan-complete check passes. findFirst is
+      // hit twice: to locate the plan by runId, then again inside the
+      // bootstrap to re-read its persisted stamps.
       prisma.campaignStrategy.findFirst.mockResolvedValue(
         planRow({
           oppositionRunId: 'opp-run',
@@ -861,27 +886,495 @@ describe('CampaignStrategyService', () => {
       s3.getFile.mockResolvedValue(JSON.stringify({ opponents: [] }))
     })
 
-    it('does not bootstrap the tracker when the campaign has no story', async () => {
-      prisma.campaignStory.findUnique.mockResolvedValue(null)
-
-      await service.onExperimentRunCompleted(
-        run({ runId: 'opp-run', experimentType: 'opposition_research' }),
-      )
-
-      expect(trackerTasks.bootstrapForCampaign).not.toHaveBeenCalled()
-    })
-
-    it('bootstraps the tracker once the campaign has a story', async () => {
-      prisma.campaignStory.findUnique.mockResolvedValue({
-        id: 1,
-        campaignId: 99,
-      })
-
+    // The story used to gate this: a campaign with no story row never
+    // bootstrapped, so it had no tracker rows and no weekly digest either.
+    it('bootstraps the tracker even when the campaign has no story', async () => {
       await service.onExperimentRunCompleted(
         run({ runId: 'opp-run', experimentType: 'opposition_research' }),
       )
 
       expect(trackerTasks.bootstrapForCampaign).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('campaign story alignment', () => {
+    const completeStory = () => storyState.read.mockResolvedValue(STORY)
+    const currentFingerprint = () => fingerprintStory(STORY)
+
+    // Reaching 'ready' reads the sections back; these cases only care about
+    // whether the reset ran, so any shape will do.
+    const sectionsReadable = () =>
+      prisma.campaignStrategy.findUnique.mockResolvedValue({
+        opportunities: [],
+        challenges: [],
+        opponents: [],
+      })
+
+    it('leaves the plan alone while the story is incomplete', async () => {
+      sectionsReadable()
+      prisma.campaignStrategy.upsert.mockResolvedValue(
+        planRow({
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+
+      await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(prisma.campaignStrategy.updateMany).not.toHaveBeenCalled()
+      expect(
+        prisma.campaignStrategyOpportunity.deleteMany,
+      ).not.toHaveBeenCalled()
+    })
+
+    // Same contention, different branch: no content to wipe, but the winner is
+    // still dispatching, so a loser that falls through spends a second pair of
+    // attempt slots on the very first generation.
+    it('stands down when it loses the stamp race on a never-generated plan', async () => {
+      completeStory()
+      sectionsReadable()
+      prisma.campaignStrategy.upsert.mockResolvedValue(planRow())
+      prisma.campaignStrategy.updateMany.mockResolvedValue({ count: 0 })
+      prisma.campaignStrategy.findUniqueOrThrow.mockResolvedValue(
+        planRow({ generatedWithStory: true }),
+      )
+
+      const res = await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(res).toEqual({ status: 'generating' })
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
+    })
+
+    // The runIds say a first generation is already on the wire; the absent
+    // persistedAt stamps say it has produced nothing yet. Wiping would null
+    // the runIds onExperimentRunCompleted looks the plan up by, so those live
+    // runs would finish into a plan that no longer references them and their
+    // output would be dropped. Stamping the claim would be just as wrong the
+    // other way: the in-flight params predate the story, so the plan would be
+    // flagged story-aware while carrying none of it.
+    it('leaves a first generation in flight alone when the story lands mid-run', async () => {
+      completeStory()
+      sectionsReadable()
+      prisma.campaignStrategy.upsert.mockResolvedValue(
+        planRow({ oppositionRunId: 'opp-run', opportunitiesRunId: 'oc-run' }),
+      )
+      const runsById: Record<string, unknown> = {
+        'opp-run': run({
+          runId: 'opp-run',
+          status: ExperimentRunStatus.RUNNING,
+        }),
+        'oc-run': run({ runId: 'oc-run', status: ExperimentRunStatus.RUNNING }),
+      }
+      prisma.experimentRun.findUnique.mockImplementation(
+        (args: { where: { runId: string } }) =>
+          Promise.resolve(runsById[args.where.runId] ?? null),
+      )
+
+      const res = await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(res).toEqual({ status: 'generating' })
+      // The claim stays open on purpose, so the read after these runs persist
+      // is the one that regenerates with the story.
+      expect(prisma.campaignStrategy.updateMany).not.toHaveBeenCalled()
+      expect(
+        prisma.campaignStrategyOpportunity.deleteMany,
+      ).not.toHaveBeenCalled()
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
+    })
+
+    // The partial state, which the per-plan guard missed: opposition has
+    // landed, opportunities is still running. There IS content here, so
+    // "nothing persisted" reads false and the old condition fell through to
+    // the wipe — nulling opportunitiesRunId and orphaning the live run.
+    it('leaves a half-generated plan alone while one section is still running', async () => {
+      completeStory()
+      sectionsReadable()
+      prisma.campaignStrategy.upsert.mockResolvedValue(
+        planRow({
+          oppositionRunId: 'opp-run',
+          oppositionPersistedAt: new Date(),
+          opportunitiesRunId: 'oc-run',
+          opportunitiesPersistedAt: null,
+        }),
+      )
+      const runsById: Record<string, unknown> = {
+        'opp-run': run({
+          runId: 'opp-run',
+          status: ExperimentRunStatus.COMPLETED,
+        }),
+        'oc-run': run({ runId: 'oc-run', status: ExperimentRunStatus.RUNNING }),
+      }
+      prisma.experimentRun.findUnique.mockImplementation(
+        (args: { where: { runId: string } }) =>
+          Promise.resolve(runsById[args.where.runId] ?? null),
+      )
+
+      const res = await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(res).toEqual({ status: 'generating' })
+      expect(prisma.campaignStrategy.updateMany).not.toHaveBeenCalled()
+      expect(
+        prisma.campaignStrategyOpportunity.deleteMany,
+      ).not.toHaveBeenCalled()
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
+    })
+
+    it('stamps the flag without a reset when the plan has never generated', async () => {
+      completeStory()
+      prisma.campaignStrategy.upsert.mockResolvedValue(planRow())
+      prisma.campaignStrategy.updateMany.mockResolvedValue({ count: 1 })
+      experimentRuns.dispatchRun
+        .mockResolvedValueOnce({ runId: 'opp-run' })
+        .mockResolvedValueOnce({ runId: 'oc-run' })
+
+      await service.getOrGenerateStrategicLandscape(campaign())
+
+      // The claim is a compare-and-swap on the fingerprint the call read, not
+      // a one-way flag, so a concurrent writer that moved it loses this write.
+      expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
+        where: { id: 42, storyFingerprint: null },
+        data: {
+          storyFingerprint: currentFingerprint(),
+          generatedWithStory: true,
+        },
+      })
+      // Nothing to wipe on a plan that never produced content.
+      expect(
+        prisma.campaignStrategyOpportunity.deleteMany,
+      ).not.toHaveBeenCalled()
+    })
+
+    it('resets content in place and regenerates once the story lands', async () => {
+      completeStory()
+      prisma.campaignStrategy.upsert.mockResolvedValue(
+        planRow({
+          oppositionRunId: 'old-opp-run',
+          opportunitiesRunId: 'old-oc-run',
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+      prisma.campaignStrategy.updateMany.mockResolvedValue({ count: 1 })
+      prisma.campaignStrategy.findUniqueOrThrow.mockResolvedValue(
+        planRow({ generatedWithStory: true }),
+      )
+      experimentRuns.dispatchRun
+        .mockResolvedValueOnce({ runId: 'opp-run' })
+        .mockResolvedValueOnce({ runId: 'oc-run' })
+
+      const res = await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
+        where: { id: 42, storyFingerprint: null },
+        data: {
+          storyFingerprint: currentFingerprint(),
+          generatedWithStory: true,
+          oppositionRunId: null,
+          opportunitiesRunId: null,
+          oppositionPersistedAt: null,
+          opportunitiesPersistedAt: null,
+          generationStartedAt: null,
+          // Released so the completion handler dispatches a tracker run
+          // against the regenerated plan rather than the wiped one.
+          trackerBootstrapped: false,
+        },
+      })
+      expect(
+        prisma.campaignStrategyOpportunity.deleteMany,
+      ).toHaveBeenCalledWith({
+        where: { campaignStrategyId: 42 },
+      })
+      expect(prisma.campaignStrategyOpponent.deleteMany).toHaveBeenCalledWith({
+        where: { campaignStrategyId: 42 },
+      })
+      expect(res).toEqual({ status: 'generating' })
+    })
+
+    it('is a no-op when the plan was generated from this exact story', async () => {
+      completeStory()
+      sectionsReadable()
+      prisma.campaignStrategy.upsert.mockResolvedValue(
+        planRow({
+          storyFingerprint: fingerprintStory(STORY),
+          generatedWithStory: true,
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+
+      await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(prisma.campaignStrategy.updateMany).not.toHaveBeenCalled()
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
+    })
+
+    // Rows that predate the fingerprint column. Their content already came
+    // from this story, so adopting the hash is correct and regenerating would
+    // bill every campaign with a finished story the moment this shipped.
+    it('adopts the fingerprint without regenerating a legacy story-built plan', async () => {
+      completeStory()
+      sectionsReadable()
+      prisma.campaignStrategy.upsert.mockResolvedValue(
+        planRow({
+          storyFingerprint: null,
+          generatedWithStory: true,
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+      prisma.campaignStrategy.updateMany.mockResolvedValue({ count: 1 })
+
+      await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
+        where: { id: 42, storyFingerprint: null },
+        data: { storyFingerprint: currentFingerprint() },
+      })
+      // Adoption records what we already have; it must not wipe or re-dispatch.
+      expect(
+        prisma.campaignStrategyOpportunity.deleteMany,
+      ).not.toHaveBeenCalled()
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
+    })
+
+    // The case the boolean could not express: the candidate edits an answer on
+    // a plan that was already generated from an earlier version of the story.
+    it('regenerates when the story changed since the plan was generated', async () => {
+      completeStory()
+      prisma.campaignStrategy.upsert.mockResolvedValue(
+        planRow({
+          storyFingerprint: 'hash-of-an-older-story',
+          generatedWithStory: true,
+          oppositionRunId: 'old-opp-run',
+          opportunitiesRunId: 'old-oc-run',
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+      prisma.campaignStrategy.updateMany.mockResolvedValue({ count: 1 })
+      prisma.campaignStrategy.findUniqueOrThrow.mockResolvedValue(
+        planRow({ storyFingerprint: currentFingerprint() }),
+      )
+      experimentRuns.dispatchRun
+        .mockResolvedValueOnce({ runId: 'opp-run' })
+        .mockResolvedValueOnce({ runId: 'oc-run' })
+
+      await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 42, storyFingerprint: 'hash-of-an-older-story' },
+        }),
+      )
+      expect(
+        prisma.campaignStrategyOpportunity.deleteMany,
+      ).toHaveBeenCalledWith({ where: { campaignStrategyId: 42 } })
+      expect(experimentRuns.dispatchRun).toHaveBeenCalledTimes(2)
+    })
+
+    // Losing the claim means another request already wiped the sections and is
+    // dispatching for them. The wiped row looks exactly like one that needs
+    // dispatching, so without the short-circuit this poll would dispatch too —
+    // doubling the Fargate spend and burning two of the ten lifetime slots the
+    // claim exists to protect.
+    it('reports generating and dispatches nothing when it loses the claim', async () => {
+      completeStory()
+      sectionsReadable()
+      prisma.campaignStrategy.upsert.mockResolvedValue(
+        planRow({
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+      prisma.campaignStrategy.updateMany.mockResolvedValue({ count: 0 })
+      prisma.campaignStrategy.findUniqueOrThrow.mockResolvedValue(
+        planRow({ generatedWithStory: true }),
+      )
+
+      const res = await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(res).toEqual({ status: 'generating' })
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
+    })
+
+    // The claim is what stops two concurrent polls (the plan endpoint is
+    // polled) from each wiping and re-dispatching the same plan.
+    it('does not delete content when it loses the regeneration claim', async () => {
+      completeStory()
+      sectionsReadable()
+      prisma.campaignStrategy.upsert.mockResolvedValue(
+        planRow({
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+      prisma.campaignStrategy.updateMany.mockResolvedValue({ count: 0 })
+      prisma.campaignStrategy.findUniqueOrThrow.mockResolvedValue(
+        planRow({
+          generatedWithStory: true,
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+
+      await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(
+        prisma.campaignStrategyOpportunity.deleteMany,
+      ).not.toHaveBeenCalled()
+      expect(prisma.campaignStrategyChallenge.deleteMany).not.toHaveBeenCalled()
+      expect(prisma.campaignStrategyOpponent.deleteMany).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('regenerateOnStoryComplete', () => {
+    it('does nothing when the campaign has no plan yet', async () => {
+      storyState.read.mockResolvedValue(STORY)
+      prisma.campaignStrategy.findFirst.mockResolvedValue(null)
+
+      await service.regenerateOnStoryComplete(99)
+
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
+      expect(trackerTasks.dispatchGeneration).not.toHaveBeenCalled()
+    })
+
+    it('does nothing when the story is still incomplete', async () => {
+      prisma.campaignStrategy.findFirst.mockResolvedValue(planRow())
+
+      await service.regenerateOnStoryComplete(99)
+
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
+      expect(trackerTasks.dispatchGeneration).not.toHaveBeenCalled()
+    })
+
+    // The cheap exit that makes firing on every story write affordable: the
+    // story page saves each field separately, so one edit arrives as several
+    // messages that all hash alike once it has settled.
+    it('does nothing when the plan was generated from this exact story', async () => {
+      storyState.read.mockResolvedValue(STORY)
+      prisma.campaignStrategy.findFirst.mockResolvedValue(
+        planRow({
+          storyFingerprint: fingerprintStory(STORY),
+          generatedWithStory: true,
+        }),
+      )
+
+      await service.regenerateOnStoryComplete(99)
+
+      // Returns before even loading the campaign, which is what proves the
+      // fingerprint guard fired rather than something downstream throwing.
+      expect(prisma.campaign.findUnique).not.toHaveBeenCalled()
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
+      expect(trackerTasks.dispatchGeneration).not.toHaveBeenCalled()
+    })
+
+    // A pre-fingerprint row built from this story: the content is already
+    // right, so the write path must adopt the hash rather than pay to rebuild
+    // what it has. Everything downstream of align is reached, which is why
+    // the assertion is on dispatch rather than on an early return.
+    it('adopts the fingerprint without regenerating a legacy story-built plan', async () => {
+      storyState.read.mockResolvedValue(STORY)
+      prisma.campaignStrategy.findFirst.mockResolvedValue(
+        planRow({
+          storyFingerprint: null,
+          generatedWithStory: true,
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+      prisma.campaign.findUnique.mockResolvedValue(campaign())
+      prisma.campaignStrategy.upsert.mockResolvedValue(
+        planRow({
+          storyFingerprint: null,
+          generatedWithStory: true,
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+      prisma.campaignStrategy.updateMany.mockResolvedValue({ count: 1 })
+      prisma.campaignStrategy.findUnique.mockResolvedValue({
+        opportunities: [],
+        challenges: [],
+        opponents: [],
+      })
+
+      await service.regenerateOnStoryComplete(99)
+
+      expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
+        where: { id: 42, storyFingerprint: null },
+        data: { storyFingerprint: fingerprintStory(STORY) },
+      })
+      expect(
+        prisma.campaignStrategyOpportunity.deleteMany,
+      ).not.toHaveBeenCalled()
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
+    })
+
+    it('regenerates the plan and refreshes the tracker tasks', async () => {
+      storyState.read.mockResolvedValue(STORY)
+      prisma.campaignStrategy.findFirst.mockResolvedValue(
+        planRow({
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+      prisma.campaign.findUnique.mockResolvedValue(campaign())
+      prisma.campaignStrategy.upsert.mockResolvedValue(
+        planRow({
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+      prisma.campaignStrategy.updateMany.mockResolvedValue({ count: 1 })
+      prisma.campaignStrategy.findUniqueOrThrow.mockResolvedValue(planRow())
+      experimentRuns.dispatchRun
+        .mockResolvedValueOnce({ runId: 'opp-run' })
+        .mockResolvedValueOnce({ runId: 'oc-run' })
+
+      await service.regenerateOnStoryComplete(99)
+
+      expect(experimentRuns.dispatchRun).toHaveBeenCalledTimes(2)
+    })
+
+    // The tracker's params are built from the plan in the database, which the
+    // reset has just wiped, so starting a run here would spend a full
+    // generation against a null plan. The released bootstrap claim is what
+    // refreshes it, once the regenerated sections persist.
+    it('does not dispatch the tracker against the plan it just wiped', async () => {
+      storyState.read.mockResolvedValue(STORY)
+      prisma.campaignStrategy.findFirst.mockResolvedValue(
+        planRow({
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+      prisma.campaign.findUnique.mockResolvedValue(campaign())
+      prisma.campaignStrategy.upsert.mockResolvedValue(
+        planRow({
+          oppositionPersistedAt: new Date(),
+          opportunitiesPersistedAt: new Date(),
+        }),
+      )
+      prisma.campaignStrategy.updateMany.mockResolvedValue({ count: 1 })
+      prisma.campaignStrategy.findUniqueOrThrow.mockResolvedValue(planRow())
+      experimentRuns.dispatchRun
+        .mockResolvedValueOnce({ runId: 'opp-run' })
+        .mockResolvedValueOnce({ runId: 'oc-run' })
+
+      await service.regenerateOnStoryComplete(99)
+
+      expect(trackerTasks.dispatchGeneration).not.toHaveBeenCalled()
+    })
+
+    // A story save must never fail because the regeneration could not run.
+    it('swallows a dispatch failure', async () => {
+      storyState.read.mockResolvedValue(STORY)
+      prisma.campaignStrategy.findFirst.mockResolvedValue(planRow())
+      prisma.campaign.findUnique.mockRejectedValue(new Error('db down'))
+
+      await expect(
+        service.regenerateOnStoryComplete(99),
+      ).resolves.toBeUndefined()
     })
   })
 
@@ -930,6 +1423,10 @@ describe('CampaignStrategyService', () => {
           oppositionPersistedAt: null,
           opportunitiesPersistedAt: null,
           generationStartedAt: null,
+          // The tracker's tasks derive from the plan, so the race change
+          // staled them too: release the bootstrap claim or the campaign
+          // keeps the old race's tasks until the weekly cron.
+          trackerBootstrapped: false,
         }),
       })
       // Attempt counters survive the reset — they bound lifetime spend.
@@ -1040,6 +1537,150 @@ describe('CampaignStrategyService', () => {
         create: { campaignId: 99, raceId: 'br-general' },
         update: {},
       })
+    })
+  })
+
+  describe('race roster alignment', () => {
+    const researchedAt = subHours(new Date(), 1)
+    const sawRoster = (candidateCount: number) => ({
+      race_id: 'br-general',
+      campaign_strategy_context: { candidate_count: candidateCount },
+    })
+    const persistedPlan = (overrides: Record<string, unknown> = {}) =>
+      planRow({
+        oppositionRunId: 'opp-run',
+        opportunitiesRunId: 'oc-run',
+        oppositionPersistedAt: researchedAt,
+        opportunitiesPersistedAt: researchedAt,
+        oppositionAttempts: 1,
+        opportunitiesAttempts: 1,
+        ...overrides,
+      })
+    const runsSaw = (opposition: number, opportunities: number) =>
+      prisma.experimentRun.findUnique.mockImplementation(
+        ({ where }: { where: { runId: string } }) =>
+          Promise.resolve(
+            where.runId === 'opp-run'
+              ? run({
+                  runId: 'opp-run',
+                  updatedAt: researchedAt,
+                  params: sawRoster(opposition),
+                })
+              : run({
+                  runId: 'oc-run',
+                  experimentType: 'opportunities_and_challenges',
+                  updatedAt: researchedAt,
+                  params: sawRoster(opportunities),
+                }),
+          ),
+      )
+
+    beforeEach(() => {
+      prisma.campaignStrategy.upsert.mockResolvedValue(persistedPlan())
+      prisma.campaignStrategy.findUnique.mockResolvedValue({
+        opportunities: [],
+        challenges: [],
+        opponents: [],
+      })
+      raceContext.getStrategyContext.mockResolvedValue({ candidate_count: 5 })
+      s3.getFile.mockResolvedValue(
+        JSON.stringify({
+          opponents: [
+            {
+              full_name: 'Rival',
+              party_affiliation: 'Nonpartisan',
+              incumbent: false,
+            },
+          ],
+        }),
+      )
+      prisma.campaignStrategyOpponent.findMany.mockResolvedValue([
+        { fullName: 'Rival' },
+      ])
+    })
+
+    it('regenerates opposition researched against a smaller roster, refunding its attempt', async () => {
+      runsSaw(0, 5)
+      prisma.campaignStrategy.findUniqueOrThrow.mockResolvedValue(
+        persistedPlan({
+          oppositionRunId: null,
+          oppositionPersistedAt: null,
+          oppositionAttempts: 0,
+        }),
+      )
+      experimentRuns.dispatchRun.mockResolvedValue({ runId: 'opp-run-2' })
+
+      const res = await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(res).toEqual({ status: 'generating' })
+      expect(prisma.campaignStrategy.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 42,
+          oppositionRunId: 'opp-run',
+          oppositionPersistedAt: researchedAt,
+          oppositionAttempts: 1,
+        },
+        data: {
+          oppositionRunId: null,
+          oppositionPersistedAt: null,
+          oppositionAttempts: 0,
+        },
+      })
+      expect(prisma.campaignStrategyOpponent.deleteMany).toHaveBeenCalled()
+      expect(
+        prisma.campaignStrategyOpportunity.deleteMany,
+      ).not.toHaveBeenCalled()
+      expect(experimentRuns.dispatchRun).toHaveBeenCalledTimes(1)
+      expect(experimentRuns.dispatchRun).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'opposition_research' }),
+      )
+    })
+
+    it('serves the stored plan when opposition research saw the whole roster', async () => {
+      runsSaw(5, 0)
+
+      const res = await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(res.status).toBe('ready')
+      expect(prisma.$transaction).not.toHaveBeenCalled()
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
+    })
+
+    it('keeps opponents the candidate typed in, however soon after the research landed', async () => {
+      runsSaw(0, 5)
+      prisma.campaignStrategyOpponent.findMany.mockResolvedValue([
+        { fullName: 'Rival' },
+        { fullName: 'Typed In' },
+      ])
+
+      const res = await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(res.status).toBe('ready')
+      expect(prisma.campaignStrategyOpponent.deleteMany).not.toHaveBeenCalled()
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
+    })
+
+    it('serves the stored plan when election data is unavailable', async () => {
+      runsSaw(0, 0)
+      raceContext.getStrategyContext.mockRejectedValue(
+        new RaceContextNotFoundError('br-general'),
+      )
+
+      const res = await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(res.status).toBe('ready')
+      expect(prisma.$transaction).not.toHaveBeenCalled()
+    })
+
+    it('stands down without dispatching when another request won the reset', async () => {
+      runsSaw(0, 0)
+      prisma.campaignStrategy.updateMany.mockResolvedValue({ count: 0 })
+
+      const res = await service.getOrGenerateStrategicLandscape(campaign())
+
+      expect(res).toEqual({ status: 'generating' })
+      expect(prisma.campaignStrategyOpponent.deleteMany).not.toHaveBeenCalled()
+      expect(experimentRuns.dispatchRun).not.toHaveBeenCalled()
     })
   })
 })

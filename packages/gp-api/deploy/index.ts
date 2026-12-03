@@ -2,15 +2,34 @@ import * as aws from '@pulumi/aws'
 import * as pulumi from '@pulumi/pulumi'
 import { createAnnotationAttachmentsBucket } from './components/annotation-attachments-bucket'
 import { createChatAttachmentsBucket } from './components/chat-attachments-bucket'
+import { createContactUploadsBucket } from './components/contact-uploads-bucket'
 import { createCampaignPlanSharesBucket } from './components/campaign-plan-shares-bucket'
+import { createDatabricksFederation } from './components/databricks-federation'
+import { createDatabricksReplication } from './components/databricks-replication'
 import { createAssetsBucket } from './components/assets-bucket'
 import { createAssetsRouter } from './components/assets-router'
 import { createGrafanaResources } from './components/grafana'
 import { createMeetingPipelineBucket } from './components/meeting-pipeline-bucket'
+import {
+  createPreviewSharedAlb,
+  PREVIEW_SHARED_ALB_NAME,
+} from './components/preview-shared-alb'
+import { createPanelRepliesIngest } from './components/panel-replies-ingest'
 import { createPreviewSharedCluster } from './components/preview-shared-cluster'
+import {
+  createEmailInbound,
+  emailInboundBucketName,
+  emailInboundTopicArn,
+} from './components/email-inbound'
+import { emailEventsBucketName } from './components/email-events'
+import { createEmailOutreach } from './components/email-outreach'
+import { createElectionDb } from './components/election-db'
 import { createRobocallAudioBucket } from './components/robocall-audio-bucket'
 import { createService } from './components/service'
+import { createSitemapsBucket } from './components/sitemaps-bucket'
 import { createVpc } from './components/vpc'
+import { agentsOnGpApi } from './agentsOnGpApi'
+import { GP_API_SECRET_KEYS } from './gp-api-secret-keys'
 
 export = async () => {
   const config = new pulumi.Config()
@@ -20,10 +39,6 @@ export = async () => {
     | 'preview'
     | 'dev'
     | 'prod'
-  const imageUri = config.require('imageUri')
-
-  const prNumber =
-    environment === 'preview' ? config.require('prNumber') : undefined
 
   const vpcId = 'vpc-0763fa52c32ebcf6a'
   const hostedZoneId = 'Z10392302OXMPNQLPO07K'
@@ -33,6 +48,20 @@ export = async () => {
     private: ['subnet-053357b931f0524d4', 'subnet-0bb591861f72dcb7f'],
   }
   const vpcSecurityGroupIds = ['sg-01de8d67b0f0ec787']
+
+  const previewCertificateArn =
+    'arn:aws:acm:us-west-2:333022194791:certificate/b009d1a6-68ff-4d24-84f7-93683ca3f786'
+
+  const imageUri = config.require('imageUri')
+
+  // Prod-only value: the Peerly probe runs only where Peerly is live.
+  const driftProbePeerlyIdentityId =
+    environment === 'prod'
+      ? config.get('driftProbePeerlyIdentityId')
+      : undefined
+
+  const prNumber =
+    environment === 'preview' ? config.require('prNumber') : undefined
 
   const stage = {
     preview: `pr-${prNumber}`,
@@ -46,6 +75,10 @@ export = async () => {
   // Production deploy manages the VPC. The actual VPC details are hard-coded above as individual variables.
   if (environment === 'prod') {
     createVpc()
+    // One global bucket serving prod sitemaps, so only the prod stack
+    // creates it (same single-owner pattern as the preview shared cluster
+    // on the dev stack).
+    createSitemapsBucket()
   }
 
   const secretName = select({
@@ -54,32 +87,26 @@ export = async () => {
     prod: 'GP_API_PROD',
   })
 
-  const secretVersion = await aws.secretsmanager.getSecretVersion({
-    secretId: secretName,
-  })
-
   const secretInfo = await aws.secretsmanager.getSecret({
     name: secretName,
   })
 
-  // JSON.parse returns any — AWS secret is always a string-keyed object, validated by key checks below
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-  const secret: Record<string, string> = JSON.parse(
-    secretVersion.secretString || '{}',
-  ) as Record<string, string>
-
-  if (!secret.DB_PASSWORD) {
-    throw new Error('DB_PASSWORD must be set in the secret.')
-  }
+  // The task role and task definition below name these queues by string
+  // rather than through the resources' outputs. An SQS create waits ~25s for
+  // its attributes to settle, and the DLQ-then-queue chain put ~50s in front
+  // of the ECS service on every new preview. Nothing in the task needs the
+  // queues until it has booted, by which time they exist.
+  const dlqName = `${stage}-DLQ.fifo`
+  const queueName = `${stage}-Queue.fifo`
 
   const dlq = new aws.sqs.Queue('main-dlq', {
-    name: `${stage}-DLQ.fifo`,
+    name: dlqName,
     fifoQueue: true,
     messageRetentionSeconds: 7 * 24 * 60 * 60, // 7 days
   })
 
-  const queue = new aws.sqs.Queue('main-queue', {
-    name: `${stage}-Queue.fifo`,
+  const mainQueue = new aws.sqs.Queue('main-queue', {
+    name: queueName,
     fifoQueue: true,
     visibilityTimeoutSeconds: 300, // 5 minutes
     messageRetentionSeconds: 7 * 24 * 60 * 60, // 7 days
@@ -87,6 +114,10 @@ export = async () => {
     receiveWaitTimeSeconds: 0,
     deduplicationScope: 'messageGroup',
     fifoThroughputLimit: 'perMessageGroupId',
+    // EventBridge cannot set a MessageDeduplicationId, and a FIFO queue
+    // without one rejects the send. gp-api producers all set their own id,
+    // which takes precedence over the content hash.
+    contentBasedDeduplication: true,
     redrivePolicy: pulumi.jsonStringify({
       deadLetterTargetArn: dlq.arn,
       maxReceiveCount: 3,
@@ -105,6 +136,13 @@ export = async () => {
     ignorePublicAcls: true,
     restrictPublicBuckets: true,
   })
+
+  if (environment !== 'preview') {
+    createPanelRepliesIngest({
+      bucket: tevynPollCsvsBucket,
+      queue: mainQueue,
+    })
+  }
 
   const zipToAreaCodeBucket = new aws.s3.Bucket('zip-to-area-code-bucket', {
     bucket: `zip-to-area-code-mappings-${stage}`,
@@ -133,6 +171,14 @@ export = async () => {
     environment === 'preview'
       ? 'goodparty-chat-attachments-dev'
       : createChatAttachmentsBucket({ environment }).bucket.bucket
+
+  // Private bucket for Import contacts' original CSVs. The browser PUTs them
+  // via presigned URL; gp-api reads them back. Each environment's stack owns
+  // its own. Preview environments share the dev bucket.
+  const contactUploadsBucketName =
+    environment === 'preview'
+      ? 'gp-api-contact-uploads-dev'
+      : createContactUploadsBucket({ environment }).bucket.bucket
 
   // Private bucket for shared campaign-plan PDFs. Preview shares the dev
   // bucket — no per-PR buckets.
@@ -193,6 +239,43 @@ export = async () => {
 
   const skipPerPrRds = environment === 'preview'
 
+  // Databricks Lakehouse Federation's path into Aurora, see
+  // components/databricks-federation.ts. Previews get none.
+  const databricksFederationName = select({
+    preview: undefined,
+    dev: 'gp-api-db-dev-federation',
+    prod: 'gp-api-db-prod-federation',
+  })
+
+  // Created ahead of the RDS security group, whose inline ingress names it.
+  const databricksFederationProxySecurityGroup = databricksFederationName
+    ? new aws.ec2.SecurityGroup('databricksFederationProxySecurityGroup', {
+        name: `${databricksFederationName}-proxy`,
+        description:
+          'Databricks federation RDS Proxy in front of gp-api Aurora',
+        vpcId,
+      })
+    : undefined
+
+  // The Lakeflow Connect CDC pipeline's path into Aurora: its own NLB, because
+  // RDS Proxy cannot carry replication. Dev only for now. See
+  // components/databricks-replication.ts.
+  const databricksReplicationName = select({
+    preview: undefined,
+    dev: 'gp-api-db-dev-replication',
+    prod: undefined,
+  })
+
+  // Created ahead of the RDS security group, whose inline ingress names it.
+  const databricksReplicationNlbSecurityGroup = databricksReplicationName
+    ? new aws.ec2.SecurityGroup('databricksReplicationNlbSecurityGroup', {
+        name: `${databricksReplicationName}-nlb`,
+        description:
+          'Databricks replication NLB, open to Databricks serverless',
+        vpcId,
+      })
+    : undefined
+
   // With the shared preview DB the per-PR cluster is skipped, so its security
   // group and subnet group would be orphaned — skip them too.
   const rdsSecurityGroup = skipPerPrRds
@@ -235,6 +318,28 @@ export = async () => {
             description: 'databricks via vpc peering',
             cidrBlocks: ['172.16.0.0/16'],
           },
+          ...(databricksFederationProxySecurityGroup
+            ? [
+                {
+                  protocol: 'tcp',
+                  fromPort: 5432,
+                  toPort: 5432,
+                  description: 'databricks serverless via federation rds proxy',
+                  securityGroups: [databricksFederationProxySecurityGroup.id],
+                },
+              ]
+            : []),
+          ...(databricksReplicationNlbSecurityGroup
+            ? [
+                {
+                  protocol: 'tcp',
+                  fromPort: 5432,
+                  toPort: 5432,
+                  description: 'databricks serverless via replication nlb',
+                  securityGroups: [databricksReplicationNlbSecurityGroup.id],
+                },
+              ]
+            : []),
           ...select({
             preview: [],
             // TODOSWAIN: investigate whether these are truly needed in dev
@@ -283,57 +388,168 @@ export = async () => {
         },
       })
 
+  // Logical replication for the Databricks Lakeflow Connect CDC pipeline.
+  // Dev only for now; other environments keep the engine default. The static
+  // parameters need a writer reboot, and aurora.enhanced_logical_replication
+  // stays off on purpose. See "Aurora parameters for Databricks CDC" in
+  // deploy/AGENTS.md before changing any of them.
+  const cdcParameterGroup =
+    environment === 'dev'
+      ? new aws.rds.ClusterParameterGroup('cdcParameterGroup', {
+          name: 'gp-api-db-cdc',
+          family: 'aurora-postgresql16',
+          description:
+            'Logical replication for the Databricks Lakeflow Connect CDC pipeline',
+          parameters: [
+            {
+              name: 'rds.logical_replication',
+              value: '1',
+              applyMethod: 'pending-reboot',
+            },
+            {
+              name: 'aurora.enhanced_logical_replication',
+              value: '0',
+              applyMethod: 'pending-reboot',
+            },
+            {
+              name: 'aurora.logical_replication_backup',
+              value: '1',
+              applyMethod: 'pending-reboot',
+            },
+            {
+              name: 'aurora.logical_replication_globaldb',
+              value: '1',
+              applyMethod: 'pending-reboot',
+            },
+            {
+              name: 'max_slot_wal_keep_size',
+              value: '10240',
+              applyMethod: 'immediate',
+            },
+          ],
+        })
+      : undefined
+
+  // The master password is not managed here, so no preview reads it and no
+  // state holds it. The cluster keeps the one it has, and tasks read
+  // DB_PASSWORD from the secret.
   const rdsCluster = skipPerPrRds
     ? undefined
-    : new aws.rds.Cluster('rdsCluster', {
-        clusterIdentifier: select({
-          preview: `gp-api-${stage}`,
-          dev: 'gp-api-db',
-          prod: 'gp-api-db-prod',
-        }),
-        engine: aws.rds.EngineType.AuroraPostgresql,
-        engineMode: aws.rds.EngineMode.Provisioned,
-        engineVersion: '16.8',
-        databaseName: 'gpdb',
-        masterUsername: 'gpuser',
-        masterPassword: pulumi.secret(secret.DB_PASSWORD),
-        dbSubnetGroupName: subnetGroup!.name,
-        vpcSecurityGroupIds: [rdsSecurityGroup!.id],
-        storageEncrypted: true,
-        serverlessv2ScalingConfiguration: {
-          minCapacity: environment === 'prod' ? 1 : 0.5,
-          maxCapacity: 64,
+    : new aws.rds.Cluster(
+        'rdsCluster',
+        {
+          clusterIdentifier: select({
+            preview: `gp-api-${stage}`,
+            dev: 'gp-api-db',
+            prod: 'gp-api-db-prod',
+          }),
+          engine: aws.rds.EngineType.AuroraPostgresql,
+          engineMode: aws.rds.EngineMode.Provisioned,
+          engineVersion: '16.11',
+          databaseName: 'gpdb',
+          masterUsername: 'gpuser',
+          dbSubnetGroupName: subnetGroup!.name,
+          dbClusterParameterGroupName:
+            cdcParameterGroup?.name ?? 'default.aurora-postgresql16',
+          vpcSecurityGroupIds: [rdsSecurityGroup!.id],
+          storageEncrypted: true,
+          serverlessv2ScalingConfiguration: {
+            minCapacity: environment === 'prod' ? 1 : 0.5,
+            maxCapacity: 64,
+          },
+          backupRetentionPeriod: select({
+            preview: 1,
+            dev: 7,
+            prod: 14,
+          }),
+          deletionProtection: true,
+          skipFinalSnapshot: false,
+          finalSnapshotIdentifier: `gp-api-db-${stage}-final-snapshot`,
         },
-        backupRetentionPeriod: select({
-          preview: 1,
-          dev: 7,
-          prod: 14,
-        }),
-        deletionProtection: true,
-        skipFinalSnapshot: false,
-        finalSnapshotIdentifier: `gp-api-db-${stage}-final-snapshot`,
-      })
+        // AWS applies minor engine upgrades on its own; Pulumi must not try
+        // to roll them back. The provider sends the configured version on
+        // any update once it has read a newer one, and AWS refuses the
+        // downgrade.
+        { ignoreChanges: ['engineVersion'] },
+      )
 
   const rdsInstance = skipPerPrRds
     ? undefined
-    : new aws.rds.ClusterInstance('rdsInstance', {
-        clusterIdentifier: rdsCluster!.id,
-        instanceClass: 'db.serverless',
-        engine: aws.rds.EngineType.AuroraPostgresql,
-        engineVersion: rdsCluster!.engineVersion,
-      })
+    : new aws.rds.ClusterInstance(
+        'rdsInstance',
+        {
+          clusterIdentifier: rdsCluster!.id,
+          instanceClass: 'db.serverless',
+          engine: aws.rds.EngineType.AuroraPostgresql,
+          engineVersion: rdsCluster!.engineVersion,
+        },
+        { ignoreChanges: ['engineVersion'] },
+      )
+
+  const databricksFederation =
+    databricksFederationName &&
+    databricksFederationProxySecurityGroup &&
+    rdsSecurityGroup &&
+    rdsCluster
+      ? createDatabricksFederation({
+          name: databricksFederationName,
+          vpcId,
+          publicSubnetIds: vpcSubnetIds.public,
+          privateSubnetIds: vpcSubnetIds.private,
+          proxySecurityGroup: databricksFederationProxySecurityGroup,
+          rdsSecurityGroupId: rdsSecurityGroup.id,
+          clusterIdentifier: rdsCluster.clusterIdentifier,
+        })
+      : undefined
+
+  const databricksReplication =
+    databricksReplicationName &&
+    databricksReplicationNlbSecurityGroup &&
+    rdsSecurityGroup &&
+    rdsCluster
+      ? createDatabricksReplication({
+          name: databricksReplicationName,
+          vpcId,
+          publicSubnetIds: vpcSubnetIds.public,
+          nlbSecurityGroup: databricksReplicationNlbSecurityGroup,
+          rdsSecurityGroupId: rdsSecurityGroup.id,
+          writerEndpoint: rdsCluster.endpoint,
+        })
+      : undefined
+
+  // Previews read the shared dev election cluster and must not own it.
+  if (environment !== 'preview') {
+    createElectionDb(environment)
+  }
 
   // The dev stack owns the always-on shared preview Aurora cluster. Every PR
   // preview clones its own gpdb_pr_<n> database onto this one cluster (see
   // docker-entrypoint.sh) instead of provisioning a cluster per PR.
   if (environment === 'dev') {
+    createPreviewSharedAlb({
+      vpcId,
+      publicSubnetIds: vpcSubnetIds.public,
+      hostedZoneId,
+      certificateArn: previewCertificateArn,
+    })
     createPreviewSharedCluster({
       vpcId,
       privateSubnetIds: vpcSubnetIds.private,
       appSecurityGroupIds: vpcSecurityGroupIds,
-      dbPassword: secret.DB_PASSWORD,
     })
   }
+
+  // Falls back to a per-PR ALB while the shared one does not exist (until
+  // the dev stack has deployed it), so previews keep deploying.
+  const sharedPreviewListener =
+    environment === 'preview'
+      ? await aws.lb
+          .getLoadBalancer({ name: PREVIEW_SHARED_ALB_NAME })
+          .then((lb) =>
+            aws.lb.getListener({ loadBalancerArn: lb.arn, port: 443 }),
+          )
+          .catch(() => undefined)
+      : undefined
 
   const sharedPreviewCluster = skipPerPrRds
     ? await aws.rds.getCluster({
@@ -362,6 +578,17 @@ export = async () => {
   const region = 'us-west-2'
   const accountId = '333022194791'
 
+  // Previews send through the vendor mock and get no SES resources.
+  const emailOutreach =
+    environment !== 'preview'
+      ? createEmailOutreach({
+          environment,
+          hostedZoneId,
+          region,
+          accountId,
+        })
+      : undefined
+
   const serveAnalysisBucketName = `serve-analyze-data-${
     environment === 'preview' ? 'dev' : environment
   }`
@@ -370,24 +597,19 @@ export = async () => {
     dev: 'assets-dev.goodparty.org',
     prod: 'assets.goodparty.org',
   })
-  const campaignPlanResultsBucketName = select({
-    preview: '',
-    dev: 'campaign-plan-results-dev',
-    prod: '',
-  })
 
   const taskRoleBucketNames: pulumi.Input<string>[] = [
     tevynPollCsvsBucket.bucket,
     zipToAreaCodeBucket.bucket,
     annotationAttachmentsBucketName,
     chatAttachmentsBucketName,
+    contactUploadsBucketName,
     campaignPlanSharesBucketName,
     robocallAudioBucketName,
     agentRunInputsBucketName,
     meetingPipelineBucketName,
     serveAnalysisBucketName,
     assetsBucketName,
-    ...(campaignPlanResultsBucketName ? [campaignPlanResultsBucketName] : []),
   ]
 
   const taskRoleBucketArns = taskRoleBucketNames.map(
@@ -401,8 +623,23 @@ export = async () => {
   // but not write/delete. The agent-artifacts bucket is written by the agent
   // runner (gp-ai); gp-api only reads results in
   // onExperimentRunCompleted.
+  //
+  // The Universal Judge also uses this bucket, under its own reserved
+  // top-level prefix, to cache baseline agent outputs between runs. No write
+  // is granted here on purpose: a judge run is a CI job that checks out the PR
+  // head and its base side by side, so whatever writes those objects
+  // authenticates as the shared CI OIDC role (`vars.AWS_ROLE_ARN`), never as
+  // this ECS task. The bucket is not Pulumi-owned either — gp-ai Terraform
+  // creates it in `modules/pmf-engine-control-plane` — and the read below is
+  // already whole-bucket, so no judge prefix needs widening on this side.
   const taskRoleReadOnlyBucketNames: pulumi.Input<string>[] = [
     agentArtifactsBucketName,
+    ...(environment !== 'preview'
+      ? [
+          emailInboundBucketName(environment),
+          emailEventsBucketName(environment),
+        ]
+      : []),
   ]
   const taskRoleReadOnlyObjectArns = taskRoleReadOnlyBucketNames.map(
     (name) => pulumi.interpolate`arn:aws:s3:::${name}/*`,
@@ -411,27 +648,44 @@ export = async () => {
     (name) => pulumi.interpolate`arn:aws:s3:::${name}`,
   )
 
-  const campaignPlanInputQueueName = select({
+  // The case scout's bucket, case-scout-<env>, owned by gp-ai Terraform.
+  // Previews get none. The bucket is SSE-S3 with no bucket policy, so the
+  // grants below are all it needs.
+  const caseScoutName = select({
     preview: '',
-    dev: 'campaign-plan-input-dev.fifo',
-    // IAM grant provisioned ahead of the (currently disabled) prod
-    // CAMPAIGN_PLAN_INPUT_QUEUE_URL env var so enabling prod later doesn't
-    // 403 on SQS. An Allow on an unused queue ARN is harmless.
-    prod: 'campaign-plan-input-prod.fifo',
+    dev: 'case-scout-dev',
+    prod: 'case-scout-prod',
   })
+  const caseScoutPermissions =
+    caseScoutName === ''
+      ? []
+      : [
+          {
+            Effect: 'Allow' as const,
+            Action: ['s3:GetObject', 's3:PutObject'],
+            Resource: [`arn:aws:s3:::${caseScoutName}/*`],
+          },
+          {
+            // Without ListBucket a missing key reads as 403, not 404, and the
+            // scout could not tell an unwritten object from a denial.
+            Effect: 'Allow' as const,
+            Action: ['s3:ListBucket'],
+            Resource: [`arn:aws:s3:::${caseScoutName}`],
+          },
+        ]
+
+  // The Universal Judge's background runner also sends to this queue, but as a
+  // GitHub Actions job under the CI OIDC role rather than as a task, so it is
+  // out of this role's scope. The sqs:SendMessage grant below already covers
+  // every message gp-api itself sends here; it needs no judge-specific copy.
   const agentDispatchQueueName = select({
     preview: '',
     dev: 'agent-dispatch-dev.fifo',
     prod: 'agent-dispatch-prod.fifo',
   })
-  const staticQueueArns = [campaignPlanInputQueueName, agentDispatchQueueName]
-    .filter((name): name is string => name !== '')
+  const taskRoleQueueArns = [queueName, dlqName, agentDispatchQueueName]
+    .filter((name) => name !== '')
     .map((name) => `arn:aws:sqs:${region}:${accountId}:${name}`)
-  const taskRoleQueueArns: pulumi.Input<string>[] = [
-    queue.arn,
-    dlq.arn,
-    ...staticQueueArns,
-  ]
 
   // The curated local-dev bundle POST /v1/dev-env/bundle vends. Dev only:
   // preview and prod never get the id, so the endpoint stays dark there even
@@ -450,6 +704,36 @@ export = async () => {
           `arn:aws:secretsmanager:${region}:${accountId}:secret:${localDevEnvSecretId}-*`,
         ]
 
+  // The local election seed POST /v1/dev-env/election-seed presigns: the
+  // slice of the dev election database local setup loads into `electiondb`.
+  // Restricted data, so private and dev only; refresh.sh uploads it.
+  const localElectionSeedBucket =
+    environment === 'dev'
+      ? new aws.s3.BucketV2('local-election-seed-bucket', {
+          bucket: 'gp-local-election-seed-dev',
+        })
+      : undefined
+  if (localElectionSeedBucket) {
+    new aws.s3.BucketPublicAccessBlock('local-election-seed-pab', {
+      bucket: localElectionSeedBucket.id,
+      blockPublicAcls: true,
+      blockPublicPolicy: true,
+      ignorePublicAcls: true,
+      restrictPublicBuckets: true,
+    })
+  }
+
+  const containerSecrets: Record<
+    string,
+    pulumi.Output<string>
+  > = Object.fromEntries(
+    select({
+      preview: GP_API_SECRET_KEYS.preview,
+      dev: GP_API_SECRET_KEYS.dev,
+      prod: GP_API_SECRET_KEYS.prod,
+    }).map((key) => [key, pulumi.interpolate`${secretInfo.arn}:${key}::`]),
+  )
+
   const service = createService({
     dependsOn: rdsInstance ? [rdsInstance] : [],
     environment,
@@ -461,25 +745,103 @@ export = async () => {
     privateSubnetIds: vpcSubnetIds.private,
     hostedZoneId,
     domain,
+    sharedPreviewListenerArn: sharedPreviewListener?.arn,
     certificateArn: select({
-      preview:
-        'arn:aws:acm:us-west-2:333022194791:certificate/b009d1a6-68ff-4d24-84f7-93683ca3f786',
+      preview: previewCertificateArn,
       dev: 'arn:aws:acm:us-west-2:333022194791:certificate/227d8028-477a-4d75-999f-60587a8a11e3',
       prod: 'arn:aws:acm:us-west-2:333022194791:certificate/e1969507-2514-4585-a225-917883d8ffef',
     }),
-    secrets: Object.fromEntries(
-      Object.keys(secret).map((key) => [
-        key,
-        pulumi.interpolate`${secretInfo.arn}:${key}::`,
-      ]),
-    ),
+    secrets: containerSecrets,
     environmentVariables: {
       PORT: '80',
       HOST: '0.0.0.0',
       LOG_LEVEL: 'debug',
       OTEL_SERVICE_ENVIRONMENT: environment,
+      // Explicit so the running value is visible in the task definition.
+      // dev and preview refuse anything but 'mock' at boot; a live vendor
+      // there comes from LIVE_VENDORS alone
+      // (shared/util/appEnvironment.util.ts: assertVendorModeBoot).
+      VENDOR_MODE: select({
+        preview: 'mock',
+        dev: 'mock',
+        prod: 'live',
+      }),
+      // Dev sends Scale to Win calls to the S2W sandbox account while every
+      // other vendor stays mocked. gp-api ignores LIVE_VENDORS outside dev.
+      ...(environment === 'dev' ? { LIVE_VENDORS: 'scaleToWin' } : {}),
       CORS_ORIGIN: productDomain,
       AWS_REGION: 'us-west-2',
+      PYROSCOPE_ENABLED: select({
+        preview: 'false',
+        dev: 'true',
+        prod: 'true',
+      }),
+      // Clerk instance public key, so tokens verify without fetching Clerk's
+      // JWKS on the request path. Public, so it lives here and not in the
+      // secret. Previews use the dev Clerk instance.
+      CLERK_JWT_KEY: select({
+        preview: `-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5vPRpG6stRNHuJkOX/K3
+ukS2x2Hp34QXVnTIsQhgJ/D4T8tw7Ui9KRny2oXWMr9hDBPtVawNwYeqJQzvxucZ
+4a3bOpd5cY/Pc2KY2ecO5HErB2+GVcg/JetzVHfXcFeIAppL03PRmztrwETUtBV4
+G025CUa+131r8QvYMRdrp5BDtEz/2ZY5vJIgkxptGSZuzgNpIP10Vx4bCAMu3yBa
+iaQ0t6Zq6Gixa+yKAtGUTLywT28YRJIo/cdt/98GJhIWENGhJsag4WFOvha5YXS5
+Teo/vpW87LUUDxFkF1VWCMZwxhUzOyI3ZTKZSBsO8sZK9HtC1CAKHv5CAck47AIn
+gQIDAQAB
+-----END PUBLIC KEY-----`,
+        dev: `-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5vPRpG6stRNHuJkOX/K3
+ukS2x2Hp34QXVnTIsQhgJ/D4T8tw7Ui9KRny2oXWMr9hDBPtVawNwYeqJQzvxucZ
+4a3bOpd5cY/Pc2KY2ecO5HErB2+GVcg/JetzVHfXcFeIAppL03PRmztrwETUtBV4
+G025CUa+131r8QvYMRdrp5BDtEz/2ZY5vJIgkxptGSZuzgNpIP10Vx4bCAMu3yBa
+iaQ0t6Zq6Gixa+yKAtGUTLywT28YRJIo/cdt/98GJhIWENGhJsag4WFOvha5YXS5
+Teo/vpW87LUUDxFkF1VWCMZwxhUzOyI3ZTKZSBsO8sZK9HtC1CAKHv5CAck47AIn
+gQIDAQAB
+-----END PUBLIC KEY-----`,
+        prod: `-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv7mX9LgkMjP5eeqaufE/
+gKslsuuKY8rRVlYfLiIGHFo6UbB8Nm3ZY4VDHNGCP8ewE0CrEuY5LaRbYaIuDeB5
+9dWfgTIbieUBHPr2lmA1crMyRKVQEkYNHFGyvoR6wF3m8FUbiT03gEsnTsmKdeFl
+rmbyjAacxbn75BLOwZZm1abvRxPXj6/MwbahCKVSvtrBdsjhQBxxOv5+9UFhQ14p
+WedQREHPKVj/GBX8+0NOxdKibVUlppnVyXbDLG31UNXi5iFQVJ52r6B/+7KuZQya
+4RFIVMAkgqfj2C8dnFR2sQS2NkR9DqQabf6aY4Yme2/RRT5489atX1kUFh1Tt167
+jwIDAQAB
+-----END PUBLIC KEY-----`,
+      }),
+      // Vercel deployments whose OIDC token makes them a service reader, as
+      // project_id:environment (gp-marketing, candidate-sites). Not secret:
+      // the signed token is the credential. Preview and develop deployments
+      // of both projects read dev gp-api; production reads prod. Dev and
+      // preview also take gp-marketing's development token, the one
+      // `vercel env pull` hands a local `next dev`.
+      VERCEL_OIDC_ALLOWED_PROJECTS: select({
+        preview:
+          'prj_xUbQGrErwISW8pqTZtKzk9wN5gFc:preview,prj_xUbQGrErwISW8pqTZtKzk9wN5gFc:development,prj_PFN2Upwy18Fg5jjF0BTD3vcEq5eO:preview',
+        dev: 'prj_xUbQGrErwISW8pqTZtKzk9wN5gFc:preview,prj_xUbQGrErwISW8pqTZtKzk9wN5gFc:development,prj_PFN2Upwy18Fg5jjF0BTD3vcEq5eO:preview',
+        prod: 'prj_xUbQGrErwISW8pqTZtKzk9wN5gFc:production,prj_PFN2Upwy18Fg5jjF0BTD3vcEq5eO:production',
+      }),
+      // Vercel deployments whose OIDC token makes them a full M2M caller, the
+      // same as an mt_ token, as project_id:environment (gp-admin). Kept apart
+      // from the reader list so a reader entry can never grant admin. The one
+      // gp-admin production deployment calls both dev and prod; prod accepts
+      // nothing else, so a preview or `vercel env pull` holds no prod admin.
+      VERCEL_OIDC_ADMIN_PROJECTS: select({
+        preview:
+          'prj_ZT7POAebSPy3jFf2u0xKIUZTQpcT:production,prj_ZT7POAebSPy3jFf2u0xKIUZTQpcT:preview,prj_ZT7POAebSPy3jFf2u0xKIUZTQpcT:development',
+        dev: 'prj_ZT7POAebSPy3jFf2u0xKIUZTQpcT:production,prj_ZT7POAebSPy3jFf2u0xKIUZTQpcT:preview,prj_ZT7POAebSPy3jFf2u0xKIUZTQpcT:development',
+        prod: 'prj_ZT7POAebSPy3jFf2u0xKIUZTQpcT:production',
+      }),
+      // GitHub Actions workflows whose OIDC token (audience gp-api) makes them a
+      // service reader, as <owner>/<repo>/<path>@<ref>; <ref> may be *. Not
+      // secret: the signed token is the credential. Prod takes only the
+      // scheduled run on gp-marketing's default branch; dev and preview take
+      // any branch so a PR's workflow can be tried against dev.
+      GITHUB_OIDC_ALLOWED_WORKFLOWS: select({
+        preview:
+          'thegoodparty/gp-marketing/.github/workflows/generate-people-sitemaps.yml@*',
+        dev: 'thegoodparty/gp-marketing/.github/workflows/generate-people-sitemaps.yml@*',
+        prod: 'thegoodparty/gp-marketing/.github/workflows/generate-people-sitemaps.yml@refs/heads/develop',
+      }),
       ASSET_DOMAIN: select({
         preview: 'assets-dev.goodparty.org',
         dev: 'assets-dev.goodparty.org',
@@ -497,8 +859,7 @@ export = async () => {
         prod: '',
       }),
       AI_MODELS: 'claude-sonnet-4-6',
-      LLAMA_AI_ASSISTANT: 'asst_GP_AI_1.0',
-      SQS_QUEUE: queue.name,
+      SQS_QUEUE: queueName,
       // Where the per-send button in a fulfilment Slack message points. Not
       // select()-ed by environment on purpose: gp-admin is a single
       // deployment fronting dev and prod (see gp-webapp/appEnv.ts, which
@@ -506,20 +867,6 @@ export = async () => {
       // and prod all send staff to the same console.
       GP_ADMIN_BASE_URL: 'https://admin.goodparty.org',
       SQS_QUEUE_BASE_URL: 'https://sqs.us-west-2.amazonaws.com/333022194791',
-      CAMPAIGN_PLAN_INPUT_QUEUE_URL: select({
-        preview: '',
-        dev: 'https://sqs.us-west-2.amazonaws.com/333022194791/campaign-plan-input-dev.fifo',
-        // prod disabled until we're ready to generate events in prod
-        // prod: 'https://sqs.us-west-2.amazonaws.com/333022194791/campaign-plan-input-prod.fifo',
-        prod: '',
-      }),
-      CAMPAIGN_PLAN_RESULTS_BUCKET: select({
-        preview: '',
-        dev: 'campaign-plan-results-dev',
-        // prod disabled until we're ready to generate events in prod
-        // prod: 'campaign-plan-results-prod',
-        prod: '',
-      }),
       AGENT_DISPATCH_QUEUE_NAME: select({
         // Preview intentionally omitted — dispatch fails at runtime with a log
         preview: '',
@@ -539,17 +886,98 @@ export = async () => {
         dev: '',
         prod: 'true',
       }),
+      // The free election-eve robocall offer's $400 Stripe coupon, created
+      // with the same id in test and live mode. Empty hides the offer. The
+      // live coupon must be:
+      // id robocall-free-offer-2026-11, amount_off 40000 in usd, duration
+      // once, redeem_by after Nov 3 2026, and applies_to limited to a product
+      // never sold through Stripe Checkout, so a GPOFFER code cannot be
+      // redeemed on a text purchase or the Pro subscription. gp-api refuses
+      // the code unless the coupon is exactly $400 off in usd.
+      ROBOCALL_FREE_OFFER_COUPON_ID: select({
+        preview: 'robocall-free-offer-2026-11',
+        dev: 'robocall-free-offer-2026-11',
+        prod: 'robocall-free-offer-2026-11',
+      }),
+      // The nightly case scout (src/caseScout/AGENTS.md). On in dev and prod.
+      // The bucket belongs to gp-ai's case-scout module. Dev and prod send
+      // each night's handoff to Delegate; previews never run it or send, and
+      // hold no webhook keys (deploy/gp-api-secret-keys.ts).
+      CASE_SCOUT_ENABLED: select({
+        preview: 'false',
+        dev: 'true',
+        // In prod the nightly read scans agent_message: created_at has no
+        // index. A 120-second statement timeout caps it, so a slow scan
+        // fails the job loudly instead of loading the primary. If nights
+        // run slow, the follow-up is a concurrent index build.
+        prod: 'true',
+      }),
+      CASE_SCOUT_SEND_TO_DELEGATE: select({
+        preview: 'false',
+        dev: 'true',
+        prod: 'true',
+      }),
+      CASE_SCOUT_BUCKET: caseScoutName,
+      CASE_SCOUT_SPEND_CAP_USD: select({
+        preview: '50',
+        dev: '50',
+        prod: '65',
+      }),
+      CASE_SCOUT_SESSION_CAP: '75',
+      // Dev and previews write to prod's HubSpot portal, so the Office Holder
+      // sync and its ids are prod only.
+      HUBSPOT_OFFICE_HOLDER_SYNC_ENABLED: select({
+        preview: '',
+        dev: '',
+        prod: 'true',
+      }),
+      HUBSPOT_OFFICE_HOLDER_OBJECT_TYPE_ID: select({
+        preview: '',
+        dev: '',
+        prod: '2-65502604',
+      }),
+      HUBSPOT_OFFICE_HOLDER_CONTACT_ASSOCIATION_TYPE_ID: select({
+        preview: '',
+        dev: '',
+        prod: '76',
+      }),
+      HUBSPOT_OFFICE_HOLDER_COMPANY_ASSOCIATION_TYPE_ID: select({
+        preview: '',
+        dev: '',
+        prod: '73',
+      }),
+      // Dev and previews read the overlay views over the dev federated
+      // catalog; prod reads the prod one.
+      PEOPLE_DBX_CONTACT_OVERLAY_VIEW: select({
+        preview: 'gp_api_contact_overlay_dev',
+        dev: 'gp_api_contact_overlay_dev',
+        prod: 'gp_api_contact_overlay',
+      }),
+      SERVE_AGENT_CONTACT_OVERLAY_VIEW: select({
+        preview: 'serve_agent_contact_overlay_dev',
+        dev: 'serve_agent_contact_overlay_dev',
+        prod: 'serve_agent_contact_overlay',
+      }),
+      WIN_AGENT_CONTACT_OVERLAY_VIEW: select({
+        preview: 'win_agent_contact_overlay_dev',
+        dev: 'win_agent_contact_overlay_dev',
+        prod: 'win_agent_contact_overlay',
+      }),
       SERVE_ANALYSIS_BUCKET_NAME: `serve-analyze-data-${environment === 'preview' ? 'dev' : environment}`,
       MEETING_PIPELINE_BUCKET: meetingPipelineBucketName,
       TEVYN_POLL_CSVS_BUCKET: tevynPollCsvsBucket.bucket,
       ZIP_TO_AREA_CODE_BUCKET: zipToAreaCodeBucket.bucket,
       ANNOTATION_ATTACHMENTS_BUCKET: annotationAttachmentsBucketName,
       CHAT_ATTACHMENTS_BUCKET: chatAttachmentsBucketName,
+      CONTACT_UPLOADS_BUCKET: contactUploadsBucketName,
       CAMPAIGN_PLAN_SHARES_BUCKET: campaignPlanSharesBucketName,
       ROBOCALL_AUDIO_BUCKET: robocallAudioBucketName,
       API_PUBLIC_ROOT_URL: `https://${domain}`,
       AGENT_RUN_INPUTS_BUCKET: agentRunInputsBucketName,
       LOCAL_DEV_ENV_SECRET_ID: localDevEnvSecretId,
+      LOCAL_ELECTION_SEED_BUCKET: localElectionSeedBucket
+        ? localElectionSeedBucket.bucket
+        : '',
       DB_HOST: sharedPreviewCluster
         ? sharedPreviewCluster.endpoint
         : rdsCluster!.endpoint,
@@ -559,16 +987,34 @@ export = async () => {
       DB_NAME: sharedPreviewCluster
         ? `gpdb_pr_${prNumber}`
         : rdsCluster!.databaseName,
-      SECRET_NAMES: Object.keys(secret).join(','),
-      ...(environment === 'preview'
+      SECRETS_MANAGER_KEYS: Object.keys(containerSecrets).join(','),
+      // Names, not credentials. The webhook accepts only this topic, and the
+      // reply handler reads only this bucket.
+      ...(environment !== 'preview'
         ? {
-            IS_PREVIEW: 'true',
-            ADMIN_EMAIL: process.env.ADMIN_EMAIL,
-            ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
-            CANDIDATE_EMAIL: process.env.CANDIDATE_EMAIL,
-            CANDIDATE_PASSWORD: process.env.CANDIDATE_PASSWORD,
+            EMAIL_INBOUND_TOPIC_ARN: emailInboundTopicArn(
+              environment,
+              region,
+              accountId,
+            ),
+            EMAIL_INBOUND_BUCKET: emailInboundBucketName(environment),
+            SES_EVENTS_BUCKET: emailEventsBucketName(environment),
           }
         : {}),
+      ...(environment === 'preview' ? { IS_PREVIEW: 'true' } : {}),
+      // One known approved Peerly identity for the nightly vendor drift probe.
+      // An id, not a credential, so a plain env var rather than the secret.
+      // Set per stack (`pulumi config set driftProbePeerlyIdentityId <id>`);
+      // unset leaves the var off and the probe skips that one call.
+      ...(driftProbePeerlyIdentityId
+        ? { DRIFT_PROBE_PEERLY_IDENTITY_ID: driftProbePeerlyIdentityId }
+        : {}),
+      // Background agents that dispatch to gp-api's own agents instead of
+      // the PMF Engine. Every environment names every agent gp-api has; a
+      // preview must, because it is the judge's candidate arm and an agent it
+      // left out would run the PMF Engine on both arms
+      // (docs/agent-evals.md, deploy/agentsOnGpApi.ts).
+      AGENTS_ON_GP_API: agentsOnGpApi(environment),
     },
     permissions: [
       {
@@ -595,6 +1041,23 @@ export = async () => {
         Effect: 'Allow',
         Action: ['s3:ListBucket', 's3:GetBucketLocation'],
         Resource: taskRoleBucketArns,
+      },
+      // The contact uploads bucket is versioned and nothing in it expires, so
+      // deleting an org or an abandoned upload has to list and delete every
+      // version of its files.
+      {
+        Effect: 'Allow',
+        Action: ['s3:ListBucketVersions'],
+        Resource: [
+          pulumi.interpolate`arn:aws:s3:::${contactUploadsBucketName}`,
+        ],
+      },
+      {
+        Effect: 'Allow',
+        Action: ['s3:DeleteObjectVersion'],
+        Resource: [
+          pulumi.interpolate`arn:aws:s3:::${contactUploadsBucketName}/*`,
+        ],
       },
       {
         Effect: 'Allow',
@@ -661,6 +1124,35 @@ export = async () => {
         Action: ['textract:DetectDocumentText', 'textract:AnalyzeDocument'],
         Resource: ['*'],
       },
+      {
+        // PutMetricData has no resource-level scoping; the namespace condition
+        // is the only way to narrow it.
+        Effect: 'Allow',
+        Action: ['cloudwatch:PutMetricData'],
+        Resource: ['*'],
+        Condition: {
+          StringEquals: { 'cloudwatch:namespace': 'GpApi/Jobs' },
+        },
+      },
+      {
+        // renderPage opens one AgentCore Browser session at a time and drives
+        // it over its automation stream. Only the AWS-managed browser: the
+        // same actions and resource GpApiPreviewRoleBoundary and the
+        // gp-engineer profile allow (ops #537).
+        Effect: 'Allow',
+        Action: [
+          'bedrock-agentcore:StartBrowserSession',
+          'bedrock-agentcore:GetBrowserSession',
+          'bedrock-agentcore:ListBrowserSessions',
+          'bedrock-agentcore:StopBrowserSession',
+          'bedrock-agentcore:ConnectBrowserAutomationStream',
+        ],
+        Resource: [
+          'arn:aws:bedrock-agentcore:us-west-2:aws:browser/aws.browser.v1',
+        ],
+      },
+      ...caseScoutPermissions,
+      ...(emailOutreach?.taskRolePermissions ?? []),
       ...(localDevEnvSecretArns.length > 0
         ? [
             {
@@ -670,14 +1162,41 @@ export = async () => {
             },
           ]
         : []),
+      ...(localElectionSeedBucket
+        ? [
+            {
+              Effect: 'Allow' as const,
+              Action: ['s3:GetObject'],
+              Resource: [pulumi.interpolate`${localElectionSeedBucket.arn}/*`],
+            },
+            {
+              // Without ListBucket, S3 answers a HeadObject for a key that
+              // does not exist with 403 rather than 404, and the endpoint
+              // could not tell "not uploaded yet" from a real denial.
+              Effect: 'Allow' as const,
+              Action: ['s3:ListBucket'],
+              Resource: [localElectionSeedBucket.arn],
+            },
+          ]
+        : []),
     ],
   })
 
   if (environment !== 'preview') {
+    createEmailInbound({
+      environment,
+      hostedZoneId,
+      region,
+      accountId,
+      webhookUrl: `https://${domain}/v1/email/webhooks/sns`,
+      service: service.ecsService,
+    })
     await createGrafanaResources({ environment, domain })
   }
 
   return {
     serviceUrl: service.url,
+    databricksFederationHost: databricksFederation?.nlb.dnsName,
+    databricksReplicationHost: databricksReplication?.nlb.dnsName,
   }
 }

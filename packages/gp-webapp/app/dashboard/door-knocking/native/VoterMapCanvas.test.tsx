@@ -75,6 +75,9 @@ const gl = vi.hoisted(() => {
     setPaintProperty: vi.fn(),
     setLayoutProperty: vi.fn(),
     getCanvas: () => (canvas ??= document.createElement('canvas')),
+    getContainer: () => document.createElement('div'),
+    unproject: vi.fn(() => ({ lng: -104.82, lat: 41.134 })),
+    getZoom: () => 15,
     fitBounds: vi.fn(),
     jumpTo: vi.fn(),
     easeTo: vi.fn(),
@@ -123,6 +126,8 @@ const gl = vi.hoisted(() => {
     overlay,
     style,
     mapOptions: null as { attributionControl?: unknown } | null,
+    // What a browser with no WebGL does to maplibre: the constructor throws.
+    constructionFailure: null as Error | null,
   }
 })
 
@@ -130,6 +135,7 @@ vi.mock('maplibre-gl', () => ({
   default: {
     Map: class {
       constructor(options: { attributionControl?: unknown }) {
+        if (gl.constructionFailure) throw gl.constructionFailure
         gl.mapOptions = options
         return gl.map
       }
@@ -216,6 +222,8 @@ const turfFixture: DoorKnockingTurf = {
   loggedCount: 0,
   knockedDoorCount: 0,
   routeSeconds: 1_800,
+  priorityId: null,
+  purpose: null,
   completed: false,
   archivedAt: null,
   createdAt: new Date('2026-07-21T00:00:00Z'),
@@ -322,6 +330,7 @@ describe('VoterMapCanvas drawing', () => {
     gl.overlay.lastPick = null
     gl.overlay.options = null
     gl.style.layers = []
+    gl.constructionFailure = null
     vi.clearAllMocks()
   })
 
@@ -380,6 +389,28 @@ describe('VoterMapCanvas drawing', () => {
       `opened at ${center.join(', ')}, where there is no dot`,
     ).toBeDefined()
   }
+
+  // Without a map there is nothing to zoom, pan or centre on, so the map's
+  // place says why instead of the canvas taking the page down with it
+  // (ENG-11720: a GPU path that is off or sandboxed throws out of maplibre's
+  // constructor, and from an effect React gives that to the error boundary).
+  it('says the map could not be drawn instead of throwing', () => {
+    gl.constructionFailure = new Error('Failed to initialize WebGL')
+
+    render(
+      <VoterMapCanvas
+        {...baseProps}
+        onPolygonChange={vi.fn()}
+        onDrawPointCount={vi.fn()}
+      />,
+    )
+
+    expect(
+      screen.getByText(/could not be drawn on this device/),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('voter-map')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Zoom in')).not.toBeInTheDocument()
+  })
 
   it('undoes the most recently placed point', () => {
     const onPolygonChange = vi.fn()
@@ -1373,6 +1404,26 @@ describe('VoterMapCanvas drawing', () => {
     expect(gl.mapOptions?.attributionControl).toBe(false)
   })
 
+  // End-to-end specs turn a longitude and latitude into a pixel from these
+  // attributes, so they are a contract with `drawPolygon`.
+  it('publishes its readiness and camera on the container for specs', () => {
+    const { getByTestId } = render(
+      <VoterMapCanvas
+        {...baseProps}
+        onPolygonChange={vi.fn()}
+        onDrawPointCount={vi.fn()}
+      />,
+    )
+    const container = getByTestId('voter-map')
+    expect(container).not.toHaveAttribute('data-map-ready')
+
+    act(() => gl.handlers.get('moveend')?.())
+
+    expect(container).toHaveAttribute('data-map-ready', 'true')
+    expect(container).toHaveAttribute('data-map-center', '-104.82,41.134')
+    expect(container).toHaveAttribute('data-map-zoom', '15')
+  })
+
   // The sheets rise over the map's bottom edge, so the cluster is told where
   // the uncovered map ends rather than sitting at a fixed inset underneath one.
   it('lifts the cluster clear of a sheet standing over the map', () => {
@@ -1734,6 +1785,7 @@ describe('VoterMapCanvas label ordering', () => {
     gl.overlay.layers = []
     gl.overlay.options = null
     gl.style.layers = []
+    gl.constructionFailure = null
     vi.clearAllMocks()
   })
 

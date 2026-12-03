@@ -1,0 +1,9 @@
+{
+  "exclude": [
+    "src/chats/evals/.*",
+    ".*\\.eval\\.ts$"
+  ],
+  "jsc": {
+    "baseUrl": "./"
+  }
+}

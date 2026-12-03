@@ -44,7 +44,7 @@ export enum OfficeLevel {
 }
 
 export enum ElectionCode {
-  // Should directly reflect ElectionCode in election-api/prisma/schema/projectedTurnout.prisma
+  // Should directly reflect ElectionCode in prisma-election/schema/projectedTurnout.prisma
   General = 'General',
   LocalOrMunicipal = 'LocalOrMunicipal',
   ConsolidatedGeneral = 'ConsolidatedGeneral',
@@ -53,22 +53,6 @@ export enum ElectionCode {
   // election code off the wire fails on it while this enum is short a
   // member.
   Primary = 'Primary',
-}
-
-export type ProjectedTurnout = {
-  id: string
-  brPositionId: string
-  createdAt: Date
-  updatedAt: Date
-  geoid: string
-  state: string
-  L2DistrictType: string
-  L2DistrictName: string
-  year: number
-  electionCode: ElectionCode
-  projectedTurnout: number
-  inferenceDate: Date
-  modelVersion: string
 }
 
 /**
@@ -215,7 +199,7 @@ export type CampaignStrategyContextResponse = {
   civics_win_number: number | null
   contacts_needed_estimate: number | null
   // The electorate `projected_turnout` was drawn for. Nothing on this path
-  // reads it yet — `RaceContextFromApi` is where the recommended-lists
+  // reads it yet — `ElectionRaceContext` is where the recommended-lists
   // engine picks it up — but it is on the response, and an untyped field is
   // how the next reader concludes it isn't. Optional for the same reason as
   // the prediction bounds below: an older election-api omits it.

@@ -1,11 +1,10 @@
 import { Module, forwardRef } from '@nestjs/common'
 import { AgentExperimentsModule } from '@/agentExperiments/agentExperiments.module'
-import { CronModule } from '@/cron/cron.module'
+import { AgentsModule } from '@/agents/agents.module'
 import { LlmModule } from '@/llm/llm.module'
 import { OrganizationsModule } from '@/organizations/organizations.module'
 import { AwsModule } from '@/vendors/aws/aws.module'
 import { ElectedOfficeModule } from '@/electedOffice/electedOffice.module'
-import { QueueProducerModule } from '@/queue/producer/queueProducer.module'
 import { OrdinancesController } from './ordinances.controller'
 import { OrdinanceFlowController } from './controllers/ordinanceFlow.controller'
 import { OrdinancesService } from './services/ordinances.service'
@@ -20,11 +19,10 @@ import { OrdinanceQualityLoopService } from './services/ordinanceQualityLoop.ser
 @Module({
   imports: [
     AgentExperimentsModule,
+    AgentsModule,
     AwsModule,
-    CronModule,
     LlmModule,
     OrganizationsModule,
-    QueueProducerModule,
     forwardRef(() => ElectedOfficeModule),
   ],
   controllers: [OrdinancesController, OrdinanceFlowController],
@@ -41,6 +39,7 @@ import { OrdinanceQualityLoopService } from './services/ordinanceQualityLoop.ser
   exports: [
     OrdinancesService,
     OrdinanceCodePersistService,
+    OrdinanceCodeReadService,
     OrdinanceDispatchService,
     OrdinanceQualityLoopService,
   ],

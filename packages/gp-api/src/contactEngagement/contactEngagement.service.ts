@@ -3,27 +3,35 @@ import { ContactInteractionPhoneBankingService } from '@/contactInteraction/serv
 import { ContactInteractionRobocallService } from '@/contactInteraction/services/contactInteractionRobocall.service'
 import { ContactInteractionTextService } from '@/contactInteraction/services/contactInteractionText.service'
 import { ContactStatusService } from '@/contactInteraction/services/contactStatus.service'
+import { ContactUploadMatchService } from '@/contactUploads/services/contactUploadMatch.service'
+import { ContactPriorityAnswersService } from './services/contactPriorityAnswers.service'
 import { PollIndividualMessageService } from '@/polls/services/pollIndividualMessage.service'
 import { VoterOutreachActivityService } from '@/voterOutreachActivity/services/voterOutreachActivity.service'
 import { Injectable } from '@nestjs/common'
 import {
   ContactStatusField,
+  ContactUploadMatchMethod,
   Poll,
   PollIndividualMessage,
   PollIndividualMessageSender,
   Prisma,
 } from '../generated/prisma'
 import { compareDesc, isValid, parseISO } from 'date-fns'
-import { resolveContactStatusLabel } from '@goodparty_org/contracts'
+import {
+  CONTACT_UPLOAD_FIELDS,
+  resolveContactStatusLabel,
+} from '@goodparty_org/contracts'
 import { IndividualActivityInput } from './contactEngagement.schema'
 import {
   ConstituentActivity,
   ConstituentActivityEventType,
   ConstituentActivityType,
   ConstituentIssue,
+  ContactImportConstituentActivity,
   DoorKnockConstituentActivity,
   GetConstituentIssuesResponse,
   GetIndividualActivitiesResponse,
+  GetPersonPriorityAnswersResponse,
   OutreachConstituentActivity,
   PhoneBankingConstituentActivity,
   PollConstituentActivity,
@@ -61,6 +69,7 @@ const activityId = (activity: ConstituentActivity): string => {
     case ConstituentActivityType.ROBOCALL:
     case ConstituentActivityType.PHONE_BANKING:
     case ConstituentActivityType.STATUS_CHANGE:
+    case ConstituentActivityType.CONTACT_IMPORT:
       return activity.data.activityId
   }
 }
@@ -81,6 +90,8 @@ export class ContactEngagementService {
     private readonly contactInteractionRobocall: ContactInteractionRobocallService,
     private readonly contactInteractionPhoneBanking: ContactInteractionPhoneBankingService,
     private readonly contactStatus: ContactStatusService,
+    private readonly priorityAnswers: ContactPriorityAnswersService,
+    private readonly contactUploadMatches: ContactUploadMatchService,
   ) {}
 
   async getIndividualActivities(
@@ -260,17 +271,19 @@ export class ContactEngagementService {
         : []
 
     // One vocabulary per row, decided here rather than per reader — this feed
-    // has two (the walk's person sheet and the Constituent Data overlay), and
+    // has two (the walk's person sheet and the Constituents overlay), and
     // the `eo-` prefix is the whole rule, the same way `politicalParty` is
     // stripped in `ContactsService`. A support answer and a turnout intention
     // are Win facts about a person; a follow-up is Serve's. Each surface reads
     // back only its own, so neither can show a reader the answer to a question
     // their canvasser never asked.
     const isServe = organizationSlug.startsWith('eo-')
+    const serveStatusFields = [
+      ContactStatusField.follow_up,
+      ContactStatusField.civic_panel,
+    ]
     const statusFieldFilter = {
-      field: isServe
-        ? ContactStatusField.follow_up
-        : { not: ContactStatusField.follow_up },
+      field: isServe ? { in: serveStatusFields } : { notIn: serveStatusFields },
     }
 
     // Status-change history is filtered by field rather than by surface:
@@ -305,6 +318,12 @@ export class ContactEngagementService {
         : null,
     )
 
+    // Only a Serve office's priority sends are ever coded, so a Win feed has
+    // nothing to read.
+    const answers = isServe
+      ? await this.priorityAnswers.forFeed(organizationSlug, personId)
+      : null
+
     const doorKnockActivities: DoorKnockConstituentActivity[] = doorKnocks.map(
       (activity) => ({
         type: ConstituentActivityType.DOOR_KNOCK,
@@ -322,10 +341,20 @@ export class ContactEngagementService {
                 .join(' ') || null
             : null,
           actorUserId: activity.actorUserId,
+          ...(answers && {
+            priorityAnswer: answers.byInteractionId.get(activity.id) ?? null,
+          }),
         },
       }),
     )
 
+    const repliesByOutreach = await this.textRepliesByOutreach(
+      personId,
+      texts
+        .filter((text) => text.respondedAt !== null)
+        .map((text) => text.outreachId)
+        .filter((id): id is number => id !== null),
+    )
     const textActivities: TextConstituentActivity[] = texts.map((activity) => ({
       type: ConstituentActivityType.TEXT,
       date: activity.occurredAt.toISOString(),
@@ -336,6 +365,16 @@ export class ContactEngagementService {
         note: activity.note,
         manual: activity.manual,
         outreachId: activity.outreachId,
+        replies:
+          activity.outreachId === null
+            ? []
+            : (repliesByOutreach.get(activity.outreachId) ?? []),
+        ...(answers && {
+          priorityAnswer:
+            activity.outreachId === null
+              ? null
+              : (answers.byTextOutreachId.get(activity.outreachId) ?? null),
+        }),
       },
     }))
 
@@ -372,6 +411,9 @@ export class ContactEngagementService {
                 .join(' ') || null
             : null,
           actorUserId: activity.actorUserId,
+          ...(answers && {
+            priorityAnswer: answers.byInteractionId.get(activity.id) ?? null,
+          }),
         },
       }))
 
@@ -408,6 +450,49 @@ export class ContactEngagementService {
         },
       }))
 
+    // Read whole rather than windowed (see findForActivityFeed); the merge
+    // below places the cursor.
+    const importRows = await this.contactUploadMatches.findForActivityFeed(
+      organizationSlug,
+      personId,
+    )
+    const importDate = (row: (typeof importRows)[number]): Date =>
+      row.method === ContactUploadMatchMethod.manual && row.resolvedAt
+        ? row.resolvedAt
+        : row.upload.createdAt
+    const [firstImport] = [...importRows].sort(
+      (a, b) =>
+        importDate(a).getTime() - importDate(b).getTime() ||
+        a.id.localeCompare(b.id),
+    )
+    const importActivities: ContactImportConstituentActivity[] = importRows.map(
+      (row) => {
+        const manual = row.method === ContactUploadMatchMethod.manual
+        return {
+          type: ConstituentActivityType.CONTACT_IMPORT,
+          date: importDate(row).toISOString(),
+          data: {
+            activityId: row.id,
+            uploadId: row.upload.id,
+            uploadName: row.upload.name,
+            isNewPerson: row.isNewPerson,
+            isFirstImport: row.id === firstImport?.id,
+            suppliedFields: CONTACT_UPLOAD_FIELDS.filter(
+              (field) => row[field] !== null,
+            ),
+            changedFields: row.changedFields,
+            manual,
+            actorName: row.resolvedBy
+              ? [row.resolvedBy.firstName, row.resolvedBy.lastName]
+                  .filter(Boolean)
+                  .join(' ') || null
+              : null,
+            actorUserId: row.resolvedByUserId,
+          },
+        }
+      },
+    )
+
     const allActivities: ConstituentActivity[] = [
       ...pollActivities,
       ...outreachConstituentActivities,
@@ -416,6 +501,7 @@ export class ContactEngagementService {
       ...robocallActivities,
       ...phoneBankingActivities,
       ...statusChangeActivities,
+      ...importActivities,
     ]
     // date desc, then type/id as an explicit tiebreak — same-day Win outreach
     // attributions (occurredAt from a date-only picker) can be byte-identical,
@@ -459,6 +545,42 @@ export class ContactEngagementService {
       page.length > limit && lastResult ? cursorKey(lastResult) : null
 
     return { nextCursor, results }
+  }
+
+  async getPriorityAnswers(
+    organizationSlug: string,
+    personId: string,
+  ): Promise<GetPersonPriorityAnswersResponse> {
+    return {
+      results: await this.priorityAnswers.list(organizationSlug, personId),
+    }
+  }
+
+  // The outreach ids come off this org's own text rows, so they are already
+  // scoped; the reply bodies live on poll_individual_message.
+  private async textRepliesByOutreach(
+    personId: string,
+    outreachIds: number[],
+  ): Promise<Map<number, string[]>> {
+    if (outreachIds.length === 0) return new Map()
+    const rows = await this.pollIndividualMessage.findMany({
+      where: {
+        personId,
+        outreachId: { in: outreachIds },
+        sender: PollIndividualMessageSender.CONSTITUENT,
+      },
+      orderBy: { sentAt: Prisma.SortOrder.asc },
+      select: { outreachId: true, content: true },
+    })
+    const replies = new Map<number, string[]>()
+    for (const row of rows) {
+      if (row.outreachId === null || !row.content) continue
+      replies.set(row.outreachId, [
+        ...(replies.get(row.outreachId) ?? []),
+        row.content,
+      ])
+    }
+    return replies
   }
 
   private async getPollActivities(

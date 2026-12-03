@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common'
-import { HttpModule } from '@nestjs/axios'
-import { ClerkModule } from '@/vendors/clerk/clerk.module'
-import { ElectionApiDistrictService } from './services/electionApiDistrict.service'
+import { DistrictsModule } from '@/electionDb/districts/districts.module'
+import { PositionsModule } from '@/electionDb/positions/positions.module'
+import { ElectionDistrictService } from './services/electionDistrict.service'
 import { StatsService } from './services/stats.service'
 import { VoterQueryService } from './services/voterQuery.service'
 import { VoterDownloadService } from './services/voterDownload.service'
@@ -13,22 +13,26 @@ import { DatabricksVoterPackService } from './databricks/databricksVoterPack.ser
 import { PeopleDbxStatementClient } from './databricks/peopleDbxStatement.client'
 import { VoterReadLogService } from './databricks/voterReadLog.service'
 import { VoterRecommendedListsService } from './services/voterRecommendedLists.service'
+import { PeopleDatasetService } from './services/peopleDataset.service'
+import { PeopleEmailFixtureService } from './services/peopleEmailFixture.service'
 
 @Module({
-  imports: [HttpModule, ClerkModule],
+  imports: [DistrictsModule, PositionsModule],
   providers: [
     PeopleDbxStatementClient,
     VoterReadLogService,
     DatabricksVoterService,
     DatabricksVoterDownloadService,
     DatabricksVoterPackService,
-    ElectionApiDistrictService,
+    ElectionDistrictService,
     StatsService,
     VoterQueryService,
     VoterDownloadService,
     VoterDoorKnockingService,
     VoterPackService,
     VoterRecommendedListsService,
+    PeopleDatasetService,
+    PeopleEmailFixtureService,
   ],
   exports: [
     StatsService,
@@ -37,6 +41,8 @@ import { VoterRecommendedListsService } from './services/voterRecommendedLists.s
     VoterDoorKnockingService,
     VoterPackService,
     VoterRecommendedListsService,
+    PeopleDatasetService,
+    PeopleEmailFixtureService,
   ],
 })
 export class PeopleQueryModule {}

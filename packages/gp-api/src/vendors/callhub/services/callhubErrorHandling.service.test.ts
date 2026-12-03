@@ -5,12 +5,11 @@ import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import {
   CallhubErrorHandlingService,
   CallhubPermanentError,
+  CallhubRecoverableError,
+  CALLHUB_IMPORT_IN_PROGRESS_DETAIL,
 } from './callhubErrorHandling.service'
 
-const axiosError = (
-  status: number,
-  data: Record<string, unknown>,
-): AxiosError => {
+const axiosError = (status: number, data: unknown): AxiosError => {
   const config = { url: '/x', headers: new AxiosHeaders() }
   const response = {
     data,
@@ -116,5 +115,96 @@ describe('CallhubErrorHandlingService', () => {
         expect(thrown).not.toBeInstanceOf(CallhubPermanentError)
       },
     )
+
+    // CallHub reports its calls-per-second throttle as a 400, not a 429, so the
+    // status alone reads it as permanent. The robocall send sweep acts on that
+    // by voiding the hold and terminating a paid run (outreachId 83747,
+    // 2026-09-29), which is why the body has to be consulted.
+    const classifyBody = (
+      status: number,
+      data: Record<string, unknown>,
+    ): unknown => {
+      try {
+        service.handleApiError({
+          error: axiosError(status, data),
+          logger: createMockLogger(),
+        })
+      } catch (e) {
+        return e
+      }
+    }
+
+    const classifyRaw = (data: unknown): unknown => {
+      try {
+        service.handleApiError({
+          error: axiosError(400, data),
+          logger: createMockLogger(),
+        })
+      } catch (e) {
+        return e
+      }
+    }
+
+    it('classifies a 400 over_cps_limit throttle as transient', () => {
+      const thrown = classifyBody(400, { detail: 'over_cps_limit' })
+
+      expect(thrown).toBeInstanceOf(BadGatewayException)
+      expect(thrown).not.toBeInstanceOf(CallhubPermanentError)
+    })
+
+    it('carries the over_cps_limit detail on a CallhubRecoverableError so the send sweep can back off', () => {
+      const thrown = classifyBody(400, { detail: 'over_cps_limit' })
+      expect(thrown).toBeInstanceOf(CallhubRecoverableError)
+      expect((thrown as CallhubRecoverableError).callhubDetail).toBe(
+        'over_cps_limit',
+      )
+    })
+
+    // 2026-11-02, outreachId 89502: a second robocall staged while another
+    // bulk import was running; CallHub answered 400 with a bare message array.
+    it('classifies a 400 "import in progress" body as transient', () => {
+      const thrown = classifyRaw([
+        'Your 2 contact list(s) import is currently in progress. Please wait for it to complete before starting a new import.',
+      ])
+      expect(thrown).toBeInstanceOf(CallhubRecoverableError)
+      expect(thrown).not.toBeInstanceOf(CallhubPermanentError)
+      expect((thrown as CallhubRecoverableError).callhubDetail).toBe(
+        CALLHUB_IMPORT_IN_PROGRESS_DETAIL,
+      )
+    })
+
+    it('still classifies other 400 array bodies as permanent', () => {
+      expect(classifyRaw(['Invalid phonebook'])).toBeInstanceOf(
+        CallhubPermanentError,
+      )
+    })
+
+    it('still classifies other 400 detail codes as permanent', () => {
+      expect(
+        classifyBody(400, { detail: 'Status already changed!' }),
+      ).toBeInstanceOf(CallhubPermanentError)
+      expect(classifyBody(400, { detail: 'low_credit' })).toBeInstanceOf(
+        CallhubPermanentError,
+      )
+    })
+
+    it('exposes the CallHub detail on the permanent error so callers can act on it', () => {
+      const thrown = classifyBody(400, { detail: 'low_credit' })
+      expect(thrown).toBeInstanceOf(CallhubPermanentError)
+      expect((thrown as CallhubPermanentError).callhubDetail).toBe('low_credit')
+    })
+
+    // The detail is vendor-supplied, so it is not guaranteed to be a string.
+    it('treats a non-string detail as permanent rather than throwing', () => {
+      expect(
+        classifyBody(400, { detail: { code: 'over_cps_limit' } }),
+      ).toBeInstanceOf(CallhubPermanentError)
+    })
+
+    it('does not store a non-string detail on the permanent error', () => {
+      const thrown = classifyBody(400, { detail: { code: 'x' } })
+      expect(thrown).toBeInstanceOf(CallhubPermanentError)
+      expect((thrown as CallhubPermanentError).callhubDetail).toBeUndefined()
+    })
   })
 })

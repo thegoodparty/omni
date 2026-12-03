@@ -47,10 +47,13 @@ export const SUPPORT_OPTIONS: Array<[SupportAnswer, string]> = [
   ['unsure', 'Unsure'],
 ]
 
+// Asked before support on Win, so a voter who has already cast a ballot is
+// recorded as such before anything else.
 export const WILL_VOTE_OPTIONS: Array<[WillVoteAnswer, string]> = [
   ['yes', 'Yes'],
   ['no', 'No'],
   ['unsure', 'Unsure'],
+  ['already_voted', 'Already voted'],
 ]
 
 // The Serve door's last question, and the whole of its engaged branch — where
@@ -59,6 +62,13 @@ export const WILL_VOTE_OPTIONS: Array<[WillVoteAnswer, string]> = [
 // standing at a door either owes them something afterwards or does not, and an
 // Unsure would only be a way of not writing the note.
 export const FOLLOW_UP_OPTIONS: Array<[FollowUpAnswer, string]> = [
+  ['yes', 'Yes'],
+  ['no', 'No'],
+]
+
+// The Serve door's closing question, after follow-up. Optional: a canvasser
+// who never got to ask leaves it blank rather than recording a no.
+export const CIVIC_PANEL_OPTIONS: Array<[FollowUpAnswer, string]> = [
   ['yes', 'Yes'],
   ['no', 'No'],
 ]
@@ -101,4 +111,9 @@ export const ENGAGEMENT_QUESTION = 'Did they engage?'
 export const SUPPORT_QUESTION = 'Do they support you?'
 export const WILL_VOTE_QUESTION = 'Will they vote this election?'
 export const FOLLOW_UP_QUESTION = 'Do they need follow-up?'
+export const CIVIC_PANEL_QUESTION = 'Do they want to join your civic panel?'
+// Asked instead on a turf of panel members only, where everyone is already on
+// it: a No takes them off the panel, which the join question's No never does.
+export const CIVIC_PANEL_STAY_QUESTION =
+  'Do they want to stay on your civic panel?'
 export const NOTE_QUESTION = 'Note'

@@ -1,4 +1,8 @@
 import {
+  LockedCampaignState,
+  holdsOneTimePlan,
+} from '@/campaigns/plans/planState.util'
+import {
   CampaignLaunchStatus,
   CampaignStatus,
   type Eligibility,
@@ -15,8 +19,14 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common'
-import { Campaign, Prisma, User } from '../../generated/prisma'
-import { differenceInMilliseconds, formatISO } from 'date-fns'
+import { ModuleRef } from '@nestjs/core'
+import {
+  Campaign,
+  CampaignPlanLevel,
+  Prisma,
+  User,
+} from '../../generated/prisma'
+import { formatISO } from 'date-fns'
 import { deepmerge as deepMerge } from 'deepmerge-ts'
 import { AnalyticsService } from 'src/analytics/analytics.service'
 import { BallotReadyService } from 'src/elections/services/ballotReady.service'
@@ -26,7 +36,6 @@ import {
   FilingFeeByBrHashResult,
   RaceTargetMetrics,
 } from 'src/elections/types/elections.types'
-import { formatL2DistrictName } from 'src/campaigns/ai/chat/util/formatDistrictName.util'
 import { OrganizationsService } from 'src/organizations/services/organizations.service'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import {
@@ -36,17 +45,14 @@ import {
   DEFAULT_SORT_ORDER,
 } from 'src/shared/constants/paginationOptions.consts'
 import { PaginatedResults, WrapperType } from 'src/shared/types/utility.types'
-import { objectNotEmpty } from 'src/shared/util/objects.util'
 import { toDateOnlyString } from 'src/shared/util/date.util'
+import { identifyPlan } from 'src/shared/util/identifyPlan.util'
 import { buildSlug } from 'src/shared/util/slug.util'
+import { WIN_PER_CAMPAIGN_PRICING_FLAG } from 'src/shared/util/winPerCampaignPricingFlag.util'
 import { getUserFullName } from 'src/users/util/users.util'
 import { EVENTS } from 'src/vendors/segment/segment.types'
-import { AiContentInputValues } from '../ai/content/aiContent.types'
 import { BallotStatusSchema } from '../schemas/ballotStatus.schema'
-import {
-  CampaignPlanVersionData,
-  UpdateCampaignFieldsInput,
-} from '../campaigns.types'
+import { UpdateCampaignFieldsInput } from '../campaigns.types'
 import { CreateFollowOnCampaignBody } from '../schemas/updateCampaign.schema'
 import { FOLLOW_ON_CAMPAIGN_ADVISORY_LOCK_KEY } from '../campaigns.consts'
 import {
@@ -54,7 +60,6 @@ import {
   isUpcomingElectionDate,
 } from '../util/eligibility.util'
 import { toCampaignGroupTraits } from '../util/campaignGroupTraits.util'
-import { CampaignPlanVersionsService } from './campaignPlanVersions.service'
 import { CrmCampaignsService } from './crmCampaigns.service'
 import { CampaignTasksService } from '../tasks/services/campaignTasks.service'
 import { CampaignTrackerTasksService } from '../campaignTracker/services/campaignTrackerTasks.service'
@@ -64,6 +69,11 @@ enum CandidateVerification {
   no = 'NO',
 }
 
+type SetIsProData = Omit<
+  Prisma.CampaignUpdateInput,
+  'isPro' | 'hasFreeTextsOffer'
+>
+
 @Injectable()
 export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
   constructor(
@@ -71,13 +81,13 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
     private readonly crm: WrapperType<CrmCampaignsService>,
     @Inject(forwardRef(() => AnalyticsService))
     private readonly analytics: WrapperType<AnalyticsService>,
-    private planVersionService: CampaignPlanVersionsService,
     private readonly elections: ElectionsService,
     private readonly ballotReady: BallotReadyService,
     private readonly organizations: OrganizationsService,
     @Inject(forwardRef(() => CampaignTasksService))
     private readonly campaignTasks: WrapperType<CampaignTasksService>,
     private readonly trackerTasks: CampaignTrackerTasksService,
+    private readonly moduleRef: ModuleRef,
   ) {
     super()
   }
@@ -171,6 +181,13 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       },
     })
   }
+  async findSubscriptionCampaigns(subscriptionId: string) {
+    return this.findMany({
+      where: { details: { path: ['subscriptionId'], equals: subscriptionId } },
+      take: 2,
+    })
+  }
+
   // TODO: Find a way to make these JSON path lookups type-safe
 
   async findByHubspotId(hubspotId: string) {
@@ -402,6 +419,15 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
     isPro: boolean
     electionDate: string | null
   }> {
+    // A plan covers one campaign, so under per-campaign pricing a follow-on
+    // starts on Free instead of inheriting Pro from the source campaign.
+    const startsOnFree = await (
+      await this.features()
+    ).isFeatureEnabled({
+      user,
+      feature: WIN_PER_CAMPAIGN_PRICING_FLAG,
+    })
+
     if (body.intent === 'same-office') {
       if (!body.fromOrganizationSlug) {
         throw new BadRequestException(
@@ -460,7 +486,9 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
           overrideDistrictId: sourceOrg.overrideDistrictId ?? undefined,
           customPositionName: sourceOrg.customPositionName ?? undefined,
         },
-        isPro: sourceOrg.electedOffice.campaign?.isPro ?? false,
+        isPro: startsOnFree
+          ? false
+          : (sourceOrg.electedOffice.campaign?.isPro ?? false),
         electionDate:
           nextElection !== null
             ? nextElection.electionDate
@@ -473,10 +501,12 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
         ballotReadyPositionId: body.ballotReadyPositionId ?? undefined,
         customPositionName: body.customPositionName ?? undefined,
       },
-      isPro: await this.proFromOfficeOrg(
-        eligibility.reelectionOfficeSlug,
-        user.id,
-      ),
+      isPro: startsOnFree
+        ? false
+        : await this.proFromOfficeOrg(
+            eligibility.reelectionOfficeSlug,
+            user.id,
+          ),
       electionDate: null,
     }
   }
@@ -506,6 +536,7 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
     if (isPro) {
       await this.analytics.identify(campaign?.userId, {
         isPro,
+        plan: identifyPlan(campaign),
         campaignId: campaign?.id,
       })
     }
@@ -586,12 +617,14 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
     trackCampaign: boolean = true,
     scalarFields?: Prisma.CampaignUpdateInput,
     outerTx?: Prisma.TransactionClient,
-    opts: { resetStaleElectionResults?: boolean } = {},
+    opts: {
+      resetStaleElectionResults?: boolean
+      resultChangeSkipsReset?: boolean
+    } = {},
   ) {
     const {
       data,
       details,
-      aiContent,
       formattedAddress,
       placeId,
       canDownloadFederal,
@@ -625,9 +658,19 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       // that moves electionDate to a different upcoming date, clear that
       // stale result state. Detected here, inside the transaction, against
       // the freshly-read row.
+      // Staff forms re-send every field, so a result only counts as recorded
+      // by this request when it differs from the stored one.
+      const resultChanged =
+        (scalarFields?.didWin !== undefined &&
+          scalarFields.didWin !== campaign.didWin) ||
+        (scalarFields?.primaryResult !== undefined &&
+          scalarFields.primaryResult !== campaign.primaryResult) ||
+        (details?.wonGeneral !== undefined &&
+          details.wonGeneral !== campaign.details?.wonGeneral)
       const newElectionDate = details?.electionDate
       const resetStaleResults = Boolean(
         opts.resetStaleElectionResults &&
+        !(opts.resultChangeSkipsReset && resultChanged) &&
         typeof newElectionDate === 'string' &&
         newElectionDate !== campaign.details?.electionDate &&
         isUpcomingElectionDate(newElectionDate, new Date()),
@@ -701,27 +744,28 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
         }
         // Delete (not null out) the prior race's keys — the details schema
         // types them non-nullable, and a stale passed primaryElectionDate
-        // re-opens the primary-result modal. A value supplied by this update
-        // (the newly picked office's own dates) is kept.
+        // re-opens the primary-result modal. A new value supplied by this
+        // update (the newly picked office's own dates) is kept.
         if (resetStaleResults) {
-          if (details.wonGeneral === undefined) {
+          if (
+            details.wonGeneral === undefined ||
+            details.wonGeneral === campaign.details?.wonGeneral
+          ) {
             delete mergedDetails.wonGeneral
           }
-          if (details.primaryElectionDate === undefined) {
+          if (
+            details.primaryElectionDate === undefined ||
+            (typeof details.primaryElectionDate === 'string' &&
+              details.primaryElectionDate ===
+                campaign.details?.primaryElectionDate &&
+              !isUpcomingElectionDate(details.primaryElectionDate, new Date()))
+          ) {
             delete mergedDetails.primaryElectionDate
           }
         }
         Reflect.deleteProperty(mergedDetails, 'ballotStatus')
         campaignUpdateData.details = mergedDetails
       }
-      if (objectNotEmpty(aiContent)) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-        campaignUpdateData.aiContent = deepMerge(
-          (campaign.aiContent as object) || {},
-          aiContent,
-        ) as PrismaJson.CampaignAiContent
-      }
-
       if (overrideDistrictId !== undefined) {
         const orgSlug = OrganizationsService.campaignOrgSlug(campaign.id)
         const districtId = overrideDistrictId ?? null
@@ -767,6 +811,7 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       if (scalarFields?.isPro) {
         await this.analytics.identify(updatedCampaign.userId, {
           isPro: scalarFields.isPro,
+          plan: identifyPlan(updatedCampaign),
           campaignId: updatedCampaign.id,
         })
       }
@@ -876,19 +921,71 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       },
       false,
     )
-    await this.setIsPro(campaign.id, false, false)
+    // A one-time plan outlives a stray subscription on the same campaign, so
+    // the subscription ending must not take the plan's Pro with it.
+    await this.setIsPro(campaign.id, false, false, (locked) =>
+      holdsOneTimePlan(locked)
+        ? null
+        : {
+            plan: CampaignPlanLevel.free,
+            planEndedAt: new Date(),
+            outreachCreditCents: 0,
+          },
+    )
     await this.crm.trackCampaign(campaign.id)
+  }
+
+  // Imported and resolved lazily: FeaturesService sits in an import cycle with
+  // this class, and a static import here changes module load order enough
+  // that Nest reads FeaturesService's constructor metadata as undefined.
+  private async features() {
+    const { FeaturesService } =
+      await import('@/features/services/features.service.js')
+    return this.moduleRef.get(FeaturesService, { strict: false })
+  }
+
+  async isPerCampaignPricingEnabled(campaignId: number): Promise<boolean> {
+    const owner = await this.client.campaign.findUnique({
+      where: { id: campaignId },
+      select: { userId: true },
+    })
+    if (!owner) return false
+    return (await this.features()).isFeatureEnabled({
+      user: owner.userId,
+      feature: WIN_PER_CAMPAIGN_PRICING_FLAG,
+    })
   }
 
   // Returns whether this call flipped the campaign from non-Pro to Pro, so a
   // caller can fire a one-time side effect (e.g. auto-dispatching opponent
   // collection) only on the genuine false->true transition and not on a no-op
   // re-write of an already-Pro campaign.
+  //
+  // `data` is any other scalar the caller wants committed with the flip (the
+  // admin console sends isVerified/didWin/tier in the same request). It rides
+  // the same statement so a failure anywhere in here leaves neither half
+  // written; a second update after the commit would be exactly the partial
+  // state this method exists to rule out.
   async setIsPro(
     campaignId: number,
     isPro: boolean = true,
     trackCampaign: boolean = true,
-  ): Promise<{ becamePro: boolean }> {
+    // A function is decided against the locked row; returning null leaves
+    // that row's Pro state as it is. It may be async, and runs inside the
+    // transaction, so a rejection rolls the write back.
+    data:
+      | SetIsProData
+      | ((
+          locked: LockedCampaignState,
+        ) => SetIsProData | null | Promise<SetIsProData | null>) = {},
+  ): Promise<{ becamePro: boolean; campaign: Campaign }> {
+    // Read outside the transaction: a flag evaluation is a network call and
+    // must not run while the row lock is held. Only a Pro grant can offer
+    // free texts, so a downgrade skips the lookups.
+    const perCampaignPricing = isPro
+      ? await this.isPerCampaignPricingEnabled(campaignId)
+      : false
+
     // The transition detection (read prior isPro) and the write must serialize:
     // Stripe delivers webhooks at-least-once, so two concurrent deliveries for
     // the same subscription could otherwise both read isPro=false, both compute
@@ -918,23 +1015,37 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
     const { campaign, isBecomingProFirstTime } = await this.client.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT id FROM campaign WHERE id = ${campaignId} FOR UPDATE`
-        const existingCampaign = await tx.campaign.findUnique({
+        const existingCampaign = await tx.campaign.findUniqueOrThrow({
           where: { id: campaignId },
           select: {
             isPro: true,
+            userId: true,
             hasFreeTextsOffer: true,
             freeTextsOfferRedeemedAt: true,
+            plan: true,
+            planPricingModel: true,
+            planEndedAt: true,
+            planEndsAtOverride: true,
+            details: true,
+            outreachCreditCents: true,
           },
         })
 
-        const isBecomingProFirstTime = !existingCampaign?.isPro && isPro
+        const resolvedData =
+          typeof data === 'function' ? await data(existingCampaign) : data
+        const nextIsPro = resolvedData === null ? existingCampaign.isPro : isPro
+        const isBecomingProFirstTime =
+          !existingCampaign.isPro && nextIsPro === true
         const shouldGrantOffer =
-          isBecomingProFirstTime && !existingCampaign?.freeTextsOfferRedeemedAt
+          isBecomingProFirstTime &&
+          !existingCampaign.freeTextsOfferRedeemedAt &&
+          !perCampaignPricing
 
         const campaign = await tx.campaign.update({
           where: { id: campaignId },
           data: {
-            isPro,
+            ...resolvedData,
+            isPro: nextIsPro,
             ...(shouldGrantOffer && { hasFreeTextsOffer: true }),
           },
         })
@@ -1000,13 +1111,14 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       if (updatedIsPro) {
         await this.analytics.identify(campaign?.userId, {
           isPro: updatedIsPro,
+          plan: identifyPlan(campaign),
           campaignId: campaign?.id,
         })
       }
       await this.crm.trackCampaign(campaignId)
     }
 
-    return { becamePro: isBecomingProFirstTime }
+    return { becamePro: isBecomingProFirstTime, campaign }
   }
 
   async checkFreeTextsEligibility(campaignId: number): Promise<boolean> {
@@ -1017,7 +1129,20 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
     return campaign?.hasFreeTextsOffer ?? false
   }
 
-  async redeemFreeTexts(campaignId: number): Promise<void> {
+  // `winSmsHoldOutreachId`, when given, stamps that send's
+  // `OutreachP2pSms.freeTextsApplied` — the per-send, server-authoritative
+  // discount signal the Win SMS hold capture reads — IN THE SAME transaction
+  // as the campaign CAS win below. Two concurrent eligible sends on one
+  // campaign both reach this method; only one `updateMany` can win the CAS
+  // (count 1), and the loser throws before this transaction ever reaches the
+  // stamp. Stamping here, rather than unconditionally before this call, is
+  // what makes the stamp mean "this send won the offer" instead of "this send
+  // was merely eligible" — the loser's satellite row is never touched and
+  // keeps its default `false`.
+  async redeemFreeTexts(
+    campaignId: number,
+    winSmsHoldOutreachId?: number,
+  ): Promise<void> {
     const result = await this.client.$transaction(
       async (tx) => {
         const updatedCampaign = await tx.campaign.updateMany({
@@ -1035,6 +1160,13 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
           throw new BadRequestException(
             'No free texts offer available for this campaign',
           )
+        }
+
+        if (winSmsHoldOutreachId !== undefined) {
+          await tx.outreachP2pSms.updateMany({
+            where: { outreachId: winSmsHoldOutreachId },
+            data: { freeTextsApplied: true },
+          })
         }
 
         const campaign = await tx.campaign.findUnique({
@@ -1202,7 +1334,47 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       await this.crm.trackCampaign(id)
     }
 
+    void this.generatePlanOnLaunch(id)
+
     return true
+  }
+
+  // Every onboarding flow converges on launch, so this is the one place a
+  // plan is guaranteed to start. The webapp's pre-warm only fires from the
+  // first-time flow's story exit; the follow-on flow a returning candidate
+  // takes never called it, and that candidate finished signup with no plan,
+  // no tracker and no weekly email. Best-effort and not awaited: generation
+  // reads the race from election-api before it dispatches, and a refusal
+  // (no race yet, election-api down) or a slow upstream must neither fail
+  // nor hold the launch that just succeeded. The service's own dedup makes
+  // the pre-warm plus this a single run.
+  //
+  // CampaignStrategyService is resolved lazily via ModuleRef rather than
+  // injected: it depends on CampaignTrackerTasksService from this module, so
+  // importing CampaignStrategyModule here would close a cycle. The import is
+  // lazy too, not just the lookup: a top-level import put this file on an
+  // import cycle with the strategy service's own dependencies, and whichever
+  // test entry loaded this file first saw one of them as undefined when Nest
+  // read the strategy constructor's metadata.
+  private async generatePlanOnLaunch(campaignId: number): Promise<void> {
+    try {
+      const { CampaignStrategyService } =
+        await import('@/campaignStrategy/services/campaignStrategy.service.js')
+      const strategy = this.moduleRef.get(CampaignStrategyService, {
+        strict: false,
+      })
+      const campaign = await this.model.findUnique({
+        where: { id: campaignId },
+        include: { user: true },
+      })
+      if (!campaign) return
+      await strategy.getOrGenerateStrategicLandscape(campaign)
+    } catch (err) {
+      this.logger.warn(
+        { err, campaignId },
+        'Plan generation at launch did not start',
+      )
+    }
   }
 
   async findSlug(user: User, suffix?: string) {
@@ -1225,114 +1397,6 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
     throw new InternalServerErrorException(
       `Could not find unique slug for user ${user.id} after ${MAX_TRIES} attempts`,
     )
-  }
-
-  async saveCampaignPlanVersion(inputs: {
-    aiContent: PrismaJson.CampaignAiContent
-    key: string
-    campaignId: number
-    inputValues?: AiContentInputValues | AiContentInputValues[]
-    regenerate: boolean
-    oldVersion?: { date: Date; text: string }
-  }) {
-    const { aiContent, key, campaignId, inputValues, oldVersion, regenerate } =
-      inputs
-
-    // we determine language by examining inputValues and tag it on the version.
-    let language = 'English'
-    if (Array.isArray(inputValues) && inputValues.length > 0) {
-      inputValues.forEach((inputValue) => {
-        if (typeof inputValue?.language === 'string') {
-          language = inputValue.language
-        }
-      })
-    }
-
-    const newVersion = {
-      date: new Date().toString(),
-      text: aiContent[key]?.content ?? '',
-      // if new inputValues are specified we use those
-      // otherwise we use the inputValues from the prior generation.
-      inputValues:
-        Array.isArray(inputValues) && inputValues.length > 0
-          ? inputValues
-          : aiContent[key]?.inputValues,
-      language: language,
-    }
-
-    const existingVersions =
-      await this.planVersionService.findByCampaignId(campaignId)
-
-    this.logger.info({ existingVersions }, 'existingVersions')
-
-    let versions: CampaignPlanVersionData = {}
-    if (existingVersions) {
-      versions = existingVersions?.data as CampaignPlanVersionData
-    }
-
-    const foundKey = versions[key] != null
-    const keyVersions = (versions[key] ??= [])
-
-    // determine if we should update the current version or add a new one.
-    // if regenerate is true, we should always add a new version.
-    // if regenerate is false and its been less than 5 minutes since the last generation
-    // we should update the existing version.
-
-    let updateExistingVersion = false
-    if (regenerate === false && foundKey === true && keyVersions.length > 0) {
-      const lastVersion = keyVersions[0]
-      const lastVersionDate = new Date(lastVersion?.date || 0)
-      const diff = differenceInMilliseconds(new Date(), lastVersionDate)
-      if (diff < 300000) {
-        updateExistingVersion = true
-      }
-    }
-
-    if (updateExistingVersion === true) {
-      for (const version of keyVersions) {
-        if (
-          JSON.stringify(version.inputValues) === JSON.stringify(inputValues)
-        ) {
-          // this version already exists. lets update it.
-          version.text = newVersion.text
-          version.date = new Date().toString()
-          break
-        }
-      }
-    }
-
-    if (!foundKey && oldVersion) {
-      this.logger.info(`no key found for ${key} yet we have oldVersion`)
-      // here, we determine if we need to save an older version of the content.
-      // because in the past we didn't create a Content version for every new generation.
-      // otherwise if they translate they won't have the old version to go back to.
-      keyVersions.push({
-        ...oldVersion,
-        date: oldVersion.date.toString(),
-      })
-    }
-
-    if (updateExistingVersion === false) {
-      this.logger.info('adding new version')
-      // add new version to the top of the list.
-      const length = keyVersions.unshift(newVersion)
-      if (length > 10) {
-        keyVersions.length = 10
-      }
-    }
-
-    if (existingVersions) {
-      await this.planVersionService.update(existingVersions.id, {
-        data: versions,
-      })
-    } else {
-      await this.planVersionService.create({
-        campaignId: campaignId,
-        data: versions,
-      })
-    }
-
-    return true
   }
 
   async updateCampaignAddress(
@@ -1589,49 +1653,6 @@ export class CampaignsService extends createPrismaBase(MODELS.Campaign) {
       officeType: context.office_type,
       numberOfSeats: context.number_of_seats,
       milestones,
-    }
-  }
-
-  /**
-   * Resolves the candidate's real voter-file (L2) district name for prompt
-   * personalization (e.g. "STATE HOUSE 005", "Clarkdale Town"). Prefers the
-   * org's overridden district, falling back to the matched position's district.
-   * Returns null when no district is resolvable so callers can fall back to the
-   * self-reported `details.district`.
-   */
-  async resolveL2DistrictName(campaign: Campaign): Promise<string | null> {
-    try {
-      const { organizationSlug } = campaign
-      const org = organizationSlug
-        ? await this.organizations.findUnique({
-            where: { slug: organizationSlug },
-          })
-        : null
-
-      if (org?.overrideDistrictId) {
-        const district = await this.elections.getDistrict(
-          org.overrideDistrictId,
-        )
-        return formatL2DistrictName(
-          district?.L2DistrictName,
-          district?.L2DistrictType,
-        )
-      }
-
-      if (org?.positionId) {
-        const position = await this.elections.getPositionById(org.positionId, {
-          includeDistrict: true,
-        })
-        return formatL2DistrictName(
-          position?.district?.L2DistrictName,
-          position?.district?.L2DistrictType,
-        )
-      }
-
-      return null
-    } catch (e) {
-      this.logger.error({ e }, 'failed to resolve L2 district name')
-      return null
     }
   }
 }

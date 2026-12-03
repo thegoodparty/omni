@@ -8,22 +8,23 @@ import { useTestService } from '@/test-service'
 import { OutreachRobocallCaptureService } from '@/outreach/services/outreachRobocallCapture.service'
 import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { HubspotSingleSendService } from '@/crm/hubspotSingleSend.service'
+import { OutreachNotificationService } from '@/outreach/services/outreachNotification.service'
 import {
   Campaign,
   OutreachStatus,
   RobocallSettleState,
 } from '../../generated/prisma'
 import { calcRobocallTotalInCents } from '@/shared/util/robocallPricing.util'
+import { disableVendorCrons } from '@/shared/test-utils/appEnvOverrides'
 
-const service = useTestService()
+const service = useTestService({ jobs: true })
 
 let capture: OutreachRobocallCaptureService
 let retrieveSpy: ReturnType<typeof vi.spyOn>
 let captureSpy: ReturnType<typeof vi.spyOn>
 let voidSpy: ReturnType<typeof vi.spyOn>
 let trackSpy: ReturnType<typeof vi.spyOn>
-let singleSendSpy: ReturnType<typeof vi.spyOn>
+let notifyCompletedSpy: ReturnType<typeof vi.spyOn>
 
 let campaign: Campaign
 let orgSlug: string
@@ -57,8 +58,11 @@ beforeEach(async () => {
   trackSpy = vi
     .spyOn(service.app.get(AnalyticsService), 'track')
     .mockResolvedValue(undefined as never)
-  singleSendSpy = vi
-    .spyOn(service.app.get(HubspotSingleSendService), 'sendSingleSend')
+  notifyCompletedSpy = vi
+    .spyOn(
+      service.app.get(OutreachNotificationService),
+      'notifyRobocallCompleted',
+    )
     .mockResolvedValue(undefined as never)
 
   const campaignId = 998
@@ -76,7 +80,6 @@ beforeEach(async () => {
       isPro: true,
       details: { state: 'TX', city: 'Georgetown', zip: '78634' },
       data: {},
-      aiContent: {},
     },
   })
   const filter = await service.prisma.voterFileFilter.create({
@@ -172,7 +175,7 @@ describe('OutreachRobocallCaptureService.captureDraft', () => {
     expect(captureSpy).toHaveBeenCalledWith(
       'pi_1',
       calcRobocallTotalInCents(100),
-      `robocall-capture-${outreachId}`,
+      'robocall-capture-pi_1',
     )
     const satellite = await readSatellite(outreachId)
     expect(satellite.settleState).toBe(RobocallSettleState.captured)
@@ -187,31 +190,6 @@ describe('OutreachRobocallCaptureService.captureDraft', () => {
       capturedAmountInDollars: calcRobocallTotalInCents(100) / 100,
     })
     expect(messageId).toBe(`${outreachId}:receipt`)
-    // HUBSPOT_ROBOCALL_RECEIPT_EMAIL_ID unset by default — no single-send.
-    expect(singleSendSpy).not.toHaveBeenCalled()
-  })
-
-  it('sends the Receipt single-send email with the captured amount, and still captures the money if it fails', async () => {
-    vi.stubEnv('HUBSPOT_ROBOCALL_RECEIPT_EMAIL_ID', '4249')
-    singleSendSpy.mockRejectedValue(new Error('hubspot down'))
-    const outreachId = await createDraft({ completedCallCount: 100 })
-
-    await capture.captureDraft(outreachId)
-
-    // The capture already moved money; a lost single-send email must never
-    // fail (or undo) it.
-    const satellite = await readSatellite(outreachId)
-    expect(satellite.settleState).toBe(RobocallSettleState.captured)
-    expect(captureSpy).toHaveBeenCalledTimes(1)
-    expect(singleSendSpy).toHaveBeenCalledTimes(1)
-    expect(singleSendSpy).toHaveBeenCalledWith({
-      emailId: 4249,
-      to: service.user.email,
-      customProperties: {
-        outreach_id: String(outreachId),
-        captured_amount_dollars: String(calcRobocallTotalInCents(100) / 100),
-      },
-    })
   })
 
   it('advances the spine to completed on a successful capture', async () => {
@@ -226,6 +204,31 @@ describe('OutreachRobocallCaptureService.captureDraft', () => {
     )
     // The history UI now shows "Completed" instead of staying "Sending".
     expect((await readSpine(outreachId)).status).toBe(OutreachStatus.completed)
+  })
+
+  it('fires the completed notice once when settle already completed the spine', async () => {
+    const outreachId = await createDraft({ completedCallCount: 100 })
+    // The completion sweep completes the spine at settlement, before capture.
+    await setSpineStatus(outreachId, OutreachStatus.completed)
+
+    await capture.captureDraft(outreachId)
+
+    expect((await readSpine(outreachId)).status).toBe(OutreachStatus.completed)
+    expect(notifyCompletedSpy).toHaveBeenCalledTimes(1)
+    expect(notifyCompletedSpy.mock.calls[0]?.[1]).toBe(outreachId)
+
+    // A repeat capture finds no settling row and must not re-notify.
+    await capture.captureDraft(outreachId)
+    expect(notifyCompletedSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('fires no completed notice for a canceled spine', async () => {
+    const outreachId = await createDraft({ completedCallCount: 100 })
+    await setSpineStatus(outreachId, OutreachStatus.canceled)
+
+    await capture.captureDraft(outreachId)
+
+    expect(notifyCompletedSpy).not.toHaveBeenCalled()
   })
 
   it('never flips a canceled spine to completed on capture (guarded, idempotent)', async () => {
@@ -260,7 +263,7 @@ describe('OutreachRobocallCaptureService.captureDraft', () => {
     expect(captureSpy).toHaveBeenCalledWith(
       'pi_1',
       calcRobocallTotalInCents(100),
-      `robocall-capture-${outreachId}`,
+      'robocall-capture-pi_1',
     )
     expect(captureSpy).not.toHaveBeenCalledWith(
       'pi_1',
@@ -328,9 +331,13 @@ describe('OutreachRobocallCaptureService.captureDraft', () => {
     expect(trackSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('parks uncollectable + CRITICAL when the hold lapsed before capture', async () => {
+  it('parks uncollectable with a warn (no CRITICAL) when the hold lapsed before capture', async () => {
     const outreachId = await createDraft({ completedCallCount: 100 })
     retrieveSpy.mockResolvedValue(piWith('canceled'))
+    const warnSpy = vi.spyOn(
+      (capture as unknown as { logger: PinoLogger }).logger,
+      'warn',
+    )
     const errorSpy = vi.spyOn(
       (capture as unknown as { logger: PinoLogger }).logger,
       'error',
@@ -338,13 +345,18 @@ describe('OutreachRobocallCaptureService.captureDraft', () => {
 
     await capture.captureDraft(outreachId)
 
-    // Delivered run we could not capture: never blind-charge, surface CRITICAL.
+    // Delivered run we could not capture: never blind-charge. Fresh-charge
+    // recovery collects it and alerts CRITICAL itself if that fails.
     expect(captureSpy).not.toHaveBeenCalled()
     expect((await readSatellite(outreachId)).settleState).toBe(
       RobocallSettleState.uncollectable,
     )
-    expect(errorSpy).toHaveBeenCalledWith(
+    expect(warnSpy).toHaveBeenCalledWith(
       expect.objectContaining({ outreachId }),
+      expect.stringContaining('fresh-charge recovery'),
+    )
+    expect(errorSpy).not.toHaveBeenCalledWith(
+      expect.anything(),
       expect.stringContaining('CRITICAL'),
     )
   })
@@ -446,7 +458,7 @@ describe('OutreachRobocallCaptureService.captureDraft', () => {
   })
 })
 
-describe('OutreachRobocallCaptureService.sweepCaptures', () => {
+describe('the robocallCaptureSweep schedule', () => {
   const originalEnv = process.env.OTEL_SERVICE_ENVIRONMENT
 
   beforeEach(() => {
@@ -460,13 +472,13 @@ describe('OutreachRobocallCaptureService.sweepCaptures', () => {
   it('captures an arrived settling run, once across repeat sweeps', async () => {
     const outreachId = await createDraft({ completedCallCount: 100 })
 
-    await capture.sweepCaptures()
+    await service.jobs.runSchedule('robocallCaptureSweep')
     expect((await readSatellite(outreachId)).settleState).toBe(
       RobocallSettleState.captured,
     )
 
     // A second sweep no longer finds it in settling, so no second capture.
-    await capture.sweepCaptures()
+    await service.jobs.runSchedule('robocallCaptureSweep')
     expect(captureSpy).toHaveBeenCalledTimes(1)
   })
 
@@ -479,7 +491,7 @@ describe('OutreachRobocallCaptureService.sweepCaptures', () => {
       promoCoversTotal: true,
     })
 
-    await capture.sweepCaptures()
+    await service.jobs.runSchedule('robocallCaptureSweep')
 
     const satellite = await readSatellite(outreachId)
     expect(satellite.settleState).toBe(RobocallSettleState.captured)
@@ -488,11 +500,10 @@ describe('OutreachRobocallCaptureService.sweepCaptures', () => {
     expect(retrieveSpy).not.toHaveBeenCalled()
   })
 
-  it('captures nearest-expiry holds first (expiry-priority, not FIFO)', async () => {
-    // Two settling runs with DISTINCT intent ids; the one with the SOONER
-    // captureBefore must capture FIRST so a backlog never lets a hold lapse
-    // uncaptured. The `later` row is inserted first, so a FIFO ordering would
-    // capture 'pi_later' first — asserting 'pi_sooner' first proves the order.
+  it('captures every settling run, each in its own job', async () => {
+    // Two settling runs with DISTINCT intent ids. Each is its own job, so
+    // neither waits on the other's capture; pg-boss does not promise which
+    // runs first.
     const later = await createDraft({
       captureBefore: addDays(new Date(), 5),
       authorizationIntentId: 'pi_later',
@@ -502,10 +513,13 @@ describe('OutreachRobocallCaptureService.sweepCaptures', () => {
       authorizationIntentId: 'pi_sooner',
     })
 
-    await capture.sweepCaptures()
+    await service.jobs.runSchedule('robocallCaptureSweep')
 
-    expect(captureSpy.mock.calls[0]?.[0]).toBe('pi_sooner')
-    expect(captureSpy.mock.calls[1]?.[0]).toBe('pi_later')
+    expect(
+      captureSpy.mock.calls
+        .map((call: [string, number, string]) => call[0])
+        .sort(),
+    ).toEqual(['pi_later', 'pi_sooner'])
     expect((await readSatellite(sooner)).settleState).toBe(
       RobocallSettleState.captured,
     )
@@ -519,7 +533,7 @@ describe('OutreachRobocallCaptureService.sweepCaptures', () => {
       settleState: RobocallSettleState.dialed,
     })
 
-    await capture.sweepCaptures()
+    await service.jobs.runSchedule('robocallCaptureSweep')
 
     expect(captureSpy).not.toHaveBeenCalled()
     expect((await readSatellite(outreachId)).settleState).toBe(
@@ -527,11 +541,11 @@ describe('OutreachRobocallCaptureService.sweepCaptures', () => {
     )
   })
 
-  it('no-ops off prod', async () => {
-    process.env.OTEL_SERVICE_ENVIRONMENT = 'dev'
+  it('no-ops on a non-prod deploy in live mode', async () => {
+    disableVendorCrons()
     const outreachId = await createDraft({ completedCallCount: 100 })
 
-    await capture.sweepCaptures()
+    await service.jobs.runSchedule('robocallCaptureSweep')
 
     expect(captureSpy).not.toHaveBeenCalled()
     expect((await readSatellite(outreachId)).settleState).toBe(
@@ -557,12 +571,12 @@ describe('OutreachRobocallCaptureService.sweepCaptures', () => {
     // re-captures under the stable key and commits.
     await strand(outreachId, 30)
 
-    await capture.sweepCaptures()
+    await service.jobs.runSchedule('robocallCaptureSweep')
 
     expect(captureSpy).toHaveBeenCalledWith(
       'pi_1',
       calcRobocallTotalInCents(100),
-      `robocall-capture-${outreachId}`,
+      'robocall-capture-pi_1',
     )
     const satellite = await readSatellite(outreachId)
     expect(satellite.settleState).toBe(RobocallSettleState.captured)
@@ -581,7 +595,7 @@ describe('OutreachRobocallCaptureService.sweepCaptures', () => {
       piWith('succeeded', calcRobocallTotalInCents(100)),
     )
 
-    await capture.sweepCaptures()
+    await service.jobs.runSchedule('robocallCaptureSweep')
 
     expect(captureSpy).not.toHaveBeenCalled()
     const satellite = await readSatellite(outreachId)
@@ -597,7 +611,7 @@ describe('OutreachRobocallCaptureService.sweepCaptures', () => {
       completedCallCount: 100,
     })
 
-    await capture.sweepCaptures()
+    await service.jobs.runSchedule('robocallCaptureSweep')
 
     expect(retrieveSpy).not.toHaveBeenCalled()
     expect(captureSpy).not.toHaveBeenCalled()
@@ -613,7 +627,10 @@ describe('OutreachRobocallCaptureService.sweepCaptures', () => {
     })
     await strand(outreachId, 30)
 
-    await Promise.all([capture.sweepCaptures(), capture.sweepCaptures()])
+    await Promise.all([
+      service.jobs.runSchedule('robocallCaptureSweep'),
+      service.jobs.runSchedule('robocallCaptureSweep'),
+    ])
 
     // The stale-guarded reclaim CAS elects exactly one recoverer.
     expect(captureSpy).toHaveBeenCalledTimes(1)

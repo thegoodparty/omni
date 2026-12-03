@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from 'src/fixtures/test'
 import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import {
   closeCrmSheet,
@@ -35,7 +35,7 @@ test.describe('CRM Contacts Page (Serve)', () => {
 
     // --- Chrome: mode header + universe column (ENG-10747/10746) ---
     await expect(
-      page.getByRole('heading', { name: 'Constituent Data' }),
+      page.getByRole('heading', { name: 'Constituents', exact: true }),
     ).toBeVisible({ timeout: 20_000 })
     await expect(
       page.getByRole('heading', { name: 'Your Constituent Universe' }),
@@ -97,7 +97,7 @@ test.describe('CRM Contacts Page (Serve)', () => {
     await expect(
       wizard.getByText('How do you want to build this list?'),
     ).toHaveCount(0)
-    await expect(wizard.getByText(/previous campaign activity/i)).toHaveCount(0)
+    await expect(wizard.getByText(/past outreach/i)).toHaveCount(0)
 
     // --- Zero-filter guard (ENG-10751): the build CTA is natively disabled
     // with nothing selected, while the count still shows the full universe ---
@@ -152,7 +152,7 @@ test.describe('CRM Contacts Page (Serve)', () => {
       { timeout: 30_000 },
     )
     await expect(
-      detailSheet.getByRole('heading', { name: 'Outreach campaign history' }),
+      detailSheet.getByRole('heading', { name: 'Outreach history' }),
     ).toBeVisible()
     await expect(detailSheet.getByText('No outreach yet.')).toBeVisible({
       timeout: 30_000,

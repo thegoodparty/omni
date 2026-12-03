@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { GLOBAL_ALERTS } from '../alerts'
+import { alertQueryModel } from '../grafana'
 import { Alert, RecordingRule } from './alerts.types'
 import { GEOAPIFY_DAILY_CREDIT_POOL } from './geoapify-budget-alerts'
 import { RECORDING_RULES } from './provisioned-alerts'
@@ -76,9 +77,11 @@ describe('public-campaigns-lookup-error-ratio', () => {
     expect(alert!.expr).toContain('response_statusCode != 404')
   })
 
-  // Without a floor, a quiet window turns one stray 500 into a page.
+  // Without a floor, a quiet window turns one stray 500 into a page. The
+  // floor filters the denominator in place, so under it there is nothing to
+  // divide by and the rule reads no data.
   it('holds fire below a minimum volume of resolvable lookups', () => {
-    expect(alert!.expr).toMatch(/and .*> \d+/s)
+    expect(alert!.expr).toMatch(/\/ \( sum.*\[10m\]\)\) > \d+ \) \)$/s)
   })
 })
 
@@ -110,8 +113,8 @@ describe('public-person-profiles-error-ratio', () => {
     )
   })
 
-  // Same reasoning as the sibling, and the reason this controller is not
-  // simply added to ALERT_OWNERSHIP: the generated rule fires on one error in
+  // Same reasoning as the sibling, and the reason this controller does not
+  // rely on its generated route rule alone: that rule fires on one error in
   // the window, and these routes serve ~4 req/s, so it would sit permanently
   // lit and be muted — which is indistinguishable from the silence it replaced.
   it('is a ratio, not an any-error count', () => {
@@ -133,7 +136,7 @@ describe('public-person-profiles-error-ratio', () => {
   // Per route, so a quiet route cannot page on a single 500. The series drops
   // out below the floor, which grafana.ts maps to OK via noDataState.
   it('holds fire below a minimum volume of resolvable lookups', () => {
-    expect(alert!.expr).toMatch(/and .*> \d+/s)
+    expect(alert!.expr).toMatch(/\/ \( sum by .*\[10m\]\)\) > \d+ \) \)$/s)
   })
 
   // What this rule has and the sibling does not. Grafana turns each returned
@@ -177,15 +180,15 @@ describe('public-person-profiles-error-ratio', () => {
   // And in the denominator too. Failures that are not also traffic push the
   // ratio above 100% during a pure timeout wave, and leave the volume floor
   // guarding a smaller population than the ratio it is supposed to qualify.
-  // Three occurrences: once as a failure, and once in each of the two places
-  // the non-404 population is counted — the ratio, and the floor.
+  // Two occurrences: once as a failure, and once in the non-404 population,
+  // which the floor now filters in place rather than counting a second time.
   it('counts that request as traffic as well as as a failure', () => {
     expect(alert!.expr).toContain(
       '( response_statusCode != 404 ) or ( response_statusCode = "" )',
     )
 
     const occurrences = alert!.expr.match(/response_statusCode = ""/g) ?? []
-    expect(occurrences.length).toBe(3)
+    expect(occurrences.length).toBe(2)
   })
 
   // The prose is what the responder reads at 3am, and a rule that pages on a
@@ -197,20 +200,35 @@ describe('public-person-profiles-error-ratio', () => {
   })
 })
 
+/** Seconds covered by every range vector in a LogQL expression, summed. */
+const totalRangeSeconds = (expr: string) =>
+  [...expr.matchAll(/\[(\d+)([smhd])\]/g)].reduce(
+    (sum, [, amount, unit]) => sum + toSeconds(amount!, unit!),
+    0,
+  )
+
 /**
  * How many times a day a rule re-reads the same logs. Loki bills the bytes an
- * evaluation decompresses, and an evaluation decompresses its whole fetch
- * window, so a rule's daily read volume is proportional to window ÷ interval
- * and to nothing else about the query.
+ * evaluation decompresses. Log rules run as instant queries, which read each
+ * range vector in the expression once and nothing else, so a rule's daily read
+ * volume is the sum of its vectors ÷ its interval and nothing else about the
+ * query changes it. A ratio with `[10m]` on each side of the division reads
+ * twenty minutes per evaluation.
  *
- * It is also, conveniently, the rule's daily read volume expressed as a
- * multiple of what we ingest — which is the unit the allowance is denominated
- * in. A rule at 96 reads 96x our ingest per day.
+ * It is also, conveniently, the rule's daily read volume as a multiple of the
+ * gp-api prod stream, which every rule but the gp-marketing sitemap one
+ * selects. That one reads a stream that is empty unless a run failed, and is
+ * counted as if it were gp-api's to keep the budget conservative. A rule at
+ * 12 reads twelve days of gp-api prod logs every day.
+ *
+ * This used to be fetch window ÷ interval, and it undercounted by more than
+ * half. The rules ran as range queries then, which read the fetch window PLUS
+ * the vector, and the ratio rules counted their denominator twice.
  */
 const rereadFactor = (alert: Alert | RecordingRule) =>
   'metric' in alert
     ? (alert.fromSeconds - alert.toSeconds) / alert.intervalSeconds
-    : (alert.timeRangeSeconds ?? DEFAULT_FETCH_SECONDS) /
+    : totalRangeSeconds(alert.expr) /
       (alert.evaluationIntervalSeconds ?? DEFAULT_EVALUATION_SECONDS)
 
 /**
@@ -254,38 +272,37 @@ const MAX_REREAD_FACTOR = 24
 /**
  * The most of the allowance every scheduled read may be budgeted for, together.
  *
- * The allowance is 100x ingest and it is shared three ways this number has to
- * respect: every rule in the set, BOTH environments (dev and prod provision the
- * same definitions and each reads its own stream, so the pair spends the sum),
- * and ad-hoc queries — measured at 149 GB/day on 2026-09-29, about 14% of the
- * allowance, which nothing in a test can bound.
+ * The allowance is 100x ingest, and it is shared by every rule in this set and
+ * by ad-hoc queries, which nothing in a test can bound (about 300 GB/day
+ * averaged over the week to 2026-10-09, nearly all of it agents through the
+ * Grafana MCP). Only prod provisions alerting, so the set is spent once.
  *
- * Calibration, so this is a measurement rather than a preference: on 2026-09-29
- * the set totalled 787 and the account read 3,038 GB/day against a 1,056 GB/day
- * allowance, i.e. ~3.9 GB/day per unit of factor. 130 therefore predicts ~500
- * GB/day, or roughly half the allowance, leaving the other half for humans and
- * for whatever the next alert needs. The set totals 125 today.
+ * Calibration, so this is a measurement rather than a preference. One unit is
+ * one day of the gp-api prod stream, which every rule here selects: on
+ * 2026-10-09 an instant [10m] read of it was 19-21 MB at mid-morning traffic,
+ * so a unit is 2-3 GB/day. At 120 that is 240-360 GB/day, a fifth to a
+ * quarter of an allowance of ~1,250 GB/day (12.5 GB/day of ingest averaged
+ * over the month), leaving the rest for humans and agents.
  *
- * WHAT THE REMAINING HEADROOM WILL AND WILL NOT BUY, since this is where the
- * next person will want to spend it. 118 of those 125 are the eleven
- * hand-written log alerts; the six route alerts are 6 and the door-knocking
- * recording rule is 1. Another rule at the per-rule ceiling of 24 does not fit,
- * and neither does putting the four Geoapify tiers back on Loki — a 24h window
- * cannot be evaluated more than once an hour without breaching that ceiling on
- * its own, so four of them is 96. That is why door-knocking spend is the one
- * thing still read through a recording rule.
+ * The set totals 100 today: 18 for the rules at the floor of 1 (the event
+ * rules, the two job rules among them, and the hourly HubSpot sync and poll
+ * review rules), 2 for the two route rules, 1 for the door-knocking recording
+ * rule, and 79 for the six that need a window wider than
+ * their interval (the two ratio rules at 20 each, admin impersonation at 10,
+ * the two 6h rules at 12 each, the email lookup at 5). Before the move to instant queries and the removal
+ * of dev alerting the same rules cost about 340 per environment, twice over.
  *
- * The factor is a per-rule lower bound rather than an exact cost, which the
- * calibration absorbs on average and is worth knowing when reading one line of
- * the breakdown: the two ratio rules evaluate their stream three times inside a
- * single expression (numerator, denominator, volume floor), so each costs about
- * three times what its factor says.
+ * A rule that fires on any occurrence of a line belongs at the floor: a [1m]
+ * window every minute with `keepFiringFor` (EVENT RULES in alerts.ts). A rule
+ * that needs a wide window pays that width every evaluation, so that is where
+ * the headroom goes.
  *
- * If this test fails, the answer is almost never a bigger number here. It is a
- * recording rule: one Loki read a minute, shared by every alert that wants a
- * window wider than a minute. See RECORDING_RULES in provisioned-alerts.ts.
+ * If this test fails, the answer is almost never a bigger number here. It is
+ * a narrower window, a slower interval, or a recording rule: one Loki read a
+ * minute, shared by every alert that wants a window wider than a minute. See
+ * RECORDING_RULES in provisioned-alerts.ts.
  */
-const MAX_TOTAL_REREAD_FACTOR = 130
+const MAX_TOTAL_REREAD_FACTOR = 120
 
 describe('people-person-id-repoint-collision', () => {
   const alert = GLOBAL_ALERTS.find(
@@ -353,13 +370,6 @@ describe('people-person-id-repoint-collision', () => {
       alert!.expr.indexOf('|~ "'),
     )
   })
-
-  // Unrouted alerts land on the default receiver. This one names a human
-  // action nobody is otherwise told to take, so it goes to the rotation that
-  // owns the people surface.
-  it('pages a group rather than the default receiver', () => {
-    expect(alert!.notify).toEqual('win-bugs')
-  })
 })
 
 describe('evaluation intervals', () => {
@@ -369,6 +379,54 @@ describe('evaluation intervals', () => {
       .map((rule) => `${rule.slug}: ${rereadFactor(rule)} re-reads/day`)
 
     expect(offenders).toEqual([])
+  })
+
+  // Log rules are instant queries, so what a rule reads is its range vector
+  // and the window Grafana shows is only a label. Holding the two equal keeps
+  // that label true: the rule list, the message and the bill describe the
+  // same span.
+  it('shows every log rule the window it reads', () => {
+    const mismatched = scheduledLokiReads()
+      .filter((rule): rule is Alert => !('metric' in rule))
+      .filter(
+        (rule) =>
+          (rule.timeRangeSeconds ?? DEFAULT_FETCH_SECONDS) !==
+          widestRangeSeconds(rule.expr),
+      )
+      .map((rule) => rule.slug)
+
+    expect(mismatched).toEqual([])
+  })
+
+  // A window narrower than the interval leaves a gap no evaluation reads, and
+  // a line in it never pages. Equal is the floor, which is what the event
+  // rules and the route rules sit at.
+  it('leaves no gap between one evaluation and the next', () => {
+    const gapped = scheduledLokiReads()
+      .filter((rule): rule is Alert => !('metric' in rule))
+      .filter(
+        (rule) =>
+          widestRangeSeconds(rule.expr) <
+          (rule.evaluationIntervalSeconds ?? DEFAULT_EVALUATION_SECONDS),
+      )
+      .map((rule) => rule.slug)
+
+    expect(gapped).toEqual([])
+  })
+
+  // `keepFiringFor` only holds through an evaluation that ran and failed its
+  // threshold. An idle count returns no series, `noDataState: OK` resets the
+  // alert to Normal, and the hold is skipped, so a burst a minute apart pages
+  // twice. The explicit zero is what keeps the idle minute an evaluation.
+  it('makes every held rule evaluate to zero when idle', () => {
+    const held = [...GLOBAL_ALERTS, ...routeErrorAlerts()].filter(
+      (alert) => alert.type === 'log' && alert.keepFiringFor !== undefined,
+    )
+    expect(held.length).toBeGreaterThan(0)
+
+    for (const alert of held) {
+      expect(alert.expr, alert.slug).toMatch(/ or vector\(0\)$/)
+    }
   })
 
   // The test that was missing. Every rule above can pass its own ceiling while
@@ -394,7 +452,9 @@ describe('evaluation intervals', () => {
   // reverse, would be counted in the wrong set above.
   it('keeps every log rule on a Loki stream selector', () => {
     for (const alert of GLOBAL_ALERTS.filter((a) => a.type === 'log')) {
-      expect(alert.expr, alert.slug).toContain('service_name="gp-api"')
+      expect(alert.expr, alert.slug).toMatch(
+        /service_name="(gp-api|gp-marketing)"/,
+      )
     }
   })
 
@@ -405,16 +465,23 @@ describe('evaluation intervals', () => {
     }
   })
 
+  // The stack's `unifiedAlerting.minInterval` is 1m0s, and Grafana rejects a
+  // rule group faster than that, which fails the whole prod deploy.
+  it('never asks for an interval below the stack minimum', () => {
+    const tooFast = [...GLOBAL_ALERTS, ...routeErrorAlerts()]
+      .filter(
+        (alert) =>
+          (alert.evaluationIntervalSeconds ?? DEFAULT_EVALUATION_SECONDS) < 60,
+      )
+      .map((alert) => alert.slug)
+
+    expect(tooFast).toEqual([])
+  })
+
   // `for` is counted in whole evaluations, so an interval that does not divide
   // it evenly pushes firing latency out to the next evaluation without saying
   // so anywhere. Keeping the two commensurate means the `for` a reader sees is
   // the delay they actually get.
-  //
-  // The route alerts are the case that makes this load-bearing rather than
-  // tidy: they evaluate every 600s, so a `for` of '1m' would not mean a minute,
-  // it would mean the rule has to breach twice and nobody hears for twenty.
-  // They pass by setting `for` to zero and letting the 10-minute window be the
-  // debounce.
   it('keeps `for` a whole number of evaluation intervals', () => {
     const slowAlerts = [...GLOBAL_ALERTS, ...routeErrorAlerts()].filter(
       (alert) => alert.evaluationIntervalSeconds !== undefined,
@@ -626,10 +693,6 @@ describe('geoapify daily budget tiers', () => {
       ceiling!.threshold,
     )
   })
-
-  it('pages the team that owns door knocking', () => {
-    for (const alert of tiers) expect(alert.notify).toBe('win-bugs')
-  })
 })
 
 // The registry is the only place in this repo where a code change makes an
@@ -771,14 +834,6 @@ describe('alert-notification-delivery-failing', () => {
     expect(alert.expr).not.toContain('service_name="gp-api"')
   })
 
-  // A subteam mention is added to the message BODY, and this rule's premise is
-  // that the path carrying message bodies is broken — so a mention would travel
-  // exactly as far as the thing it exists to escape. What makes this alert work
-  // is its route, which lives in the notification policy tree and not here.
-  it('pages nobody, because the mention would ride the broken path', () => {
-    expect(alert.notify).toBeUndefined()
-  })
-
   // The message has to carry the escape hatch, because whoever reads it is
   // reading it at the moment alerting is down and should not have to find a
   // runbook first.
@@ -806,35 +861,285 @@ describe('alert-notification-delivery-failing', () => {
   })
 })
 
-describe('loki query budget', () => {
-  const alerts = GLOBAL_ALERTS.filter((alert) =>
-    alert.slug.startsWith('loki-query-budget-'),
-  )
+describe('gp-api-fleet-down', () => {
+  const alert = GLOBAL_ALERTS.find((a) => a.slug === 'gp-api-fleet-down')!
 
-  it('registers both tiers', () => {
-    expect(alerts.map((alert) => alert.slug).sort()).toEqual([
-      'loki-query-budget-critical',
-      'loki-query-budget-half',
+  it('is registered', () => {
+    expect(alert).toBeDefined()
+  })
+
+  it('reads the same probes as the slower probe rule', () => {
+    expect(alert.expr).toContain('probe_success{job="gp-api-$ENV-health"}')
+  })
+
+  // `max` is 0 only when every reporting location failed, so one flaky
+  // location (ENG-11243) cannot page. The threshold sits between the two
+  // values the expression can take.
+  it('fires only when every location failed the same round', () => {
+    expect(alert.expr).toMatch(/^1 - max\(/)
+    expect(alert.threshold).toBeGreaterThan(0)
+    expect(alert.threshold).toBeLessThan(1)
+  })
+
+  it('fires on the first failed round', () => {
+    expect(alert.for).toBe('0m')
+  })
+})
+
+describe('evaluation error handling', () => {
+  // The estate pages on an evaluation error, so a rule that cannot look reads
+  // as a fault. On 2026-10-21 a Prometheus query timeout paged the health probe
+  // alert (ENG-11393) with the endpoint never measured. That rule holds its
+  // last answer instead, and the only thing that makes this safe is the rule
+  // that reports a broken query path still paging.
+  it('lets the health probe rule hold its last answer when it cannot evaluate', () => {
+    const probe = GLOBAL_ALERTS.find(
+      (a) => a.slug === 'health-check-probe-failure',
+    )
+    const meta = GLOBAL_ALERTS.find(
+      (a) => a.slug === 'alerting-rule-evaluations-failing',
+    )
+
+    expect(probe?.execErrState).toEqual('KeepLast')
+    expect(meta).toBeDefined()
+    expect(meta?.disabled).toBeFalsy()
+    expect(meta?.execErrState ?? 'Alerting').toEqual('Alerting')
+  })
+
+  it('keeps every other global rule paging on an evaluation error', () => {
+    const relaxed = GLOBAL_ALERTS.filter(
+      (a) => a.execErrState && a.execErrState !== 'Alerting',
+    ).map((a) => a.slug)
+
+    expect(relaxed).toEqual([
+      'health-check-probe-failure',
+      'gp-api-fleet-down',
+      'ses-bounce-rate',
+      'ses-complaint-rate',
     ])
   })
+})
 
-  // These three guard one regression. Shipped on 2026-09-29 averaging over an
-  // hour and holding for 30m, both rules flapped: the ratio crossed 0.8
-  // several times an hour, and since Alertmanager re-notifies a still-firing
-  // alert only every 2d, every page came from a resolve/re-fire cycle rather
-  // than from the overage. The allowance is billed monthly, so a crossing that
-  // settles inside a couple of hours was never going to reach an invoice.
-  it.each(alerts)('$slug averages over hours, not minutes', (alert) => {
-    expect(widestRangeSeconds(alert.expr)).toBeGreaterThanOrEqual(6 * 3600)
+describe('vendor drift alerts', () => {
+  const mismatch = GLOBAL_ALERTS.find(
+    (a) => a.slug === 'vendor-schema-mismatch',
+  )
+  const mockRows = GLOBAL_ALERTS.find(
+    (a) => a.slug === 'vendor-mock-record-rows-in-prod',
+  )
+
+  it('registers both rules as metric alerts', () => {
+    expect(mismatch?.type).toBe('metric')
+    expect(mockRows?.type).toBe('metric')
   })
 
-  it.each(alerts)('$slug must stay over for hours to page', (alert) => {
-    const [, amount, unit] = /^(\d+)([smhd])$/.exec(alert.for) ?? []
-    expect(toSeconds(amount ?? '', unit ?? '')).toBeGreaterThanOrEqual(2 * 3600)
+  // The exported Prometheus name is the OTel counter name plus `_total`; a
+  // rename of either side silently turns the rule into one that never fires.
+  it('reads the metric names gp-api exports', () => {
+    expect(mismatch!.expr).toContain('vendor_schema_mismatch_total{')
+    expect(mockRows!.expr).toContain('vendor_mock_record_rows{')
   })
 
-  it.each(alerts)('$slug fetches the whole window it averages', (alert) => {
-    const fetched = alert.timeRangeSeconds ?? DEFAULT_FETCH_SECONDS
-    expect(fetched).toBeGreaterThanOrEqual(widestRangeSeconds(alert.expr))
+  it('fires on any increase in the last hour, per vendor and endpoint', () => {
+    expect(mismatch!.threshold).toBe(0)
+    expect(mismatch!.expr).toContain(
+      'sum by (vendor, endpoint) (increase(vendor_schema_mismatch_total{',
+    )
+    expect(mismatch!.expr).toContain('[1h]))')
+    expect(widestRangeSeconds(mismatch!.expr)).toBe(mismatch!.timeRangeSeconds)
+    expect(promisedSeconds(mismatch!.message)).toBe(3600)
+    expect(mismatch!.summaryDetail).toContain('$labels.vendor')
+    expect(mismatch!.summaryDetail).toContain('$labels.endpoint')
+  })
+
+  // increase() reads 0 for a series whose first sample is its only value, which
+  // is exactly the first mismatch ever seen for a vendor and endpoint.
+  it('also catches a vendor and endpoint that did not exist an hour ago', () => {
+    expect(mismatch!.expr).toMatch(
+      /unless sum by \(vendor, endpoint\) \(.*offset 1h\)/,
+    )
+  })
+
+  it('fires when prod holds any mock row', () => {
+    expect(mockRows!.threshold).toBe(0)
+    expect(mockRows!.expr).toMatch(/^max\(vendor_mock_record_rows\{/)
+  })
+
+  it('selects its own environment, so non-prod rows never page prod', () => {
+    for (const alert of [mismatch!, mockRows!]) {
+      expect(alert.expr).toContain('deployment_environment_name="$ENV"')
+    }
+  })
+
+  // No-data handling is the global `noDataState: OK`; an execution error must
+  // still page, so neither rule relaxes it.
+  it('keeps the default evaluation error handling', () => {
+    expect(mismatch!.execErrState).toBeUndefined()
+    expect(mockRows!.execErrState).toBeUndefined()
+  })
+})
+
+describe('Clerk dev instance headroom alert', () => {
+  const headroom = GLOBAL_ALERTS.find(
+    (a) => a.slug === 'clerk-dev-user-cap-headroom',
+  )
+
+  // Only the prod stack provisions alerting, so a `$ENV` selector would watch
+  // the prod Clerk instance, which has no such cap.
+  it('watches the dev instance from the prod-provisioned rule', () => {
+    expect(headroom?.type).toBe('metric')
+    expect(headroom!.expr).toContain('deployment_environment_name="dev"')
+    expect(headroom!.expr).not.toContain('$ENV')
+  })
+
+  // The gauge and its attribute come from src/users/util/clerkUsers.metrics.ts;
+  // a rename on either side turns this into a rule that never fires.
+  it('reads the total the test-user sweep records', () => {
+    expect(headroom!.expr).toMatch(/^max\(clerk_users\{/)
+    expect(headroom!.expr).toContain('population="all"')
+  })
+
+  it('fires at 80% of the 50,000-user cap', () => {
+    expect(headroom!.threshold).toBe(40_000)
+  })
+})
+
+// The domainEmailForwarding job completes on a permanent Forward Email 4xx
+// instead of dead-lettering, so this line is the only report of it.
+describe('win-domain-email-forwarding-rejected', () => {
+  it('pages on the permanent rejection line the job logs', () => {
+    const alert = GLOBAL_ALERTS.find(
+      (a) => a.slug === 'win-domain-email-forwarding-rejected',
+    )
+    expect(alert?.threshold).toBe(0)
+    expect(alert?.expr).toContain(
+      '|= "Forward Email rejected email forwarding setup; not retrying"',
+    )
+  })
+})
+
+// A refused registrar order answers 409, which the route rule ignores on
+// purpose, so this line is the only report of a declined charge on our own
+// Vercel account (ENG-11775).
+describe('win-domain-registrar-order-rejected', () => {
+  const alert = GLOBAL_ALERTS.find(
+    (a) => a.slug === 'win-domain-registrar-order-rejected',
+  )
+
+  it('pages on the refusal line completeDomainRegistration logs', () => {
+    expect(alert?.threshold).toBe(0)
+    expect(alert?.expr).toContain(
+      '|= "Domain registrar rejected the purchase order; not retryable"',
+    )
+  })
+
+  it('promises the reader the window it actually queried', () => {
+    expect(promisedSeconds(alert!.message)).toEqual(
+      widestRangeSeconds(alert!.expr),
+    )
+  })
+
+  // The paid checkout path charges the candidate before it places the order,
+  // so a refusal there strands a charge (ENG-11775 review).
+  it('tells on-call that a paid refusal left the candidate charged', () => {
+    const message = alert!.message
+    expect(message).toContain('`paid`')
+    expect(message).toContain('refund')
+  })
+})
+
+describe('operational error alerts that replaced #bot-dev posts', () => {
+  const find = (slug: string) => {
+    const alert = GLOBAL_ALERTS.find((a) => a.slug === slug)
+    expect(alert, slug).toBeDefined()
+    return alert!
+  }
+
+  it('pages on every discarded queue message, one instance per message type', () => {
+    const alert = find('queue-message-discarded')
+    expect(alert.threshold).toBe(0)
+    expect(alert.expr).toContain(
+      '|= "Message processing failed with non-retryable error, discarding message"',
+    )
+    expect(alert.expr).toContain('sum by (queueMessageType)')
+    expect(alert.expr).toContain('| keep queueMessageType')
+    expect(alert.summaryDetail).toContain('{{ $labels.queueMessageType }}')
+  })
+
+  it('pages on the swallowed race target lookup failure', () => {
+    const alert = find('race-target-details-failed')
+    expect(alert.threshold).toBe(0)
+    expect(alert.expr).toContain('|= "RaceTargetDetailsFailed"')
+  })
+
+  // The org list swallows a deleted election-db row instead of 404ing on it
+  // (ENG-11615), which is the right call for the request and leaves nothing
+  // else to say the repair is owed.
+  it('pages on an organization pointing at a deleted election-db row', () => {
+    const alert = find('organization-stale-election-row')
+    expect(alert.threshold).toBe(0)
+    expect(alert.expr).toContain(
+      '|= "Organization references an election database row"',
+    )
+  })
+
+  it('pages on a failed HubSpot form submission', () => {
+    const alert = find('hubspot-form-submission-failed')
+    expect(alert.threshold).toBe(0)
+    expect(alert.expr).toContain('|= "HubSpot form submission failed"')
+  })
+
+  // Measured in prod over the 30 days to 2026-11-06: since the batching fix
+  // on 10-20 the worst hour was 9 errors. The threshold has to sit above that
+  // or the rule is muted within a week.
+  it('fires on HubSpot sync errors only above the background rate', () => {
+    const alert = find('hubspot-sync-errors')
+    expect(alert.threshold).toBeGreaterThan(9)
+    expect(alert.expr).toContain('| detected_level = "error"')
+    expect(alert.expr).toContain(
+      '| context =~ "CrmCampaignsService|CrmOfficeHolderService"',
+    )
+    expect(promisedSeconds(alert.message)).toEqual(
+      widestRangeSeconds(alert.expr),
+    )
+  })
+
+  // The contract with gp-marketing's sitemap workflow: these stream labels and
+  // this message, pushed only when a run fails. The stream is empty the rest
+  // of the time, so the idle reading has to be zero and not no data.
+  it('reads the gp-marketing sitemap failure stream and is OK when it is empty', () => {
+    const alert = find('gp-marketing-people-sitemaps-failed')
+    expect(alert.expr).toContain(
+      '{service_name="gp-marketing", deployment_environment_name="$ENV", job="generate-people-sitemaps"}',
+    )
+    expect(alert.expr).toContain('|= "generate-people-sitemaps failed"')
+    expect(alert.expr).toMatch(/ or vector\(0\)$/)
+    expect(alert.threshold).toBe(0)
+  })
+})
+
+describe('grafana-spend-anomaly', () => {
+  const alert = GLOBAL_ALERTS.find((a) => a.slug === 'grafana-spend-anomaly')
+
+  it('reads the whole account overage from the usage datasource', () => {
+    expect(alert?.type).toBe('usage')
+    expect(alert!.expr).toContain('sum(grafanacloud_org_total_overage)')
+  })
+
+  // Grafana re-estimates the overage over the first days of each month, which
+  // read as up to 9x in the 2026-11 backtest.
+  it('stays silent before the 5th of the month', () => {
+    expect(alert!.expr).toMatch(/and on\(\) \(day_of_month\(\) > 4\)$/)
+  })
+
+  it('compares the last day against the median day of the week before', () => {
+    expect(alert!.expr).toContain('quantile_over_time(0.5,')
+    expect(alert!.expr).toContain('>= 0)[7d:1h] offset 1d)')
+    expect(alert!.threshold).toBe(2.5)
+  })
+
+  it('evaluates hourly and needs two readings to fire', () => {
+    expect(alert!.evaluationIntervalSeconds).toBe(3600)
+    expect(alert!.for).toBe('60m')
   })
 })

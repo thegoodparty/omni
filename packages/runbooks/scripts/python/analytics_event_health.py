@@ -9,8 +9,8 @@ severity-ranked digest section prepended (newest first, below the header) to
 ``instrumentation_data/analytics-event-health-log.md``.
 
 Hybrid scope: every catalog event gets an SOP status; a curated watchlist
-(``monitored_events.yaml``) drives severity elevation and the self-healing proposal queue
-(new events in watched families that are not yet on the list). The deeper per-flag code
+(``monitored_events.yaml``) drives severity elevation, an additions queue (OKR legs in
+watched families not yet on the list) and a removals queue (watched events retired in code). The deeper per-flag code
 investigation (reading the diffs) is the runbook agent's job — see books/monitor-analytics-event-health.md.
 
 It READS from Databricks (the ``mart_analytics`` exposures ``amplitude_event_catalog`` and the
@@ -44,6 +44,7 @@ from typing import Any
 
 import yaml
 
+import intent_ledger as il
 import sem_anchors
 
 # --- locations ---------------------------------------------------------------
@@ -55,6 +56,7 @@ CATALOG_TABLE = f"{CATALOG}.mart_analytics.amplitude_event_catalog"
 STREAM_TABLE = f"{CATALOG}.mart_analytics.amplitude_events"
 HERE = Path(__file__).resolve().parent
 DATA_DIR = HERE / "instrumentation_data"
+INTENT_DIR = il.INTENT_DIR
 
 # Code axis (provenance): the authoritative, kept-current CSV produced by
 # amplitude_event_provenance_backfill.py, in this package's instrumentation_data/.
@@ -72,6 +74,10 @@ DORMANT_DAYS = 30
 # genuine orphan (stale clients emitting a removed event) keeps firing for weeks, well past this
 # window, so it is still caught; only the expected boundary tail is suppressed. (tunable, pending Eng)
 ORPHAN_GRACE_DAYS = 2
+# An event instrumented this recently that has not fired yet is too new to judge, not a
+# finding (DATA-2597). On 2026-10-01 these were 43 of the 79 never-observed events, and each
+# leaves the cause on its first fire anyway. Matches DORMANT_DAYS: past it, silence is news.
+NEVER_OBSERVED_GRACE_DAYS = 30
 RETIREMENT_FLOOR_PCT = 0.05  # current week below this fraction of baseline = anomaly drop
 ABSOLUTE_FLOOR = 5  # baseline fires/week below which a drop-to-zero rule replaces the %
 MIN_BASELINE_WEEKS = 5  # need >= current + 4 baseline complete weeks to judge an anomaly
@@ -105,7 +111,8 @@ GPMETA = re.compile(r"<!--\s*gp-meta\s*-->(.*?)<!--\s*/gp-meta\s*-->", re.DOTALL
 
 CATALOG_SQL = f"""
 select event_type, family, is_win, first_seen_date, last_seen_date,
-       event_count, event_count_30d, govern_description, in_govern_taxonomy
+       event_count, event_count_30d, govern_description, in_govern_taxonomy,
+       govern_product, product_label_conflict
 from {CATALOG_TABLE}
 """
 
@@ -209,6 +216,8 @@ RETIRED_COL = "retired_date"
 INSTRUMENTED_PR_COL = "instrumented_pr"
 CALL_SITE_COUNT_COL = "call_site_count"
 CALL_SITE_RETIRED_COL = "call_site_retired_date"
+# Columns that identify or stamp a provenance row rather than record anything found in code.
+_NON_EVIDENCE_COLS = ("event_type", "event_type_slug", "updated_at")
 
 
 # --- pure helpers -------------------------------------------------------------
@@ -224,6 +233,15 @@ def to_date(value: Any) -> date | None:
     if isinstance(value, date):
         return value
     return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
+
+
+def _date_or_none(value: Any) -> date | None:
+    """``to_date`` that reads a malformed value as absent instead of raising, for a CSV
+    column a hand edit can corrupt. One bad row must not take the whole run down."""
+    try:
+        return to_date(value)
+    except ValueError:
+        return None
 
 
 def _prose(text: str) -> str | None:
@@ -360,6 +378,14 @@ def detect_anomaly(weeks: Sequence[tuple[date, int]]) -> dict | None:
     return {"current": current, "baseline": round(baseline, 1)} if drop else None
 
 
+def has_code_provenance(crow: Mapping[str, Any]) -> bool:
+    """False for a row the walk onboarded from the taxonomy and never found in code (DATA-2508).
+
+    Such a row records a declaration, so it says nothing about whether the event is in the code.
+    """
+    return any(v not in (None, "") for k, v in crow.items() if k not in _NON_EVIDENCE_COLS)
+
+
 def classify_status(
     *,
     in_code: bool | None,
@@ -369,7 +395,7 @@ def classify_status(
     today: date,
 ) -> str:
     """SOP status from the code x firing axes. ``in_code`` is None when the event has no
-    provenance row (code axis unknown: auto-tracked or brand-new)."""
+    provenance row, or a blank one (code axis unknown: auto-tracked, brand-new, or never built)."""
     if in_code is None:
         return "code_unknown"
     if retired_date is None:  # code present
@@ -386,6 +412,19 @@ def classify_status(
     if firing_recent and fired_after_retirement:
         return "orphaned_firing"
     return "deprecating" if (today - retired_date).days <= DORMANT_DAYS else "retired"
+
+
+def _unless_fired_after(intended: dict | None, firing_recent: bool,
+                        last_seen: date | None) -> dict | None:
+    """Drop a recorded retirement the event has fired past. A retirement that did not take
+    (a missed call site, an old client) is what the monitor exists to surface. Same gate as
+    divergence(): a missing date or last_seen is ambiguous, so it counts as firing."""
+    if intended is None or not firing_recent:
+        return intended
+    since = to_date(intended.get("date"))
+    if since is None or last_seen is None or last_seen > since + timedelta(days=ORPHAN_GRACE_DAYS):
+        return None
+    return intended
 
 
 def divergence(
@@ -412,70 +451,34 @@ def divergence(
     return None
 
 
-def call_site_removal_straddles_window(record: Mapping[str, Any]) -> bool:
-    """True when a zero call-site count reflects a removal INSIDE the 30-day window.
-
-    The rank-0 canary reads "firing with zero call sites" as a blind counter, on the premise
-    that a client event cannot fire while nothing calls it. A window straddling the removal
-    breaks that premise: the traffic is all pre-removal, so the zero is a genuine retirement
-    (DATA-2427). Same trap DATA-2140 fixed for ``orphaned_firing``, one column over.
-
-    A missing removal date means nothing to straddle, and a missing ``last_seen`` (Databricks
-    catalog gap) is ambiguous -- both fall back to False so a real blind spot is never hidden
-    behind a null date.
-    """
-    removed = to_date(record.get("call_site_retired_date"))
-    last_seen = to_date(record.get("last_seen_date"))
-    if removed is None or last_seen is None:
-        return False
-    return last_seen <= removed + timedelta(days=ORPHAN_GRACE_DAYS)
-
-
-def is_counter_blind_spot(record: Mapping[str, Any]) -> bool:
-    """DATA-2106 canary: the code axis says gone while the data axis says alive.
-
-    A client event firing normally (active, no anomaly) with zero counted call sites is a
-    contradiction. The counter is blind -- an aliased or Prettier-wrapped reference it
-    cannot see -- not the event dead, so this is a tooling alert and never the rank-2
-    retirement path. An anomaly drop alongside the zero is instead the signature of a
-    genuine recent removal (counts draining after the call site went away) and falls
-    through to rank 2.
-
-    Its own predicate because the digest routes these out of the triage queue: a bug in
-    our counter is not a product instrumentation finding, and ranking it alongside one
-    spends the attention of the single person who reads this.
-    """
-    return (
-        record.get("call_site_count") == 0
-        and record["status"] == "active"
-        and not record["anomaly"]
-        and not call_site_removal_straddles_window(record)
-    )
+# Ranks that only say an event went quiet or lost its call sites. A recorded retirement
+# explains those; a latch (0), firing after retirement (1) and a Govern divergence (5) it
+# does not, so they stay flagged.
+QUIET_RANKS = frozenset({2, 3, 4, 6, 7, 8})
 
 
 def rank_record(record: Mapping[str, Any]) -> int:
     """Digest severity rank (0 = highest). 99 = not flagged."""
+    rank = base_rank(record)
+    return 99 if rank in QUIET_RANKS and record.get("intended") else rank
+
+
+def base_rank(record: Mapping[str, Any]) -> int:
+    """The rank before a recorded retirement is taken into account."""
     status, elevated, anomaly = record["status"], record["elevated"], record["anomaly"]
     div = record["divergence"] or ""
     # DATA-2421: a latched break on an OKR-anchored instrument outranks every other
-    # signal, including the counter canary. The canary means "the tooling is blind";
-    # this means "a number the company steers by is wrong right now".
+    # signal: a number the company steers by is wrong right now.
     if record.get("latched"):
-        return 0
-    if is_counter_blind_spot(record):
         return 0
     if status == "orphaned_firing" or div.endswith("still firing"):
         return 1
     # DATA-2046: the name literal is still declared (status active/dormant) but the call site
-    # is gone (call_site_count == 0) and firing has flatlined (dormant, or an anomaly drop on
-    # still-"active" code). A removed call site behind a surviving constant. Null call_site_count
-    # (backend/dynamic, unresolved) is not zero and never trips this. Previously this fell to the
-    # dormant tail (rank 8) and went unnoticed — the exact blind spot this ticket closes.
-    if (
-        record.get("call_site_count") == 0
-        and status in ("active", "dormant")
-        and (status == "dormant" or anomaly or call_site_removal_straddles_window(record))
-    ):
+    # is gone (call_site_count == 0). A removed call site behind a surviving constant. Null
+    # call_site_count (backend/dynamic, unresolved) is not zero and never trips this. An event
+    # still firing normally with zero call sites lands here too (DATA-2721): in 11 of 11 cases
+    # it was a real removal the provenance walk could not date, never a counter bug.
+    if record.get("call_site_count") == 0 and status in ("active", "dormant"):
         return 2
     if anomaly and status == "active" and elevated:
         return 3
@@ -486,7 +489,7 @@ def rank_record(record: Mapping[str, Any]) -> int:
     if status == "dormant" and elevated:
         return 6
     if status == "instrumented_never_observed":
-        return 7
+        return 99 if record.get("in_grace") else 7
     if status == "dormant":
         return 8
     return 99
@@ -495,11 +498,9 @@ def rank_record(record: Mapping[str, Any]) -> int:
 # One finding per CAUSE, not per event. The queue is read by one person, and counting
 # events made a single deploy look like 22 decisions: the 2026-09-01 removal alone was a
 # quarter of a 118-item queue. A cause is what someone actually rules on ("these lost
-# their call sites in that deploy: retire them or re-point them"), so it is also the unit
-# a dismissal can close (see ``load_cause_dismissals``).
+# their call sites in that deploy: retire them or re-point them").
 CAUSE_LABELS = {
     "okr_anchor_dormant": "OKR anchor dormant",
-    "counter_blind_spot": "counter blind spot (our counter, not the product)",
     "orphaned_firing": "declared not-in-use, still firing",
     "call_site_removed": "call sites removed",
     "anomaly_drop": "anomaly drop",
@@ -521,15 +522,13 @@ _RANK_CAUSE = {
 
 
 def cause_key(record: Mapping[str, Any]) -> str:
-    """Stable identity of WHY a record is flagged, shared by grouping and dismissal.
+    """Stable identity of WHY a record is flagged, the unit the digest groups on.
 
     Rank 2 carries the removal date, because two deploys that each stranded a batch of
     name constants are two decisions, not one. Everything else groups on the rank alone.
     """
     if record.get("latched"):
         return "okr_anchor_dormant"
-    if is_counter_blind_spot(record):
-        return "counter_blind_spot"
     if record["rank"] == 2:
         return f"call_site_removed@{record.get('call_site_retired_date') or 'unknown'}"
     return _RANK_CAUSE.get(record["rank"], "dormant")
@@ -590,7 +589,7 @@ def propose_watchlist_additions(
     window_days: int = PROPOSAL_WINDOW_DAYS,
     dismissed_events: Iterable[str] = (),
 ) -> list[dict]:
-    """Self-healing watchlist: events worth adding to the curated list.
+    """Watchlist additions eligible on liveness alone; ``reconcile`` keeps only OKR legs.
 
     A proposal is a catalog event that is in a watched family, first seen within the
     window, not already on the list, not system/auto-tracked, and **currently live** —
@@ -629,6 +628,74 @@ def propose_watchlist_additions(
     return sorted(out, key=lambda r: (r["first_seen_date"], r["event_type"]), reverse=True)
 
 
+def label_findings(
+    catalog: Sequence[Mapping[str, Any]],
+    today: date,
+    dismissed_events: Iterable[str] = (),
+    window_days: int = PROPOSAL_WINDOW_DAYS,
+) -> list[dict]:
+    """Events whose Govern product label is missing or contradicts another signal.
+
+    ``no_product_label``: an unplaced (``other``) event with no ``govern_product`` that is
+    firing and new, so old tail events do not bury the ones an engineer just shipped.
+    ``product_label_conflict``: the catalog flag, at any age, since a contradiction stays
+    wrong however old the event is. Dismissed events are skipped for both kinds.
+
+    Returns ``[{event_type, kind, family, first_seen_date}]``, conflicts first, then newest.
+    """
+    dismissed_events = set(dismissed_events)
+    cutoff = today - timedelta(days=window_days)
+    out: list[dict] = []
+    for row in catalog:
+        event_type = row["event_type"]
+        family = row["family"]
+        if event_type in dismissed_events:
+            continue
+        first_seen = to_date(row.get("first_seen_date"))
+        if row.get("product_label_conflict"):
+            kind = "product_label_conflict"
+        elif (
+            family == "other"
+            and not row.get("govern_product")
+            and not is_system(family, event_type)
+            and int(row.get("event_count_30d") or 0) > 0
+            and first_seen is not None
+            and first_seen >= cutoff
+        ):
+            kind = "no_product_label"
+        else:
+            continue
+        out.append({"event_type": event_type, "kind": kind, "family": family, "first_seen_date": first_seen})
+    return sorted(
+        out,
+        key=lambda r: (r["kind"] != "product_label_conflict", -(r["first_seen_date"] or date.min).toordinal(), r["event_type"]),
+    )
+
+
+def propose_watchlist_removals(
+    watched_rows: Iterable[str],
+    code: Mapping[str, Mapping[str, Any]],
+    okr_events: Iterable[str],
+    kept: Iterable[str],
+) -> list[dict]:
+    """Watched ``events:`` rows whose event is retired in code (DATA-2676).
+
+    A retired row reads ``deprecating`` for 30 days and then goes silent, so without this
+    it is carried forever. Dormant rows are not proposed: their silence is a health finding
+    a human rules on first. OKR legs never are, since the semantic layer owns them.
+    """
+    okr_events, kept = set(okr_events), set(kept)
+    out: list[dict] = []
+    for event_type in watched_rows:
+        if event_type in okr_events or event_type in kept:
+            continue
+        retired = to_date((code.get(event_type) or {}).get(RETIRED_COL))
+        if retired is None:
+            continue
+        out.append({"event_type": event_type, "reason": "retired", "retired_date": retired})
+    return sorted(out, key=lambda r: (r["retired_date"], r["event_type"]))
+
+
 def reconcile(
     catalog: Sequence[Mapping[str, Any]],
     weekly_rows: Iterable[Mapping[str, Any]],
@@ -638,14 +705,25 @@ def reconcile(
     watched_families: Iterable[str] = (),
     dismissed_events: Iterable[str] = (),
     okr_by_event: Mapping[str, str] | None = None,
+    watched_rows: Iterable[str] = (),
+    kept_events: Iterable[str] = (),
+    okr_events: Iterable[str] | None = None,
+    intents: Mapping[str, Mapping] | None = None,
 ) -> dict:
     """Reconcile the three axes into per-event records, status counts, a ranked flag list,
-    and the self-healing watchlist proposal queue."""
+    and the watchlist proposal and removal queues. ``intents`` is each event's newest
+    ledger row (``intent_ledger.latest_by_event``)."""
+    intents = intents or {}
     current_monday = today - timedelta(days=today.weekday())
     series = weekly_series(weekly_rows, current_monday)
     watchlist_events = set(watchlist_events)
     dismissed_events = set(dismissed_events)
     okr_by_event = dict(okr_by_event or {})
+    # The base event of every watched leg. okr_by_event is keyed by leg key, and a leg with
+    # an exclusion keys as "Event[excluding ...]", so a bare-name match misses most legs.
+    okr_events = (
+        {key.split("[", 1)[0] for key in okr_by_event} if okr_events is None else set(okr_events)
+    )
     seen_in_catalog = {row["event_type"] for row in catalog}
     records: list[dict] = []
 
@@ -666,7 +744,7 @@ def reconcile(
         if is_system(family, event_type):
             status = "system"  # anomaly-watched only
         else:
-            in_code = None if crow is None else True
+            in_code = True if crow is not None and has_code_provenance(crow) else None
             retired = to_date(crow.get(RETIRED_COL)) if crow else None
             status = classify_status(
                 in_code=in_code, firing_recent=firing_recent, retired_date=retired,
@@ -681,6 +759,7 @@ def reconcile(
                 "elevated": is_elevated(family, event_type, description, on_watchlist=on_watchlist),
                 "on_watchlist": on_watchlist,
                 "okr": okr_by_event.get(event_type),
+                "okr_base": event_type in okr_events,
                 "event_count_30d": cnt30,
                 "last_seen_date": last_seen,
                 "anomaly": anomaly,
@@ -690,20 +769,27 @@ def reconcile(
                 "divergence": divergence(gpmeta, status, firing_recent, last_seen),
                 "gpmeta": gpmeta,
                 "has_description": has_description(description),
+                "intended": _unless_fired_after(
+                    il.intended_retirement(intents.get(event_type), gpmeta),
+                    firing_recent, last_seen),
             }
         )
 
     # instrumented but never observed: present in the code axis, absent from the catalog
     for event_type, crow in code.items():
         if event_type not in seen_in_catalog and not to_date(crow.get(RETIRED_COL)):
+            instrumented = _date_or_none(crow.get("instrumented_date"))
+            on_watchlist = event_type in watchlist_events
+            elevated = is_elevated(None, event_type, None, on_watchlist=on_watchlist)
             records.append(
                 {
                     "event_type": event_type,
                     "family": None,
-                    "status": "instrumented_never_observed",
-                    "elevated": is_elevated(None, event_type, None),
-                    "on_watchlist": event_type in watchlist_events,
+                    "status": "instrumented_never_observed" if has_code_provenance(crow) else "code_unknown",
+                    "elevated": elevated,
+                    "on_watchlist": on_watchlist,
                     "okr": okr_by_event.get(event_type),
+                    "okr_base": event_type in okr_events,
                     "event_count_30d": 0,
                     "last_seen_date": None,
                     "anomaly": None,
@@ -715,6 +801,15 @@ def reconcile(
                     "divergence": None,
                     "gpmeta": None,
                     "has_description": None,  # not an Amplitude catalog event; no Govern desc
+                    "intended": il.intended_retirement(intents.get(event_type), None),
+                    "instrumented_date": instrumented,
+                    # No date means no grace: an undated row is a never-built declaration,
+                    # and waiting on it would hide it for good. An elevated event gets none
+                    # either: onboarding, activation and watchlisted events are where a
+                    # month of silence costs most, so they are flagged from day one.
+                    "in_grace": instrumented is not None
+                    and not elevated
+                    and (today - instrumented).days <= NEVER_OBSERVED_GRACE_DAYS,
                 }
             )
 
@@ -740,18 +835,26 @@ def reconcile(
         "other_missing_count": sum(1 for r in scored if not r["has_description"] and not r["elevated"]),
     }
 
-    proposals = propose_watchlist_additions(
+    eligible = propose_watchlist_additions(
         catalog, code, watched_families, watchlist_events, today,
         dismissed_events=dismissed_events,
     )
+    # DATA-2676: watches come from questions and OKR legs. A behavior's instrument already
+    # enrolls itself, so only an unwatched OKR leg is worth a row; the rest is counted.
+    proposals = [p for p in eligible if p["event_type"] in okr_events]
 
     # Stamp each record with the watchlist axis's verdict (DATA-2152): tracked (already
-    # curated) beats dismissed (human rejected) beats proposed (self-healing candidate);
+    # curated) beats dismissed (human rejected) beats proposed (an unwatched OKR leg);
     # everything else is untouched by the watchlist.
+    removals = propose_watchlist_removals(watched_rows, code, okr_events, kept_events)
+
     proposed_types = {p["event_type"] for p in proposals}
+    removal_types = {r["event_type"] for r in removals}
     for record in records:
         et = record["event_type"]
-        if record["on_watchlist"]:
+        if et in removal_types:
+            record["watchlist_status"] = "remove_proposed"
+        elif record["on_watchlist"]:
             record["watchlist_status"] = "tracked"
         elif et in dismissed_events:
             record["watchlist_status"] = "dismissed"
@@ -767,8 +870,21 @@ def reconcile(
         "status_counts": dict(status_counts),
         "metadata_coverage": metadata_coverage,
         "proposals": proposals,
+        "label_findings": label_findings(catalog, today, dismissed_events),
+        "unneeded_proposal_count": len(eligible) - len(proposals),
+        "removal_proposals": removals,
         "flagged": flagged,
         "records": records,
+        # Counted, not flagged: a jump here is a batch that shipped and may never fire.
+        "never_observed_in_grace": sorted(
+            r["event_type"] for r in records
+            if r["status"] == "instrumented_never_observed" and r.get("in_grace")
+        ),
+        "retired_on_purpose": sorted(
+            ({"event_type": r["event_type"], **r["intended"]} for r in records
+             if r["rank"] == 99 and r.get("intended") and base_rank(r) in QUIET_RANKS),
+            key=lambda x: (x["source"] != "ledger", x["event_type"]),
+        ),
     }
 
 
@@ -795,16 +911,8 @@ def diff_flagged(
 
 # --- rendering ----------------------------------------------------------------
 
-# Rank 0 carries two unrelated findings, so the two wordings live apart and the digest
-# picks between them per record (``_record_rank_label``). The dict entry stays the rank's
-# own summary, for anything reading the rank rather than a record.
-_LATCHED_LABEL = "OKR anchor dormant (latched)"
-_CANARY_LABEL = (
-    "counter blind spot: 0 call sites but firing normally (fix the counter, not the event)"
-)
-
 _RANK_LABEL = {
-    0: f"{_LATCHED_LABEL} / counter blind spot",
+    0: "OKR anchor dormant (latched)",
     1: "orphaned-firing / not-in-use still firing",
     2: "call site removed, name constant remains",
     3: "anomaly drop, active (elevated)",
@@ -814,21 +922,6 @@ _RANK_LABEL = {
     7: "instrumented, never observed",
     8: "dormant",
 }
-
-
-def _record_rank_label(record: Mapping[str, Any]) -> str:
-    """The rank's label narrowed to the condition this record actually hit.
-
-    Only rank 0 needs narrowing: a latched OKR anchor and the DATA-2106 counter blind
-    spot share it, and it is the row a reader acts on first. Rendering the shared label
-    there tells someone a number the company steers by is dormant when the finding is a
-    tooling alert, which is the credibility the digest cannot afford to spend.
-    """
-    if record.get("latched"):
-        return _LATCHED_LABEL
-    if record["rank"] == 0:
-        return _CANARY_LABEL
-    return _RANK_LABEL.get(record["rank"], "")
 
 
 def _evidence(record: Mapping[str, Any]) -> str:
@@ -852,7 +945,7 @@ PRIORITY_RANK_MAX = 7
 # Cap how many event names a single changes-line spells out before summarizing (the
 # first run flags everything, which would otherwise dump the whole list).
 CHANGES_NAME_CAP = 15
-# Cap how many self-healing proposals to spell out as ready-to-paste rows.
+# Cap how many watchlist proposals or removals to spell out as rows.
 PROPOSAL_CAP = 15
 
 
@@ -873,36 +966,21 @@ def _proposal_yaml_row(proposal: Mapping[str, Any]) -> str:
     )
 
 
-def _cluster_dismissed(group: Mapping[str, Any], records: Sequence[Mapping[str, Any]]) -> str:
-    """The dismissal reason for a cluster, or "" when it is live."""
-    for record in records:
-        if cause_key(record) == group["cause"] and record.get("dismissed_cause") is not None:
-            return str(record["dismissed_cause"]) or "no reason recorded"
-    return ""
-
-
 def render_digest_section(result: Mapping[str, Any], changes: Mapping[str, list[str]]) -> str:
     """Render one dated markdown digest section to append to the log."""
     sc = result["status_counts"]
     flagged = result["flagged"]
     priority = [r for r in flagged if r["rank"] <= PRIORITY_RANK_MAX]
     tail = [r for r in flagged if r["rank"] > PRIORITY_RANK_MAX]
-    # A counter blind spot is our own tooling reporting itself; it is not a product
-    # finding and is counted apart from the queue so the headline number is the number
-    # of decisions waiting.
-    canary_ids = {id(r) for r in priority if is_counter_blind_spot(r) and not r.get("latched")}
-    canaries = [r for r in priority if id(r) in canary_ids]
-    actionable = [r for r in priority if id(r) not in canary_ids]
-    clusters = cluster_flagged(actionable)
-    canary_note = f", {len(canaries)} counter blind spot(s)" if canaries else ""
+    clusters = cluster_flagged(priority)
     lines = [
         f"## {result['run_date']}",
         "",
         f"Basis: {result['current_week_basis']}. "
         f"{result['total_events']} events — "
         + ", ".join(f"{k} {v}" for k, v in sorted(sc.items(), key=lambda x: -x[1]))
-        + f". {len(flagged)} flagged ({len(actionable)} priority in {len(clusters)} "
-        f"cause(s){canary_note}, {len(tail)} dormant tail).",
+        + f". {len(flagged)} flagged ({len(priority)} priority in {len(clusters)} "
+        f"cause(s), {len(tail)} dormant tail).",
     ]
     latched = {k: v for k, v in (result.get("latches") or {}).items() if v.get("latched")}
     if latched:
@@ -925,9 +1003,6 @@ def render_digest_section(result: Mapping[str, Any], changes: Mapping[str, list[
             "Clears on recovery, or when the metric's `anchored_on` changes in the "
             "semantic layer. There is no dismiss path."
         )
-    for problem in result.get("dismissal_problems") or []:
-        lines.append("")
-        lines.append(f"> **Dismissal refused.** {problem}")
     # The guard disabling itself must be as loud as the thing it guards against.
     for problem in result.get("anchor_problems") or []:
         lines.append("")
@@ -945,19 +1020,12 @@ def render_digest_section(result: Mapping[str, Any], changes: Mapping[str, list[
     lines.append("")
     lines.append("### Flagged (by cause)")
     lines.append("")
-    live = [g for g in clusters if not _cluster_dismissed(g, actionable)]
-    if not live:
+    if not clusters:
         lines.append("Nothing to decide.")
-    for group in live:
+    for group in clusters:
         note = f" · elevated: {', '.join(group['elevated'])}" if group["elevated"] else ""
         lines.append(f"- **{group['label']}** — {group['count']} event(s){note}")
         lines.append(f"  {' · '.join(group['events'])}")
-    for group in clusters:
-        reason = _cluster_dismissed(group, actionable)
-        if reason:
-            lines.append(
-                f"- ~~{group['label']}~~ — {group['count']} event(s), dismissed: {reason}"
-            )
 
     # The per-event detail stays, collapsed. This file is the longitudinal record and a
     # flag has to be traceable across passes; what it must not do is present one deploy
@@ -972,28 +1040,24 @@ def render_digest_section(result: Mapping[str, Any], changes: Mapping[str, list[
     for r in priority:
         elev = "yes" if r["elevated"] else ""
         lines.append(
-            f"| {r['rank']} {_record_rank_label(r)} | {r['event_type']} | "
+            f"| {r['rank']} {_RANK_LABEL.get(r['rank'], '')} | {r['event_type']} | "
             f"{r['status']} | {elev} | {_evidence(r)} | {r['divergence'] or ''} |"
         )
     lines += ["", "</details>"]
 
-    if canaries:
-        lines += [
-            "",
-            "### Counter blind spots (our tooling, not the product)",
-            "",
-            f"{len(canaries)} event(s) fire normally with zero counted call sites. That is "
-            "the call-site counter failing to see an aliased or wrapped reference, not an "
-            "instrumentation problem: fix the counter. Kept out of the triage queue above "
-            "so it does not compete with product findings.",
-            "",
-            " · ".join(r["event_type"] for r in canaries),
-        ]
     if tail:
         names = " · ".join(r["event_type"] for r in tail)
         lines += [
             "",
             f"**Dormant tail ({len(tail)})** — code present, 0 fires/30d, not elevated: {names}",
+        ]
+    grace = result.get("never_observed_in_grace") or []
+    if grace:
+        lines += [
+            "",
+            f"**Too new to judge ({len(grace)})**: instrumented in the last "
+            f"{NEVER_OBSERVED_GRACE_DAYS} days and not fired yet, so not flagged: "
+            + " · ".join(grace),
         ]
     lines += [
         "",
@@ -1025,12 +1089,11 @@ def render_digest_section(result: Mapping[str, Any], changes: Mapping[str, list[
         shown = proposals[:PROPOSAL_CAP]
         lines += [
             "",
-            "### Watchlist proposals (self-healing)",
+            "### Watchlist proposals (OKR legs)",
             "",
-            f"{len(proposals)} event(s) in a watched family, first seen in the last "
-            f"{PROPOSAL_WINDOW_DAYS}d, not yet on the watchlist. Triage in the runbook "
-            "(add real funnel/activation milestones; skip UI micro-interactions), confirm "
-            "in code, then paste the agreed rows into `monitored_events.yaml`:",
+            f"{len(proposals)} OKR leg(s) in a watched family, first seen in the last "
+            f"{PROPOSAL_WINDOW_DAYS}d, not yet on the watchlist. Triage in the runbook, "
+            "confirm in code, then paste the agreed rows into `monitored_events.yaml`:",
             "",
             "```yaml",
             *[_proposal_yaml_row(p) for p in shown],
@@ -1038,6 +1101,88 @@ def render_digest_section(result: Mapping[str, Any], changes: Mapping[str, list[
         ]
         if len(proposals) > PROPOSAL_CAP:
             lines.append(f"({len(proposals) - PROPOSAL_CAP} more — see the JSON report.)")
+    unneeded = result.get("unneeded_proposal_count") or 0
+    if unneeded:
+        if not proposals:
+            lines += ["", "### Watchlist proposals (OKR legs)", "", "No OKR leg to add."]
+        lines += [
+            "",
+            f"{unneeded} new event(s) in watched families with no question; see the JSON report.",
+        ]
+
+    labels = result.get("label_findings") or []
+    if labels:
+        lines += [
+            "",
+            "### Labels",
+            "",
+            f"{len(labels)} event(s) with a missing or conflicting product label. Label each "
+            "in Amplitude with the `event-metadata` skill, or add it to `dismissed:` in "
+            "`monitored_events.yaml`:",
+            "",
+            "| event | finding | family | first seen |",
+            "|---|---|---|---|",
+            *[
+                f"| {r['event_type']} | {r['kind']} | {r['family'] or ''} | {r['first_seen_date'] or ''} |"
+                for r in labels[:PROPOSAL_CAP]
+            ],
+        ]
+        if len(labels) > PROPOSAL_CAP:
+            lines.append(f"({len(labels) - PROPOSAL_CAP} more; see the JSON report.)")
+
+    removals = result.get("removal_proposals") or []
+    if removals:
+        lines += [
+            "",
+            "### Watchlist removals",
+            "",
+            f"{len(removals)} watched event(s) retired in code. Remove each `events:` row in "
+            "triage, or record a `kept:` row to keep watching it:",
+            "",
+            "| event | retired |",
+            "|---|---|",
+            *[f"| {r['event_type']} | {r['retired_date']} |" for r in removals[:PROPOSAL_CAP]],
+        ]
+        if len(removals) > PROPOSAL_CAP:
+            lines.append(f"({len(removals) - PROPOSAL_CAP} more — see the JSON report.)")
+
+    intended = result.get("retired_on_purpose") or []
+    if intended:
+        lines += [
+            "",
+            "### Retired on purpose",
+            "",
+            f"{len(intended)} quiet event(s) not flagged, because an intent row or Govern "
+            "says they stopped on purpose:",
+            "",
+            "| event | intended | reason | recorded |",
+            "|---|---|---|---|",
+            *[
+                f"| {r['event_type']} | {r['kind']}"
+                f"{' → ' + r['successor'] if r.get('successor') else ''} | {r['reason']} | "
+                f"{r['date']} ({'intent row' if r['source'] == 'ledger' else 'Govern'}) |"
+                for r in intended[:PROPOSAL_CAP]
+            ],
+        ]
+        if len(intended) > PROPOSAL_CAP:
+            lines.append(f"({len(intended) - PROPOSAL_CAP} more; see the JSON report.)")
+
+    inbox = result.get("intent_inbox") or {}
+    stale = inbox.get("stale") or []
+    if stale:
+        lines += [
+            "",
+            "### Intent rows not synced",
+            "",
+            f"{len(stale)} of {inbox.get('waiting', len(stale))} row(s) in `intents:` are over "
+            f"{il.INBOX_STALE_DAYS} days old. Sync each to Govern and delete it in triage:",
+            "",
+            "| event | intent | date |",
+            "|---|---|---|",
+            *[f"| {r['event']} | {r['intent']} | {r['date']} |" for r in stale[:PROPOSAL_CAP]],
+        ]
+        if len(stale) > PROPOSAL_CAP:
+            lines.append(f"({len(stale) - PROPOSAL_CAP} more; see the JSON report.)")
     lines.append("")
     return "\n".join(lines)
 
@@ -1088,49 +1233,12 @@ def load_monitored_events(path: Path = WATCHLIST) -> tuple[list[str], list[str],
     return families, events, dismissed
 
 
-# Causes no dismissal may ever silence. A latched OKR anchor means a number the company
-# steers by is wrong right now; it clears on recovery or on an upstream `anchored_on`
-# change, and nothing else. A counter blind spot is our own tooling and is already held
-# out of the Slack post, so a dismissal would only make a future change to that
-# suppression silently dangerous. Enforced here rather than stated in the runbook,
-# because a rule that lives only in prose is one YAML edit away from being ignored.
-UNDISMISSABLE_CAUSES = frozenset({"okr_anchor_dormant", "counter_blind_spot"})
-
-
-def load_cause_dismissals(path: Path = WATCHLIST) -> tuple[dict[str, str], list[str]]:
-    """Read ``dismissed:`` rows carrying a ``cause:`` -> ``({cause_key: reason}, problems)``.
-
-    A cause dismissal closes a whole cluster with one decision, which is the point: a
-    deploy that stranded 22 name constants is one ruling, not 22. Rows with ``event:``
-    are proposal-queue rejections and rows with ``metric:`` are Queue C alignment
-    dismissals; neither is read here.
-
-    A dismissed cause is silenced, never deleted: the records keep their place in the
-    JSON report and the digest prints the cause with its current member count, so a
-    cluster that keeps growing after someone waved it through stays visible.
-
-    A row naming an undismissable cause is refused and reported rather than raised: the
-    weekly digest is more valuable degraded than not posted at all, and the safe
-    direction for this particular mistake is that the alert keeps firing. The problem
-    reaches the digest, so nobody is left believing a dismissal took effect.
-    """
+def load_watchlist_kept(path: Path = WATCHLIST) -> set[str]:
+    """Events a human ruled should stay watched despite a removal proposal (``kept:``)."""
     if not path.exists():
-        return {}, []
+        return set()
     doc = yaml.safe_load(path.read_text()) or {}
-    dismissals: dict[str, str] = {}
-    problems: list[str] = []
-    for row in (doc.get("dismissed", []) or []):
-        cause = row.get("cause")
-        if not cause:
-            continue
-        if cause in UNDISMISSABLE_CAUSES:
-            problems.append(
-                f"`{cause}` cannot be dismissed; the row in {path.name} was ignored and "
-                "every finding under that cause is still live."
-            )
-            continue
-        dismissals[cause] = str(row.get("reason") or "")
-    return dismissals, problems
+    return {row["event"] for row in (doc.get("kept", []) or []) if row.get("event")}
 
 
 def load_code_axis(csv_path: Path = CODE_CSV) -> dict[str, dict]:
@@ -1170,6 +1278,18 @@ def load_prior_state(path: Path | None) -> dict[str, str] | None:
         return None
     flagged = data.get("flagged")
     return flagged if isinstance(flagged, dict) else None
+
+
+def load_prior_removals(path: Path | None) -> set[str] | None:
+    """The previous run's removal proposals; None when the file or key is absent."""
+    if path is None or not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    removals = data.get("removal_proposals") if isinstance(data, dict) else None
+    return set(removals) if isinstance(removals, list) else None
 
 
 def load_prior_latches(path: Path | None) -> dict[str, dict]:
@@ -1227,6 +1347,7 @@ def _latched_leg_record(
         "elevated": True,
         "on_watchlist": False,
         "okr": latch["metric"],
+        "okr_base": True,
         # The catalog counts whole events, so the leg's own weekly rows are the only
         # honest source for the digest's count column.
         "event_count_30d": sum(n for week_start, n in weeks if week_start >= cutoff),
@@ -1240,6 +1361,7 @@ def _latched_leg_record(
         "has_description": None,
         "watchlist_status": "—",
         "latched": True,
+        "intended": None,
     }
     record["rank"] = rank_record(record)
     return record
@@ -1309,10 +1431,18 @@ def run_monitor(
         run_query, list(qualified_legs.values()))
     code = load_code_axis(csv_path)
     watched_families, watchlist_events, dismissed_events = load_monitored_events(watchlist_path)
+    intent_rows = il.load_rows(watchlist_path, intent_dir=INTENT_DIR)
     result = reconcile(
         catalog, weekly, code, today, watchlist_events, watched_families,
         dismissed_events=dismissed_events, okr_by_event=watched_by_key,
+        # The literal rows, not the behavior-widened set: a behavior's instrument is the
+        # question's to drop, so only an events: row can be proposed for removal.
+        watched_rows=load_watchlist(watchlist_path)[1],
+        kept_events=load_watchlist_kept(watchlist_path),
+        okr_events={leg.event for leg in watched_legs},
+        intents=il.latest_by_event(intent_rows),
     )
+    result["intent_inbox"] = il.inbox(intent_rows, today)
     # A read problem leaves the metrics it covers unmarked, and a partial read leaves
     # only the failed file's. Say so on any of them, or a red OKR item quietly reads
     # yellow the week the token expires or one sem file breaks.
@@ -1384,7 +1514,7 @@ def run_monitor(
         latches=latches, today=today,
         dismissed=aa.load_dismissals(watchlist_path),
         partial_read=bool(read_problems),
-    )
+    ) + aa.intent_findings(watchlist_path, anchors, intent_dir=INTENT_DIR)
 
     # Walk `records`, not `flagged`: a latched break is by construction one whose
     # detect_anomaly has gone quiet, so its record already ranks 99 and has dropped out of
@@ -1410,17 +1540,20 @@ def run_monitor(
         if id(record) not in already_flagged:
             result["flagged"].append(record)
     result["flagged"].sort(key=lambda r: (r["rank"], -r["event_count_30d"]))
+    # A latch is set after reconcile listed the quiet events, and a latched break is never
+    # retired on purpose.
+    result["retired_on_purpose"] = [
+        r for r in result["retired_on_purpose"]
+        if not by_event.get(r["event_type"], {}).get("latched")
+    ]
 
-    # Stamp dismissed causes rather than dropping the records: the digest still counts
-    # them and the report still carries them, so a waved-through cluster that grows is
-    # not a cluster that disappeared.
-    dismissed_causes, dismissal_problems = load_cause_dismissals(watchlist_path)
-    for record in result["flagged"]:
-        reason = dismissed_causes.get(cause_key(record))
-        if reason is not None:
-            record["dismissed_cause"] = reason
-    result["dismissed_causes"] = dismissed_causes
-    result["dismissal_problems"] = dismissal_problems
+    # The Slack gate posts on a removal once, the run it first appears, not every run it
+    # stands: re-listing the same rows weekly is the noise DATA-2676 exists to cut.
+    prior_removals = load_prior_removals(state_path)
+    result["new_removal_proposals"] = [
+        r["event_type"] for r in result["removal_proposals"]
+        if prior_removals is None or r["event_type"] not in prior_removals
+    ]
 
     changes = diff_flagged(result["flagged"], load_prior_state(state_path))
     return result, changes
@@ -1463,18 +1596,6 @@ def build_slack_triage(
         prior_state=load_prior_state(state_path),
         prior_anomalous=prior_anomalous,
     )
-    # A counter blind spot is a bug in our call-site counter and a dismissed cause has
-    # already been ruled on. Neither is a decision for the person reading the post, and
-    # both crowd out the ones that are. Filtered after build_items, not before: items are
-    # also minted from the transition lists, so suppressing them in `flagged` alone would
-    # let a newly-flagged canary through the other door. They stay in the digest and in
-    # the JSON report, which is where the audit trail belongs.
-    suppressed = {
-        r["event_type"] for r in result["flagged"]
-        if (is_counter_blind_spot(r) and not r.get("latched"))
-        or r.get("dismissed_cause") is not None
-    }
-    items = [item for item in items if item["event_type"] not in suppressed]
     triage = dt.run_triage(items, api_key=os.environ.get("ANTHROPIC_API_KEY"))
     # An expired token is the single most likely way the OKR dormancy checks stop
     # working, and it produces no other symptom, so it posts as red rather than as a
@@ -1628,11 +1749,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                         file=sys.stderr,
                     )
             try:
-                prior_state = load_prior_state(args.state)
                 prior_anomalous = load_prior_anomalous(args.state)
                 triage = build_slack_triage(result, changes, args.state, gap)
-                ts = slk.post_digest(result, changes, prior_state, token=token, channel=channel,
-                                     prior_anomalous=prior_anomalous, gap=gap, triage=triage)
+                ts = None
+                if triage is not None:
+                    ts = slk.post_digest(result, changes, token=token, channel=channel,
+                                         prior_anomalous=prior_anomalous, gap=gap, triage=triage)
                 print(f"slack: posted digest (ts {ts})" if ts else "slack: quiet (no change)", file=sys.stderr)
             except Exception as exc:  # noqa: BLE001 — never let Slack fail the monitor
                 print(f"slack: post failed ({exc}); monitor run unaffected.", file=sys.stderr)
@@ -1663,6 +1785,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             # while an instrument is broken. `test_latch_record_keeps_its_cross_repo_keys`
             # pins them; change the contract on both sides or not at all.
             "latches": result.get("latches") or {},
+            "removal_proposals": sorted(
+                r["event_type"] for r in result.get("removal_proposals") or []),
         }
         # default=_json_default like the --json write: the latch records are authored by
         # okr_latch, and this file is the only place the sticky reference survives, so a

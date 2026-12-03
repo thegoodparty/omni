@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRef } from 'react'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render, testQueryClient } from 'helpers/test-utils/render'
+import { router } from 'helpers/test-utils/router-mocking'
 import { api } from 'helpers/test-utils/api-mocking'
 import { EVENTS } from 'helpers/analyticsHelper'
 import { makePerson } from '../../../contacts/crm/shared/test-fixtures'
@@ -11,8 +12,12 @@ import type {
   ChatMessageSegment,
   ChatStreamEvent,
 } from '../../../shared/agent-chat/chatClient'
+import {
+  START_MANAGED_CIVIC_PANEL_MESSAGE,
+  SHOW_MANAGED_CIVIC_PANEL_INVITE,
+} from '@goodparty_org/contracts'
 import ChiefOfStaffChatBody from './ChiefOfStaffChatBody'
-import { COS_INTRO_MESSAGES } from './chatConstants'
+import { buildChiefOfStaffNextSteps, COS_INTRO_MESSAGES } from './chatConstants'
 
 const createMock = vi.fn()
 const listMessagesMock = vi.fn()
@@ -34,38 +39,34 @@ vi.mock('../../data/chat-api', () => ({
   },
 }))
 
-vi.mock('@shared/sentry', () => ({ reportErrorToSentry: vi.fn() }))
+vi.mock('@shared/observability/reportClientError', () => ({
+  reportClientError: vi.fn(),
+}))
 vi.mock('helpers/analyticsHelper', async (orig) => ({
   ...(await orig<object>()),
   trackEvent: (...args: unknown[]) => trackEventMock(...args),
 }))
 
-// Attachments are flag-gated; the toggle lets the drag-and-drop block turn
-// them on without flipping the flag under every other test in this file.
-// The mock respects scope so the paperclip scope regression tests work without
-// touching the real GrowthBook client.
-let attachmentsOn = false
-vi.mock('../../../shared/agent-chat/hooks/useAttachmentsEnabled', () => ({
-  useAttachmentsEnabled: (scope: string) => ({
-    ready: true,
-    enabled: attachmentsOn && scope === 'chief_of_staff',
-  }),
-}))
-
 const uploadAttachmentMock = vi.fn()
+const linkAttachmentMock = vi.fn()
 const downloadAttachmentMock = vi.fn()
 const trackEventMock = vi.fn()
 // Sonner's toast never renders in jsdom (no <Toaster> here), so the guard
 // toast is asserted through the call, not the DOM. Hoisted because the barrel
 // factory reads it eagerly, before this module's consts initialize.
+const chatSends = () =>
+  trackEventMock.mock.calls.filter(
+    ([event]) => event === EVENTS.AIChat.MessageSent,
+  )
 const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }))
-vi.mock('@styleguide', async (importOriginal) => ({
+vi.mock('@styleguide/components/ui/sonner', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   toast: toastMock,
 }))
 vi.mock('../../../shared/agent-chat/chatAttachments-api', async (orig) => ({
   ...(await orig<object>()),
   uploadChatAttachment: (...args: unknown[]) => uploadAttachmentMock(...args),
+  linkChatAttachment: (...args: unknown[]) => linkAttachmentMock(...args),
   downloadChatAttachment: (...args: unknown[]) =>
     downloadAttachmentMock(...args),
 }))
@@ -166,14 +167,24 @@ beforeEach(() => {
   // client; tests that assert the committed transcript override this.
   listMessagesMock.mockResolvedValue([])
   seq = 0
-  attachmentsOn = false
   uploadAttachmentMock.mockReset()
+  linkAttachmentMock.mockReset()
   downloadAttachmentMock.mockReset()
   trackEventMock.mockReset()
   toastMock.mockReset()
   toastMock.error.mockReset()
   window.localStorage.clear()
 })
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+// For tests about the starters themselves: they wait for the first-chat intro
+// to finish typing, which these tests are not about.
+const markIntroSeen = (): void => {
+  window.localStorage.setItem('cos-intro-streamed', '1')
+}
 
 describe('<ChiefOfStaffChatBody>', () => {
   describe('message action bar', () => {
@@ -234,13 +245,68 @@ describe('<ChiefOfStaffChatBody>', () => {
   })
 
   it('streams the intro on the first chat', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     listConversationsMock.mockResolvedValue([])
     render(<ChiefOfStaffChatBody active />)
-    await waitFor(
-      () =>
-        expect(screen.getByText(COS_INTRO_MESSAGES[0]!)).toBeInTheDocument(),
-      { timeout: 4000 },
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    await waitFor(() =>
+      expect(screen.getByText(COS_INTRO_MESSAGES[0]!)).toBeInTheDocument(),
     )
+  })
+
+  it('shows the starters in the transcript only after the opener finishes typing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false })
+    const opener = ['Hello there, I am your Chief of Staff.', 'What first?']
+    render(
+      <ChiefOfStaffChatBody
+        active
+        opener={opener}
+        suggestions={[{ label: 'Tell my story', onSelect: vi.fn() }]}
+      />,
+    )
+
+    await act(() => vi.advanceTimersByTimeAsync(56))
+    expect(screen.queryByText(opener[1]!)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Tell my story' }),
+    ).not.toBeInTheDocument()
+
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    expect(screen.getByText(opener[1]!)).toBeInTheDocument()
+    expect(
+      within(screen.getByTestId('cos-conversation')).getByRole('button', {
+        name: 'Tell my story',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('finishes the first-chat intro and shows the starters when the intro text changes mid-typing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false })
+    listConversationsMock.mockResolvedValue([])
+    const suggestions = [{ label: 'Tell my story', onSelect: vi.fn() }]
+    const { rerender } = render(
+      <ChiefOfStaffChatBody
+        active
+        defaultIntro={['Hello there.', 'What first?']}
+        suggestions={suggestions}
+      />,
+    )
+    await act(() => vi.advanceTimersByTimeAsync(56))
+
+    // A name loading in changes the intro's length, which re-runs its effect.
+    rerender(
+      <ChiefOfStaffChatBody
+        active
+        defaultIntro={['Hello there, Renee.', 'What first?']}
+        suggestions={suggestions}
+      />,
+    )
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+
+    expect(screen.getByText('What first?')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Tell my story' }),
+    ).toBeInTheDocument()
   })
 
   it('does not play the intro once the user has prior conversations', async () => {
@@ -394,7 +460,6 @@ describe('<ChiefOfStaffChatBody>', () => {
   })
 
   it('fires CitationOpened when a citation chip is clicked', async () => {
-    attachmentsOn = true
     listMessagesMock.mockResolvedValue([
       msg('assistant', 'Per the resolution [1], the budget is set.', {
         id: 'a-cite',
@@ -423,7 +488,51 @@ describe('<ChiefOfStaffChatBody>', () => {
     await waitFor(() =>
       expect(trackEventMock).toHaveBeenCalledWith(
         EVENTS.ChiefOfStaff.CitationOpened,
-        { documentId: 'att-42', pageNumber: 3 },
+        { documentId: 'att-42', pageNumber: 3, scope: 'chief_of_staff' },
+      ),
+    )
+    openSpy.mockRestore()
+  })
+
+  // ENG-11219: Win's Campaign Manager mounts this same body under
+  // campaign_assistant, so citation events must carry that scope rather than
+  // the chief_of_staff default.
+  it('fires CitationOpened with scope campaign_assistant for the Campaign Manager', async () => {
+    listMessagesMock.mockResolvedValue([
+      msg('assistant', 'Per the resolution [1], the budget is set.', {
+        id: 'a-cite-win',
+        segments: [
+          { kind: 'text', text: 'Per the resolution ' },
+          {
+            kind: 'citation',
+            attachmentId: 'att-77',
+            page: 1,
+            quotedText: 'allocate $500K',
+          },
+          { kind: 'text', text: ', the budget is set.' },
+        ],
+      }),
+    ])
+    downloadAttachmentMock.mockResolvedValue(null)
+    const openSpy = vi
+      .spyOn(window, 'open')
+      .mockReturnValue(null as unknown as Window)
+
+    render(
+      <ChiefOfStaffChatBody
+        active
+        conversationIdOverride="conv_cite_win"
+        scope="campaign_assistant"
+      />,
+    )
+
+    const chip = await screen.findByRole('button', { name: 'Open source 1' })
+    fireEvent.click(chip)
+
+    await waitFor(() =>
+      expect(trackEventMock).toHaveBeenCalledWith(
+        EVENTS.ChiefOfStaff.CitationOpened,
+        { documentId: 'att-77', pageNumber: 1, scope: 'campaign_assistant' },
       ),
     )
     openSpy.mockRestore()
@@ -456,7 +565,8 @@ describe('<ChiefOfStaffChatBody>', () => {
   })
 
   it('reveals streamed text gradually instead of dumping the chunk', async () => {
-    const user = userEvent.setup()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     createMock.mockResolvedValue({ conversationId: 'conv_1' })
     const long = 'word '.repeat(120).trim()
     streamMessageMock.mockReturnValue(
@@ -479,9 +589,8 @@ describe('<ChiefOfStaffChatBody>', () => {
     await waitFor(() => expect(screen.getByText(/^word/)).toBeInTheDocument())
     expect(screen.queryByText(long)).not.toBeInTheDocument()
     // ...and finishes revealing shortly after.
-    await waitFor(() => expect(screen.getByText(long)).toBeInTheDocument(), {
-      timeout: 6000,
-    })
+    await act(() => vi.advanceTimersByTimeAsync(6000))
+    await waitFor(() => expect(screen.getByText(long)).toBeInTheDocument())
   })
 
   it('types in a seeded assistant-only transcript instead of dumping it', async () => {
@@ -498,6 +607,7 @@ describe('<ChiefOfStaffChatBody>', () => {
       },
     ])
 
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     render(<ChiefOfStaffChatBody active conversationIdOverride="conv_greet" />)
 
     // Typing has begun (a prefix is visible) but the full greeting has not
@@ -507,12 +617,10 @@ describe('<ChiefOfStaffChatBody>', () => {
     )
     expect(screen.queryByText(greeting)).not.toBeInTheDocument()
     // It finishes typing and stays (committed to history).
-    await waitFor(
-      () => expect(screen.getByText(greeting)).toBeInTheDocument(),
-      {
-        timeout: 6000,
-      },
-    )
+    await act(async () => {
+      vi.advanceTimersByTime(6000)
+    })
+    await waitFor(() => expect(screen.getByText(greeting)).toBeInTheDocument())
   })
 
   it('surfaces a retryable error when the stream errors', async () => {
@@ -643,6 +751,7 @@ describe('<ChiefOfStaffChatBody>', () => {
   it('renders the default suggestions only on an empty transcript and sends the label text on click', async () => {
     const user = userEvent.setup()
     listConversationsMock.mockResolvedValue([])
+    markIntroSeen()
     createMock.mockResolvedValue({ conversationId: 'conv_1' })
     streamMessageMock.mockReturnValue(
       makeStream([
@@ -754,8 +863,7 @@ describe('<ChiefOfStaffChatBody>', () => {
     await waitFor(() => expect(streamMessageMock).toHaveBeenCalledTimes(1))
   })
 
-  it('reports every visible send through onMessageSent, and no hidden one', async () => {
-    const onMessageSent = vi.fn()
+  it('reports a visible send as AI Chat - Message Sent', async () => {
     listConversationsMock.mockResolvedValue([])
     createMock.mockResolvedValue({ conversationId: 'conv_m' })
     streamMessageMock.mockReturnValue(
@@ -767,18 +875,23 @@ describe('<ChiefOfStaffChatBody>', () => {
       <ChiefOfStaffChatBody
         active
         pendingMessage="young supporters"
-        onMessageSent={onMessageSent}
+        analyticsSurface="contacts_assistant"
       />,
     )
 
-    await waitFor(() => expect(onMessageSent).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(chatSends()).toHaveLength(1))
+    expect(chatSends()[0]?.[1]).toEqual({
+      agent: 'chief_of_staff',
+      surface: 'contacts_assistant',
+      via: 'assistant_bar',
+      product: 'serve',
+    })
   })
 
   // The funnel event has to mean "delivered", not "attempted": the callback
   // exists to measure open-to-send, so a send that never reached a
   // conversation must not inflate it.
   it('does not report a send whose conversation create failed', async () => {
-    const onMessageSent = vi.fn()
     listConversationsMock.mockResolvedValue([])
     createMock.mockRejectedValue(new Error('network down'))
     listMessagesMock.mockResolvedValue([])
@@ -787,7 +900,7 @@ describe('<ChiefOfStaffChatBody>', () => {
       <ChiefOfStaffChatBody
         active
         pendingMessage="young supporters"
-        onMessageSent={onMessageSent}
+        analyticsSurface="contacts_assistant"
       />,
     )
 
@@ -799,11 +912,34 @@ describe('<ChiefOfStaffChatBody>', () => {
       ).toBeInTheDocument(),
     )
     expect(streamMessageMock).not.toHaveBeenCalled()
-    expect(onMessageSent).not.toHaveBeenCalled()
+    expect(chatSends()).toHaveLength(0)
   })
 
-  it('does not report a hidden kickoff through onMessageSent', async () => {
-    const onMessageSent = vi.fn()
+  it('reports a retried assistant bar message as sent from the bar', async () => {
+    listConversationsMock.mockResolvedValue([])
+    createMock
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValue({ conversationId: 'conv_r' })
+    streamMessageMock.mockReturnValue(
+      makeStream([{ type: 'done', assistantMessageId: 'a1' }]),
+    )
+    listMessagesMock.mockResolvedValue([])
+
+    render(
+      <ChiefOfStaffChatBody
+        active
+        pendingMessage="young supporters"
+        analyticsSurface="contacts_assistant"
+      />,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /retry/i }))
+
+    await waitFor(() => expect(chatSends()).toHaveLength(1))
+    expect(chatSends()[0]?.[1]).toMatchObject({ via: 'assistant_bar' })
+  })
+
+  it('does not report a hidden kickoff as a message sent', async () => {
     listConversationsMock.mockResolvedValue([])
     createMock.mockResolvedValue({ conversationId: 'conv_h' })
     streamMessageMock.mockReturnValue(
@@ -818,7 +954,7 @@ describe('<ChiefOfStaffChatBody>', () => {
       <ChiefOfStaffChatBody
         active
         pendingKickoff="__kickoff__"
-        onMessageSent={onMessageSent}
+        analyticsSurface="chief_of_staff_page"
       />,
     )
 
@@ -827,7 +963,7 @@ describe('<ChiefOfStaffChatBody>', () => {
         expect.objectContaining({ content: '__kickoff__' }),
       ),
     )
-    expect(onMessageSent).not.toHaveBeenCalled()
+    expect(chatSends()).toHaveLength(0)
   })
 
   it('fires the kickoff into an override conversation without minting a new one', async () => {
@@ -866,6 +1002,7 @@ describe('<ChiefOfStaffChatBody>', () => {
       ]),
     )
 
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     render(
       <ChiefOfStaffChatBody
         active
@@ -879,6 +1016,7 @@ describe('<ChiefOfStaffChatBody>', () => {
       expect(screen.getByText('earlier answer')).toBeInTheDocument(),
     )
     // ...and the kickoff streams its reply.
+    await act(() => vi.advanceTimersByTimeAsync(5000))
     await waitFor(() =>
       expect(
         screen.getByText('Kickoff into the resumed chat.'),
@@ -1022,6 +1160,7 @@ describe('<ChiefOfStaffChatBody>', () => {
       },
     ])
 
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     render(
       <ChiefOfStaffChatBody
         active
@@ -1032,14 +1171,15 @@ describe('<ChiefOfStaffChatBody>', () => {
     )
 
     // The prior kickoff reply loads (assistant messages, no user turn). Both
-    // bubbles type in on a real interval (~900ms), overrunning waitFor's 1s
-    // default on a loaded CI box.
-    await waitFor(
-      () =>
-        expect(
-          screen.getByText('Here is what I found for your week.'),
-        ).toBeInTheDocument(),
-      { timeout: 6000 },
+    // bubbles type in on an interval.
+    await screen.findByText(/^Welcome/)
+    await act(async () => {
+      vi.advanceTimersByTime(5000)
+    })
+    await waitFor(() =>
+      expect(
+        screen.getByText('Here is what I found for your week.'),
+      ).toBeInTheDocument(),
     )
     // ...and the starter chips do not re-appear.
     expect(
@@ -1077,6 +1217,7 @@ describe('<ChiefOfStaffChatBody>', () => {
   it('fires a hidden kickoff send when a suggestion with `kickoff` is clicked', async () => {
     const user = userEvent.setup()
     listConversationsMock.mockResolvedValue([])
+    markIntroSeen()
     createMock.mockResolvedValue({ conversationId: 'conv_kick' })
     streamMessageMock.mockReturnValue(
       makeStream([
@@ -1116,6 +1257,7 @@ describe('<ChiefOfStaffChatBody>', () => {
   it('calls onSelect and does not send when a suggestion has no kickoff', async () => {
     const user = userEvent.setup()
     listConversationsMock.mockResolvedValue([])
+    markIntroSeen()
     const onSelect = vi.fn()
 
     render(
@@ -1132,9 +1274,157 @@ describe('<ChiefOfStaffChatBody>', () => {
     expect(streamMessageMock).not.toHaveBeenCalled()
   })
 
+  it('sends a suggestion with `message` as the user’s own visible turn', async () => {
+    const user = userEvent.setup()
+    listConversationsMock.mockResolvedValue([])
+    markIntroSeen()
+    createMock.mockResolvedValue({ conversationId: 'conv_msg' })
+    streamMessageMock.mockReturnValue(
+      makeStream([
+        { type: 'text', delta: 'Your next meeting is Tuesday.' },
+        { type: 'done', assistantMessageId: 'a1' },
+      ]),
+    )
+    listMessagesMock.mockResolvedValue([
+      msg('user', 'Help me get ready for my next meeting.'),
+      msg('assistant', 'Your next meeting is Tuesday.', { id: 'a1' }),
+    ])
+
+    render(
+      <ChiefOfStaffChatBody
+        active
+        suggestions={[
+          {
+            label: 'Get ready for your next meeting',
+            description: 'Walk in knowing what is on the agenda.',
+            message: 'Help me get ready for my next meeting.',
+          },
+        ]}
+      />,
+    )
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: /Get ready for your next meeting/,
+      }),
+    )
+
+    await waitFor(() =>
+      expect(streamMessageMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: 'Help me get ready for my next meeting.',
+        }),
+      ),
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByText('Help me get ready for my next meeting.'),
+      ).toBeInTheDocument(),
+    )
+    expect(
+      screen.queryByRole('button', { name: /Get ready for your next meeting/ }),
+    ).not.toBeInTheDocument()
+  })
+
+  describe('showSuggestionsAfterKickoff', () => {
+    const EXPLAIN = '[Explain] What is it?'
+    const BUILD = '[Build] Build it.'
+    const REPLY = 'It is a group of residents. Do you want to build yours?'
+
+    beforeEach(() => {
+      listConversationsMock.mockResolvedValue([])
+      createMock.mockResolvedValue({ conversationId: 'conv_explain' })
+      streamMessageMock
+        .mockReturnValueOnce(
+          makeStream([
+            { type: 'text', delta: REPLY },
+            { type: 'done', assistantMessageId: 'a1' },
+          ]),
+        )
+        .mockReturnValueOnce(
+          makeStream([
+            { type: 'text', delta: 'Here is the math.' },
+            { type: 'done', assistantMessageId: 'a2' },
+          ]),
+        )
+      listMessagesMock
+        .mockResolvedValueOnce([
+          msg('user', EXPLAIN),
+          msg('assistant', REPLY, { id: 'a1' }),
+        ])
+        .mockResolvedValue([
+          msg('user', EXPLAIN),
+          msg('assistant', REPLY, { id: 'a1' }),
+          msg('user', BUILD),
+          msg('assistant', 'Here is the math.', { id: 'a2' }),
+        ])
+    })
+
+    it('shows the step under the kickoff’s reply, and sends it into the same conversation', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      render(
+        <ChiefOfStaffChatBody
+          active
+          pendingKickoff={EXPLAIN}
+          showSuggestionsAfterKickoff
+          suggestions={[{ label: 'Build my panel', kickoff: BUILD }]}
+        />,
+      )
+
+      // Never on the empty transcript before the kickoff has answered.
+      expect(
+        screen.queryByRole('button', { name: 'Build my panel' }),
+      ).not.toBeInTheDocument()
+
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+      const cta = await screen.findByRole('button', { name: 'Build my panel' })
+      expect(screen.getByText(REPLY)).toBeInTheDocument()
+
+      await user.click(cta)
+
+      await waitFor(() =>
+        expect(streamMessageMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            conversationId: 'conv_explain',
+            content: BUILD,
+          }),
+        ),
+      )
+      expect(createMock).toHaveBeenCalledTimes(1)
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+      await waitFor(() =>
+        expect(screen.getByText('Here is the math.')).toBeInTheDocument(),
+      )
+      expect(screen.queryByText(BUILD)).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Build my panel' }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('shows nothing when the kickoff has no next step', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      render(
+        <ChiefOfStaffChatBody
+          active
+          pendingKickoff={EXPLAIN}
+          showSuggestionsAfterKickoff
+          suggestions={[]}
+        />,
+      )
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+      await waitFor(() => expect(screen.getByText(REPLY)).toBeInTheDocument())
+      // Not the built-in starter chips either.
+      expect(
+        screen.queryByRole('button', { name: "What's most urgent this week?" }),
+      ).not.toBeInTheDocument()
+    })
+  })
+
   it('DEFAULT: built-in chips still render label-only and visibly send on click (regression)', async () => {
     const user = userEvent.setup()
     listConversationsMock.mockResolvedValue([])
+    markIntroSeen()
     createMock.mockResolvedValue({ conversationId: 'conv_1' })
     streamMessageMock.mockReturnValue(
       makeStream([
@@ -1192,6 +1482,7 @@ describe('<ChiefOfStaffChatBody>', () => {
       },
     ])
 
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     render(
       <ChiefOfStaffChatBody
         active
@@ -1202,20 +1493,21 @@ describe('<ChiefOfStaffChatBody>', () => {
 
     // The assistant turns render (typed in — only assistant turns remain visible
     // once the sentinel user turn is filtered)...
-    await waitFor(
-      () =>
-        expect(
-          screen.getByText('Welcome back to your campaign.'),
-        ).toBeInTheDocument(),
-      { timeout: 6000 },
+    await screen.findByText(/^Welcome/)
+    await act(async () => {
+      vi.advanceTimersByTime(5000)
+    })
+    await waitFor(() =>
+      expect(
+        screen.getByText('Welcome back to your campaign.'),
+      ).toBeInTheDocument(),
     )
     // ...the raw sentinel user turn is never shown as a bubble...
     expect(screen.queryByText('__start_story__')).not.toBeInTheDocument()
     // ...but its assistant reply still renders (the engine reconciles against
     // the server transcript, so only the raw sentinel string is hidden).
-    await waitFor(
-      () => expect(screen.getByText('Tell me your why.')).toBeInTheDocument(),
-      { timeout: 6000 },
+    await waitFor(() =>
+      expect(screen.getByText('Tell me your why.')).toBeInTheDocument(),
     )
   })
 
@@ -1244,6 +1536,7 @@ describe('<ChiefOfStaffChatBody>', () => {
       },
     ])
 
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     render(
       <ChiefOfStaffChatBody
         active
@@ -1252,12 +1545,14 @@ describe('<ChiefOfStaffChatBody>', () => {
       />,
     )
 
-    await waitFor(
-      () =>
-        expect(
-          screen.getByText('Here is what your campaign manager can do.'),
-        ).toBeInTheDocument(),
-      { timeout: 6000 },
+    await screen.findByText(/^Welcome/)
+    await act(async () => {
+      vi.advanceTimersByTime(5000)
+    })
+    await waitFor(() =>
+      expect(
+        screen.getByText('Here is what your campaign manager can do.'),
+      ).toBeInTheDocument(),
     )
     expect(screen.queryByText('__product_overview__')).not.toBeInTheDocument()
   })
@@ -1291,6 +1586,7 @@ describe('<ChiefOfStaffChatBody>', () => {
   it('focuses the composer when a suggestion requests it via composerRef', async () => {
     const user = userEvent.setup()
     listConversationsMock.mockResolvedValue([])
+    markIntroSeen()
     const composerRef = createRef<HTMLTextAreaElement>()
 
     render(
@@ -1331,6 +1627,18 @@ describe('<ChiefOfStaffChatBody>', () => {
             hasNextPage: false,
             hasPreviousPage: false,
           },
+        },
+      })
+      // The drawing surface draws the list's whole audience, not its members.
+      api.mock('POST /v1/contacts/points', {
+        status: 200,
+        data: {
+          points: people.map((person) => ({
+            id: person.id,
+            lat: 44.7593,
+            lng: -85.6175,
+          })),
+          truncated: false,
         },
       })
     }
@@ -1434,7 +1742,7 @@ describe('<ChiefOfStaffChatBody>', () => {
       render(<ChiefOfStaffChatBody active conversationIdOverride="c_map" />)
 
       await user.click(
-        await screen.findByRole('button', { name: /draw an area/i }),
+        await screen.findByRole('button', { name: /draw shapes/i }),
       )
 
       expect(await screen.findByTestId('boundary-overlay')).toBeInTheDocument()
@@ -1461,7 +1769,7 @@ describe('<ChiefOfStaffChatBody>', () => {
 
       expect(await screen.findByTestId('contact-map-stub')).toBeInTheDocument()
       expect(
-        screen.queryByRole('button', { name: /draw an area|edit area/i }),
+        screen.queryByRole('button', { name: /draw shapes|edit shapes/i }),
       ).not.toBeInTheDocument()
     })
 
@@ -1555,7 +1863,7 @@ describe('<ChiefOfStaffChatBody>', () => {
       render(<ChiefOfStaffChatBody active conversationIdOverride="c_two" />)
 
       const buttons = await screen.findAllByRole('button', {
-        name: /draw an area/i,
+        name: /draw shapes/i,
       })
       expect(buttons).toHaveLength(2)
 
@@ -1565,7 +1873,7 @@ describe('<ChiefOfStaffChatBody>', () => {
       // Both, including the one that opened it: re-clicking its own card
       // would remount the overlay just as readily.
       expect(
-        screen.queryAllByRole('button', { name: /draw an area/i }),
+        screen.queryAllByRole('button', { name: /draw shapes/i }),
       ).toHaveLength(0)
     })
 
@@ -1619,7 +1927,7 @@ describe('<ChiefOfStaffChatBody>', () => {
       render(<ChiefOfStaffChatBody active conversationIdOverride="c_saved" />)
 
       await user.click(
-        await screen.findByRole('button', { name: /edit area/i }),
+        await screen.findByRole('button', { name: /edit shapes/i }),
       )
       await user.click(
         await within(await screen.findByTestId('boundary-overlay')).findByRole(
@@ -1640,6 +1948,68 @@ describe('<ChiefOfStaffChatBody>', () => {
       // Hidden: the holder drew, they did not type.
       expect(screen.queryByText(/I drew an area on the map/)).toBeNull()
       await screen.findByText('That leaves 412 constituents.')
+    })
+
+    // A list the agent offers is saved by a button, not by a typed "yes",
+    // and the card turns into the list's map. The conversation is told, in a
+    // hidden turn, because the write itself touches nothing the model sees.
+    it('creates an offered list from its card and tells the conversation', async () => {
+      const user = userEvent.setup()
+      mockListPeople(2)
+      mockSavedList()
+      api.mock(
+        'GET /v1/voters/voter-file/filter/by-proposal-key/:proposalKey',
+        { status: 404, data: {} as never },
+      )
+      api.mock('POST /v1/voters/voter-file/filter', {
+        status: 200,
+        data: { id: LIST.listId, name: LIST.name } as never,
+      })
+      listConversationsMock.mockResolvedValue([])
+      streamMessageMock.mockReturnValue(
+        makeStream([
+          { type: 'text', delta: 'Saved. Draw an area to narrow it.' },
+          { type: 'done', assistantMessageId: 'a_created' },
+        ]),
+      )
+      listMessagesMock.mockResolvedValue([
+        msg('user', 'cut me renters'),
+        msg('assistant', 'Here is the list.', {
+          id: 'a_offer',
+          segments: [
+            { kind: 'text', text: 'Here is the list.' },
+            {
+              kind: 'tool',
+              toolName: 'present_list_proposal',
+              toolCallId: 'call_offer',
+              payload: {
+                name: LIST.name,
+                summary: 'Renters in the district.',
+                count: 1200,
+                filters: { homeownerNo: true },
+              },
+            },
+          ],
+        }),
+      ])
+
+      render(<ChiefOfStaffChatBody active conversationIdOverride="c_offer" />)
+
+      await user.click(
+        await screen.findByRole('button', { name: 'Create list' }),
+      )
+
+      expect(
+        await screen.findByRole('button', { name: /draw shapes/i }),
+      ).toBeInTheDocument()
+      await waitFor(() =>
+        expect(streamMessageMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            content: `I created the list "${LIST.name}" (list ${LIST.listId}) from the card.`,
+          }),
+        ),
+      )
+      expect(screen.queryByText(/I created the list/)).toBeNull()
     })
 
     // The drawer is mounted by the body so it survives a turn committing
@@ -1703,7 +2073,7 @@ describe('<ChiefOfStaffChatBody>', () => {
 
       // Draw and save while the first turn is still streaming.
       await user.click(
-        await screen.findByRole('button', { name: /edit area/i }),
+        await screen.findByRole('button', { name: /edit shapes/i }),
       )
       await user.click(
         await within(await screen.findByTestId('boundary-overlay')).findByRole(
@@ -1756,7 +2126,7 @@ describe('<ChiefOfStaffChatBody>', () => {
       // The card itself renders — only the button waits.
       expect(await screen.findByTestId('contact-map-stub')).toBeInTheDocument()
       expect(
-        screen.queryByRole('button', { name: /draw an area|edit area/i }),
+        screen.queryByRole('button', { name: /draw shapes|edit shapes/i }),
       ).not.toBeInTheDocument()
     })
 
@@ -1798,7 +2168,7 @@ describe('<ChiefOfStaffChatBody>', () => {
 
       // Opened while the turn is still streaming, off the live card.
       await user.click(
-        await screen.findByRole('button', { name: /draw an area/i }),
+        await screen.findByRole('button', { name: /draw shapes/i }),
       )
       expect(await screen.findByTestId('boundary-overlay')).toBeInTheDocument()
 
@@ -1864,20 +2234,21 @@ describe('<ChiefOfStaffChatBody> attachment scope', () => {
     listMessagesMock.mockResolvedValue([])
   })
 
-  it('hides the paperclip for campaign_assistant scope even when the flag is on', () => {
-    attachmentsOn = true
-    render(<ChiefOfStaffChatBody active scope="campaign_assistant" />)
-    // ChatComposer only renders the attachment trigger when attachmentsEnabled.enabled.
-    // With campaign_assistant scope the mock returns enabled:false, so no paperclip.
+  it.each(['campaign_assistant', 'chief_of_staff'] as const)(
+    'shows the paperclip for the %s scope',
+    (scope) => {
+      render(<ChiefOfStaffChatBody active scope={scope} />)
+      expect(
+        screen.getByRole('button', { name: /attach/i }),
+      ).toBeInTheDocument()
+    },
+  )
+
+  it('hides the paperclip for a scope without attachment support', () => {
+    render(<ChiefOfStaffChatBody active scope="ordinance_flow" />)
     expect(
       screen.queryByRole('button', { name: /attach/i }),
     ).not.toBeInTheDocument()
-  })
-
-  it('shows the paperclip for chief_of_staff scope when the flag is on', () => {
-    attachmentsOn = true
-    render(<ChiefOfStaffChatBody active scope="chief_of_staff" />)
-    expect(screen.getByRole('button', { name: /attach/i })).toBeInTheDocument()
   })
 })
 
@@ -1886,17 +2257,20 @@ describe('<ChiefOfStaffChatBody> drag-and-drop attachments', () => {
     dataTransfer: { types: ['Files'], files },
   })
 
-  const renderBody = () => {
+  const renderBody = (scope?: 'ordinance_flow') => {
     listConversationsMock.mockResolvedValue([])
     listMessagesMock.mockResolvedValue([])
     const { container } = render(
-      <ChiefOfStaffChatBody active conversationIdOverride="conv" />,
+      <ChiefOfStaffChatBody
+        active
+        conversationIdOverride="conv"
+        {...(scope && { scope })}
+      />,
     )
     return container.firstElementChild as HTMLElement
   }
 
   it('shows the drop overlay while dragging files and hides it on leave', () => {
-    attachmentsOn = true
     const surface = renderBody()
 
     fireEvent.dragEnter(surface, dragPayload([]))
@@ -1909,7 +2283,6 @@ describe('<ChiefOfStaffChatBody> drag-and-drop attachments', () => {
   })
 
   it('uploads a supported dropped file through the attach path', async () => {
-    attachmentsOn = true
     uploadAttachmentMock.mockResolvedValue({
       id: 'att-1',
       fileName: 'agenda.pdf',
@@ -1931,7 +2304,6 @@ describe('<ChiefOfStaffChatBody> drag-and-drop attachments', () => {
   })
 
   it('does not upload an unsupported dropped file', async () => {
-    attachmentsOn = true
     const surface = renderBody()
     const file = new File(['x'], 'malware.exe', {
       type: 'application/x-msdownload',
@@ -1943,8 +2315,8 @@ describe('<ChiefOfStaffChatBody> drag-and-drop attachments', () => {
     expect(uploadAttachmentMock).not.toHaveBeenCalled()
   })
 
-  it('ignores drops while attachments are disabled', async () => {
-    const surface = renderBody()
+  it('ignores drops on a scope without attachment support', async () => {
+    const surface = renderBody('ordinance_flow')
     const file = new File(['x'], 'agenda.pdf', { type: 'application/pdf' })
 
     fireEvent.dragEnter(surface, dragPayload([file]))
@@ -1958,19 +2330,78 @@ describe('<ChiefOfStaffChatBody> drag-and-drop attachments', () => {
   })
 })
 
+describe('<ChiefOfStaffChatBody> file picked from a chat bar', () => {
+  const file = new File(['x'], 'agenda.pdf', { type: 'application/pdf' })
+
+  beforeEach(() => {
+    listConversationsMock.mockResolvedValue([])
+    listMessagesMock.mockResolvedValue([])
+    uploadAttachmentMock.mockResolvedValue({
+      id: 'att-1',
+      fileName: 'agenda.pdf',
+      status: 'ready',
+      pageCount: null,
+      failureReason: null,
+    })
+  })
+
+  it('uploads it once the conversation is ready, and only once', async () => {
+    const view = render(
+      <ChiefOfStaffChatBody
+        active
+        conversationIdOverride="conv"
+        pendingFile={file}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(uploadAttachmentMock).toHaveBeenCalledWith('conv', file),
+    )
+    view.rerender(
+      <ChiefOfStaffChatBody
+        active
+        conversationIdOverride="conv"
+        pendingFile={file}
+      />,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(uploadAttachmentMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores it on a scope without attachment support', async () => {
+    render(
+      <ChiefOfStaffChatBody
+        active
+        conversationIdOverride="conv"
+        scope="ordinance_flow"
+        pendingFile={file}
+      />,
+    )
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(uploadAttachmentMock).not.toHaveBeenCalled()
+  })
+})
+
 describe('<ChiefOfStaffChatBody> upload guard toast', () => {
-  const GUARD_COPY =
+  const SERVE_GUARD_COPY =
     "Don't upload closed-session, privileged, or active-litigation material."
+  const WIN_GUARD_COPY =
+    "Don't upload voter files, donor records, or anything you're not allowed to share."
 
   const dragPayload = (files: File[]) => ({
     dataTransfer: { types: ['Files'], files },
   })
 
-  const renderBody = () => {
+  const renderBody = (scope?: 'chief_of_staff' | 'campaign_assistant') => {
     listConversationsMock.mockResolvedValue([])
     listMessagesMock.mockResolvedValue([])
     const { container } = render(
-      <ChiefOfStaffChatBody active conversationIdOverride="conv" />,
+      <ChiefOfStaffChatBody
+        active
+        conversationIdOverride="conv"
+        {...(scope ? { scope } : {})}
+      />,
     )
     return container.firstElementChild as HTMLElement
   }
@@ -1981,8 +2412,7 @@ describe('<ChiefOfStaffChatBody> upload guard toast', () => {
       dragPayload([new File(['x'], name, { type: 'application/pdf' })]),
     )
 
-  it('shows the guard toast once after the first successful upload', async () => {
-    attachmentsOn = true
+  it('shows the Serve guard toast once after the first successful CoS upload, keyed serve-chat-attachments-guard', async () => {
     uploadAttachmentMock.mockResolvedValue({
       id: 'att-1',
       fileName: 'agenda.pdf',
@@ -1993,10 +2423,55 @@ describe('<ChiefOfStaffChatBody> upload guard toast', () => {
     const surface = renderBody()
 
     dropPdf(surface, 'agenda.pdf')
-    await waitFor(() => expect(toastMock).toHaveBeenCalledWith(GUARD_COPY))
+    await waitFor(() =>
+      expect(toastMock).toHaveBeenCalledWith(SERVE_GUARD_COPY),
+    )
     expect(trackEventMock).toHaveBeenCalledWith(
       EVENTS.ChiefOfStaff.UploadGuardShown,
-      {},
+      { scope: 'chief_of_staff' },
+    )
+    // The attach event itself (not just the guard toast) must carry the
+    // Serve scope too — a regression that hardcoded DocumentAttached's scope
+    // would otherwise pass this suite (ENG-11219).
+    expect(trackEventMock).toHaveBeenCalledWith(
+      EVENTS.ChiefOfStaff.DocumentAttached,
+      expect.objectContaining({ scope: 'chief_of_staff' }),
+    )
+    expect(window.localStorage.getItem('serve-chat-attachments-guard')).toBe(
+      '1',
+    )
+
+    dropPdf(surface, 'minutes.pdf')
+    await waitFor(() => expect(uploadAttachmentMock).toHaveBeenCalledTimes(2))
+    expect(toastMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the Win guard toast once after the first successful CM upload, keyed win-chat-attachments-guard', async () => {
+    uploadAttachmentMock.mockResolvedValue({
+      id: 'att-1',
+      fileName: 'agenda.pdf',
+      status: 'ready',
+      pageCount: null,
+      failureReason: null,
+    })
+    const surface = renderBody('campaign_assistant')
+
+    dropPdf(surface, 'agenda.pdf')
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith(WIN_GUARD_COPY))
+    expect(window.localStorage.getItem('win-chat-attachments-guard')).toBe('1')
+    expect(
+      window.localStorage.getItem('serve-chat-attachments-guard'),
+    ).toBeNull()
+    // The Campaign Manager mounts this same body under campaign_assistant, so
+    // the attach and guard events must carry that scope rather than the
+    // chief_of_staff default (ENG-11219).
+    expect(trackEventMock).toHaveBeenCalledWith(
+      EVENTS.ChiefOfStaff.DocumentAttached,
+      expect.objectContaining({ scope: 'campaign_assistant' }),
+    )
+    expect(trackEventMock).toHaveBeenCalledWith(
+      EVENTS.ChiefOfStaff.UploadGuardShown,
+      { scope: 'campaign_assistant' },
     )
 
     dropPdf(surface, 'minutes.pdf')
@@ -2005,7 +2480,6 @@ describe('<ChiefOfStaffChatBody> upload guard toast', () => {
   })
 
   it('does not show the guard toast when the upload fails', async () => {
-    attachmentsOn = true
     uploadAttachmentMock.mockRejectedValue(new Error('boom'))
     const surface = renderBody()
 
@@ -2015,7 +2489,245 @@ describe('<ChiefOfStaffChatBody> upload guard toast', () => {
     expect(toastMock).not.toHaveBeenCalled()
     expect(trackEventMock).not.toHaveBeenCalledWith(
       EVENTS.ChiefOfStaff.UploadGuardShown,
-      {},
+      { scope: 'chief_of_staff' },
+    )
+    // The failed-upload prompt event must still fire, carrying the Serve
+    // scope (ENG-11219).
+    await waitFor(() =>
+      expect(trackEventMock).toHaveBeenCalledWith(
+        EVENTS.ChiefOfStaff.SourceUnreachablePromptShown,
+        { promptContext: 'Upload failed', scope: 'chief_of_staff' },
+      ),
+    )
+  })
+
+  it('tags the source-unreachable prompt event with the campaign_assistant scope for a failed CM upload', async () => {
+    uploadAttachmentMock.mockRejectedValue(new Error('boom'))
+    const surface = renderBody('campaign_assistant')
+
+    dropPdf(surface, 'agenda.pdf')
+
+    await waitFor(() =>
+      expect(trackEventMock).toHaveBeenCalledWith(
+        EVENTS.ChiefOfStaff.SourceUnreachablePromptShown,
+        { promptContext: 'Upload failed', scope: 'campaign_assistant' },
+      ),
+    )
+  })
+})
+
+describe('<ChiefOfStaffChatBody> upload racing the status poll', () => {
+  it('shows one chip when the poll returns the row before the upload resolves', async () => {
+    listConversationsMock.mockResolvedValue([])
+    listMessagesMock.mockResolvedValue([])
+    const polled = vi.fn()
+    api.mock('GET /v1/chats/:conversationId/attachments', () => {
+      polled()
+      return {
+        status: 200,
+        data: {
+          attachments: [
+            {
+              id: 'att-1',
+              source: 'upload',
+              sourceUrl: null,
+              fileName: 'budget.pdf',
+              mimeType: 'application/pdf',
+              sizeBytes: 1,
+              pageCount: null,
+              status: 'ready',
+              failureReason: null,
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        },
+      }
+    })
+    let resolveUpload: (value: unknown) => void = () => undefined
+    uploadAttachmentMock.mockReturnValue(
+      new Promise((resolve) => {
+        resolveUpload = resolve
+      }),
+    )
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { container } = render(
+      <ChiefOfStaffChatBody active conversationIdOverride="conv" />,
+    )
+
+    fireEvent.drop(container.firstElementChild as HTMLElement, {
+      dataTransfer: {
+        types: ['Files'],
+        files: [new File(['x'], 'budget.pdf', { type: 'application/pdf' })],
+      },
+    })
+    await act(() => vi.advanceTimersByTimeAsync(3_000))
+    await waitFor(() => expect(polled).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: 'Remove budget.pdf' }),
+      ).toHaveLength(2),
+    )
+
+    resolveUpload({
+      id: 'att-1',
+      fileName: 'budget.pdf',
+      status: 'ready',
+      pageCount: null,
+      failureReason: null,
+    })
+    // With every row ready the poll stops, so a duplicate would stay put.
+    await act(() => vi.advanceTimersByTimeAsync(3_500))
+    expect(
+      screen.getAllByRole('button', { name: 'Remove budget.pdf' }),
+    ).toHaveLength(1)
+  }, 15_000)
+})
+
+describe('<ChiefOfStaffChatBody> link attachments', () => {
+  const renderBody = (scope?: 'chief_of_staff' | 'campaign_assistant') => {
+    listConversationsMock.mockResolvedValue([])
+    listMessagesMock.mockResolvedValue([])
+    render(
+      <ChiefOfStaffChatBody
+        active
+        conversationIdOverride="conv"
+        {...(scope ? { scope } : {})}
+      />,
+    )
+  }
+
+  const pasteLink = async (url: string): Promise<void> => {
+    const input = await screen.findByLabelText(/ask a question/i)
+    fireEvent.paste(input, { clipboardData: { getData: () => url } })
+  }
+
+  it('fires LinkSubmitted with the chief_of_staff scope on a successful link attach', async () => {
+    linkAttachmentMock.mockResolvedValue({
+      ok: true,
+      attachment: {
+        id: 'link-1',
+        fileName: 'https://example.com/agenda.pdf',
+        status: 'ready',
+        pageCount: null,
+        failureReason: null,
+      },
+    })
+    renderBody()
+
+    await pasteLink('see https://example.com/agenda.pdf for details')
+
+    await waitFor(() =>
+      expect(linkAttachmentMock).toHaveBeenCalledWith(
+        'conv',
+        'https://example.com/agenda.pdf',
+      ),
+    )
+    expect(trackEventMock).toHaveBeenCalledWith(
+      EVENTS.ChiefOfStaff.LinkSubmitted,
+      {
+        linkHost: 'example.com',
+        fetchSucceeded: true,
+        scope: 'chief_of_staff',
+      },
+    )
+  })
+
+  it('fires LinkFetchFailed with the campaign_assistant scope when the server reports a fetch error', async () => {
+    linkAttachmentMock.mockResolvedValue({ ok: false, error: 'unreachable' })
+    renderBody('campaign_assistant')
+
+    await pasteLink('see https://example.org/minutes.pdf for details')
+
+    await waitFor(() =>
+      expect(trackEventMock).toHaveBeenCalledWith(
+        EVENTS.ChiefOfStaff.LinkFetchFailed,
+        {
+          linkHost: 'example.org',
+          failureReason: 'unreachable',
+          scope: 'campaign_assistant',
+        },
+      ),
+    )
+  })
+
+  it('fires LinkFetchFailed with the campaign_assistant scope when the link attach throws', async () => {
+    linkAttachmentMock.mockRejectedValue(new Error('network down'))
+    renderBody('campaign_assistant')
+
+    await pasteLink('see https://example.net/report.pdf for details')
+
+    await waitFor(() =>
+      expect(trackEventMock).toHaveBeenCalledWith(
+        EVENTS.ChiefOfStaff.LinkFetchFailed,
+        {
+          linkHost: 'example.net',
+          failureReason: 'network_error',
+          scope: 'campaign_assistant',
+        },
+      ),
+    )
+  })
+
+  it('fires LinkSubmitted with the campaign_assistant scope on a successful link attach', async () => {
+    linkAttachmentMock.mockResolvedValue({
+      ok: true,
+      attachment: {
+        id: 'link-2',
+        fileName: 'https://example.com/flyer.pdf',
+        status: 'ready',
+        pageCount: null,
+        failureReason: null,
+      },
+    })
+    renderBody('campaign_assistant')
+
+    await pasteLink('see https://example.com/flyer.pdf for details')
+
+    await waitFor(() =>
+      expect(trackEventMock).toHaveBeenCalledWith(
+        EVENTS.ChiefOfStaff.LinkSubmitted,
+        {
+          linkHost: 'example.com',
+          fetchSucceeded: true,
+          scope: 'campaign_assistant',
+        },
+      ),
+    )
+  })
+
+  it('fires LinkFetchFailed with the chief_of_staff scope when the server reports a fetch error', async () => {
+    linkAttachmentMock.mockResolvedValue({ ok: false, error: 'unreachable' })
+    renderBody()
+
+    await pasteLink('see https://example.org/budget.pdf for details')
+
+    await waitFor(() =>
+      expect(trackEventMock).toHaveBeenCalledWith(
+        EVENTS.ChiefOfStaff.LinkFetchFailed,
+        {
+          linkHost: 'example.org',
+          failureReason: 'unreachable',
+          scope: 'chief_of_staff',
+        },
+      ),
+    )
+  })
+
+  it('fires LinkFetchFailed with the chief_of_staff scope when the link attach throws', async () => {
+    linkAttachmentMock.mockRejectedValue(new Error('network down'))
+    renderBody()
+
+    await pasteLink('see https://example.net/contract.pdf for details')
+
+    await waitFor(() =>
+      expect(trackEventMock).toHaveBeenCalledWith(
+        EVENTS.ChiefOfStaff.LinkFetchFailed,
+        {
+          linkHost: 'example.net',
+          failureReason: 'network_error',
+          scope: 'chief_of_staff',
+        },
+      ),
     )
   })
 })
@@ -2259,6 +2971,141 @@ describe('<ChiefOfStaffChatBody> widgets', () => {
     expect(screen.queryByText('compose_handoff')).not.toBeInTheDocument()
   })
 
+  // This body is shared by Serve's Chief of Staff and Win's Campaign
+  // Manager, so the handoff routes on the payload's own channel rather than
+  // which surface mounted it.
+  describe('compose_handoff routing', () => {
+    beforeEach(() => {
+      vi.mocked(router.push!).mockClear()
+    })
+
+    afterEach(() => {
+      sessionStorage.clear()
+    })
+
+    it('routes a win_social handoff to the Win hub with the nonce', async () => {
+      const user = userEvent.setup()
+      listMessagesMock.mockResolvedValue([
+        msg('assistant', 'Here is a draft.', {
+          segments: [
+            { kind: 'text', text: 'Here is a draft.' },
+            {
+              kind: 'tool',
+              toolName: 'compose_handoff',
+              payload: {
+                channel: 'win_social',
+                draftText: 'The pothole crew starts Monday.',
+              },
+            },
+          ],
+        }),
+      ])
+
+      render(<ChiefOfStaffChatBody active conversationIdOverride="conv_win" />)
+      await user.click(
+        await screen.findByRole('button', { name: 'Continue in compose' }),
+      )
+
+      expect(router.push).toHaveBeenCalledTimes(1)
+      const destination = vi.mocked(router.push!).mock.calls[0]?.[0] as string
+      expect(destination).toMatch(
+        /^\/dashboard\/outreach\?compose=social&source=campaign_manager&handoff=.+$/,
+      )
+      const nonce = destination.split('handoff=')[1]
+      expect(sessionStorage.getItem(`cos-handoff-${nonce}`)).toBe(
+        JSON.stringify({
+          channel: 'win_social',
+          draftText: 'The pothole crew starts Monday.',
+        }),
+      )
+    })
+
+    it('still routes a serve_social handoff to the Serve hub', async () => {
+      const user = userEvent.setup()
+      listMessagesMock.mockResolvedValue([
+        msg('assistant', 'Here is a draft.', {
+          segments: [
+            { kind: 'text', text: 'Here is a draft.' },
+            { kind: 'tool', toolName: 'compose_handoff', payload: HANDOFF },
+          ],
+        }),
+      ])
+
+      render(
+        <ChiefOfStaffChatBody active conversationIdOverride="conv_serve" />,
+      )
+      await user.click(
+        await screen.findByRole('button', { name: 'Continue in compose' }),
+      )
+
+      expect(router.push).toHaveBeenCalledTimes(1)
+      const destination = vi.mocked(router.push!).mock.calls[0]?.[0] as string
+      expect(destination).toMatch(
+        /^\/dashboard\/constituent-outreach\?compose=social&handoff=.+$/,
+      )
+    })
+
+    // ENG-11219: the handoff event is one event shared by both products, so
+    // ComposeHandoffOpened must carry the mounting surface's scope rather than
+    // being inferred from the payload's own channel.
+    it('fires ComposeHandoffOpened with scope campaign_assistant for the Campaign Manager', async () => {
+      const user = userEvent.setup()
+      listMessagesMock.mockResolvedValue([
+        msg('assistant', 'Here is a draft.', {
+          segments: [
+            {
+              kind: 'tool',
+              toolName: 'compose_handoff',
+              payload: {
+                channel: 'win_social',
+                draftText: 'The pothole crew starts Monday.',
+              },
+            },
+          ],
+        }),
+      ])
+
+      render(
+        <ChiefOfStaffChatBody
+          active
+          conversationIdOverride="conv_win_scope"
+          scope="campaign_assistant"
+        />,
+      )
+      await user.click(
+        await screen.findByRole('button', { name: 'Continue in compose' }),
+      )
+
+      expect(trackEventMock).toHaveBeenCalledWith(
+        EVENTS.ChiefOfStaff.ComposeHandoffOpened,
+        expect.objectContaining({ scope: 'campaign_assistant' }),
+      )
+    })
+
+    it('fires ComposeHandoffOpened with scope chief_of_staff for the chief of staff', async () => {
+      const user = userEvent.setup()
+      listMessagesMock.mockResolvedValue([
+        msg('assistant', 'Here is a draft.', {
+          segments: [
+            { kind: 'tool', toolName: 'compose_handoff', payload: HANDOFF },
+          ],
+        }),
+      ])
+
+      render(
+        <ChiefOfStaffChatBody active conversationIdOverride="conv_cos_scope" />,
+      )
+      await user.click(
+        await screen.findByRole('button', { name: 'Continue in compose' }),
+      )
+
+      expect(trackEventMock).toHaveBeenCalledWith(
+        EVENTS.ChiefOfStaff.ComposeHandoffOpened,
+        expect.objectContaining({ scope: 'chief_of_staff' }),
+      )
+    })
+  })
+
   it('reloads an answered question with its answer checked', async () => {
     listMessagesMock.mockResolvedValue([
       msg('assistant', '', {
@@ -2308,5 +3155,282 @@ describe('<ChiefOfStaffChatBody> widgets', () => {
       conversationId: 'conv',
       content: 'Main Street',
     })
+  })
+})
+
+describe('the managed civic panel explainer', () => {
+  const EXPLAINER = 'GoodParty builds your civic panel for you.'
+  const explainerTurn = () => [
+    msg('user', START_MANAGED_CIVIC_PANEL_MESSAGE),
+    msg('assistant', EXPLAINER, {
+      id: 'a1',
+      segments: [
+        { kind: 'text', text: EXPLAINER },
+        {
+          kind: 'tool',
+          toolName: 'offer_managed_panel_invite',
+          toolCallId: 'tc-offer',
+          payload: {},
+        },
+      ],
+    }),
+  ]
+  const streamExplainer = () =>
+    streamMessageMock.mockReturnValue(
+      makeStream([
+        { type: 'text', delta: EXPLAINER },
+        {
+          type: 'tool_call',
+          toolName: 'offer_managed_panel_invite',
+          toolCallId: 'tc-offer',
+          args: {},
+        },
+        { type: 'done', assistantMessageId: 'a1' },
+      ]),
+    )
+  const managedEvents = (event: string) =>
+    trackEventMock.mock.calls.filter(([name]) => name === event)
+
+  it('records the explainer from the home card, and how it was answered', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    listConversationsMock.mockResolvedValue([])
+    createMock.mockResolvedValue({ conversationId: 'conv_m' })
+    streamExplainer()
+    listMessagesMock.mockResolvedValue(explainerTurn())
+
+    render(
+      <ChiefOfStaffChatBody
+        active
+        pendingKickoff={START_MANAGED_CIVIC_PANEL_MESSAGE}
+        hiddenMessageContents={[START_MANAGED_CIVIC_PANEL_MESSAGE]}
+      />,
+    )
+
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('radio', { name: SHOW_MANAGED_CIVIC_PANEL_INVITE }),
+      ).toBeEnabled(),
+    )
+    expect(
+      managedEvents(EVENTS.Contacts.CivicPanelManagedInviteValuePropViewed),
+    ).toEqual([
+      [
+        EVENTS.Contacts.CivicPanelManagedInviteValuePropViewed,
+        { source: 'home_card' },
+      ],
+    ])
+    // The offer's own options stand alone, with no starters under them.
+    expect(
+      screen.queryByRole('button', { name: "What's most urgent this week?" }),
+    ).toBeNull()
+
+    streamMessageMock.mockReturnValue(
+      makeStream([
+        { type: 'text', delta: 'Here is the invite.' },
+        { type: 'done', assistantMessageId: 'a2' },
+      ]),
+    )
+    await user.click(
+      screen.getByRole('radio', { name: SHOW_MANAGED_CIVIC_PANEL_INVITE }),
+    )
+
+    await waitFor(() =>
+      expect(
+        managedEvents(
+          EVENTS.Contacts.CivicPanelManagedInviteValuePropCompleted,
+        ),
+      ).toEqual([
+        [
+          EVENTS.Contacts.CivicPanelManagedInviteValuePropCompleted,
+          { choice: 'show_invite' },
+        ],
+      ]),
+    )
+  })
+
+  it('hides the starters under a reloaded offer still waiting on an answer', async () => {
+    listMessagesMock.mockResolvedValue(explainerTurn())
+
+    render(
+      <ChiefOfStaffChatBody
+        active
+        conversationIdOverride="conv_m"
+        hiddenMessageContents={[START_MANAGED_CIVIC_PANEL_MESSAGE]}
+        showSuggestionsWithGreeting
+      />,
+    )
+
+    await screen.findByRole('radio', { name: SHOW_MANAGED_CIVIC_PANEL_INVITE })
+    expect(
+      screen.queryByRole('button', { name: "What's most urgent this week?" }),
+    ).toBeNull()
+  })
+
+  it('records a typed answer to the offer as their own words', async () => {
+    const user = userEvent.setup()
+    listMessagesMock.mockResolvedValue(explainerTurn())
+    streamMessageMock.mockReturnValue(
+      makeStream([
+        { type: 'text', delta: 'Sure.' },
+        { type: 'done', assistantMessageId: 'a2' },
+      ]),
+    )
+
+    render(
+      <ChiefOfStaffChatBody
+        active
+        conversationIdOverride="conv_m"
+        hiddenMessageContents={[START_MANAGED_CIVIC_PANEL_MESSAGE]}
+      />,
+    )
+
+    await screen.findByRole('radio', { name: SHOW_MANAGED_CIVIC_PANEL_INVITE })
+    await user.type(screen.getByRole('textbox'), 'Who gets texted?{Enter}')
+
+    await waitFor(() =>
+      expect(
+        managedEvents(
+          EVENTS.Contacts.CivicPanelManagedInviteValuePropCompleted,
+        ),
+      ).toEqual([
+        [
+          EVENTS.Contacts.CivicPanelManagedInviteValuePropCompleted,
+          { choice: 'wrote_own' },
+        ],
+      ]),
+    )
+  })
+
+  it('completes each offer once: the first, then the follow-up after How does it work?', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const howItWorks = 'How does it work?'
+    const followUp = [
+      ...explainerTurn(),
+      msg('user', howItWorks),
+      msg('assistant', 'Anyone who replies JOIN takes a seat.', {
+        id: 'a2',
+        segments: [
+          { kind: 'text', text: 'Anyone who replies JOIN takes a seat.' },
+          {
+            kind: 'tool',
+            toolName: 'offer_managed_panel_invite',
+            toolCallId: 'tc-offer-2',
+            payload: { afterHowItWorks: true },
+          },
+        ],
+      }),
+    ]
+    const shown = [
+      ...followUp,
+      msg('user', SHOW_MANAGED_CIVIC_PANEL_INVITE),
+      msg('assistant', 'Here is the invite.', { id: 'a3' }),
+    ]
+    const after = [
+      ...shown,
+      msg('user', 'Thanks'),
+      msg('assistant', 'Any time.', { id: 'a4' }),
+    ]
+    listMessagesMock.mockResolvedValueOnce(explainerTurn())
+    const reply = (text: string, id: string) =>
+      makeStream([
+        { type: 'text', delta: text },
+        { type: 'done', assistantMessageId: id },
+      ])
+    const completed = () =>
+      managedEvents(
+        EVENTS.Contacts.CivicPanelManagedInviteValuePropCompleted,
+      ).map(([, properties]) => properties)
+
+    render(
+      <ChiefOfStaffChatBody
+        active
+        conversationIdOverride="conv_m"
+        hiddenMessageContents={[START_MANAGED_CIVIC_PANEL_MESSAGE]}
+      />,
+    )
+
+    await screen.findByRole('radio', { name: howItWorks })
+    streamMessageMock.mockReturnValueOnce(
+      reply('Anyone who replies JOIN takes a seat.', 'a2'),
+    )
+    listMessagesMock.mockResolvedValue(followUp)
+    await user.click(screen.getByRole('radio', { name: howItWorks }))
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    // The follow-up offer is the last Review the invite, and the only one
+    // still open.
+    const lastShow = () =>
+      screen
+        .getAllByRole('radio', { name: SHOW_MANAGED_CIVIC_PANEL_INVITE })
+        .at(-1)!
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('radio', { name: SHOW_MANAGED_CIVIC_PANEL_INVITE }),
+      ).toHaveLength(2),
+    )
+    await waitFor(() => expect(lastShow()).toBeEnabled())
+
+    streamMessageMock.mockReturnValueOnce(reply('Here is the invite.', 'a3'))
+    listMessagesMock.mockResolvedValue(shown)
+    await user.click(lastShow())
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    await screen.findByText('Here is the invite.')
+
+    streamMessageMock.mockReturnValueOnce(reply('Any time.', 'a4'))
+    listMessagesMock.mockResolvedValue(after)
+    await user.type(screen.getByRole('textbox'), 'Thanks{Enter}')
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    await screen.findByText('Any time.')
+
+    expect(completed()).toEqual([
+      { choice: 'how_it_works' },
+      { choice: 'show_invite' },
+    ])
+  })
+
+  it('records the next steps picked under the intro, and where the explainer came from', async () => {
+    const user = userEvent.setup()
+    listConversationsMock.mockResolvedValue([])
+    markIntroSeen()
+    createMock.mockResolvedValue({ conversationId: 'conv_m' })
+    streamExplainer()
+    listMessagesMock.mockResolvedValue(explainerTurn())
+
+    render(
+      <ChiefOfStaffChatBody
+        active
+        hiddenMessageContents={[START_MANAGED_CIVIC_PANEL_MESSAGE]}
+        suggestions={buildChiefOfStaffNextSteps({
+          panelsEnabled: true,
+          managedSetUp: false,
+        })}
+      />,
+    )
+
+    await user.click(
+      await screen.findByRole('checkbox', { name: /Build my civic panel/ }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Start' }))
+
+    await waitFor(() =>
+      expect(
+        managedEvents(EVENTS.Contacts.CivicPanelManagedInviteValuePropViewed),
+      ).toEqual([
+        [
+          EVENTS.Contacts.CivicPanelManagedInviteValuePropViewed,
+          { source: 'intro_next_step' },
+        ],
+      ]),
+    )
+    expect(
+      managedEvents(EVENTS.ChiefOfStaff.IntroductoryNextStepPicked),
+    ).toEqual([
+      [
+        EVENTS.ChiefOfStaff.IntroductoryNextStepPicked,
+        { nextStep: 'managed_civic_panel' },
+      ],
+    ])
   })
 })

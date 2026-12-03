@@ -1,0 +1,215 @@
+name: Analytics guard
+
+# Keep the existing required guard until the default-branch intent check is verified.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: analytics-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # block | warn | off
+  GOVERNANCE_GUARD_MODE: block
+  # Who is cc'd on the PR comment when the guard itself errors.
+  GOVERNANCE_GUARD_ALERT: '@datawithtristan'
+
+jobs:
+  test:
+    name: Analytics Governance Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for Analytics Governance Changes
+        id: changes
+        run: |
+          if ! git diff --quiet HEAD^1 HEAD -- 'scripts/analytics-event-diff*' scripts/analytics-governance docs/analytics-intents packages/runbooks/scripts/python/monitored_events.yaml packages/runbooks/scripts/python/instrumentation_data/sem package.json package-lock.json .nvmrc .claude/hooks/analytics-guard-check.sh .github/workflows/analytics-guard.yml .github/workflows/analytics-guard-target.yml .github/workflows/analytics-approval.yml .github/workflows/analytics-approval-target.yml; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.changes.outputs.run == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Run Analytics Governance Tests
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          npm ci --workspaces=false --ignore-scripts
+          npm run test:analytics-governance
+
+  runbooks-tests:
+    name: Runbooks Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for Runbooks Changes
+        id: changes
+        run: |
+          if ! git diff --quiet HEAD^1 HEAD -- packages/runbooks/scripts/python packages/runbooks/surfaces packages/gp-api/src/chats/general/product-knowledge/productMap.ts; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+        if: steps.changes.outputs.run == 'true'
+        with:
+          version: latest
+      - name: Run Tests
+        if: steps.changes.outputs.run == 'true'
+        working-directory: packages/runbooks/scripts/python
+        env:
+          SEM_ANCHORS_NO_GH: '1'
+        run: uv run --frozen pytest -q
+
+  guard:
+    name: Analytics Guard
+    needs: [test, runbooks-tests]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: env.GOVERNANCE_GUARD_MODE != 'off'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Run the Guard
+        id: guard
+        if: env.GOVERNANCE_GUARD_MODE != 'off'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          if git cat-file -e "$BASE_SHA:scripts/analytics-governance/governance-guard.ts"; then
+            git worktree add --detach "$RUNNER_TEMP/analytics-guard" "$BASE_SHA"
+            cd "$RUNNER_TEMP/analytics-guard"
+          fi
+          npm ci --workspaces=false --ignore-scripts
+          # Only the guard that will actually run can be asked for a trusted policy base,
+          # and this greps the same file the next line executes: the base branch's copy
+          # when it has one, otherwise the PR's own. The PR that adds the flag to a base
+          # branch that lacks it would otherwise fail on an argument the old guard rejects.
+          policy=()
+          if grep -q -e '--policy-base' scripts/analytics-governance/governance-guard.ts; then
+            policy=(--policy-base "$BASE_SHA")
+          fi
+          code=0
+          npx --no-install tsx scripts/analytics-governance/governance-guard.ts check --base "$base" --head "$HEAD_SHA" \
+            "${policy[@]}" \
+            --markdown "$RUNNER_TEMP/guard.md" --summary "$RUNNER_TEMP/guard-full.md" \
+            --json "$RUNNER_TEMP/guard.json" || code=$?
+          # Normalise. Only 0 (clean) and a 2 that guard.json itself confirms as a real
+          # block are trusted. An argument or runtime error without a report is not a
+          # clean check or an analytics finding.
+          if [ "$code" = "2" ] && ! jq -e '.status == "block"' "$RUNNER_TEMP/guard.json" > /dev/null 2>&1; then
+            code=1
+          elif [ "$code" = "0" ] && [ ! -f "$RUNNER_TEMP/guard.md" ]; then
+            code=1
+          elif [ "$code" != "0" ] && [ "$code" != "2" ]; then
+            code=1
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          # The summary always gets the full report (the comment is capped) or the error,
+          # so the result is readable even when the comment could not be posted.
+          if [ -f "$RUNNER_TEMP/guard-full.md" ]; then
+            cat "$RUNNER_TEMP/guard-full.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            # shellcheck disable=SC2016 # literal markdown backticks, not an expansion
+            printf '### Analytics guard\n\nThe guard could not run, so nothing was checked.\n\n```\n%s\n```\n' \
+              "$(jq -r '.error // "unknown"' "$RUNNER_TEMP/guard.json" 2>/dev/null || echo unknown)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Post or update the guard comment
+        if: env.GOVERNANCE_GUARD_MODE != 'off'
+        # Never fails the job: a comment is a courtesy, not the check. The Verdict step
+        # below is the only place a decision gets made.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          code='${{ steps.guard.outputs.code }}'
+          body="$RUNNER_TEMP/comment.md"
+          if [ "$code" = "0" ]; then
+            cp "$RUNNER_TEMP/guard.md" "$body" || echo "::warning::could not read guard.md for a clean result"
+          elif [ "$code" = "2" ]; then
+            cp "$RUNNER_TEMP/guard.md" "$body" || echo "::warning::could not read guard.md for a blocking result"
+            if [ "$GOVERNANCE_GUARD_MODE" != "block" ]; then
+              sed -i 's/^\*\*Blocks merge\*\*$/**Would block merge (shadow mode, not enforced yet)**/' "$body" \
+                || echo "::warning::could not rewrite the shadow-mode line"
+            fi
+          else
+            # shellcheck disable=SC2016 # literal markdown backticks, not an expansion
+            printf '<!-- analytics-guard -->\n### Analytics guard\n\nThe guard could not run on this PR. See the required check for details. %s\n\n```\n%s\n```\n' \
+              "${GOVERNANCE_GUARD_ALERT:+cc $GOVERNANCE_GUARD_ALERT}" "$(jq -r '.error // "unknown"' "$RUNNER_TEMP/guard.json" 2>/dev/null || echo unknown)" > "$body"
+          fi
+          existing=$(gh api "repos/${{ github.repository }}/issues/$PR/comments" --paginate \
+            --jq '[.[] | select(.body | startswith("<!-- analytics-guard -->"))][0].id // empty' 2>/dev/null | head -1)
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$existing" -F body=@"$body" > /dev/null \
+              || echo "::warning::could not update the existing analytics guard comment"
+          elif [ "$code" != "0" ] || grep -q '^\*\*Warnings\*\*' "$body" 2>/dev/null; then
+            gh pr comment "$PR" --body-file "$body" || echo "::warning::could not post the analytics guard comment"
+          fi
+
+      - name: Analytics guard is off
+        if: env.GOVERNANCE_GUARD_MODE == 'off'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          echo "::warning::Analytics guard is OFF (GOVERNANCE_GUARD_MODE=off); nothing was checked."
+          body="$RUNNER_TEMP/off.md"
+          # shellcheck disable=SC2016 # literal markdown backticks, not an expansion
+          printf '<!-- analytics-guard -->\n### Analytics guard\n\nThe guard is turned off for this PR (`GOVERNANCE_GUARD_MODE=off`). Nothing was checked.\n' > "$body"
+          existing=$(gh api "repos/${{ github.repository }}/issues/$PR/comments" --paginate \
+            --jq '[.[] | select(.body | startswith("<!-- analytics-guard -->"))][0].id // empty' 2>/dev/null | head -1)
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$existing" -F body=@"$body" > /dev/null \
+              || echo "::warning::could not update the existing analytics guard comment"
+          fi
+
+      - name: Verdict
+        if: ${{ !cancelled() && env.GOVERNANCE_GUARD_MODE != 'off' }}
+        run: |
+          code='${{ steps.guard.outputs.code }}'
+          case "$code" in
+            0) echo "Analytics guard: clean." ;;
+            2) if [ "$GOVERNANCE_GUARD_MODE" = "block" ]; then
+                 echo "::error::Analytics guard found blocking problems. The PR comment (or this job's summary) says exactly what to add."
+                 exit 1
+               fi
+               echo "::warning::Analytics guard would block this PR (shadow mode)." ;;
+            *) echo "::error::Analytics guard could not run (see the job summary)."; exit 1 ;;
+          esac
+
+      - name: Check Test Results
+        if: ${{ !cancelled() && (needs.test.result != 'success' || needs.runbooks-tests.result != 'success') }}
+        run: |
+          echo '::error::The Analytics Governance Tests or Runbooks Tests job did not pass.'
+          exit 1

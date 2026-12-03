@@ -36,6 +36,13 @@ const manyOptions = (count: number) =>
   )
 
 describe('PrecinctFilter', () => {
+  it('explains precincts without election words on Serve', () => {
+    renderFilter([option('Laramie', '12')], { isServe: true })
+
+    expect(screen.getByText(/leave out constituents/)).toBeInTheDocument()
+    expect(screen.queryByText(/election|voters/)).not.toBeInTheDocument()
+  })
+
   it('labels a pill with its county so a repeated precinct name is distinguishable', () => {
     renderFilter([
       option('GLOUCESTER', 'MONROE TWP 1-07'),
@@ -172,6 +179,24 @@ describe('PrecinctFilter', () => {
     expect(screen.getByText(/couldn’t load precincts/)).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Try again' }),
+    ).toBeInTheDocument()
+  })
+})
+
+describe('PrecinctFilter precinct-vs-city hint', () => {
+  it('explains that precincts do not always follow city lines', () => {
+    render(
+      <PrecinctFilter
+        options={[{ county: 'LOS ANGELES', precinct: 'Cerritos', voters: 10 }]}
+        selected={[]}
+        onChange={vi.fn()}
+        isLoading={false}
+        isError={false}
+        onRetry={vi.fn()}
+      />,
+    )
+    expect(
+      screen.getByText(/don’t always follow city lines/),
     ).toBeInTheDocument()
   })
 })

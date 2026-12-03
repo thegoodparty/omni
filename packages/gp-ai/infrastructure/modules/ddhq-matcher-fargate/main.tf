@@ -29,10 +29,16 @@ variable "failure_notification_email" {
   default     = ""
 }
 
-variable "shared_slack_notifier_lambda_arn" {
-  description = "ARN of the shared Slack notifier Lambda function (leave empty to disable Slack notifications)"
+variable "swarm_alert_forwarder_lambda_arn" {
+  description = "ARN of the swarm alert forwarder Lambda to subscribe to the failure topic (empty disables swarm alerts)"
   type        = string
   default     = ""
+}
+
+variable "enable_swarm_alert_forwarder" {
+  description = "Whether to subscribe the forwarder to the failure topic. A count can only depend on plan-time-known values, and this ARN is a computed attribute of a Lambda in the same apply, so the gate is this boolean rather than the ARN itself."
+  type        = bool
+  default     = false
 }
 
 variable "task_cpu" {
@@ -193,7 +199,7 @@ resource "aws_iam_role_policy" "task_execution_secrets_access" {
         Action = [
           "secretsmanager:GetSecretValue"
         ]
-        Resource = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}-??????"
+        Resource = "arn:aws:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}-??????"
       }
     ]
   })
@@ -289,7 +295,7 @@ resource "aws_ecs_task_definition" "matcher" {
         logDriver = "awslogs"
         options = {
           "awslogs-group"         = aws_cloudwatch_log_group.matcher.name
-          "awslogs-region"        = data.aws_region.current.name
+          "awslogs-region"        = data.aws_region.current.region
           "awslogs-stream-prefix" = "ecs"
         }
       }
@@ -297,31 +303,31 @@ resource "aws_ecs_task_definition" "matcher" {
       secrets = [
         {
           name      = "GEMINI_API_KEY"
-          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:GEMINI_API_KEY::"
+          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:GEMINI_API_KEY::"
         },
         {
           name      = "DATABRICKS_API_KEY"
-          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:DATABRICKS_API_KEY::"
+          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:DATABRICKS_API_KEY::"
         },
         {
           name      = "DATABRICKS_SERVER_HOSTNAME"
-          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:DATABRICKS_SERVER_HOSTNAME::"
+          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:DATABRICKS_SERVER_HOSTNAME::"
         },
         {
           name      = "DATABRICKS_HTTP_PATH"
-          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:DATABRICKS_HTTP_PATH::"
+          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:DATABRICKS_HTTP_PATH::"
         },
         {
           name      = "DATABRICKS_CATALOG"
-          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:DATABRICKS_CATALOG::"
+          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:DATABRICKS_CATALOG::"
         },
         {
           name      = "DATABRICKS_SCHEMA"
-          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:DATABRICKS_SCHEMA::"
+          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:DATABRICKS_SCHEMA::"
         },
         {
           name      = "BRAINTRUST_API_KEY"
-          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:BRAINTRUST_API_KEY::"
+          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:BRAINTRUST_API_KEY::"
         }
       ]
 
@@ -549,7 +555,7 @@ resource "aws_cloudwatch_event_target" "send_to_sns" {
   "stoppedReason": <stoppedReason>,
   "exitCode": <exitCode>,
   "time": <time>,
-  "logs": "https://console.aws.amazon.com/cloudwatch/home?region=${data.aws_region.current.name}#logsV2:log-groups/log-group/$252Fecs$252Fddhq-matcher-${var.environment}",
+  "logs": "https://console.aws.amazon.com/cloudwatch/home?region=${data.aws_region.current.region}#logsV2:log-groups/log-group/$252Fecs$252Fddhq-matcher-${var.environment}",
   "s3_bucket": "${aws_s3_bucket.matcher_output.id}",
   "description": "DDHQ Matcher pipeline failed during execution. Check CloudWatch logs for detailed error information."
 }
@@ -575,18 +581,18 @@ resource "aws_sns_topic_policy" "matcher_failures" {
   })
 }
 
-resource "aws_sns_topic_subscription" "shared_slack_notifier" {
-  count     = var.shared_slack_notifier_lambda_arn != "" ? 1 : 0
+resource "aws_sns_topic_subscription" "swarm_alert_forwarder" {
+  count     = var.enable_swarm_alert_forwarder ? 1 : 0
   topic_arn = aws_sns_topic.matcher_failures.arn
   protocol  = "lambda"
-  endpoint  = var.shared_slack_notifier_lambda_arn
+  endpoint  = var.swarm_alert_forwarder_lambda_arn
 }
 
-resource "aws_lambda_permission" "allow_sns_invoke_slack" {
-  count         = var.shared_slack_notifier_lambda_arn != "" ? 1 : 0
+resource "aws_lambda_permission" "allow_sns_invoke_swarm_forwarder" {
+  count         = var.enable_swarm_alert_forwarder ? 1 : 0
   statement_id  = "AllowSNSInvokeFromMatcherFailures-${var.environment}"
   action        = "lambda:InvokeFunction"
-  function_name = var.shared_slack_notifier_lambda_arn
+  function_name = var.swarm_alert_forwarder_lambda_arn
   principal     = "sns.amazonaws.com"
   source_arn    = aws_sns_topic.matcher_failures.arn
 }
@@ -594,4 +600,25 @@ resource "aws_lambda_permission" "allow_sns_invoke_slack" {
 output "sns_topic_arn" {
   value       = aws_sns_topic.matcher_failures.arn
   description = "SNS topic for matcher failure notifications"
+}
+
+# Slack used to be the destination for these failures; the swarm triages them as
+# bugs now. The release train refuses any plan that deletes, so the old
+# subscription and its invoke permission are forgotten here rather than removed:
+# they stay in AWS, still delivering to shared-slack-notifier, until an operator
+# deletes them by hand.
+removed {
+  from = aws_sns_topic_subscription.shared_slack_notifier
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_lambda_permission.allow_sns_invoke_slack
+
+  lifecycle {
+    destroy = false
+  }
 }

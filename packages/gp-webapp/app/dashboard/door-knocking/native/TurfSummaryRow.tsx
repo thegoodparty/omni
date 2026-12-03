@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import type { DoorKnockingTurf } from '@goodparty_org/contracts'
 import { Button } from '@styleguide'
 import { TurfAssigneeMenu } from 'app/dashboard/outreach/v2/TurfAssigneeMenu'
+import { WhatWeHeardLink } from 'app/dashboard/issue-capture/WhatWeHeardLink'
 import { MarkDoneDialog, type MarkDoneTarget } from './MarkDoneDialog'
 import { TurfSummaryCard } from './TurfSummaryCard'
 import { turfStage, turfStatusLabel, useTurfLifecycle } from './turfLifecycle'
@@ -13,13 +14,12 @@ import { turfStage, turfStatusLabel, useTurfLifecycle } from './turfLifecycle'
 // differs.** `TurfSummaryCard` under it is the shape — the dot, the counts,
 // the bar, the washed footer — and this is the BEHAVIOUR: who walks the
 // turf, and marking it done behind its confirm. The split matters because
-// the card stays renderable with no providers (which is what makes its
-// Storybook worth having), while this one reads the organization, fires a
+// the card stays renderable with no providers, while this one reads the organization, fires a
 // query and owns a mutation.
 //
 // It exists because the success screen was built by passing slots to the
 // card and quietly passed the wrong ones — no assignee control, an invented
-// text label where the drawer has Mark as done. Two surfaces composing the
+// text label where the drawer has Mark done. Two surfaces composing the
 // same parts by hand is not a shared component, and a screenshot comparison
 // is a poor way to find out.
 type Props = {
@@ -82,13 +82,22 @@ export const TurfSummaryRow = ({
             </span>
           )
         }
+        // On a finished turf too: Done is when the summary runs, so that is
+        // when the report has the most to say.
+        heard={
+          <WhatWeHeardLink
+            outreachId={turf.outreachId}
+            isServe={isServe}
+            className="border-t border-border pt-2"
+          />
+        }
         footer={
           active ? (
             <>
+              {action}
               {/* The quieter of the two: it ends the turf, so it is a text
-                  button beside the filled one rather than competing with
-                  it. Both `size="small"` and neither restyled — the row's
-                  `justify-between` is what positions them. */}
+                  button to the right of the filled one rather than competing
+                  with it. Both `size="small"` and neither restyled. */}
               <Button
                 type="button"
                 variant="ghost"
@@ -104,9 +113,8 @@ export const TurfSummaryRow = ({
                   openConfirm(true)
                 }}
               >
-                Mark as done
+                Mark done
               </Button>
-              {action}
             </>
           ) : null
         }

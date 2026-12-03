@@ -27,7 +27,7 @@ const GIVE_UP_CONTEXT: OfficePickerGiveUpContext = {
 }
 
 // PathToVictoryStep reads the org's resolved district so it can skip a stats fetch
-// that could only 400 (and skip the Sentry report for that expected state).
+// that could only 400 (and skip the error report for that expected state).
 // useOrganization throws outside its provider, and these flow tests render without
 // the root layout that supplies it.
 vi.mock('@shared/organization-picker', async (importOriginal) => ({
@@ -662,7 +662,10 @@ describe('new onboarding flow shell', () => {
     expect(prewarm).not.toHaveBeenCalled()
   })
 
-  it('does not fire generation when skipping the story', async () => {
+  // The story sharpens a plan, it does not qualify a candidate for one: a
+  // candidate who skips these steps used to finish signup with nothing
+  // generated, then had to press a button on the plan tab to get started.
+  it('fires generation even when the whole story is skipped', async () => {
     const prewarm = vi
       .spyOn(landscapeModule, 'prewarmStrategicLandscape')
       .mockResolvedValue()
@@ -680,7 +683,7 @@ describe('new onboarding flow shell', () => {
     await skipThroughStorySteps()
 
     expect(await findSignupGoalStep()).toBeInTheDocument()
-    expect(prewarm).not.toHaveBeenCalled()
+    expect(prewarm).toHaveBeenCalledTimes(1)
     // Nothing was answered, so persist writes nothing.
     expect(mockSaveAboutFields).not.toHaveBeenCalled()
   })
@@ -831,7 +834,9 @@ describe('new onboarding flow shell', () => {
     await skipSignupGoalStep()
 
     expect(
-      await screen.findByText('Take our pledge to get your campaign plan'),
+      await screen.findByText(
+        'Take the People First Pledge to get your campaign plan',
+      ),
     ).toBeInTheDocument()
     // Story comes before the pledge and submit routes into the Campaign
     // Manager, so the pledge CTA is labeled to match that destination.
@@ -884,7 +889,9 @@ describe('new onboarding flow shell', () => {
       EVENTS.OnboardingV2.OnboardingSkipped,
       expect.objectContaining({ step: 'What Issues Do You Want To Solve' }),
     )
-    expect(prewarm).not.toHaveBeenCalled()
+    // Generation no longer waits for a complete story — leaving the block is
+    // the trigger.
+    expect(prewarm).toHaveBeenCalledTimes(1)
 
     // Back returns to the issues step (why + background still answered), add a
     // policy to complete the story, then Continue.
@@ -903,7 +910,7 @@ describe('new onboarding flow shell', () => {
     expect(issuesCompletedCalls).toHaveLength(1)
   })
 
-  it('does not fire generation when a returning candidate skips a fully-seeded story', async () => {
+  it('fires generation when a returning candidate skips a fully-seeded story', async () => {
     const prewarm = vi
       .spyOn(landscapeModule, 'prewarmStrategicLandscape')
       .mockResolvedValue()
@@ -940,7 +947,9 @@ describe('new onboarding flow shell', () => {
     await skipThroughStorySteps()
 
     expect(await findSignupGoalStep()).toBeInTheDocument()
-    expect(prewarm).not.toHaveBeenCalled()
+    // The seeded story is already complete, so this candidate gets a plan for
+    // the same reason a skipper does: leaving the block is the trigger.
+    expect(prewarm).toHaveBeenCalledTimes(1)
     expect(mockTrackEvent).toHaveBeenCalledWith(
       EVENTS.OnboardingV2.OnboardingSkipped,
       expect.objectContaining({ step: 'Why Are You Running' }),

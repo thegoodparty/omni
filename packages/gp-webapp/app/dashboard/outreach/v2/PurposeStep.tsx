@@ -3,24 +3,31 @@
 import type {
   OutreachPurpose,
   ServeOutreachPurpose,
+  ServePhoneBankingPurpose,
 } from '@goodparty_org/contracts'
 import { Card, cn } from '@styleguide'
 import { ChevronRightIcon } from '@styleguide/components/ui/icons'
 
 // Every slug a goal card on this step can carry: the canonical Win outreach
-// vocabulary and its Serve counterpart. Phone banking and door knocking both
-// draw their cards from those two lists, so the step needs no channel type —
-// social's extra `issue_update` value belongs to social's own step, which
-// keeps its own copy of this for that reason.
-export type OutreachStepPurpose = OutreachPurpose | ServeOutreachPurpose
+// vocabulary and its Serve counterpart, which on calls and doors adds the
+// civic panel invite. Phone banking and door knocking both draw their cards
+// from those lists, so the step needs no channel type — social's extra
+// `issue_update` value belongs to social's own step, which keeps its own copy
+// of this for that reason.
+export type OutreachStepPurpose =
+  | OutreachPurpose
+  | ServeOutreachPurpose
+  | ServePhoneBankingPurpose
 
-interface PurposeStepProps {
+// Generic over the slug so a flow with its own goal list (email's Serve
+// text goals) types its cards without widening everyone else's.
+interface PurposeStepProps<P extends string = OutreachStepPurpose> {
   purposes: {
-    id: OutreachStepPurpose
+    id: P
     label: string
   }[]
-  selected: OutreachStepPurpose | null
-  onSelect: (purpose: OutreachStepPurpose) => void
+  selected: P | null
+  onSelect: (purpose: P) => void
 }
 
 // The channel-neutral goal cards. The intro block (channel badge, title,
@@ -30,11 +37,11 @@ interface PurposeStepProps {
 //
 // Picking a card IS the advance, so this step has no footer CTA — every flow
 // that mounts it renders none for its purpose step.
-export const PurposeStep = ({
+export const PurposeStep = <P extends string = OutreachStepPurpose>({
   purposes,
   selected,
   onSelect,
-}: PurposeStepProps) => (
+}: PurposeStepProps<P>) => (
   <div className="space-y-3">
     {purposes.map((purpose) => (
       <Card

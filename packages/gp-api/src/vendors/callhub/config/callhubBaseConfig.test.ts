@@ -1,28 +1,39 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { appEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
-
-// The env is captured at module load, so each case stubs the env and
-// re-imports a fresh copy of the module.
-const loadConfig = async () => {
-  vi.resetModules()
-  const { CallhubBaseConfig } = await import('./callhubBaseConfig.js')
-  return new CallhubBaseConfig(createMockLogger())
-}
+import { CallhubBaseConfig } from './callhubBaseConfig'
 
 describe('CallhubBaseConfig', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs()
+  describe('mock mode', () => {
+    it('routes baseUrl to the in-process vendor-mock path', () => {
+      const config = new CallhubBaseConfig(createMockLogger())
+      expect(config.baseUrl).toMatch(/\/v1\/vendor-mocks\/callhub$/)
+    })
+
+    it('returns mock-key without needing CALLHUB_API_KEY', () => {
+      appEnvOverrides.VENDOR_MODE = 'mock'
+      const config = new CallhubBaseConfig(createMockLogger())
+      expect(config.apiKey).toBe('mock-key')
+    })
   })
 
-  it('boots without CALLHUB_API_KEY and throws only on first use', async () => {
-    vi.stubEnv('CALLHUB_API_KEY', '')
-    const config = await loadConfig()
-    expect(() => config.apiKey).toThrow('Missing CALLHUB_API_KEY config')
-  })
+  describe('live mode', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
 
-  it('returns the key when set', async () => {
-    vi.stubEnv('CALLHUB_API_KEY', 'the-key')
-    const config = await loadConfig()
-    expect(config.apiKey).toBe('the-key')
+    it('returns the API key when CALLHUB_API_KEY is set', () => {
+      appEnvOverrides.VENDOR_MODE = 'live'
+      // .env.test sets CALLHUB_API_KEY=test-callhub-key
+      const config = new CallhubBaseConfig(createMockLogger())
+      expect(config.apiKey).toBe('test-callhub-key')
+    })
+
+    it('throws when CALLHUB_API_KEY is absent', () => {
+      appEnvOverrides.VENDOR_MODE = 'live'
+      vi.stubEnv('CALLHUB_API_KEY', '')
+      const config = new CallhubBaseConfig(createMockLogger())
+      expect(() => config.apiKey).toThrow('Missing CALLHUB_API_KEY config')
+    })
   })
 })

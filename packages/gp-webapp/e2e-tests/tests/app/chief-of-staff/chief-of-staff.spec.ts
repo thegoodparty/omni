@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from 'src/fixtures/test'
 import { setupElectedOfficeUser } from 'src/helpers/organizations'
 import {
   blockSlowScripts,
@@ -29,9 +29,10 @@ test.describe('Chief of Staff', () => {
     await expect(page).toHaveURL(/\/dashboard\/chief-of-staff/, {
       timeout: 15_000,
     })
-    await expect(
-      page.getByRole('heading', { name: 'Your prioritized tasks this week' }),
-    ).toBeVisible({ timeout: 15_000 })
+    // A fresh office leads its task stack with the get-started cards.
+    await expect(page.getByRole('heading', { name: 'Start here' })).toBeVisible(
+      { timeout: 15_000 },
+    )
   })
 
   test('skips a card and finds it in the archive Skipped list', async ({
@@ -46,9 +47,9 @@ test.describe('Chief of Staff', () => {
 
     // A fresh elected office has no briefing yet, so the only cards present are
     // the static get-started onboarding cards (briefing task cards need the
-    // async pipeline). The "meet" card is active until the user chats, which
-    // this isolated user has not done.
-    const cardTitle = 'Meet your virtual chief of staff'
+    // async pipeline). The "meet" card leads the stack until the user opens
+    // or skips it, which this isolated user has not done.
+    const cardTitle = "Get the staff most local offices don't have"
     const homeCard = page
       .locator('[data-slot="card"]')
       .filter({ hasText: cardTitle })
@@ -68,7 +69,17 @@ test.describe('Chief of Staff', () => {
     await NavigationHelper.dismissOverlays(page)
     // FilterPill is a Radix single-toggle (role="radio", not button); target the
     // stable data-value it exposes for the bucket.
-    await page.locator('[data-value="skipped"]').click()
+    // The page is loaded on domcontentloaded, so a click can land before React
+    // hydrates and be dropped, leaving This week selected. Retry until the pill
+    // reports itself on.
+    const skippedPill = page.locator('[data-value="skipped"]')
+    await expect(async () => {
+      if ((await skippedPill.getAttribute('data-state')) === 'on') return
+      await skippedPill.click()
+      await expect(skippedPill).toHaveAttribute('data-state', 'on', {
+        timeout: 2_000,
+      })
+    }).toPass({ timeout: 15_000 })
 
     await expect(
       page.locator('[data-slot="card"]').filter({ hasText: cardTitle }),
@@ -83,12 +94,18 @@ test.describe('Chief of Staff', () => {
     })
     await NavigationHelper.dismissOverlays(page)
 
-    await page
-      .getByRole('button', { name: 'Open Chief of Staff chat' })
-      .click({ timeout: 15_000 })
-
+    // The page is loaded on domcontentloaded, so the click can land before
+    // React hydrates and be dropped, leaving the chat closed. Retry until the
+    // composer shows.
+    const openChat = page.getByRole('button', {
+      name: 'Open Chief of Staff chat',
+    })
     const composer = page.getByRole('textbox', { name: 'Ask a question' })
-    await expect(composer).toBeVisible({ timeout: 10_000 })
+    await expect(async () => {
+      if (!(await composer.isVisible()))
+        await openChat.click({ timeout: 2_000 })
+      await expect(composer).toBeVisible({ timeout: 3_000 })
+    }).toPass({ timeout: 25_000 })
 
     const prompt = 'What is most urgent this week?'
     await composer.fill(prompt)
@@ -116,11 +133,6 @@ test.describe('Chief of Staff', () => {
   // network layer so the reveal runs long enough to scroll into and the
   // assertions don't ride on model latency.
   test.describe('scroll-back during a stream', () => {
-    // The Serwist service worker serves same-origin GETs from inside the
-    // worker, where page.route never sees them, so the transcript stub would
-    // leak to the real gp-api. Same reason as the CRM assistant spec.
-    test.use({ serviceWorkers: 'block' })
-
     const PROMPT = 'Summarize everything on my plate this week'
     const CONVERSATION_ID = 'e2e-cos-scroll'
     const ASSISTANT_MESSAGE_ID = 'e2e-cos-assistant-1'
@@ -201,6 +213,7 @@ test.describe('Chief of Staff', () => {
       // is a no-op, and nothing about the DOM says whether it has.
       const composer = page.getByRole('textbox', { name: 'Ask a question' })
       await expect(async () => {
+        if (await composer.isVisible()) return
         await page
           .getByRole('button', { name: 'Open Chief of Staff chat' })
           .click({ timeout: 5_000 })

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
@@ -6,13 +6,78 @@ import { api } from 'helpers/test-utils/api-mocking'
 import { OutreachHistoryTable } from './OutreachHistoryTable'
 import type { HistoryRow } from './historyStatus.util'
 
+const pricing = vi.hoisted(() => ({ on: false }))
+vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
+  useWinPerCampaignPricingFlag: () => ({ ready: true, enabled: pricing.on }),
+}))
+
 const desktopTable = () => screen.getAllByRole('table')[0] as HTMLElement
 
 describe('OutreachHistoryTable — unified history', () => {
+  it('shows clicks and click-through rate in Results', async () => {
+    api.mock('GET /v1/outreach/email/:id', {
+      status: 200,
+      data: {
+        id: 31,
+        status: 'completed',
+        goal: 'Introduce myself',
+        layout: 'newsletter',
+        theme: 'neutral',
+        subject: 'Hello',
+        headline: null,
+        body: 'Hi',
+        imageUrl: null,
+        buttonLabel: null,
+        buttonUrl: null,
+        paidForBy: null,
+        date: null,
+        voterFileFilterId: 1,
+        recipientCount: 1000,
+        recipientCap: 1000,
+        priceCents: 1000,
+        sentCount: 1000,
+        pauseReason: null,
+        stopping: false,
+        cardDeclined: false,
+        estimate: null,
+        content: {
+          layout: 'personal_letter',
+          theme: 'neutral',
+          subject: 'Hello',
+          blocks: [],
+        },
+        deliveryCounts: {
+          sent: 1000,
+          delivered: 978,
+          bounced: 22,
+          complained: 2,
+          opened: 412,
+          clicked: 87,
+          optedOut: 3,
+        },
+      },
+    })
+    const rows = [
+      {
+        id: 31,
+        date: '2026-11-03',
+        outreachType: 'email',
+        name: 'Neighbor letter',
+        status: 'completed',
+      },
+    ] as unknown as HistoryRow[]
+
+    render(<OutreachHistoryTable rows={rows} onRowClick={vi.fn()} />)
+
+    expect(
+      await within(desktopTable()).findByText('87 clicked (9% CTR)'),
+    ).toBeInTheDocument()
+  })
+
   it('renders both legacy status vocabularies', () => {
     const rows: HistoryRow[] = [
       // P2P row (phoneListId set): a completed spine reads Done whatever
-      // the Peerly job says (its status has no "finished" value).
+      // the vendor job is doing (its status has no "finished" value).
       {
         id: 1,
         date: '2026-07-02',
@@ -20,7 +85,7 @@ describe('OutreachHistoryTable — unified history', () => {
         name: 'July rent-cap push',
         status: 'completed',
         phoneListId: 42,
-        p2pJob: { status: 'active' },
+        projectId: 'job-1',
         textCount: 1204,
       },
       // P2P pending with a vendor job is a scheduled send awaiting its
@@ -32,7 +97,7 @@ describe('OutreachHistoryTable — unified history', () => {
         name: 'Scheduled blast',
         status: 'pending',
         phoneListId: 43,
-        p2pJob: { status: 'building' },
+        projectId: 'job-2',
       },
       // A robocall pending row is a paid, scheduled send → Scheduled.
       {
@@ -66,6 +131,54 @@ describe('OutreachHistoryTable — unified history', () => {
     expect(table.getByText('people')).toBeInTheDocument()
   })
 
+  it('shows the people a draft list reached when it was saved', () => {
+    const rows: HistoryRow[] = [
+      {
+        id: 7,
+        createdAt: '2026-12-01T00:00:00Z',
+        outreachType: 'p2p',
+        name: 'Weekend texts',
+        status: 'draft',
+        textCount: null,
+        billableTextCount: null,
+        plannedRecipientCount: 31705,
+      },
+      {
+        id: 8,
+        createdAt: '2026-12-01T00:00:00Z',
+        outreachType: 'robocall',
+        name: 'Robocall draft',
+        status: 'draft',
+        plannedRecipientCount: 1200,
+      },
+    ]
+
+    render(<OutreachHistoryTable rows={rows} onRowClick={vi.fn()} />)
+
+    const table = within(desktopTable())
+    expect(table.getByText('31,705')).toBeInTheDocument()
+    expect(table.getByText('1,200')).toBeInTheDocument()
+  })
+
+  it('dates a paid draft by the day it is planned for', () => {
+    const rows: HistoryRow[] = [
+      {
+        id: 9,
+        createdAt: '2026-12-01T00:00:00Z',
+        outreachType: 'p2p',
+        name: 'Early vote reminder',
+        status: 'draft',
+        plannedSendAt: '2026-12-15T00:00:00Z',
+      },
+    ]
+
+    render(<OutreachHistoryTable rows={rows} onRowClick={vi.fn()} />)
+
+    const table = within(desktopTable())
+    expect(table.getByText('Dec 15')).toBeInTheDocument()
+    expect(table.queryByText('Dec 1')).not.toBeInTheDocument()
+  })
+
   it('filters by channel and status and can clear', async () => {
     const rows: HistoryRow[] = [
       {
@@ -95,7 +208,7 @@ describe('OutreachHistoryTable — unified history', () => {
 
     await userEvent.click(screen.getByLabelText('Social media'))
     expect(
-      within(desktopTable()).getAllByText('No campaigns match your filters.'),
+      within(desktopTable()).getAllByText('Nothing matches your filters.'),
     ).toHaveLength(1)
 
     await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
@@ -151,6 +264,49 @@ describe('OutreachHistoryTable — unified history', () => {
     const table = within(desktopTable())
     expect(table.getByText('Door knocking')).toBeInTheDocument()
     expect(table.queryByText('NativeDoorKnocking')).not.toBeInTheDocument()
+  })
+
+  it('shows doors answered across the whole campaign, multi-turf included', async () => {
+    const anchorsAsked: string[] = []
+    api.mock(
+      'GET /v1/door-knocking/campaigns/:anchorId/results',
+      ({ params }) => {
+        anchorsAsked.push(String(params.anchorId))
+        return {
+          status: 200,
+          data: {
+            doorsKnocked: 40,
+            byOutcome: {
+              answered: 12,
+              not_home: 25,
+              refused_to_engage: 2,
+              inaccessible: 1,
+              not_a_voter: 0,
+            },
+            bySupport: { supporter: 0, unsure: 0, non_supporter: 0 },
+            byWillVote: { yes: 0, no: 0, unsure: 0, already_voted: 0 },
+            byFollowUp: { yes: 0, no: 0 },
+          },
+        }
+      },
+    )
+    const rows: HistoryRow[] = [
+      {
+        id: 7,
+        date: '2026-08-20',
+        outreachType: 'nativeDoorKnocking',
+        name: 'Elm & Cedar',
+        status: 'in_progress',
+        turfCount: 3,
+      },
+    ]
+
+    render(<OutreachHistoryTable rows={rows} onRowClick={vi.fn()} />)
+
+    expect(
+      await within(desktopTable()).findByText('12 answered'),
+    ).toBeInTheDocument()
+    expect(anchorsAsked).toContain('7')
   })
 
   // in_progress means a canvasser is walking, not the non-p2p map's
@@ -376,6 +532,8 @@ describe('OutreachHistoryTable — unified history', () => {
           unsure: 1,
           nonSupporters: 0,
           byFollowUp: { yes: 0, no: 0 },
+          callsBySupport: { supporter: 2, unsure: 1, non_supporter: 0 },
+          callsByFollowUp: { yes: 0, no: 0 },
         },
       },
     })
@@ -574,7 +732,111 @@ describe('OutreachHistoryTable — unified history', () => {
 
     render(<OutreachHistoryTable rows={rows} onRowClick={vi.fn()} />)
 
-    expect(await within(desktopTable()).findByText('n/a')).toBeInTheDocument()
+    // People and Results both read n/a: a draft saved before its list count
+    // was kept has nothing to show in either.
+    expect(await within(desktopTable()).findAllByText('n/a')).toHaveLength(2)
+  })
+
+  describe('on the Serve surface', () => {
+    const serveRow = (overrides: Partial<HistoryRow> = {}): HistoryRow => ({
+      id: 21,
+      createdAt: '2026-08-10T00:00:00Z',
+      outreachType: 'nativePhoneBanking',
+      name: 'Introduction calls',
+      status: 'in_progress',
+      ...overrides,
+    })
+
+    it('names the history outreach, never campaigns', () => {
+      render(<OutreachHistoryTable rows={[serveRow()]} isServe />)
+
+      expect(
+        screen.getByRole('heading', { name: 'Your outreach' }),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByText("Everything you've sent, most recent first."),
+      ).toBeInTheDocument()
+      expect(
+        within(desktopTable()).getByRole('columnheader', { name: 'Outreach' }),
+      ).toBeInTheDocument()
+      expect(document.body.textContent).not.toMatch(/campaign|supporter/i)
+    })
+
+    it('reads a call list by who needs a follow-up, not by supporters', async () => {
+      api.mock('GET /v1/outreach/:id', {
+        status: 200,
+        data: {
+          id: 21,
+          createdAt: new Date('2026-08-10T00:00:00Z'),
+          updatedAt: new Date('2026-08-10T00:00:00Z'),
+          campaignId: null,
+          outreachType: 'nativePhoneBanking',
+          projectId: null,
+          name: 'Introduction calls',
+          status: 'in_progress',
+          error: null,
+          audienceRequest: null,
+          script: null,
+          message: null,
+          date: null,
+          imageUrl: null,
+          voterFileFilterId: null,
+          doorKnockingRouteId: null,
+          phoneBankingListId: 5,
+          phoneListId: null,
+          identityId: null,
+          didState: null,
+          didNpaSubset: [],
+          title: null,
+          textCount: null,
+          billableTextCount: null,
+          campaignPlanDueDate: null,
+          organizationSlug: 'eo-1',
+          archivedAt: null,
+          phoneBanking: {
+            listId: 5,
+            entriesTotal: 10,
+            entriesCalled: 4,
+            peopleTotal: 10,
+            peopleCalled: 4,
+            byOutcome: {
+              answered: 4,
+              no_answer: 0,
+              voicemail: 0,
+              wrong_number: 0,
+              refused: 0,
+              disconnected: 0,
+              hung_up: 0,
+            },
+            supporters: 0,
+            unsure: 0,
+            nonSupporters: 0,
+            byFollowUp: { yes: 3, no: 1 },
+            callsBySupport: { supporter: 0, unsure: 0, non_supporter: 0 },
+            callsByFollowUp: { yes: 3, no: 1 },
+          },
+        },
+      })
+
+      render(<OutreachHistoryTable rows={[serveRow()]} isServe />)
+
+      expect(
+        await within(desktopTable()).findByText('3 need follow-up'),
+      ).toBeInTheDocument()
+      expect(
+        within(desktopTable()).queryByText(/supporter/),
+      ).not.toBeInTheDocument()
+    })
+
+    it('says the empty and archived states in outreach', () => {
+      render(<OutreachHistoryTable rows={[]} isServe />)
+
+      expect(
+        screen.getAllByText(
+          'No outreach yet. Pick a channel above to send your first.',
+        ),
+      ).toHaveLength(2)
+    })
   })
 
   it('singularizes the supporter count when exactly one supporter is logged', async () => {
@@ -627,6 +889,8 @@ describe('OutreachHistoryTable — unified history', () => {
           unsure: 0,
           nonSupporters: 0,
           byFollowUp: { yes: 0, no: 0 },
+          callsBySupport: { supporter: 1, unsure: 0, non_supporter: 0 },
+          callsByFollowUp: { yes: 0, no: 0 },
         },
       },
     })
@@ -727,12 +991,10 @@ describe('OutreachHistoryTable — unified history', () => {
     await userEvent.click(toggle)
 
     expect(
-      screen.getByRole('heading', { name: 'Archived campaigns' }),
+      screen.getByRole('heading', { name: 'Archived outreach' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(
-        'Completed and cancelled campaigns from earlier cycles.',
-      ),
+      screen.getByText('Completed and cancelled outreach you have archived.'),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Back to active' }),
@@ -762,9 +1024,63 @@ describe('OutreachHistoryTable — unified history', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Archive' }))
 
     expect(
-      within(desktopTable()).getByText('No campaigns match your filters.'),
+      within(desktopTable()).getByText('Nothing matches your filters.'),
     ).toBeInTheDocument()
-    expect(screen.queryByText('No archived campaigns.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No archived outreach.')).not.toBeInTheDocument()
+  })
+
+  it('goes back to active once the last archived row is restored', async () => {
+    const archived: HistoryRow = {
+      id: 34,
+      date: '2026-07-01',
+      outreachType: 'robocall',
+      name: 'Archived robocall',
+      status: 'completed',
+      archivedAt: '2026-08-10T00:00:00Z',
+    }
+    const { rerender } = render(
+      <OutreachHistoryTable rows={[archived]} onRowClick={vi.fn()} />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    expect(
+      screen.getByRole('button', { name: 'Back to active' }),
+    ).toBeInTheDocument()
+
+    rerender(
+      <OutreachHistoryTable
+        rows={[{ ...archived, archivedAt: null }]}
+        onRowClick={vi.fn()}
+      />,
+    )
+
+    expect(
+      await screen.findByRole('button', { name: 'Archive' }),
+    ).toHaveAttribute('aria-pressed', 'false')
+    expect(
+      within(desktopTable()).getByText('Archived robocall'),
+    ).toBeInTheDocument()
+  })
+
+  it('stays on an archive that was already empty', async () => {
+    render(
+      <OutreachHistoryTable
+        rows={[
+          {
+            id: 35,
+            date: '2026-07-01',
+            outreachType: 'robocall',
+            name: 'Active robocall',
+            status: 'completed',
+          },
+        ]}
+        onRowClick={vi.fn()}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Archive' }))
+
+    expect(
+      screen.getByRole('button', { name: 'Back to active' }),
+    ).toBeInTheDocument()
   })
 
   it('an all-archived history points at the Archive toggle, not the filters', () => {
@@ -783,11 +1099,11 @@ describe('OutreachHistoryTable — unified history', () => {
 
     expect(
       within(desktopTable()).getByText(
-        'All your campaigns are archived. Click “Archive” to view them.',
+        'All your outreach is archived. Click “Archive” to view it.',
       ),
     ).toBeInTheDocument()
     expect(
-      screen.queryByText('No campaigns match your filters.'),
+      screen.queryByText('Nothing matches your filters.'),
     ).not.toBeInTheDocument()
   })
 })
@@ -821,9 +1137,35 @@ describe('OutreachHistoryTable — draft rows', () => {
     expect(screen.getAllByText('Pro needed')).toHaveLength(2)
   })
 
-  // The hub passes no membership with the flag off, and with it off no draft
-  // row reaches this table at all — so the five labels naming a draft's next
-  // step have nothing to filter and must not be offered.
+  it('explains a Texting closed draft on hover', async () => {
+    const user = userEvent.setup()
+    render(
+      <OutreachHistoryTable
+        rows={[draftRow]}
+        onRowClick={vi.fn()}
+        membership={{
+          tier: 'pro',
+          texting: 'closed',
+          pinDelivery: null,
+          isElectedOffice: false,
+        }}
+      />,
+    )
+
+    const [desktopLabel] = screen.getAllByText('Texting closed')
+    await user.hover(desktopLabel!)
+
+    expect(
+      (
+        await screen.findAllByText(
+          /deadline to get verified for texting has passed/,
+        )
+      ).length,
+    ).toBeGreaterThan(0)
+  })
+
+  // Without membership the five labels naming a draft's next step cannot be
+  // worked out, so they must not be offered.
   it('offers the draft statuses only when membership is passed', async () => {
     const { unmount } = render(
       <OutreachHistoryTable rows={[draftRow]} onRowClick={vi.fn()} />,
@@ -838,7 +1180,6 @@ describe('OutreachHistoryTable — draft rows', () => {
       screen.queryByLabelText('Verification in review'),
     ).not.toBeInTheDocument()
     expect(screen.queryByLabelText('PIN needed')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Ready to schedule')).not.toBeInTheDocument()
     unmount()
 
     render(
@@ -856,7 +1197,7 @@ describe('OutreachHistoryTable — draft rows', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
     expect(screen.getByLabelText('Pro needed')).toBeInTheDocument()
-    expect(screen.getByLabelText('Ready to schedule')).toBeInTheDocument()
+    expect(screen.getByLabelText('PIN needed')).toBeInTheDocument()
   })
 
   // `useMembershipState` derives a fresh object on every call, so the hub
@@ -909,5 +1250,59 @@ describe('OutreachHistoryTable — draft rows', () => {
     // this row), so both occurrences are expected rather than one.
     expect(within(desktopTable()).getAllByText('n/a')).toHaveLength(2)
     expect(screen.queryByText('Pro needed')).not.toBeInTheDocument()
+  })
+})
+
+describe('OutreachHistoryTable — per-campaign pricing copy', () => {
+  afterEach(() => {
+    pricing.on = false
+  })
+
+  const legacyPhoneRow: HistoryRow = {
+    id: 12,
+    date: '2026-07-15',
+    outreachType: 'phoneBanking',
+    name: 'Legacy phone bank',
+    status: 'completed',
+  }
+  const undatedRow: HistoryRow = {
+    id: 13,
+    outreachType: 'text',
+    name: 'Undated',
+    status: 'completed',
+  }
+
+  it('titles the history Your outreach with the flag on', () => {
+    pricing.on = true
+    render(
+      <OutreachHistoryTable rows={[legacyPhoneRow]} onRowClick={vi.fn()} />,
+    )
+
+    expect(
+      screen.getByRole('heading', { name: 'Your outreach' }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps Your outreach with the flag off', () => {
+    render(
+      <OutreachHistoryTable rows={[legacyPhoneRow]} onRowClick={vi.fn()} />,
+    )
+
+    expect(
+      screen.getByRole('heading', { name: 'Your outreach' }),
+    ).toBeInTheDocument()
+  })
+
+  it('shows empty values as an em dash, never n/a, with the flag on', () => {
+    pricing.on = true
+    render(
+      <OutreachHistoryTable
+        rows={[legacyPhoneRow, undatedRow]}
+        onRowClick={vi.fn()}
+      />,
+    )
+
+    expect(screen.queryByText('n/a')).not.toBeInTheDocument()
+    expect(within(desktopTable()).getAllByText('—').length).toBeGreaterThan(1)
   })
 })

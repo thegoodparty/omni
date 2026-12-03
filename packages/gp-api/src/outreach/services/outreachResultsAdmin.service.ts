@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common'
+import { ModuleRef } from '@nestjs/core'
 import { addBusinessDays, isAfter, parseISO } from 'date-fns'
 import type {
   OutreachAwaitingResultsItem,
@@ -14,6 +15,7 @@ import type {
   OutreachResultsUploadRequest,
 } from '@goodparty_org/contracts'
 import {
+  OutreachHandoffStatus,
   OutreachStatus,
   OutreachType,
   PollIndividualMessageSender,
@@ -25,7 +27,10 @@ import {
   type SkippedResultsRow,
 } from '../util/outreachResultsCsv.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
+import { FeedbackSynthesisService } from '@/constituentFeedback/services/feedbackSynthesis.service'
+import { PriorityAnswerCodingService } from '@/priorities/services/priorityAnswerCoding.service'
 import { OutreachTextIngestService } from './outreachTextIngest.service'
+import { OutreachPanelRepliesService } from './outreachPanelReplies.service'
 
 /**
  * The staff side of the inbound half: a results inbox and a per-send upload,
@@ -88,6 +93,10 @@ const UPLOADABLE_STATUSES = [
   OutreachStatus.completed,
 ] as const
 
+// A Serve poll is a text send with a question, so its replies take the same
+// upload path.
+const RESULTS_OUTREACH_TYPES = [OutreachType.text, OutreachType.poll]
+
 // Only the delivery layer's own producer label reaches the ingest: A6 types
 // `sourceLabel` as a closed union of producers, and the request's free-text
 // label names a person, not a producer. The person is recorded in this
@@ -108,6 +117,7 @@ const SEND_SELECT = {
   message: true,
   imageUrl: true,
   campaign: { select: { organizationSlug: true } },
+  managedPanelWave: { select: { id: true, enrollmentId: true } },
 } as const
 
 interface SendRow {
@@ -121,6 +131,7 @@ interface SendRow {
   message: string | null
   imageUrl: string | null
   campaign: { organizationSlug: string | null } | null
+  managedPanelWave: { id: string; enrollmentId: string } | null
 }
 
 @Injectable()
@@ -129,7 +140,9 @@ export class OutreachResultsAdminService extends createPrismaBase(
 ) {
   constructor(
     private readonly ingest: OutreachTextIngestService,
+    private readonly panelReplies: OutreachPanelRepliesService,
     private readonly s3Service: S3Service,
+    private readonly moduleRef: ModuleRef,
   ) {
     super()
   }
@@ -197,7 +210,7 @@ export class OutreachResultsAdminService extends createPrismaBase(
     const sends = await this.model.findMany({
       where: {
         status: OutreachStatus.in_progress,
-        outreachType: OutreachType.text,
+        outreachType: { in: RESULTS_OUTREACH_TYPES },
         textRecipients: { some: {} },
       },
       select: SEND_SELECT,
@@ -481,22 +494,104 @@ export class OutreachResultsAdminService extends createPrismaBase(
     outreachId: number,
     input: OutreachResultsUploadRequest,
   ): Promise<OutreachResultsParseReport> {
-    await this.requireDispatchedSend(outreachId)
+    const send = await this.requireDispatchedSend(outreachId)
 
     const parsed = checkResultsCsv(input)
     if (!parsed.ok) throw new BadRequestException(parsed.error)
-    if (parsed.rows.length === 0) {
+    // A civic panel wave nobody answered still has to be marked uploaded, or
+    // the next wave waits on it: its file holds only the outbound rows.
+    const quietWave =
+      parsed.rows.length === 0 &&
+      parsed.outboundRows > 0 &&
+      send.managedPanelWave !== null
+    if (parsed.rows.length === 0 && !quietWave) {
       throw new BadRequestException(NO_USABLE_ROWS_MESSAGE)
     }
 
-    const result = await this.ingest.ingestReplies({
-      outreachId,
-      rows: parsed.rows,
-      sourceLabel: INGEST_SOURCE,
-      dryRun: input.dryRun,
-    })
+    // The ingest completes a send only on rows it wrote, so a quiet wave's
+    // send is completed here, or it would sit in the results inbox.
+    if (quietWave && !input.dryRun) {
+      await this.model.updateMany({
+        where: { id: outreachId, status: OutreachStatus.in_progress },
+        data: { status: OutreachStatus.completed },
+      })
+    }
+    const result = quietWave
+      ? {
+          rowsParsed: 0,
+          matched: 0,
+          unmatched: 0,
+          optOuts: 0,
+          committed: !input.dryRun,
+        }
+      : await this.ingest.ingestReplies({
+          outreachId,
+          rows: parsed.rows,
+          sourceLabel: INGEST_SOURCE,
+          dryRun: input.dryRun,
+        })
 
     this.logIngest(outreachId, input, parsed.skipped, result.committed)
+
+    // The replies are on disk: a Serve send's can be grouped into themes
+    // now, the way a turf's notes are when it is marked done. Fire-and-
+    // forget, resolved lazily like the turf's and the list's triggers. The
+    // upload has already committed, so nothing here may fail it. A Win send
+    // (campaign-scoped) is never an effort; its replies come back as
+    // timestamps, not words.
+    if (
+      result.committed &&
+      !quietWave &&
+      send.organizationSlug &&
+      send.campaign === null
+    ) {
+      const organizationSlug = send.organizationSlug
+      try {
+        this.moduleRef
+          .get(FeedbackSynthesisService, { strict: false })
+          .requestRunOnEffortCompleted({ organizationSlug, outreachId })
+      } catch (err) {
+        this.logger.error(
+          { err, organizationSlug, outreachId },
+          'Could not start synthesis for a text send with results',
+        )
+      }
+      // A priority send's replies are coded against its question now too.
+      // The service skips a send on no priority.
+      try {
+        this.moduleRef
+          .get(PriorityAnswerCodingService, { strict: false })
+          .codeOutreachInBackground(outreachId)
+      } catch (err) {
+        this.logger.error(
+          { err, organizationSlug, outreachId },
+          'Could not start coding answers for a text send with results',
+        )
+      }
+    }
+
+    // Only the stamps: the wave job closes the wave, because no request may
+    // reach `claimFree` (adr/2026-10-22-managed-panel-free-sends-and-guards).
+    if (result.committed && send.managedPanelWave !== null) {
+      await this.panelReplies.openAgentReplyWindow(
+        outreachId,
+        parsed.firstOutboundAt,
+      )
+      await this.client.managedPanelWave.updateMany({
+        where: { id: send.managedPanelWave.id, repliesUploadedAt: null },
+        data: { repliesUploadedAt: new Date() },
+      })
+      await this.client.outreachTextHandoff.updateMany({
+        where: {
+          outreachId,
+          status: OutreachHandoffStatus.queued,
+        },
+        data: {
+          status: OutreachHandoffStatus.replies_submitted,
+          repliesSubmittedAt: new Date(),
+        },
+      })
+    }
 
     // A row the parse threw out (a blank phone cell, an unreadable
     // timestamp) never reached the ingest, so the ingest cannot count it.
@@ -521,14 +616,14 @@ export class OutreachResultsAdminService extends createPrismaBase(
   }
 
   /**
-   * 404 rather than 400 for a poll: the results surface is SMS-only in this
-   * slice, so from its point of view a poll id names nothing. A 400 would
-   * read as "your file was wrong", which would send the operator looking at
-   * the file instead of at the link they followed.
+   * 404 rather than 400 for anything that is not a text or Serve poll send:
+   * from the results surface's point of view such an id names nothing. A 400
+   * would read as "your file was wrong", which would send the operator
+   * looking at the file instead of at the link they followed.
    */
   private async requireTextSend(outreachId: number): Promise<SendRow> {
     const send = await this.model.findFirst({
-      where: { id: outreachId, outreachType: OutreachType.text },
+      where: { id: outreachId, outreachType: { in: RESULTS_OUTREACH_TYPES } },
       select: SEND_SELECT,
     })
     if (!send) {

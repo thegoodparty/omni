@@ -5,10 +5,9 @@ export const WebhookEventType = {
     'checkout.session.async_payment_succeeded',
   CheckoutSessionAsyncPaymentFailed: 'checkout.session.async_payment_failed',
   CheckoutSessionExpired: 'checkout.session.expired',
-  CustomerSubscriptionCreated: 'customer.subscription.created',
+  InvoicePaid: 'invoice.paid',
   CustomerSubscriptionDeleted: 'customer.subscription.deleted',
   CustomerSubscriptionUpdated: 'customer.subscription.updated',
-  CustomerSubscriptionResumed: 'customer.subscription.resumed',
   // Stripe exposes event types only as string-literal discriminants on its
   // event interfaces (Stripe.PaymentMethodDetachedEvent /
   // Stripe.ChargeDisputeCreatedEvent), not as named constants — these mirror
@@ -37,6 +36,7 @@ export enum PaymentType {
   DOMAIN_REGISTRATION = 'domain_registration',
   OUTREACH_PURCHASE = 'outreach_purchase',
   POLL = 'poll',
+  PLAN = 'plan',
 }
 
 export interface CustomCheckoutSessionPayload {
@@ -48,6 +48,10 @@ export interface CustomCheckoutSessionPayload {
   allowPromoCodes?: boolean
   returnUrl: string
   metadata?: Record<string, string | number | undefined>
+  // When set, the session's PaymentIntent authorizes a manual-capture hold
+  // instead of charging immediately (Win SMS hold billing). The funds are
+  // reserved at checkout and captured in a later step.
+  manualCapture?: boolean
 }
 
 export type PaymentIntentPayload<T extends PaymentType> = {

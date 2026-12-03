@@ -1,3 +1,4 @@
+import type { OutreachDetail } from '@goodparty_org/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -5,6 +6,7 @@ import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import type { ServeSmsDraftRequest } from '@goodparty_org/contracts'
 import { checkSmsStandards } from '@goodparty_org/contracts'
+import { useServeCitizenPanelsFlag } from 'app/shared/experiments/serveCitizenPanelsFlag'
 import { SERVE_SMS_SURFACE, SmsFlow } from './SmsFlow'
 import {
   OPT_OUT_FOOTER,
@@ -14,6 +16,17 @@ import {
   SMS_GREETING,
   withSampleFirstName,
 } from './smsCompose.util'
+
+// No test here is about hover, and the pointer move user-event makes before
+// every click fires a round of hover events (and re-renders) for nothing.
+let user: ReturnType<typeof userEvent.setup>
+beforeEach(() => {
+  user = userEvent.setup({ skipHover: true })
+})
+
+vi.mock('app/shared/experiments/serveCitizenPanelsFlag', () => ({
+  useServeCitizenPanelsFlag: vi.fn(),
+}))
 
 vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
   ...(await importOriginal<typeof import('helpers/analyticsHelper')>()),
@@ -37,8 +50,13 @@ vi.mock('app/dashboard/shared/dictation/useDictationAppend', () => ({
 // has no Peerly phone list of its own yet — replacing this derivation with
 // the org-scoped create is the hub-wiring ticket's job, not the surface's.
 vi.mock('helpers/createP2pPhoneList', () => ({
-  createP2pPhoneList: vi.fn(async () => ({ ok: true, token: 'tok-1' })),
-  getP2pPhoneListStatus: vi.fn(async () => ({
+  createP2pPhoneList: vi.fn(async () => ({
+    ok: true,
+    token: 'tok-1',
+    buildId: 'build-1',
+  })),
+  getP2pPhoneListBuildStatus: vi.fn(async () => ({
+    buildStatus: 'ready',
     phoneListId: 77,
     leadsLoaded: 1200,
     excludedOptedOutCount: 0,
@@ -73,6 +91,7 @@ const openServeFlow = () => {
   const onScheduled = vi.fn().mockResolvedValue(undefined)
   render(
     <SmsFlow
+      source="outreach_page"
       open
       onClose={onClose}
       onScheduled={onScheduled}
@@ -82,11 +101,44 @@ const openServeFlow = () => {
   return { onClose, onScheduled }
 }
 
+// Ops schedules every Serve text by hand: today (Tuesday the 1st, labeled
+// Today) and the next 2 business days stay closed, and the 3rd is open.
+const expectStandardServeGate = () => {
+  for (const day of [
+    /Tuesday, September 1(?!\d)/,
+    /^Wednesday, September 2(?!\d)/,
+    /^Thursday, September 3(?!\d)/,
+  ]) {
+    expect(screen.getByRole('button', { name: day })).toBeDisabled()
+  }
+  expect(
+    screen.getByRole('button', { name: /^Friday, September 4(?!\d)/ }),
+  ).toBeEnabled()
+}
+
 describe('SmsFlow (Serve surface)', () => {
   beforeEach(() => {
     recommendedListsRequested = false
+    vi.mocked(useServeCitizenPanelsFlag).mockReturnValue({
+      ready: true,
+      enabled: false,
+    })
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(FROZEN_NOW)
+    // An office's text saves as a draft from the message on.
+    const savedDraft = {
+      id: 77,
+      name: 'Northside residents',
+      status: 'draft',
+    } as OutreachDetail
+    api.mock('POST /v1/outreach/serve/drafts', {
+      status: 200,
+      data: savedDraft,
+    })
+    api.mock('PUT /v1/outreach/serve/drafts/:id', {
+      status: 200,
+      data: savedDraft,
+    })
     api.mock('GET /v1/voters/voter-file/filters', {
       status: 200,
       data: [{ id: 41, name: 'Northside residents' }],
@@ -100,6 +152,7 @@ describe('SmsFlow (Serve surface)', () => {
           robocall: null,
           phoneBanking: null,
           doorKnocking: null,
+          email: 0,
           polls: null,
         },
         outreachHistory: [],
@@ -168,7 +221,7 @@ describe('SmsFlow (Serve surface)', () => {
     // introduce_myself is one of the three slugs shared with Win, so a
     // purpose-string check would have mapped it to a Win intent and fired
     // the campaign-scoped endpoint against an eo- org.
-    await userEvent.click(
+    await user.click(
       await screen.findByText('Introduce myself to constituents'),
     )
     await screen.findByText(
@@ -181,7 +234,7 @@ describe('SmsFlow (Serve surface)', () => {
 
   it('frames the audience step for constituents', async () => {
     openServeFlow()
-    await userEvent.click(
+    await user.click(
       await screen.findByText('Introduce myself to constituents'),
     )
 
@@ -193,7 +246,7 @@ describe('SmsFlow (Serve surface)', () => {
     expect(screen.queryByText(/all voters with a mobile number/)).toBeNull()
   })
 
-  it('schedules by date only, at a fixed 11am, and drafts against the serve endpoint', async () => {
+  it('drafts against the serve endpoint, then schedules by date only at a fixed 11am', async () => {
     const draftCalls: ServeSmsDraftRequest[] = []
     api.mock('POST /v1/outreach/serve/sms/draft', ({ body }) => {
       draftCalls.push(body)
@@ -201,12 +254,26 @@ describe('SmsFlow (Serve surface)', () => {
     })
     openServeFlow()
 
-    await userEvent.click(await screen.findByText('Explain a recent decision'))
-    await userEvent.click(await screen.findByText('Choose a constituent list'))
-    await userEvent.click(await screen.findByText('Northside residents'))
-    await userEvent.click(
+    await user.click(await screen.findByText('Explain a recent decision'))
+    await user.click(await screen.findByText('Choose a constituent list'))
+    await user.click(await screen.findByText('Northside residents'))
+    await user.click(
       await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
     )
+
+    // The message comes before the date: drafted on compose first.
+    await waitFor(() => expect(draftCalls).toHaveLength(1))
+    expect(draftCalls[0]).toMatchObject({
+      purpose: 'explain_decision',
+      tone: 'warm',
+    })
+    await screen.findByText(/drafted body/)
+    await user.upload(
+      document.querySelector('input[type="file"]') as HTMLInputElement,
+      new File(['x'.repeat(100)], 'header.png', { type: 'image/png' }),
+    )
+    await screen.findByRole('button', { name: 'Remove image' })
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
 
     // The serve step: the promise is stated, never picked.
     expect(
@@ -216,20 +283,90 @@ describe('SmsFlow (Serve surface)', () => {
     expect(screen.queryByText(/48 hours/)).toBeNull()
 
     // Friday the 4th — the first day the borrowed polls predicate leaves open.
-    await userEvent.click(
+    await user.click(
       screen.getByRole('button', { name: /^Friday, September 4(?!\d)/ }),
     )
     expect(
       await screen.findByText(/Estimated completion: Wed, Sep 9, 2026\./),
     ).toBeInTheDocument()
+  })
 
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
-
-    await waitFor(() => expect(draftCalls).toHaveLength(1))
-    expect(draftCalls[0]).toMatchObject({
-      purpose: 'explain_decision',
-      tone: 'warm',
+  it('keeps the name in step with the send date, even after an edit', async () => {
+    api.mock('POST /v1/outreach/serve/sms/draft', {
+      status: 200,
+      data: { draft: 'drafted body' },
     })
+    openServeFlow()
+
+    await user.click(await screen.findByText('Explain a recent decision'))
+    await user.click(await screen.findByText('Choose a constituent list'))
+    await user.click(await screen.findByText('Northside residents'))
+    await user.click(
+      await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
+    )
+    await screen.findByText(/drafted body/)
+    await user.upload(
+      document.querySelector('input[type="file"]') as HTMLInputElement,
+      new File(['x'.repeat(100)], 'header.png', { type: 'image/png' }),
+    )
+    await screen.findByRole('button', { name: 'Remove image' })
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    const nameField = await screen.findByLabelText('Name')
+    expect(nameField).toHaveValue('Northside residents')
+
+    await user.click(
+      screen.getByRole('button', { name: /^Friday, September 4(?!\d)/ }),
+    )
+    expect(nameField).toHaveValue('Northside residents, Sep 4')
+
+    await user.clear(nameField)
+    await user.type(nameField, 'Northside budget, Sep 4')
+    await user.click(
+      screen.getByRole('button', { name: /^Monday, September 7(?!\d)/ }),
+    )
+    expect(nameField).toHaveValue('Northside budget, Sep 7')
+
+    // The calendar sits flush left under the name field, not centered.
+    const calendarColumn = screen.getByRole('grid').closest('.items-start')
+    expect(calendarColumn).not.toBeNull()
+    expect(calendarColumn).not.toHaveClass('items-center')
+  })
+
+  // The standard Serve gate already leaves staff 3 business days to set up
+  // both rounds, so a two-round priority text adds no day of its own.
+  it('gives a two-round priority text the standard Serve date gate', async () => {
+    api.mock('POST /v1/outreach/serve/sms/draft', {
+      status: 200,
+      data: { draft: 'drafted body' },
+    })
+    render(
+      <SmsFlow
+        source="outreach_page"
+        open
+        onClose={vi.fn()}
+        onScheduled={vi.fn().mockResolvedValue(undefined)}
+        surface={SERVE_SMS_SURFACE}
+        roundTwoSize={1_000}
+      />,
+    )
+
+    await user.click(await screen.findByText('Explain a recent decision'))
+    await user.click(await screen.findByText('Choose a constituent list'))
+    await user.click(await screen.findByText('Northside residents'))
+    await user.click(
+      await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
+    )
+    await screen.findByText(/drafted body/)
+    await user.upload(
+      document.querySelector('input[type="file"]') as HTMLInputElement,
+      new File(['x'.repeat(100)], 'header.png', { type: 'image/png' }),
+    )
+    await screen.findByRole('button', { name: 'Remove image' })
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByText(/All messages are sent at 11am local time\./)
+
+    expectStandardServeGate()
   })
 
   it('keeps the opt-out footer and appends no paid-for-by line', async () => {
@@ -239,21 +376,333 @@ describe('SmsFlow (Serve surface)', () => {
     })
     openServeFlow()
 
-    await userEvent.click(await screen.findByText('Explain a recent decision'))
-    await userEvent.click(await screen.findByText('Choose a constituent list'))
-    await userEvent.click(await screen.findByText('Northside residents'))
-    await userEvent.click(
+    await user.click(await screen.findByText('Explain a recent decision'))
+    await user.click(await screen.findByText('Choose a constituent list'))
+    await user.click(await screen.findByText('Northside residents'))
+    await user.click(
       await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
     )
-    await userEvent.click(
-      await screen.findByRole('button', {
-        name: /^Friday, September 4(?!\d)/,
-      }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
     expect(await screen.findByText(OPT_OUT_FOOTER)).toBeInTheDocument()
     expect(screen.queryByText(/Paid for by/)).toBeNull()
+  })
+
+  const composeWithDraft = async () => {
+    api.mock('POST /v1/outreach/serve/sms/draft', {
+      status: 200,
+      data: { draft: 'drafted body' },
+    })
+    openServeFlow()
+
+    await user.click(await screen.findByText('Explain a recent decision'))
+    await user.click(await screen.findByText('Choose a constituent list'))
+    await user.click(await screen.findByText('Northside residents'))
+    await user.click(
+      await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
+    )
+    await screen.findByText(OPT_OUT_FOOTER)
+  }
+
+  // Only the managed invite asks people to join the civic panel, so a text
+  // from the Outreach tab never offers the ask.
+  it('never asks to join on a text from the Outreach tab', async () => {
+    vi.mocked(useServeCitizenPanelsFlag).mockReturnValue({
+      ready: true,
+      enabled: true,
+    })
+    await composeWithDraft()
+
+    expect(
+      screen.queryByRole('checkbox', { name: /join your civic panel/i }),
+    ).toBeNull()
+    expect(screen.queryByText(/Reply JOIN/)).toBeNull()
+  })
+
+  // Nor does a priority's text, even from a card that still says civicPanelAsk.
+  it("never asks to join on a priority card's text", async () => {
+    vi.mocked(useServeCitizenPanelsFlag).mockReturnValue({
+      ready: true,
+      enabled: true,
+    })
+    render(
+      <SmsFlow
+        source="deep_link"
+        open
+        onClose={vi.fn()}
+        onScheduled={vi.fn().mockResolvedValue(undefined)}
+        surface={SERVE_SMS_SURFACE}
+        initialScript="Has flooding damaged your home? Reply YES or NO."
+        preselectedListId={41}
+        proposalLink={{ priorityId: 'priority-1' }}
+      />,
+    )
+
+    await user.click(
+      await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
+    )
+
+    expect(
+      await screen.findByText(/Has flooding damaged your home/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Reply JOIN/)).toBeNull()
+    expect(
+      screen.queryByRole('checkbox', { name: /join your civic panel/i }),
+    ).toBeNull()
+  })
+
+  // A text to civic panel members alone carries no LEAVE line: STOP already
+  // takes a member off the civic panel, so it ends like any other text.
+  it('adds no LEAVE line on a text to civic panel members alone', async () => {
+    vi.mocked(useServeCitizenPanelsFlag).mockReturnValue({
+      ready: true,
+      enabled: true,
+    })
+    api.mock('GET /v1/voters/voter-file/filters', {
+      status: 200,
+      data: [
+        { id: 41, name: 'Northside residents' },
+        { id: 42, name: 'Panel not asked lately', civicPanelMember: true },
+      ],
+    })
+    api.mock('POST /v1/outreach/serve/sms/draft', {
+      status: 200,
+      data: { draft: 'drafted body' },
+    })
+    openServeFlow()
+
+    await user.click(await screen.findByText('Explain a recent decision'))
+    await user.click(await screen.findByText('Choose a constituent list'))
+    await user.click(await screen.findByText('Panel not asked lately'))
+    await user.click(
+      await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
+    )
+
+    expect(await screen.findByText(OPT_OUT_FOOTER)).toBeInTheDocument()
+    expect(screen.queryByText(/Reply LEAVE/)).toBeNull()
+    expect(screen.queryByText(/Reply JOIN/)).toBeNull()
+  })
+
+  // A report back goes to the people already asked: it never carries the
+  // join line or offers the box.
+  it('keeps the join ask off a report back', async () => {
+    vi.mocked(useServeCitizenPanelsFlag).mockReturnValue({
+      ready: true,
+      enabled: true,
+    })
+    render(
+      <SmsFlow
+        source="deep_link"
+        open
+        onClose={vi.fn()}
+        onScheduled={vi.fn().mockResolvedValue(undefined)}
+        surface={SERVE_SMS_SURFACE}
+        initialPurpose="report_back"
+        initialScript="Thanks for answering. Most of you named the drains."
+        preselectedListId={41}
+        reportBackForOutreachId={77}
+      />,
+    )
+
+    await user.click(
+      await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
+    )
+
+    expect(
+      await screen.findByText(/Most of you named the drains/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Reply JOIN/)).toBeNull()
+    expect(
+      screen.queryByRole('checkbox', { name: /join your civic panel/i }),
+    ).toBeNull()
+  })
+
+  it('never offers reporting back in the purpose picker', async () => {
+    vi.mocked(useServeCitizenPanelsFlag).mockReturnValue({
+      ready: true,
+      enabled: true,
+    })
+    openServeFlow()
+    await screen.findByText('Explain a recent decision')
+    expect(screen.queryByText('Report back to the people you asked')).toBeNull()
+  })
+
+  // The panel invite only goes out in the managed panel's waves.
+  it('never offers building a civic panel', async () => {
+    vi.mocked(useServeCitizenPanelsFlag).mockReturnValue({
+      ready: true,
+      enabled: true,
+    })
+    openServeFlow()
+    await screen.findByText('Explain a recent decision')
+    expect(screen.queryByText('Build your civic panel')).toBeNull()
+  })
+
+  // A chat card that saved its list opens the standard flow on the message,
+  // with the purpose and the list already done behind it.
+  it("opens a card's flow on the message with every step in the stepper", async () => {
+    vi.mocked(useServeCitizenPanelsFlag).mockReturnValue({
+      ready: true,
+      enabled: true,
+    })
+    render(
+      <SmsFlow
+        source="deep_link"
+        open
+        onClose={vi.fn()}
+        onScheduled={vi.fn().mockResolvedValue(undefined)}
+        surface={SERVE_SMS_SURFACE}
+        preselectedListId={41}
+        audienceSettled
+        initialPurpose="explain_decision"
+        initialScript="this is Jane, your Council Member. I am starting a civic panel to hear from all of you."
+      />,
+    )
+
+    expect(
+      await screen.findByText(/I am starting a civic panel/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuetext',
+      'Step 3 of 5',
+    )
+    expect(screen.queryByTestId('proposal-audience-summary')).toBeNull()
+    expect(screen.queryByText('Change who gets this')).toBeNull()
+
+    // Back walks the standard flow: the card's list, picked, then its purpose.
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByText('Northside residents')).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Message 1,200 constituents/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuetext',
+      'Step 2 of 5',
+    )
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(
+      await screen.findByRole('button', { name: /Explain a recent decision/ }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuetext',
+      'Step 1 of 5',
+    )
+  })
+
+  it("goes on from a card's message to the date, and back to the message", async () => {
+    render(
+      <SmsFlow
+        source="deep_link"
+        open
+        onClose={vi.fn()}
+        onScheduled={vi.fn().mockResolvedValue(undefined)}
+        surface={SERVE_SMS_SURFACE}
+        preselectedListId={41}
+        audienceSettled
+        initialScript="this is Jane, your Council Member. The library opens Saturday."
+      />,
+    )
+
+    expect(
+      await screen.findByText(/The library opens Saturday/),
+    ).toBeInTheDocument()
+    await user.upload(
+      document.querySelector('input[type="file"]') as HTMLInputElement,
+      new File(['x'.repeat(100)], 'header.png', { type: 'image/png' }),
+    )
+    await screen.findByRole('button', { name: 'Remove image' })
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(
+      (await screen.findAllByText('When do you want to send?')).length,
+    ).toBeGreaterThan(0)
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuetext',
+      'Step 4 of 5',
+    )
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(
+      await screen.findByRole('textbox', { name: 'Message body' }),
+    ).toBeInTheDocument()
+  })
+
+  // A tile open walks the same order a card does: the message before the date.
+  it('walks a tile open purpose, audience, message, date, review, and back', async () => {
+    api.mock('POST /v1/outreach/serve/sms/draft', {
+      status: 200,
+      data: { draft: 'drafted body' },
+    })
+    openServeFlow()
+    const step = (n: number) =>
+      expect(screen.getByRole('progressbar')).toHaveAttribute(
+        'aria-valuetext',
+        `Step ${n} of 5`,
+      )
+
+    await user.click(await screen.findByText('Explain a recent decision'))
+    await user.click(await screen.findByText('Choose a constituent list'))
+    await user.click(await screen.findByText('Northside residents'))
+    step(2)
+    await user.click(
+      await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
+    )
+
+    await screen.findByText(/drafted body/)
+    expect(screen.getByRole('textbox', { name: 'Message body' })).toBeVisible()
+    step(3)
+    await user.upload(
+      document.querySelector('input[type="file"]') as HTMLInputElement,
+      new File(['x'.repeat(100)], 'header.png', { type: 'image/png' }),
+    )
+    await screen.findByRole('button', { name: 'Remove image' })
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    expect(
+      (await screen.findAllByText('When do you want to send?')).length,
+    ).toBeGreaterThan(0)
+    step(4)
+    await user.click(
+      screen.getByRole('button', { name: /^Friday, September 4(?!\d)/ }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    expect((await screen.findAllByText('Review & pay')).length).toBeGreaterThan(
+      0,
+    )
+    step(5)
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(
+      (await screen.findAllByText('When do you want to send?')).length,
+    ).toBeGreaterThan(0)
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(
+      await screen.findByRole('textbox', { name: 'Message body' }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByText('Northside residents')).toBeInTheDocument()
+  })
+
+  // Reached without a card's list, Back from the list goes to the purpose
+  // picker like any flow.
+  it('goes back to the purpose picker from a purpose a link answered', async () => {
+    vi.mocked(useServeCitizenPanelsFlag).mockReturnValue({
+      ready: true,
+      enabled: true,
+    })
+    render(
+      <SmsFlow
+        source="deep_link"
+        open
+        onClose={vi.fn()}
+        onScheduled={vi.fn().mockResolvedValue(undefined)}
+        surface={SERVE_SMS_SURFACE}
+        initialPurpose="explain_decision"
+      />,
+    )
+
+    await screen.findByText('Choose a constituent list')
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(
+      await screen.findByRole('button', { name: /Explain a recent decision/ }),
+    ).toHaveAttribute('aria-pressed', 'true')
   })
 
   // "Campaign" is Win vocabulary: an elected official has an office and a
@@ -267,22 +716,14 @@ describe('SmsFlow (Serve surface)', () => {
     })
     openServeFlow()
 
-    await userEvent.click(await screen.findByText('Explain a recent decision'))
-    await userEvent.click(await screen.findByText('Choose a constituent list'))
-    await userEvent.click(await screen.findByText('Northside residents'))
-    await userEvent.click(
+    await user.click(await screen.findByText('Explain a recent decision'))
+    await user.click(await screen.findByText('Choose a constituent list'))
+    await user.click(await screen.findByText('Northside residents'))
+    await user.click(
       await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
     )
-    await userEvent.click(
-      await screen.findByRole('button', {
-        name: /^Friday, September 4(?!\d)/,
-      }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
-    expect(
-      await screen.findByText('Add a header image (optional)'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('Add your header image')).toBeInTheDocument()
     expect(screen.queryByText(/campaign headshot/i)).not.toBeInTheDocument()
   })
 
@@ -296,57 +737,73 @@ describe('SmsFlow (Serve surface)', () => {
     })
     openServeFlow()
 
-    await userEvent.click(await screen.findByText('Explain a recent decision'))
-    await userEvent.click(await screen.findByText('Choose a constituent list'))
-    await userEvent.click(await screen.findByText('Northside residents'))
-    await userEvent.click(
+    await user.click(await screen.findByText('Explain a recent decision'))
+    await user.click(await screen.findByText('Choose a constituent list'))
+    await user.click(await screen.findByText('Northside residents'))
+    await user.click(
       await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
     )
-    await userEvent.click(
-      await screen.findByRole('button', {
-        name: /^Friday, September 4(?!\d)/,
-      }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
-    expect(
-      await screen.findByText(`Hello ${SERVE_SMS_SAMPLE_FIRST_NAME},`),
-    ).toBeInTheDocument()
-    expect(screen.getByText(SMS_GREETING_PREVIEW.caption)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        screen.getByRole('textbox', { name: 'Message body' }),
+      ).toHaveTextContent(/^Hello First name,/),
+    )
+    expect(screen.queryByText(SMS_GREETING_PREVIEW.caption)).toBeNull()
     expect(screen.queryByText('Greeting First Name')).toBeNull()
     expect(screen.queryByText(/\{\{first_name\}\}/)).toBeNull()
   })
 
-  // Win's image gate is Peerly's: it rejects an imageless text/p2p send.
-  // Serve's fulfilment takes imageUrl as optional all the way down, so the
-  // gate would be asking for a file nothing needs.
-  it('lets a message with no image continue to review', async () => {
+  // The image makes the text an MMS, which is what lets it run past one
+  // SMS segment, so Serve asks for one before going on, as Win does. Continue
+  // stays pressable and a press says what is missing, next to the image.
+  it('asks for the header image when Continue is pressed without one', async () => {
     api.mock('POST /v1/outreach/serve/sms/draft', {
       status: 200,
       data: { draft: 'drafted body' },
     })
     openServeFlow()
 
-    await userEvent.click(await screen.findByText('Explain a recent decision'))
-    await userEvent.click(await screen.findByText('Choose a constituent list'))
-    await userEvent.click(await screen.findByText('Northside residents'))
-    await userEvent.click(
+    await user.click(await screen.findByText('Explain a recent decision'))
+    await user.click(await screen.findByText('Choose a constituent list'))
+    await user.click(await screen.findByText('Northside residents'))
+    await user.click(
       await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
     )
-    await userEvent.click(
+
+    await screen.findByText(/drafted body/)
+    const next = screen.getByRole('button', { name: 'Continue' })
+    expect(next).toBeEnabled()
+    expect(screen.queryByText('Add a header image to continue.')).toBeNull()
+
+    await user.click(next)
+    expect(
+      await screen.findByText('Add a header image to continue.'),
+    ).toBeInTheDocument()
+    const dropzone = screen.getByRole('button', {
+      name: /Add your header image/,
+    })
+    expect(dropzone).toHaveFocus()
+    expect(dropzone).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('textbox', { name: 'Message body' })).toBeVisible()
+
+    await user.upload(
+      document.querySelector('input[type="file"]') as HTMLInputElement,
+      new File(['x'.repeat(100)], 'header.png', { type: 'image/png' }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByText('Add a header image to continue.')).toBeNull(),
+    )
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await user.click(
       await screen.findByRole('button', {
         name: /^Friday, September 4(?!\d)/,
       }),
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
-
-    // The compose card renders as soon as the draft fills the body, which
-    // can be a tick before draftMutation.isPending clears — and Continue is
-    // disabled for that tick.
-    await waitFor(() => {
-      screen.getByText('Add a header image (optional)')
-      expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled()
-    })
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    expect((await screen.findAllByText('Review & pay')).length).toBeGreaterThan(
+      0,
+    )
   })
 })
 
@@ -416,7 +873,7 @@ describe('SERVE_SMS_SURFACE', () => {
     expect(SERVE_SMS_SURFACE.nameSuggestion('explain_decision')).toBe(
       'Decision update texts',
     )
-    expect(SERVE_SMS_SURFACE.nameSuggestion('')).toBe('Text campaign')
+    expect(SERVE_SMS_SURFACE.nameSuggestion('')).toBe('Text message')
   })
 
   it('sends at a fixed morning hour rather than an hourly slot', () => {

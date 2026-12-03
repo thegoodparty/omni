@@ -5,7 +5,9 @@ import ServeOfficePicker from './ServeOfficePicker'
 import { clientFetch } from 'gpApi/clientFetch'
 
 vi.mock('gpApi/clientFetch', () => ({ clientFetch: vi.fn() }))
-vi.mock('@shared/sentry', () => ({ reportErrorToSentry: vi.fn() }))
+vi.mock('@shared/observability/reportClientError', () => ({
+  reportClientError: vi.fn(),
+}))
 
 const mockClientFetch = vi.mocked(clientFetch)
 
@@ -45,60 +47,99 @@ const renderPicker = () => {
   )
 }
 
+type FetchResult = Awaited<ReturnType<typeof clientFetch>>
+
+// Answers the picker's single lookup with every race on file for the zip,
+// oldest first as the API returns them.
+const mockRaces = (races: ReturnType<typeof ward1>[]) => {
+  mockClientFetch.mockResolvedValue({
+    ok: true,
+    data: races,
+  } as unknown as FetchResult)
+}
+
 describe('ServeOfficePicker', () => {
   beforeEach(() => {
     mockClientFetch.mockReset()
   })
 
-  it('shows both cohort twins, each with its latest general/primary date', async () => {
-    mockClientFetch.mockResolvedValue({
-      ok: true,
-      data: [
-        // Cohort A: a primary + general in 2022 → latest general/primary is Nov 2022
-        ward1('brA', 'pA', '2022-08-16', { isPrimary: true }),
-        ward1('brA', 'pA', '2022-11-08'),
-        // Cohort B: a 2024 general + a later runoff that must be ignored
-        ward1('brB', 'pB', '2024-11-05'),
-        ward1('brB', 'pB', '2024-12-10', { isRunoff: true }),
-      ],
-    } as unknown as Awaited<ReturnType<typeof clientFetch>>)
+  it('asks for every race on file for the zip, with no date bound', async () => {
+    mockRaces([])
+
+    renderPicker()
+
+    await waitFor(() => expect(mockClientFetch).toHaveBeenCalledTimes(1))
+    expect(mockClientFetch).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ zipcode: '82001', timeframe: 'all' }),
+      expect.anything(),
+    )
+  })
+
+  it('shows both cohort twins, each with its last general election', async () => {
+    mockRaces([
+      // Cohort A: a later primary is not when they were elected.
+      ward1('brA', 'pA', '2021-11-02'),
+      ward1('brA', 'pA', '2022-03-01', { isPrimary: true }),
+      ward1('brA', 'pA', '2999-11-03'),
+      // Cohort B: a later runoff is ignored too.
+      ward1('brB', 'pB', '2023-11-07'),
+      ward1('brB', 'pB', '2023-12-05', { isRunoff: true }),
+      ward1('brB', 'pB', '2999-11-07'),
+    ])
 
     renderPicker()
 
     const rows = await screen.findAllByRole('radio', { name: /Ward 1/ })
     expect(rows).toHaveLength(2)
-    // The date is what disambiguates two identically-named cohort positions.
-    expect(screen.getByText(/Last election:.*2022/)).toBeInTheDocument()
-    // Cohort B shows its 2024 general, not the later 2024 runoff.
-    expect(screen.getByText(/Last election:.*2024/)).toBeInTheDocument()
+    expect(
+      screen.getByText('City · Last elected: Nov 2, 2021'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('City · Last elected: Nov 7, 2023'),
+    ).toBeInTheDocument()
   })
 
-  it('requests upcoming races for the submitted zip', async () => {
-    mockClientFetch.mockResolvedValue({
-      ok: true,
-      data: [],
-    } as unknown as Awaited<ReturnType<typeof clientFetch>>)
-
-    renderPicker()
-
-    await waitFor(() => expect(mockClientFetch).toHaveBeenCalled())
-    expect(mockClientFetch).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ zipcode: '82001', timeframe: 'future' }),
-      expect.anything(),
-    )
-  })
-
-  it('shows an office whose only election on file is upcoming, with no last-election date', async () => {
-    mockClientFetch.mockResolvedValue({
-      ok: true,
-      data: [ward1('brC', 'pC', '2999-11-05')],
-    } as unknown as Awaited<ReturnType<typeof clientFetch>>)
+  it('lists a seat whose only races are in the past', async () => {
+    // ENG-11637: a held seat whose next election is not on file yet. The seat
+    // row must come from its past races instead of dropping out.
+    mockRaces([
+      ward1('brWaupaca', 'pWaupaca', '2024-02-20', { isPrimary: true }),
+      ward1('brWaupaca', 'pWaupaca', '2024-04-02'),
+    ])
 
     renderPicker()
 
     const rows = await screen.findAllByRole('radio', { name: /Ward 1/ })
     expect(rows).toHaveLength(1)
-    expect(screen.queryByText(/Last election:/)).not.toBeInTheDocument()
+    expect(
+      screen.getByText('City · Last elected: Apr 2, 2024'),
+    ).toBeInTheDocument()
+  })
+
+  it('shows an office with no past election on file without a date', async () => {
+    mockRaces([ward1('brC', 'pC', '2999-11-05')])
+
+    renderPicker()
+
+    const rows = await screen.findAllByRole('radio', { name: /Ward 1/ })
+    expect(rows).toHaveLength(1)
+    expect(screen.queryByText(/Last elected:/)).not.toBeInTheDocument()
+  })
+
+  it('shows the error state when the lookup fails', async () => {
+    mockClientFetch.mockResolvedValue({
+      ok: false,
+      status: 500,
+      statusText: 'Error',
+    } as unknown as FetchResult)
+
+    renderPicker()
+
+    expect(
+      await screen.findByText(
+        "We couldn't load offices for that ZIP code. Try again.",
+      ),
+    ).toBeInTheDocument()
   })
 })

@@ -120,7 +120,10 @@ community_issues_top, community_issues_trending}`), unique on
 The single FIFO results queue is consumed in
 `src/queue/consumer/queueConsumer.service.ts`. The
 `QueueType.AGENT_EXPERIMENT_RESULT` case parses with `AgentExperimentResultSchema`
-(`src/queue/queue.types.ts`) and calls `handleAgentExperimentResult`:
+(`src/queue/queue.types.ts`) and forwards it to the `agentExperimentResult`
+pg-boss job, grouped by run id. The job's worker is
+`AgentExperimentResultService.handleAgentExperimentResult`
+(`src/queue/inbox/agentExperimentResult.service.ts`):
 
 ```ts
 // AgentExperimentResultSchema
@@ -128,8 +131,8 @@ The single FIFO results queue is consumed in
   artifactKey?, artifactBucket?, durationSeconds?, costUsd?, error? }
 ```
 
-- Missing run → ack + drop. Already-terminal run → log + drop (idempotency; this is
-  what makes the `gp-ai` ECS reaper safe to fire after a real success).
+- Missing run → complete + drop. Already-terminal run → log + drop (idempotency;
+  this is what makes the `gp-ai` ECS reaper safe to fire after a real success).
 - `'started'` → `markStarted` advances `QUEUED → RUNNING`.
 - `'success'` → `resolveSuccessPatch` is the **only place gp-api reads the artifact
   body during the callback**: it `s3Service.getFile(bucket, key)`s to read `stage`,
@@ -140,7 +143,7 @@ The single FIFO results queue is consumed in
 - The patch is applied via `optimisticLockingUpdate` on `updatedAt`, re-checking
   terminal status inside the lock.
 - On `COMPLETED`, it fans out to product hooks (`.catch`-wrapped so a write failure
-  doesn't requeue): `meetingBriefings.onExperimentRunCompleted`,
+  doesn't fail the job): `meetingBriefings.onExperimentRunCompleted`,
   `communityIssue.onExperimentRunCompleted`, `campaignStrategy.onExperimentRunCompleted`.
 
 So gp-api **stores the S3 key and re-fetches the body on demand** — once in the
@@ -151,14 +154,16 @@ callback to classify, again in each product hook to persist sections. Only
 
 > **Doc correction:** there is **no 45-minute time-based stale sweep in gp-api** — it
 > was deliberately removed in favor of the `gp-ai` ECS task-reaper (below). A
-> lingering `// 45-minute stale sweep` comment in `queueConsumer.service.ts` is stale
+> lingering `// 45-minute stale sweep` comment in `agentExperimentResult.service.ts` is stale
 > wording, not live behavior.
 
 The sweeps that do exist:
 
-- **`sweepResumableRuns`** (`@Cron('*/5 * * * *')` in `experimentRuns.service.ts`) —
-  the compliance/resume loop, not a staleness sweep. Picks `AWAITING_RESUME` rows due
-  for resume, re-dispatches a successor, terminalizes the old row. Caps at
+- **`sweepResumableRuns`** (the `experimentRunResumeSweep` pg-boss schedule, every 5
+  minutes, in `experimentRuns.service.ts`) — the compliance/resume loop, not a
+  staleness sweep. Picks `AWAITING_RESUME` rows due for resume and sends one
+  `experimentRunResume` job per run, which re-dispatches a successor and
+  terminalizes the old row. Caps at
   `MAX_RESUME_ATTEMPTS = 5`; exhaustion alerts the bot-10DLC-compliance Slack channel.
 - **CampaignStrategy grace-window backstop** (`campaignStrategy.service.ts`,
   `sectionState`) — a poll-driven `PERSIST_GRACE_MINUTES` window before a
@@ -169,36 +174,78 @@ The sweeps that do exist:
 ### Products built on this
 
 Automated dispatch is wired off `ElectedOfficeService.dispatchScheduleAfterCreate`,
-which calls `meetingBriefings.onElectedOfficeCreated` and
-`communityIssueDispatch.onElectedOfficeCreated` (both `.catch`-wrapped, outside the
-create transaction).
+which calls `meetingBriefings.onElectedOfficeCreated`,
+`communityIssueDispatch.onElectedOfficeCreated` and
+`ordinanceDispatch.onElectedOfficeCreated` (all `.catch`-wrapped, outside the
+create transaction). It fires when an office is created already onboarded, or
+at the pledge that stamps `onboardingCompletedAt`; an unfinished office is
+dormant and dispatches nothing.
 
 - **Meeting briefings** (`src/meetings/services/meetingBriefings.service.ts`) — two
-  experiments, `meeting_schedule` then `meeting_briefing`. Signup dispatches the
+  agent types, `meeting_schedule` then `meeting_briefing`. Signup dispatches the
   schedule; schedule completion chains a briefing if the **imminence gate** passes (a
-  projected meeting within `IMMINENCE_WINDOW_DAYS = 3`). `dispatchDailyBriefings`
-  (`@Cron('0 7 * * *')`) claims a once-per-day lease via `CronLockService` (one ECS
-  replica), then dispatches for every eligible office. The "brief now" UI path
+  projected meeting within `IMMINENCE_WINDOW_DAYS = 3`). `meeting_schedule` can
+  instead run on gp-api's own agents (`AGENTS_ON_GP_API`, which
+  `deploy/agentsOnGpApi.ts` sets per environment; `src/agents/AGENTS.md`). The `meetingBriefingsDaily`
+  pg-boss schedule (`0 7 * * *` UTC) sends one `meetingBriefingDispatch` job per
+  candidate office, and each job dispatches if the office is still eligible. The "brief now" UI path
   bypasses the gate and widens the window to 60 days. User-supplied agendas ride as
   `agendaPacketUrl` in params or under `params._input_files`.
 - **Community issues** (`src/communityIssues/services/communityIssueDispatch.service.ts`)
-  — two experiments, `top_community_issues` + `trending_issues`. Daily crons bucket
-  orgs across the week/month so load is spread; cap at `DISPATCH_CAP_PER_TICK = 200`.
+  — two experiments, `top_community_issues` + `trending_issues`. Daily pg-boss
+  schedules bucket orgs across the week/month so load is spread, and send one
+  `communityIssueDispatch` job per org; cap at `DISPATCH_CAP_PER_TICK = 200`.
   `onExperimentRunCompleted` re-reads S3, validates, **verifies the artifact's
   `organization_slug` and `generated_for_run_id` match the run** (anti-cross-
-  contamination), then upserts.
+  contamination), then upserts. `trending_issues` and `top_community_issues`
+  can instead run on gp-api's own agents (`AGENTS_ON_GP_API`, which
+  `deploy/agentsOnGpApi.ts` sets per environment; `src/agents/AGENTS.md`).
 - **Campaign strategy** (`src/campaignStrategy/`) — experiments `opposition_research`
-  - `opportunities_and_challenges`, persisted section by section.
+  and `opportunities_and_challenges`, persisted section by section. Each
+  experiment can run on gp-api's own agents, and `CampaignStrategyService` picks
+  its dispatch from that per-agent switch, so a section the switch moves lands
+  on the plan exactly as before. Read `deploy/agentsOnGpApi.ts` for which
+  environment runs which.
+- **Opposition research** (`src/raceOpponent/`) — the relaxed chain
+  `race_opponent_collection` -> `race_opponent_summary` ->
+  `race_opponent_actions`, one experiment per link. Each link can run on
+  gp-api's own agents; the switch moves the dispatch, and the chain's readers
+  (`services/raceOpponentRun.ts`) query both engines' run tables so a revert of
+  the switch is a safe rollback. Read `deploy/agentsOnGpApi.ts` for the current
+  per-environment state.
+- **Campaign Tracker** (`src/campaigns/campaignTracker/`) — `campaign_tracker_tasks`,
+  the weekly dynamic task list beside the deterministic static catalog. The
+  weekly cron (`campaignTrackerWeekly`) and the bootstrap both dispatch it;
+  `campaignTrackerTasks.service.ts` picks the engine from the switch, and the
+  weekly coverage gate (`services/campaignTrackerRun.ts`) reads both engines'
+  run tables so a revert cannot dispatch a duplicate paid run. Both completion
+  paths append through one per-campaign locked, `sourceRunId`-stamped insert, so
+  a redelivery of a completed run appends nothing. Details:
+  `src/campaigns/campaignTracker/AGENTS.md`.
+- **Ordinance sourcing** (`src/ordinances/`) — `find_existing_ordinances`, the
+  municipal-code lookup behind the Ordinances feature. `ordinanceDispatch`
+  dispatches it on the signup hook and on the `ordinanceRefreshDaily` cron, and
+  picks its engine from the switch. Its readers are two-way: the dispatch gates
+  and the refresh selection query both engines' run tables, so a revert cannot
+  double-dispatch, and the product's `OrdinanceCodeRecord` carries either
+  engine's provenance so its artifact read works across a flip. Details:
+  `src/ordinances/AGENTS.md`.
 
 ### Admin / bulk-dispatch surface
 
 - `POST /v1/meetings/briefings/dispatch` (`UserOrM2MGuard`) — M2M callers dispatch
-  for any office; `useImminenceGate: true` matches the cron exactly. The
-  `bulk-briefing-cohort` skill drives this (~$6 per briefing).
-- `POST /v1/community-issues/dispatch` (`AdminOrM2MGuard`) → `dispatchForCohort`. The
-  `bulk-community-issues-cohort` skill's endpoint.
+  for any office; `useImminenceGate: true` matches the cron exactly.
+- `POST /v1/community-issues/dispatch` (`AdminOrM2MGuard`) → `dispatchForCohort`.
 - `admin/agent-runs` (`src/admin/agentRuns`, `M2MOnly`) — list, detail (incl. S3
-  artifact + `conversation.log`), and retry (`compliance_setup` only).
+  artifact + `conversation.log`), and retry (`compliance_setup` only). This
+  view reads compliance runs from both engines, including their artifacts and
+  transcripts. Staff retry checks both engines for active work before it uses
+  the current engine switch. A delayed SDK successor counts as active even
+  before its pg-boss job is due. The nightly 10DLC report resolves its run
+  pointers against both tables.
+- `admin/background-agent-runs` (`src/admin/backgroundAgentRuns`, `M2MOnly`) —
+  read-only list and detail (run + its `AgentMessage` rows) for the agents that
+  run on gp-api's own engine (`src/agents/AGENTS.md`).
 - `admin/briefings` + the review-verdict controller
   (`src/artifactReview/controllers/briefingReviewVerdict.controller.ts`) — gp-admin's
   human-review surface that writes `ArtifactReview` rows.
@@ -234,7 +281,12 @@ CloudWatch metric namespace is literally `PMFEngine`.
 - **`task_reaper`** — EventBridge target for ECS Task-State-Change (STOPPED). If a
   task stops with a **non-zero exit code** (OOM/eviction/failed-to-start) the runner
   never published a result, so the reaper sends a `failed` callback. A clean exit is
-  left alone — the runner reported its own result.
+  left alone — the runner reported its own result. For a run id prefixed `_judge-`
+  the **callback** is skipped (no gp-api row to reconcile) but the diagnosis is not:
+  the stop is logged with its exit code and stopCode like any other. The reaper
+  cannot stop a _live_ task for anyone — it fires on `lastStatus=STOPPED` and holds
+  `sqs:SendMessage` and nothing else. A runaway task is bounded by the runner's own
+  `timeout_seconds`, which is the same for judge and product runs.
 
 **Why the cap is exact:** exactly one scheduler runs at a time and is the sole
 RunTask caller, counting `desiredStatus=RUNNING` tasks against the SSM cap each tick.
@@ -260,8 +312,7 @@ Manager access, AWS metadata endpoint disabled, and a security group that allows
 four egress destinations (broker:8080, ECR+Logs VPC endpoints, the S3 prefix list,
 and VPC DNS). The agent's only path out is broker-proxied tools. The broker is
 deliberately consumer-domain-agnostic — it sees `experiment_id` and
-`organization_slug` as opaque strings, so other consumers (e.g. `engineer_agent`) can
-reuse it.
+`organization_slug` as opaque strings, so other consumers can reuse it.
 
 Per-run auth is a `ScopeTicket` in the broker's DynamoDB table, keyed by a UUID
 `broker_token` the scheduler mints at launch (TTL'd, deleted on publish — anti-replay).
@@ -289,6 +340,12 @@ Python). The model comes from the manifest (`AGENT_MODEL`; default `sonnet`).
   params are never rendered into the system prompt** — they arrive in the first user
   message fenced in `<untrusted_data>` tags. This is the primary prompt-injection
   defense given the agent has `Bash` and bypass-permissions.
+- **Params for tools:** the harness also writes the params to `/workspace/params.json`
+  (read-only) and sets `PARAMS_FILE` to that path in the CLI's env, for both delivery
+  paths. Instructions and attachments should read params from that file rather
+  than `PARAMS_JSON`, which is absent whenever params went via the broker. The
+  file is left out of the uploaded workspace logs; `session.jsonl` already
+  carries the params, redacted.
 - **Researcher subagents** (opt-in via `manifest.runtime.max_parallel_subagents`):
   the harness registers a single `researcher` `AgentDefinition` and adds the SDK's
   `Agent` dispatch tool. The parent is told to dispatch one researcher per independent

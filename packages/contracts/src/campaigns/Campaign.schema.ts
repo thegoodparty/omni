@@ -1,7 +1,11 @@
 import { z } from 'zod'
 import { zCoerceDate } from '../shared/Date.schema'
 import { CampaignTierSchema } from '../generated/enums'
-import type { CampaignAiContent, CampaignData, CampaignDetails } from './types'
+import {
+  CampaignPlanSchema,
+  PlanPricingModelSchema,
+} from '../payments/PlanPurchase.schema'
+import type { CampaignData, CampaignDetails } from './types'
 
 export const CampaignSchema = z.object({
   id: z.number(),
@@ -20,22 +24,26 @@ export const CampaignSchema = z.object({
   placeId: z.string().nullish(),
   data: z.record(z.string(), z.unknown()),
   details: z.record(z.string(), z.unknown()),
-  aiContent: z.record(z.string(), z.unknown()),
   vendorTsData: z.record(z.string(), z.unknown()),
   userId: z.number(),
   canDownloadFederal: z.boolean(),
   completedTaskIds: z.array(z.string()),
   hasFreeTextsOffer: z.boolean(),
   freeTextsOfferRedeemedAt: zCoerceDate().nullish(),
+  plan: CampaignPlanSchema.optional(),
+  planPricingModel: PlanPricingModelSchema.nullish(),
+  planPaidAt: zCoerceDate().nullish(),
+  planEndsAt: zCoerceDate().nullish(),
+  planEndedAt: zCoerceDate().nullish(),
+  outreachCreditCents: z.number().int().min(0).optional(),
   derp: z.string().optional(),
 })
 
 export type ReadCampaignOutput = Omit<
   z.infer<typeof CampaignSchema>,
-  'vendorTsData' | 'data' | 'details' | 'aiContent'
+  'vendorTsData' | 'data' | 'details'
 > & {
   data: CampaignData
   details: CampaignDetails
-  aiContent: CampaignAiContent
   derp?: string
 }

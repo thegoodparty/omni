@@ -1,16 +1,17 @@
 'use client'
+import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
+import { useNextTaskExperienceFlag } from '@shared/experiments/nextTaskExperienceFlag'
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import DashboardMenu from './DashboardMenu'
 import DashboardNavHeader from './DashboardNavHeader'
 import { NavHeaderActionSlotContext } from './DashboardNavHeaderAction'
 import { NAV_LABELS, type NavHeaderIconKey } from './navLabels'
-import { EcanvasserProvider } from '@shared/hooks/EcanvasserProvider'
 import { useUser } from '@shared/hooks/useUser'
 import { useCampaign } from '@shared/hooks/useCampaign'
 import { ProUpgradePrompt } from './ProUpgradePrompt'
+import { PlansSheetProvider } from '../plans/PlansSheet'
 import { usePathname, useRouter } from 'next/navigation'
-import { weeksTill } from 'helpers/dateHelper'
 import { Campaign } from 'helpers/types'
 import {
   Separator,
@@ -24,11 +25,22 @@ import { useOrganization } from '@shared/organization-picker'
 import ImpersonationBanner from '@shared/user/ImpersonationBanner'
 import { ElectedOfficeTermDatesModalController } from './ElectedOfficeTermDatesModalController'
 import { useIsImpersonating } from '@shared/hooks/useIsImpersonating'
-import { isElectionResultDismissed } from '../election-result/dismissal'
+import {
+  isElectionResultDismissed,
+  isElectionResultSnoozed,
+  markElectionResultShown,
+  wasElectionResultShown,
+} from '../election-result/dismissal'
+import { isElectionResultPending } from '../election-result/electionResultQuestion'
 import { CONTACTS_DATA_TITLE } from './contactsLabels'
 import { useWinVoterContext } from './useWinVoterContext'
 import { MembershipChip } from './membership/MembershipChip'
 import { DashboardCampaignManagerChat } from '../campaign-manager/CampaignManagerChatProvider'
+import { useQuery } from '@tanstack/react-query'
+import { clientRequest } from 'gpApi/typed-request'
+import { SERVE_ONBOARDING_PATH } from 'helpers/resolvePostAuthRedirectPath.util'
+
+import { MY_ELECTED_OFFICES_QUERY_KEY } from './myElectedOfficesQuery'
 
 export interface DashboardNavHeaderConfig {
   // Omitted = label-only bar (the Voter Outreach design carries no icon).
@@ -93,24 +105,22 @@ const DashboardLayout = ({
 
   const currentPath = pathname || hookPathname
   const activeCampaign = campaign || hookCampaign
-  const details = activeCampaign?.details
-  const goals =
-    activeCampaign && 'goals' in activeCampaign
-      ? activeCampaign.goals
-      : undefined
-  const goalsObj = goals && typeof goals === 'object' ? goals : null
-  const goalsElectionDate =
-    goalsObj &&
-    'electionDate' in goalsObj &&
-    typeof goalsObj.electionDate === 'string'
-      ? goalsObj.electionDate
-      : undefined
-  const electionDate = details?.electionDate || goalsElectionDate
+  const resultPending = isElectionResultPending(activeCampaign)
+  const campaignId = activeCampaign?.id
+  const managerAsksHere =
+    currentPath === '/dashboard' &&
+    !hideChatDock &&
+    !organization?.electedOfficeId
 
   useEffect(() => {
+    if (!resultPending) return
     if (currentPath?.startsWith('/dashboard/election-result')) {
       return
     }
+    // The campaign manager home asks in its chat instead, so the candidate
+    // can answer there first. Only where that chat mounts: a Win org with
+    // the dock.
+    if (managerAsksHere) return
 
     // An impersonating admin can dismiss the forced election-result gate
     // without answering it; don't bounce them back to it for the rest of
@@ -118,18 +128,51 @@ const DashboardLayout = ({
     if (isImpersonating && isElectionResultDismissed()) {
       return
     }
+    if (isElectionResultSnoozed(campaignId)) return
+    if (campaignId === undefined || wasElectionResultShown(campaignId)) return
 
-    const weeksResult = weeksTill(electionDate)
-    const shouldRedirect =
-      typeof details?.wonGeneral !== 'boolean' &&
-      weeksResult &&
-      typeof weeksResult === 'object' &&
-      weeksResult.weeks < 0
+    markElectionResultShown(campaignId)
+    router.push('/dashboard/election-result')
+  }, [
+    currentPath,
+    resultPending,
+    campaignId,
+    managerAsksHere,
+    router,
+    isImpersonating,
+  ])
 
-    if (shouldRedirect) {
-      router.push('/dashboard/election-result')
+  // A winner's office starts unfinished and Serve onboarding's pledge
+  // finishes it. Sign-in routing still lands them here, so the dashboard is
+  // what brings a winner whose campaign was ever Pro back to onboarding,
+  // every time, until the pledge. Serve opens to everyone else a group at a
+  // time, so a never-Pro winner's unfinished office leaves them on the Win
+  // dashboard. An office prepared ahead of a result (`prepared`) is not a win
+  // yet: its holder is still campaigning, so it moves nobody.
+  const { data: myOffices } = useQuery({
+    queryKey: MY_ELECTED_OFFICES_QUERY_KEY,
+    queryFn: () =>
+      clientRequest('GET /v1/elected-office/mine', {}).then((res) => res.data),
+    enabled: !!user,
+  })
+  const hasUnfinishedWinOffice = !!myOffices?.some(
+    (office) =>
+      office.campaignId != null &&
+      office.campaignWasEverPro &&
+      !office.prepared &&
+      !office.onboardingCompletedAt,
+  )
+  useEffect(() => {
+    if (!hasUnfinishedWinOffice) return
+    if (
+      currentPath?.startsWith('/serve') ||
+      currentPath?.startsWith('/dashboard/election-result')
+    ) {
+      return
     }
-  }, [currentPath, details?.wonGeneral, electionDate, router, isImpersonating])
+    if (isImpersonating && isElectionResultDismissed()) return
+    router.push(SERVE_ONBOARDING_PATH)
+  }, [hasUnfinishedWinOffice, currentPath, router, isImpersonating])
 
   const pageBody = (
     <div className={`flex flex-1 flex-col p-2 md:p-4 ${wrapperClassName}`}>
@@ -144,14 +187,14 @@ const DashboardLayout = ({
   )
 
   return (
-    <EcanvasserProvider>
+    <PlansSheetProvider>
       <SidebarProvider>
         {!hideMenu && (
           <Sidebar>
             <DashboardMenu pathname={currentPath} />
           </Sidebar>
         )}
-        <SidebarInset className="bg-[#f5f5f5]">
+        <SidebarInset className="bg-muted">
           {!hideMenu && <MobileMenuTrigger />}
           <ImpersonationBanner />
           <ElectedOfficeTermDatesModalController />
@@ -175,7 +218,7 @@ const DashboardLayout = ({
           </NavHeaderActionSlotContext.Provider>
         </SidebarInset>
       </SidebarProvider>
-    </EcanvasserProvider>
+    </PlansSheetProvider>
   )
 }
 
@@ -208,13 +251,24 @@ const isContactsPath = (pathname: string): boolean =>
   pathname === '/dashboard/contacts' ||
   pathname.startsWith('/dashboard/contacts/')
 
-const getMobilePageTitle = (pathname: string | null): string | null => {
+// What we heard and a theme are reached from the outreach
+// hub and lead back to it, so they carry the hub's title, which is the
+// rail's own: Win reads Voter Outreach, Serve Outreach.
+const isIssueCapturePath = (pathname: string): boolean =>
+  pathname.startsWith('/dashboard/issue-capture/')
+
+const getMobilePageTitle = (
+  pathname: string | null,
+  nextTaskExperience: boolean,
+): string | null => {
   if (!pathname) return null
   // Exact matches, ahead of the table: a '/dashboard' entry in it would
   // prefix-match (and mistitle) every dashboard subroute that isn't listed.
-  if (pathname === '/dashboard') return NAV_LABELS.campaignManager
+  if (pathname === '/dashboard') {
+    return nextTaskExperience ? NAV_LABELS.home : NAV_LABELS.campaignManager
+  }
   if (pathname === '/dashboard/campaign-plan') {
-    return NAV_LABELS.campaignTracker
+    return NAV_LABELS.campaignPlan
   }
   for (const [prefix, title] of MOBILE_PAGE_TITLES) {
     if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return title
@@ -226,16 +280,26 @@ const MobileMenuTrigger = () => {
   const { setOpenMobile, openMobile } = useSidebar()
   const pathname = usePathname()
   // The Contacts route is shared: Win reads "Voter Data", Serve reads
-  // "Constituent Data". Use the same Win/Serve source as the page body
+  // "Constituents". Use the same Win/Serve source as the page body
   // (useWinVoterContext) so the header and content always agree — and wait for
-  // isReady so a Win user never flashes "Constituent Data" during load.
+  // isReady so a Win user never flashes "Constituents" during load.
   const { isWin, isReady } = useWinVoterContext()
+  const { enabled: nextTaskExperience } = useNextTaskExperienceFlag(false)
+  const { enabled: sentenceCase } = useWinPerCampaignPricingFlag(false)
   const pageTitle =
     pathname && isContactsPath(pathname)
       ? isReady
         ? CONTACTS_DATA_TITLE[isWin ? 'win' : 'serve']
         : null
-      : getMobilePageTitle(pathname)
+      : pathname && isIssueCapturePath(pathname)
+        ? isReady
+          ? isWin
+            ? NAV_LABELS.voterOutreach
+            : NAV_LABELS.constituentOutreach
+          : null
+        : pathname === '/dashboard/account' && sentenceCase
+          ? 'Account settings'
+          : getMobilePageTitle(pathname, nextTaskExperience)
   return (
     <>
       <div className="flex lg:hidden items-center justify-between h-16 px-4 bg-sidebar border-b border-sidebar-border">

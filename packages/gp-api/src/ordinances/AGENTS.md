@@ -2,7 +2,7 @@
 
 Ordinance records for elected officials (Serve): CRUD + clarify answers, the
 municipal-code sourcing pipeline, draft export, and **two coexisting quality
-machines** — a manual single QC run and an SQS-driven improve loop. The chat
+machines** — a manual single QC run and a pg-boss-driven improve loop. The chat
 flow that authors drafts lives in `src/chats/general/ordinance-flow/`; this
 module owns the records and everything that grades or revises them.
 
@@ -32,8 +32,9 @@ state bill back into ordinance style.
 | `services/ordinanceQualityLoop.types.ts` | Start input/result, trigger, Segment event props |
 | `services/ordinanceQualityReport.service.ts` | Six-check QC judge; returns `{ report, degradedCheckIds }`; exports `qualityReportInputHash` |
 | `services/ordinanceDraftRevision.service.ts` | Reviser (editor-not-author): fixes only flagged checks, strict output schema, ≥50%-length guard → `OrdinanceRevisionGuardError`, resolves `sourceIdsToAdd` against on-record sources only |
-| `services/ordinanceDispatch.service.ts` | Cron dispatching `find_existing_ordinances` agent experiments (sourcing) |
-| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist/read municipal-code records from experiment artifacts |
+| `findExistingOrdinancesAgent/` | `find_existing_ordinances` on gp-api's own engine: the definition, the prompt and `readCodePdf` |
+| `services/ordinanceDispatch.service.ts` | `ordinanceRefreshDaily` pg-boss schedule (`0 10 * * *` UTC) fanning out one `ordinanceRefreshDispatch` job per org, dispatching `find_existing_ordinances` (sourcing) for offices that finished Serve onboarding. Reads **both** engines' run tables and picks its engine from `runsOnGpApi` |
+| `services/ordinanceCodePersist.service.ts` / `ordinanceCodeRead.service.ts` | Persist municipal-code records from either engine's run; read a record's artifact (the TOC) from whichever store its provenance names |
 | `services/ordinanceExport.service.ts` | PDF/DOCX draft export |
 
 Cost tracking: the Ordinance record carries three per-draft token counters,
@@ -56,13 +57,72 @@ and the offline eval corpus; the webapp shows no outcome/history UI — per
 the design, the quality report card is the only quality surface, so the
 `quality-iterations` endpoint currently has no webapp consumer).
 
+## Sourcing: one record, two engines (`find_existing_ordinances`)
+
+`OrdinanceCodeRecord` holds either engine's provenance: a nullable `agentRunId`
+beside the nullable `experimentRunId`, and nullable `artifactBucket`/`artifactKey`
+because a gp-api run keeps its output on the `AgentRun` row and publishes nothing
+to S3 (`docs/adr/2026-12-02-ordinance-agent-runs-on-gp-api.md`).
+
+- **Readers ask the record which engine wrote it.** `readArtifactToc` reads the
+  TOC from S3 when the record has coordinates and from `AgentRun.artifact`
+  otherwise, so the chat tool's TOC read works across a flip and a revert.
+- **The gates read both tables.** `onElectedOfficeCreated`, the refresh job's
+  in-flight check and `selectOrgsNeedingRun` all query `AgentRun` **and**
+  `ExperimentRun` by org and agent name, which is what
+  [ADR-2026-11-25](../../../../docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md)
+  requires: a one-table gate finds nothing after a revert and dispatches a
+  duplicate paid run.
+- **The agent is the instruction with this engine's runtime.** Input in the first
+  message, the shared `webSearch` / `fetchPage` / `checkLink` / `renderPage`,
+  `submitOutput` instead of the output file, no workspace. The access kit cannot
+  be written here, so `code_capture` is always `{saved: false, files: []}`, the
+  output schema refuses anything else, and `code_capture.note` carries the kit's
+  value.
+- **No codifier has a usable API here.** `api.municode.com` answers every
+  request with Cloudflare's challenge, so Municode is reached through the same
+  search as every other host, by its indexed library pages.
+- **Two searches is a prompt rule, not a tool.** The shared `webSearch` is
+  unchanged, so this agent gets the same result width as every other one.
+- **`readCodePdf` is the one added capability.** `fetchPage` refuses binary
+  content, and a consolidated code is often a PDF on the town's own site. It
+  fetches through `AgentWebService` (same private-address guard on every hop) at
+  a 50 MB cap and parses the text layer on a `worker_threads` thread, because
+  pdfjs disables its own worker on Node. A scan with no text layer is `no_text`,
+  never OCR'd.
+- **Three PDF reads at once per process, and that is a memory bound, not an
+  agent cap.** `agentRun`'s fleet-wide 100 counts runs to hold token flow
+  against provider rate limits, on the assumption that a running run costs
+  memory only for its conversation. A PDF read costs more: across 1002 real code
+  PDFs the largest is 38 MB (p99 16.7 MB), and one read of it peaked near 281 MB
+  of RSS. So `fetchAndParse` — the fetch included, not just the parse, because
+  the body is most of that memory — runs inside `p-limit(3)`, the buffer is
+  transferred to the worker instead of copied twice, and the worker gets a
+  512 MB heap ceiling so a pathological file fails its own read rather than the
+  task. `pdfText.concurrency.test.ts` counts live workers against the limit and
+  `readCodePdf.tool.test.ts` proves the fetch is inside the slot; a third test
+  fails if the limit times the measured worst read stops fitting the task's
+  budget. Revisit with
+  [ADR-2026-11-19](../../../../docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md)
+  if code PDFs start arriving far larger or a task still OOMs.
+- **The per-run document cache is bounded, not just released.** A second read of
+  the same URL must be a slice rather than a re-fetch, so parsed documents are
+  kept per run. But the engine calls `onFailure` only on a run's last attempt, so
+  an attempt that failed with retries left releases nothing, and pg-boss may hand
+  the retry to another task — leaving that entry for the process's life. So the
+  store is capped at `MAX_CACHED_RUNS` entries and drops anything idle past 15
+  minutes, evicting on each read rather than on a timer.
+- **The guards did not move.** The advisory lock, the same-run replay no-op, the
+  older-run-wins guard (across both engines' links), never-regress and the
+  `verifiedAt` clamp live in `persistRecord`, reached from either engine.
+
 ## Two state machines — do not conflate them
 
-| | **qualityRun\*** (manual, PR #863) | **qualityLoop\*** (SQS loop) |
+| | **qualityRun\*** (manual, PR #863) | **qualityLoop\*** (job loop) |
 |---|---|---|
 | Columns | `qualityRunStatus/StartedAt/Error` (string status: `running`/`done`/`error`) | `qualityLoopStatus` (enum: `running` + 6 write-once terminals), `RunId`, `Iteration`, `UpdatedAt` + `OrdinanceQualityIteration` rows |
 | Trigger | `POST :slug/quality-report` — atomic claim (10-min stale reclaim), in-process `void` runner, `claimedAt`-fenced writes; `GET` polls | auto (`saveDraft` hook — supersedes + restarts a running loop) or manual `POST :slug/quality-loop` (409 when running) |
-| Work | one QC pass | QC → revise → QC …, up to `MAX_QUALITY_LOOP_REVISIONS`, one LLM step per SQS message |
+| Work | one QC pass | QC → revise → QC …, up to `MAX_QUALITY_LOOP_REVISIONS`, one LLM step per job |
 | Judge | two-model fallback | pinned `QUALITY_LOOP_MODELS` (no opus) — fallback would swap the judge mid-loop |
 
 Coexistence rules:
@@ -85,7 +145,8 @@ Coexistence rules:
   checked once) → `ORDINANCE_QUALITY_LOOP_ENABLED` env → `status === draft`
   → no redline (`{-`/`{+`) → non-empty draft → not already passing for the
   current hash → no live manual run → atomic conditional-`updateMany`
-  claim. Enqueue failure → fenced flip to `failed`.
+  claim, in one transaction with the first step's job. A failed send rolls
+  the claim back → `enqueue_failed`.
 - `handleStep()`: receipt guards (missing/deleted/not-running/runId mismatch →
   ack-drop) → heartbeat `qualityLoopUpdatedAt` → **position resolution before
   any hash interpretation** (behind-frontier redelivery re-derives and
@@ -111,35 +172,43 @@ Coexistence rules:
   can't join a transaction). Zero rows → re-read: status/runId changed →
   ownership truly lost → discard the LLM result, ack; still owned (a
   concurrent non-superseding write merely bumped `@updatedAt`) → return
-  `false` so SQS redelivers the step (a mid-revise twin that already advanced
+  `false`, and the worker throws so pg-boss retries the step (a mid-revise
+  twin that already advanced
   the frontier instead enqueues the next qc with the twin's hash). Terminals
   are write-once.
 - Degraded QC (missing/placeholder checks) retries once — attempts live on
   the iteration row, never in the message. LLM throw → fenced `failed` + ack.
-- `sweepStalled` cron (`*/10`): `running` with `qualityLoopUpdatedAt` older
+- `sweepStalled` (pg-boss schedule `ordinanceQualityLoopStallSweep`, `*/10`): `running` with `qualityLoopUpdatedAt` older
   than 30 min (or never set) → `failed`.
 - Terminal → Segment `EVENTS.Ordinances.QualityLoopCompleted`.
 - Supersession hooks: PATCH `update` (hash input or status-past-draft),
   `saveClarifyAnswer`, and chat tools `saveAuthority`/`saveComparables`/
   `saveExistingLaw` call `supersedeOnEdit`.
+- A PATCH carrying only `lastViewedStep` (the flow chat recording the step on
+  screen) is fenced on `updatedAt` and writes it back unchanged, so a position
+  write never moves the list order or trips a loop fence; a concurrent edit
+  fails the fence and the position is dropped.
 
-## Queue semantics
+## Job semantics
 
-`QueueType.ORDINANCE_QUALITY_LOOP` — one message = **one LLM step**
-(`phase: qc | revise`), consumer case dispatches to `handleStep` (see
-`src/queue/CLAUDE.md` for queue-wide rules).
+`ordinanceQualityLoopStep` (pg-boss, `src/jobs/jobs.registry.ts`; see
+`src/jobs/AGENTS.md` for job-wide rules) — one job = **one LLM step**
+(`phase: qc | revise`); the worker calls `handleStep`. Each step sends the
+next with `enqueueStep`.
 
-- `MessageGroupId = ordinance-quality-loop-{ordinanceId}`: serializes one
-  ordinance's steps, parallel across ordinances.
-- `deduplicationId = loopRunId:iteration:phase:attempt` (dedup is queue-wide,
-  so ids embed the runId). All enqueues `throwOnError: true`.
-- A step must fit the 300 s visibility window: one
-  `AbortSignal.timeout(240_000)` per step + `retries: 1` per LLM call
-  (`LlmService` treats AbortError as bail — no model cascade). The revise
-  guard retry shares the step's signal, so it only spends what remains of
-  the budget.
-- Unexpected (non-LLM) handler error returns `false` → SQS redelivery
-  (position resolution makes the retry safe) → DLQ on max receives.
+- Group = the ordinance id: serializes one ordinance's steps, parallel
+  across ordinances.
+- Sent with `sendMany` keyed `loopRunId:iteration:phase:attempt`, so a
+  retried step that sends the same next step again adds nothing while the
+  first copy is queued.
+- One `AbortSignal.timeout(240_000)` per step + `retries: 1` per LLM call
+  (`LlmService` treats AbortError as bail — no model cascade), inside the
+  job's 10-minute timeout. The revise guard retry shares the step's signal,
+  so it only spends what remains of the budget.
+- The job's abort signal joins that budget: a step stopped by a deploy
+  throws instead of failing the loop, and resumes on another task.
+- Unexpected (non-LLM) errors throw → pg-boss retry (position resolution
+  makes the retry safe) → dead letter after 3 attempts.
 
 ## Testing / DB safety
 

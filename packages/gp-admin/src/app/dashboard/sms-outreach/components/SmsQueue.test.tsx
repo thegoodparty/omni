@@ -71,9 +71,15 @@ const item = (
   canvassRequestedAt: null,
   adminEditedAt: null,
   adminEditedBy: null,
+  candidateEditedAt: null,
   canceledAt: null,
   canceledBy: null,
   canceledByAdmin: false,
+  jobReplacedAt: null,
+  jobReplacedBy: null,
+  previousJobId: null,
+  jobId: 'peerly-job-1',
+  jobReplaceReason: null,
   assignedPa: null,
   standards: { passed: true, failures: [] },
   job: {
@@ -99,6 +105,22 @@ describe('SmsQueue', () => {
               name: 'Booked send',
               approvalStatus: 'canvass_requested',
               canvassRequestedAt: new Date(),
+            }),
+            item({
+              id: 45,
+              name: 'Sent send',
+              approvalStatus: 'sent',
+              approvedAt: new Date('2026-09-01T00:00:00Z'),
+              canvassRequestedAt: new Date('2026-09-01T00:00:00Z'),
+              sendAt: new Date('2026-09-03T15:00:00Z'),
+              scheduledLocalDate: '2026-09-03',
+              job: {
+                status: 'paused',
+                deliverabilityCheckError: null,
+                hasCanvassersScheduled: true,
+                peerlyApproved: true,
+                leadsRemaining: 0,
+              },
             }),
             item({
               id: 43,
@@ -144,6 +166,12 @@ describe('SmsQueue', () => {
     expect(screen.getByText('Send booked')).toBeInTheDocument()
     // Booked + active job reads Active, not the pre-approval Ready.
     expect(screen.getByText('Active')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('tab', { name: /Sent \(1\)/ }))
+    expect(screen.getByText('Sent send')).toBeInTheDocument()
+    // The send is over: a paused vendor job is not something to act on.
+    expect(screen.queryByText('Needs activation')).not.toBeInTheDocument()
+    expect(screen.queryByText('Active')).not.toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('tab', { name: /Denied \(1\)/ }))
     expect(screen.getByText('Denied send')).toBeInTheDocument()
@@ -269,6 +297,21 @@ describe('SmsQueue', () => {
     expect(screen.queryByText('0 (free)')).not.toBeInTheDocument()
     expect(screen.getByText('8,109')).toBeInTheDocument()
     expect(screen.queryByText('3,109')).not.toBeInTheDocument()
+  })
+
+  it('marks a text the candidate edited themselves', () => {
+    render(
+      <Theme>
+        <SmsQueue
+          viewerName={null}
+          items={[
+            item({ id: 41, candidateEditedAt: new Date() }),
+            item({ id: 42, name: 'Untouched send' }),
+          ]}
+        />
+      </Theme>
+    )
+    expect(screen.getAllByText('Edited by candidate')).toHaveLength(1)
   })
 
   it('renders the empty state', () => {

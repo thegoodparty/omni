@@ -1,3 +1,14 @@
+enum CampaignPlanLevel {
+  free
+  pro
+  team
+}
+
+enum PlanPricingModel {
+  subscription
+  one_time
+}
+
 enum CampaignTier {
   WIN
   LOSE
@@ -34,8 +45,6 @@ model Campaign {
   data                     Json                    @default("{}") @db.JsonB
   /// [CampaignDetails]
   details                  Json                    @default("{}") @db.JsonB
-  /// [CampaignAiContent]
-  aiContent                Json                    @default("{}") @map("ai_content") @db.JsonB
   vendorTsData             Json                    @default("{}") @map("vendor_ts_data") @db.JsonB
   campaignUpdateHistory    CampaignUpdateHistory[]
   user                     User?                   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -44,11 +53,16 @@ model Campaign {
   topIssues                TopIssue[]
   campaignPositions        CampaignPosition[]
   campaignPlanVersion      CampaignPlanVersion?
-  aiChats                  AiChat[]
-  ecanvasser               Ecanvasser?
   completedTaskIds         String[]                @default([]) @map("completed_task_ids")
   hasFreeTextsOffer        Boolean                 @default(false) @map("has_free_texts_offer")
   freeTextsOfferRedeemedAt DateTime?               @map("free_texts_offer_redeemed_at")
+  plan                     CampaignPlanLevel       @default(free)
+  planPricingModel         PlanPricingModel?       @map("plan_pricing_model")
+  planPaidAt               DateTime?               @map("plan_paid_at")
+  planEndsAtOverride       DateTime?               @map("plan_ends_at_override")
+  planEndedAt              DateTime?               @map("plan_ended_at")
+  outreachCreditCents      Int                     @default(0) @map("outreach_credit_cents")
+  planPurchases            CampaignPlanPurchase[]
   ScheduledMessage         ScheduledMessage[]
   tcrCompliance            TcrCompliance?
   website                  Website?
@@ -68,6 +82,7 @@ model Campaign {
   raceOpponentFieldAnalysis RaceOpponentFieldAnalysis?
   raceOpponentStandoutActions RaceOpponentStandoutAction[]
   peerlyPhoneLists          PeerlyPhoneList[]
+  experimentAssignments     CampaignExperimentAssignment[]
 
   @@index([userId])
   @@map("campaign")

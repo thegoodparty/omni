@@ -2,6 +2,7 @@ import { HttpStatus } from '@nestjs/common'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { LlmService } from '@/llm/services/llm.service'
+import { WIN_SMS_VOICE } from '../services/outreachSmsGeneration.service'
 
 const service = useTestService()
 
@@ -12,6 +13,9 @@ let orgSlug: string
 beforeEach(async () => {
   const llmSvc = service.app.get(LlmService)
   vi.spyOn(llmSvc, 'jsonCompletion').mockImplementation(jsonCompletion)
+  // A fresh draft picks its template at random; 0 is the Candidate Success
+  // structure, which these tests assert on.
+  vi.spyOn(Math, 'random').mockReturnValue(0)
 
   const campaignId = 998
   orgSlug = `campaign-${campaignId}`
@@ -28,7 +32,6 @@ beforeEach(async () => {
       slug: 'jane-doe-sms',
       details: { state: 'TX', zip: '78634', normalizedOffice: 'City Council' },
       data: {},
-      aiContent: {},
     },
   })
 })
@@ -57,22 +60,19 @@ describe('POST /v1/outreach/sms/draft', () => {
     expect(res.status).toBe(HttpStatus.CREATED)
     expect(res.data).toEqual({
       draft: 'A short note asking neighbors for their vote.',
+      template: 'standard',
     })
 
     expect(jsonCompletion).toHaveBeenCalledTimes(1)
     const call = jsonCompletion.mock.calls[0]?.[0]
     expect(call.temperature).toBe(0.8)
-    const systemPrompt = call.messages.find(
-      (m: { role: string }) => m.role === 'system',
-    )?.content
-    expect(systemPrompt).toContain('SMS')
-    expect(systemPrompt).toContain('Do NOT introduce the candidate')
     const userPrompt = call.messages.find(
       (m: { role: string }) => m.role === 'user',
     )?.content
-    expect(userPrompt).toContain('introduce the candidate to voters')
-    expect(userPrompt).toContain('My priorities:')
-    expect(userPrompt).toContain('concrete HOW')
+    expect(userPrompt).toContain(WIN_SMS_VOICE.purposeGoals.introduce_myself)
+    expect(userPrompt).toContain(
+      WIN_SMS_VOICE.purposeStructures.introduce_myself,
+    )
     expect(userPrompt).toContain('Warm:')
     expect(userPrompt).toContain('City Council')
   })
@@ -164,18 +164,55 @@ describe('POST /v1/outreach/sms/draft', () => {
     expect(res.data).toEqual({ draft: 'A tighter version.' })
 
     const call = jsonCompletion.mock.calls[0]?.[0]
-    const systemPrompt = call.messages.find(
-      (m: { role: string }) => m.role === 'system',
-    )?.content
-    expect(systemPrompt).toContain(
-      'Every concrete detail in the original MUST appear in your output',
-    )
     const userPrompt = call.messages.find(
       (m: { role: string }) => m.role === 'user',
     )?.content
     expect(userPrompt).toContain(
       'Town hall is Saturday at noon at the library.',
     )
+  })
+
+  it('writes a fresh draft for the list it goes to', async () => {
+    jsonCompletion.mockResolvedValue(llmDraft('A note.'))
+    const list = await service.prisma.voterFileFilter.create({
+      data: {
+        name: 'Seniors in Ward 3',
+        organizationSlug: orgSlug,
+        age65Plus: true,
+      },
+    })
+
+    const res = await postDraft({
+      purpose: 'introduce_myself',
+      tone: 'warm',
+      listId: list.id,
+    })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const userPrompt = jsonCompletion.mock.calls[0]?.[0].messages.find(
+      (m: { role: string }) => m.role === 'user',
+    )?.content
+    expect(userPrompt).toContain('"Seniors in Ward 3" (ages 65 and over)')
+  })
+
+  it('leaves the list out of a polish', async () => {
+    jsonCompletion.mockResolvedValue(llmDraft('A tighter version.'))
+    const list = await service.prisma.voterFileFilter.create({
+      data: { name: 'Seniors in Ward 3', organizationSlug: orgSlug },
+    })
+
+    const res = await postDraft({
+      purpose: 'custom',
+      tone: 'direct',
+      currentDraft: 'Town hall is Saturday at noon at the library.',
+      listId: list.id,
+    })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const userPrompt = jsonCompletion.mock.calls[0]?.[0].messages.find(
+      (m: { role: string }) => m.role === 'user',
+    )?.content
+    expect(userPrompt).not.toContain('Who this text goes to')
   })
 
   it('never injects a purpose structure into a polish', async () => {
@@ -192,8 +229,9 @@ describe('POST /v1/outreach/sms/draft', () => {
     const userPrompt = call.messages.find(
       (m: { role: string }) => m.role === 'user',
     )?.content
-    expect(userPrompt).not.toContain('My priorities:')
-    expect(userPrompt).not.toContain('three short bullet points')
+    expect(userPrompt).not.toContain(
+      WIN_SMS_VOICE.purposeStructures.introduce_myself,
+    )
   })
 
   // Nine 502s in the two weeks to 2026-09-22 were polishes the model
@@ -214,9 +252,9 @@ describe('POST /v1/outreach/sms/draft', () => {
     expect(jsonCompletion).toHaveBeenCalledTimes(2)
     for (const call of jsonCompletion.mock.calls) {
       const schema = call[0].schema
-      expect(schema.safeParse({ draft: 'x'.repeat(900) }).success).toBe(true)
-      expect(schema.safeParse({ draft: 'x'.repeat(1000) }).success).toBe(true)
-      expect(schema.safeParse({ draft: 'x'.repeat(1001) }).success).toBe(false)
+      expect(schema.safeParse({ draft: 'x'.repeat(1900) }).success).toBe(true)
+      expect(schema.safeParse({ draft: 'x'.repeat(2000) }).success).toBe(true)
+      expect(schema.safeParse({ draft: 'x'.repeat(2001) }).success).toBe(false)
     }
   })
 
@@ -263,10 +301,58 @@ describe('POST /v1/outreach/sms/draft', () => {
     const oversized = await postDraft({
       purpose: 'introduce_myself',
       tone: 'warm',
-      currentDraft: 'x'.repeat(1001),
+      currentDraft: 'x'.repeat(2001),
     })
     expect(oversized.status).toBe(HttpStatus.BAD_REQUEST)
 
+    expect(jsonCompletion).not.toHaveBeenCalled()
+  })
+
+  it('writes an event invite with the details the flow sent', async () => {
+    jsonCompletion.mockResolvedValue(llmDraft('Join us Saturday.'))
+
+    const res = await postDraft({
+      purpose: 'event_invite',
+      tone: 'warm',
+      event: {
+        date: '2026-10-17',
+        time: '18:30',
+        location: 'Georgetown Public Library',
+      },
+    })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const call = jsonCompletion.mock.calls[0]?.[0]
+    const prompts = call.messages
+      .map((m: { content: string }) => m.content)
+      .join('\n')
+    expect(prompts).toContain('Date: Saturday, October 17')
+    expect(prompts).toContain('Time: 6:30 PM')
+    expect(prompts).toContain('Location: Georgetown Public Library')
+    expect(prompts).not.toMatch(/\[(date|time|location|hours)\]/i)
+  })
+
+  it('asks for no logistics and no brackets when an invite has no details', async () => {
+    jsonCompletion.mockResolvedValue(llmDraft('Join us.'))
+
+    await postDraft({ purpose: 'event_invite', tone: 'warm' })
+
+    const call = jsonCompletion.mock.calls[0]?.[0]
+    const prompts = call.messages
+      .map((m: { content: string }) => m.content)
+      .join('\n')
+    expect(prompts).toContain('No event date, time or place was given.')
+    expect(prompts).not.toMatch(/\[(date|time|location|hours)\]/i)
+  })
+
+  it('rejects event details in a shape it cannot write in', async () => {
+    const res = await postDraft({
+      purpose: 'event_invite',
+      tone: 'warm',
+      event: { date: '10/17', time: '6:30 PM', location: '' },
+    })
+
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
     expect(jsonCompletion).not.toHaveBeenCalled()
   })
 

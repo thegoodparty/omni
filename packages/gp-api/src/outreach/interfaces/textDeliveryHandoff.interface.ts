@@ -35,6 +35,13 @@ export interface TextDeliveryHandoff {
   imageUrl?: string
   /** Who the send is from. The org owner; see the service for why. */
   officialInfo: { name: string; email: string; phone?: string }
+  /** Set when an OutreachTextHandoff row assigns this send to the agent. */
+  agentHandoff?: {
+    handler?: 'agent' | 'api'
+    mode: 'shadow' | 'auto'
+    sendAt: Date
+    timeZone: string
+  }
 }
 
 export interface TextDeliveryHandoffPort {

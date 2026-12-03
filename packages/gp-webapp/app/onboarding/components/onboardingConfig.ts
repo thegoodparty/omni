@@ -37,7 +37,7 @@ export const ONBOARDING_STEPS: NonEmptyArray<OnboardingStepConfig> = [
     id: 'office-selection',
     title: 'What office are you running for?',
     description:
-      "We'll use this to pull local voter data and shape your plan around your race.",
+      "We'll use this to pull local voter data and shape your plan around your campaign.",
     whyThisMatters:
       "We use this to find the district you're running in, pull registered voter data, historical voter turnout, partisan data, and local issues to build your campaign plan.",
     isValid: ({ answers }) =>
@@ -86,7 +86,7 @@ export const ONBOARDING_STEPS: NonEmptyArray<OnboardingStepConfig> = [
     id: 'path-to-victory',
     title: 'Projected votes needed to win',
     description:
-      'We use historical voter data and proprietary models to get the most accurate projections for your race.',
+      'We use historical voter data to get projections for your race.',
     whyThisMatters:
       "Most candidates think they need to convince everyone. You don't. You need to find your win number, talk to them, and make sure they vote. We'll show you exactly what that takes.",
     shouldSkip: ({ answers }) => answers.officePath === 'manual',
@@ -136,7 +136,7 @@ export const ONBOARDING_STEPS: NonEmptyArray<OnboardingStepConfig> = [
   },
   {
     id: 'pledge',
-    title: 'Take our pledge to get your campaign plan',
+    title: 'Take the People First Pledge to get your campaign plan',
     description:
       'We only work with candidates who are independent of both major parties, and the corrupting influence of big money.',
   },

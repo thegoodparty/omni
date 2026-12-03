@@ -13,7 +13,7 @@ import { AwsRoute53Service } from 'src/vendors/aws/services/awsRoute53.service'
 import { StripeService } from 'src/vendors/stripe/services/stripe.service'
 import { VercelService } from 'src/vendors/vercel/services/vercel.service'
 import { ForwardEmailService } from 'src/vendors/forwardEmail/services/forwardEmail.service'
-import { QueueProducerService } from 'src/queue/producer/queueProducer.service'
+import { JobsService } from '@/jobs/jobs.service'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import { PinoLogger } from 'nestjs-pino'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,7 +21,7 @@ import { firstOrThrow } from 'src/shared/test-utils/arrays.util'
 import { DomainsService } from './domains.service'
 import { RegisterDomainSchema } from '../schemas/RegisterDomain.schema'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
-import { MessageGroup, QueueType } from 'src/queue/queue.types'
+import { appEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
 import {
   createMockCampaign,
   createMockUser,
@@ -40,6 +40,9 @@ import { DomainCannotBeTransferedOutUntil } from '@vercel/sdk/models/domaincanno
 import { GetOrderStatus } from '@vercel/sdk/models/getorderop'
 import { VercelError } from '@vercel/sdk/models/vercelerror'
 import { AuthCodeRequester } from '../domains.types'
+import { useTestService } from '@/test-service'
+
+const testService = useTestService()
 
 const mockUser = createMockUser()
 
@@ -60,6 +63,8 @@ const mockDomain: Domain = {
   operationId: null,
   emailForwardingDomainId: null,
   registrantVerifiedAt: null,
+  registrarRefusalCode: null,
+  registrarRefusedAt: null,
   createdAt: new Date(),
   updatedAt: new Date(),
 }
@@ -92,7 +97,6 @@ describe('DomainsService', () => {
     createCatchAllAlias: ReturnType<typeof vi.fn>
     updateDomainAlias: ReturnType<typeof vi.fn>
   }
-  let mockQueue: { sendMessage: ReturnType<typeof vi.fn> }
   let mockLogger: PinoLogger
   let mockPrisma: {
     domain: {
@@ -147,7 +151,6 @@ describe('DomainsService', () => {
       createCatchAllAlias: vi.fn().mockResolvedValue({ id: 'alias_1' }),
       updateDomainAlias: vi.fn().mockResolvedValue({ id: 'alias_1' }),
     }
-    mockQueue = { sendMessage: vi.fn().mockResolvedValue(undefined) }
     mockAnalytics = {
       track: vi.fn().mockResolvedValue(undefined),
     }
@@ -203,7 +206,7 @@ describe('DomainsService', () => {
         { provide: PaymentsService, useValue: mockPayments },
         { provide: StripeService, useValue: mockStripe },
         { provide: ForwardEmailService, useValue: mockForwardEmail },
-        { provide: QueueProducerService, useValue: mockQueue },
+        { provide: JobsService, useValue: {} },
         { provide: AnalyticsService, useValue: mockAnalytics },
         { provide: PinoLogger, useValue: mockLogger },
         DomainsService,
@@ -256,6 +259,129 @@ describe('DomainsService', () => {
         where: { id: mockDomain.id },
         data: { status: DomainStatus.inactive },
       })
+    })
+
+    it('answers a terminal refusal as a 409 instead of a 502', async () => {
+      const refusal = new ConflictException({
+        message:
+          'The registrar refused the purchase of test-domain.com; it is not retryable',
+        errorCode: 'DOMAIN_REGISTRAR_ORDER_REJECTED',
+        registrarCode: 'payment-failed',
+        orderId: 'order_refused_1',
+        retryable: false,
+      })
+      vi.spyOn(service, 'completeDomainRegistration').mockRejectedValue(refusal)
+
+      const error = await service
+        .handleDomainPostPurchase(sessionId, metadata)
+        .catch((e: unknown) => e)
+
+      // A Stripe redelivery of this checkout has to read the verdict, not a
+      // 502 that tells it to try again (ENG-11775).
+      expect(error).toBe(refusal)
+      expect(mockPrisma.domain.update).not.toHaveBeenCalledWith(
+        expect.objectContaining({ data: { status: DomainStatus.inactive } }),
+      )
+    })
+
+    it('does not buy a name it already holds a refusal for', async () => {
+      mockPrisma.website.findUniqueOrThrow.mockResolvedValue({
+        content: { contact: {} },
+        domain: {
+          ...mockDomain,
+          status: DomainStatus.inactive,
+          operationId: 'order_refused_1',
+          registrarRefusalCode: 'payment-failed',
+          registrarRefusedAt: new Date(),
+        },
+        campaign: { userId: mockUser.id },
+      })
+      const completeSpy = vi.spyOn(service, 'completeDomainRegistration')
+
+      const error = await service
+        .handleDomainPostPurchase(sessionId, metadata)
+        .catch((e: unknown) => e)
+
+      expect(error).toBeInstanceOf(ConflictException)
+      expect((error as ConflictException).getStatus()).toBe(HttpStatus.CONFLICT)
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        errorCode: 'DOMAIN_REGISTRAR_ORDER_REJECTED',
+        registrarCode: 'payment-failed',
+        orderId: 'order_refused_1',
+        retryable: false,
+      })
+      expect(completeSpy).not.toHaveBeenCalled()
+    })
+
+    it('clears the refusal when it reuses the row for a new payment', async () => {
+      mockPrisma.website.findUniqueOrThrow.mockResolvedValue({
+        content: { contact: {} },
+        domain: {
+          ...mockDomain,
+          paymentId: 'pi_old',
+          status: DomainStatus.inactive,
+          operationId: 'order_refused_1',
+          registrarRefusalCode: 'payment-failed',
+          registrarRefusedAt: new Date(Date.now() - 16 * 60 * 1000),
+        },
+        campaign: { userId: mockUser.id },
+      })
+      vi.spyOn(service, 'completeDomainRegistration').mockResolvedValue({
+        vercelResult: null,
+        projectResult: null,
+        message: 'Disabled',
+      })
+
+      await service.handleDomainPostPurchase(sessionId, metadata)
+
+      // The row is buying again, so the old refusal no longer describes it.
+      expect(mockPrisma.domain.update).toHaveBeenCalledWith({
+        where: { id: mockDomain.id },
+        data: {
+          paymentId: 'pi_123',
+          status: DomainStatus.pending,
+          registrarRefusalCode: null,
+          registrarRefusedAt: null,
+        },
+      })
+    })
+
+    it('buys again when a second charge arrives inside the window', async () => {
+      // The first order was refused minutes ago; the candidate has since paid
+      // again, so this is a redelivery of a new charge, not of the refused one.
+      // Answering 409 here would keep the money and record nothing.
+      mockPrisma.website.findUniqueOrThrow.mockResolvedValue({
+        content: { contact: {} },
+        domain: {
+          ...mockDomain,
+          paymentId: 'pi_old',
+          status: DomainStatus.inactive,
+          operationId: 'order_refused_1',
+          registrarRefusalCode: 'payment-failed',
+          registrarRefusedAt: new Date(),
+        },
+        campaign: { userId: mockUser.id },
+      })
+      const completeSpy = vi
+        .spyOn(service, 'completeDomainRegistration')
+        .mockResolvedValue({
+          vercelResult: null,
+          projectResult: null,
+          message: 'Disabled',
+        })
+
+      await service.handleDomainPostPurchase(sessionId, metadata)
+
+      expect(mockPrisma.domain.update).toHaveBeenCalledWith({
+        where: { id: mockDomain.id },
+        data: {
+          paymentId: 'pi_123',
+          status: DomainStatus.pending,
+          registrarRefusalCode: null,
+          registrarRefusedAt: null,
+        },
+      })
+      expect(completeSpy).toHaveBeenCalled()
     })
 
     it('should send null priceOfSelectedDomain when domain has no price', async () => {
@@ -799,6 +925,33 @@ describe('DomainsService', () => {
         expect(result.candidates).toHaveLength(5)
       })
 
+      it('keeps verdicts a batch already settled when one sibling is still in flight', async () => {
+        // The regression: the batch used to be raced as one unit, so a single
+        // candidate still in Route53 backoff discarded the four its siblings
+        // had already priced, and a search that had found four domains 502'd.
+        vi.useFakeTimers()
+        let calls = 0
+        mockRoute53.checkDomainAvailability.mockImplementation(() => {
+          calls++
+          // Four of the first batch of five answer immediately; the fifth
+          // hangs the way a throttled check in adaptive-retry backoff does.
+          return calls <= 4
+            ? Promise.resolve({ Availability: DomainAvailability.AVAILABLE })
+            : new Promise<never>(() => undefined)
+        })
+        mockVercel.checkDomainPrice.mockResolvedValue({ price: 5 })
+
+        const promise = service.searchDomainsForCampaign(
+          campaignWithUser,
+          ['voteoneill'],
+          10,
+        )
+        await vi.advanceTimersByTimeAsync(21_000)
+        const result = await promise
+
+        expect(result.candidates).toHaveLength(4)
+      })
+
       it('rejects 502 when the budget expires before anything is verified', async () => {
         vi.useFakeTimers()
         mockRoute53.checkDomainAvailability.mockImplementation(
@@ -1149,10 +1302,57 @@ describe('DomainsService', () => {
       },
     )
 
-    it('takes the per-campaign advisory lock during the reservation transaction', async () => {
-      mockPrisma.website.findUnique.mockResolvedValue(baseWebsite)
-      mockPrisma.website.findUniqueOrThrow.mockResolvedValue({
-        content: { contact: {} },
+    it('answers the refusal it already holds instead of buying the same name again', async () => {
+      mockPrisma.website.findUnique.mockResolvedValue({
+        ...baseWebsite,
+        domain: {
+          ...mockDomain,
+          name: domainName,
+          status: DomainStatus.inactive,
+          operationId: 'order_refused_1',
+          registrarRefusalCode: 'payment-failed',
+          registrarRefusedAt: new Date(),
+        },
+      })
+      mockRoute53.checkDomainAvailability.mockResolvedValue({
+        Availability: DomainAvailability.AVAILABLE,
+      })
+      mockVercel.checkDomainPrice.mockResolvedValue({ price: 12 })
+      const completeSpy = vi.spyOn(service, 'completeDomainRegistration')
+
+      const error = await service
+        .purchaseDomainForCampaign(
+          campaignWithUser,
+          domainName,
+          maxPrice,
+          DomainSource.manual,
+        )
+        .catch((e: unknown) => e)
+
+      expect(error).toBeInstanceOf(ConflictException)
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        errorCode: 'DOMAIN_REGISTRAR_ORDER_REJECTED',
+        registrarCode: 'payment-failed',
+        orderId: 'order_refused_1',
+        retryable: false,
+      })
+      // No second order: the row survived, and nothing reached the registrar.
+      expect(mockPrisma.domain.delete).not.toHaveBeenCalled()
+      expect(mockPrisma.domain.create).not.toHaveBeenCalled()
+      expect(completeSpy).not.toHaveBeenCalled()
+    })
+
+    it('buys again once the refusal is older than the suppression window', async () => {
+      mockPrisma.website.findUnique.mockResolvedValue({
+        ...baseWebsite,
+        domain: {
+          ...mockDomain,
+          name: domainName,
+          status: DomainStatus.inactive,
+          operationId: 'order_refused_1',
+          registrarRefusalCode: 'payment-failed',
+          registrarRefusedAt: new Date(Date.now() - 16 * 60 * 1000),
+        },
       })
       mockRoute53.checkDomainAvailability.mockResolvedValue({
         Availability: DomainAvailability.AVAILABLE,
@@ -1160,16 +1360,10 @@ describe('DomainsService', () => {
       mockVercel.checkDomainPrice.mockResolvedValue({ price: 12 })
       mockPrisma.domain.create.mockResolvedValue({
         ...mockDomain,
+        id: 100,
         name: domainName,
         paymentId: null,
         price: new Decimal(12),
-      })
-      mockPrisma.domain.findUniqueOrThrow.mockResolvedValue({
-        ...mockDomain,
-        name: domainName,
-        paymentId: null,
-        price: new Decimal(12),
-        status: DomainStatus.submitted,
       })
       vi.spyOn(service, 'completeDomainRegistration').mockResolvedValue({
         vercelResult: null,
@@ -1177,18 +1371,59 @@ describe('DomainsService', () => {
         message: 'Disabled',
       })
 
-      await service.purchaseDomainForCampaign(
+      const result = await service.purchaseDomainForCampaign(
         campaignWithUser,
         domainName,
         maxPrice,
         DomainSource.manual,
       )
 
-      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
-      expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1)
-      const lockArgs = firstOrThrow(mockPrisma.$executeRaw.mock.calls)
-      expect(lockArgs[0].join('?')).toContain('pg_advisory_xact_lock')
-      expect(lockArgs).toContain(campaign.id)
+      expect(result.alreadyExisted).toBe(false)
+      expect(mockPrisma.domain.delete).toHaveBeenCalled()
+      expect(mockPrisma.domain.create).toHaveBeenCalled()
+    })
+
+    it('buys a different name while the row carries a refusal for another', async () => {
+      mockPrisma.website.findUnique.mockResolvedValue({
+        ...baseWebsite,
+        domain: {
+          ...mockDomain,
+          name: 'refused-name.run',
+          status: DomainStatus.inactive,
+          operationId: 'order_refused_1',
+          registrarRefusalCode: 'payment-failed',
+          registrarRefusedAt: new Date(),
+        },
+      })
+      mockRoute53.checkDomainAvailability.mockResolvedValue({
+        Availability: DomainAvailability.AVAILABLE,
+      })
+      mockVercel.checkDomainPrice.mockResolvedValue({ price: 12 })
+      mockPrisma.domain.create.mockResolvedValue({
+        ...mockDomain,
+        id: 100,
+        name: domainName,
+        paymentId: null,
+        price: new Decimal(12),
+      })
+      vi.spyOn(service, 'completeDomainRegistration').mockResolvedValue({
+        vercelResult: null,
+        projectResult: null,
+        message: 'Disabled',
+      })
+
+      const result = await service.purchaseDomainForCampaign(
+        campaignWithUser,
+        domainName,
+        maxPrice,
+        DomainSource.manual,
+      )
+
+      // The registrar's code names a cause for that order, and this campaign
+      // may well be asking for a name it can still have.
+      expect(result.alreadyExisted).toBe(false)
+      expect(mockPrisma.domain.delete).toHaveBeenCalled()
+      expect(mockPrisma.domain.create).toHaveBeenCalled()
     })
 
     it('does NOT hold the advisory lock during external HTTP calls', async () => {
@@ -1320,6 +1555,102 @@ describe('DomainsService', () => {
       ).rejects.toBeInstanceOf(ConflictException)
 
       expect(mockPrisma.domain.create).not.toHaveBeenCalled()
+    })
+
+    describe('retry after a registrar order completed late', () => {
+      const priorAttempt = {
+        ...mockDomain,
+        id: 99,
+        name: domainName,
+        status: DomainStatus.inactive,
+        price: new Decimal(12),
+        website: { campaignId: campaign.id },
+      }
+
+      beforeEach(() => {
+        mockPrisma.website.findUnique.mockResolvedValue({
+          ...baseWebsite,
+          domain: priorAttempt,
+        })
+        // Route53 reads our own purchase as taken.
+        mockRoute53.checkDomainAvailability.mockResolvedValue({
+          Availability: DomainAvailability.UNAVAILABLE,
+        })
+        mockPrisma.domain.create.mockResolvedValue({
+          ...mockDomain,
+          id: 100,
+          name: domainName,
+          paymentId: null,
+          price: new Decimal(12),
+        })
+      })
+
+      it('re-drives the owned domain instead of answering 409', async () => {
+        mockPrisma.domain.findUnique.mockResolvedValue(priorAttempt)
+        const complete = vi
+          .spyOn(service, 'completeDomainRegistration')
+          .mockResolvedValue({
+            vercelResult: null,
+            projectResult: null,
+            message: 'Enabled',
+          })
+
+        const result = await service.purchaseDomainForCampaign(
+          campaignWithUser,
+          domainName,
+          maxPrice,
+          DomainSource.manual,
+        )
+
+        expect(mockRoute53.checkDomainAvailability).not.toHaveBeenCalled()
+        expect(mockVercel.checkDomainPrice).not.toHaveBeenCalled()
+        expect(mockPrisma.domain.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({ name: domainName, price: 12 }),
+        })
+        expect(complete).toHaveBeenCalledWith(
+          baseWebsite.id,
+          expect.anything(),
+          { skipPaymentVerification: true },
+        )
+        expect(result.alreadyExisted).toBe(false)
+      })
+
+      it('still answers 409 when the prior row belongs to another campaign', async () => {
+        mockPrisma.domain.findUnique.mockResolvedValue({
+          ...priorAttempt,
+          website: { campaignId: campaign.id + 1 },
+        })
+
+        await expect(
+          service.purchaseDomainForCampaign(
+            campaignWithUser,
+            domainName,
+            maxPrice,
+            DomainSource.manual,
+          ),
+        ).rejects.toBeInstanceOf(ConflictException)
+
+        expect(mockVercel.getDomainDetails).not.toHaveBeenCalled()
+        expect(mockPrisma.domain.create).not.toHaveBeenCalled()
+      })
+
+      it('still answers 409 when Vercel does not show the domain as bought', async () => {
+        mockPrisma.domain.findUnique.mockResolvedValue(priorAttempt)
+        mockVercel.getDomainDetails.mockResolvedValue({
+          domain: { name: domainName, boughtAt: null },
+        })
+
+        await expect(
+          service.purchaseDomainForCampaign(
+            campaignWithUser,
+            domainName,
+            maxPrice,
+            DomainSource.manual,
+          ),
+        ).rejects.toBeInstanceOf(ConflictException)
+
+        expect(mockPrisma.domain.create).not.toHaveBeenCalled()
+      })
     })
 
     it('does NOT call getDomainSuggestions on the purchase path', async () => {
@@ -1918,7 +2249,59 @@ describe('DomainsService', () => {
       )
     })
 
-    it('marks the domain inactive and throws when the registrar order fails', async () => {
+    it('keeps polling through a failed poll and stamps submitted once the order completes', async () => {
+      vi.useFakeTimers()
+      Object.assign(mockPrisma.domain, {
+        findFirst: vi.fn(),
+        findFirstOrThrow: vi.fn(),
+        findUnique: vi.fn(),
+        count: vi.fn(),
+      })
+      service.onModuleInit()
+      vi.spyOn(service, 'shouldEnableDomainPurchase').mockReturnValue(true)
+      const getRegistrarOrderMock = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Status 502 Bad Gateway'))
+        .mockResolvedValueOnce({ status: GetOrderStatus.Completed })
+      Object.assign(mockVercel, {
+        getDomainDetails: vi.fn().mockRejectedValue(new Error('not found')),
+        isVercelNotFoundError: vi.fn().mockReturnValue(true),
+        purchaseDomain: vi.fn().mockResolvedValue({ orderId: 'order_123' }),
+        getProjectDomain: vi.fn().mockRejectedValue(new Error('not found')),
+        getRegistrarOrder: getRegistrarOrderMock,
+        addDomainToProject: vi.fn().mockResolvedValue({}),
+      })
+      mockPrisma.domain.findUniqueOrThrow.mockResolvedValue({
+        ...mockDomain,
+        paymentId: null,
+        price: new Decimal(12),
+      })
+
+      const registration = service.completeDomainRegistration(10, contact, {
+        skipPaymentVerification: true,
+      })
+      await vi.advanceTimersByTimeAsync(3_000)
+      await registration
+
+      expect(getRegistrarOrderMock).toHaveBeenCalledTimes(2)
+      expect(getRegistrarOrderMock).toHaveBeenCalledWith(
+        'order_123',
+        expect.any(Number),
+      )
+      expect(mockPrisma.domain.update).not.toHaveBeenCalledWith(
+        expect.objectContaining({ data: { status: DomainStatus.inactive } }),
+      )
+      expect(mockPrisma.domain.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: DomainStatus.submitted,
+            operationId: 'order_123',
+          }),
+        }),
+      )
+    })
+
+    it('answers a registrar refusal with a 409 and records the refused order', async () => {
       Object.assign(mockPrisma.domain, {
         findFirst: vi.fn(),
         findFirstOrThrow: vi.fn(),
@@ -1935,7 +2318,7 @@ describe('DomainsService', () => {
         getProjectDomain: vi.fn().mockRejectedValue(new Error('not found')),
         getRegistrarOrder: vi.fn().mockResolvedValue({
           status: GetOrderStatus.Failed,
-          error: { code: 'registry_rejected' },
+          error: { code: 'payment-failed' },
         }),
         addDomainToProject: addDomainToProjectMock,
       })
@@ -1945,13 +2328,183 @@ describe('DomainsService', () => {
         price: new Decimal(12),
       })
 
-      await expect(
-        service.completeDomainRegistration(10, contact, {
+      const error = await service
+        .completeDomainRegistration(10, contact, {
           skipPaymentVerification: true,
-        }),
-      ).rejects.toBeInstanceOf(BadGatewayException)
+        })
+        .catch((e: unknown) => e)
 
+      expect(error).toBeInstanceOf(ConflictException)
+      expect((error as ConflictException).getStatus()).toBe(HttpStatus.CONFLICT)
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        errorCode: 'DOMAIN_REGISTRAR_ORDER_REJECTED',
+        registrarCode: 'payment-failed',
+        orderId: 'order_123',
+        retryable: false,
+      })
+
+      // A refused order is not a domain we own, so nothing is attached and the
+      // row stays out of the way — carrying the refusal a retry must read.
       expect(addDomainToProjectMock).not.toHaveBeenCalled()
+      expect(mockPrisma.domain.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            status: DomainStatus.inactive,
+            operationId: 'order_123',
+            registrarRefusalCode: 'payment-failed',
+            registrarRefusedAt: expect.any(Date) as Date,
+          },
+        }),
+      )
+      expect(mockPrisma.domain.update).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: DomainStatus.submitted }),
+        }),
+      )
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          domainName: mockDomain.name,
+          orderId: 'order_123',
+          registrarCode: 'payment-failed',
+          // The agent reservation path never charges the candidate.
+          paid: false,
+        }),
+        'Domain registrar rejected the purchase order; not retryable',
+      )
+    })
+
+    it('logs a paid refusal as a charged candidate', async () => {
+      Object.assign(mockPrisma.domain, {
+        findFirst: vi.fn(),
+        findFirstOrThrow: vi.fn(),
+        findUnique: vi.fn(),
+        count: vi.fn(),
+      })
+      service.onModuleInit()
+      vi.spyOn(service, 'shouldEnableDomainPurchase').mockReturnValue(true)
+      Object.assign(mockVercel, {
+        getDomainDetails: vi.fn().mockRejectedValue(new Error('not found')),
+        isVercelNotFoundError: vi.fn().mockReturnValue(true),
+        purchaseDomain: vi.fn().mockResolvedValue({ orderId: 'order_123' }),
+        getProjectDomain: vi.fn().mockRejectedValue(new Error('not found')),
+        getRegistrarOrder: vi.fn().mockResolvedValue({
+          status: GetOrderStatus.Failed,
+          error: { code: 'payment-failed' },
+        }),
+        addDomainToProject: vi.fn().mockResolvedValue({}),
+      })
+      mockPrisma.domain.findUniqueOrThrow.mockResolvedValue({
+        ...mockDomain,
+        paymentId: 'pi_123',
+        price: new Decimal(12),
+      })
+      mockPayments.retrievePayment.mockResolvedValue({ status: 'succeeded' })
+
+      const error = await service
+        .completeDomainRegistration(10, contact)
+        .catch((e: unknown) => e)
+
+      expect(error).toBeInstanceOf(ConflictException)
+      // The alert's reader needs to know a charge is owed back: the paid path
+      // verifies the candidate's payment intent before placing the order.
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderId: 'order_123',
+          registrarCode: 'payment-failed',
+          paid: true,
+          paymentId: 'pi_123',
+        }),
+        'Domain registrar rejected the purchase order; not retryable',
+      )
+    })
+
+    it.each([
+      { name: 'carries no registrar code', error: undefined },
+      {
+        name: 'carries a code we cannot call terminal',
+        error: { code: 'registry_rejected' },
+      },
+    ])('keeps the 502 for a failed order that $name', async ({ error }) => {
+      Object.assign(mockPrisma.domain, {
+        findFirst: vi.fn(),
+        findFirstOrThrow: vi.fn(),
+        findUnique: vi.fn(),
+        count: vi.fn(),
+      })
+      service.onModuleInit()
+      vi.spyOn(service, 'shouldEnableDomainPurchase').mockReturnValue(true)
+      Object.assign(mockVercel, {
+        getDomainDetails: vi.fn().mockRejectedValue(new Error('not found')),
+        isVercelNotFoundError: vi.fn().mockReturnValue(true),
+        purchaseDomain: vi.fn().mockResolvedValue({ orderId: 'order_123' }),
+        getProjectDomain: vi.fn().mockRejectedValue(new Error('not found')),
+        // What the E2E mock's `vercel.order.fail` produces, and what Vercel
+        // sends for a failure it does not name a cause for. Re-driving a
+        // failed order is a supported flow (`pending_domain_purchase`), so
+        // this must stay a fault and not become a terminal refusal.
+        getRegistrarOrder: vi.fn().mockResolvedValue({
+          status: GetOrderStatus.Failed,
+          ...(error ? { error } : {}),
+        }),
+        addDomainToProject: vi.fn(),
+      })
+      mockPrisma.domain.findUniqueOrThrow.mockResolvedValue({
+        ...mockDomain,
+        paymentId: null,
+        price: new Decimal(12),
+      })
+
+      const caught = await service
+        .completeDomainRegistration(10, contact, {
+          skipPaymentVerification: true,
+        })
+        .catch((e: unknown) => e)
+
+      expect(caught).toBeInstanceOf(BadGatewayException)
+      expect(mockPrisma.domain.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { status: DomainStatus.inactive } }),
+      )
+      expect(mockPrisma.domain.update).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            registrarRefusedAt: expect.any(Date) as Date,
+          }),
+        }),
+      )
+    })
+
+    it('keeps the 502 for a Vercel fault we could not attribute to the order', async () => {
+      Object.assign(mockPrisma.domain, {
+        findFirst: vi.fn(),
+        findFirstOrThrow: vi.fn(),
+        findUnique: vi.fn(),
+        count: vi.fn(),
+      })
+      service.onModuleInit()
+      vi.spyOn(service, 'shouldEnableDomainPurchase').mockReturnValue(true)
+      Object.assign(mockVercel, {
+        getDomainDetails: vi.fn().mockRejectedValue(new Error('not found')),
+        isVercelNotFoundError: vi.fn().mockReturnValue(true),
+        purchaseDomain: vi.fn().mockRejectedValue(new Error('Vercel 500')),
+        getProjectDomain: vi.fn().mockRejectedValue(new Error('not found')),
+        getRegistrarOrder: vi.fn().mockResolvedValue({
+          status: GetOrderStatus.Completed,
+        }),
+        addDomainToProject: vi.fn().mockResolvedValue({}),
+      })
+      mockPrisma.domain.findUniqueOrThrow.mockResolvedValue({
+        ...mockDomain,
+        paymentId: null,
+        price: new Decimal(12),
+      })
+
+      const error = await service
+        .completeDomainRegistration(10, contact, {
+          skipPaymentVerification: true,
+        })
+        .catch((e: unknown) => e)
+
+      expect(error).toBeInstanceOf(BadGatewayException)
       expect(mockPrisma.domain.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: { status: DomainStatus.inactive },
@@ -1959,7 +2512,9 @@ describe('DomainsService', () => {
       )
       expect(mockPrisma.domain.update).not.toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ status: DomainStatus.submitted }),
+          data: expect.objectContaining({
+            registrarRefusedAt: expect.any(Date) as Date,
+          }),
         }),
       )
     })
@@ -2007,6 +2562,22 @@ describe('DomainsService', () => {
   })
 
   describe('setupDomainEmailForwarding', () => {
+    beforeEach(() => {
+      appEnvOverrides.VENDOR_MODE = 'live'
+    })
+
+    it('never calls Forward Email in mock vendor mode', async () => {
+      appEnvOverrides.VENDOR_MODE = 'mock'
+
+      const result = await service.setupDomainEmailForwarding(mockDomain)
+
+      expect(result).toBeNull()
+      expect(mockForwardEmail.getDomain).not.toHaveBeenCalled()
+      expect(mockForwardEmail.addDomain).not.toHaveBeenCalled()
+      expect(mockForwardEmail.createCatchAllAlias).not.toHaveBeenCalled()
+      expect(mockPrisma.website.update).not.toHaveBeenCalled()
+    })
+
     it('always forwards to the candidate-domains@goodparty.org alias', async () => {
       mockPrisma.website.findUnique.mockResolvedValue({
         content: { contact: { phone: '555' } },
@@ -2122,39 +2693,210 @@ describe('DomainsService', () => {
     })
   })
 
-  describe('backfillDomainEmailRedirects', () => {
-    it('enqueues a message without forwardingEmailAddress', async () => {
-      vi.spyOn(service, 'shouldEnableDomainPurchase').mockReturnValue(true)
-      mockPrisma.domain.findMany.mockResolvedValue([{ id: 1 }, { id: 2 }])
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (service as any).backfillDomainEmailRedirects()
-
-      expect(mockPrisma.domain.findMany).toHaveBeenCalledWith({
-        where: {
-          emailForwardingDomainId: null,
-          status: {
-            in: [DomainStatus.submitted, DomainStatus.registered],
-          },
-        },
-      })
-      expect(mockQueue.sendMessage).toHaveBeenCalledTimes(2)
-      expect(mockQueue.sendMessage).toHaveBeenNthCalledWith(
-        1,
-        {
-          type: QueueType.DOMAIN_EMAIL_FORWARDING,
-          data: { domainId: 1 },
-        },
-        MessageGroup.domainEmailRedirect,
-      )
-      expect(mockQueue.sendMessage).toHaveBeenNthCalledWith(
-        2,
-        {
-          type: QueueType.DOMAIN_EMAIL_FORWARDING,
-          data: { domainId: 2 },
-        },
-        MessageGroup.domainEmailRedirect,
-      )
+  describe('shouldEnableDomainPurchase', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
     })
+
+    it('is true in mock mode without ENABLE_DOMAIN_PURCHASE', () => {
+      appEnvOverrides.VENDOR_MODE = 'mock'
+      vi.stubEnv('ENABLE_DOMAIN_PURCHASE', '')
+      expect(service.shouldEnableDomainPurchase()).toBe(true)
+    })
+
+    it('is false in live mode with the env var unset', () => {
+      appEnvOverrides.VENDOR_MODE = 'live'
+      vi.stubEnv('ENABLE_DOMAIN_PURCHASE', '')
+      expect(service.shouldEnableDomainPurchase()).toBe(false)
+    })
+
+    it('is true in live mode when the env var is true', () => {
+      appEnvOverrides.VENDOR_MODE = 'live'
+      vi.stubEnv('ENABLE_DOMAIN_PURCHASE', 'true')
+      expect(service.shouldEnableDomainPurchase()).toBe(true)
+    })
+  })
+})
+
+describe('DomainsService.purchaseDomainForCampaign against Postgres', () => {
+  const seedProCampaignWithWebsite = async () => {
+    const org = await testService.prisma.organization.create({
+      data: { slug: 'domain-race-org', ownerId: testService.user.id },
+    })
+    const campaign = await testService.prisma.campaign.create({
+      data: {
+        userId: testService.user.id,
+        slug: 'domain-race',
+        isPro: true,
+        organizationSlug: org.slug,
+      },
+    })
+    const website = await testService.prisma.website.create({
+      data: { campaignId: campaign.id, vanityPath: 'domain-race' },
+    })
+    return { ...campaign, user: testService.user, website }
+  }
+
+  // Both purchases clear the preflight read before either reserves, and the
+  // trigger holds the first reservation open after its insert, so only the
+  // reservation transaction's advisory lock keeps the second from reading an
+  // empty website and inserting a Domain row of its own.
+  const racePurchases = async () => {
+    await testService.prisma.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION test_slow_domain_insert() RETURNS trigger AS $$
+      BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END;
+      $$ LANGUAGE plpgsql
+    `)
+    await testService.prisma.$executeRawUnsafe(`
+      CREATE TRIGGER test_slow_domain_insert
+      BEFORE INSERT ON domain
+      FOR EACH ROW EXECUTE FUNCTION test_slow_domain_insert()
+    `)
+    const domains = testService.app.get(DomainsService)
+    let arrived = 0
+    let releaseBoth: () => void = () => undefined
+    const bothArrived = new Promise<void>((resolve) => {
+      releaseBoth = resolve
+    })
+    vi.spyOn(
+      testService.app.get(AwsRoute53Service),
+      'checkDomainAvailability',
+    ).mockImplementation(async () => {
+      arrived += 1
+      if (arrived === 2) releaseBoth()
+      await bothArrived
+      return {
+        Availability: DomainAvailability.AVAILABLE,
+        $metadata: {},
+      }
+    })
+    vi.spyOn(
+      testService.app.get(VercelService),
+      'checkDomainPrice',
+    ).mockResolvedValue({ price: 12 })
+    vi.spyOn(domains, 'completeDomainRegistration').mockResolvedValue({
+      vercelResult: null,
+      projectResult: null,
+      message: 'Disabled',
+    })
+    return domains
+  }
+
+  // DDL outlives the row cleanup between tests.
+  afterEach(async () => {
+    await testService.prisma.$executeRawUnsafe(
+      'DROP TRIGGER IF EXISTS test_slow_domain_insert ON domain',
+    )
+  })
+
+  it('serializes two concurrent purchases of different names: one reserves, the other conflicts', async () => {
+    const campaign = await seedProCampaignWithWebsite()
+    const domains = await racePurchases()
+
+    const results = await Promise.allSettled([
+      domains.purchaseDomainForCampaign(
+        campaign,
+        'first-choice.com',
+        50,
+        DomainSource.manual,
+      ),
+      domains.purchaseDomainForCampaign(
+        campaign,
+        'second-choice.com',
+        50,
+        DomainSource.manual,
+      ),
+    ])
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled')
+    const rejected = results.filter((r) => r.status === 'rejected')
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    const winner = firstOrThrow(fulfilled).value
+    expect(winner.alreadyExisted).toBe(false)
+    expect(firstOrThrow(rejected).reason).toBeInstanceOf(ConflictException)
+    const rows = await testService.prisma.domain.findMany()
+    expect(rows.map((row) => row.name)).toEqual([winner.domain.name])
+  })
+
+  it('serializes two concurrent purchases of the same name: the second gets the first reservation', async () => {
+    const campaign = await seedProCampaignWithWebsite()
+    const domains = await racePurchases()
+
+    const results = await Promise.all([
+      domains.purchaseDomainForCampaign(
+        campaign,
+        'vote-oneill.run',
+        50,
+        DomainSource.manual,
+      ),
+      domains.purchaseDomainForCampaign(
+        campaign,
+        'vote-oneill.run',
+        50,
+        DomainSource.manual,
+      ),
+    ])
+
+    expect(results.map((r) => r.alreadyExisted).sort()).toEqual([false, true])
+    expect(results[0].domain.id).toBe(results[1].domain.id)
+    expect(await testService.prisma.domain.count()).toBe(1)
+  })
+
+  // The 2026-11-24 incident (ENG-11775) placed three registrar orders for one
+  // name because nothing remembered that the previous order was refused. The
+  // refusal is now read inside the same reservation transaction that would
+  // place the order, so a retry reads the verdict instead.
+  it('answers the refusal it already holds instead of placing a second order', async () => {
+    const campaign = await seedProCampaignWithWebsite()
+    await testService.prisma.domain.create({
+      data: {
+        websiteId: campaign.website.id,
+        name: 'refused-name.run',
+        price: 12,
+        status: DomainStatus.inactive,
+        source: DomainSource.agentic,
+        operationId: 'order_refused_1',
+        registrarRefusalCode: 'payment-failed',
+        registrarRefusedAt: new Date(),
+      },
+    })
+    vi.spyOn(
+      testService.app.get(AwsRoute53Service),
+      'checkDomainAvailability',
+    ).mockResolvedValue({
+      Availability: DomainAvailability.AVAILABLE,
+      $metadata: {},
+    })
+    vi.spyOn(
+      testService.app.get(VercelService),
+      'checkDomainPrice',
+    ).mockResolvedValue({ price: 12 })
+    const purchaseSpy = vi.spyOn(
+      testService.app.get(VercelService),
+      'purchaseDomain',
+    )
+    const domains = testService.app.get(DomainsService)
+
+    const error = await domains
+      .purchaseDomainForCampaign(
+        campaign,
+        'refused-name.run',
+        50,
+        DomainSource.agentic,
+      )
+      .catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(ConflictException)
+    expect((error as ConflictException).getResponse()).toMatchObject({
+      errorCode: 'DOMAIN_REGISTRAR_ORDER_REJECTED',
+      registrarCode: 'payment-failed',
+      orderId: 'order_refused_1',
+      retryable: false,
+    })
+    expect(purchaseSpy).not.toHaveBeenCalled()
+    const rows = await testService.prisma.domain.findMany()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.registrarRefusalCode).toBe('payment-failed')
   })
 })

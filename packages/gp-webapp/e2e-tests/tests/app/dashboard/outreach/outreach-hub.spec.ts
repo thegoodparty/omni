@@ -1,16 +1,19 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from 'src/fixtures/test'
 import { authenticateTestUser } from 'tests/utils/api-registration'
-import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
 import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import { setupProCampaignUser } from 'src/helpers/organizations'
 
-// The non-Pro tile behavior depends on `outreach-pro-gating-v2`: off, a
-// non-Pro click redirects to the Pro upgrade wizard; on, the flow opens and
-// an in-flow gate banner names what still stands between the candidate and a
-// send. Every non-Pro test below pins the flag one way or the other, so the
-// suite reads the same on the release train whatever the flag's live dev
-// rollout is (AGENTS.md: "force the flag, don't depend on Amplitude").
-const GATE_V2 = 'outreach-pro-gating-v2'
+// The SMS tile is disabled once the general election is inside the texting
+// cutoff (19 days). A test campaign's election is declared `in_8_weeks` by
+// default, well outside it. The SMS tests and the non-Pro phone-banking tests
+// still take an isolated candidate: they wait on the signed-in nav, and the
+// shared candidate is only signed in for the first test in a worker that
+// creates it, so a later one in the same worker lands on the sign-in page.
+const authenticateOutsideSmsCutoff = async (
+  page: Parameters<typeof authenticateTestUser>[0],
+) => {
+  await authenticateTestUser(page, { isolated: true, election: 'in_8_weeks' })
+}
 
 // The Voter Outreach 2.0 hub is the unconditional outreach page: every
 // candidate lands on the hub and every channel tile opens its new flow.
@@ -31,7 +34,7 @@ test.describe('outreach hub — default-on channel tiles', () => {
 
     await page.goto('/dashboard/outreach')
     await expect(
-      page.getByRole('heading', { name: 'Create a campaign' }),
+      page.getByRole('heading', { name: 'Send outreach' }),
     ).toBeVisible({ timeout: 30_000 })
 
     for (const name of [
@@ -52,7 +55,7 @@ test.describe('outreach hub — default-on channel tiles', () => {
 
     await page.goto('/dashboard/outreach')
     await expect(
-      page.getByRole('heading', { name: 'Create a campaign' }),
+      page.getByRole('heading', { name: 'Send outreach' }),
     ).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: /^Social media/ }).click()
 
@@ -64,24 +67,6 @@ test.describe('outreach hub — default-on channel tiles', () => {
     await expect(
       page.getByRole('heading', { name: 'How this works' }),
     ).toHaveCount(0)
-  })
-
-  test('phone-banking tile, non-Pro, gate v2 off: redirects to pro-upgrade', async ({
-    page,
-  }) => {
-    await setFlagOverrides(page, { [GATE_V2]: 'off' })
-    await authenticateTestUser(page)
-
-    await page.goto('/dashboard/outreach')
-    // The tile ignores clicks while the elected-office query is pending —
-    // wait for it to settle first, anchored on the Voter Data nav entry
-    // (same technique as dashboard-nav-door-knocking.spec.ts).
-    await expect(page.locator('#win-contacts-dashboard')).toBeVisible({
-      timeout: 30_000,
-    })
-
-    await page.getByRole('button', { name: /^Phone banking/ }).click()
-    await page.waitForURL(/\/dashboard\/pro-upgrade/, { timeout: 30_000 })
   })
 
   test('phone-banking tile, Pro: opens PhoneBankingFlow', async ({ page }) => {
@@ -113,54 +98,25 @@ test.describe('outreach hub — default-on channel tiles', () => {
     // this doesn't hit a strict-mode ambiguity.
     await expect(
       page.getByRole('cell', {
-        name: 'No campaigns yet. Pick a channel above to create your first.',
+        name: 'No outreach yet. Pick a channel above to send your first.',
       }),
     ).toBeVisible({ timeout: 30_000 })
   })
 })
 
-// Non-Pro on purpose: `useTextOutreachGate.runTextGate` would open the legacy
-// P2PUpgradeModal for a non-Pro click, so this pins that upgrade-at-entry
-// beats the gate and the candidate reaches the wizard instead.
-test.describe('outreach hub — sms tile upgrade-at-entry', () => {
-  test.beforeEach(async ({ page }) => {
-    await blockSlowScripts(page)
-  })
-
-  test('non-Pro, gate v2 off: Text tile redirects straight to pro-upgrade', async ({
-    page,
-  }) => {
-    await setFlagOverrides(page, { [GATE_V2]: 'off' })
-    await authenticateTestUser(page)
-
-    await page.goto('/dashboard/outreach')
-    await expect(
-      page.getByRole('heading', { name: 'Create a campaign' }),
-    ).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: /^SMS/ }).click()
-
-    await page.waitForURL(/\/dashboard\/pro-upgrade/, { timeout: 30_000 })
-    // The legacy marketing modal must not be what a non-Pro click gets.
-    await expect(
-      page.getByRole('heading', { name: 'Level the playing field for less' }),
-    ).toBeHidden()
-  })
-})
-
-// With the gate on, a non-Pro click opens the flow instead of leaving the
-// hub, and the shell's banner (GateBanner, copy from gateCopy.ts BANNER_COPY)
+// A non-Pro click opens the flow instead of leaving the hub, and the shell's
+// banner (GateBanner, copy from gateCopy.ts BANNER_COPY)
 // says what is still needed. The banner is a button because it opens the
 // explainer.
-test.describe('outreach hub — in-flow gate (outreach-pro-gating-v2 on)', () => {
+test.describe('outreach hub — in-flow gate', () => {
   test.beforeEach(async ({ page }) => {
     await blockSlowScripts(page)
-    await setFlagOverrides(page, { [GATE_V2]: 'on' })
   })
 
   test('phone-banking tile, non-Pro: opens the flow with the Pro banner', async ({
     page,
   }) => {
-    await authenticateTestUser(page)
+    await authenticateOutsideSmsCutoff(page)
 
     await page.goto('/dashboard/outreach')
     await expect(page.locator('#win-contacts-dashboard')).toBeVisible({
@@ -180,11 +136,11 @@ test.describe('outreach hub — in-flow gate (outreach-pro-gating-v2 on)', () =>
   test('Text tile, non-Pro: opens the flow with the two-step banner', async ({
     page,
   }) => {
-    await authenticateTestUser(page)
+    await authenticateOutsideSmsCutoff(page)
 
     await page.goto('/dashboard/outreach')
     await expect(
-      page.getByRole('heading', { name: 'Create a campaign' }),
+      page.getByRole('heading', { name: 'Send outreach' }),
     ).toBeVisible({ timeout: 30_000 })
 
     await page.getByRole('button', { name: /^SMS/ }).click()

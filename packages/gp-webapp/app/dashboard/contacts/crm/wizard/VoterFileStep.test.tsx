@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
 import VoterFileStep from './VoterFileStep'
@@ -209,6 +209,7 @@ describe('VoterFileStep — prototype filter order', () => {
       'Prior contacts made',
       'Support status',
       'Voter likelihood',
+      'Early vote likelihood',
       'Political party',
       'Age',
       'Marital status',
@@ -243,6 +244,7 @@ describe('VoterFileStep — prototype filter order', () => {
         }}
         onSupportStatusChange={noop}
         isElectedOfficial
+        showCitizenPanelFilters
       />,
     )
 
@@ -252,8 +254,13 @@ describe('VoterFileStep — prototype filter order', () => {
 
     // Ethnicity is absent here and present in the Win list above: #1933
     // barred subsetting by it for both products, and only the Win half was
-    // reverted.
+    // reverted. The civic panel is Serve's own group, where Win's prior
+    // contacts made sit.
     expect(headings).toEqual([
+      'Civic panel',
+      'How they joined',
+      'When they joined',
+      'Last asked',
       'Support status',
       'Age',
       'Marital status',
@@ -268,6 +275,114 @@ describe('VoterFileStep — prototype filter order', () => {
       'Cell phone',
       'Landline',
     ])
+  })
+
+  it('leaves out the civic panel groups with serve-citizen-panels off', () => {
+    render(
+      <VoterFileStep
+        filters={{}}
+        onFiltersChange={noop}
+        supportStatus={[]}
+        precincts={[]}
+        onPrecinctsChange={vi.fn()}
+        precinctOptions={{
+          options: [],
+          truncated: false,
+          isLoading: false,
+          isError: false,
+          refetch: vi.fn(),
+        }}
+        onSupportStatusChange={noop}
+        isElectedOfficial
+      />,
+    )
+
+    const headings = screen
+      .getAllByRole('heading', { level: 4 })
+      .map((heading) => heading.textContent)
+
+    expect(headings).not.toContain('Civic panel')
+    expect(headings).not.toContain('How they joined')
+    expect(headings).not.toContain('When they joined')
+    expect(headings).not.toContain('Last asked')
+    expect(headings).not.toContain('Contact history')
+    expect(screen.queryByLabelText('When they joined from')).toBeNull()
+  })
+})
+
+// The civic panel's history as filters: status, how and when members
+// joined, and when the office last asked anyone.
+describe('VoterFileStep — civic panel history groups', () => {
+  const renderServe = (
+    filters: Record<string, boolean | string>,
+    onFiltersChange = vi.fn(),
+  ) =>
+    render(
+      <VoterFileStep
+        filters={filters}
+        onFiltersChange={onFiltersChange}
+        supportStatus={[]}
+        precincts={[]}
+        onPrecinctsChange={vi.fn()}
+        precinctOptions={{
+          options: [],
+          truncated: false,
+          isLoading: false,
+          isError: false,
+          refetch: vi.fn(),
+        }}
+        onSupportStatusChange={vi.fn()}
+        isElectedOfficial
+        showCitizenPanelFilters
+      />,
+    )
+
+  it('offers member and left, which select together', async () => {
+    const onFiltersChange = vi.fn()
+    const user = userEvent.setup()
+    renderServe({ civicPanelMember: true }, onFiltersChange)
+
+    expect(screen.queryByText('Never invited')).toBeNull()
+    await user.click(screen.getByText('Left'))
+
+    expect(onFiltersChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        civicPanelMember: true,
+        civicPanelLeft: true,
+      }),
+    )
+  })
+
+  it('offers how they joined', async () => {
+    const onFiltersChange = vi.fn()
+    const user = userEvent.setup()
+    renderServe({}, onFiltersChange)
+
+    await user.click(screen.getByText('At the door'))
+
+    expect(onFiltersChange).toHaveBeenCalledWith(
+      expect.objectContaining({ civicPanelJoinedByDoor: true }),
+    )
+  })
+
+  it('writes a picked day into the joined range', () => {
+    const onFiltersChange = vi.fn()
+    renderServe({}, onFiltersChange)
+
+    fireEvent.change(screen.getByLabelText('When they joined from'), {
+      target: { value: '2026-10-01' },
+    })
+
+    expect(onFiltersChange).toHaveBeenCalledWith({
+      civicPanelJoinedFrom: '2026-10-01',
+    })
+  })
+
+  it('puts the 30-day window and a range under Last asked', () => {
+    renderServe({ lastReachedTo: '2026-09-30' })
+
+    expect(screen.getByText('Not in the last 30 days')).toBeInTheDocument()
+    expect(screen.getByLabelText('Last asked to')).toHaveValue('2026-09-30')
   })
 })
 
@@ -627,8 +742,8 @@ describe('VoterFileStep — per-group Select all', () => {
 describe('VoterFileStep — recommended-list filter groups', () => {
   const renderStep = (
     props: Partial<{
-      filters: Record<string, boolean>
-      onFiltersChange: (filters: Record<string, boolean>) => void
+      filters: Record<string, boolean | string>
+      onFiltersChange: (filters: Record<string, boolean | string>) => void
       isElectedOfficial: boolean
       showRecommendedListFilters: boolean
     }> = {},
@@ -778,5 +893,299 @@ describe('VoterFileStep — Precinct group', () => {
     await user.click(screen.getByText('Laramie — 14'))
 
     expect(onPrecinctsChange).toHaveBeenCalledWith(['LARAMIE|14'])
+  })
+})
+
+// renderField takes an optional `below` node, so passing it straight to
+// .map() rendered each group's array index ("0", "1", ...) under its pills.
+describe('VoterFileStep — no stray text under filter groups', () => {
+  it('renders nothing but the header and pills in each group below Support status', () => {
+    render(
+      <VoterFileStep
+        filters={{}}
+        onFiltersChange={vi.fn()}
+        supportStatus={[]}
+        onSupportStatusChange={vi.fn()}
+        precincts={[]}
+        onPrecinctsChange={vi.fn()}
+        precinctOptions={{
+          options: [],
+          truncated: false,
+          isLoading: false,
+          isError: false,
+          refetch: vi.fn(),
+        }}
+        isElectedOfficial={false}
+      />,
+    )
+
+    for (const label of ['Voter likelihood', 'Political party', 'Age']) {
+      const group = screen.getByRole('heading', {
+        name: new RegExp(`^${label}$`, 'i'),
+      }).parentElement?.parentElement
+      if (!group) throw new Error(`${label} group not rendered`)
+
+      const strayText = Array.from(group.childNodes).filter(
+        (node) => node.nodeType === Node.TEXT_NODE,
+      )
+      expect(strayText).toEqual([])
+    }
+  })
+})
+
+describe('VoterFileStep — Voted in election', () => {
+  const precinctOptions = {
+    options: [],
+    truncated: false,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }
+  const renderStep = (
+    props: Partial<Parameters<typeof VoterFileStep>[0]> = {},
+  ) =>
+    render(
+      <VoterFileStep
+        filters={{}}
+        onFiltersChange={vi.fn()}
+        supportStatus={[]}
+        onSupportStatusChange={vi.fn()}
+        precincts={[]}
+        onPrecinctsChange={vi.fn()}
+        precinctOptions={precinctOptions}
+        isElectedOfficial={false}
+        {...props}
+      />,
+    )
+
+  it('renders directly below Support status when Create a list passes it', () => {
+    renderStep({ votedStatus: [], onVotedStatusChange: vi.fn() })
+
+    const headings = screen
+      .getAllByRole('heading', { level: 4 })
+      .map((heading) => heading.textContent)
+    expect(headings.indexOf('Voted in election')).toBe(
+      headings.indexOf('Support status') + 1,
+    )
+    const pills = screen.getByLabelText('Voted in election')
+    expect(within(pills).getByText('Yes')).toBeInTheDocument()
+    expect(within(pills).getByText('No/Unknown')).toBeInTheDocument()
+  })
+
+  it('stays off the surfaces that do not pass it', () => {
+    renderStep()
+
+    expect(screen.queryByText('Voted in election')).toBeNull()
+  })
+
+  it('stays off Serve', () => {
+    renderStep({
+      votedStatus: [],
+      onVotedStatusChange: vi.fn(),
+      isElectedOfficial: true,
+    })
+
+    expect(screen.queryByText('Voted in election')).toBeNull()
+  })
+
+  it('Select all picks both options', async () => {
+    const user = userEvent.setup()
+    const onVotedStatusChange = vi.fn()
+    renderStep({ votedStatus: [], onVotedStatusChange })
+
+    const group = screen.getByText('Voted in election').parentElement!
+    await user.click(within(group).getByRole('button', { name: 'Select all' }))
+
+    expect(onVotedStatusChange).toHaveBeenCalledWith([
+      'already_voted',
+      'unknown',
+    ])
+  })
+
+  it('reports a single pick', async () => {
+    const user = userEvent.setup()
+    const onVotedStatusChange = vi.fn()
+    renderStep({ votedStatus: [], onVotedStatusChange })
+
+    await user.click(
+      within(screen.getByLabelText('Voted in election')).getByText(
+        'No/Unknown',
+      ),
+    )
+
+    expect(onVotedStatusChange).toHaveBeenCalledWith(['unknown'])
+  })
+})
+
+describe('VoterFileStep — Source', () => {
+  const precinctOptions = {
+    options: [],
+    truncated: false,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }
+  const renderStep = (
+    props: Partial<Parameters<typeof VoterFileStep>[0]> = {},
+  ) =>
+    render(
+      <VoterFileStep
+        filters={{}}
+        onFiltersChange={vi.fn()}
+        supportStatus={[]}
+        onSupportStatusChange={vi.fn()}
+        precincts={[]}
+        onPrecinctsChange={vi.fn()}
+        precinctOptions={precinctOptions}
+        isElectedOfficial={false}
+        {...props}
+      />,
+    )
+
+  it('renders first, with Voter file and Imported, when Create a list passes it', () => {
+    renderStep({ source: [], onSourceChange: vi.fn() })
+
+    const headings = screen
+      .getAllByRole('heading', { level: 4 })
+      .map((heading) => heading.textContent)
+    expect(headings[0]).toBe('Source')
+    const pills = screen.getByLabelText('Source')
+    expect(within(pills).getByText('Voter file')).toBeInTheDocument()
+    expect(within(pills).getByText('Imported')).toBeInTheDocument()
+  })
+
+  it('stays off the surfaces that do not pass it', () => {
+    renderStep()
+
+    expect(screen.queryByText('Source')).toBeNull()
+  })
+
+  it('stays off Serve', () => {
+    renderStep({
+      source: [],
+      onSourceChange: vi.fn(),
+      isElectedOfficial: true,
+    })
+
+    expect(screen.queryByText('Source')).toBeNull()
+  })
+
+  it('reports a single pick', async () => {
+    const user = userEvent.setup()
+    const onSourceChange = vi.fn()
+    renderStep({ source: [], onSourceChange })
+
+    await user.click(
+      within(screen.getByLabelText('Source')).getByText('Imported'),
+    )
+
+    expect(onSourceChange).toHaveBeenCalledWith(['imported'])
+  })
+
+  it('counts as a selection for Clear filters, which clears it', async () => {
+    const user = userEvent.setup()
+    const onSourceChange = vi.fn()
+    renderStep({ source: ['imported'], onSourceChange })
+
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+
+    expect(onSourceChange).toHaveBeenCalledWith([])
+  })
+})
+
+describe('VoterFileStep — Imported in', () => {
+  const precinctOptions = {
+    options: [],
+    truncated: false,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }
+  const importedIn = {
+    options: [
+      { id: 'upload-1', name: 'Town hall sign-in' },
+      { id: 'upload-2', name: 'Newsletter list' },
+    ],
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }
+  const renderStep = (
+    props: Partial<Parameters<typeof VoterFileStep>[0]> = {},
+  ) =>
+    render(
+      <VoterFileStep
+        filters={{}}
+        onFiltersChange={vi.fn()}
+        supportStatus={[]}
+        onSupportStatusChange={vi.fn()}
+        precincts={[]}
+        onPrecinctsChange={vi.fn()}
+        precinctOptions={precinctOptions}
+        isElectedOfficial
+        {...props}
+      />,
+    )
+
+  it('renders first on Serve, with each import by name', () => {
+    renderStep({
+      contactUploadIds: [],
+      onContactUploadIdsChange: vi.fn(),
+      importedIn,
+    })
+
+    const headings = screen
+      .getAllByRole('heading', { level: 4 })
+      .map((heading) => heading.textContent)
+    expect(headings[0]).toBe('Imported in')
+    const pills = screen.getByLabelText('Imported in')
+    expect(within(pills).getByText('Town hall sign-in')).toBeInTheDocument()
+    expect(within(pills).getByText('Newsletter list')).toBeInTheDocument()
+  })
+
+  it('renders right after Source on Win', () => {
+    renderStep({
+      isElectedOfficial: false,
+      source: [],
+      onSourceChange: vi.fn(),
+      contactUploadIds: [],
+      onContactUploadIdsChange: vi.fn(),
+      importedIn,
+    })
+
+    const headings = screen
+      .getAllByRole('heading', { level: 4 })
+      .map((heading) => heading.textContent)
+    expect(headings.slice(0, 2)).toEqual(['Source', 'Imported in'])
+  })
+
+  it('stays off the surfaces that do not pass it', () => {
+    renderStep()
+
+    expect(screen.queryByText('Imported in')).toBeNull()
+  })
+
+  it('stays off while the org has no import', () => {
+    renderStep({
+      contactUploadIds: [],
+      onContactUploadIdsChange: vi.fn(),
+      importedIn: { ...importedIn, options: [] },
+    })
+
+    expect(screen.queryByText('Imported in')).toBeNull()
+  })
+
+  it('counts as a selection for Clear filters, which clears it', async () => {
+    const user = userEvent.setup()
+    const onContactUploadIdsChange = vi.fn()
+    renderStep({
+      contactUploadIds: ['upload-1'],
+      onContactUploadIdsChange,
+      importedIn,
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+
+    expect(onContactUploadIdsChange).toHaveBeenCalledWith([])
   })
 })

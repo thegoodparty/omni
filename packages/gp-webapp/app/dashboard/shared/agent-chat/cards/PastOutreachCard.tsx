@@ -1,59 +1,75 @@
 import { useQueries } from '@tanstack/react-query'
-import type { ChatCard, OutreachDetail } from '@goodparty_org/contracts'
-import { ChannelBadge } from 'app/dashboard/outreach/v2/channelMeta'
+import { format } from 'date-fns'
+import {
+  outreachHasGoneOut,
+  type ChatCard,
+  type OutreachDetail,
+} from '@goodparty_org/contracts'
+import { getChannelLabel } from 'app/dashboard/outreach/v2/channelMeta'
 import { shortOutreachDate } from 'app/dashboard/outreach/v2/outreachDate.util'
 import { useSmsResults } from 'app/dashboard/outreach/v2/useOutreachResults'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
-import { CardLoading, CardNote, CardShell } from './cardShell'
+import { CardNote, CompactCardLink, CompactCardLoading } from './cardShell'
 import { pastOutreachQueryOptions } from './cardQueries'
-import { outreachDetailHref, peopleCount } from './proposalPresentation'
+import {
+  type CardMode,
+  outreachDetailHref,
+  peopleCount,
+} from './proposalPresentation'
+import { useProposalFlows } from './proposalFlows'
 
 export const SERVE_PAST_OUTREACH_COPY = {
   untitled: 'Untitled send',
   responses: (n: number) => `${n.toLocaleString()} responses`,
+  scheduledFor: (day: string) => `Scheduled for ${day}`,
 }
 
-const ResponseSignal = ({ row }: { row: OutreachDetail }) => {
+// One chip per send, opening that send in the outreach history's own
+// drawer: history already owns what a send looks like after the fact.
+const PastOutreachChip = ({
+  row,
+  mode,
+}: {
+  row: OutreachDetail
+  mode: CardMode
+}) => {
   const isText =
     row.outreachType === OUTREACH_TYPES.text ||
     row.outreachType === OUTREACH_TYPES.p2p
-  const { data } = useSmsResults(
+  const { data: results } = useSmsResults(
     row.id,
     isText && row.status === 'completed',
-    'serve',
+    mode,
   )
-  if (!data) return null
-  return (
-    <span className="text-muted-foreground text-xs">
-      {SERVE_PAST_OUTREACH_COPY.responses(data.responded)}
-    </span>
-  )
-}
-
-const PastOutreachRow = ({ row }: { row: OutreachDetail }) => {
-  const when = row.date ?? row.createdAt
+  // A Serve text carries its day only in scheduledLocalDate, and is paid
+  // for, and listed, days before that day comes.
+  const scheduledFor = row.scheduledLocalDate ?? null
+  const when = scheduledFor ?? row.date ?? row.createdAt
+  const notOutYet =
+    mode === 'serve' &&
+    scheduledFor !== null &&
+    !outreachHasGoneOut(
+      { status: row.status, scheduledFor },
+      format(new Date(), 'yyyy-MM-dd'),
+    )
   const count = row.textCount ?? row.billableTextCount
   return (
-    <a
-      href={outreachDetailHref(row.id)}
-      className="hover:bg-muted/50 -mx-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2 py-2 no-underline"
-    >
-      <ChannelBadge type={row.outreachType} />
-      <span className="min-w-0 flex-1 truncate text-sm font-medium">
-        {row.name || row.title || SERVE_PAST_OUTREACH_COPY.untitled}
-      </span>
-      {typeof count === 'number' ? (
-        <span className="text-muted-foreground text-xs">
-          {peopleCount(count)}
-        </span>
-      ) : null}
-      <ResponseSignal row={row} />
-      {when ? (
-        <span className="text-muted-foreground text-xs">
-          {shortOutreachDate(when)}
-        </span>
-      ) : null}
-    </a>
+    <CompactCardLink
+      title={row.name || row.title || SERVE_PAST_OUTREACH_COPY.untitled}
+      subtitle={[
+        getChannelLabel(row.outreachType),
+        typeof count === 'number' ? peopleCount(count, mode) : '',
+        results ? SERVE_PAST_OUTREACH_COPY.responses(results.responded) : '',
+        notOutYet
+          ? SERVE_PAST_OUTREACH_COPY.scheduledFor(shortOutreachDate(when))
+          : when
+            ? shortOutreachDate(when)
+            : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+      href={outreachDetailHref(row.id, mode)}
+    />
   )
 }
 
@@ -62,12 +78,13 @@ export const PastOutreachCard = ({
 }: {
   card: Extract<ChatCard, { kind: 'past_outreach' }>
 }) => {
+  const mode = useProposalFlows()?.mode ?? 'serve'
   const results = useQueries({
-    queries: card.outreachIds.map((id) => pastOutreachQueryOptions(id)),
+    queries: card.outreachIds.map((id) => pastOutreachQueryOptions(id, mode)),
   })
 
   if (results.some((result) => result.isPending)) {
-    return <CardLoading rows={card.outreachIds.length} />
+    return <CompactCardLoading />
   }
 
   const rows = results
@@ -78,15 +95,11 @@ export const PastOutreachCard = ({
   if (rows.length === 0) return null
 
   return (
-    <CardShell>
-      <div className="flex flex-col">
-        {rows.map((row) => (
-          <PastOutreachRow key={row.id} row={row} />
-        ))}
-      </div>
-      <div className="mt-3">
-        <CardNote>{card.note}</CardNote>
-      </div>
-    </CardShell>
+    <div className="flex w-full max-w-md flex-col gap-2">
+      {rows.map((row) => (
+        <PastOutreachChip key={row.id} row={row} mode={mode} />
+      ))}
+      <CardNote>{card.note}</CardNote>
+    </div>
   )
 }

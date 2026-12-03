@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { voterPackQueryOptions } from 'app/dashboard/door-knocking/native/useVoterPack'
 import type { RecommendedListVariant } from '@goodparty_org/contracts'
+import { trackEvent } from 'helpers/analyticsHelper'
 import { ChannelTileGrid } from './ChannelTileGrid'
 import type { AudiencePreselect } from './audiencePreselect'
 
@@ -31,34 +32,37 @@ vi.mock('helpers/analyticsHelper', async (importOriginal) => ({
   trackEvent: vi.fn(),
 }))
 
-const runTextGate = vi.hoisted(() => vi.fn(() => true))
-vi.mock('app/dashboard/outreach/hooks/useTextOutreachGate', () => ({
-  useTextOutreachGate: () => ({ runTextGate, gateModals: null }),
-}))
-
-// Milestone 2's gate flag. Off by default, so every case in this file keeps
-// asserting today's upgrade-at-entry behavior.
-const proGatingV2 = { ready: true, enabled: false }
-vi.mock('app/shared/experiments/outreachProGatingV2Flag', () => ({
-  useOutreachProGatingV2Flag: () => proGatingV2,
-}))
-
-let mockCampaign: { id: number; isPro: boolean } = { id: 9, isPro: true }
+let mockCampaign: {
+  id: number
+  isPro: boolean
+  smsCompliance?: string
+  smsCutoffDate?: string
+  generalElectionDate?: string
+} = { id: 9, isPro: true }
 vi.mock('@shared/hooks/useCampaign', () => ({
   useCampaign: () => [mockCampaign, vi.fn()],
 }))
 
-let mockElectedOffice: {
-  data: { id: number } | null | undefined
-  isPending: boolean
-} = { data: null, isPending: false }
-vi.mock('@shared/hooks/useElectedOffice', () => ({
-  useElectedOffice: () => mockElectedOffice,
+// The free robocall offer, as gp-api answers it. Not offered by default.
+let mockFreeOffer: { offer: { eligible: true } | null } = { offer: null }
+vi.mock('app/dashboard/shared/robocallFreeOffer/useRobocallFreeOffer', () => ({
+  useRobocallFreeOffer: () => mockFreeOffer,
 }))
 
-const nativeDoorKnockingFlag = { ready: true, enabled: true }
-vi.mock('@shared/experiments/nativeDoorKnockingFlag', () => ({
-  useNativeDoorKnockingFlag: () => nativeDoorKnockingFlag,
+// Per-campaign pricing, off unless a test turns it on, and the credit it shows.
+const pricing = vi.hoisted(() => ({
+  on: false,
+  creditCents: 17500,
+  onSubscription: false,
+}))
+vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
+  useWinPerCampaignPricingFlag: () => ({ ready: true, enabled: pricing.on }),
+}))
+vi.mock('app/dashboard/shared/membership/deriveMembershipState', () => ({
+  usePlan: () => ({
+    creditCents: pricing.creditCents,
+    onSubscription: pricing.onSubscription,
+  }),
 }))
 
 const renderGrid = (
@@ -67,6 +71,7 @@ const renderGrid = (
     onCreateSms: (preselect?: AudiencePreselect) => void
     onCreateRobocall: (preselect?: AudiencePreselect) => void
     onCreatePhoneBanking: (preselect?: AudiencePreselect) => void
+    onCreateEmail: () => void
     preselectedListId: number
     preselectedRecommendedVariant: RecommendedListVariant
   }> = {},
@@ -79,6 +84,7 @@ const renderGrid = (
       onCreateSms={overrides.onCreateSms ?? vi.fn()}
       onCreateRobocall={overrides.onCreateRobocall ?? vi.fn()}
       onCreatePhoneBanking={overrides.onCreatePhoneBanking ?? vi.fn()}
+      onCreateEmail={overrides.onCreateEmail}
     />,
   )
 
@@ -90,6 +96,19 @@ describe('ChannelTileGrid — social tile', () => {
     await userEvent.click(screen.getByText('Social media'))
 
     expect(onCreateSocial).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ChannelTileGrid — email tile', () => {
+  it('is absent without a handler and opens the email flow with one', async () => {
+    const { unmount } = renderGrid()
+    expect(screen.queryByText('Email')).not.toBeInTheDocument()
+    unmount()
+
+    const onCreateEmail = vi.fn()
+    renderGrid({ onCreateEmail })
+    await userEvent.click(screen.getByText('Email'))
+    expect(onCreateEmail).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -105,6 +124,30 @@ describe('ChannelTileGrid — robocall tile', () => {
     await userEvent.click(screen.getByText('Robocall'))
 
     expect(onCreateRobocall).toHaveBeenCalledTimes(1)
+  })
+
+  it('tags the tile only while the campaign has the free offer', () => {
+    renderGrid()
+    expect(screen.queryByText('Free offer')).not.toBeInTheDocument()
+
+    mockFreeOffer = { offer: { eligible: true } }
+    renderGrid()
+    expect(screen.getByText('Free offer')).toBeInTheDocument()
+    expect(
+      screen.getAllByRole('button', { name: /^Robocall/ }).at(-1),
+    ).toHaveAccessibleDescription('Free offer')
+    mockFreeOffer = { offer: null }
+  })
+
+  it('shows the free offer over the lock when both apply', () => {
+    mockCampaign = { id: 9, isPro: false }
+    mockFreeOffer = { offer: { eligible: true } }
+    renderGrid()
+
+    expect(
+      screen.getByRole('button', { name: /^Robocall/ }),
+    ).toHaveAccessibleDescription('Free offer')
+    mockFreeOffer = { offer: null }
   })
 })
 
@@ -123,27 +166,121 @@ describe('ChannelTileGrid — SMS tile', () => {
     expect(onCreateSms).toHaveBeenCalledTimes(1)
     expect(mockRouterPush).not.toHaveBeenCalled()
   })
+})
 
-  // Upgrade-at-entry: a non-Pro click goes to the wizard, not the legacy
-  // marketing modal — the same pattern the phone-banking tile set.
-  it('non-Pro campaign: redirects to pro-upgrade instead of opening', async () => {
-    mockCampaign = { id: 9, isPro: false }
-    const onCreateSms = vi.fn()
-    renderGrid({ onCreateSms })
+describe('ChannelTileGrid — SMS tile once gp-api closes texting', () => {
+  beforeEach(() => {
+    mockRouterPush.mockClear()
+    vi.mocked(trackEvent).mockClear()
+  })
 
-    await userEvent.click(screen.getByText('SMS'))
+  afterEach(() => {
+    mockCampaign = { id: 9, isPro: true }
+  })
 
-    expect(mockRouterPush).toHaveBeenCalledWith('/dashboard/pro-upgrade')
-    expect(onCreateSms).not.toHaveBeenCalled()
+  it('counts down on the tile while the window is closing', () => {
+    mockCampaign = {
+      id: 9,
+      isPro: true,
+      smsCompliance: 'closing',
+      smsCutoffDate: '2026-10-15',
+      generalElectionDate: '2026-11-03',
+    }
+    renderGrid()
+
+    expect(
+      screen.getByRole('button', { name: /^SMS/ }),
+    ).toHaveAccessibleDescription('Verify by Oct. 15')
+  })
+
+  it('shows the countdown over the lock when both apply', () => {
+    mockCampaign = {
+      id: 9,
+      isPro: false,
+      smsCompliance: 'closing',
+      smsCutoffDate: '2026-10-15',
+      generalElectionDate: '2026-11-03',
+    }
+    renderGrid()
+
+    expect(
+      screen.getByRole('button', { name: /^SMS/ }),
+    ).toHaveAccessibleDescription('Verify by Oct. 15')
+  })
+
+  it.each([[true], [false]])(
+    'explains the closed tile on hover and opens the cutoff notice on click (Pro %s)',
+    async (isPro) => {
+      const user = userEvent.setup()
+      mockCampaign = {
+        id: 9,
+        isPro,
+        smsCompliance: 'closed',
+        smsCutoffDate: '2026-10-15',
+        generalElectionDate: '2026-11-03',
+      }
+      const onCreateSms = vi.fn()
+      renderGrid({ onCreateSms })
+
+      expect(screen.getByText('Not available for this campaign')).toBeVisible()
+      await user.hover(screen.getByText('SMS'))
+
+      expect(
+        (
+          await screen.findAllByText(
+            'The Oct. 15 deadline to get verified for texting has passed.',
+          )
+        ).length,
+      ).toBeGreaterThan(0)
+
+      await user.click(screen.getByText('SMS'))
+
+      const dialog = await screen.findByRole('dialog')
+      expect(
+        within(dialog).getByText('How else do you want to reach voters?'),
+      ).toBeVisible()
+      expect(onCreateSms).not.toHaveBeenCalled()
+      expect(mockRouterPush).not.toHaveBeenCalled()
+      expect(trackEvent).toHaveBeenCalledTimes(1)
+      expect(trackEvent).toHaveBeenCalledWith(
+        'Outreach - SMS Cutoff Notice Viewed',
+        {
+          surface: 'text_tile',
+          cutoffDate: '2026-10-15',
+          generalElectionDate: '2026-11-03',
+        },
+      )
+    },
+  )
+
+  it('records the channel picked from the notice and closes it', async () => {
+    const user = userEvent.setup()
+    mockCampaign = {
+      id: 9,
+      isPro: true,
+      smsCompliance: 'closed',
+      smsCutoffDate: '2026-10-15',
+      generalElectionDate: '2026-11-03',
+    }
+    renderGrid()
+
+    await user.click(screen.getByText('SMS'))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByText('Robocalls'))
+
+    expect(trackEvent).toHaveBeenCalledWith(
+      'Outreach - SMS Cutoff Notice Completed',
+      { surface: 'text_tile', channel: 'robocall' },
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 })
 
 // ENG-10920: tile handler matrix — pro / non-pro / electedOffice / pending
 // asserting open vs redirect.
-describe('ChannelTileGrid — phone-banking tile + Pro redirect', () => {
+describe('ChannelTileGrid — phone-banking tile', () => {
   beforeEach(() => {
     mockCampaign = { id: 9, isPro: true }
-    mockElectedOffice = { data: null, isPending: false }
     mockRouterPush.mockClear()
   })
 
@@ -157,72 +294,6 @@ describe('ChannelTileGrid — phone-banking tile + Pro redirect', () => {
     expect(onCreatePhoneBanking).toHaveBeenCalledTimes(1)
     expect(mockRouterPush).not.toHaveBeenCalled()
   })
-
-  it('non-Pro campaign: redirects to pro-upgrade, no modal', async () => {
-    mockCampaign = { id: 9, isPro: false }
-    mockElectedOffice = { data: null, isPending: false }
-    const onCreatePhoneBanking = vi.fn()
-    renderGrid({ onCreatePhoneBanking })
-
-    await userEvent.click(screen.getByText('Phone banking'))
-
-    expect(mockRouterPush).toHaveBeenCalledWith('/dashboard/pro-upgrade')
-    expect(onCreatePhoneBanking).not.toHaveBeenCalled()
-  })
-
-  it('elected official (no Pro sub): opens the flow', async () => {
-    mockCampaign = { id: 9, isPro: false }
-    mockElectedOffice = { data: { id: 1 }, isPending: false }
-    const onCreatePhoneBanking = vi.fn()
-    renderGrid({ onCreatePhoneBanking })
-
-    await userEvent.click(screen.getByText('Phone banking'))
-
-    expect(onCreatePhoneBanking).toHaveBeenCalledTimes(1)
-    expect(mockRouterPush).not.toHaveBeenCalled()
-  })
-
-  it('elected official (no Pro sub): tile is not visually locked', () => {
-    mockCampaign = { id: 9, isPro: false }
-    mockElectedOffice = { data: { id: 1 }, isPending: false }
-    renderGrid()
-
-    expect(
-      screen.getByText('Phone banking').closest('button'),
-    ).not.toHaveAttribute('data-locked')
-  })
-
-  it('non-Pro + pending elected-office state: tile is not visually locked', () => {
-    mockCampaign = { id: 9, isPro: false }
-    mockElectedOffice = { data: undefined, isPending: true }
-    renderGrid()
-
-    expect(
-      screen.getByText('Phone banking').closest('button'),
-    ).not.toHaveAttribute('data-locked')
-  })
-
-  it('non-Pro, no elected office: tile is visually locked', () => {
-    mockCampaign = { id: 9, isPro: false }
-    mockElectedOffice = { data: null, isPending: false }
-    renderGrid()
-
-    expect(screen.getByText('Phone banking').closest('button')).toHaveAttribute(
-      'data-locked',
-    )
-  })
-
-  it('non-Pro + pending elected-office state: does not redirect', async () => {
-    mockCampaign = { id: 9, isPro: false }
-    mockElectedOffice = { data: undefined, isPending: true }
-    const onCreatePhoneBanking = vi.fn()
-    renderGrid({ onCreatePhoneBanking })
-
-    await userEvent.click(screen.getByText('Phone banking'))
-
-    expect(mockRouterPush).not.toHaveBeenCalled()
-    expect(onCreatePhoneBanking).toHaveBeenCalledTimes(1)
-  })
 })
 
 // Door knocking is the one tile that navigates rather than opening a flow in
@@ -231,7 +302,6 @@ describe('ChannelTileGrid — phone-banking tile + Pro redirect', () => {
 describe('ChannelTileGrid — door-knocking tile carries the selected list', () => {
   beforeEach(() => {
     mockCampaign = { id: 9, isPro: true }
-    mockElectedOffice = { data: null, isPending: false }
     mockRouterPush.mockClear()
     testQueryClient.clear()
     packFetches.count = 0
@@ -264,31 +334,13 @@ describe('ChannelTileGrid — door-knocking tile carries the selected list', () 
     expect(packFetches.count).toBe(0)
   })
 
-  // The control arm lands on the eCanvasser dashboard, which has no map in it.
-  // Tens of megabytes of district for a surface they will never be shown is a
-  // worse deal than the wait this prefetch exists to shorten.
-  it('does not download a district for the arm that never sees the map', async () => {
-    nativeDoorKnockingFlag.enabled = false
-    try {
-      renderGrid()
-
-      await userEvent.click(screen.getByText('Door knocking'))
-
-      expect(packFetches.count).toBe(0)
-      // Still navigates: the gate on the far side decides which surface.
-      expect(mockRouterPush).toHaveBeenCalled()
-    } finally {
-      nativeDoorKnockingFlag.enabled = true
-    }
-  })
-
   it('carries the preselected list as ?listId=', async () => {
     renderGrid({ preselectedListId: 42 })
 
     await userEvent.click(screen.getByText('Door knocking'))
 
     expect(mockRouterPush).toHaveBeenCalledWith(
-      '/dashboard/door-knocking?create=1&listId=42',
+      '/dashboard/door-knocking?create=1&source=outreach_page&listId=42',
     )
   })
 
@@ -298,7 +350,7 @@ describe('ChannelTileGrid — door-knocking tile carries the selected list', () 
     await userEvent.click(screen.getByText('Door knocking'))
 
     expect(mockRouterPush).toHaveBeenCalledWith(
-      '/dashboard/door-knocking?create=1',
+      '/dashboard/door-knocking?create=1&source=outreach_page',
     )
   })
 
@@ -322,7 +374,7 @@ describe('ChannelTileGrid — door-knocking tile carries the selected list', () 
 
     await userEvent.click(screen.getByText('Door knocking'))
     expect(mockRouterPush).toHaveBeenCalledWith(
-      '/dashboard/door-knocking?create=1&listId=42',
+      '/dashboard/door-knocking?create=1&source=outreach_page&listId=42',
     )
 
     // Phone banking is the one remaining tile that APPLIES a preselect, so
@@ -330,20 +382,6 @@ describe('ChannelTileGrid — door-knocking tile carries the selected list', () 
     await userEvent.click(screen.getByText('Phone banking'))
 
     expect(onCreatePhoneBanking).toHaveBeenCalledWith(undefined)
-  })
-
-  // The tile is Pro-locked, and carrying a list must not become a way past
-  // that: a non-Pro click still gets the upgrade modal and goes nowhere.
-  it('shows the Pro modal instead of navigating for a non-Pro campaign', async () => {
-    mockCampaign = { id: 9, isPro: false }
-    renderGrid({ preselectedListId: 42 })
-
-    await userEvent.click(screen.getByText('Door knocking'))
-
-    expect(mockRouterPush).not.toHaveBeenCalled()
-    expect(
-      await screen.findByText('Get Pro voter data and tools'),
-    ).toBeInTheDocument()
   })
 })
 
@@ -353,7 +391,6 @@ describe('ChannelTileGrid — door-knocking tile carries the selected list', () 
 describe('ChannelTileGrid — phone-banking tile carries the selected list', () => {
   beforeEach(() => {
     mockCampaign = { id: 9, isPro: true }
-    mockElectedOffice = { data: null, isPending: false }
     mockRouterPush.mockClear()
   })
 
@@ -376,37 +413,6 @@ describe('ChannelTileGrid — phone-banking tile carries the selected list', () 
     await userEvent.click(screen.getByText('Phone banking'))
 
     expect(onCreatePhoneBanking).toHaveBeenNthCalledWith(2, undefined)
-  })
-
-  // The Pro redirect happens before the hand-off: the candidate never
-  // entered the flow, so the deep-linked list must survive for whichever
-  // tile they press after coming back.
-  it('does not spend the list on a non-Pro redirect', async () => {
-    mockCampaign = { id: 9, isPro: false }
-    const onCreatePhoneBanking = vi.fn()
-    const { rerender } = renderGrid({
-      preselectedListId: 42,
-      onCreatePhoneBanking,
-    })
-
-    await userEvent.click(screen.getByText('Phone banking'))
-    expect(mockRouterPush).toHaveBeenCalledWith('/dashboard/pro-upgrade')
-    expect(onCreatePhoneBanking).not.toHaveBeenCalled()
-
-    // Coming back upgraded: the list the deep link carried is still there.
-    mockCampaign = { id: 9, isPro: true }
-    rerender(
-      <ChannelTileGrid
-        preselectedListId={42}
-        onCreateSocial={vi.fn()}
-        onCreateSms={vi.fn()}
-        onCreateRobocall={vi.fn()}
-        onCreatePhoneBanking={onCreatePhoneBanking}
-      />,
-    )
-    await userEvent.click(screen.getByText('Phone banking'))
-
-    expect(onCreatePhoneBanking).toHaveBeenCalledWith({ listId: 42 })
   })
 })
 
@@ -470,38 +476,31 @@ describe('ChannelTileGrid — the preselect reaches every audience-taking tile',
     await userEvent.click(screen.getByText('Door knocking'))
 
     expect(mockRouterPush).toHaveBeenCalledWith(
-      '/dashboard/door-knocking?create=1&recommended=persuadeAffinity',
+      '/dashboard/door-knocking?create=1&source=outreach_page&recommended=persuadeAffinity',
     )
   })
 })
 
-// Milestone 2: the tiles stop being the gate. A free candidate opens the
-// flow, builds their campaign, and meets the gate inside it.
-describe('ChannelTileGrid — flag on: the tiles open the gated flows', () => {
+// The tiles are not the gate. A free candidate opens the flow, builds their
+// campaign, and meets the gate inside it.
+describe('ChannelTileGrid — the tiles open the gated flows', () => {
   beforeEach(() => {
-    proGatingV2.enabled = true
     mockCampaign = { id: 9, isPro: false }
-    mockElectedOffice = { data: null, isPending: false }
     mockRouterPush.mockClear()
-    runTextGate.mockClear()
-  })
-
-  afterEach(() => {
-    proGatingV2.enabled = false
   })
 
   it('leaves the text, robocall and phone-banking tiles unlocked for a free candidate', () => {
     renderGrid()
 
-    expect(screen.getByText('SMS').closest('button')).not.toHaveAttribute(
-      'data-locked',
-    )
-    expect(screen.getByText('Robocall').closest('button')).not.toHaveAttribute(
-      'data-locked',
-    )
+    expect(
+      screen.getByText('SMS').closest('button'),
+    ).not.toHaveAccessibleDescription('Pro')
+    expect(
+      screen.getByText('Robocall').closest('button'),
+    ).not.toHaveAccessibleDescription('Pro')
     expect(
       screen.getByText('Phone banking').closest('button'),
-    ).not.toHaveAttribute('data-locked')
+    ).not.toHaveAccessibleDescription('Pro')
   })
 
   it('opens the SMS flow for a free candidate instead of the Pro wizard', async () => {
@@ -512,8 +511,6 @@ describe('ChannelTileGrid — flag on: the tiles open the gated flows', () => {
 
     expect(onCreateSms).toHaveBeenCalledTimes(1)
     expect(mockRouterPush).not.toHaveBeenCalled()
-    // The flow carries the compliance gate now, so the tile no longer runs it.
-    expect(runTextGate).not.toHaveBeenCalled()
   })
 
   it('opens the robocall flow for a free candidate instead of the Pro modal', async () => {
@@ -557,15 +554,119 @@ describe('ChannelTileGrid — flag on: the tiles open the gated flows', () => {
 
     expect(
       screen.getByText('Door knocking').closest('button'),
-    ).not.toHaveAttribute('data-locked')
+    ).not.toHaveAccessibleDescription('Pro')
 
     await userEvent.click(screen.getByText('Door knocking'))
 
     expect(mockRouterPush).toHaveBeenCalledWith(
-      '/dashboard/door-knocking?create=1',
+      '/dashboard/door-knocking?create=1&source=outreach_page',
     )
     expect(
       screen.queryByText('Get Pro voter data and tools'),
     ).not.toBeInTheDocument()
+  })
+})
+
+describe('ChannelTileGrid — unit prices', () => {
+  it('prices every tile, the free channels as Free', () => {
+    renderGrid({ onCreateEmail: vi.fn() })
+
+    const subCopy = (label: string) =>
+      screen.getByText(label).closest('button')?.textContent
+
+    expect(subCopy('Social media')).toContain('Free')
+    expect(subCopy('SMS')).toContain('$0.035/text')
+    expect(subCopy('Robocall')).toContain('$0.045/call')
+    expect(subCopy('Phone banking')).toContain('Free')
+    expect(subCopy('Door knocking')).toContain('Free')
+    expect(subCopy('Email')).toContain('$0.01/email')
+  })
+})
+
+describe('ChannelTileGrid — header with per-campaign pricing', () => {
+  beforeEach(() => {
+    mockCampaign = { id: 9, isPro: true }
+    pricing.on = true
+    pricing.creditCents = 17500
+    pricing.onSubscription = false
+  })
+  afterEach(() => {
+    pricing.on = false
+  })
+
+  it('reads Send outreach with the credit balance in the header', () => {
+    renderGrid({ onCreateEmail: vi.fn() })
+
+    expect(
+      screen.getByRole('heading', { name: 'Send outreach' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Pick a channel to draft and send.'),
+    ).toBeInTheDocument()
+    const credit = screen.getByTestId('outreach-credit-balance')
+    expect(credit).toHaveTextContent('Outreach credit $175.00')
+    expect(credit.parentElement).toBe(
+      screen.getByRole('heading', { name: 'Send outreach' }).parentElement
+        ?.parentElement,
+    )
+    expect(screen.queryByText(/left/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/About .* texts/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Add credit')).not.toBeInTheDocument()
+  })
+
+  it('shows an empty balance as $0.00', () => {
+    pricing.creditCents = 0
+    renderGrid()
+
+    expect(screen.getByTestId('outreach-credit-balance')).toHaveTextContent(
+      'Outreach credit $0.00',
+    )
+  })
+
+  it('shows no credit for a monthly subscriber', () => {
+    pricing.onSubscription = true
+    renderGrid()
+
+    expect(
+      screen.getByRole('heading', { name: 'Send outreach' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByTestId('outreach-credit-balance'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('prices the email tile with its 50¢ minimum', () => {
+    renderGrid({ onCreateEmail: vi.fn() })
+
+    expect(screen.getByText('Email').closest('button')?.textContent).toContain(
+      '1\u00a2 each, 50\u00a2 minimum',
+    )
+  })
+
+  it('prices the text and robocall tiles in cents', () => {
+    renderGrid({ onCreateEmail: vi.fn() })
+
+    const subCopy = (label: string) =>
+      screen.getByText(label).closest('button')?.textContent
+    expect(subCopy('SMS')).toContain('3.5\u00a2/text')
+    expect(subCopy('Robocall')).toContain('4.5\u00a2/call')
+  })
+
+  it('keeps the live header and email price with the flag off', () => {
+    pricing.on = false
+    renderGrid({ onCreateEmail: vi.fn() })
+
+    expect(
+      screen.getByRole('heading', { name: 'Send outreach' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Pick a channel to draft and send.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByTestId('outreach-credit-balance'),
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('Email').closest('button')?.textContent).toContain(
+      '$0.01/email',
+    )
   })
 })

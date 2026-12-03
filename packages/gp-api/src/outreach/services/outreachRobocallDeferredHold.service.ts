@@ -1,32 +1,50 @@
-import { Injectable } from '@nestjs/common'
-import { Cron } from '@nestjs/schedule'
-import { addDays, isAfter } from 'date-fns'
+import { HttpException, Injectable } from '@nestjs/common'
+import { addDays, addHours, isAfter } from 'date-fns'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
-import { EASTERN_TIMEZONE } from '@/shared/util/date.util'
+import type { JobRun, ScheduleData } from '@/jobs/jobs.registry'
+import { JobsService } from '@/jobs/jobs.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
+import { OutreachCreditsService } from '@/outreachCredits/services/outreachCredits.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { ROBOCALL_HOLD_WINDOW_DAYS } from '@/shared/util/robocallHold.util'
 import {
   OutreachStatus,
   OutreachType,
+  Prisma,
   RobocallSettleState,
 } from '../../generated/prisma'
 import { OutreachRobocallHoldService } from './outreachRobocallHold.service'
-import { OutreachRobocallSingleSendService } from './outreachRobocallSingleSend.service'
+import { VENDOR_CRONS_ENABLED } from 'src/shared/util/appEnvironment.util'
 
-// Daily, a non-:00 minute distinct from the other robocall crons (staging runs
-// on the 7,17,27,37,47,57 * * * * slot). A daily cadence is plenty: the 3-day
-// window means a draft that enters it is still days from its send, so placing
-// the hold on the next daily pass leaves ample room.
-const ROBOCALL_DEFERRED_HOLD_SWEEP_CRON = '13 8 * * *'
-const ROBOCALL_DEFERRED_HOLD_SWEEP_JOB = 'robocallDeferredHoldSweep'
+// Stripe keeps an idempotency key for 24 hours; the extra hour is margin.
+const ABANDONED_RESERVE_HOURS = 25
 
-// Cancel-at-deadline for deferred drafts, every 15 minutes on free minute slots
-// (send :04.., staging :07.., hold-failure cancel :11.., inbound :30,
-// completion :00 are all taken). Runs often so a just-passed send deadline is
-// cancelled + the candidate notified promptly.
-const ROBOCALL_DEFERRED_CANCEL_SWEEP_CRON = '1,16,31,46 * * * *'
-const ROBOCALL_DEFERRED_CANCEL_SWEEP_JOB = 'robocallDeferredCancelSweep'
+// The sweeps find their drafts with these, and each draft's job reads the
+// draft back through the same filter, so a job that waited in the queue does
+// nothing for a draft that has since moved on.
+//
+// Entered the window, still future: a card was chosen at schedule time (both
+// ids persisted) and the send now falls inside ROBOCALL_HOLD_WINDOW_DAYS.
+const deferredHoldDue = (now: Date): Prisma.OutreachRobocallWhereInput => ({
+  settleState: RobocallSettleState.pending_payment,
+  paymentMethodId: { not: null },
+  stripeCustomerId: { not: null },
+  outreach: {
+    outreachType: OutreachType.robocall,
+    date: { gt: now, lte: addDays(now, ROBOCALL_HOLD_WINDOW_DAYS) },
+  },
+})
+
+const deferredExpired = (now: Date): Prisma.OutreachRobocallWhereInput => ({
+  settleState: RobocallSettleState.pending_payment,
+  paymentMethodId: { not: null },
+  stripeCustomerId: { not: null },
+  outreach: {
+    outreachType: OutreachType.robocall,
+    // Deadline reached: the send passed and no hold was ever placed.
+    date: { lte: now },
+  },
+})
 
 // Places the deferred authorization hold once a scheduled robocall enters the
 // hold window. At schedule time a send more than ROBOCALL_HOLD_WINDOW_DAYS out
@@ -39,11 +57,12 @@ const ROBOCALL_DEFERRED_CANCEL_SWEEP_JOB = 'robocallDeferredCancelSweep'
 // Stripe hold, the capture-window fit, the HoldPlaced/HoldFailed milestones, AND
 // the atomic hold_failed escalation of a permanent card failure (returned, not
 // thrown) — so this sweep has no separate escalation call that could itself fail
-// and strand a retry storm. None of that is reimplemented here. A SECOND @Cron
-// here is the cancel-at-deadline cleanup: a deferred draft whose send passes
-// before a hold is ever placed (repeated transient placement failures, or a
-// send that fell past its date between daily passes) is transitioned
-// pending_payment → cancelled + emits Canceled — prod-only, moving no money.
+// and strand a retry storm. None of that is reimplemented here. A SECOND
+// schedule here is the cancel-at-deadline cleanup: a deferred draft whose send
+// passes before a hold is ever placed (repeated transient placement failures,
+// or a send that fell past its date between daily passes) is transitioned
+// pending_payment → cancelled + emits Canceled — vendor-cron gated, moving no
+// money.
 @Injectable()
 export class OutreachRobocallDeferredHoldService extends createPrismaBase(
   MODELS.OutreachRobocall,
@@ -51,40 +70,78 @@ export class OutreachRobocallDeferredHoldService extends createPrismaBase(
   constructor(
     private readonly holds: OutreachRobocallHoldService,
     private readonly analytics: AnalyticsService,
-    private readonly robocallSingleSend: OutreachRobocallSingleSendService,
+    private readonly jobs: JobsService,
+    private readonly credits: OutreachCreditsService,
   ) {
     super()
   }
 
-  // No CronLockService / whole-job lock: placement is idempotent per record
-  // behind authorizeHold's claim CAS, which only matches a pending_payment (or
-  // hold_failed) draft, so two replicas racing this sweep both SELECT the same
-  // candidates but only ONE wins each draft's claim — a draft already moved to
-  // `authorized` is a no-op on the next pass. @Cron (not @Interval) so the
-  // schedule survives deploys and every replica fires on the same instant.
+  // The robocallDeferredHoldSweep schedule (src/jobs/jobs.registry.ts) sends
+  // one robocallDeferredHoldPlace job per draft. Placement is idempotent per
+  // record behind authorizeHold's claim CAS, which only matches a
+  // pending_payment (or hold_failed) draft, so a job that runs twice places
+  // one hold — a draft already moved to `authorized` is a no-op.
   //
-  // Prod-only (docs/scheduled-jobs.md § Prod-only guard): it reserves real money
-  // off-session, so it must not fire on dev/preview where Stripe is stubbed.
-  @Cron(ROBOCALL_DEFERRED_HOLD_SWEEP_CRON, {
-    name: ROBOCALL_DEFERRED_HOLD_SWEEP_JOB,
-    timeZone: EASTERN_TIMEZONE,
-  })
-  async sweepDeferredHolds(): Promise<void> {
-    if (process.env.OTEL_SERVICE_ENVIRONMENT !== 'prod') return
+  // VENDOR_CRONS_ENABLED (docs/scheduled-jobs.md § Vendor-cron gate): it reserves
+  // real money off-session, so it must not fire where Stripe is live and the
+  // deploy is not prod. Each job checks it too, since any gp-api pointed at a
+  // database works its queues.
+  async sweepDeferredHolds(sweep: JobRun<ScheduleData>): Promise<void> {
+    if (!VENDOR_CRONS_ENABLED) return
 
-    const now = new Date()
-    // Entered the window, still future: a card was chosen at schedule time (both
-    // ids persisted) and the send now falls inside ROBOCALL_HOLD_WINDOW_DAYS.
+    await this.releaseAbandonedReserves(new Date())
+
     const candidates = await this.model.findMany({
+      where: deferredHoldDue(new Date()),
+      select: { outreachId: true },
+    })
+    await this.jobs.sendMany(
+      'robocallDeferredHoldPlace',
+      candidates.map(({ outreachId }) => ({
+        data: { outreachId },
+        key: `${outreachId}:${sweep.id}`,
+      })),
+    )
+  }
+
+  // A hold that failed on Stripe infrastructure leaves its credit reserved so
+  // the retry replays the same idempotency key with the same amount. Once that
+  // key has expired nothing is replayed, so a draft still waiting in
+  // pending_payment gives the credit back (non-terminal, a later hold reserves
+  // afresh). The satellite row lock keeps a retry's claim from landing between
+  // the check and the unreserve.
+  async releaseAbandonedReserves(now: Date): Promise<void> {
+    const candidates = await this.client.outreach.findMany({
       where: {
-        settleState: RobocallSettleState.pending_payment,
-        paymentMethodId: { not: null },
-        stripeCustomerId: { not: null },
-        outreach: {
-          outreachType: OutreachType.robocall,
-          date: { gt: now, lte: addDays(now, ROBOCALL_HOLD_WINDOW_DAYS) },
+        creditReservedCents: { gt: 0 },
+        creditSettledAt: null,
+        robocall: {
+          settleState: RobocallSettleState.pending_payment,
+          updatedAt: { lt: addHours(now, -ABANDONED_RESERVE_HOURS) },
         },
       },
+      select: { id: true },
+    })
+    for (const { id } of candidates) {
+      await this.client.$transaction(async (tx) => {
+        const [stillIdle] = await tx.$queryRaw<{ outreach_id: number }[]>`
+          SELECT outreach_id FROM outreach_robocall
+          WHERE outreach_id = ${id}
+            AND settle_state = 'pending_payment'
+            AND updated_at < ${addHours(now, -ABANDONED_RESERVE_HOURS)}
+          FOR UPDATE
+        `
+        if (stillIdle) await this.credits.unreserve(id, tx)
+      })
+    }
+  }
+
+  async placeDeferredHold(job: JobRun<{ outreachId: number }>): Promise<void> {
+    if (!VENDOR_CRONS_ENABLED) return
+
+    const { outreachId } = job.data
+    const draft = await this.model.findFirst({
+      where: { outreachId, ...deferredHoldDue(new Date()) },
       include: {
         outreach: {
           include: {
@@ -94,48 +151,52 @@ export class OutreachRobocallDeferredHoldService extends createPrismaBase(
         },
       },
     })
-
-    for (const draft of candidates) {
-      const { campaign, organization } = draft.outreach
-      // A robocall draft always carries a campaign, user, and org; a row
-      // missing any of these can't place a hold, so log and skip rather
-      // than throw the whole sweep.
-      if (
-        !campaign ||
-        !campaign.user ||
-        !organization ||
-        !draft.paymentMethodId
-      ) {
+    if (!draft) return
+    const { campaign, organization } = draft.outreach
+    // A robocall draft always carries a campaign, user, and org; a row
+    // missing any of these can't place a hold, so log and skip.
+    if (
+      !campaign ||
+      !campaign.user ||
+      !organization ||
+      !draft.paymentMethodId
+    ) {
+      this.logger.error(
+        { outreachId },
+        'deferred robocall hold missing user/org/card; skipping',
+      )
+      return
+    }
+    try {
+      // Pass NO paymentMethodId: authorizeHold re-reads the card persisted on
+      // the row AFTER it wins the placement claim (so the sweep can never bill
+      // a card a concurrent re-authorize replaced after this snapshot), and on
+      // the deferred path it escalates a permanent card failure to hold_failed
+      // ATOMICALLY (returning hold_failed, not throwing) — so there is NO
+      // separate fallible escalation here that could strand a retry storm. Only
+      // a transient/non-card error reaches this catch; the draft stays
+      // pending_payment.
+      await this.holds.authorizeHold(
+        campaign.user,
+        campaign,
+        organization,
+        outreachId,
+      )
+    } catch (err) {
+      // A 4xx is an outcome a retry minutes later cannot change, and one of
+      // them (the hold would expire before capture) voids a hold it just
+      // placed, so retrying would place and void another. It waits for the
+      // next daily pass, as before. A transient failure reverted the claim
+      // without spending its idempotency key, so the retry replays the same
+      // hold at Stripe rather than placing a second one.
+      if (err instanceof HttpException && err.getStatus() < 500) {
         this.logger.error(
-          { outreachId: draft.outreachId },
-          'deferred robocall hold missing user/org/card; skipping',
+          { err, outreachId },
+          'deferred robocall hold placement refused; retrying next daily pass',
         )
-        continue
+        return
       }
-      const user = campaign.user
-      try {
-        // Pass NO paymentMethodId: authorizeHold re-reads the card persisted on
-        // the row AFTER it wins the placement claim (so the sweep can never bill
-        // a card a concurrent re-authorize replaced after this snapshot), and on
-        // the deferred path it escalates a permanent card failure to hold_failed
-        // ATOMICALLY (returning hold_failed, not throwing) — so there is NO
-        // separate fallible escalation here that could strand a retry storm. Only
-        // a transient/non-card error reaches this catch; the draft stays
-        // pending_payment and the next daily pass retries it.
-        await this.holds.authorizeHold(
-          user,
-          campaign,
-          organization,
-          draft.outreachId,
-        )
-      } catch (err) {
-        // Per-record isolation: one draft's transient failure must not abort the
-        // rest. It stays pending_payment; the next sweep retries it in-window.
-        this.logger.error(
-          { err, outreachId: draft.outreachId },
-          'deferred robocall hold placement failed; continuing sweep',
-        )
-      }
+      throw err
     }
   }
 
@@ -144,40 +205,39 @@ export class OutreachRobocallDeferredHoldService extends createPrismaBase(
   // once the send date passes — a draft whose window was missed by repeated
   // transient placement failures, or one whose send fell past its date between
   // daily passes — no other sweep can touch it, and it would strand in
-  // pending_payment forever. Cancel + notify move no money. Prod-only.
-  @Cron(ROBOCALL_DEFERRED_CANCEL_SWEEP_CRON, {
-    name: ROBOCALL_DEFERRED_CANCEL_SWEEP_JOB,
-    timeZone: EASTERN_TIMEZONE,
-  })
-  async sweepExpiredDeferred(): Promise<void> {
-    if (process.env.OTEL_SERVICE_ENVIRONMENT !== 'prod') return
+  // pending_payment forever. Cancel + notify move no money. Same gate. The
+  // robocallDeferredCancelSweep schedule sends one robocallDeferredCancel job
+  // per draft; the claim CAS in cancelExpiredDeferred elects one canceller.
+  async sweepExpiredDeferred(sweep: JobRun<ScheduleData>): Promise<void> {
+    if (!VENDOR_CRONS_ENABLED) return
 
-    const now = new Date()
     const candidates = await this.model.findMany({
-      where: {
-        settleState: RobocallSettleState.pending_payment,
-        paymentMethodId: { not: null },
-        stripeCustomerId: { not: null },
-        outreach: {
-          outreachType: OutreachType.robocall,
-          // Deadline reached: the send passed and no hold was ever placed.
-          date: { lte: now },
-        },
-      },
+      where: deferredExpired(new Date()),
       select: { outreachId: true },
     })
+    await this.jobs.sendMany(
+      'robocallDeferredCancel',
+      candidates.map(({ outreachId }) => ({
+        data: { outreachId },
+        key: `${outreachId}:${sweep.id}`,
+      })),
+    )
+  }
 
-    for (const { outreachId } of candidates) {
-      try {
-        await this.cancelExpiredDeferred(outreachId)
-      } catch (err) {
-        // Per-record isolation: one draft's failure must not abort the sweep.
-        this.logger.error(
-          { err, outreachId },
-          'deferred robocall cancel failed for a draft; continuing sweep',
-        )
-      }
-    }
+  // Only a database failure escapes the cancel (the email is best-effort), so
+  // it throws and the job retries behind the claim CAS.
+  async cancelExpiredDeferredDraft(
+    job: JobRun<{ outreachId: number }>,
+  ): Promise<void> {
+    if (!VENDOR_CRONS_ENABLED) return
+
+    const { outreachId } = job.data
+    const expired = await this.model.findFirst({
+      where: { outreachId, ...deferredExpired(new Date()) },
+      select: { outreachId: true },
+    })
+    if (!expired) return
+    await this.cancelExpiredDeferred(outreachId)
   }
 
   async cancelExpiredDeferred(outreachId: number): Promise<void> {
@@ -212,6 +272,15 @@ export class OutreachRobocallDeferredHoldService extends createPrismaBase(
     })
     if (claim.count === 0) return
 
+    try {
+      await this.credits.release(outreachId)
+    } catch (err) {
+      this.logger.error(
+        { err, outreachId },
+        'robocall: failed to release the outreach credit after expiry cancel',
+      )
+    }
+
     // The pay step's card-save advanced the spine to `pending` (visible in
     // history); reflect the cancel there too, else the row lingers as "In
     // review" forever.
@@ -219,7 +288,7 @@ export class OutreachRobocallDeferredHoldService extends createPrismaBase(
 
     // A robocall row is always campaign-scoped (only social outreach can be
     // org-only, outreach.prisma).
-    await this.emitCanceled(draft.outreach.campaign!.userId, outreachId, sendAt)
+    await this.emitCanceled(draft.outreach.campaign!.userId, outreachId)
   }
 
   // Flip the spine `pending → canceled` after the satellite cancel. Guarded on
@@ -247,7 +316,6 @@ export class OutreachRobocallDeferredHoldService extends createPrismaBase(
   private async emitCanceled(
     userId: number,
     outreachId: number,
-    sendAt: Date,
   ): Promise<void> {
     try {
       await this.analytics.track(
@@ -263,17 +331,5 @@ export class OutreachRobocallDeferredHoldService extends createPrismaBase(
         'deferred robocall cancel milestone emit failed',
       )
     }
-
-    // Single-send email leg (ENG-11035) — best-effort, never throws; see
-    // OutreachRobocallSingleSendService.
-    await this.robocallSingleSend.send(
-      EVENTS.Robocall.Canceled,
-      userId,
-      outreachId,
-      {
-        outreach_id: String(outreachId),
-        scheduled_at: sendAt.toISOString(),
-      },
-    )
   }
 }

@@ -8,11 +8,24 @@ model MeetingBriefing {
   meetingTime     String   @map("meeting_time")
   meetingTimezone String   @map("meeting_timezone")
 
-  experimentRunId String        @map("experiment_run_id")
-  experimentRun   ExperimentRun @relation(fields: [experimentRunId], references: [runId], onDelete: Restrict)
+  /// The engine that produced this row. A briefing written by the PMF Engine
+  /// points at its ExperimentRun; one written by gp-api's own agents points at
+  /// agentRunId instead. Exactly one is set, and the S3 pointer columns below
+  /// are the same pair either way, so every existing reader keeps working
+  /// (docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md).
+  experimentRunId String?        @map("experiment_run_id")
+  experimentRun   ExperimentRun? @relation(fields: [experimentRunId], references: [runId], onDelete: Restrict)
 
-  artifactBucket String @map("artifact_bucket")
-  artifactKey    String @map("artifact_key")
+  agentRunId String?   @map("agent_run_id")
+  agentRun   AgentRun? @relation(fields: [agentRunId], references: [id], onDelete: Restrict)
+
+  /// Where the artifact object lives, on the engine that keeps one. A PMF
+  /// Engine run publishes to S3 and these point at its object; a gp-api run
+  /// keeps its artifact in the JSONB column below and these are null. Every
+  /// reader takes `artifact` first and falls back to the object, so the two
+  /// engines need one row shape and no second store for a gp-api run.
+  artifactBucket String? @map("artifact_bucket")
+  artifactKey    String? @map("artifact_key")
 
   artifactFeedback ArtifactFeedback[]
   itemLinks        MeetingBriefingItemLink[]
@@ -25,5 +38,6 @@ model MeetingBriefing {
 
   @@unique([electedOfficeId, meetingDate])
   @@index([electedOfficeId, meetingDate])
+  @@index([agentRunId])
   @@map("meeting_briefing")
 }

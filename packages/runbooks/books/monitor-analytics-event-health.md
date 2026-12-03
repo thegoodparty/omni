@@ -12,6 +12,16 @@ monitor (with `--slack`) Mondays and Thursdays on the shared service identities,
 the log/state back via an auto-merge PR. The manual procedure below remains valid for ad-hoc
 runs and for the stage-2 code investigation, which is agent work the schedule cannot do.
 
+**Dry run**: to check a pipeline change end to end without touching anything shared, dispatch
+the workflow against `main` with `dry_run: true` (`gh workflow run analytics-governance.yml
+--ref main -f dry_run=true`). It runs every read and compute step and uploads the
+`analytics-event-health-report` artifact, but posts no digest or failure notice, commits no
+state, and opens or updates no PR. It must target
+`main`: the Databricks federation policy rejects a dispatch from any other branch. Dry runs
+are named "Analytics governance (dry run)", and the heartbeat ignores them, so one cannot
+mask a missed scheduled run. The artifact is a real report on live data, so the triage
+skill's "latest run" download may pick it up; that is fine.
+
 ## Prerequisites
 
 - **Auth**: Databricks OAuth via the SDK profile in `~/.databrickscfg` (`databricks auth login`).
@@ -25,7 +35,11 @@ runs and for the stage-2 code investigation, which is agent work the schedule ca
   alignment check) disables itself for the run, and the digest says so with a red "OKR
   dormancy checks degraded" line rather than failing. A laptop run without the token
   now reads the sem files through the reviewer's own `gh` auth first, so it degrades
-  only when that also has no access.
+  only when that also has no access. `sem_anchors.py refresh-vendored` writes a committed
+  copy to `instrumentation_data/sem/` on every Monday/Thursday run; the pre-merge
+  **Analytics Guard** reads only that copy, as it stands
+  at the PR's merge base, never the network, so a PR check stays fast and a PR cannot edit
+  away the leg it breaks.
 - **Tools**: `uv`, `git`, `ripgrep` (`rg`), a clone of the omni monorepo (this package lives in it).
 - **Setup**: `cd scripts/python && uv sync`.
 - **Code axis**: `scripts/python/instrumentation_data/amplitude_event_provenance.csv` must be
@@ -40,13 +54,17 @@ metadata writes (stage 4) are the agent's and the event-metadata skill's jobs.
 The three axes:
 
 1. **Declared intent** — the `gp-meta` block parsed from the Govern description
-   (`in use` / `not in use`, `supersession`). Sparse today; where absent, fall back to code x firing.
+   (`in use` / `not in use`, `supersession`), and the `intents:` rows in
+   `monitored_events.yaml` that PRs record at merge (`intent_ledger.py`). An event's newest
+   row wins over Govern, which it is newer than until triage syncs it (Queue F). Where
+   neither says anything, fall back to code x firing.
 2. **Code** — the provenance CSV: `retired_date` empty means the instrumentation is still in code.
 3. **Firing** — the catalog (`mart_analytics.amplitude_event_catalog`) plus a trailing weekly
    aggregate of the event stream (`mart_analytics.amplitude_events`).
 
 Scope is hybrid: every catalog event gets a status; the curated watchlist
-(`monitored_events.yaml`) drives severity elevation and the self-healing proposal queue.
+(`monitored_events.yaml`) drives severity elevation and the watchlist addition and removal
+queues.
 
 ## Status model (SOP)
 
@@ -57,15 +75,22 @@ Scope is hybrid: every catalog event gets a status; the curated watchlist
 | deprecating | set | last fire on/before `retired_date`, within 30d holding window | informational (fresh retirees land here even while pre-retirement traffic still sits in the 30d count) |
 | orphaned_firing | set | last fire *after* `retired_date` (+ small grace for deploy/pipeline lag) | highest severity, escalate |
 | retired | set | quiet 30d+ | none |
-| code_unknown | no provenance row | any | auto-tracked or brand-new; anomaly-watched only |
-| instrumented_never_observed | present, not retired | never in catalog | possible broken instrumentation; flag |
+| code_unknown | no provenance row, or a blank one | any | auto-tracked, fired from outside this repo, or never built; anomaly-watched only |
+| instrumented_never_observed | found in code, not retired | never in catalog | possible broken instrumentation; flag once 30 days past `instrumented_date` (`NEVER_OBSERVED_GRACE_DAYS`). Before that it is counted in the digest as "too new to judge", not flagged. An undated row, or an elevated event (watchlist, onboarding, activation, compliance), gets no grace |
 | system | n/a | n/a | auto-tracked (`page`, `[Amplitude] …`); anomaly-watched, never a status flag |
 
-Severity ranks (0 = loudest): 0 OKR anchor dormant (latched), see DATA-2421, or counter
-blind spot — zero call sites but firing normally, a tooling alert, see DATA-2106 · 1 orphaned-firing / declared-not-in-use-still-firing · 2 call-site
-removed, name constant survives (DATA-2046) · 3 anomaly drop on an active elevated event · 4
+Severity ranks (0 = loudest): 0 OKR anchor dormant (latched), see DATA-2421 · 1
+orphaned-firing / declared-not-in-use-still-firing · 2 call-site removed, name constant
+survives (DATA-2046) · 3 anomaly drop on an active elevated event · 4
 anomaly drop on any active/system event · 5 intent divergence · 6 dormant elevated · 7
-instrumented-never-observed · 8 dormant (collapsed to a single tail line in the digest).
+instrumented-never-observed, past its 30-day grace · 8 dormant (collapsed to a single tail line in the digest).
+
+A recorded retirement (a pending `retire_activity` or `successor` intent, or Govern `not in use`)
+unflags ranks 2, 3, 4, 6, 7 and 8: the event went quiet on purpose. It is listed under
+"Retired on purpose" in the digest instead. Ranks 0, 1 and 5 stay flagged, because a
+latched OKR leg, firing after retirement and a Govern divergence are problems a stated
+intent does not explain. Pending dated records and legacy `intents:` rows older than 30 days are listed as "Intent rows not
+synced" until triage writes them to Govern and deletes them.
 
 ## Stage 1 — run the monitor
 
@@ -89,7 +114,8 @@ pre-break reference survives only there). Useful flags:
 
 Read the digest top-down: the dormant-OKR-anchor latch table and any "OKR dormancy checks
 degraded" line first, then the priority flags table (ranks 0-7), then the dormant tail,
-then changes-since-last-run, then metadata completeness, then watchlist proposals. The loud
+then changes-since-last-run, then metadata completeness, then watchlist proposals,
+labels and removals. The loud
 ones (rank 1-2) are what you route to Eng/PM; everything else is awareness.
 
 ## Stage 2 — investigate a flag in code (on demand)
@@ -101,8 +127,8 @@ follow-up when a flag needs a verdict.
 **Known gotchas, pitfalls, traps, false positives and false negatives** in this process are
 indexed as a symptom table in [analytics-governance-gotchas.md](analytics-governance-gotchas.md) —
 scan it before ruling on any flag. The plain words are spelled out here on purpose: the
-rank-0 and rank-2 sections below are two of the entries, and a search for "gotcha" or
-"pitfall" does not find a section headed "Rank 0 — counter blind spot".
+rank-2 section below is one of the entries, and a search for "gotcha" or "pitfall" does
+not find it by its heading.
 
 1. **Find the instrumentation.** `rg -F "<event_type>" packages/` in the omni repo. Note where
    it fires (gp-webapp `trackEvent` or gp-api `AnalyticsService.track`).
@@ -125,8 +151,12 @@ not a silent break.
 
 This flag's propose-and-confirm flow (never auto-decide):
 
-1. Confirm in git: `git log -S'EVENTS.<KeyPath>' -- packages/gp-webapp` and read the removing
-   diff. The key-path is the one resolved from the `EVENTS` map for this event name.
+1. Confirm in git. The row's `call_site_retired_date` already names the day and
+   `call_site_retired_pr` the PR (the event health console pre-fills it as the proof); the CSV's
+   walk is wrap-tolerant, so trust it over your own search. To read the removing diff,
+   pickaxe the **leaf key** (`git log -S'CheckGender' -- packages/gp-webapp`) rather than
+   the dotted key-path: Prettier wraps a long path across lines, so `-S'EVENTS.<KeyPath>'`
+   finds no commit even though the removal is there.
 2. Decide the verdict to propose:
    - **Retired** — the call site was deleted and nothing replaced it.
    - **Superseded by <event>** — a new event took its place (cite it). Never guess; if a
@@ -136,48 +166,45 @@ This flag's propose-and-confirm flow (never auto-decide):
    Govern (dev + prod), embedding the PR/commit as code-removal proof. The monitor itself
    never writes a status.
 
-Note: `call_site_count = 0` with the event **still firing normally** (active, no anomaly)
-never reaches rank 2 — it surfaces as rank 0 instead (below). Rank 2 requires a firing
-flatline (dormant, an anomaly drop on still-active code), **or** a 30-day window that
-straddles the call site's removal: firing that all predates `call_site_retired_date` is a
-fresh retirement draining, not a live event, so it takes the retirement path rather than
-the canary (DATA-2427).
+Note: an event **still firing normally** with `call_site_count = 0` also lands at rank 2
+(DATA-2721). Old app versions keep sending an event after its code goes, and when the
+provenance walk cannot date the removal the cause reads `call_site_removed@unknown`.
 
-### Rank 0 — counter blind spot (DATA-2106)
+## Stage 3 — keep the watchlist honest (additions and removals)
 
-These render in their own digest section and are kept out of the triage queue and the Slack post: a bug in our counter should not compete for attention with a product finding.
+Adding to the watchlist has a cost: every row is classified twice a week and can raise a
+triage item. So watches come from questions and OKR legs (DATA-2676). A behavior's
+instrument enrolls itself; the digest's **Watchlist proposals** section lists only OKR legs
+in a watched family that are not watched yet, as ready-to-paste YAML rows. Every other new
+event in a watched family is one count line. **Watchlist removals** lists watched rows whose
+event is retired in code. Dormant rows are never proposed: a human rules on the silence
+first, and the triage skill's `unwatch` verb takes them off.
 
-A rank-0 flag is a contradiction: the provenance CSV says zero call sites, but the event is
-firing normally. A client event cannot fire without a call site, so the call-site counter is
-blind to how the reference is written — not the event dead. Fix the counter, not the event:
+A human rules on both lists in the triage skill's Queue B, which writes the rows through
+`scripts/python/monitored_events_edit.py`.
 
-1. Find the real reference: `rg -F "<leaf key>" packages/gp-webapp` (search the leaf key,
-   e.g. `MediaRequested`, not the full key-path — the full path is exactly what the counter
-   failed to see).
-2. Identify the shape. Aliased (`const x = EVENTS.<prefix>`) and Prettier-wrapped key-paths
-   are counted since DATA-2106, so a rank-0 flag usually means a NEW shape. One exception,
-   and check it first: `call_site_retired_date` comes from `git log -S<key_path>`, and the
-   pickaxe needs the dotted path as one literal string in the blob, so a Prettier-wrapped
-   key-path gets a true `0` count with NO removal date and the straddle gate has nothing to
-   straddle. (The commit filter itself is wrap-tolerant — the constraint is the pickaxe, not
-   the pattern.) An event whose siblings carry a removal date is almost certainly this, not
-   a new shape (DATA-2427).
-3. Extend `count_call_sites` in `scripts/python/amplitude_event_provenance_backfill.py`
-   (tests first), re-run the walk, and confirm the count is non-zero.
-4. Never route a rank-0 event into the rank-2 retirement propose-and-confirm flow.
+## Product labels
 
-## Stage 3 — heal the watchlist (review + agree on additions)
+The digest's **Labels** section lists events whose Govern product label (`win`, `serve` or
+`shared`) is missing or contradicts another signal. It is empty most weeks.
 
-The digest's **Watchlist proposals** section lists events that started firing in a watched
-family but are not on `monitored_events.yaml` yet, as ready-to-paste YAML rows.
+- `no_product_label`: a new event (first seen in the last 90 days) that fired in the last
+  30 days, that no name rule or tag placed (family `other`), and that carries no `product:`
+  tag. Label it in Amplitude with the `event-metadata` skill.
+- `product_label_conflict`: the event has more than one `product:` tag, or its tag
+  disagrees with the family the name rules gave it. Any age. Fix the tag in Amplitude with
+  the `event-metadata` skill, or correct the name if the tag is right.
 
-1. **Triage.** Add an event if it is a real funnel/activation milestone (a completion,
-   conversion, or distinct step). Skip pure UI micro-interactions unless one is a key conversion.
-2. **Confirm in code.** `rg -F "<event>" packages/` to verify it is genuinely instrumented.
-3. **Present for sign-off.** List the ones you recommend with a one-line why each; the human
-   picks. Do not add unilaterally.
-4. **Apply.** Paste the agreed rows into `monitored_events.yaml` under `events:`; set
-   `product`/`family` from the proposal, fill `owner` if known. Surface the diff for approval.
+If an event should stay as it is, add it to `dismissed:` in `monitored_events.yaml` and
+the finding stops. Dismissing silences both kinds for that event. The `dismissed:` list is
+shared with watchlist proposals, so dismissing an event for one also hides it from the other.
+A row looks like:
+
+```yaml
+  - {event: "Briefing Assistant - Attachment Clicked", reason: "UI micro-interaction, not a funnel milestone", date: "2026-08-06"}
+```
+
+Findings appear in the Slack digest thread under "Product labels" and in the triage skill's Queue E.
 
 ## Stage 4 — metadata remediation (description backfill)
 
@@ -204,22 +231,6 @@ entries to the event-metadata skill:
    presence no longer means a block was written — check `gpmeta.intent` and
    `gpmeta.supersession` specifically; a prose-only record leaves both null. If the
    blocks already match the payload, the batch was already written; never re-run it.
-
-## Stage 5 — refresh the consumer surface (independent, non-fatal)
-
-After the monitor's run and log/state write-back (Stage 1), bring the event-state Google
-Sheet current. Its status column is recomputed live from the underlying data, so this path
-needs no override — a plain refresh is enough:
-
-```bash
-scripts/shell/refresh-event-state.sh
-```
-
-On a host without the shared Sheets credentials the wrapper exits 0 with `…not configured…;
-skipping` — that is expected, not an error; the sheet is refreshed by whichever configured
-host runs the monitor. If it fails for another reason, note it and continue — the monitor run
-has already completed its own work; re-run the wrapper manually once the issue is resolved.
-Do not fail the monitor run on a refresh error.
 
 ## gp-meta parsing spec (from the SOP)
 
@@ -265,33 +276,16 @@ legible only as part of a count.
 file is the longitudinal record, so every row a pass produced stays in it and a flag can
 still be traced across weeks.
 
-**Counter blind spots** sit in their own section, below the queue and outside it. They are
-our call-site counter failing to see a reference, not a product finding, and they are not
-posted to Slack. Fix the counter (see Rank 0 below).
-
-A cause someone has ruled on is struck through and still counted, never removed. Dismiss
-one by adding a `cause:` row to `dismissed:` in `monitored_events.yaml`:
-
-```yaml
-dismissed:
-  - {cause: "call_site_removed@2026-09-01", reason: "retired with the outreach v2 cutover", date: "2026-09-25"}
-```
-
-The cause string is the one the digest prints after `@`, or the bare key for a cause with
-no qualifier (`orphaned_firing`, `never_observed`). Everything the dismissal covers stays
-in the JSON report and keeps its place in the count, so a cluster that keeps growing after
-it was waved through is still visible.
-
-`okr_anchor_dormant` and `counter_blind_spot` cannot be dismissed. The loader refuses
-those two keys and the digest prints a "Dismissal refused" line naming the row, so the
-findings under them stay live whatever the config says.
+A cause cannot be dismissed. It clears when it stops applying: the events are retired in
+Govern, re-pointed, or unwatched.
 
 ### Post the digest to Slack (`--slack`, DATA-2057 + DATA-2174)
 
 Pass `--slack` to also push a priority-tiered digest to the analytics event-lifecycle Slack
 channel: a parent message with **🔴 needs action**, **🟡 worth watching**, and an **ℹ️
 informational** rollup, plus a threaded reply with the full detail (per-event anomaly
-numbers, watchlist proposals, informational transitions, and the status breakdown). Each
+numbers, watchlist proposals and removals, informational transitions, and the status
+breakdown). Each
 item's tier comes from `digest_triage.py`: a deterministic rules pass (OKR flag, watchlist
 membership, health rank) that a rubric-guided Claude judge may then move by one tier —
 never demoting an OKR-anchored red item.
@@ -306,14 +300,28 @@ tier or a confirmed gap nobody has reason to question (DATA-2575). Only that tab
 book's other half is tooling defects awaiting a Python fix and process rules about git
 archaeology, none of which a judge can act on, so it stays out of the prompt (62% of the
 file, and it would be paid twice a week). A missing or corrupt book degrades to the rubric
-alone rather than failing the run. The judges only read it — the book is written in the
+alone rather than failing the run.
+
+The gap judge also gets a **real questions** section (`load_real_questions`, DATA-2676): the
+live behaviors' questions and every OKR metric with a watched leg, by id. It returns which
+one a gap answers (`answers_question`), and an id it invents is blanked. A gap no real
+question needs is stored with `value: low`, listed in no digest table, and never makes Slack
+news on its own; it is re-judged every run, so it turns `needed` once someone asks. The
+judge sees never-judged surfaces first and spends only the leftover budget re-judging low
+ones, so a pile of low gaps cannot starve new surfaces. Wizard
+stages are always `needed`, since every multi-step flow is instrumented. The judge also sees
+the `EVENTS.*` references next to each candidate and can answer `fix: extend` with the event
+and property to add, instead of a new event.
+
+The judges only read it — the book is written in the
 `/triage-instrumentation-gaps` review, with a human approving each row. The judge needs `ANTHROPIC_API_KEY` and reads its
 model from `DIGEST_TRIAGE_MODEL` (default `claude-sonnet-5`); when the key is unset or the
 judge call fails, the digest posts anyway on the deterministic rules tier, with a
 `⚙️ triage judgment unavailable this run` line in the parent.
 
 It is **quiet with one override**: nothing posts when no event was newly flagged, escalated,
-or resolved, no new anomaly appeared, and no new instrumentation gap landed — **except** an
+or resolved, no new anomaly appeared, no new needed instrumentation gap landed, and no new
+watchlist removal was proposed — **except** an
 OKR-anchored event sitting in a breaking state, which posts every run until it resolves (a
 one-time transition line scrolling away while the OKR sat broken for a month is exactly how
 DATA-2174 happened). An event is OKR-anchored when the governed metric declares it under `config.meta.anchored_on`
@@ -349,6 +357,95 @@ inline **before** the state file is advanced (the diff is consumed once state is
 and is **non-fatal**: a Slack error prints a warning and never changes the monitor's exit
 code. Needs `SLACK_APP_BOT_TOKEN` + `SLACK_EVENT_LIFECYCLE_CHANNEL_ID` in `scripts/.env`;
 without them, `--slack` warns and skips while the monitor runs normally.
+
+## Surface drift (DATA-2531)
+
+A separate weekly detector, `surface_drift.py`, flags analytics events whose label (a
+`surface:` tag, or the name prefix before `" - "`) no longer matches where the code can
+fire them. It runs in the same `analytics-governance` job, right after the explorer
+snapshot (`event_explorer_snapshot.py`), because it reads that snapshot's `surface:` tags
+and `okr_metrics` and walks webapp routes through `event_reach.py` over a `repo_snapshot.py` view of the
+working tree. It writes
+`instrumentation_data/surface_drift.json`, which the event health console's surface queue
+and the triage skill's Queue D read. Nothing here writes to Amplitude; an accepted row is
+applied through the `event-metadata` skill's Mode: RELABEL.
+
+### Verdicts
+
+| Verdict | Condition | Goes to |
+| --- | --- | --- |
+| `moved` | Reachable areas exclude the area the label claims | Relabel proposal |
+| `stale_area_name` | Same area by route, but the label uses a name the nav no longer shows, or a `surface:` tag names an area that no longer exists while the code resolves to one area | Relabel proposal, batched per prefix, lower priority |
+| `dashboard_wide` | The event's code reaches 5 or more areas, or is mounted from the root or `/dashboard` layout | Reported, nothing proposed |
+| `moved_then_quiet` | `moved`, and zero fires in the last 30 days | A relabel proposal too, proposed confidence only; see below |
+| `unclear` | Walk has gaps or no call site | A human |
+| `consistent` | Otherwise | Nothing |
+
+`moved_then_quiet` is a relabel proposal, never a flag: a quiet event still reachable on a
+live page is usually a rare action, not a break, the same read as a dormant event
+elsewhere in this book.
+
+### Confidence
+
+`high` (arrives pre-checked in the console) requires all of:
+
+- a `moved` verdict, no walk gaps, exactly one reachable area;
+- the label's claimed area provably dead for this event, with the removal commit named;
+- the event is not counted by any semantic-layer metric (`okr_metrics` is empty);
+- the page-path signal agrees: at least 0.8 agreement, at least 10 attributed fires, at
+  least 0.5 attribution coverage, and at least 5 distinct users (`MIN_USERS`, added in
+  calibration: a signal can clear every other floor on two people).
+
+An area with more than one name (Win and Serve vocabulary for the same page) is never
+`high`: the row lists the names as `surface_options`, and the human picks one.
+
+An event that reaches more than one area gets no `proposed_*` fields. Instead the row
+carries `area_options`, one entry per area with the surface, display name, `fires_on`
+and `url` an accept under that area would write. Accepting such a row needs
+`surface_drift.py dispose "<event>" --as accepted --area "<area>"`, which copies the
+chosen option into `proposed_*` and records `chosen_area`; an accept without `--area`
+is refused, so a relabel can never reach `event-metadata` without a target.
+
+The removal commit is the newest commit that net-removed an import of any component on
+the walk, not necessarily one under the label's area; the page-path and user gates are
+what keep that from pre-checking a wrong row.
+
+Everything else that is `moved` or `stale_area_name` is `proposed`: shown in the console,
+not pre-checked, with the options laid out.
+
+The page-path signal attributes each fire to the user's last `Viewed` event within 30
+minutes. A page that emits few `Viewed` events of its own (Account Settings is the
+measured case) reads low agreement and low coverage, which costs a missed `high` grade,
+never a false one, because attribution inherits the page the user came from and it never
+invents the reached area.
+
+### `meta.backend_not_examined` and `meta.unmapped_prefixes`
+
+Backend (gp-api) events are out of scope; `meta.backend_not_examined` is how many were
+skipped, so a clean run can be told from one that silently covered less.
+
+`meta.unmapped_prefixes` lists name prefixes the detector could not match to any area and
+that are not already a flow prefix (never guessed). For each, add a row in
+`monitored_events.yaml`: to `flow_prefixes:` if it names a flow rather than a place (Pro
+Upgrade, 10DLC, Navigation, …), or to `prefix_areas:` if it is a real surface the
+detector's own name matching misses. A `prefix_areas:` alias **adds** the area it names to
+the prefix's own name match, rather than replacing it, because one prefix can span pages
+with different area names: `Serve Onboarding` fires from both `/serve/onboarding`, whose
+area is named only `onboarding`, and `/polls/onboarding`, named
+`welcome-to-goodparty-org-serve-onboarding`; the alias covers the first without breaking
+the second.
+
+### Calibration (2026-10-02)
+
+Calibrated against 14 known positives (the 5 DATA-2525 stale-area-name events, the 8
+Running Against events, and the Settings upload event) and a 30-event sample of
+`consistent` events across 14 areas. All 14 positives landed on the expected verdict and
+zero negatives reached `high`. Two positives reached `high`: Settings - Personal Info:
+Click Upload (96 fires, 73 users) and Profile - Running Against: Click Save (33 fires, 33
+users). Median page-path coverage was 0.96 for positives and 0.94 for negatives;
+coverage was not the binding constraint, agreement was. The user floor (`MIN_USERS = 5`)
+was added during this pass: two Running Against events cleared every other floor on 14
+fires from 2 users.
 
 ## Troubleshooting
 

@@ -20,17 +20,20 @@ const bodyOf = (name: string): string => {
   // full `}, [resetCreateMutation])' meant adding any dependency silently
   // sliced to the end of the file and failed the count assertion below for a
   // reason that looked nothing like its cause.
-  const end = SOURCE.indexOf('}, [resetCreateMutation', start)
-  return SOURCE.slice(start, end)
+  const end = SOURCE.slice(start).search(/\}, \[\s*resetCreateMutation/)
+  return SOURCE.slice(start, start + end)
 }
 
 describe('useOutreachAudience reset paths', () => {
-  const RESETTERS = ['resetBuilder', 'reset']
+  const RESETTERS = ['reset']
   const BUILDER_CLEARS = [
     'setBuilderFilters({})',
     'setBuilderSupportStatus([])',
     'setBuilderPrecincts([])',
+    'setBuilderContactUploadIds([])',
     "setBuilderName('')",
+    'setBuilderSample(undefined)',
+    'setBuilderUnreachedArea(undefined)',
   ]
 
   it.each(RESETTERS.flatMap((fn) => BUILDER_CLEARS.map((c) => [fn, c])))(
@@ -45,5 +48,25 @@ describe('useOutreachAudience reset paths', () => {
   it.each(RESETTERS)('%s clears every builder field, and no more', (fn) => {
     const calls = bodyOf(fn).match(/setBuilder\w+\(/g) ?? []
     expect(calls).toHaveLength(BUILDER_CLEARS.length)
+  })
+
+  // Leaving the builder returns it to what the caller handed in (a card's
+  // seeded draw), and to blank only when nothing was.
+  it('resetBuilder returns every builder field to the handed-in audience', () => {
+    const body = bodyOf('resetBuilder')
+    for (const call of [
+      'setBuilderFilters(proposed?.filters ?? {})',
+      'setBuilderSupportStatus(proposed?.supportStatus ?? [])',
+      'setBuilderPrecincts(proposed?.precincts ?? [])',
+      'setBuilderContactUploadIds([])',
+      "setBuilderName(proposed?.name ?? '')",
+      'setBuilderSample(proposed?.sample)',
+      'setBuilderUnreachedArea(proposed?.unreachedAreaOfPriorityId)',
+    ]) {
+      expect(body).toContain(call)
+    }
+    expect(body.match(/setBuilder\w+\(/g) ?? []).toHaveLength(
+      BUILDER_CLEARS.length,
+    )
   })
 })

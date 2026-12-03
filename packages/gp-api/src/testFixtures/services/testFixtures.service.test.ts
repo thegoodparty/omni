@@ -5,10 +5,16 @@ import { useTestService } from '@/test-service'
 import { CLERK_CLIENT_PROVIDER_TOKEN } from '@/vendors/clerk/providers/clerk-client.provider'
 import { ClerkClient } from '@clerk/backend'
 import { RaceListItem } from '@goodparty_org/contracts'
-import { BadGatewayException, ForbiddenException } from '@nestjs/common'
+import {
+  BadGatewayException,
+  BadRequestException,
+  ForbiddenException,
+} from '@nestjs/common'
 import { randomUUID } from 'crypto'
-import { format } from 'date-fns'
+import { addDays, format, startOfDay } from 'date-fns'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { CreateTestFixtureUserSchema } from '../schemas/testFixtures.schema'
+import { ActivitySeedService } from './activitySeed.service'
 import { TestFixturesService } from './testFixtures.service'
 
 // The controller's env/guard gates are covered by testFixtures.controller.test.ts;
@@ -77,11 +83,43 @@ beforeEach(() => {
 })
 
 describe('createFixtureUser', () => {
+  // What the dev election-api answers once the default office's election has
+  // passed: nothing upcoming. The fixture still resolves the office and still
+  // reads as upcoming. No fake clock here: clerkThrottle keeps module-level
+  // timestamps, and a clock moved forward stalls every later test in the file.
+  it('free-win: dates the campaign from the preset, not the race', async () => {
+    vi.spyOn(service.app.get(RacesService), 'getRacesByZip').mockImplementation(
+      ({ timeframe }) =>
+        Promise.resolve(
+          timeframe === 'past'
+            ? [
+                {
+                  ...RACE,
+                  id: 'race_2026',
+                  election: { electionDay: '2026-11-03' },
+                },
+              ]
+            : [],
+        ),
+    )
+
+    const result = await fixtures().createFixtureUser({ state: 'free-win' })
+
+    const campaign = await service.prisma.campaign.findUniqueOrThrow({
+      where: { id: result.campaignId },
+    })
+    expect(campaign.details.raceId).toBe('race_2026')
+    expect(campaign.details.electionDate).toBe(
+      format(addDays(startOfDay(new Date()), 56), 'yyyy-MM-dd'),
+    )
+    expect(campaign.isActive).toBe(true)
+  })
+
   it('free-win: creates a launched campaign with no CRM tracking', async () => {
     const result = await fixtures().createFixtureUser({ state: 'free-win' })
 
     expect(result.email).toMatch(
-      /^qa-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}@goodparty\.org$/,
+      /^qa-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\+clerk_test@goodparty\.org$/,
     )
     expect(result.campaignId).toBeDefined()
     expect(result.orgSlug).toBe(`campaign-${result.campaignId}`)
@@ -202,6 +240,63 @@ describe('createFixtureUser', () => {
     expect(
       campaign.details.electionDate! < format(new Date(), 'yyyy-MM-dd'),
     ).toBe(true)
+  })
+})
+
+describe('createFixtureUser with seeded activity', () => {
+  const stubSeed = () =>
+    vi.spyOn(service.app.get(ActivitySeedService), 'seed').mockResolvedValue({
+      organizationSlug: 'stub',
+      people: 0,
+      efforts: [],
+    })
+
+  it('seeds the pro campaign org once it is built', async () => {
+    const seed = stubSeed()
+
+    const result = await fixtures().createFixtureUser({
+      state: 'pro-win',
+      activity: 'seeded',
+    })
+
+    expect(seed).toHaveBeenCalledWith(result.orgSlug, {})
+  })
+
+  // The default Serve office has a custom position with no district, which
+  // the seed's voter sample would reject, so it takes the default race's seat.
+  it('puts a seeded Serve office on a seat with a district', async () => {
+    const seed = stubSeed()
+
+    const result = await fixtures().createFixtureUser({
+      state: 'serve',
+      activity: 'seeded',
+    })
+
+    const org = await service.prisma.organization.findUniqueOrThrow({
+      where: { slug: result.orgSlug },
+    })
+    expect(org.positionId).toBe('pos_internal_1')
+    expect(org.customPositionName).toBeNull()
+    expect(seed).toHaveBeenCalledWith(result.orgSlug, {})
+  })
+
+  it('surfaces a seed failure instead of returning an empty account', async () => {
+    vi.spyOn(service.app.get(ActivitySeedService), 'seed').mockRejectedValue(
+      new BadRequestException('no district'),
+    )
+
+    await expect(
+      fixtures().createFixtureUser({ state: 'serve', activity: 'seeded' }),
+    ).rejects.toThrow(BadRequestException)
+  })
+
+  it('refuses seeded activity on a free Win account', () => {
+    const parsed = CreateTestFixtureUserSchema.safeParse({
+      state: 'free-win',
+      activity: 'seeded',
+    })
+
+    expect(parsed.success).toBe(false)
   })
 })
 

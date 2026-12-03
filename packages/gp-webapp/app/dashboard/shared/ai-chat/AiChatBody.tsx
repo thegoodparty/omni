@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { reportErrorToSentry } from '@shared/sentry'
+import { reportClientError } from '@shared/observability/reportClientError'
 import { Button, ToggleGroup, ToggleGroupItem } from '@styleguide'
 import { ThumbsDownIcon, ThumbsUpIcon } from '@styleguide/components/ui/icons'
 import {
@@ -19,6 +19,7 @@ import { useStreamingTurn } from '../agent-chat/useStreamingTurn'
 import { usePinnedAutoScroll } from '../agent-chat/usePinnedAutoScroll'
 import { useDictationAppend } from 'app/dashboard/shared/dictation/useDictationAppend'
 import type { AiChatClient, AiChatConfig } from './types'
+import { resolveToolLabel } from '../agent-chat/toolLabels'
 import { CHAT_MAX_W } from './constants'
 import AiChatHistoryPopover from './AiChatHistoryPopover'
 import { HISTORY_QUERY_KEY } from './useAiChatHistory'
@@ -96,13 +97,14 @@ export default function AiChatBody({
   const loadRequestedRef = useRef(false)
   const lastSentRef = useRef('')
 
-  // compose_handoff is a widget this surface does not register, and the label
-  // fallback would otherwise put its internal name on a pill.
+  // compose_handoff is a widget this surface does not register, so it has no
+  // pill at all. Everything else resolves through resolveToolLabel, which
+  // guarantees a readable label whether or not the tool was ever listed.
   const toolLabel = useCallback(
     (toolName: string): string | null =>
       toolName === COMPOSE_HANDOFF_TOOL
         ? null
-        : (config.toolDisplayNames?.[toolName] ?? toolName),
+        : resolveToolLabel(toolName, config.toolDisplayNames),
     [config.toolDisplayNames],
   )
 
@@ -130,7 +132,7 @@ export default function AiChatBody({
       })
       .catch((err) => {
         if (cancelled) return
-        reportErrorToSentry(err, {
+        reportClientError(err, {
           surface: config.title,
           phase: 'init',
           conversationIdOverride,
@@ -160,7 +162,7 @@ export default function AiChatBody({
       })
       return id
     } catch (err) {
-      reportErrorToSentry(err, { surface: config.title, phase: 'init' })
+      reportClientError(err, { surface: config.title, phase: 'init' })
       return null
     } finally {
       creatingRef.current = false

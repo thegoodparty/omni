@@ -9,17 +9,16 @@ import {
   StripeService,
 } from '@/vendors/stripe/services/stripe.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { HubspotSingleSendService } from '@/crm/hubspotSingleSend.service'
 import { Campaign, RobocallSettleState } from '../../generated/prisma'
 import { calcRobocallTotalInCents } from '@/shared/util/robocallPricing.util'
+import { disableVendorCrons } from '@/shared/test-utils/appEnvOverrides'
 
-const service = useTestService()
+const service = useTestService({ jobs: true })
 
 let freshCharge: OutreachRobocallFreshChargeService
 let chargeSpy: ReturnType<typeof vi.spyOn>
 let findChargeSpy: ReturnType<typeof vi.spyOn>
 let trackSpy: ReturnType<typeof vi.spyOn>
-let singleSendSpy: ReturnType<typeof vi.spyOn>
 
 let campaign: Campaign
 let orgSlug: string
@@ -43,9 +42,6 @@ beforeEach(async () => {
   trackSpy = vi
     .spyOn(service.app.get(AnalyticsService), 'track')
     .mockResolvedValue(undefined as never)
-  singleSendSpy = vi
-    .spyOn(service.app.get(HubspotSingleSendService), 'sendSingleSend')
-    .mockResolvedValue(undefined as never)
 
   const campaignId = 998
   orgSlug = `campaign-${campaignId}`
@@ -61,7 +57,6 @@ beforeEach(async () => {
       isPro: true,
       details: { state: 'TX', city: 'Georgetown', zip: '78634' },
       data: {},
-      aiContent: {},
     },
   })
   const filter = await service.prisma.voterFileFilter.create({
@@ -135,6 +130,11 @@ describe('OutreachRobocallFreshChargeService.chargeUncollectable', () => {
         robocallId: outreachId,
         paymentMethodId: 'pm_1',
         customerId: 'cus_1',
+        metadata: {
+          outreachId: String(outreachId),
+          userId: String(service.user.id),
+          campaignId: String(campaign.id),
+        },
       }),
     )
     const satellite = await readSatellite(outreachId)
@@ -147,31 +147,6 @@ describe('OutreachRobocallFreshChargeService.chargeUncollectable', () => {
     expect(properties).toEqual({
       outreachId,
       capturedAmountInDollars: calcRobocallTotalInCents(100) / 100,
-    })
-    // HUBSPOT_ROBOCALL_RECEIPT_EMAIL_ID unset by default — no single-send.
-    expect(singleSendSpy).not.toHaveBeenCalled()
-  })
-
-  it('sends the Receipt single-send email with the captured amount, and still charges the card if it fails', async () => {
-    vi.stubEnv('HUBSPOT_ROBOCALL_RECEIPT_EMAIL_ID', '4250')
-    singleSendSpy.mockRejectedValue(new Error('hubspot down'))
-    const outreachId = await createDraft({ completedCallCount: 100 })
-
-    await freshCharge.chargeUncollectable(outreachId)
-
-    // The off-session charge already moved money; a lost single-send email
-    // must never fail (or undo) it.
-    const satellite = await readSatellite(outreachId)
-    expect(satellite.settleState).toBe(RobocallSettleState.charged)
-    expect(chargeSpy).toHaveBeenCalledTimes(1)
-    expect(singleSendSpy).toHaveBeenCalledTimes(1)
-    expect(singleSendSpy).toHaveBeenCalledWith({
-      emailId: 4250,
-      to: service.user.email,
-      customProperties: {
-        outreach_id: String(outreachId),
-        captured_amount_dollars: String(calcRobocallTotalInCents(100) / 100),
-      },
     })
   })
 
@@ -380,7 +355,7 @@ describe('OutreachRobocallFreshChargeService.chargeUncollectable', () => {
   })
 })
 
-describe('OutreachRobocallFreshChargeService.sweepFreshCharges', () => {
+describe('the robocallFreshChargeSweep schedule', () => {
   const originalEnv = process.env.OTEL_SERVICE_ENVIRONMENT
 
   beforeEach(() => {
@@ -394,8 +369,8 @@ describe('OutreachRobocallFreshChargeService.sweepFreshCharges', () => {
   it('charges an arrived uncollectable run once across repeat sweeps', async () => {
     const outreachId = await createDraft()
 
-    await freshCharge.sweepFreshCharges()
-    await freshCharge.sweepFreshCharges()
+    await service.jobs.runSchedule('robocallFreshChargeSweep')
+    await service.jobs.runSchedule('robocallFreshChargeSweep')
 
     expect(chargeSpy).toHaveBeenCalledTimes(1)
     expect((await readSatellite(outreachId)).settleState).toBe(
@@ -407,7 +382,7 @@ describe('OutreachRobocallFreshChargeService.sweepFreshCharges', () => {
     const noCard = await createDraft({ paymentMethodId: null })
     const noCount = await createDraft({ completedCallCount: null })
 
-    await freshCharge.sweepFreshCharges()
+    await service.jobs.runSchedule('robocallFreshChargeSweep')
 
     expect(chargeSpy).not.toHaveBeenCalled()
     expect((await readSatellite(noCard)).settleState).toBe(
@@ -418,11 +393,11 @@ describe('OutreachRobocallFreshChargeService.sweepFreshCharges', () => {
     )
   })
 
-  it('no-ops off prod', async () => {
-    process.env.OTEL_SERVICE_ENVIRONMENT = 'dev'
+  it('no-ops on a non-prod deploy in live mode', async () => {
+    disableVendorCrons()
     await createDraft()
 
-    await freshCharge.sweepFreshCharges()
+    await service.jobs.runSchedule('robocallFreshChargeSweep')
 
     expect(chargeSpy).not.toHaveBeenCalled()
   })
@@ -440,7 +415,7 @@ describe('OutreachRobocallFreshChargeService.sweepFreshCharges', () => {
       amountReceived: calcRobocallTotalInCents(100),
     })
 
-    await freshCharge.sweepFreshCharges()
+    await service.jobs.runSchedule('robocallFreshChargeSweep')
 
     expect(chargeSpy).not.toHaveBeenCalled()
     const satellite = await readSatellite(outreachId)
@@ -458,7 +433,7 @@ describe('OutreachRobocallFreshChargeService.sweepFreshCharges', () => {
       new StripeChargeDeclinedError('card_declined', 'pi_declined'),
     )
 
-    await freshCharge.sweepFreshCharges()
+    await service.jobs.runSchedule('robocallFreshChargeSweep')
 
     const satellite = await readSatellite(outreachId)
     expect(satellite.settleState).toBe(RobocallSettleState.uncollectable)
@@ -475,7 +450,7 @@ describe('OutreachRobocallFreshChargeService.sweepFreshCharges', () => {
     })
     await strand(outreachId, 30)
 
-    await freshCharge.sweepFreshCharges()
+    await service.jobs.runSchedule('robocallFreshChargeSweep')
 
     expect(chargeSpy).not.toHaveBeenCalled()
     expect((await readSatellite(outreachId)).settleState).toBe(
@@ -488,7 +463,7 @@ describe('OutreachRobocallFreshChargeService.sweepFreshCharges', () => {
       settleState: RobocallSettleState.charging,
     })
 
-    await freshCharge.sweepFreshCharges()
+    await service.jobs.runSchedule('robocallFreshChargeSweep')
 
     expect(chargeSpy).not.toHaveBeenCalled()
     expect((await readSatellite(outreachId)).settleState).toBe(
@@ -503,8 +478,8 @@ describe('OutreachRobocallFreshChargeService.sweepFreshCharges', () => {
     await strand(outreachId, 30)
 
     await Promise.all([
-      freshCharge.sweepFreshCharges(),
-      freshCharge.sweepFreshCharges(),
+      service.jobs.runSchedule('robocallFreshChargeSweep'),
+      service.jobs.runSchedule('robocallFreshChargeSweep'),
     ])
 
     expect(chargeSpy).toHaveBeenCalledTimes(1)

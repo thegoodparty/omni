@@ -1,17 +1,25 @@
 import type { ReactNode } from 'react'
-import { Badge, StatusText } from '@styleguide'
+import { MessageSquareOff } from 'lucide-react'
+import {
+  Badge,
+  StatusText,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@styleguide'
 import {
   ArchiveIcon,
   CalendarClockIcon,
-  CalendarDaysIcon,
   CheckCircleIcon,
   CircleDotIcon,
   CircleIcon,
+  ClipboardListIcon,
   ClockIcon,
   DoorOpenIcon,
   HeadsetIcon,
   LockIcon,
   Loader2Icon,
+  MailIcon,
   MessageSquareIcon,
   PencilIcon,
   PhoneIcon,
@@ -21,6 +29,7 @@ import {
   ShieldAlertIcon,
 } from '@styleguide/components/ui/icons'
 import type { OutreachType } from 'gpApi/types/outreach.types'
+import { SMS_CUTOFF_COPY } from 'app/dashboard/campaign-verification/verificationCopy'
 
 // One meta row per channel, shared by the hub tiles, the history table's
 // channel badge, and the details drawer so the channel reads identically
@@ -47,7 +56,9 @@ interface ChannelMeta {
   badgeTint: string
 }
 
-export const CHANNEL_META: Record<OutreachType, ChannelMeta> = {
+// Email rows carry `outreachType: 'email'`, which the hand-rolled
+// OutreachType does not name (see historyStatus.util's isEmailRow).
+export const CHANNEL_META: Record<OutreachType | 'email', ChannelMeta> = {
   socialMedia: {
     label: 'Social media',
     icon: <Share2Icon />,
@@ -65,6 +76,12 @@ export const CHANNEL_META: Record<OutreachType, ChannelMeta> = {
     icon: <MessageSquareIcon />,
     iconTint: 'bg-brand-blue-200',
     badgeTint: 'bg-brand-blue-200 text-foreground',
+  },
+  poll: {
+    label: 'Poll / Survey',
+    icon: <ClipboardListIcon />,
+    iconTint: 'bg-brand-bright-yellow-200',
+    badgeTint: 'bg-brand-bright-yellow-200 text-foreground',
   },
   robocall: {
     label: 'Robocall',
@@ -84,15 +101,20 @@ export const CHANNEL_META: Record<OutreachType, ChannelMeta> = {
     iconTint: 'bg-brand-red-200',
     badgeTint: 'bg-brand-red-200 text-foreground',
   },
+  email: {
+    label: 'Email',
+    icon: <MailIcon />,
+    iconTint: 'bg-brand-midnight-100',
+    badgeTint: 'bg-brand-midnight-100 text-foreground',
+  },
   doorKnocking: {
     label: 'Door knocking',
     icon: <DoorOpenIcon />,
     iconTint: 'bg-brand-halo-green-200',
     badgeTint: 'bg-brand-halo-green-200 text-foreground',
   },
-  // Same presentation as the legacy type: a candidate reading the history has
-  // no use for the distinction between an eCanvasser draft and a native walk,
-  // and a channel that renders two ways reads as two channels.
+  // Same presentation as the legacy type: a channel that renders two ways
+  // reads as two channels.
   nativeDoorKnocking: {
     label: 'Door knocking',
     icon: <DoorOpenIcon />,
@@ -104,7 +126,7 @@ export const CHANNEL_META: Record<OutreachType, ChannelMeta> = {
 export const getChannelLabel = (type: string | undefined): string => {
   if (!type) return ''
   return (
-    CHANNEL_META[type as OutreachType]?.label ??
+    CHANNEL_META[type as OutreachType | 'email']?.label ??
     type.charAt(0).toUpperCase() + type.slice(1)
   )
 }
@@ -125,7 +147,7 @@ export const ChannelBadge = ({
 }) => (
   <Badge
     className={
-      CHANNEL_META[type as OutreachType]?.badgeTint ??
+      CHANNEL_META[type as OutreachType | 'email']?.badgeTint ??
       'bg-muted text-foreground'
     }
   >
@@ -158,6 +180,9 @@ const STATUS_DISPLAY: Record<
   Sending: { icon: <CircleDotIcon />, tone: 'primary' },
   Done: { icon: <CheckCircleIcon />, tone: 'primary' },
   'Pending payment': { icon: <ClockIcon />, tone: 'warning' },
+  // A robocall whose pay-time hold was declined. Destructive tone marks it as
+  // needing the candidate to act — they update their card and resend.
+  'Payment failed': { icon: <ShieldAlertIcon />, tone: 'destructive' },
   Canceled: { icon: <XCircleIcon />, tone: 'muted' },
   // A robocall the send chain could not deliver (a CallHub failure). The
   // candidate was not charged; destructive tone marks it as needing attention.
@@ -169,24 +194,44 @@ const STATUS_DISPLAY: Record<
   // envelope in the same transaction as the turf, so the state is the table's
   // too.
   Archived: { icon: <ArchiveIcon />, tone: 'muted' },
-  // The five draft next-step labels (historyStatus.util.ts's DRAFT_LABELS) —
+  // The four draft next-step labels (historyStatus.util.ts's DRAFT_LABELS) —
   // each names what the candidate must clear next, so 'primary' (not
   // 'destructive'/'warning') reads as a normal step rather than a problem.
   'Pro needed': { icon: <LockIcon />, tone: 'primary' },
   'Verification needed': { icon: <ShieldAlertIcon />, tone: 'primary' },
   'Verification in review': { icon: <Loader2Icon />, tone: 'primary' },
   'PIN needed': { icon: <ShieldCheckIcon />, tone: 'primary' },
-  'Ready to schedule': { icon: <CalendarDaysIcon />, tone: 'primary' },
+  // The fifth has no next step: the texting window closed for this race.
+  'Texting closed': { icon: <MessageSquareOff />, tone: 'muted' },
 }
 
-export const HistoryStatusText = ({ label }: { label: string | null }) => {
+// `textingClosedReason` is the hover reason behind "Texting closed", the one
+// label with no next step to name.
+export const HistoryStatusText = ({
+  label,
+  textingClosedReason,
+}: {
+  label: string | null
+  textingClosedReason?: string
+}) => {
   if (!label) {
     return <StatusText tone="muted">n/a</StatusText>
   }
   const display = STATUS_DISPLAY[label]
-  return (
+  const text = (
     <StatusText tone={display?.tone ?? 'primary'} icon={display?.icon}>
       {label}
     </StatusText>
+  )
+  if (label !== SMS_CUTOFF_COPY.closedLabel || !textingClosedReason) {
+    return text
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex">{text}</span>
+      </TooltipTrigger>
+      <TooltipContent>{textingClosedReason}</TooltipContent>
+    </Tooltip>
   )
 }

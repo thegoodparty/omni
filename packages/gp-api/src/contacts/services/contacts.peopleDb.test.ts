@@ -2,7 +2,6 @@ import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { VoterFileDownloadAccessService } from '@/shared/services/voterFileDownloadAccess.service'
 import {
   ListDetailContactsResponseSchema,
-  PeopleListResponseSchema,
   PersonSchema,
 } from '@goodparty_org/contracts'
 import { HttpStatus } from '@nestjs/common'
@@ -58,11 +57,14 @@ const FIXTURE_PERSON: PersonOutput = {
   },
   cellPhone: '555-0100',
   landline: null,
+  email: null,
+  isNewContact: false,
   gender: 'Female',
   politicalParty: 'Democratic',
   registeredVoter: 'Yes',
   estimatedIncomeAmount: 50000,
   voterStatus: 'Super',
+  earlyVoteStatus: null,
   maritalStatus: 'Married',
   hasChildrenUnder18: 'No',
   veteranStatus: null,
@@ -93,17 +95,7 @@ const FIXTURE_AGGREGATES = {
   robocall: 4,
   phoneBanking: 9,
   doorKnocking: 7,
-}
-
-// The actual on-wire shape from this service's local StatsService.getStats
-// (see report — this doesn't match contacts.types.ts's aspirational
-// StatsResponse type). No contracts Zod schema exists for it, so these tests
-// assert routing + pass-through only.
-const FIXTURE_STATS = {
-  districtId: OVERRIDE_DISTRICT_ID,
-  totalConstituents: 5000,
-  totalConstituentsWithCellPhone: 4000,
-  buckets: {},
+  email: 0,
 }
 
 describe('ContactsService — people-db (sole path)', () => {
@@ -143,6 +135,9 @@ describe('ContactsService — people-db (sole path)', () => {
   }
   let mockStatsService: {
     findStats: ReturnType<typeof vi.fn>
+  }
+  let mockPeopleDatasetService: {
+    resolve: ReturnType<typeof vi.fn>
   }
 
   beforeEach(() => {
@@ -189,16 +184,21 @@ describe('ContactsService — people-db (sole path)', () => {
     mockStatsService = {
       findStats: vi.fn(),
     }
+    mockPeopleDatasetService = {
+      resolve: vi.fn().mockResolvedValue({ base: 'constituents' }),
+    }
     const mockContactStatusService = {
       currentStatusForPeople: vi.fn().mockResolvedValue(new Map()),
       changeStatus: vi.fn(),
     }
     const mockContactsMadeResolutionService = {
       resolveContactsMade: vi.fn().mockResolvedValue({ kind: 'none' }),
+      lastReachedAt: vi.fn().mockResolvedValue(null),
     }
 
     service = new ContactsService(
       mockVoterFileFilterService as never,
+      {} as never,
       {} as never,
       mockElectionsService as never,
       mockCampaignsService as never,
@@ -212,73 +212,19 @@ describe('ContactsService — people-db (sole path)', () => {
       mockVoterDownloadService as never,
       {} as never,
       mockStatsService as never,
+      mockPeopleDatasetService as never,
+      { emailAudienceFor: vi.fn().mockResolvedValue(null) } as never,
       mockContactsMadeResolutionService as never,
+      { latestEvent: vi.fn().mockResolvedValue(null) } as never,
+      {
+        resolve: vi.fn().mockResolvedValue('Voter_Independent_Affinity'),
+      } as never,
+      {
+        votedPersonIds: vi.fn().mockResolvedValue([]),
+        votedForPeople: vi.fn().mockResolvedValue(new Map()),
+      } as never,
       createMockLogger(),
     )
-  })
-
-  describe('findContacts', () => {
-    it('calls VoterQueryService.findPeople and validates PeopleListResponse', async () => {
-      const org = makeOrganization()
-      mockVoterQueryService.findPeople.mockResolvedValue(FIXTURE_PAGE)
-
-      const result = await service.findContacts(
-        { resultsPerPage: 10, page: 1, search: undefined, segment: 'all' },
-        org,
-      )
-
-      expect(mockVoterQueryService.findPeople).toHaveBeenCalledOnce()
-      expect(mockVoterQueryService.findPeople).toHaveBeenCalledWith(
-        expect.objectContaining({
-          districtId: OVERRIDE_DISTRICT_ID,
-          resultsPerPage: 10,
-          page: 1,
-        }),
-      )
-      expect(PeopleListResponseSchema.safeParse(result).success).toBe(true)
-    })
-  })
-
-  describe('countContacts', () => {
-    it('calls VoterQueryService.findPeople with resultsPerPage: 1', async () => {
-      const org = makeOrganization()
-      mockVoterQueryService.findPeople.mockResolvedValue(FIXTURE_PAGE)
-
-      const result = await service.countContacts({}, org)
-
-      expect(result).toEqual({
-        count: FIXTURE_PAGE.pagination.totalResults,
-      })
-      expect(mockVoterQueryService.findPeople).toHaveBeenCalledWith(
-        expect.objectContaining({
-          districtId: OVERRIDE_DISTRICT_ID,
-          resultsPerPage: 1,
-          page: 1,
-        }),
-      )
-    })
-  })
-
-  describe('findContactsForFilter', () => {
-    it('calls VoterQueryService.findPeople and validates PeopleListResponse', async () => {
-      const org = makeOrganization()
-      mockVoterQueryService.findPeople.mockResolvedValue(FIXTURE_PAGE)
-
-      const result = await service.findContactsForFilter(
-        {},
-        { resultsPerPage: 25, page: 2 },
-        org,
-      )
-
-      expect(mockVoterQueryService.findPeople).toHaveBeenCalledWith(
-        expect.objectContaining({
-          districtId: OVERRIDE_DISTRICT_ID,
-          resultsPerPage: 25,
-          page: 2,
-        }),
-      )
-      expect(PeopleListResponseSchema.safeParse(result).success).toBe(true)
-    })
   })
 
   // fetchListDetailAggregates is private; drive it through getListDetail's
@@ -300,6 +246,8 @@ describe('ContactsService — people-db (sole path)', () => {
         mockVoterQueryService.getListDetailAggregates,
       ).toHaveBeenCalledWith(
         expect.objectContaining({ districtId: OVERRIDE_DISTRICT_ID }),
+        { base: 'constituents' },
+        { countNewContacts: false },
       )
       expect(ListDetailContactsResponseSchema.safeParse(result).success).toBe(
         true,
@@ -323,23 +271,9 @@ describe('ContactsService — people-db (sole path)', () => {
           size: 25,
           hasCellPhone: true,
         }),
+        { base: 'constituents' },
       )
       expect(z.array(PersonSchema).safeParse(result).success).toBe(true)
-    })
-  })
-
-  describe('findPerson', () => {
-    it('calls VoterQueryService.findPerson and validates Person', async () => {
-      const org = makeOrganization()
-      mockVoterQueryService.findPerson.mockResolvedValue(FIXTURE_PERSON)
-
-      const result = await service.findPerson('person-1', org)
-
-      expect(mockVoterQueryService.findPerson).toHaveBeenCalledWith(
-        'person-1',
-        expect.objectContaining({ districtId: OVERRIDE_DISTRICT_ID }),
-      )
-      expect(PersonSchema.safeParse(result).success).toBe(true)
     })
   })
 
@@ -369,6 +303,7 @@ describe('ContactsService — people-db (sole path)', () => {
           // history columns via projection (ENG-10830).
           excludeColumns: [...EXCLUDABLE_VOTER_COLUMNS],
         }),
+        { base: 'constituents' },
         res,
         expect.objectContaining({
           filename: 'contacts.csv',
@@ -402,27 +337,62 @@ describe('ContactsService — people-db (sole path)', () => {
           groupByHousehold: false,
           filters: expect.objectContaining({ filters: ['hasCellPhone'] }),
         }),
+        { base: 'constituents' },
       )
     })
   })
 
-  describe('fetchStatsByDistrictId', () => {
-    it('calls StatsService.findStats', async () => {
-      mockStatsService.findStats.mockResolvedValue(FIXTURE_STATS)
+  // The people table is decided once per call from the organization and
+  // handed to every read; a batch caller that already resolved it skips the
+  // flag evaluation entirely.
+  describe('people dataset', () => {
+    it('resolves the dataset from the organization once per call', async () => {
+      const org = makeOrganization()
+      mockVoterQueryService.findPeople.mockResolvedValue(FIXTURE_PAGE)
 
-      const result = await service.fetchStatsByDistrictId(OVERRIDE_DISTRICT_ID)
+      await service.countContacts({}, org)
 
-      expect(mockStatsService.findStats).toHaveBeenCalledWith(
-        expect.objectContaining({ districtId: OVERRIDE_DISTRICT_ID }),
-      )
-      expect(result).toEqual(FIXTURE_STATS)
+      expect(mockPeopleDatasetService.resolve).toHaveBeenCalledOnce()
+      expect(mockPeopleDatasetService.resolve).toHaveBeenCalledWith(org)
     })
 
+    it('uses a pre-resolved dataset without resolving it again', async () => {
+      const org = makeOrganization()
+      mockVoterQueryService.findPeople.mockResolvedValue(FIXTURE_PAGE)
+
+      await service.findContactsForFilter(
+        {},
+        { resultsPerPage: 25, page: 1 },
+        org,
+        undefined,
+        { base: 'voters' },
+      )
+
+      expect(mockPeopleDatasetService.resolve).not.toHaveBeenCalled()
+      expect(mockVoterQueryService.findPeople).toHaveBeenCalledWith(
+        expect.anything(),
+        { base: 'voters' },
+      )
+    })
+
+    it('hands the eligible district back with its dataset', async () => {
+      const org = makeOrganization()
+
+      await expect(service.resolveEligibleDistrict(org)).resolves.toEqual({
+        districtId: OVERRIDE_DISTRICT_ID,
+        dataset: { base: 'constituents' },
+      })
+    })
+  })
+
+  describe('fetchStatsByDistrictId', () => {
     it('throws VOTER_DATA_UNAVAILABLE when the district has no stats row', async () => {
       mockStatsService.findStats.mockResolvedValue(null)
 
       await expect(
-        service.fetchStatsByDistrictId(OVERRIDE_DISTRICT_ID),
+        service.fetchStatsByDistrictId(OVERRIDE_DISTRICT_ID, {
+          base: 'constituents',
+        }),
       ).rejects.toMatchObject({
         status: HttpStatus.BAD_REQUEST,
         response: { errorCode: VOTER_DATA_UNAVAILABLE_ERROR_CODE },

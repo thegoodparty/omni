@@ -65,7 +65,7 @@ export const PollPreview: React.FC<PollPreviewProps> = ({
                     {imageUrl ? (
                       <Image
                         src={imageUrl}
-                        alt="Campaign image"
+                        alt="Poll image"
                         width={300}
                         height={300}
                         className="object-cover rounded"

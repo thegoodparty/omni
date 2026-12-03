@@ -11,22 +11,28 @@ only about which words belong to whom.
 
 ## The two vocabularies
 
-| Idea                  | Win                       | Serve                              |
-| --------------------- | ------------------------- | ---------------------------------- |
-| The people            | voters                    | constituents                       |
-| Where they live       | the district              | the district                       |
-| The list of people    | voter file, voter list    | constituent file, constituent list |
-| The user's mandate    | the campaign, the race    | the office, the term               |
-| The user              | candidate                 | elected official                   |
-| The date that matters | election day              | the council/board meeting          |
-| Getting access        | getting on the ballot     | (nothing — they already hold it)   |
-| The AI assistant      | Campaign Manager          | Chief of Staff                     |
-| A door answer         | supporter / non-supporter | spoke with / needs follow-up       |
+| Idea                  | Win                                          | Serve                              |
+| --------------------- | -------------------------------------------- | ---------------------------------- |
+| The people            | voters                                       | constituents                       |
+| Where they live       | the district                                 | the district                       |
+| The list of people    | voter file, voter list                       | constituent file, constituent list |
+| The user's mandate    | the campaign                                 | the office, the term               |
+| The contest           | the race (the seat and the other candidates) | (none)                             |
+| The user              | candidate                                    | elected official                   |
+| The date that matters | election day                                 | the council/board meeting          |
+| Getting access        | getting on the ballot                        | (nothing — they already hold it)   |
+| The AI assistant      | Campaign Manager                             | Chief of Staff                     |
+| A door answer         | supporter / non-supporter                    | spoke with / needs follow-up       |
+
+Win's word for the candidate's own run is **campaign** ("$299 a campaign",
+"you ran a great campaign"). **Race** is the contest itself: the seat, the
+votes and the other candidates ("every candidate in your race", "Did you win
+your race?").
 
 ## Banned in Serve
 
 `voter` · `voters` · `voter file` · `election` · `elections` · `electoral` ·
-`candidate` · `candidates` · `ballot` · `ballots`
+`candidate` · `candidates` · `ballot` · `ballots` · `supporter` · `supporters`
 
 Not banned, and load-bearing for a Serve official: **`vote`**, **`voting`**,
 **`elected`**, **`term`**, **`office`**. A legislative vote is the job.
@@ -34,18 +40,50 @@ Not banned, and load-bearing for a Serve official: **`vote`**, **`voting`**,
 Nothing here is banned in Win. **Win copy must not change to fix a Serve
 bug** — see "How to fix it" below.
 
-## "campaign" has two senses, and only one is banned
+## The civic panel has one name
 
-Serve has no run for office. Serve does send outreach campaigns.
+The residents who said yes to being asked before an official decides are the
+**civic panel**: lowercase in a sentence ("your civic panel"), sentence case
+at the start of a heading or label ("Civic panel", "Your civic panel"). One
+name everywhere, so officials and the residents they text recognize the same
+thing on every screen, text, door and call.
 
-| Sense                                                 | In Serve | Examples                                                                                                                         |
-| ----------------------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| **An outreach campaign** — a thing the official sends | Fine     | "Campaign name", "Outreach campaign history", "Any phone banking campaign", "Name your campaign"                                 |
-| **A run for office** — the user's candidacy           | Banned   | "Checking your campaign tone", "Built from your campaign", "Campaign Manager" (as a role label), "campaigns from earlier cycles" |
+Banned everywhere, in every product: `citizens' panel` · `citizen's panel` ·
+`citizens panel` · `civics panel` · `constituent panel`.
 
-The test: could a city councilmember four years into a term read this
-sentence about themselves? "Your text campaign goes out Monday" — yes.
-"Checking your campaign tone" — no, they have no campaign.
+Internal identifiers keep their old names (`serve-citizen-panels`,
+`/dashboard/contacts/citizens-panel`, `CitizensPanelSection`), and
+`CIVIC_PANEL_JOIN_LINES` in contracts keeps the join lines already sent under
+the old name, so the reply reader still recognizes those sends. Only the newest
+line is ever composed.
+
+## "campaign" means a run for office, never a send
+
+A send is "outreach" as a group, or its channel noun: a text, a robocall, a
+call list, door knocking. That holds in Win and Serve alike, so the outreach
+screens read the same in both products. "Campaign" is left to mean one thing:
+the candidate's run for office.
+
+| Sense                                   | Win            | Serve          | Examples                                                                                                                         |
+| --------------------------------------- | -------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| **A send** — a thing the user sends out | Not "campaign" | Not "campaign" | "Name" (not "Campaign name"), "Outreach history", "Any phone banking", "What do you want to call this outreach?"                 |
+| **A run for office** — the candidacy    | Fine           | Banned         | "Checking your campaign tone", "Built from your campaign", "Campaign Manager" (as a role label), "campaigns from earlier cycles" |
+
+Serve's one exception is **campaign verification**, the texting registration,
+which is that feature's name.
+
+The test: does "campaign" in this sentence mean someone running for office? If
+not, it is outreach. "Your text goes out Monday", not "Your text campaign goes
+out Monday". The automated check below still lets older outreach phrasings
+("text campaign", "campaign name") through in Serve while they are renamed;
+do not write new ones.
+
+**Exception: the plan page.** The Win plan comparison page
+(`app/dashboard/plans/`) names the AI assistant by its feature name, "Campaign
+Manager", in the rows "Campaign plan and manager" and "Add a campaign manager
+and volunteers". It is a Win-only surface, so the Serve ban does not reach it.
+Do not copy the wording into anything Serve can see. See rule 48 in
+`docs/design-memory/learned.md`.
 
 ## How to fix it
 
@@ -56,12 +94,12 @@ object** or an **`isServe` argument** instead.
 
 Four shapes, all already in the repo. Pick the smallest one that fits.
 
-| Shape                        | When                                           | Model                                                                                                        |
-| ---------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| A full mode-keyed label set  | A surface whose every noun changes             | `packages/gp-webapp/app/dashboard/shared/contactsLabels.ts` — `getContactsLabels(isWin)`. The gold standard. |
-| A sparse override record     | Most labels survive the change of vocabulary   | `.../door-knocking/native/statusPresentation.ts` — `statusLabel(status, isServe)` over `SERVE_STATUS_LABELS` |
-| A spread over the Win object | A copy object gains a few Serve-framed strings | `.../outreach/v2/phone-banking/PhoneBankingFlow.tsx` — `SERVE_PHONE_BANKING_AUDIENCE_COPY`                   |
-| A function of `isServe`      | A derived list or column set                   | `.../door-knocking/print/walkFacts.ts` — `walkColumns(isServe)`                                              |
+| Shape                        | When                                           | Model                                                                                                                                                                                                                                                    |
+| ---------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A full mode-keyed label set  | A surface whose every noun changes             | `packages/gp-webapp/app/dashboard/shared/contactsLabels.ts` — `getContactsLabels(isWin)`. The gold standard. `.../outreach/v2/outreachHistoryCopy.ts` — `getOutreachHistoryCopy(isServe)` — is the same shape for the outreach history table and drawer. |
+| A sparse override record     | Most labels survive the change of vocabulary   | `.../door-knocking/native/statusPresentation.ts` — `statusLabel(status, isServe)` over `SERVE_STATUS_LABELS`                                                                                                                                             |
+| A spread over the Win object | A copy object gains a few Serve-framed strings | `.../outreach/v2/phone-banking/PhoneBankingFlow.tsx` — `SERVE_PHONE_BANKING_AUDIENCE_COPY`                                                                                                                                                               |
+| A function of `isServe`      | A derived list or column set                   | `.../door-knocking/print/walkFacts.ts` — `walkColumns(isServe)`                                                                                                                                                                                          |
 
 Two more cases that are not copy:
 
@@ -83,12 +121,20 @@ and a ternary's strings are invisible to it.
 flags a banned word in **Serve copy** — not merely in a file Serve reaches,
 since the shared flows are full of Win copy that must not change. It looks at:
 
-1. every string in a file under a Serve-only route (`SERVE_ONLY_DIRS`)
+1. every string in a file under a Serve-only route (`SERVE_ONLY_DIRS`). A
+   one-word capitalised string or JSX text ("Campaign" as a column header)
+   counts as copy
 2. the initializer of any `SERVE_*` declaration, anywhere
 3. the value of any `serve:` key in a mode-keyed object, anywhere
 
 Comments, imports, object keys, route paths, enum values (`not_a_voter`),
 `className`s and strings being compared are not copy, and are not flagged.
+
+The civic panel's old names are flagged in **all** copy, not only in those
+three regions, since a panel string lives in shared flows too. gp-api and
+contracts get the same rule from
+`packages/gp-api/src/chats/general/product-knowledge/civicPanelName.test.ts`,
+a text scan that also reads comments and allows only the legacy join lines.
 
 Three layers run it:
 
@@ -138,7 +184,7 @@ copy.
   component a `SERVE_*` copy object (see that file's `SERVE_FOLLOW_UP_COPY`)
   and rule 2 covers it. Do NOT reach for a cleverer parser that follows the
   render graph: the fix is to write the copy where the check can see it.
-- `packages/gp-api` prompts and `packages/gp-sdk`. The gate is gp-webapp only.
+- `packages/gp-api` prompts. The gate is gp-webapp only.
   `SERVE_SOCIAL_VOICE` is the pattern to copy there, by hand.
 - Serve words leaking into **Win** ("constituent" on a candidate's screen).
   Rarer, and the same table above is the rule.

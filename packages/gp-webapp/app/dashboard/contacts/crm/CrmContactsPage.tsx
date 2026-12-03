@@ -1,12 +1,15 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Button, PlusIcon } from '@styleguide'
+import { useSearchParams } from 'next/navigation'
+import { Button, PlusIcon, UploadIcon } from '@styleguide'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import DashboardLayout from '../../shared/DashboardLayout'
-import { ProUpgradeModal, VARIANTS } from 'app/dashboard/shared/ProUpgradeModal'
+import { ProPitchDialog } from 'app/dashboard/shared/membership/ProPitchDialog'
 import { useCampaign } from '@shared/hooks/useCampaign'
 import { useOrganization } from '@shared/organization-picker'
+import { useFlagOn } from '@shared/experiments/FeatureFlagsProvider'
+import { useServeImportContactsFlag } from '@shared/experiments/serveImportContactsFlag'
 import {
   getContactsLabels,
   WIN_UNIVERSE_STAT_LABELS,
@@ -23,11 +26,19 @@ import { ChannelPickerProvider } from './shared/channelPicker/ChannelPickerProvi
 import ListDetailSheet from './lists/ListDetailSheet'
 import CrmAssistant from './assistant/CrmAssistant'
 import VoterDataUnavailableState from './VoterDataUnavailableState'
+import { CitizensPanelSection } from '../citizens-panel/components/CitizensPanelSection'
+import ImportContactsWizard from './import/ImportContactsWizard'
+import { useContactUploads } from './import/importContactsApi'
+import { FailedImportAlert } from './import/FailedImportAlert'
+import { ImportHistoryCard } from './import/ImportHistoryCard'
+import { NeedsInputAlert } from './import/NeedsInputAlert'
+import { getImportContactsCopy } from './import/importContactsCopy'
 
 export const CrmContactsPage = () => {
   const [campaign] = useCampaign()
   const [showProModal, setShowProModal] = useState(false)
   const [wizardOpen, setWizardOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   const {
     isWinContext,
     isWinContextReady,
@@ -40,6 +51,35 @@ export const CrmContactsPage = () => {
   } = useContactsTable()
   const organization = useOrganization()
   const labels = getContactsLabels(isWinContext)
+  // gp-api's PeopleDatasetService reads the same key: with it on, a Serve
+  // org's records include residents who are not registered to vote, so the
+  // record count is the district figure and the census row is redundant.
+  const { on: serveConsumerDataOn } = useFlagOn('serve-consumer-data', {
+    trackExposure: false,
+  })
+  const { enabled: importContactsOn } = useServeImportContactsFlag(
+    isWinContextReady && canUseProFeatures,
+  )
+  const showImportContacts =
+    isWinContextReady && canUseProFeatures && importContactsOn
+  const importCopy = getImportContactsCopy(isWinContext)
+  const uploadsQuery = useContactUploads(showImportContacts)
+
+  // `?import=1` (IMPORT_CONTACTS_HREF) opens the wizard once it can show.
+  const searchParams = useSearchParams()
+  const importRequested = searchParams?.get('import') === '1'
+  useEffect(() => {
+    if (!importRequested || !showImportContacts) return
+    setImportOpen(true)
+    const params = new URLSearchParams(searchParams?.toString() || '')
+    params.delete('import')
+    const query = params.toString()
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${query ? `?${query}` : ''}`,
+    )
+  }, [importRequested, showImportContacts, searchParams])
 
   // ENG-10767 parity: this page's users had vanished from the Contacts
   // Viewed chart, so it fires the same event tagged surface: 'crm' — rows
@@ -98,7 +138,7 @@ export const CrmContactsPage = () => {
             value: raceTargetMetrics.projectedTurnout,
           },
           {
-            label: WIN_UNIVERSE_STAT_LABELS.votersNeededToWin,
+            label: WIN_UNIVERSE_STAT_LABELS.votesNeededToWin,
             value: raceTargetMetrics.winNumber,
           },
         ].filter((row) => row.value > 0)
@@ -108,6 +148,10 @@ export const CrmContactsPage = () => {
     <ContactProModalProvider value={setShowProModal}>
       <ChannelPickerProvider>
         <DashboardLayout
+          // The contacts assistant below is this page's chat entry and opens
+          // the same Campaign Manager on Win, so the layout's dock would stack
+          // a second bar on top of it.
+          hideChatDock={!voterDataUnavailable}
           // The header title is mode copy, so it rides the same
           // isWinContextReady gate as the rest of the page (ENG-10448).
           navHeader={
@@ -120,18 +164,30 @@ export const CrmContactsPage = () => {
             white bar (negative margins cancel the layout wrapper's padding)
             so the content below floats on the gray canvas (ENG-10747). */}
           {!voterDataUnavailable && (
-            <div className="-mx-2 -mt-2 flex flex-col gap-4 border-b border-border bg-background px-4 py-3 md:-mx-4 md:-mt-4 md:flex-row md:items-center md:justify-between md:px-6">
+            <div className="sticky top-0 z-10 -mx-2 -mt-2 flex flex-col gap-4 border-b border-border bg-background px-4 py-3 md:-mx-4 md:-mt-4 md:flex-row md:items-center md:justify-between md:px-6">
               <div className="w-full md:w-[420px]">
                 <ContactTypeahead />
               </div>
-              <Button
-                className="shrink-0 self-start text-sm font-semibold md:self-auto"
-                disabled={!isWinContextReady}
-                onClick={handleCreateList}
-                icon={<PlusIcon />}
-              >
-                Create new list
-              </Button>
+              <div className="flex w-full shrink-0 items-center gap-2 md:w-auto">
+                {showImportContacts && (
+                  <Button
+                    variant="outline"
+                    className="flex-1 text-sm font-semibold md:flex-none"
+                    onClick={() => setImportOpen(true)}
+                    icon={<UploadIcon />}
+                  >
+                    {importCopy.importContacts}
+                  </Button>
+                )}
+                <Button
+                  className="flex-1 text-sm font-semibold md:flex-none"
+                  disabled={!isWinContextReady}
+                  onClick={handleCreateList}
+                  icon={<PlusIcon />}
+                >
+                  Create new list
+                </Button>
+              </div>
             </div>
           )}
 
@@ -157,6 +213,18 @@ export const CrmContactsPage = () => {
                 />
               ) : (
                 <>
+                  {showImportContacts && uploadsQuery.data && (
+                    <>
+                      <FailedImportAlert
+                        uploads={uploadsQuery.data.uploads}
+                        isWin={isWinContext}
+                      />
+                      <NeedsInputAlert
+                        uploads={uploadsQuery.data.uploads}
+                        isWin={isWinContext}
+                      />
+                    </>
+                  )}
                   <div className="flex flex-col gap-1">
                     <h1 className="text-lg font-semibold">
                       {labels.universeTitle}
@@ -171,11 +239,23 @@ export const CrmContactsPage = () => {
                     <DistrictStatCard
                       className="mt-4"
                       label={labels.districtTotalLabel}
-                      populationLabel={labels.districtPopulationLabel}
+                      populationLabel={
+                        serveConsumerDataOn
+                          ? undefined
+                          : labels.districtPopulationLabel
+                      }
                       additionalRows={universeMetricRows}
+                      showNewContacts={isWinContext}
                     />
                   </div>
 
+                  {showImportContacts && uploadsQuery.data && (
+                    <ImportHistoryCard
+                      uploads={uploadsQuery.data.uploads}
+                      isWin={isWinContext}
+                    />
+                  )}
+                  <CitizensPanelSection />
                   <RecommendedListsSection />
                   <ListsIndex />
                 </>
@@ -206,18 +286,24 @@ export const CrmContactsPage = () => {
                 listId={currentlySelectedListId}
                 onClose={() => selectList(null)}
               />
+              {showImportContacts && (
+                <ImportContactsWizard
+                  open={importOpen}
+                  onOpenChange={setImportOpen}
+                  isWin={isWinContext}
+                />
+              )}
               <CrmAssistant />
             </>
           )}
         </DashboardLayout>
       </ChannelPickerProvider>
       {campaign && (
-        <ProUpgradeModal
-          variant={VARIANTS.Second_NonViable}
+        <ProPitchDialog
           open={showProModal}
-          onClose={() => setShowProModal(false)}
-          onUpgradeLinkClick={() => setShowProModal(false)}
-          defaultTrackingEnabled
+          onOpenChange={setShowProModal}
+          source="contacts"
+          channel="voter-data"
         />
       )}
     </ContactProModalProvider>

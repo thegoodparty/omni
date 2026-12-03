@@ -8,11 +8,12 @@ import { HttpModule } from '@nestjs/axios'
 import { Module } from '@nestjs/common'
 import { ClerkModule } from '@/vendors/clerk/clerk.module'
 import { AgentExperimentsModule } from '@/agentExperiments/agentExperiments.module'
+import { AgentsModule } from '@/agents/agents.module'
 import { AwsModule } from '@/vendors/aws/aws.module'
-import { ElectionApiService } from '@/campaignStrategy/services/electionApi.service'
+import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
+import { CampaignStrategyContextModule } from '@/electionDb/campaignStrategyContext/campaign-strategy-context.module'
 import { CampaignStrategyModule } from '@/campaignStrategy/campaignStrategy.module'
 import { DistrictResolverService } from '@/chats/briefing-chats/services/districtResolver.service'
-import { CronModule } from '@/cron/cron.module'
 import { RaceOpponentController } from './raceOpponent.controller'
 import { RaceOpponentService } from './services/raceOpponent.service'
 import { RaceOpponentPersistService } from './services/raceOpponentPersist.service'
@@ -33,9 +34,10 @@ import { ContrastEditService } from './services/contrastEdit.service'
     ClerkModule,
     HttpModule,
     AgentExperimentsModule,
+    AgentsModule,
     AwsModule,
+    CampaignStrategyContextModule,
     CampaignStrategyModule,
-    CronModule,
     OrganizationsModule,
     ElectionsModule,
   ],
@@ -49,7 +51,7 @@ import { ContrastEditService } from './services/contrastEdit.service'
     OpponentResearchService,
     RaceOpponentActivityService,
     OpponentResearchScheduleService,
-    ElectionApiService,
+    RaceContextService,
     DistrictResolverService,
     ContrastToneService,
     ContrastEngineService,

@@ -36,19 +36,22 @@ import type {
 } from '@goodparty_org/contracts'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { parsePdfText } from '@/ocr/extractors/pdf.extractor'
-import {
-  isPublicAddress,
-  ssrfSafeLookup,
-} from '@/websites/services/websites.service'
+import { isPublicAddress, ssrfSafeLookup } from '@/websites/util/ssrf.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
-import { QueueProducerService } from '@/queue/producer/queueProducer.service'
-import { MessageGroup, QueueType } from '@/queue/queue.types'
+import { JobsService } from '@/jobs/jobs.service'
 import { declaredZipUncompressedSize } from '@/ocr/util/zipInflationGuard.util'
 import mammoth from 'mammoth'
 import { z } from 'zod'
 
-export const SERVE_CHAT_ATTACHMENTS_FLAG = 'serve-chat-attachments'
 export const LINK_FETCH_HTTP = 'LINK_FETCH_HTTP'
+
+// The scopes that support the attachment lifecycle. Any other scope
+// (ordinance_flow, priority_flow, briefing_annotation) never gets
+// attachments.
+export const ATTACHMENT_SCOPES: ReadonlySet<ChatScope> = new Set([
+  ChatScope.chief_of_staff,
+  ChatScope.campaign_assistant,
+])
 
 const PDF_MAGIC = '%PDF'
 const FETCH_TIMEOUT_MS = 15_000
@@ -179,7 +182,7 @@ export class ChatAttachmentsService extends createPrismaBase(
 ) {
   constructor(
     private readonly s3: S3Service,
-    private readonly queue: QueueProducerService,
+    private readonly jobs: JobsService,
     @Optional()
     @Inject(LINK_FETCH_HTTP)
     private readonly http: LinkFetchHttp = defaultLinkFetchHttp,
@@ -200,7 +203,7 @@ export class ChatAttachmentsService extends createPrismaBase(
   // Mirrors GeneralChatStoreService.findOwnedConversation: organizationSlug
   // is part of the ownership check, so a user's org-A session can never
   // reach a conversation they hold under org-B.
-  private async loadOwnedChiefOfStaffConversation(
+  private async loadOwnedAttachableConversation(
     conversationId: string,
     userId: number,
     organizationSlug: string | null,
@@ -214,7 +217,7 @@ export class ChatAttachmentsService extends createPrismaBase(
       },
       select: { scope: true },
     })
-    if (!conversation || conversation.scope !== ChatScope.chief_of_staff) {
+    if (!conversation || !ATTACHMENT_SCOPES.has(conversation.scope)) {
       throw new NotFoundException('Conversation not found')
     }
   }
@@ -261,16 +264,11 @@ export class ChatAttachmentsService extends createPrismaBase(
     organizationSlug: string,
     url: string,
   ): Promise<LinkAttachResponse> {
-    const conversation = await this.client.chatConversation.findFirst({
-      where: {
-        id: conversationId,
-        ownerUserId: userId,
-        organizationSlug,
-        deletedAt: null,
-      },
-      select: { scope: true },
-    })
-    if (!conversation) throw new NotFoundException()
+    await this.loadOwnedAttachableConversation(
+      conversationId,
+      userId,
+      organizationSlug,
+    )
 
     let parsed: URL
     try {
@@ -451,7 +449,7 @@ export class ChatAttachmentsService extends createPrismaBase(
     userId: number,
     organizationSlug: string | null,
   ): Promise<ChatAttachmentListResponse> {
-    await this.loadOwnedChiefOfStaffConversation(
+    await this.loadOwnedAttachableConversation(
       conversationId,
       userId,
       organizationSlug,
@@ -481,7 +479,7 @@ export class ChatAttachmentsService extends createPrismaBase(
     userId: number,
     organizationSlug: string | null,
   ): Promise<ChatAttachmentDownloadResponse> {
-    await this.loadOwnedChiefOfStaffConversation(
+    await this.loadOwnedAttachableConversation(
       conversationId,
       userId,
       organizationSlug,
@@ -506,7 +504,7 @@ export class ChatAttachmentsService extends createPrismaBase(
     userId: number,
     organizationSlug: string | null,
   ): Promise<void> {
-    await this.loadOwnedChiefOfStaffConversation(
+    await this.loadOwnedAttachableConversation(
       conversationId,
       userId,
       organizationSlug,
@@ -538,7 +536,7 @@ export class ChatAttachmentsService extends createPrismaBase(
     organizationSlug: string | null,
     body: PresignRequest,
   ): Promise<PresignResponse> {
-    await this.loadOwnedChiefOfStaffConversation(
+    await this.loadOwnedAttachableConversation(
       conversationId,
       userId,
       organizationSlug,
@@ -620,7 +618,7 @@ export class ChatAttachmentsService extends createPrismaBase(
     organizationSlug: string | null,
     body: FinalizeRequest,
   ): Promise<ChatAttachmentDTO> {
-    await this.loadOwnedChiefOfStaffConversation(
+    await this.loadOwnedAttachableConversation(
       conversationId,
       userId,
       organizationSlug,
@@ -670,7 +668,19 @@ export class ChatAttachmentsService extends createPrismaBase(
         await this.markFailed(attachment.id, 'object_missing')
         throw new BadRequestException('object_missing')
       }
-      const { pages } = await parsePdfText(new Uint8Array(bytes))
+      // A file that starts with %PDF- passes the magic-byte check but can
+      // still be corrupt; pdf-parse throws on it.
+      let pages: number | null
+      try {
+        pages = (await parsePdfText(new Uint8Array(bytes))).pages
+      } catch (err) {
+        this.logger.warn(
+          { err, attachmentId: attachment.id },
+          'chat attachment PDF could not be parsed',
+        )
+        await this.markFailed(attachment.id, 'unreadable_pdf')
+        throw new BadRequestException('unreadable_pdf')
+      }
       if (pages === null || pages > CHAT_ATTACHMENT_MAX_PAGES) {
         await this.markFailed(attachment.id, 'too_many_pages')
         throw new BadRequestException('too_many_pages')
@@ -702,30 +712,39 @@ export class ChatAttachmentsService extends createPrismaBase(
       return this.rowToDto(row)
     }
 
-    await this.client.chatAttachment.update({
-      where: { id: attachment.id },
-      data: {
-        status: ChatAttachmentStatus.processing,
-        sizeBytes: actualSizeBytes,
-      },
-    })
-
+    // Two finalizes can both pass the pending check above. Only the one
+    // whose update claims the still-pending row sends the job, and a failed
+    // send only fails a row that is still pending, so the loser can neither
+    // queue a second extraction nor fail the winner's.
+    let claimed: boolean
     try {
-      await this.queue.sendMessage(
-        {
-          type: QueueType.EXTRACT_CHAT_ATTACHMENT,
-          data: { attachmentId: attachment.id },
-        },
-        MessageGroup.extractChatAttachment,
-        {
-          deduplicationId: `extract-${attachment.id}`,
-          throwOnError: true,
-        },
-      )
+      claimed = await this.client.$transaction(async (tx) => {
+        const { count } = await tx.chatAttachment.updateMany({
+          where: { id: attachment.id, status: ChatAttachmentStatus.pending },
+          data: {
+            status: ChatAttachmentStatus.processing,
+            sizeBytes: actualSizeBytes,
+          },
+        })
+        if (count === 0) return false
+        await this.jobs.send(
+          'extractChatAttachment',
+          { attachmentId: attachment.id },
+          { group: attachment.id, tx },
+        )
+        return true
+      })
     } catch (err) {
-      await this.markFailed(attachment.id, 'enqueue_failed')
+      await this.client.chatAttachment.updateMany({
+        where: { id: attachment.id, status: ChatAttachmentStatus.pending },
+        data: {
+          status: ChatAttachmentStatus.failed,
+          failureReason: 'enqueue_failed',
+        },
+      })
       throw err
     }
+    if (!claimed) throw new BadRequestException('attachment_already_processed')
 
     const row = await this.client.chatAttachment.findUniqueOrThrow({
       where: { id: attachment.id },
@@ -733,6 +752,9 @@ export class ChatAttachmentsService extends createPrismaBase(
     return this.rowToDto(row)
   }
 
+  // The extractChatAttachment job's worker (src/jobs/jobs.registry.ts). A
+  // failed extraction marks the row failed and completes the job; only a
+  // database error throws, so pg-boss retries it.
   async runExtraction(attachmentId: string): Promise<void> {
     const attachment = await this.client.chatAttachment.findUnique({
       where: { id: attachmentId },

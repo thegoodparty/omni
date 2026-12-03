@@ -1,7 +1,8 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { Badge, Button, EmptyState, cn } from '@styleguide'
 import { ArchiveIcon, ChevronRightIcon } from '@styleguide/components/ui/icons'
 import {
@@ -11,9 +12,11 @@ import {
   type PrioritySource,
 } from '@goodparty_org/contracts'
 import type { CommunityIssueCard } from 'gpApi/api-endpoints'
+import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import AddPriorityForm from './AddPriorityForm'
 import {
   archivePriority,
+  listPriorities,
   prioritizeCommunityIssue,
 } from '../data/priorities-api'
 
@@ -21,8 +24,7 @@ import {
 // a priority still lives here, it just does not read as a focus.
 const TOP_N = 3
 
-// Where a priority came from, in the user's terms. The filter chips and the row
-// badge read from the same place, so a lane cannot be named two ways.
+// Where a priority came from, in the user's terms, for the filter chips.
 const SOURCE_META: Record<
   PrioritySource,
   { label: string; pillClass: string; activeClass: string }
@@ -72,6 +74,41 @@ const PrioritiesHub = ({
   const [pendingIssueId, setPendingIssueId] = useState<string | null>(null)
   const [archivingId, setArchivingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const router = useRouter()
+  const changedHere = useRef(false)
+
+  useEffect(() => {
+    const bySource = (source: PrioritySource) =>
+      priorities.filter((p) => p.source === source).length
+    trackEvent(EVENTS.Priorities.ListViewed, {
+      priorityCount: priorities.length,
+      userStatedCount: bySource('user_stated'),
+      communityIssueCount: bySource('community_issue'),
+      winImportCount: bySource('win_import'),
+      plansReadyCount: priorities.filter((p) => !p.currentStep).length,
+      seedIssueCount: seedIssues.filter((issue) => !issue.prioritized).length,
+    })
+    // Once per visit, on what the page rendered with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Back to this page renders from Next's router cache, which still holds the
+  // list as it was first loaded: a priority added since is missing, so the row
+  // you click opens an older one, and step badges lag behind. Re-read on mount.
+  // A change made here before the read lands wins over it, and an add the
+  // read already carries is not added twice.
+  useEffect(() => {
+    let cancelled = false
+    listPriorities()
+      .then((fresh) => {
+        if (!cancelled && !changedHere.current) setItems(fresh)
+      })
+      // A failed re-read keeps the list the page rendered with.
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const counts = useMemo(() => {
     const tally: Record<string, number> = {}
@@ -88,13 +125,23 @@ const PrioritiesHub = ({
     [seedIssues],
   )
 
+  // Adding a priority is the start of working it, so go straight into its
+  // conversation rather than leaving a new row on the list.
+  const openPriority = (id: string): void => {
+    router.push(`/dashboard/priorities/${id}`)
+  }
+
   const addFromIssue = async (issue: CommunityIssueCard): Promise<void> => {
     if (pendingIssueId) return
     setPendingIssueId(issue.id)
     setError(null)
     try {
       const created = await prioritizeCommunityIssue(issue.id)
-      setItems((prev) => [...prev, created])
+      changedHere.current = true
+      setItems((prev) =>
+        prev.some((p) => p.id === created.id) ? prev : [...prev, created],
+      )
+      openPriority(created.id)
     } catch {
       setError('Could not add that issue. Please try again.')
     } finally {
@@ -108,6 +155,7 @@ const PrioritiesHub = ({
     setError(null)
     try {
       await archivePriority(id)
+      changedHere.current = true
       setItems((prev) => prev.filter((p) => p.id !== id))
     } catch {
       setError('Could not remove that priority. Please try again.')
@@ -140,8 +188,14 @@ const PrioritiesHub = ({
         {adding ? (
           <AddPriorityForm
             onCreated={(created) => {
-              setItems((prev) => [...prev, created])
+              changedHere.current = true
+              setItems((prev) =>
+                prev.some((p) => p.id === created.id)
+                  ? prev
+                  : [...prev, created],
+              )
               setAdding(false)
+              openPriority(created.id)
             }}
             onCancel={() => setAdding(false)}
           />
@@ -181,7 +235,6 @@ const PrioritiesHub = ({
         ) : (
           <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
             {visible.map((priority, index) => {
-              const meta = SOURCE_META[priority.source]
               const step = stepLabel(priority.currentStep)
               return (
                 <div
@@ -202,29 +255,28 @@ const PrioritiesHub = ({
                     >
                       {index + 1}
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-foreground">
-                        {priority.title}
-                      </p>
-                      {priority.nextAction ? (
-                        <p className="truncate text-xs text-foreground/70">
-                          {priority.nextAction}
+                    <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="line-clamp-2 text-sm font-medium text-foreground sm:line-clamp-1">
+                          {priority.title}
                         </p>
+                        {priority.nextAction ? (
+                          <p className="line-clamp-2 text-xs text-foreground/70 sm:line-clamp-1">
+                            {priority.nextAction}
+                          </p>
+                        ) : null}
+                      </div>
+                      {step ? (
+                        <div className="flex shrink-0 items-center">
+                          <Badge
+                            variant="outline"
+                            className="shrink-0 rounded-full"
+                          >
+                            {step}
+                          </Badge>
+                        </div>
                       ) : null}
                     </div>
-                    {step ? (
-                      <Badge
-                        variant="outline"
-                        className="hidden shrink-0 rounded-full sm:inline-flex"
-                      >
-                        {step}
-                      </Badge>
-                    ) : null}
-                    <Badge
-                      className={cn('shrink-0 rounded-full', meta.pillClass)}
-                    >
-                      {meta.label}
-                    </Badge>
                     <ChevronRightIcon
                       className="size-4 shrink-0 text-muted-foreground"
                       aria-hidden

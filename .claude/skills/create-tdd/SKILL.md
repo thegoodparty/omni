@@ -1,6 +1,11 @@
 ---
 name: create-tdd
-description: Write a GoodParty Technical Design Doc (TDD) for a big-rock feature: a human-reviewable design of the system changes, posted to the ClickUp TDD folder, with deeper detail split into an Implementation Notes subpage. Use when the user wants to design a feature, write a tech design / design doc / TDD, or turn a scoped problem into a reviewable technical design. Not for small features or bugs.
+description: >-
+  Write a GoodParty Technical Design Doc (TDD) for a big-rock feature: a
+  human-reviewable design of the system changes, posted to the ClickUp TDD folder,
+  with deeper detail split into an Implementation Notes subpage. Use when the user
+  wants to design a feature, write a tech design / design doc / TDD, or turn a
+  scoped problem into a reviewable technical design. Not for small features or bugs.
 ---
 
 # Write a GoodParty Technical Design Doc
@@ -23,6 +28,10 @@ TDDs are for **big rocks only**. Rough test (theirs): does the work touch **more
 than one system, or more than one team's surface area**? If no (a one-screen UI
 change, a bug, a small feature), there is no TDD. Say so and route it to the pod's
 normal queue. Don't manufacture ceremony.
+
+For early direction, run the `build-shape` skill first: 2-3 build options a
+reviewer can judge in two minutes. Write a TDD only when the reviewers of that
+build shape ask for more depth.
 
 ## Process (the human owns the thinking)
 

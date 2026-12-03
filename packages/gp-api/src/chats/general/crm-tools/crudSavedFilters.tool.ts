@@ -4,6 +4,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common'
 import { z } from 'zod'
+import { ListSampleSchema } from '@goodparty_org/contracts'
 import type { LlmStreamTool } from '@/llm/services/llm.service'
 import type { Organization } from '../../../generated/prisma'
 import {
@@ -15,7 +16,8 @@ import {
   type VoterFileFilterService,
 } from '@/voters/services/voterFileFilter.service'
 import { voterFilterBaseSchema } from '@/shared/schemas/voterFilterBase.schema'
-import { DATA_SOURCE_ROUTING_RULES } from '@/llm/tools/dataSourceRouting'
+import { dataSourceRoutingRules } from '@/llm/tools/dataSourceRouting'
+import type { PeopleDataset } from '@/peopleDb/services/peopleDataset.service'
 
 // Mirrors the webapp wizard's MAX_SEGMENT_NAME_LENGTH (client-enforced there);
 // enforced here because the tool description promises the cap.
@@ -27,15 +29,22 @@ export const MAX_SAVED_FILTER_NAME_LENGTH = 40
 // fields are enforced in execute below. The filter fields are the SAME Zod
 // shape the voter-file filter routes consume (Create/UpdateVoterFileFilterSchema
 // wrap voterFilterBaseSchema), so per-channel activity-outcome validity is
-// inherited at parse time, never re-implemented. The two legacy registration
-// keys are omitted and unknown keys rejected, as in count_contacts: the
-// filter engine silently ignores them.
+// inherited at parse time, never re-implemented.
 const crudSavedFiltersInputSchema = voterFilterBaseSchema
-  .omit({ registeredVoterTrue: true, registeredVoterFalse: true })
   .extend({
     action: z.enum(['list', 'get', 'create', 'update', 'delete']),
     id: z.number().int().positive().optional(),
     name: z.string().min(1).max(MAX_SAVED_FILTER_NAME_LENGTH).optional(),
+    sample: z
+      .object({ size: ListSampleSchema.shape.size })
+      .strict()
+      .optional()
+      .describe(
+        "create only: save a random sample of size people from the filter's " +
+          'audience instead of all of it, frozen at save. Take size from ' +
+          'size_outreach_sample. An audience no bigger than size is saved ' +
+          'whole.',
+      ),
   })
   .strict()
 
@@ -91,12 +100,16 @@ export const buildCrudSavedFiltersTool = (deps: {
     | 'create'
     | 'updateByIdAndOrganizationSlug'
     | 'deleteByIdAndOrganizationSlug'
-    | 'findByOrganizationSlug'
+    | 'findUsableByOrganizationSlug'
     | 'findByIdAndOrganizationSlug'
     | 'filterAccessCheck'
   >
-  contacts: Pick<ContactsService, 'countContacts' | 'countSegment'>
+  contacts: Pick<
+    ContactsService,
+    'countContacts' | 'countSegment' | 'drawListSample'
+  >
   organization: Organization
+  peopleDataset: PeopleDataset
 }): LlmStreamTool<typeof crudSavedFiltersInputSchema> => ({
   description:
     "Manage this organization's saved contact lists (saved filters). " +
@@ -114,32 +127,47 @@ export const buildCrudSavedFiltersTool = (deps: {
     '(requires name, max 40 characters; compose filter fields from ' +
     'describe_filter_dimensions) and returns { id, name, hasBoundary, ' +
     'count } — hasBoundary is always false, because geometry can only be ' +
-    "drawn onto a list that already exists, never sent here; 'update' " +
+    'drawn onto a list that already exists, never sent here. Pass sample ' +
+    'on create to save a random sample of the audience instead of all of ' +
+    "it, and count is then the sample's size; 'update' " +
     'edits a list by id; ' +
     "'delete' removes a list by id. A list already used for outreach is " +
     'locked: update and delete return an error explaining it must be ' +
     'duplicated to change it. Returns ids, names, and counts only, never ' +
     'individual records, and returns a structured error when the ' +
     'organization cannot manage lists (e.g. a Win campaign without Pro).' +
+    (deps.organization.slug.startsWith('eo-')
+      ? ' The civic panel already has its own built-in list, Civic panel, ' +
+        'that is never saved: never name a saved list after the civic panel ' +
+        '(no "civic panel", "panel invite" or the like), and when they ask ' +
+        'for their panel members, point them to that built-in list instead ' +
+        'of saving one.'
+      : '') +
     '\n\n' +
-    DATA_SOURCE_ROUTING_RULES,
+    dataSourceRoutingRules(deps.peopleDataset),
   inputSchema: crudSavedFiltersInputSchema,
   execute: async (input): Promise<CrudSavedFiltersOutput> => {
     const { voterFileFilters, contacts, organization } = deps
-    const { action, id, name, ...filter } = input
+    const { action, id, name, sample, ...filter } = input
+    if (sample && action !== 'create') {
+      return { error: 'sample applies to create only' }
+    }
     if (action === 'list') {
-      const filters = await voterFileFilters.findByOrganizationSlug(
-        organization.slug,
-      )
+      const filters =
+        await voterFileFilters.findUsableByOrganizationSlug(organization)
       // Deliberately no counts here. One count per saved list is the per-row
       // N+1 that 504'd the lists index in prod; `get` answers for the one
       // list the model actually needs.
+      // A civic panel invite's audience belongs to its outreach, not to the
+      // office's lists, so the assistant never offers one as a list.
       return {
-        filters: filters.map(({ id, name, geoPoly }) => ({
-          id,
-          name,
-          hasBoundary: Boolean(geoPoly),
-        })),
+        filters: filters
+          .filter(({ civicPanelInvite }) => !civicPanelInvite)
+          .map(({ id, name, geoPoly }) => ({
+            id,
+            name,
+            hasBoundary: Boolean(geoPoly),
+          })),
       }
     }
     if (action === 'get') {
@@ -185,10 +213,15 @@ export const buildCrudSavedFiltersTool = (deps: {
         // list behind; the count is the same live number the route path
         // computes (the lists index always reads live counts).
         const { count } = await contacts.countContacts(filter, organization)
-        const created = await voterFileFilters.create(organization.slug, {
-          ...filter,
-          name,
-        })
+        const sampleMemberIds = sample
+          ? await contacts.drawListSample(organization, filter, sample)
+          : null
+        const created = await voterFileFilters.create(
+          organization.slug,
+          { ...filter, name, sample },
+          null,
+          sampleMemberIds,
+        )
         // Always false: the tool cannot send geometry, so a list it creates
         // is born without a shape. Stated rather than omitted so every ref
         // the model sees carries the flag and its absence never reads as
@@ -197,7 +230,7 @@ export const buildCrudSavedFiltersTool = (deps: {
           id: created.id,
           name: created.name,
           hasBoundary: false,
-          count,
+          count: sampleMemberIds ? sampleMemberIds.length : count,
         }
       }
       if (id === undefined) return { error: `${action} requires id` }

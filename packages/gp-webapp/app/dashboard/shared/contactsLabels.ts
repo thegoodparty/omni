@@ -3,7 +3,7 @@
 // title, page heading, and stat labels in one place so they can't drift apart.
 export const CONTACTS_DATA_TITLE = {
   win: 'Voter Data',
-  serve: 'Constituent Data',
+  serve: 'Constituents',
 } as const
 
 // ENG-10746: the Win voter-universe card carries two extra rows sourced from
@@ -11,7 +11,28 @@ export const CONTACTS_DATA_TITLE = {
 // single constituents row), so they live outside the mode-keyed shape below.
 export const WIN_UNIVERSE_STAT_LABELS = {
   projectedTurnout: 'Projected turnout',
-  votersNeededToWin: 'Voters needed to win',
+  votesNeededToWin: 'Votes needed to win',
+} as const
+
+// Win only: imported people we couldn't match to a voter, counted next to
+// the voters rather than inside them.
+const voters = (count: number): string =>
+  `${count.toLocaleString()} ${count === 1 ? 'voter' : 'voters'}`
+
+const newContacts = (count: number): string =>
+  `${count.toLocaleString()} new ${count === 1 ? 'contact' : 'contacts'} added`
+
+export const WIN_NEW_CONTACTS_LABELS = {
+  statLabel: 'New contacts added',
+  statInfo: "Imported people we couldn't match to a voter record.",
+  statInfoButton: 'About new contacts added',
+  allContactsTitle: 'All voters and contacts',
+  notInVoterFile: 'Not in your voter file',
+  newContacts,
+  votersAndNewContacts: (voterCount: number, newContactCount: number) =>
+    voterCount > 0
+      ? `${voters(voterCount)}, ${newContacts(newContactCount)}`
+      : newContacts(newContactCount),
 } as const
 
 export interface ContactsLabels {
@@ -37,23 +58,20 @@ export interface ContactsLabels {
   listDetailsTitle: string
   // crm/wizard/CreateListWizard.tsx's step-2 voter-file-branch title.
   wizardVoterFileStepTitle: string
-  // The boundary step and the list map's draw surface. Only Serve renders
-  // them today, but this helper is mode-keyed and not mode-gated: a Win
-  // literal saying "constituents" is exactly the drift it exists to prevent.
+  // The boundary step and the list map's draw surface, which both products
+  // render.
   boundaryStepTitle: string
-  // Under the wizard step's read-only preview, where the map cannot be
-  // drawn on. `boundaryStepHint` is the drawing surface's own hint and
-  // still says to tap the map, which is only true once it is open.
+  // Above the wizard step's card that opens the drawing surface.
   boundaryGatewayHint: string
-  boundaryStepHint: string
-  // Above the shape chips, once a boundary has more than one part.
-  boundaryEditShapeHint: string
   boundaryDrawCta: string
   boundaryEditCta: string
   boundaryClearCta: string
   // `parts` is how many shapes the boundary is drawn in, because the count
   // is the whole boundary's and "this area" stops being true at two.
   boundaryCountLabel: (count: number, parts?: number) => string
+  // One shape's own figure, on its card. Bare, because the card's name is
+  // the subject the number is about.
+  boundaryShapeCount: (count: number) => string
   boundaryEmptyShape: string
   boundaryEmptyAudience: string
   boundaryUnmappable: (count: number) => string
@@ -90,17 +108,16 @@ export const getContactsLabels = (isWin: boolean): ContactsLabels =>
         wizardVoterFileStepTitle: 'Build a voter list',
         boundaryStepTitle: 'What area should this list cover?',
         boundaryGatewayHint:
-          'Draw an area to narrow this list, or continue to keep the whole district.',
-        boundaryStepHint:
-          'Tap the map to place corners, or continue to keep the whole district.',
-        boundaryEditShapeHint: 'Pick a shape to change its corners.',
-        boundaryDrawCta: 'Draw an area',
-        boundaryEditCta: 'Edit area',
+          'Draw shapes to narrow this list, or continue to keep the whole district.',
+        boundaryDrawCta: 'Draw shapes',
+        boundaryEditCta: 'Edit shapes',
         boundaryClearCta: 'Remove area',
         boundaryCountLabel: (count: number, parts = 1) =>
           `${count.toLocaleString()} voters in ${
             parts > 1 ? 'these areas' : 'this area'
           }`,
+        boundaryShapeCount: (count: number) =>
+          `${count.toLocaleString()} voters`,
         boundaryEmptyShape:
           'No voters here. Try moving the area or making it wider.',
         boundaryEmptyAudience:
@@ -138,17 +155,16 @@ export const getContactsLabels = (isWin: boolean): ContactsLabels =>
         wizardVoterFileStepTitle: 'Build a constituent list',
         boundaryStepTitle: 'What area should this list cover?',
         boundaryGatewayHint:
-          'Draw an area to narrow this list, or continue to keep the whole district.',
-        boundaryStepHint:
-          'Tap the map to place corners, or continue to keep the whole district.',
-        boundaryEditShapeHint: 'Pick a shape to change its corners.',
-        boundaryDrawCta: 'Draw an area',
-        boundaryEditCta: 'Edit area',
+          'Draw shapes to narrow this list, or continue to keep the whole district.',
+        boundaryDrawCta: 'Draw shapes',
+        boundaryEditCta: 'Edit shapes',
         boundaryClearCta: 'Remove area',
         boundaryCountLabel: (count: number, parts = 1) =>
           `${count.toLocaleString()} constituents in ${
             parts > 1 ? 'these areas' : 'this area'
           }`,
+        boundaryShapeCount: (count: number) =>
+          `${count.toLocaleString()} constituents`,
         boundaryEmptyShape:
           'No constituents here. Try moving the area or making it wider.',
         boundaryEmptyAudience:

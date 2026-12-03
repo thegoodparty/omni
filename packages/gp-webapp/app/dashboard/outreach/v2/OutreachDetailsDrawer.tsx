@@ -1,12 +1,14 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import Link from 'next/link'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
   OutreachReceipt,
   PhoneBankCallOutcome,
   PhoneBankingOutreachDetail,
 } from '@goodparty_org/contracts'
+import { PRICE_PER_TEXT } from '@goodparty_org/contracts'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,27 +20,35 @@ import {
   AlertDialogTitle,
   Button,
   Card,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
   Overline,
+  PhoneMessagePreview,
   Progress,
   StatusText,
-  Table,
-  TableBody,
-  TableCell,
-  TableRow,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from '@styleguide'
 import {
   ArchiveIcon,
   CalendarIcon,
-  ChartColumnIcon,
   CheckCircleIcon,
   ClockIcon,
+  CreditCardIcon,
   DollarSignIcon,
   DoorOpenIcon,
   FileTextIcon,
   HashIcon,
+  ListChecksIcon,
   Loader2Icon,
   RadioIcon,
   CircleSlashIcon,
+  CopyIcon,
+  MoreHorizontalIcon,
   ReceiptIcon,
   ShieldCheckIcon,
   Trash2Icon,
@@ -47,16 +57,24 @@ import {
 } from '@styleguide/components/ui/icons'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
+import {
+  outreachChannel,
+  outreachEventProps,
+} from 'app/dashboard/outreach/util/outreachAnalytics'
+import { useWinSmsPreviewEditFlag } from 'app/shared/experiments/winSmsPreviewEditFlag'
+import { SmsTestSendForm } from './sms/SmsTestSendForm'
+import { useIssueCaptureFlag } from 'app/shared/experiments/issueCaptureFlag'
+import { reportQueryOptions } from 'app/dashboard/issue-capture/[outreachId]/queries'
 import type { VoterFileFilters } from 'helpers/types'
 import type { MembershipState } from 'app/dashboard/shared/membership/deriveMembershipState'
 import { FetchError } from 'ofetch'
+import { MessageSquareOff } from 'lucide-react'
 import { clientRequest } from 'gpApi/typed-request'
 import { formatAudienceLabels } from 'app/dashboard/outreach/util/formatAudienceLabels.util'
-import {
-  OUTREACH_OPTIONS,
-  OUTREACH_TYPES,
-} from 'app/dashboard/outreach/constants'
+import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
 import { useOutreach } from 'app/dashboard/outreach/hooks/OutreachContext'
+import { WhatWeHeardAction } from 'app/dashboard/issue-capture/WhatWeHeardAction'
+import { WhatWeHeardLink } from 'app/dashboard/issue-capture/WhatWeHeardLink'
 import type { DoorKnockingTurf } from '@goodparty_org/contracts'
 import { campaignTurfsQueryOptions } from 'app/dashboard/door-knocking/native/turfQueries'
 import {
@@ -65,8 +83,19 @@ import {
 } from 'app/dashboard/door-knocking/native/campaignLifecycle'
 import { MarkDoneDialog } from 'app/dashboard/door-knocking/native/MarkDoneDialog'
 import { ChannelBadge, HistoryStatusText, getChannelLabel } from './channelMeta'
-import { getHistoryStatusLabel, type HistoryRow } from './historyStatus.util'
-import { RESUME_COPY, type GateChannel } from './gate/gateCopy'
+import {
+  followUpDrewNobody,
+  followUpPickedAt,
+  getHistoryStatusLabel,
+  isEmailRow,
+  type HistoryRow,
+} from './historyStatus.util'
+import {
+  SMS_CUTOFF_COPY,
+  formatSmsCutoffDate,
+} from 'app/dashboard/campaign-verification/verificationCopy'
+import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
+import { RESUME_COPY, type ResumeChannel } from './gate/gateCopy'
 import { shortOutreachDate } from './outreachDate.util'
 import {
   fetchOutreachDetail,
@@ -75,21 +104,44 @@ import {
   type OutreachDetailFetcher,
 } from './useOutreachDetail'
 import { useSmsResults } from './useOutreachResults'
-import { ServeSmsRepliesSection } from './ServeSmsRepliesSection'
+import { OUTREACH_RESULTS_COPY } from './outreachResultsCopy'
+import {
+  OutreachResultsCard,
+  type OutreachResultRow,
+} from './listDetails/OutreachResultsCard'
+import {
+  EditSmsMessageSheet,
+  savedCommitteeOf,
+} from './sms/EditSmsMessageSheet'
+import { withSampleFirstName } from './sms/smsCompose.util'
+import { useCampaign } from '@shared/hooks/useCampaign'
+import { SmsRepliesSection } from './SmsRepliesSection'
 import { OutreachAssigneesSection } from './OutreachAssigneesSection'
 import { SocialAssetCard } from './SocialAssetCards'
+import { EmailDrawerSections } from './email/EmailDrawerSections'
+import { serveSocialPurposeLabel } from './serveSocialPurposes'
 import { socialPurposeLabel } from './socialPurposes'
 import {
   CONTINUE_LABELS,
+  DRAFT_FOOTER_LABELS,
   continueLabel,
   draftFooterAction,
+  CANCEL_COPY,
+  lifecycleOf,
   listDetailsFooterMode,
-  type ListDetailsLifecycle,
 } from './listDetails/footerMode'
 import { FollowUpOutstandingSection } from './FollowUpOutstandingSection'
 import { ListDetailsFooter } from './listDetails/ListDetailsFooter'
+import {
+  EDIT_MESSAGE_LABEL,
+  UPDATE_CARD_LABEL,
+  resumeChannelOf,
+  type DrawerAction,
+} from './listDetails/rowFooterActions'
 import { ListDetailsSheetShell } from './listDetails/ListDetailsSheetShell'
+import { DoorKnockingResults } from './DoorKnockingResults'
 import { CampaignTurfList } from './CampaignTurfList'
+import { getOutreachHistoryCopy } from './outreachHistoryCopy'
 import {
   DetailsSection,
   FilterGroup,
@@ -124,45 +176,46 @@ const percentLabel = (count: number, total: number): string =>
   total > 0 ? `${Math.round((count / total) * 100)}%` : '0%'
 
 // The completed-results rows for whichever question this list's callers were
-// actually asked. Both surfaces state every answer even at zero — "nobody
-// needs following up" is an answer, and a row that disappeared when it
-// emptied would make the table's own shape a fact about the list.
+// actually asked, counted by call so every share is over calls made. Both
+// surfaces state every answer even at zero — "nobody needs following up" is
+// an answer, and a row that disappeared when it emptied would make the
+// card's own shape a fact about the list.
 const answerRows = (
   phoneBanking: PhoneBankingOutreachDetail,
   isServe: boolean,
-): Array<[string, number]> =>
+): OutreachResultRow[] =>
   isServe
     ? [
-        ['Needs follow-up: Yes', phoneBanking.byFollowUp.yes],
-        ['Needs follow-up: No', phoneBanking.byFollowUp.no],
+        {
+          label: 'Needs follow-up: Yes',
+          count: phoneBanking.callsByFollowUp.yes,
+        },
+        {
+          label: 'Needs follow-up: No',
+          count: phoneBanking.callsByFollowUp.no,
+        },
       ]
     : [
-        ['Support: Yes', phoneBanking.supporters],
-        ['Support: Unsure', phoneBanking.unsure],
-        ['Support: No', phoneBanking.nonSupporters],
+        {
+          label: 'Support: Yes',
+          count: phoneBanking.callsBySupport.supporter,
+        },
+        { label: 'Support: Unsure', count: phoneBanking.callsBySupport.unsure },
+        {
+          label: 'Support: No',
+          count: phoneBanking.callsBySupport.non_supporter,
+        },
       ]
 
-const PRICE_PER_TEXT =
-  OUTREACH_OPTIONS.find((o) => o.type === OUTREACH_TYPES.text)?.cost ?? 0.035
-
-// The status the candidate is reading, mapped onto the canvas's three
-// lifecycle positions. Derived from the displayed label rather than from
-// `status` so the footer can never contradict the badge two inches above it —
-// a p2p row with a live Peerly job reads "Done" while its spine status is
-// still `paid`, and offering it a scheduled campaign's actions would be
-// answering a question about a different row. The statuses with no canvas
-// position (Draft, In review, Denied, Pending payment) map to null, which is
-// the footer's `none`: those are states this drawer has nothing to offer in.
-const lifecycleOf = (
-  statusLabel: string | null,
-): ListDetailsLifecycle | null =>
-  statusLabel === 'Done'
-    ? 'done'
-    : statusLabel === 'In progress' || statusLabel === 'Sending'
-      ? 'in_progress'
-      : statusLabel === 'Scheduled'
-        ? 'scheduled'
-        : null
+const DRAFT_DELETE_NOUN: Record<ResumeChannel, string> = {
+  sms: 'text',
+  robocall: 'robocall',
+  email: 'email',
+  door: 'outreach',
+  'phone-bank': 'call list',
+  social: 'post',
+  poll: 'poll',
+}
 
 interface OutreachDetailsDrawerProps {
   row: HistoryRow | null
@@ -174,7 +227,7 @@ interface OutreachDetailsDrawerProps {
   detailFetcher?: OutreachDetailFetcher
   // Milestone 2's saved drafts (design: the drawer's `verify` footer). The
   // membership names the step still standing between the row and a send —
-  // with none passed a draft row gets no footer, which is the flag-off hub.
+  // with none passed a draft row gets no footer.
   membership?: MembershipState | null
   // The footer's CTA: back into the flow that saved the row, which opens on
   // whatever the candidate still has to do. Owned by the hub, since it also
@@ -182,6 +235,12 @@ interface OutreachDetailsDrawerProps {
   onResumeDraft?: (row: HistoryRow) => void
   // History refetch once a draft is gone.
   onDraftDeleted?: () => Promise<void> | void
+  // A footer action the history row's menu picked: the drawer opens with its
+  // confirm or sheet already up, once it has what that action needs.
+  initialAction?: DrawerAction | null
+  // The header's More actions menu: copies this outreach into a new one.
+  // Absent when the row's channel can't be duplicated.
+  onDuplicate?: (row: HistoryRow) => void
   // Serve has no team-accounts surface: an elected official's org has no
   // campaign roles to assign a list to, so the assignees section is not
   // rendered there at all rather than relabelled.
@@ -194,7 +253,57 @@ interface OutreachDetailsDrawerProps {
 interface DetailRow extends HistoryRow {
   // The list endpoint joins the whole VoterFileFilter row, so the saved list's
   // name rides along with its criteria flags.
-  voterFileFilter?: VoterFileFilters & { name?: string | null }
+  voterFileFilter?: VoterFileFilters & {
+    name?: string | null
+    sampleSize?: number | null
+    sampledAt?: Date | string | null
+  }
+}
+
+// Its own component so the flag read, and the exposure it tracks, happens only
+// where the Win treatment shows rather than on every drawer Serve also opens.
+// The export route is gated on issue capture, not on this flag, so Download
+// waits for both rather than offering a link that 404s.
+const WinSmsMessage = ({
+  script,
+  imageUrl,
+  isServe,
+  fallback,
+}: {
+  script: string
+  imageUrl: string | null
+  isServe: boolean
+  fallback: ReactNode
+}) => {
+  const { enabled } = useWinSmsPreviewEditFlag(!isServe)
+  const [campaign] = useCampaign()
+  if (isServe || !enabled) return fallback
+  return (
+    <DetailsSection title="Message">
+      <div className="space-y-3">
+        <PhoneMessagePreview
+          imageUrl={imageUrl}
+          script={withSampleFirstName(script)}
+          senderName={savedCommitteeOf(script) ?? campaign?.ownerName}
+        />
+        <p className="text-sm text-muted-foreground">
+          Each person sees their own first name.
+        </p>
+      </div>
+    </DetailsSection>
+  )
+}
+
+const WinSmsReplies = ({ outreachId }: { outreachId: number }) => {
+  const { enabled } = useWinSmsPreviewEditFlag()
+  const issueCapture = useIssueCaptureFlag(false)
+  return enabled ? (
+    <SmsRepliesSection
+      outreachId={outreachId}
+      mode="win"
+      canDownload={issueCapture.enabled}
+    />
+  ) : null
 }
 
 export const OutreachDetailsDrawer = ({
@@ -204,21 +313,47 @@ export const OutreachDetailsDrawer = ({
   membership = null,
   onResumeDraft,
   onDraftDeleted,
+  onDuplicate,
+  initialAction = null,
   isServe = false,
   onCallFollowUpList,
 }: OutreachDetailsDrawerProps) => {
+  const copy = getOutreachHistoryCopy(isServe)
+  const { smsCutoffDate } = useSmsCompliance()
+  const textingClosedReason = SMS_CUTOFF_COPY.closedReason(
+    smsCutoffDate ? formatSmsCutoffDate(smsCutoffDate) : null,
+  )
   const isSocial = row?.outreachType === OUTREACH_TYPES.socialMedia
   const isPhoneBanking = row?.outreachType === OUTREACH_TYPES.nativePhoneBanking
-  const isDoorKnocking = row?.outreachType === OUTREACH_TYPES.nativeDoorKnocking
+  // A walk, never a saved draft: a draft has no turfs, results or progress,
+  // so every door-knocking section below stays off it.
+  const isDoorKnocking =
+    row?.outreachType === OUTREACH_TYPES.nativeDoorKnocking &&
+    row.status !== 'draft'
+  const isPoll = row?.outreachType === 'poll'
   // A robocall the send chain could not deliver — the spine reads `failed`.
   const isFailedRobocall =
     row?.outreachType === OUTREACH_TYPES.robocall && row?.status === 'failed'
+  // A robocall whose pay-time hold was declined: the spine sits at
+  // pending_payment and the satellite at hold_failed. The candidate updates
+  // their card and resends, reusing the recording, script and audience.
+  const isHoldFailedRobocall =
+    row?.outreachType === OUTREACH_TYPES.robocall &&
+    row?.robocall?.settleState === 'hold_failed'
   const detailQuery = useOutreachDetail(
     row?.id ?? null,
-    row !== null,
+    row !== null && !isPoll,
     detailFetcher,
   )
   const social = detailQuery.data?.social
+  // A social draft has no posts yet; its picked platforms are in its saved
+  // flow, so the drawer still shows how many.
+  const draftState = detailQuery.data?.draftState
+  const platformCount = social
+    ? social.assets.length
+    : draftState?.channel === 'social'
+      ? draftState.platforms.length
+      : null
   const phoneBanking = detailQuery.data?.phoneBanking
   const doorKnocking = detailQuery.data?.doorKnocking
   const isCompleted = row?.status === 'completed'
@@ -255,10 +390,48 @@ export const OutreachDetailsDrawer = ({
   // history refetch is a courtesy — the row is gone once the 200 lands, so
   // its failure must not read as a failed delete.
   const deleteDraftMutation = useMutation({
-    mutationFn: ({ rowId }: { rowId: number; channel: GateChannel }) =>
-      clientRequest('DELETE /v1/outreach/:id', { id: String(rowId) }),
-    onSuccess: async (_data, { rowId, channel }) => {
-      trackEvent(EVENTS.Outreach.Draft.Deleted, { channel })
+    mutationFn: ({
+      rowId,
+      channel,
+    }: {
+      rowId: number
+      channel: ResumeChannel
+      outreachType: string
+      name: string | null
+      listId: number | null
+      recipientCount: number | null
+    }) =>
+      isServe && channel === 'email'
+        ? clientRequest('DELETE /v1/outreach/serve/email/:id', {
+            id: String(rowId),
+          })
+        : isServe &&
+            (channel === 'sms' ||
+              channel === 'social' ||
+              channel === 'phone-bank' ||
+              channel === 'door' ||
+              channel === 'poll')
+          ? clientRequest('DELETE /v1/outreach/serve/drafts/:id', {
+              id: String(rowId),
+            })
+          : clientRequest('DELETE /v1/outreach/:id', { id: String(rowId) }),
+    onSuccess: async (
+      _data,
+      { rowId, channel, outreachType, name, listId, recipientCount },
+    ) => {
+      // The shared outreach payload, so drafts count with the sends they
+      // become; `channel` stays for the charts built on it.
+      trackEvent(EVENTS.Outreach.Draft.Deleted, {
+        ...outreachEventProps({
+          channel: outreachChannel(outreachType),
+          isServe,
+          outreachCampaignId: rowId,
+          ...(name ? { campaignName: name } : {}),
+          ...(listId ? { listId } : {}),
+          ...(recipientCount ? { recipientCount } : {}),
+        }),
+        channel,
+      })
       setOutreaches(outreaches.filter((o) => o.id !== rowId))
       setDraftDeleteConfirmOpen(false)
       onOpenChange(false)
@@ -272,6 +445,28 @@ export const OutreachDetailsDrawer = ({
   // (spine status `pending`, created through the P2P flow) is cancelable —
   // the backend enforces the same set.
   const isCancelableSms = isPaidFlowSms && row?.status === 'pending'
+  // A robocall is cancelable until it dials: spine `pending` is before the
+  // send sweep flips it to `in_progress`. The backend enforces the precise
+  // not-yet-dialed settle states.
+  const isCancelableRobocall =
+    row?.outreachType === OUTREACH_TYPES.robocall && row?.status === 'pending'
+  const isCancelable = isCancelableSms || isCancelableRobocall
+  const cancelCopy = CANCEL_COPY[isCancelableRobocall ? 'robocall' : 'text']
+  // Exposure fires only where the treatment shows: a Win text still waiting
+  // to go out. Serve and every other row just read the flag.
+  const isEditableWinSms =
+    !isServe && isCancelableSms && row?.outreachType === OUTREACH_TYPES.p2p
+  const { enabled: editFlagOn } = useWinSmsPreviewEditFlag(isEditableWinSms)
+  const [editOpen, setEditOpen] = useState(false)
+  // The row is a snapshot the hub holds; a saved edit lands in the detail.
+  const messageScript = detailQuery.data?.script ?? row?.script ?? null
+  const isLockedForEdit = detailQuery.data?.isLockedForEdit === true
+  const canEditMessage =
+    isEditableWinSms &&
+    editFlagOn &&
+    detailQuery.data !== undefined &&
+    !isLockedForEdit
+  const showTestSend = isCancelableSms && !isServe && editFlagOn
   // Delete is reserved for canceled campaigns — cancel already unwound the
   // vendor job and the charge, so the row is pure history. The backend
   // rejects every other status.
@@ -326,24 +521,36 @@ export const OutreachDetailsDrawer = ({
     isServe ? 'serve' : 'win',
   )
   const results = resultsQuery.data ?? null
+  // With receipts, a text that never arrived is Not delivered rather than
+  // No response; without them (Serve, or a send not yet swept) the card
+  // keeps the three rows every text has.
+  const delivered =
+    results && results.notDelivered !== null
+      ? results.contacts - results.notDelivered
+      : null
   const statRows = results
     ? [
-        { label: 'Responded', count: results.responded },
+        ...(delivered !== null && results.notDelivered !== null
+          ? [
+              { label: OUTREACH_RESULTS_COPY.delivered, count: delivered },
+              {
+                label: OUTREACH_RESULTS_COPY.notDelivered,
+                count: results.notDelivered,
+              },
+            ]
+          : []),
+        { label: OUTREACH_RESULTS_COPY.responded, count: results.responded },
         {
-          label: 'No response',
+          label: OUTREACH_RESULTS_COPY.noResponse,
           count: Math.max(
             0,
-            results.contacts - results.responded - results.optedOut,
+            (delivered ?? results.contacts) -
+              results.responded -
+              results.optedOut,
           ),
         },
-        { label: 'Opted out', count: results.optedOut },
-      ].map((stat) => ({
-        ...stat,
-        pct:
-          results.contacts > 0
-            ? Math.round((stat.count / results.contacts) * 100)
-            : 0,
-      }))
+        { label: OUTREACH_RESULTS_COPY.optedOut, count: results.optedOut },
+      ]
     : null
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false)
   const cancelMutation = useMutation({
@@ -362,12 +569,11 @@ export const OutreachDetailsDrawer = ({
       onOpenChange(false)
       successSnackbar(
         data.refunded
-          ? 'Campaign canceled. Your refund will arrive in 5-10 business days.'
-          : 'Campaign canceled.',
+          ? `${cancelCopy.canceled} Your refund will arrive in 5-10 business days.`
+          : cancelCopy.canceled,
       )
     },
-    onError: () =>
-      errorSnackbar("Couldn't cancel this campaign. Please try again."),
+    onError: () => errorSnackbar(cancelCopy.error),
   })
 
   // Both of these are the same envelope's `archivedAt` for a walk: the block
@@ -392,6 +598,27 @@ export const OutreachDetailsDrawer = ({
   })
   const campaignTurfs = campaignTurfsQuery.data ?? []
   const unfinished = unfinishedTurfs(campaignTurfs)
+  // Where "What we heard" leads. A phone list's envelope is this row. A
+  // report is per turf, so a door-knocking campaign gets the drawer-level
+  // link only when it IS one turf; with several, the row's id names just
+  // the anchor's, and each turf card below carries its own link instead.
+  // Issue capture's flag, read without exposure: the capture card is the
+  // treatment. It also decides the footer's shape, so with it off the footer
+  // is the one main shipped.
+  const { enabled: issueCaptureOn } = useIssueCaptureFlag(false)
+  const reportOutreachId = isPhoneBanking
+    ? (row?.id ?? null)
+    : isDoorKnocking && campaignTurfs.length === 1
+      ? (campaignTurfs[0]?.outreachId ?? null)
+      : null
+  // What we heard waits for the first note: before one, the report has
+  // nothing to say. The report's own counts, without its polling.
+  const reportQuery = useQuery({
+    ...reportQueryOptions(reportOutreachId ?? 0),
+    enabled: issueCaptureOn && reportOutreachId !== null,
+    refetchInterval: false,
+  })
+  const hasNotes = (reportQuery.data?.denominators.memos ?? 0) > 0
   // Archive and complete for the WHOLE campaign, one server-side transaction
   // each. This is what replaced `canArchiveFromDrawer`: the write used to
   // take a turf id, so on a campaign it shelved the anchor and left every
@@ -441,11 +668,7 @@ export const OutreachDetailsDrawer = ({
     },
     onSuccess: ({ data }) => applyArchivedAt(data.archivedAt),
     onError: () =>
-      errorSnackbar(
-        isArchived
-          ? "Couldn't restore this campaign. Please try again."
-          : "Couldn't archive this campaign. Please try again.",
-      ),
+      errorSnackbar(isArchived ? copy.restoreError : copy.archiveError),
   })
 
   // One button, two writers. Door knocking archives the CAMPAIGN, which is
@@ -486,6 +709,54 @@ export const OutreachDetailsDrawer = ({
   // sibling list — the campaign status rollup belongs to
   // `collapseDoorKnockingCampaigns`, and no surface guards that badge.
   const [markCampaignDoneOpen, setMarkCampaignDoneOpen] = useState(false)
+  // The history row's menu can open the drawer on one of its footer
+  // actions. Each waits for what its own button needs here (the detail, the
+  // campaign's turfs), then opens once per row; an action the row turns out
+  // not to allow (a text already queued, a walk with nothing left) leaves
+  // the drawer as it is.
+  const initialActionRowRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!row) {
+      initialActionRowRef.current = null
+      return
+    }
+    if (!initialAction || initialActionRowRef.current === row.id) return
+    const settle = (open: () => void, allowed: boolean) => {
+      initialActionRowRef.current = row.id
+      if (allowed) open()
+    }
+    const detailSettled = !detailQuery.isLoading
+    switch (initialAction) {
+      case 'cancelSend':
+        return settle(() => setCancelConfirmOpen(true), isCancelable)
+      case 'deleteDraft':
+        return settle(
+          () => setDraftDeleteConfirmOpen(true),
+          row.status === 'draft',
+        )
+      case 'editMessage':
+        if (!detailSettled) return
+        return settle(() => setEditOpen(true), canEditMessage)
+      case 'deleteList':
+        if (!detailSettled) return
+        return settle(() => setDeleteConfirmOpen(true), Boolean(phoneBanking))
+      case 'markDone':
+        if (campaignTurfsQuery.isLoading) return
+        return settle(
+          () => setMarkCampaignDoneOpen(true),
+          unfinished.length > 0,
+        )
+    }
+  }, [
+    row,
+    initialAction,
+    detailQuery.isLoading,
+    isCancelable,
+    canEditMessage,
+    phoneBanking,
+    campaignTurfsQuery.isLoading,
+    unfinished.length,
+  ])
   // A sibling row's confirm and its assignee menu are the child's, but their
   // clicks land outside this drawer exactly like the two below, so the
   // drawer has to know one is up.
@@ -500,6 +771,11 @@ export const OutreachDetailsDrawer = ({
     turfOverlayRef.current = open
     setTurfOverlayOpen(open)
   }
+  // Duplicate in the header menu clears `row`, which unmounts that menu
+  // before it reports itself closed. Left set, the guard keeps the next
+  // drawer this one opens undismissable, so a drawer with no row has no
+  // menu open by definition.
+  if (row === null && turfOverlayOpen) setTurfOverlay(false)
   // A per-turf Done from the sibling list moves the campaign without going
   // through this drawer's own mutation, so the history row's snapshot goes
   // stale — and the footer reads that snapshot. Finishing the LAST unfinished
@@ -535,7 +811,8 @@ export const OutreachDetailsDrawer = ({
       },
     })
 
-  const displayDate = row?.date ?? row?.createdAt
+  // A saved draft reads its planned day and list size, as its history row does.
+  const displayDate = row?.plannedSendAt ?? row?.date ?? row?.createdAt
   const voterFileFilter = (row as DetailRow | null)?.voterFileFilter
   const audienceLabels = formatAudienceLabels(voterFileFilter || {})
   // The canvas always shows an audience pill; our rows only have one when the
@@ -545,9 +822,11 @@ export const OutreachDetailsDrawer = ({
   // A robocall's people figure is the landline count its purchase priced,
   // on the satellite; texting's is the spine's text counts.
   const sent =
-    row?.outreachType === OUTREACH_TYPES.robocall
-      ? detailQuery.data?.robocall?.billableCount
-      : (row?.textCount ?? row?.billableTextCount)
+    row?.status === 'draft' && row.plannedRecipientCount
+      ? row.plannedRecipientCount
+      : row?.outreachType === OUTREACH_TYPES.robocall
+        ? detailQuery.data?.robocall?.billableCount
+        : (row?.textCount ?? row?.billableTextCount)
 
   // Prototype byline verbs ("Scheduled for {date}" / "Sent {date}"); our
   // extra legacy statuses (Draft, In review, …) have no prototype verb and
@@ -575,6 +854,33 @@ export const OutreachDetailsDrawer = ({
   // their own footer below instead of the mode machine.
   const selfServe = isPhoneBanking || isDoorKnocking
   const footerMode = listDetailsFooterMode(lifecycleOf(statusLabel), selfServe)
+  // What we heard rides the sticky footer beside the campaign's own action
+  // rather than heading the body: it is somewhere to go next. A live phone
+  // list puts it in the CTA row beside Continue calling; everywhere else it
+  // shares the second row with Mark campaign done or the archive shelf.
+  // Side by side on a desktop, one under the other on a phone.
+  const heardAction = (className?: string) =>
+    reportOutreachId === null || !issueCaptureOn || !hasNotes ? null : (
+      <WhatWeHeardAction
+        outreachId={reportOutreachId}
+        isServe={isServe}
+        className={className}
+        onNavigate={() => onOpenChange(false)}
+      />
+    )
+  const withHeard = (secondary: ReactNode) => {
+    const heard =
+      footerMode === 'continue' && !isDoorKnocking
+        ? null
+        : heardAction('w-full')
+    if (!heard) return secondary
+    return (
+      <div className="grid gap-3 sm:grid-cols-2">
+        {secondary}
+        {heard}
+      </div>
+    )
+  }
   // Phone banking's alone. Door knocking used to build one here too, into
   // the campaign's next unfinished turf — and picking a turf for the
   // candidate is exactly what a campaign's drawer should not do now that
@@ -583,9 +889,13 @@ export const OutreachDetailsDrawer = ({
   // Null until the detail lands: the list id rides the detail, so a link
   // built without it could only go to the bare rail. Holding the slot
   // disabled for a moment beats a press that silently lands somewhere else.
+  //
+  // It carries the row's id as `?outreachId=` because the caller page reads
+  // its list, and a list does not know its envelope: that id is how the
+  // page links to what people said on this list.
   const continueHref =
-    isPhoneBanking && phoneBanking
-      ? `/dashboard/outreach/phone-banking/${phoneBanking.listId}`
+    isPhoneBanking && phoneBanking && row
+      ? `/dashboard/outreach/phone-banking/${phoneBanking.listId}?outreachId=${row.id}`
       : null
 
   // The SMS lifecycle actions this branch added have no mode in the canvas's
@@ -595,9 +905,9 @@ export const OutreachDetailsDrawer = ({
   // A saved draft (milestone 2) has one destructive act and one way forward,
   // and the way forward is named for what still stands between the row and
   // a send — the same word its status pill reads (design: the drawer's
-  // `verify` footer). Only the two drafting channels save one.
-  const draftChannel: GateChannel =
-    row?.outreachType === OUTREACH_TYPES.robocall ? 'robocall' : 'sms'
+  // `verify` footer). Text, robocall, email, social, phone banking and door
+  // knocking save one.
+  const draftChannel: ResumeChannel = resumeChannelOf(row)
   const draftLabel = row?.status === 'draft' ? statusLabel : null
   const draftAction =
     draftLabel === null
@@ -615,41 +925,126 @@ export const OutreachDetailsDrawer = ({
             <Trash2Icon className="size-4" />
             Delete
           </Button>
-          <Button
-            size="large"
-            className="flex-1"
-            disabled={draftAction.disabled}
-            onClick={() => {
-              onOpenChange(false)
-              onResumeDraft?.(row)
-            }}
-          >
-            {draftAction.disabled ? (
-              <Loader2Icon className="size-4 animate-spin" />
-            ) : draftAction.label === 'Start verification' ? (
-              <ShieldCheckIcon className="size-4" />
-            ) : null}
-            {draftAction.label}
+          {draftAction.label === DRAFT_FOOTER_LABELS.closed ? (
+            // A disabled button gets no pointer events, so the span carries
+            // the hover and focus that open the reason.
+            <Tooltip openOnClick>
+              <TooltipTrigger asChild>
+                <span tabIndex={0} className="flex flex-1">
+                  <Button size="large" className="flex-1" disabled>
+                    <MessageSquareOff className="size-4" />
+                    {draftAction.label}
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{textingClosedReason}</TooltipContent>
+            </Tooltip>
+          ) : (
+            <Button
+              size="large"
+              className="flex-1"
+              disabled={draftAction.disabled}
+              onClick={() => {
+                onOpenChange(false)
+                onResumeDraft?.(row)
+              }}
+            >
+              {draftAction.disabled ? (
+                <Loader2Icon className="size-4 animate-spin" />
+              ) : draftAction.label === DRAFT_FOOTER_LABELS.verification ? (
+                <ShieldCheckIcon className="size-4" />
+              ) : null}
+              {draftAction.label}
+            </Button>
+          )}
+        </div>
+      </div>
+    ) : null
+
+  // A poll's whole drawer is the row itself: the question rides `message`, so
+  // there is no detail read and no archive shelf. Its results live on their
+  // own page, reached by id.
+  const pollFooter =
+    row && isPoll && row.status === 'in_progress' ? (
+      <div className="shrink-0 border-t border-border bg-background px-4 py-4 lg:px-6">
+        <p className="mx-auto w-full max-w-[608px] text-center text-sm text-muted-foreground">
+          Sent, now gathering responses. No action needed.
+        </p>
+      </div>
+    ) : row && isPoll && row.status === 'completed' ? (
+      <div className="shrink-0 border-t border-border bg-background px-4 py-4 lg:px-6">
+        <div className="mx-auto flex w-full max-w-[608px]">
+          <Button asChild size="large" className="flex-1">
+            <Link href={`/dashboard/polls/results/${row.id}`}>
+              <ListChecksIcon className="size-4" />
+              View full results
+            </Link>
           </Button>
         </div>
       </div>
     ) : null
 
-  const smsFooter = isCancelableSms ? (
+  const smsFooter = isHoldFailedRobocall ? (
+    // The payment-failed robocall's one way forward: back into the flow it
+    // was built in, to re-pick a date and pay with a new card (the resume
+    // reuses its recording, script and audience). The same resume path a
+    // saved draft's footer takes.
     <div className="shrink-0 border-t border-border bg-background px-4 py-4 lg:px-6">
-      <div className="mx-auto flex w-full max-w-[608px] gap-3">
-        {/* Candidate editing is gone (the campaign success team fixes
-            messages), so Cancel takes the full width. */}
+      <div className="mx-auto flex w-full max-w-[608px]">
         <Button
-          variant="outline"
-          className="flex-1 border-destructive text-destructive hover:bg-destructive/10"
-          disabled={cancelMutation.isPending}
-          onClick={() => setCancelConfirmOpen(true)}
+          size="large"
+          className="flex-1"
+          onClick={() => {
+            onOpenChange(false)
+            if (row) onResumeDraft?.(row)
+          }}
         >
-          <CircleSlashIcon className="size-4" />
-          Cancel campaign
+          <CreditCardIcon className="size-4" />
+          {UPDATE_CARD_LABEL}
         </Button>
       </div>
+    </div>
+  ) : isCancelable ? (
+    <div className="shrink-0 border-t border-border bg-background px-4 py-4 lg:px-6">
+      <div className="mx-auto flex w-full max-w-[608px] flex-col gap-3">
+        {showTestSend && row && (
+          <div className="max-h-[50vh] overflow-y-auto">
+            <SmsTestSendForm
+              key={row.id}
+              outreachId={row.id}
+              surface="drawer"
+            />
+          </div>
+        )}
+        <div className="flex gap-3">
+          {/* A candidate can edit the text until staff approve it (flag
+            `win-sms-preview-edit-results`); after that the campaign success
+            team fixes messages and the footer says the text is queued. */}
+          {canEditMessage && (
+            <Button
+              variant="outline"
+              className="flex-1"
+              onClick={() => setEditOpen(true)}
+            >
+              {EDIT_MESSAGE_LABEL}
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            className="flex-1 border-destructive text-destructive hover:bg-destructive/10"
+            disabled={cancelMutation.isPending}
+            onClick={() => setCancelConfirmOpen(true)}
+          >
+            <CircleSlashIcon className="size-4" />
+            {cancelCopy.action}
+          </Button>
+        </div>
+      </div>
+      {isEditableWinSms && editFlagOn && isLockedForEdit && (
+        <p className="mx-auto mt-3 w-full max-w-[608px] text-center text-sm text-muted-foreground">
+          Your text is queued for sending, so it can&apos;t be edited.
+        </p>
+      )}
     </div>
   ) : isCanceled ? (
     // Canceled rows keep their record (product decision: history is never
@@ -694,6 +1089,7 @@ export const OutreachDetailsDrawer = ({
         // last render left in scope. The ref is the value now.
         onInteractOutside={(event) => {
           if (
+            editOpen ||
             cancelConfirmOpen ||
             deleteConfirmOpen ||
             draftDeleteConfirmOpen ||
@@ -704,14 +1100,52 @@ export const OutreachDetailsDrawer = ({
             event.preventDefault()
           }
         }}
+        headerActions={
+          row &&
+          onDuplicate && (
+            // Same anatomy as the voter list sheet's More actions menu
+            // (ListDetailSheet.tsx). While it is open the sheet is not
+            // dismissible, the same guard the turf menus use.
+            <DropdownMenu
+              onOpenChange={(open) => {
+                if (open) setTurfOverlay(true)
+                else setTimeout(() => setTurfOverlay(false), 0)
+              }}
+            >
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuTrigger asChild>
+                    <IconButton
+                      variant="ghost"
+                      size="medium"
+                      aria-label="More actions"
+                    >
+                      <MoreHorizontalIcon className="size-4" />
+                    </IconButton>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent>More actions</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => onDuplicate(row)}>
+                  <CopyIcon />
+                  Duplicate
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )
+        }
         header={
           row && (
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2 className="text-[22px] font-semibold text-foreground">
-                  {row.name || row.title || 'Untitled campaign'}
+                  {row.name || row.title || copy.untitled}
                 </h2>
-                <HistoryStatusText label={displayStatusLabel} />
+                <HistoryStatusText
+                  label={displayStatusLabel}
+                  textingClosedReason={textingClosedReason}
+                />
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 <ChannelBadge type={row.outreachType} />
@@ -724,6 +1158,19 @@ export const OutreachDetailsDrawer = ({
                   </span>
                 )}
               </div>
+              {isServe && followUpDrewNobody(row) && (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Nobody left to text, so this was canceled. We&apos;ll refund
+                  it.
+                </p>
+              )}
+              {isServe && followUpPickedAt(row) !== null && (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Recipients picked{' '}
+                  {shortOutreachDate(followUpPickedAt(row) as string | Date)},
+                  from the groups you&apos;ve heard least from.
+                </p>
+              )}
             </div>
           )
         }
@@ -735,151 +1182,168 @@ export const OutreachDetailsDrawer = ({
           row &&
           (row.status === 'draft'
             ? draftFooter
-            : (smsFooter ?? (
-                <ListDetailsFooter
-                  mode={footerMode}
-                  destructive={
-                    // Delete stays phone-banking-only: it calls the phone list's
-                    // own delete endpoint, and no other channel has one.
-                    footerMode === 'done' &&
-                    isPhoneBanking &&
-                    phoneBanking && (
-                      <Button
-                        variant="ghost"
-                        className="shrink-0 text-destructive hover:bg-destructive/10"
-                        onClick={() => setDeleteConfirmOpen(true)}
-                      >
-                        <Trash2Icon className="size-4" />
-                        Delete
-                      </Button>
-                    )
-                  }
-                  primary={
-                    // Door knocking has none. "Walk this route" was written
-                    // for a drawer about ONE turf; with the campaign's turfs
-                    // listed above, each carrying its own Continue, a single
-                    // bottom CTA has to pick one of them for the candidate.
-                    // Mark campaign done stays, in the secondary slot below:
-                    // it is the one act that is about the campaign.
-                    footerMode !== 'continue' || isDoorKnocking
-                      ? null
-                      : continueHref
-                        ? {
-                            kind: 'link',
-                            label: continueLabel(
-                              'phoneBanking',
-                              phoneBanking?.peopleCalled ?? 0,
-                            ),
-                            href: continueHref,
-                            // Close the details drawer before navigating so the
-                            // destination surface (door knocking's walk sheet
-                            // intercept, phone banking's call list route) doesn't
-                            // render beneath this vaul drawer's z-50 body portal.
-                            // For door knocking specifically the walk sheet lives
-                            // in a fixed z-40 container per DoorKnockingFlow.tsx —
-                            // it can't win a z-fight with the details drawer, so
-                            // we clear it out of the way.
-                            onClick: () => onOpenChange(false),
-                          }
-                        : // Both channels' hrefs are ids that ride the detail —
-                          // phone banking's list, door knocking's turf — so
-                          // neither is known for as long as that query is in
-                          // flight. Holding the slot disabled beats letting the
-                          // whole footer appear a beat after the drawer: the body
-                          // is already showing its own loading line, and a CTA
-                          // that materializes under a thumb already moving is
-                          // worse than one that was visibly not ready yet. Only
-                          // while loading: once the detail has failed the body
-                          // says so and offers the recovery, and a button that can
-                          // never enable is not a state to render.
-                          detailQuery.isLoading
-                          ? {
-                              kind: 'disabled',
-                              label: isDoorKnocking
-                                ? CONTINUE_LABELS.doorKnocking
-                                : CONTINUE_LABELS.phoneBanking,
-                            }
-                          : null
-                  }
-                  secondary={
-                    // Archive now applies to every finished row the history's
-                    // Archive toggle can hide, door knocking included. What used to
-                    // block it was reach, not policy: this row is the projection of
-                    // a saved list, and until the detail carried the turf's id
-                    // there was no way to write the source from here. It has one
-                    // now, so the button calls the turf's endpoint (see the
-                    // mutation) — one writer, both rows, still. Door knocking waits
-                    // for the detail: without the turf id there is nothing to
-                    // archive, and a button that resolves to a rejected mutation is
-                    // worse than one that arrives a beat late.
-                    // One full-width secondary per state, which is what the
-                    // slot is shaped for. A live campaign gets the way to finish
-                    // it; a finished one gets the shelf. Marking done is not
-                    // offered when nothing is unfinished, because then the
-                    // campaign is already done and the row reads `done` anyway.
-                    footerMode === 'continue' &&
-                    isDoorKnocking &&
-                    unfinished.length > 0 ? (
-                      <Button
-                        variant="outline"
-                        className="w-full"
-                        disabled={campaignLifecycle.pendingAction !== null}
-                        onClick={() => setMarkCampaignDoneOpen(true)}
-                      >
-                        Mark campaign done
-                      </Button>
-                    ) : (
-                      // `none` alongside `done`, which is the one state this slot
-                      // had no answer for. A row whose displayed label is not one
-                      // of the four `lifecycleOf` knows (Draft, In review, Denied)
-                      // gets mode `none`, and the drawer used to pass nothing at
-                      // all — so a legacy request submitted before VO 2.0 and
-                      // never fulfilled sat in history forever with no control on
-                      // any surface able to move it.
-                      //
-                      // This does NOT invent a fifth mode, which is what the
-                      // closed set exists to prevent: `ListDetailsFooter` renders
-                      // whatever secondary it is given and only returns null when
-                      // there is no action and no note, so nothing in
-                      // `footerMode.ts` changes. Archive is ours rather than the
-                      // canvas's, which is why it can answer for a state the
-                      // canvas has no position for while the primary slot still
-                      // cannot.
-                      //
-                      // Door knocking never reaches `none` (its envelope only
-                      // carries in_progress/completed), and an ARCHIVED row keeps
-                      // its underlying lifecycle here, which is what already keeps
-                      // Restore reachable — so neither is affected.
-                      (footerMode === 'done' || footerMode === 'none') &&
-                      (!isDoorKnocking || campaignTurfs.length > 0) && (
+            : isPoll
+              ? pollFooter
+              : (smsFooter ?? (
+                  <ListDetailsFooter
+                    mode={footerMode}
+                    // Medium beside What we heard, the size door knocking's
+                    // footer row has; main's large with the flag off.
+                    primarySize={issueCaptureOn ? 'medium' : 'large'}
+                    leading={
+                      // Beside Continue calling, the list's one live action:
+                      // what the calls so far have said.
+                      footerMode === 'continue' && !isDoorKnocking
+                        ? // Half the row each, as the CTA is `flex-1`, and after it:
+                          // to its right on a desktop, under it on a phone, where
+                          // the minimum width is what makes it wrap.
+                          heardAction('order-last min-w-48 flex-1')
+                        : undefined
+                    }
+                    destructive={
+                      // Delete stays phone-banking-only: it calls the phone list's
+                      // own delete endpoint, and no other channel has one.
+                      footerMode === 'done' &&
+                      isPhoneBanking &&
+                      phoneBanking && (
                         <Button
-                          variant="outline"
-                          className="w-full"
-                          disabled={archivePending}
-                          onClick={toggleArchive}
+                          variant="ghost"
+                          className="shrink-0 text-destructive hover:bg-destructive/10"
+                          onClick={() => setDeleteConfirmOpen(true)}
                         >
-                          <ArchiveIcon className="size-4" />
-                          {isArchived
-                            ? 'Restore from archive'
-                            : 'Move to archive'}
+                          <Trash2Icon className="size-4" />
+                          Delete
                         </Button>
                       )
-                    )
-                  }
-                  note={
-                    // The turf is still the object, and the rail is still where a
-                    // walk is managed — so the line stays, saying where this act
-                    // also shows up rather than sending the candidate away to
-                    // perform it.
-                    footerMode === 'done' &&
-                    isDoorKnocking &&
-                    campaignTurfs.length > 0 &&
-                    (campaignTurfs.length === 1
-                      ? 'This archives the saved list too, so Door knocking and this record stay in step.'
-                      : `This archives all ${campaignTurfs.length} saved lists too, so Door knocking and this record stay in step.`)
-                  }
-                />
-              )))
+                    }
+                    primary={
+                      // Door knocking has none. "Walk this route" was written
+                      // for a drawer about ONE turf; with the campaign's turfs
+                      // listed above, each carrying its own Continue, a single
+                      // bottom CTA has to pick one of them for the candidate.
+                      // Mark campaign done stays, in the secondary slot below:
+                      // it is the one act that is about the campaign.
+                      footerMode !== 'continue' || isDoorKnocking
+                        ? null
+                        : continueHref
+                          ? {
+                              kind: 'link',
+                              label: continueLabel(
+                                'phoneBanking',
+                                phoneBanking?.peopleCalled ?? 0,
+                              ),
+                              href: continueHref,
+                              // Close the details drawer before navigating so the
+                              // destination surface (door knocking's walk sheet
+                              // intercept, phone banking's call list route) doesn't
+                              // render beneath this vaul drawer's z-50 body portal.
+                              // For door knocking specifically the walk sheet lives
+                              // in a fixed z-40 container per DoorKnockingFlow.tsx —
+                              // it can't win a z-fight with the details drawer, so
+                              // we clear it out of the way.
+                              onClick: () => onOpenChange(false),
+                            }
+                          : // Both channels' hrefs are ids that ride the detail —
+                            // phone banking's list, door knocking's turf — so
+                            // neither is known for as long as that query is in
+                            // flight. Holding the slot disabled beats letting the
+                            // whole footer appear a beat after the drawer: the body
+                            // is already showing its own loading line, and a CTA
+                            // that materializes under a thumb already moving is
+                            // worse than one that was visibly not ready yet. Only
+                            // while loading: once the detail has failed the body
+                            // says so and offers the recovery, and a button that can
+                            // never enable is not a state to render.
+                            detailQuery.isLoading
+                            ? {
+                                kind: 'disabled',
+                                label: isDoorKnocking
+                                  ? CONTINUE_LABELS.doorKnocking
+                                  : CONTINUE_LABELS.phoneBanking,
+                              }
+                            : null
+                    }
+                    secondary={withHeard(
+                      // Archive now applies to every finished row the history's
+                      // Archive toggle can hide, door knocking included. What used to
+                      // block it was reach, not policy: this row is the projection of
+                      // a saved list, and until the detail carried the turf's id
+                      // there was no way to write the source from here. It has one
+                      // now, so the button calls the turf's endpoint (see the
+                      // mutation) — one writer, both rows, still. Door knocking waits
+                      // for the detail: without the turf id there is nothing to
+                      // archive, and a button that resolves to a rejected mutation is
+                      // worse than one that arrives a beat late.
+                      // One full-width secondary per state, which is what the
+                      // slot is shaped for. A live campaign gets the way to finish
+                      // it; a finished one gets the shelf. Marking done is not
+                      // offered when nothing is unfinished, because then the
+                      // campaign is already done and the row reads `done` anyway.
+                      footerMode === 'continue' &&
+                        isDoorKnocking &&
+                        unfinished.length > 0 ? (
+                        <Button
+                          // Ghost beside What we heard: two outlines side by side read
+                          // as two equal choices, and this is the quieter one.
+                          variant="outline"
+                          className="w-full"
+                          disabled={campaignLifecycle.pendingAction !== null}
+                          onClick={() => setMarkCampaignDoneOpen(true)}
+                        >
+                          {copy.markDone}
+                        </Button>
+                      ) : (
+                        // `none` alongside `done`, which is the one state this slot
+                        // had no answer for. A row whose displayed label is not one
+                        // of the four `lifecycleOf` knows (Draft, In review, Denied)
+                        // gets mode `none`, and the drawer used to pass nothing at
+                        // all — so a legacy request submitted before VO 2.0 and
+                        // never fulfilled sat in history forever with no control on
+                        // any surface able to move it.
+                        //
+                        // This does NOT invent a fifth mode, which is what the
+                        // closed set exists to prevent: `ListDetailsFooter` renders
+                        // whatever secondary it is given and only returns null when
+                        // there is no action and no note, so nothing in
+                        // `footerMode.ts` changes. Archive is ours rather than the
+                        // canvas's, which is why it can answer for a state the
+                        // canvas has no position for while the primary slot still
+                        // cannot.
+                        //
+                        // Door knocking never reaches `none` (its envelope only
+                        // carries in_progress/completed), and an ARCHIVED row keeps
+                        // its underlying lifecycle here, which is what already keeps
+                        // Restore reachable — so neither is affected.
+                        (footerMode === 'done' || footerMode === 'none') &&
+                          (!isDoorKnocking || campaignTurfs.length > 0) && (
+                            <Button
+                              variant="outline"
+                              className="w-full"
+                              disabled={archivePending}
+                              onClick={toggleArchive}
+                            >
+                              <ArchiveIcon className="size-4" />
+                              {isArchived
+                                ? 'Restore from archive'
+                                : 'Move to archive'}
+                            </Button>
+                          )
+                      ),
+                    )}
+                    note={
+                      // The turf is still the object, and the rail is still where a
+                      // walk is managed — so the line stays, saying where this act
+                      // also shows up rather than sending the candidate away to
+                      // perform it.
+                      footerMode === 'done' &&
+                      isDoorKnocking &&
+                      campaignTurfs.length > 0 &&
+                      (campaignTurfs.length === 1
+                        ? 'This archives the saved list too, so Door knocking and this record stay in step.'
+                        : `This archives all ${campaignTurfs.length} saved lists too, so Door knocking and this record stay in step.`)
+                    }
+                  />
+                )))
         }
       >
         {row && (
@@ -892,7 +1356,9 @@ export const OutreachDetailsDrawer = ({
               // the act — and with the section saying it, the group's own
               // "Audience" label would say it twice.
               <DetailsSection
-                title={isDoorKnocking ? 'Voter list used' : 'Applied filters'}
+                title={
+                  isDoorKnocking ? copy.audienceSection : 'Applied filters'
+                }
               >
                 {audienceName && (
                   <FilterGroup
@@ -912,6 +1378,13 @@ export const OutreachDetailsDrawer = ({
               </div>
             )}
 
+            {isHoldFailedRobocall && (
+              <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-foreground">
+                Your payment didn&apos;t go through, so this call hasn&apos;t
+                gone out. Update your card to resend it.
+              </div>
+            )}
+
             {/* Door knocking has no Overview. Its three cells were Date,
                 Name and Channel — all three already in the header two inches
                 above — and the Doors/People pair beside them was the anchor
@@ -928,7 +1401,7 @@ export const OutreachDetailsDrawer = ({
                   <Metric
                     icon={<FileTextIcon />}
                     label="Name"
-                    value={row.name || row.title || 'Untitled campaign'}
+                    value={row.name || row.title || copy.untitled}
                   />
                   <Metric
                     icon={<RadioIcon />}
@@ -940,8 +1413,8 @@ export const OutreachDetailsDrawer = ({
                       icon={<FileTextIcon />}
                       label="Platforms"
                       value={
-                        social
-                          ? `${social.assets.length} platform${social.assets.length === 1 ? '' : 's'}`
+                        platformCount
+                          ? `${platformCount} platform${platformCount === 1 ? '' : 's'}`
                           : '—'
                       }
                     />
@@ -1011,17 +1484,20 @@ export const OutreachDetailsDrawer = ({
                     <Metric
                       icon={<FileTextIcon />}
                       label="Purpose"
-                      value={socialPurposeLabel(social.purpose)}
+                      value={
+                        isServe
+                          ? serveSocialPurposeLabel(social.purpose)
+                          : socialPurposeLabel(social.purpose)
+                      }
                     />
                   )}
                   {isSms && (
-                    // No per-campaign opt-out feed exists yet (the results
-                    // sweep is a later slice), so this reads 0 — the same
-                    // value the design shows for a not-yet-sent row.
+                    // The same count as Statistics' Opted out, so the two
+                    // cannot disagree. 0 until the send has results.
                     <Metric
                       icon={<UserMinusIcon />}
-                      label="Unsubscribes"
-                      value="0"
+                      label={OUTREACH_RESULTS_COPY.optedOut}
+                      value={(results?.optedOut ?? 0).toLocaleString()}
                     />
                   )}
                 </MetricGrid>
@@ -1040,11 +1516,10 @@ export const OutreachDetailsDrawer = ({
               </p>
             )}
 
-            {/* Manager assign/unassign for a self-run list (ENG-11056),
-                flag-gated inside the section itself so this renders nothing
-                extra when win-team-accounts is off. Volunteers never open
-                this drawer (their whole surface is /volunteer's own
-                assignments page), so there's no second gate for them.
+            {/* Manager assign/unassign for a self-run list (ENG-11056).
+                Volunteers never open this drawer (their whole surface is
+                /volunteer's own assignments page), so there's no second gate
+                for them.
                 Serve is excluded outright: team accounts are a Win feature
                 (the roles are campaign roles), so an elected official is
                 offered no assignment rather than one labelled in Win's
@@ -1056,7 +1531,8 @@ export const OutreachDetailsDrawer = ({
                 product cannot hand them. The turfs carry their own menu
                 (`TurfAssigneeMenu`), which writes to the same assignments
                 endpoint against the turf's own envelope. */}
-            {isPhoneBanking && !isServe && (
+            {/* A draft is not a list yet, so there is nothing to hand out. */}
+            {isPhoneBanking && !isServe && row.status !== 'draft' && (
               <OutreachAssigneesSection
                 outreachId={row.id}
                 outreachName={row.name || row.title || undefined}
@@ -1064,40 +1540,42 @@ export const OutreachDetailsDrawer = ({
             )}
 
             {isSms && isCompleted && results && statRows && (
-              <DetailsSection title="Statistics">
-                <div className="overflow-hidden rounded-lg border border-border">
-                  <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
-                    <ChartColumnIcon className="size-4" />
-                    Based on {results.contacts.toLocaleString()} SMS contact
-                    {results.contacts === 1 ? '' : 's'}
-                  </div>
-                  {statRows.map((stat) => (
-                    <div
-                      key={stat.label}
-                      className="flex items-center justify-between border-t border-border px-3 py-2"
-                    >
-                      <span className="text-sm">{stat.label}</span>
-                      <span className="flex items-baseline gap-2">
-                        <span className="text-sm font-semibold">
-                          {stat.count.toLocaleString()}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {stat.pct}%
-                        </span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
+              <DetailsSection title={OUTREACH_RESULTS_COPY.title}>
+                <OutreachResultsCard
+                  basedOn={OUTREACH_RESULTS_COPY.basedOn(
+                    results.contacts,
+                    'text sent',
+                    'texts sent',
+                  )}
+                  total={results.contacts}
+                  rows={statRows}
+                />
               </DetailsSection>
             )}
 
             {/* Read-only for v1: no heart, no unread dot, no composer and no
-                filters — see ServeSmsRepliesSection's own note. Serve-only
-                because reply CONTENT only exists for sends that came back
-                through the shared ingest. */}
+                filters — see SmsRepliesSection's own note. */}
             {isServe && isSms && isCompleted && (
-              <ServeSmsRepliesSection outreachId={row.id} />
+              <>
+                {/* The replies are grouped into themes the way a turf's
+                    notes are, so a send with replies gets the same way into
+                    its report. The counted link rather than the drawer's
+                    action: it says nothing until somebody has replied, which
+                    for a text send is the whole question. */}
+                <WhatWeHeardLink
+                  outreachId={row.id}
+                  isServe
+                  className="rounded-lg border border-border bg-card p-4"
+                />
+                <SmsRepliesSection outreachId={row.id} mode="serve" />
+              </>
             )}
+
+            {!isServe &&
+              isCompleted &&
+              row.outreachType === OUTREACH_TYPES.p2p && (
+                <WinSmsReplies outreachId={row.id} />
+              )}
 
             {isPaidFlowSms && (
               <DetailsSection title="Payment details">
@@ -1140,17 +1618,35 @@ export const OutreachDetailsDrawer = ({
               </DetailsSection>
             )}
 
-            {isSms && row.script && (
+            {/* A poll draft has no composed message yet, only its question. */}
+            {isPoll && (row.message || row.script) && (
               <DetailsSection title="Message">
-                {/* The stored script is already the fully composed send
-                    (greeting + body + opt-out footer) — render it verbatim,
-                    line breaks included. */}
                 <Card className="rounded-lg p-3">
                   <p className="text-sm whitespace-pre-wrap text-foreground">
-                    {row.script}
+                    {row.message || row.script}
                   </p>
                 </Card>
               </DetailsSection>
+            )}
+
+            {isSms && messageScript && (
+              <WinSmsMessage
+                script={messageScript}
+                imageUrl={detailQuery.data?.imageUrl ?? row.imageUrl ?? null}
+                isServe={isServe}
+                fallback={
+                  <DetailsSection title="Message">
+                    {/* The stored script is already the fully composed send
+                        (greeting + body + opt-out footer) — render it
+                        verbatim, line breaks included. */}
+                    <Card className="rounded-lg p-3">
+                      <p className="text-sm whitespace-pre-wrap text-foreground">
+                        {messageScript}
+                      </p>
+                    </Card>
+                  </DetailsSection>
+                }
+              />
             )}
 
             {isSocial && detailQuery.isLoading && (
@@ -1165,9 +1661,11 @@ export const OutreachDetailsDrawer = ({
             )}
             {isSocial && detailQuery.isError && (
               <p className="text-sm text-muted-foreground">
-                We couldn&apos;t load this campaign&apos;s posts. Close and try
-                again.
+                We couldn&apos;t load these posts. Close and try again.
               </p>
+            )}
+            {isEmailRow(row) && row.status !== 'draft' && (
+              <EmailDrawerSections id={row.id} isServe={isServe} />
             )}
             {social && (
               <section className="space-y-3">
@@ -1195,8 +1693,7 @@ export const OutreachDetailsDrawer = ({
             )}
             {isPhoneBanking && detailQuery.isError && (
               <p className="text-sm text-muted-foreground">
-                We couldn&apos;t load this campaign&apos;s call progress. Close
-                and try again.
+                We couldn&apos;t load the call progress. Close and try again.
               </p>
             )}
 
@@ -1217,11 +1714,10 @@ export const OutreachDetailsDrawer = ({
               </p>
             )}
 
-            {/* Unlike phone banking's, this section does not give way to a
-                Results table on a finished row: door knocking has no outcomes
-                surface here (ADR 0012), and a walk is routinely ended with
-                doors left unlogged — so how much of the list was covered is
-                the answer on a done walk too, not only on a live one. */}
+            {/* Unlike phone banking's, the turfs' progress does not give way
+                to the results on a finished row: a walk is routinely ended
+                with doors left unlogged, so how much of the list was covered
+                is still worth showing beside its Statistics. */}
             {/* The campaign's own turfs: one row per turf, plus an "Add
                 another turf" affordance that lands on the create flow scoped
                 to this campaign. Rendered for every door-knocking row rather
@@ -1238,10 +1734,18 @@ export const OutreachDetailsDrawer = ({
                 for. A campaign-wide rollup would need a real total rather
                 than the anchor's, and nothing computes one yet. */}
             {isDoorKnocking && row && (
+              <DoorKnockingResults
+                anchorOutreachId={anchorOutreachId}
+                isServe={isServe}
+              />
+            )}
+
+            {isDoorKnocking && row && (
               <CampaignTurfList
                 isServe={isServe}
                 anchorOutreachId={anchorOutreachId}
                 outreachId={row.id}
+                canAddTurfs={!isCompleted && !isArchived}
                 onOverlayOpenChange={setTurfOverlay}
                 onTurfCompleted={handleTurfCompleted}
               />
@@ -1307,54 +1811,22 @@ export const OutreachDetailsDrawer = ({
             )}
 
             {isPhoneBanking && phoneBanking && isCompleted && (
-              <DetailsSection title="Results">
-                <p className="text-sm text-muted-foreground">
-                  Based on {phoneBanking.entriesCalled.toLocaleString()} phone
-                  banking contacts
-                </p>
-                <Card className="overflow-hidden p-0">
-                  <Table>
-                    <TableBody>
-                      {PHONE_BANKING_OUTCOME_ORDER.map((outcome) => (
-                        <TableRow key={outcome}>
-                          <TableCell>
-                            {PHONE_BANKING_OUTCOME_LABEL[outcome]}
-                          </TableCell>
-                          <TableCell className="text-right text-muted-foreground">
-                            {phoneBanking.byOutcome[outcome]}
-                          </TableCell>
-                          <TableCell className="text-right text-muted-foreground">
-                            {percentLabel(
-                              phoneBanking.byOutcome[outcome],
-                              phoneBanking.entriesCalled,
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                      {/* The conversation rows, in this list's own
-                          vocabulary. Serve never asks for a stance, so its
-                          support tallies are permanently zero — three rows
-                          reading "Support: Yes 0" is what this branch
-                          exists to stop an official seeing. Picked by
-                          surface and not by which tally is populated, so a
-                          completed list nobody answered still reads in the
-                          right words. */}
-                      {answerRows(phoneBanking, isServe).map(
-                        ([label, count]) => (
-                          <TableRow key={label}>
-                            <TableCell>{label}</TableCell>
-                            <TableCell className="text-right text-muted-foreground">
-                              {count}
-                            </TableCell>
-                            <TableCell className="text-right text-muted-foreground">
-                              {percentLabel(count, phoneBanking.peopleCalled)}
-                            </TableCell>
-                          </TableRow>
-                        ),
-                      )}
-                    </TableBody>
-                  </Table>
-                </Card>
+              <DetailsSection title={OUTREACH_RESULTS_COPY.title}>
+                <OutreachResultsCard
+                  basedOn={OUTREACH_RESULTS_COPY.basedOn(
+                    phoneBanking.entriesCalled,
+                    'call made',
+                    'calls made',
+                  )}
+                  total={phoneBanking.entriesCalled}
+                  rows={[
+                    ...PHONE_BANKING_OUTCOME_ORDER.map((outcome) => ({
+                      label: PHONE_BANKING_OUTCOME_LABEL[outcome],
+                      count: phoneBanking.byOutcome[outcome],
+                    })),
+                    ...answerRows(phoneBanking, isServe),
+                  ]}
+                />
               </DetailsSection>
             )}
             {/* Serve's actionable half of the results: the Needs follow-up
@@ -1375,23 +1847,52 @@ export const OutreachDetailsDrawer = ({
         )}
       </ListDetailsSheetShell>
 
+      {editOpen && row && messageScript && (
+        <EditSmsMessageSheet
+          outreachId={row.id}
+          script={messageScript}
+          imageUrl={detailQuery.data?.imageUrl ?? row.imageUrl ?? null}
+          onClose={() => setEditOpen(false)}
+          onSaved={(detail) => {
+            queryClient.setQueryData(outreachDetailQueryKey(row.id), detail)
+            setOutreaches(
+              outreaches.map((o) =>
+                o.id === row.id ? { ...o, script: detail.script } : o,
+              ),
+            )
+            setEditOpen(false)
+            successSnackbar('Message updated.')
+          }}
+          onLocked={() => {
+            queryClient.invalidateQueries({
+              queryKey: outreachDetailQueryKey(row.id),
+            })
+            setEditOpen(false)
+            errorSnackbar(
+              "Your text is queued for sending, so it can't be edited.",
+            )
+          }}
+        />
+      )}
+
       <AlertDialog open={cancelConfirmOpen} onOpenChange={setCancelConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Cancel this campaign?</AlertDialogTitle>
+            <AlertDialogTitle>{cancelCopy.confirmTitle}</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure? This can&apos;t be undone. Your texts won&apos;t
-              send, and any payment is refunded automatically.
+              {isCancelableRobocall
+                ? "Are you sure? This can't be undone. Your calls won't be placed, and you won't be charged."
+                : "Are you sure? This can't be undone. Your texts won't send, and any payment is refunded automatically."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep campaign</AlertDialogCancel>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               disabled={cancelMutation.isPending}
               onClick={() => row && cancelMutation.mutate(row.id)}
             >
-              Cancel campaign
+              {cancelCopy.action}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1405,7 +1906,7 @@ export const OutreachDetailsDrawer = ({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this draft?</AlertDialogTitle>
             <AlertDialogDescription>
-              This deletes the saved campaign. This can not be undone.
+              {`This deletes the saved ${DRAFT_DELETE_NOUN[draftChannel]}. This can't be undone.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1418,6 +1919,10 @@ export const OutreachDetailsDrawer = ({
                 deleteDraftMutation.mutate({
                   rowId: row.id,
                   channel: draftChannel,
+                  outreachType: row.outreachType ?? '',
+                  name: row.name ?? null,
+                  listId: row.voterFileFilterId ?? null,
+                  recipientCount: row.plannedRecipientCount ?? null,
                 })
               }
             >
@@ -1465,6 +1970,7 @@ export const OutreachDetailsDrawer = ({
         onOpenChange={setMarkCampaignDoneOpen}
         pending={campaignLifecycle.pendingAction === 'complete'}
         onConfirm={markCampaignDone}
+        isServe={isServe}
       />
     </>
   )

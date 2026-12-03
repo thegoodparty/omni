@@ -1,8 +1,24 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { UserSection } from './UserSection'
 import { UserProvider } from '../context/UserContext'
-import { UserRole, type User } from '@goodparty_org/sdk'
+import { UserRole, type User } from '@/shared/gpApi'
+
+// Loads its own state through server actions; covered by its own test.
+vi.mock('./PublicProfileCard', () => ({
+  PublicProfileCard: () => <div>Public profile card</div>,
+}))
+
+vi.mock('@/components/ProtectedContent', () => ({
+  ProtectedContent: ({ children }: { children: React.ReactNode }) => (
+    <>{children}</>
+  ),
+}))
+
+// Calls a server action; covered by its own test.
+vi.mock('./ChangeEmailDialog', () => ({
+  ChangeEmailDialog: () => <button>Change</button>,
+}))
 
 const mockUser: User = {
   id: 123,
@@ -86,6 +102,34 @@ describe('UserSection', () => {
       'href',
       'https://app.amplitude.com/analytics/goodparty/users?property=user_id&search=123&searchType=search'
     )
+  })
+
+  it('links the Stripe customer to the test dashboard outside prod', () => {
+    renderWithUser({ ...mockUser, metaData: { customerId: 'cus_123' } })
+
+    expect(screen.getByRole('link', { name: 'cus_123' })).toHaveAttribute(
+      'href',
+      'https://dashboard.stripe.com/test/customers/cus_123'
+    )
+  })
+
+  it('links the Stripe customer to the live dashboard in prod', () => {
+    render(
+      <UserProvider user={{ ...mockUser, metaData: { customerId: 'cus_9' } }}>
+        <UserSection isPro={false} stripeLivemode />
+      </UserProvider>
+    )
+
+    expect(screen.getByRole('link', { name: 'cus_9' })).toHaveAttribute(
+      'href',
+      'https://dashboard.stripe.com/customers/cus_9'
+    )
+  })
+
+  it('says when the user has no Stripe customer', () => {
+    renderWithUser(mockUser)
+
+    expect(screen.getByText('No Stripe customer')).toBeInTheDocument()
   })
 
   it('shows Disabled for text notifications when false', () => {

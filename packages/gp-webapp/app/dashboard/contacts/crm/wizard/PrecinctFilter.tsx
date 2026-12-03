@@ -60,6 +60,13 @@ interface PrecinctFilterProps {
   // (uppercase muted, not the wizard's sentence-case near-black), and this
   // group sits directly above sixteen of them. Defaults to the wizard's.
   labelClassName?: string
+  isServe?: boolean
+}
+
+const PRECINCT_HELP = {
+  win: 'Precincts are election districts set by the county. They don’t always follow city lines, so a precinct named for a city can leave out voters whose mailing address is in that city.',
+  serve:
+    'Precincts are districts set by the county. They don’t always follow city lines, so a precinct named for a city can leave out constituents whose mailing address is in that city.',
 }
 
 export default function PrecinctFilter({
@@ -70,6 +77,7 @@ export default function PrecinctFilter({
   isError,
   onRetry,
   labelClassName = FILTER_GROUP_LABEL_CLASSNAME,
+  isServe = false,
 }: PrecinctFilterProps) {
   const [sheetOpen, setSheetOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -198,6 +206,9 @@ export default function PrecinctFilter({
   return (
     <div className="space-y-2">
       <span className={labelClassName}>Precinct</span>
+      <p className="text-sm text-muted-foreground">
+        {isServe ? PRECINCT_HELP.serve : PRECINCT_HELP.win}
+      </p>
 
       <ToggleGroup
         type="multiple"

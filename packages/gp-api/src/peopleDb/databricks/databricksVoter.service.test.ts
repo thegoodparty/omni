@@ -14,6 +14,7 @@ import {
 } from '../schemas/people.schema'
 import { filtersSchema, type FilterData } from '../schemas/filters.schema'
 import { DatabricksVoterService } from './databricksVoter.service'
+import { buildVoterSelectSql } from '../voter.select'
 import type { DbxDistrict } from './databricksVoterSql.util'
 import {
   PeopleDbxStatementClient,
@@ -63,7 +64,9 @@ describe('DatabricksVoterService', () => {
     it('scopes a normal district on its L2 column, not the junction', async () => {
       stubDistrict('US_Congressional_District', '29')
 
-      const district = await service.resolveDistrict(DISTRICT_ID)
+      const district = await service.resolveDistrict(DISTRICT_ID, {
+        base: 'voters',
+      })
 
       expect(district.districtType).toBe('US_Congressional_District')
       expect(district.districtName).toBe('29')
@@ -76,7 +79,9 @@ describe('DatabricksVoterService', () => {
     it('takes the voter-only path for a State district named for its state', async () => {
       stubDistrict('State', 'CA', STATE_DISTRICT_ID)
 
-      const district = await service.resolveDistrict(STATE_DISTRICT_ID)
+      const district = await service.resolveDistrict(STATE_DISTRICT_ID, {
+        base: 'voters',
+      })
 
       expect(district.useVoterOnlyPath).toBe(true)
       // Nothing is interpolated on this path, so there is no column to check --
@@ -87,7 +92,9 @@ describe('DatabricksVoterService', () => {
     it('keeps the district predicate for a State district named otherwise', async () => {
       stubDistrict('State', 'Statewide')
 
-      const district = await service.resolveDistrict(DISTRICT_ID)
+      const district = await service.resolveDistrict(DISTRICT_ID, {
+        base: 'voters',
+      })
 
       expect(district.useVoterOnlyPath).toBe(false)
     })
@@ -97,17 +104,76 @@ describe('DatabricksVoterService', () => {
         new NotFoundException(`District not found for id=${DISTRICT_ID}`),
       )
 
-      await expect(service.resolveDistrict(DISTRICT_ID)).rejects.toThrow(
-        NotFoundException,
-      )
+      await expect(
+        service.resolveDistrict(DISTRICT_ID, { base: 'voters' }),
+      ).rejects.toThrow(NotFoundException)
       expect(query).not.toHaveBeenCalled()
+    })
+
+    it('attaches the table for the dataset it was asked for', async () => {
+      stubDistrict('US_Congressional_District', '29')
+
+      const district = await service.resolveDistrict(DISTRICT_ID, {
+        base: 'constituents',
+      })
+
+      expect(district.dataset).toEqual({ base: 'constituents' })
+      expect(district.table).toBe(
+        'goodparty_data_catalog.mart_gp_api.gp_api_constituents',
+      )
+    })
+
+    // The cache is per process and districts are shared across orgs, so a
+    // cached district must never carry the previous caller's table.
+    it('never hands one dataset the cached table of another', async () => {
+      stubDistrict('US_Congressional_District', '29')
+
+      const constituents = await service.resolveDistrict(DISTRICT_ID, {
+        base: 'constituents',
+      })
+      const voters = await service.resolveDistrict(DISTRICT_ID, {
+        base: 'voters',
+      })
+
+      expect(findDistrictById).toHaveBeenCalledTimes(1)
+      expect(constituents.table).toBe(
+        'goodparty_data_catalog.mart_gp_api.gp_api_constituents',
+      )
+      expect(voters.table).toBe(
+        'goodparty_data_catalog.mart_gp_api.gp_api_voters',
+      )
+    })
+
+    it('never hands one org the cached overlay join of another', async () => {
+      stubDistrict('US_Congressional_District', '29')
+
+      const orgA = await service.resolveDistrict(DISTRICT_ID, {
+        base: 'voters',
+        overlayOrgSlug: 'eo-a',
+        overlayDistrictId: DISTRICT_ID,
+      })
+      const orgB = await service.resolveDistrict(DISTRICT_ID, {
+        base: 'voters',
+        overlayOrgSlug: 'eo-b',
+      })
+      const plain = await service.resolveDistrict(DISTRICT_ID, {
+        base: 'voters',
+      })
+
+      expect(findDistrictById).toHaveBeenCalledTimes(1)
+      expect(orgA.table).toContain("organization_slug = 'eo-a')")
+      expect(orgB.table).toContain("organization_slug = 'eo-b' AND NOT is_new)")
+      expect(orgB.table).not.toContain('eo-a')
+      expect(plain.table).toBe(
+        'goodparty_data_catalog.mart_gp_api.gp_api_voters',
+      )
     })
 
     it('resolves a district once and reuses it', async () => {
       stubDistrict('US_Congressional_District', '29')
 
-      await service.resolveDistrict(DISTRICT_ID)
-      await service.resolveDistrict(DISTRICT_ID)
+      await service.resolveDistrict(DISTRICT_ID, { base: 'voters' })
+      await service.resolveDistrict(DISTRICT_ID, { base: 'voters' })
 
       expect(query).not.toHaveBeenCalled()
       expect(findDistrictById).toHaveBeenCalledTimes(1)
@@ -118,9 +184,9 @@ describe('DatabricksVoterService', () => {
     it('refuses a district type that is not a bare identifier', async () => {
       stubDistrict('Ward"; DROP TABLE voters --', '29')
 
-      await expect(service.resolveDistrict(DISTRICT_ID)).rejects.toThrow(
-        InternalServerErrorException,
-      )
+      await expect(
+        service.resolveDistrict(DISTRICT_ID, { base: 'voters' }),
+      ).rejects.toThrow(InternalServerErrorException)
     })
   })
 
@@ -137,6 +203,7 @@ describe('DatabricksVoterService', () => {
 
       const result = await service.getAggregates(
         aggregatesSchema.parse({ districtId: DISTRICT_ID }),
+        { base: 'voters' },
       )
 
       expect(result).toEqual({
@@ -154,6 +221,7 @@ describe('DatabricksVoterService', () => {
 
       const result = await service.getAggregates(
         aggregatesSchema.parse({ districtId: DISTRICT_ID }),
+        { base: 'voters' },
       )
 
       expect(result).toEqual({ count: 0, avgAge: null, avgIncome: null })
@@ -165,6 +233,7 @@ describe('DatabricksVoterService', () => {
       await expect(
         service.getAggregates(
           aggregatesSchema.parse({ districtId: DISTRICT_ID }),
+          { base: 'voters' },
         ),
       ).rejects.toThrow(GatewayTimeoutException)
     })
@@ -180,6 +249,7 @@ describe('DatabricksVoterService', () => {
       await expect(
         service.getAggregates(
           aggregatesSchema.parse({ districtId: DISTRICT_ID }),
+          { base: 'voters' },
         ),
       ).rejects.toThrow(BadGatewayException)
     })
@@ -192,7 +262,9 @@ describe('DatabricksVoterService', () => {
     it('codes both read failures so a client can show their message', async () => {
       query.mockRejectedValueOnce(new PeopleDbxTimeoutError(60_000))
       const timeout = await service
-        .getAggregates(aggregatesSchema.parse({ districtId: DISTRICT_ID }))
+        .getAggregates(aggregatesSchema.parse({ districtId: DISTRICT_ID }), {
+          base: 'voters',
+        })
         .catch((err: GatewayTimeoutException) => err.getResponse())
       expect(timeout).toMatchObject({
         errorCode: 'VOTER_QUERY_TIMEOUT',
@@ -203,7 +275,9 @@ describe('DatabricksVoterService', () => {
         new PeopleDbxUnavailableError('GET /statements returned 401: expired'),
       )
       const unreachable = await service
-        .getAggregates(aggregatesSchema.parse({ districtId: DISTRICT_ID }))
+        .getAggregates(aggregatesSchema.parse({ districtId: DISTRICT_ID }), {
+          base: 'voters',
+        })
         .catch((err: BadGatewayException) => err.getResponse())
       expect(unreachable).toMatchObject({
         errorCode: 'VOTER_DATA_UNREACHABLE',
@@ -217,6 +291,7 @@ describe('DatabricksVoterService', () => {
       await expect(
         service.getAggregates(
           aggregatesSchema.parse({ districtId: DISTRICT_ID }),
+          { base: 'voters' },
         ),
       ).rejects.toThrow(BadRequestException)
     })
@@ -227,6 +302,7 @@ describe('DatabricksVoterService', () => {
       await expect(
         service.getAggregates(
           aggregatesSchema.parse({ districtId: DISTRICT_ID }),
+          { base: 'voters' },
         ),
       ).rejects.toThrow('TABLE_OR_VIEW_NOT_FOUND')
     })
@@ -249,12 +325,14 @@ describe('DatabricksVoterService', () => {
           'robocall',
           'phoneBanking',
           'doorKnocking',
+          'email',
         ],
-        rows: [['999', '47.5', '82000.25', '777', '222', '555', '111']],
+        rows: [['999', '47.5', '82000.25', '777', '222', '555', '111', '333']],
       })
 
       const result = await service.getListDetailAggregates(
         aggregatesSchema.parse({ districtId: DISTRICT_ID }),
+        { base: 'voters' },
       )
 
       expect(query).toHaveBeenCalledOnce()
@@ -266,6 +344,7 @@ describe('DatabricksVoterService', () => {
         robocall: 222,
         phoneBanking: 555,
         doorKnocking: 111,
+        email: 333,
       })
     })
 
@@ -279,12 +358,14 @@ describe('DatabricksVoterService', () => {
           'robocall',
           'phoneBanking',
           'doorKnocking',
+          'email',
         ],
-        rows: [['0', null, null, '0', '0', '0', '0']],
+        rows: [['0', null, null, '0', '0', '0', '0', '0']],
       })
 
       const result = await service.getListDetailAggregates(
         aggregatesSchema.parse({ districtId: DISTRICT_ID }),
+        { base: 'voters' },
       )
 
       expect(result).toEqual({
@@ -295,7 +376,80 @@ describe('DatabricksVoterService', () => {
         robocall: 0,
         phoneBanking: 0,
         doorKnocking: 0,
+        email: 0,
       })
+    })
+
+    it('reads the new contacts among them when counted over the overlay', async () => {
+      query.mockResolvedValueOnce({
+        columns: [],
+        rows: [
+          [
+            '900',
+            '47.5',
+            '82000.25',
+            '700',
+            '200',
+            '500',
+            '100',
+            '30',
+            '14',
+            '9',
+            '1',
+            '10',
+            '0',
+            '12',
+          ],
+        ],
+      })
+
+      const result = await service.getListDetailAggregates(
+        aggregatesSchema.parse({ districtId: DISTRICT_ID }),
+        {
+          base: 'voters',
+          overlayOrgSlug: 'campaign-1',
+          overlayDistrictId: DISTRICT_ID,
+        },
+        { countNewContacts: true },
+      )
+
+      expect(query.mock.calls[0]?.[0].sql).toContain(
+        'COUNT_IF(coalesce(v.`ContactIsNew`, false)) AS new_count',
+      )
+      expect(result).toEqual({
+        count: 900,
+        avgAge: 47.5,
+        avgIncome: 82000.25,
+        sms: 700,
+        robocall: 200,
+        phoneBanking: 500,
+        doorKnocking: 100,
+        email: 30,
+        newContacts: {
+          count: 14,
+          sms: 9,
+          robocall: 1,
+          phoneBanking: 10,
+          doorKnocking: 0,
+          email: 12,
+        },
+      })
+    })
+
+    it('counts no new contacts without the overlay', async () => {
+      query.mockResolvedValueOnce({
+        columns: [],
+        rows: [['999', null, null, '7', '2', '5', '1', '0']],
+      })
+
+      const result = await service.getListDetailAggregates(
+        aggregatesSchema.parse({ districtId: DISTRICT_ID }),
+        { base: 'voters' },
+        { countNewContacts: true },
+      )
+
+      expect(query.mock.calls[0]?.[0].sql).not.toContain('new_count')
+      expect(result).not.toHaveProperty('newContacts')
     })
 
     // All-or-nothing now: there is no per-channel settling left to degrade to,
@@ -309,6 +463,7 @@ describe('DatabricksVoterService', () => {
       await expect(
         service.getListDetailAggregates(
           aggregatesSchema.parse({ districtId: DISTRICT_ID }),
+          { base: 'voters' },
         ),
       ).rejects.toThrow(BadGatewayException)
     })
@@ -327,6 +482,7 @@ describe('DatabricksVoterService', () => {
           districtId: DISTRICT_ID,
           savedFilterSets: [{ hasCellPhone: true }],
         }),
+        { base: 'voters' },
       )
 
       expect(result).toEqual({ count: 1234 })
@@ -362,6 +518,7 @@ describe('DatabricksVoterService', () => {
 
       const result = await service.findPeople(
         listPeopleSchema.parse({ districtId: DISTRICT_ID, resultsPerPage: 50 }),
+        { base: 'voters' },
       )
 
       expect(result.pagination).toEqual({
@@ -380,6 +537,7 @@ describe('DatabricksVoterService', () => {
 
       const result = await service.findPeople(
         listPeopleSchema.parse({ districtId: DISTRICT_ID, skipCount: true }),
+        { base: 'voters' },
       )
 
       expect(result.pagination.totalResults).toBe(0)
@@ -399,6 +557,7 @@ describe('DatabricksVoterService', () => {
           page: 9,
           resultsPerPage: 50,
         }),
+        { base: 'voters' },
       )
 
       expect(result.pagination.currentPage).toBe(9)
@@ -423,7 +582,9 @@ describe('DatabricksVoterService', () => {
         })
         .mockResolvedValueOnce({ columns: [], rows: [['750000']] })
 
-      expect(await service.findStats(DISTRICT_ID)).toBeNull()
+      expect(
+        await service.findStats(DISTRICT_ID, { base: 'voters' }),
+      ).toBeNull()
       expect(query).toHaveBeenCalledTimes(2)
     })
 
@@ -439,7 +600,7 @@ describe('DatabricksVoterService', () => {
         })
         .mockResolvedValueOnce({ columns: [], rows: [['750000.4']] })
 
-      const stats = await service.findStats(DISTRICT_ID)
+      const stats = await service.findStats(DISTRICT_ID, { base: 'voters' })
 
       expect(stats?.totalConstituents).toBe(100)
       expect(stats?.totalConstituentsWithCellPhone).toBe(40)
@@ -462,7 +623,7 @@ describe('DatabricksVoterService', () => {
         })
         .mockResolvedValueOnce({ columns: [], rows: [['123456.7']] })
 
-      const stats = await service.findStats(DISTRICT_ID)
+      const stats = await service.findStats(DISTRICT_ID, { base: 'voters' })
 
       expect(stats?.districtPopulation).toBe(123457)
     })
@@ -479,7 +640,7 @@ describe('DatabricksVoterService', () => {
         })
         .mockResolvedValueOnce({ columns: [], rows: [] })
 
-      const stats = await service.findStats(DISTRICT_ID)
+      const stats = await service.findStats(DISTRICT_ID, { base: 'voters' })
 
       expect(stats).not.toBeNull()
       expect(stats?.totalConstituents).toBe(100)
@@ -498,7 +659,7 @@ describe('DatabricksVoterService', () => {
         })
         .mockResolvedValueOnce({ columns: [], rows: [[null]] })
 
-      const stats = await service.findStats(DISTRICT_ID)
+      const stats = await service.findStats(DISTRICT_ID, { base: 'voters' })
 
       expect(stats?.districtPopulation).toBeNull()
     })
@@ -516,7 +677,7 @@ describe('DatabricksVoterService', () => {
         })
         .mockRejectedValueOnce(new Error('census warehouse timeout'))
 
-      const stats = await service.findStats(DISTRICT_ID)
+      const stats = await service.findStats(DISTRICT_ID, { base: 'voters' })
 
       expect(stats).not.toBeNull()
       expect(stats?.totalConstituents).toBe(100)
@@ -538,7 +699,7 @@ describe('DatabricksVoterService', () => {
           new PeopleDbxUnavailableError('other side closed'),
         )
 
-      const stats = await service.findStats(DISTRICT_ID)
+      const stats = await service.findStats(DISTRICT_ID, { base: 'voters' })
 
       expect(stats?.districtPopulation).toBeNull()
       expect(logger.error).not.toHaveBeenCalled()
@@ -558,9 +719,9 @@ describe('DatabricksVoterService', () => {
         )
         .mockResolvedValueOnce({ columns: [], rows: [] })
 
-      await expect(service.findStats(DISTRICT_ID)).rejects.toThrow(
-        BadGatewayException,
-      )
+      await expect(
+        service.findStats(DISTRICT_ID, { base: 'voters' }),
+      ).rejects.toThrow(BadGatewayException)
       expect(logger.error).toHaveBeenCalled()
     })
   })
@@ -599,10 +760,195 @@ describe('DatabricksVoterService', () => {
 
       const people = await service.samplePeople(
         samplePeopleSchema.parse({ districtId: DISTRICT_ID, size: 1 }),
+        { base: 'voters' },
       )
 
       expect(people).toHaveLength(1)
       expect(query).toHaveBeenCalledTimes(3)
+    })
+
+    const sampleWithin = (seedKey?: string) =>
+      samplePeopleSchema.parse({
+        districtId: DISTRICT_ID,
+        size: 2,
+        filters: { hasCellPhone: true, homeowner: { in: ['No'] } },
+        ...(seedKey && { seedKey }),
+      })
+
+    it('sizes a draw within an audience by counting that audience', async () => {
+      stubDistrict('US_Congressional_District', '29')
+      query
+        .mockResolvedValueOnce({ columns: [], rows: [['60']] })
+        .mockResolvedValueOnce({
+          columns: [],
+          rows: [
+            personRow('11111111-1111-4111-8111-111111111111'),
+            personRow('22222222-2222-4222-8222-222222222222'),
+          ],
+        })
+
+      const people = await service.samplePeople(sampleWithin('proposal-1'), {
+        base: 'voters',
+      })
+
+      expect(people).toHaveLength(2)
+      // No district stats: the count is the audience's, not the district's.
+      expect(query).toHaveBeenCalledTimes(2)
+      const [countSql = '', drawSql = ''] = query.mock.calls.map(
+        ([statement]) => (statement as { sql: string }).sql,
+      )
+      expect(countSql).toContain('COUNT(*)')
+      expect(countSql).toContain('Homeowner_Probability_Model')
+      expect(drawSql).toContain('Homeowner_Probability_Model')
+      expect(drawSql).toContain('pmod(xxhash64')
+      // An audience carries its own reachability; nothing is forced on top.
+      expect(
+        drawSql.match(/VoterTelephones_CellPhoneFormatted` IS NOT NULL/g),
+      ).toHaveLength(1)
+    })
+
+    const twoPeople = {
+      columns: [],
+      rows: [
+        personRow('11111111-1111-4111-8111-111111111111'),
+        personRow('22222222-2222-4222-8222-222222222222'),
+      ],
+    }
+    const onePerson = { columns: [], rows: twoPeople.rows.slice(0, 1) }
+    const drawCalls = () =>
+      query.mock.calls.slice(1).map(
+        ([statement]) =>
+          statement as {
+            sql: string
+            params: { name: string; value: string | null; type: string }[]
+          },
+      )
+    const intParams = (draw: {
+      params: { value: string | null; type: string }[]
+    }) =>
+      draw.params.filter((param) => param.type === 'INT').map((p) => p.value)
+
+    it('takes the same draw again for the same seed key', async () => {
+      const seedOf = async (seedKey: string) => {
+        stubDistrict('US_Congressional_District', '29')
+        query
+          .mockResolvedValueOnce({ columns: [], rows: [['60']] })
+          .mockResolvedValueOnce(twoPeople)
+        await service.samplePeople(sampleWithin(seedKey), { base: 'voters' })
+        const draw = query.mock.calls.at(-1)?.[0] as {
+          params: { value: string | null; type: string }[]
+        }
+        return draw.params.filter((param) => param.type === 'INT')[0]?.value
+      }
+
+      const first = await seedOf('proposal-1')
+      expect(await seedOf('proposal-1')).toBe(first)
+      expect(await seedOf('proposal-2')).not.toBe(first)
+    })
+
+    it('orders the slice by the seed it was cut with', async () => {
+      stubDistrict('US_Congressional_District', '29')
+      query
+        .mockResolvedValueOnce({ columns: [], rows: [['60']] })
+        .mockResolvedValueOnce(twoPeople)
+
+      await service.samplePeople(sampleWithin('proposal-1'), { base: 'voters' })
+
+      const [draw] = drawCalls()
+      const [seed, divisor, size] = intParams(draw!)
+      expect(divisor).toBe('10')
+      expect(size).toBe('2')
+      const seedParam = draw!.params.find((param) => param.value === seed)
+      expect(draw!.sql).toContain(
+        `ORDER BY xxhash64(v.\`id\`, :${seedParam!.name}), v.\`id\``,
+      )
+    })
+
+    it('orders a weighted draw by its weights, inside the same slice', async () => {
+      stubDistrict('US_Congressional_District', '29')
+      query
+        .mockResolvedValueOnce({ columns: [], rows: [['60']] })
+        .mockResolvedValueOnce(twoPeople)
+
+      await service.samplePeople(
+        samplePeopleSchema.parse({
+          ...sampleWithin('proposal-1'),
+          weights: {
+            age: { '65plus': 2 },
+            gender: {},
+            tract: {},
+            race: {},
+            minWeight: 0.5,
+            maxWeight: 2,
+          },
+        }),
+        { base: 'voters' },
+      )
+
+      const [draw] = drawCalls()
+      expect(intParams(draw!)[1]).toBe('10')
+      expect(draw!.sql).toContain('ORDER BY -ln((pmod(xxhash64(v.`id`')
+      expect(draw!.sql).toContain("THEN '65plus'")
+    })
+
+    it('orders the whole pool when it is too small to slice', async () => {
+      stubDistrict('US_Congressional_District', '29')
+      query
+        .mockResolvedValueOnce({ columns: [], rows: [['10']] })
+        .mockResolvedValueOnce(twoPeople)
+
+      const people = await service.samplePeople(sampleWithin('proposal-1'), {
+        base: 'voters',
+      })
+
+      expect(people).toHaveLength(2)
+      const [draw] = drawCalls()
+      expect(draw!.sql).not.toContain('pmod')
+      expect(draw!.sql).toContain('ORDER BY xxhash64')
+    })
+
+    it('widens a slice that came back short instead of returning it', async () => {
+      stubDistrict('US_Congressional_District', '29')
+      query
+        .mockResolvedValueOnce({ columns: [], rows: [['60']] })
+        .mockResolvedValueOnce(onePerson)
+        .mockResolvedValueOnce(twoPeople)
+
+      const people = await service.samplePeople(sampleWithin('proposal-1'), {
+        base: 'voters',
+      })
+
+      expect(people).toHaveLength(2)
+      const draws = drawCalls()
+      expect(draws).toHaveLength(2)
+      expect(intParams(draws[0]!)[1]).toBe('10')
+      expect(intParams(draws[1]!)[1]).toBe('5')
+      expect(intParams(draws[1]!)[0]).toBe(intParams(draws[0]!)[0])
+    })
+
+    it('falls back to the whole pool, then refuses a short sample', async () => {
+      stubDistrict('US_Congressional_District', '29')
+      query
+        .mockResolvedValueOnce({ columns: [], rows: [['60']] })
+        .mockResolvedValue(onePerson)
+
+      await expect(
+        service.samplePeople(sampleWithin('proposal-1'), { base: 'voters' }),
+      ).rejects.toThrow('Not enough non-excluded constituents 1')
+
+      const draws = drawCalls()
+      expect(draws).toHaveLength(3)
+      expect(draws[1]!.sql).toContain('pmod')
+      expect(draws[2]!.sql).not.toContain('pmod')
+    })
+
+    it('still refuses an audience smaller than the draw', async () => {
+      stubDistrict('US_Congressional_District', '29')
+      query.mockResolvedValueOnce({ columns: [], rows: [['1']] })
+
+      await expect(
+        service.samplePeople(sampleWithin('proposal-1'), { base: 'voters' }),
+      ).rejects.toThrow('Not enough non-excluded constituents 1')
     })
   })
 
@@ -617,19 +963,69 @@ describe('DatabricksVoterService', () => {
         rows: [['voter-1', 'CA']],
       })
 
-      const person = await service.findPerson('voter-1', DISTRICT_ID)
+      const person = await service.findPerson('voter-1', DISTRICT_ID, {
+        base: 'voters',
+      })
 
       expect(person.id).toBe('voter-1')
     })
+
+    // buildPersonSql trails the named columns with L2's early/absentee flag.
+    it('marks the person voted when L2 reports an early or absentee vote', async () => {
+      const { columnNames } = buildVoterSelectSql()
+      const row: Array<string | null> = columnNames.map(() => null)
+      row[0] = 'voter-1'
+      query.mockResolvedValueOnce({ columns: [], rows: [[...row, 'true']] })
+
+      const person = await service.findPerson('voter-1', DISTRICT_ID, {
+        base: 'voters',
+      })
+
+      expect(person.voted).toBe(true)
+    })
+
+    it('leaves voted off when L2 has not reported the person', async () => {
+      const { columnNames } = buildVoterSelectSql()
+      const row: Array<string | null> = columnNames.map(() => null)
+      row[0] = 'voter-1'
+      query.mockResolvedValueOnce({ columns: [], rows: [[...row, 'false']] })
+
+      const person = await service.findPerson('voter-1', DISTRICT_ID, {
+        base: 'voters',
+      })
+
+      expect(person).not.toHaveProperty('voted')
+    })
+
+    it.each([
+      ['true', 'Yes'],
+      ['false', 'No'],
+      [null, null],
+    ])(
+      'reads registeredVoter %s from the projected column as %s',
+      async (registered, expected) => {
+        const { columnNames } = buildVoterSelectSql()
+        const row: Array<string | null> = columnNames.map(() => null)
+        row[0] = 'voter-1'
+        row[columnNames.indexOf('Registered_Voter')] = registered
+        query.mockResolvedValueOnce({ columns: [], rows: [[...row, 'false']] })
+
+        const person = await service.findPerson('voter-1', DISTRICT_ID, {
+          base: 'voters',
+        })
+
+        expect(person.registeredVoter).toBe(expected)
+      },
+    )
 
     // The webapp shows different copy for these two, so the distinction has to
     // survive the move to Databricks.
     it('says not-in-district when the district is scoped', async () => {
       query.mockResolvedValueOnce({ columns: [], rows: [] })
 
-      await expect(service.findPerson('voter-1', DISTRICT_ID)).rejects.toThrow(
-        'Person not found in district',
-      )
+      await expect(
+        service.findPerson('voter-1', DISTRICT_ID, { base: 'voters' }),
+      ).rejects.toThrow('Person not found in district')
     })
   })
 
@@ -639,7 +1035,7 @@ describe('DatabricksVoterService', () => {
       query.mockResolvedValueOnce({ columns: [], rows: [] })
 
       await expect(
-        service.findPerson('voter-1', STATE_DISTRICT_ID),
+        service.findPerson('voter-1', STATE_DISTRICT_ID, { base: 'voters' }),
       ).rejects.toThrow('Person with ID voter-1 not found')
     })
   })
@@ -651,6 +1047,8 @@ describe('DatabricksVoterService', () => {
       districtType: 'US_Congressional_District',
       districtName: '29',
       useVoterOnlyPath: false,
+      dataset: { base: 'voters' },
+      table: 'goodparty_data_catalog.mart_gp_api.gp_api_voters',
     }
     const noFilters = (): FilterData => filtersSchema.parse({})
 
@@ -697,6 +1095,142 @@ describe('DatabricksVoterService', () => {
       const result = await service.rankPrecincts(DISTRICT, noFilters())
 
       expect(result).toEqual({ precincts: [], totalVoters: 0 })
+    })
+  })
+
+  describe('findDistrictCells', () => {
+    it('reads the district row and its people by cell', async () => {
+      stubDistrict('City_Ward', 'WARD 1')
+      query
+        .mockResolvedValueOnce({
+          columns: [],
+          rows: [Array.from({ length: 34 }, () => '100')],
+        })
+        .mockResolvedValueOnce({
+          columns: [],
+          rows: [['65plus', 'female', '53017950100', 'black', '40']],
+        })
+        .mockResolvedValueOnce({
+          columns: [],
+          rows: [['53017950100', '1200']],
+        })
+
+      const result = await service.findDistrictCells(DISTRICT_ID, {
+        base: 'voters',
+      })
+
+      expect(result.tractAdults).toEqual(new Map([['53017950100', 1200]]))
+
+      expect(query.mock.calls[1]?.[0].sql).toContain('count(*) AS people')
+      expect(result.district?.totalPopulation).toBe(100)
+      expect(result.cells).toEqual([
+        {
+          ageBand: '65plus',
+          gender: 'female',
+          tract: '53017950100',
+          race: 'black',
+          count: 40,
+        },
+      ])
+      expect(logger.error).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('findDistrictCells without tract adults', () => {
+    it('keeps the district and its people when the tract read fails', async () => {
+      stubDistrict('City_Ward', 'WARD 1')
+      query
+        .mockResolvedValueOnce({
+          columns: [],
+          rows: [Array.from({ length: 34 }, () => '100')],
+        })
+        .mockResolvedValueOnce({
+          columns: [],
+          rows: [['65plus', 'female', '53017950100', 'black', '40']],
+        })
+        .mockRejectedValueOnce(new Error('warehouse timeout'))
+
+      const result = await service.findDistrictCells(DISTRICT_ID, {
+        base: 'voters',
+      })
+
+      expect(result.tractAdults).toEqual(new Map())
+      expect(result.cells).toHaveLength(1)
+      expect(logger.warn).toHaveBeenCalledOnce()
+    })
+  })
+
+  describe('findAnswerCells', () => {
+    const PERSON_ID = '0190a1b2-0000-7000-8000-00000000000a'
+
+    it('sums the answers by cell', async () => {
+      stubDistrict('City_Ward', 'WARD 1')
+      query.mockResolvedValueOnce({
+        columns: [],
+        rows: [['35to44', null, null, 'white', '1.5', '2']],
+      })
+
+      const cells = await service.findAnswerCells(
+        DISTRICT_ID,
+        { base: 'voters' },
+        [{ personId: PERSON_ID, yes: 1 }],
+      )
+
+      expect(query.mock.calls[0]?.[0].sql).toContain(PERSON_ID)
+      expect(cells).toEqual([
+        {
+          ageBand: '35to44',
+          gender: null,
+          tract: null,
+          race: 'white',
+          yes: 1.5,
+          count: 2,
+        },
+      ])
+    })
+
+    it('reads nothing when nobody has answered', async () => {
+      expect(
+        await service.findAnswerCells(DISTRICT_ID, { base: 'voters' }, []),
+      ).toEqual([])
+      expect(query).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('walkableAreaRows', () => {
+    it('reads each picked door with its residents, one row per door', async () => {
+      stubDistrict('City', 'SPRINGFIELD')
+      const a = '11111111-1111-4111-8111-111111111111'
+      const b = '22222222-2222-4222-8222-222222222222'
+      query.mockResolvedValueOnce({
+        columns: ['lat', 'lng', 'personIds'],
+        rows: [['39.78', '-89.65', `${a},${b}`]],
+      })
+
+      const rows = await service.walkableAreaRows(
+        {
+          districtId: DISTRICT_ID,
+          filters: filtersSchema.parse({}),
+          households: 40,
+          tract: '17167000100',
+        } as never,
+        { base: 'voters' },
+      )
+
+      expect(rows).toEqual([
+        {
+          lat: 39.78,
+          lng: -89.65,
+          personIds: [a, b],
+        },
+      ])
+      const [statement] = query.mock.calls[0] as [
+        { sql: string; params: Array<{ value: string | null }> },
+      ]
+      expect(statement.sql).toContain('WITH points AS')
+      expect(statement.params.map((p) => p.value)).toEqual(
+        expect.arrayContaining(['40', '17167000100']),
+      )
     })
   })
 })

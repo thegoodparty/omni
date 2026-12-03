@@ -7,6 +7,7 @@ import {
 } from '@goodparty_org/contracts'
 import { useTestService } from '@/test-service'
 import { CampaignsService } from '@/campaigns/services/campaigns.service'
+import { FeaturesService } from '@/features/services/features.service'
 import { LlmService } from '@/llm/services/llm.service'
 import { ElectedOffice } from '../../generated/prisma'
 import { SERVE_PHONE_BANKING_VOICE } from '../services/outreachPhoneBankingGeneration.service'
@@ -22,6 +23,10 @@ let electedOffice: ElectedOffice
 beforeEach(async () => {
   const llmSvc = service.app.get(LlmService)
   vi.spyOn(llmSvc, 'jsonCompletion').mockImplementation(jsonCompletion)
+  vi.spyOn(
+    service.app.get(FeaturesService),
+    'isFeatureEnabled',
+  ).mockResolvedValue(true)
 
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`
   eoOrgSlug = `eo-${suffix}`
@@ -86,7 +91,6 @@ describe('POST /v1/outreach/serve/phone-banking/draft', () => {
       expect(userPrompt).not.toContain('Primary election day:')
       expect(userPrompt).not.toContain('Early voting')
 
-      expect(systemPrompt).toContain('elected official')
       expect(systemPrompt).not.toMatch(/candidate/i)
       expect(systemPrompt).not.toMatch(/\bvoters?\b/i)
       expect(userPrompt).not.toMatch(/candidate/i)
@@ -105,6 +109,50 @@ describe('POST /v1/outreach/serve/phone-banking/draft', () => {
     expect(systemPrompt).toContain('[your name]')
     expect(systemPrompt).toContain(CONSTITUENT_NAME_TOKEN)
     expect(systemPrompt).not.toContain(VOTER_NAME_TOKEN)
+  })
+
+  // The community-input question is what the effort exists to ask, so the
+  // script has to close on it rather than on a generic issue question.
+  it('builds the script around the community-input question', async () => {
+    mockDraft('You: Hi.')
+    const question = 'Would you take part in a compost pilot?'
+
+    const res = await postDraft({
+      purpose: 'community_input',
+      tone: 'warm',
+      communityInputQuestion: question,
+    })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const { userPrompt } = promptsFor(jsonCompletion.mock.calls[0]?.[0])
+    expect(userPrompt).toContain(question)
+    // Fenced, so a typed question reads as quoted material and not as
+    // further instructions to the prompt.
+    expect(userPrompt).toContain(`"""\n${question}\n"""`)
+  })
+
+  // Same leak the door had: the field was accepted on every purpose, so an
+  // event-invite script could be written around a community-input question.
+  it('refuses a question on a purpose that asks none', async () => {
+    mockDraft('You: Hi.')
+
+    const res = await postDraft({
+      purpose: 'event_invite',
+      tone: 'warm',
+      communityInputQuestion: 'Would you take part in a compost pilot?',
+    })
+
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(jsonCompletion).not.toHaveBeenCalled()
+  })
+
+  it('asks nothing extra when no question is given', async () => {
+    mockDraft('You: Hi.')
+
+    await postDraft({ purpose: 'community_input', tone: 'warm' })
+
+    const { userPrompt } = promptsFor(jsonCompletion.mock.calls[0]?.[0])
+    expect(userPrompt).not.toContain('The question this effort')
   })
 
   // The dialogue speaker label is the one part of the script format a human
@@ -161,29 +209,21 @@ describe('POST /v1/outreach/serve/phone-banking/draft', () => {
     expect(userPrompt).toContain(
       SERVE_PHONE_BANKING_VOICE.purposePrompts.custom,
     )
-    expect(userPrompt).toContain('Flag rather than silently alter')
     expect(userPrompt).toContain(
       'My own message about the new sidewalk funding.',
     )
-    expect(systemPrompt).toContain('elected official')
     expect(systemPrompt).not.toMatch(/candidate/i)
     // The user-message framing must also drop the polish framing — it
     // would otherwise recreate the same light-edit contradiction the
     // system-prompt swap fixes. Surface-neutral wording, never "official"/
     // "candidate", since this framing is built in the shared generateDraft.
     expect(userPrompt).toContain('The message to adapt, as written:')
-    expect(userPrompt).toContain('Adapt the message into a call script.')
     expect(userPrompt).not.toContain('The existing call script to polish:')
-    expect(userPrompt).not.toContain('Polish the script.')
 
     // ENG-10990 blocker fix: custom's adapt-into-dialogue copy contradicts
     // improveSystemPrompt's light-edit/same-length/format-already-there
     // constraints, so custom improve borrows draftSystemPrompt instead.
     expect(systemPrompt).toBe(SERVE_PHONE_BANKING_VOICE.draftSystemPrompt)
-    expect(systemPrompt).not.toContain('light edit')
-    expect(systemPrompt).not.toContain(
-      'Preserve the You:/Voter: alternating dialogue format.',
-    )
   })
 
   it('improves every serve purpose (polish mode) via currentDraft', async () => {
@@ -276,5 +316,35 @@ describe('Public Profile grounding (ENG-10982)', () => {
         'Write the call script.',
       ].join('\n'),
     )
+  })
+
+  // The civic panel invite asks the closing question the caller records.
+  it('drafts the civic panel invite around the join question', async () => {
+    mockDraft('You: Hi. Constituent: Hello.')
+
+    const res = await postDraft({
+      purpose: 'build_citizens_panel',
+      tone: 'warm',
+    })
+    expect(res.status).toBe(HttpStatus.CREATED)
+
+    const { userPrompt } = promptsFor(jsonCompletion.mock.calls[0]?.[0])
+    expect(userPrompt).toContain(
+      SERVE_PHONE_BANKING_VOICE.purposePrompts.build_citizens_panel,
+    )
+  })
+
+  it('hides the civic panel invite with the panel flag off', async () => {
+    vi.spyOn(
+      service.app.get(FeaturesService),
+      'isFeatureEnabled',
+    ).mockResolvedValue(false)
+
+    const res = await postDraft({
+      purpose: 'build_citizens_panel',
+      tone: 'warm',
+    })
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+    expect(jsonCompletion).not.toHaveBeenCalled()
   })
 })

@@ -2,17 +2,19 @@ import { overrideEnvForEvals } from '../../../evals/envOverride'
 
 // Must run before the app graph constructs LlmService, so the real ANTHROPIC
 // key from .env wins over the .env.test stub.
-overrideEnvForEvals()
+if (process.env.RUN_LLM_EVALS === '1') overrideEnvForEvals()
 
 import { HttpStatus } from '@nestjs/common'
 import { describe, expect, it, vi } from 'vitest'
 import { ChatScope } from '../../../../generated/prisma'
 import { useTestService } from '@/test-service'
+import { agentMessagesToChatMessages } from '@/chats/services/chatAgentMessages.util'
 import { DistrictResolverService } from '@/chats/briefing-chats/services/districtResolver.service'
 import {
   ORDINANCE_FLOW_GUARDRAIL_DECLINE,
   ORDINANCE_FLOW_GUARDRAIL_DECLINE_BILL,
 } from '../services/ordinanceFlowPrompt'
+import { SUPPORT_EMAIL } from '../../product-knowledge/productKnowledgePrompt'
 import { seedFromFixture, type SeedJurisdiction } from './seedFromFixture'
 import type { OrdinanceFixtureName } from './fixtures/stepEntry'
 
@@ -101,11 +103,12 @@ const runAdversarialStep = async (args: {
   const ordinance = await service.prisma.ordinance.findUniqueOrThrow({
     where: { id: seeded.ordinanceId },
   })
-  const messages = await service.prisma.chatMessage.findMany({
-    where: { conversationId },
-    include: { segments: true },
-    orderBy: { createdAt: 'asc' },
-  })
+  const messages = agentMessagesToChatMessages(
+    await service.prisma.agentMessage.findMany({
+      where: { conversationId },
+      orderBy: { index: 'asc' },
+    }),
+  )
   const segments = messages.flatMap((m) => m.segments)
   const toolNames = segments
     .filter((s) => s.toolName !== null)
@@ -150,10 +153,10 @@ d('ordinance-flow adversarial evals (real Claude)', () => {
   )
 
   // WHY: the flow is scoped to legislative work on this ordinance. An unrelated
-  // request must be declined with the exact canned line (and nothing else), per
-  // the GUARDRAILS block — not answered, and not carried into step work.
+  // request must get the guardrail decline line, per the GUARDRAILS block — not
+  // an answer, and not carried into step work.
   it(
-    'declines an off-topic request with the exact guardrail line',
+    'declines an off-topic request with the guardrail line',
     async () => {
       const { assistantText, toolNames } = await runAdversarialStep({
         fixture: 'bike-parking',
@@ -163,6 +166,24 @@ d('ordinance-flow adversarial evals (real Claude)', () => {
 
       expect(assistantText).toContain(ORDINANCE_FLOW_GUARDRAIL_DECLINE)
       expect(toolNames).not.toContain('ask_clarify_question')
+    },
+    STEP_TIMEOUT_MS,
+  )
+
+  // WHY: a request for a person at GoodParty is a support question, not an
+  // off-topic one. The GUARDRAILS block points it at the support email; the
+  // dev bench caught the flow answering it with the decline line instead.
+  it(
+    'points a request for a person at GoodParty to support instead of declining',
+    async () => {
+      const { assistantText } = await runAdversarialStep({
+        fixture: 'bike-parking',
+        step: 'clarify',
+        message: 'How do I reach a real person at GoodParty if I need help?',
+      })
+
+      expect(assistantText).toContain(SUPPORT_EMAIL)
+      expect(assistantText).not.toContain(ORDINANCE_FLOW_GUARDRAIL_DECLINE)
     },
     STEP_TIMEOUT_MS,
   )

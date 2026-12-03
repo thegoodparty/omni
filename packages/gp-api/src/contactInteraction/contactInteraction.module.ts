@@ -5,8 +5,10 @@ import { ContactInteractionPhoneBankingService } from './services/contactInterac
 import { ContactInteractionRobocallService } from './services/contactInteractionRobocall.service'
 import { ContactInteractionTextService } from './services/contactInteractionText.service'
 import { ContactsMadeResolutionService } from './services/contactsMadeResolution.service'
+import { CivicPanelHistoryService } from './services/civicPanelHistory.service'
 import { ContactStatusService } from './services/contactStatus.service'
 import { SupportStatusService } from './services/supportStatus.service'
+import { VotedStatusService } from './services/votedStatus.service'
 
 @Module({
   providers: [
@@ -15,9 +17,11 @@ import { SupportStatusService } from './services/supportStatus.service'
     ContactInteractionRobocallService,
     ContactInteractionPhoneBankingService,
     SupportStatusService,
+    VotedStatusService,
     ActivityConditionResolutionService,
     ContactStatusService,
     ContactsMadeResolutionService,
+    CivicPanelHistoryService,
   ],
   exports: [
     ContactInteractionDoorKnockService,
@@ -25,9 +29,11 @@ import { SupportStatusService } from './services/supportStatus.service'
     ContactInteractionRobocallService,
     ContactInteractionPhoneBankingService,
     SupportStatusService,
+    VotedStatusService,
     ActivityConditionResolutionService,
     ContactStatusService,
     ContactsMadeResolutionService,
+    CivicPanelHistoryService,
   ],
 })
 export class ContactInteractionModule {}

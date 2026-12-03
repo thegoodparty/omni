@@ -46,8 +46,8 @@ import {
   GP_DOMAIN_CONTACT,
 } from 'src/vendors/vercel/vercel.const'
 import Stripe from 'stripe'
-import { QueueProducerService } from '../../queue/producer/queueProducer.service'
-import { MessageGroup, QueueType } from '../../queue/queue.types'
+import { JobsService } from '@/jobs/jobs.service'
+import type { JobRun } from '@/jobs/jobs.registry'
 import { ForwardEmailDomainResponse } from '../../vendors/forwardEmail/forwardEmail.types'
 import { ForwardEmailService } from '../../vendors/forwardEmail/services/forwardEmail.service'
 import { AnalyticsService } from 'src/analytics/analytics.service'
@@ -59,6 +59,7 @@ import {
   hasSupportedTld,
   PatternedDomainCandidate,
   PatternedDomainSearchResult,
+  RegistrarOrderRejectedError,
   SUPPORTED_TLDS,
 } from '../domains.types'
 import { RegisterDomainSchema } from '../schemas/RegisterDomain.schema'
@@ -68,6 +69,7 @@ import {
 } from '../util/domainPatterns.util'
 import { parseIsoDateAsUTC } from '@/shared/util/date.util'
 import { sleep } from '@/shared/util/sleep.util'
+import { VENDOR_MODE } from '@/shared/util/appEnvironment.util'
 
 const MAX_PATTERN_CANDIDATES = 50
 
@@ -112,15 +114,45 @@ const DOMAIN_PURCHASE_IN_PROGRESS_MESSAGE =
   'Domain registration already in progress for this campaign'
 
 // Vercel's registrar buy is asynchronous: buySingleDomain 2xx means "order
-// accepted", not "domain bought" (completion is typically ~13s). Poll bound
-// keeps worst-case in-request wait under agent/ALB timeouts; on timeout the
-// domain goes inactive and a retry re-drives idempotently (boughtAt check).
+// accepted", not "domain bought" (completion is typically ~13s). The budget
+// keeps the in-request wait under agent/ALB timeouts; on timeout the domain
+// goes inactive and a retry of the same name re-drives it (see
+// findBoughtRetryPrice).
+//
+// Once the buy is accepted the money is spent, so a failed poll is not a
+// verdict on the order. On 2026-10-09 one nginx 502 on the first poll aborted
+// a purchase whose order completed seconds later; the retry then saw the name
+// as taken (by us) and the agent bought a second domain. On 2026-10-15 a
+// single poll hung for 320s before failing, which is why each poll carries
+// its own timeout.
 const REGISTRAR_ORDER_POLL_INTERVAL_MS = 3_000
-const REGISTRAR_ORDER_POLL_MAX_ATTEMPTS = 15
+const REGISTRAR_ORDER_POLL_BUDGET_MS = 45_000
+const REGISTRAR_ORDER_REQUEST_TIMEOUT_MS = 10_000
+
+// How long a refused purchase answers the same refusal, so a caller retrying a
+// failed attempt reads a verdict instead of placing another order that fails
+// the same way. Bounded on purpose: the cause is the payment method on OUR
+// Vercel account, a person fixes it, and the campaign's next purchase after
+// that has to go through without a database edit. Long enough to absorb a
+// retry loop (the 2026-11-24 incident placed three orders in 47 seconds and a
+// fourth eleven minutes later), short enough that a re-drive after the fix
+// works on its own.
+const DOMAIN_REGISTRAR_REFUSAL_SUPPRESS_MS = 15 * 60 * 1000
+
+// The registrar codes that make a failed order terminal. Only these: a coded
+// verdict we know the same order can never recover from, and that a new order
+// for the same name hits identically until a person fixes the cause. Observed
+// in production, `payment-failed` is a declined charge on GoodParty's own
+// Vercel team payment method (ENG-11775). Everything else the registrar
+// reports — another code, or a failure carrying no code at all — stays a
+// fault the caller may re-drive, which is what it was before: we cannot tell
+// it apart from a transient one, and a campaign's retry after a failed order
+// is a supported flow (`pending_domain_purchase`).
+const TERMINAL_REGISTRAR_ORDER_CODES: ReadonlySet<string> = new Set([
+  'payment-failed',
+])
 
 const GP_CAMPAIGN_DOMAIN_FORWARD_ADDRESS = 'candidate-domains@goodparty.org'
-
-const { ENABLE_DOMAIN_PURCHASE } = process.env
 
 @Injectable()
 export class DomainsService
@@ -133,7 +165,7 @@ export class DomainsService
     private readonly payments: PaymentsService,
     private readonly stripe: StripeService,
     private readonly forwardEmailService: ForwardEmailService,
-    private queueService: QueueProducerService,
+    private readonly jobs: JobsService,
     private readonly analytics: AnalyticsService,
   ) {
     super()
@@ -153,26 +185,89 @@ export class DomainsService
           in: [DomainStatus.submitted, DomainStatus.registered],
         },
       },
+      select: { id: true },
     })
+    if (domains.length === 0) return
 
-    for (const { id: domainId } of domains) {
-      const messageData = { domainId }
+    // This runs on every task start, so a deploy's tasks each send every
+    // domain. Keyed by the domain, those copies collapse into one job while
+    // it is queued. No group: a shared one let a failing domain's retries
+    // hold every other domain's setup for hours (Nov 2-3).
+    await this.jobs.sendMany(
+      'domainEmailForwarding',
+      domains.map(({ id }) => ({ data: { domainId: id }, key: String(id) })),
+    )
+  }
+
+  // The domainEmailForwarding job's worker (src/jobs/jobs.registry.ts).
+  async setupEmailForwardingJob(
+    job: JobRun<{ domainId: number }>,
+  ): Promise<void> {
+    const { domainId } = job.data
+    if (!this.shouldEnableDomainPurchase()) {
+      this.logger.info(
+        { domainId },
+        'Domain purchasing is disabled, skipping email forwarding setup',
+      )
+      return
+    }
+    const domain = await this.model.findUnique({ where: { id: domainId } })
+    if (!domain) {
+      this.logger.info(
+        { domainId },
+        'Domain is gone, skipping email forwarding',
+      )
+      return
+    }
+    if (domain.emailForwardingDomainId) {
       this.logger.debug(
-        { messageData },
-        'Found domain with no email forwarding, enqueuing task:',
+        `Email forwarding already set up for domain *@${domain.name}, skipping`,
       )
-      await this.queueService.sendMessage(
-        {
-          type: QueueType.DOMAIN_EMAIL_FORWARDING,
-          data: { domainId },
-        },
-        MessageGroup.domainEmailRedirect,
-      )
+      return
+    }
+
+    let forwardEmailDomain: ForwardEmailDomainResponse | null
+    try {
+      forwardEmailDomain = await this.setupDomainEmailForwarding(domain)
+    } catch (err) {
+      let cause: unknown = err
+      while (cause instanceof Error && !isAxiosError(cause)) {
+        cause = cause.cause
+      }
+      const status = isAxiosError(cause) ? cause.response?.status : undefined
+      // A 4xx about this domain fails the same way on every try, and this is
+      // sent again at every task boot: retrying it would dead-letter, and
+      // page, on every deploy. 401 and 403 mean our own credentials or
+      // account are broken, which breaks every domain, so they throw and
+      // page; so does 429.
+      if (
+        status !== undefined &&
+        status >= 400 &&
+        status < 500 &&
+        ![401, 403, 429].includes(status)
+      ) {
+        this.logger.error(
+          { err, domainId, domainName: domain.name, status },
+          'Forward Email rejected email forwarding setup; not retrying',
+        )
+        return
+      }
+      throw err
+    }
+    this.logger.debug(`Email forwarding set up for domain *@${domain.name}`)
+
+    if (forwardEmailDomain) {
+      await this.model.update({
+        where: { id: domainId },
+        data: { emailForwardingDomainId: forwardEmailDomain.id },
+      })
     }
   }
 
   shouldEnableDomainPurchase(): boolean {
-    return ENABLE_DOMAIN_PURCHASE === 'true'
+    return (
+      VENDOR_MODE === 'mock' || process.env.ENABLE_DOMAIN_PURCHASE === 'true'
+    )
   }
 
   private validateDomainSearchResult(searchResult: DomainSearchResult) {
@@ -348,6 +443,23 @@ export class DomainsService
 
     let domain: Domain | null = website.domain || null
 
+    // The paid checkout path places its own order, outside the reservation
+    // transaction, so it has to answer the refusal too: a Stripe redelivery
+    // for a name the registrar already declined must not buy it again.
+    //
+    // Only a redelivery of the refused payment is suppressed. A different
+    // payment is a second, already-charged purchase — it falls through to the
+    // reuse branch below, which clears the refusal and places a fresh order.
+    // Answering it 409 would leave that charge unrecorded and unlogged, with no
+    // refund path.
+    if (
+      domain &&
+      domain.name === domainName &&
+      (!paymentId || domain.paymentId === paymentId)
+    ) {
+      this.assertNotRecentlyRefused(domain)
+    }
+
     if (!domain) {
       const searchResult = await this.searchForDomain(domainName)
       const domainParams = {
@@ -376,6 +488,10 @@ export class DomainsService
         data: {
           paymentId,
           status: DomainStatus.pending,
+          // This row is being reused for a new order, so the previous order's
+          // refusal no longer describes it.
+          registrarRefusalCode: null,
+          registrarRefusedAt: null,
         },
       })
     }
@@ -410,6 +526,13 @@ export class DomainsService
         message: 'Domain registration initiated with Vercel',
       }
     } catch (error) {
+      // A refusal is the answer, not a gateway fault. Wrapping it in a 502 is
+      // what made the 2026-11-24 incident a retry loop: the caller read "try
+      // again" and placed another order each time (ENG-11775).
+      if (error instanceof ConflictException) {
+        throw error
+      }
+
       await this.model.update({
         where: { id: domain.id },
         data: { status: DomainStatus.inactive },
@@ -631,35 +754,55 @@ export class DomainsService
         break
       }
       const batch = candidates.slice(i, i + AVAILABILITY_CHECK_BATCH_SIZE)
-      // Race the batch against the remaining budget: a single throttled
-      // Route53 check can back off for minutes, so a between-batches elapsed
-      // check alone can't bound the request. An abandoned batch settles later
-      // into nothing (allSettled never rejects).
-      const checked = await Promise.race([
-        Promise.allSettled(
-          batch.map((domain) => this.checkPatternedCandidate(domain, maxPrice)),
+      // The budget has to bound the request from inside a batch — a single
+      // throttled Route53 check can back off for tens of seconds, so an
+      // elapsed check between batches cannot do it — but it must not cost us
+      // verdicts we already hold. Racing the batch as one unit discarded every
+      // result the batch had settled: on 2026-09-30 four candidates came back
+      // available and priced in 1.6s, the fifth answered 0.2s after the
+      // deadline, and all four were thrown away, so a search that had found
+      // four domains reported that nothing could be checked and 502'd.
+      //
+      // So race each check on its own against one shared deadline: whatever
+      // has an answer when the budget runs out is kept, and only the checks
+      // still in flight are lost. Those settle later into nothing.
+      const budgetExpired = this.deadline(remainingMs)
+      const checked = await Promise.all(
+        batch.map((domain) =>
+          Promise.race([
+            this.checkPatternedCandidate(domain, maxPrice).then(
+              (value) => ({ status: 'fulfilled', value }) as const,
+              (reason: unknown) => ({ status: 'rejected', reason }) as const,
+            ),
+            budgetExpired,
+          ]),
         ),
-        this.deadline(remainingMs),
-      ])
-      if (checked === null) {
-        outOfBudget = true
-        break
-      }
+      )
       for (const r of checked) {
-        if (r.status === 'rejected') {
+        if (r === null) {
+          // Still in flight when the budget ran out, so it never reached a
+          // verdict — the same thing a throttled check is, and counted the
+          // same way.
+          outOfBudget = true
+          unchecked += 1
+        } else if (r.status === 'rejected') {
           const err =
             r.reason instanceof Error ? r.reason : new Error(String(r.reason))
           this.logger.warn(
             { err, fn: 'searchDomainsForCampaign' },
-            'candidate availability check failed; skipping',
+            'candidate availability check failed; candidate not checked',
           )
+          // A fault we did not anticipate is not a verdict either. Counting it
+          // as one let an unexpected throw across every candidate return an
+          // empty list the caller reads as "the namespace is taken".
+          unchecked += 1
         } else if (r.value === UNCHECKED) {
           unchecked += 1
         } else if (r.value !== null) {
           found.push(r.value)
         }
       }
-      if (found.length >= SEARCH_TARGET_CANDIDATE_COUNT) {
+      if (outOfBudget || found.length >= SEARCH_TARGET_CANDIDATE_COUNT) {
         break
       }
     }
@@ -818,6 +961,13 @@ export class DomainsService
           )
         }
 
+        // Only the same name answers the refusal: the registrar's code names a
+        // cause for that order, and this campaign may well be asking for a
+        // name it can still have.
+        if (website.domain.name === domainName) {
+          this.assertNotRecentlyRefused(website.domain)
+        }
+
         await tx.domain.delete({ where: { id: website.domain.id } })
       }
 
@@ -837,6 +987,37 @@ export class DomainsService
         websiteSummary,
         domain: created,
       }
+    })
+  }
+
+  /**
+   * Answer the refusal this campaign already has for this name instead of
+   * buying it again.
+   *
+   * A refused order leaves the row inactive, carrying the refused order id and
+   * the registrar's code; every path that places an order clears those fields
+   * again, so they only ever describe a refusal the row has not moved past.
+   * Read inside the reservation transaction, so two retries arriving together
+   * cannot both place an order: the advisory lock makes the first one write
+   * and the second one read. Bounded by DOMAIN_REGISTRAR_REFUSAL_SUPPRESS_MS —
+   * see the constant.
+   */
+  private assertNotRecentlyRefused(domain: Domain): void {
+    if (!domain.registrarRefusedAt) {
+      return
+    }
+    if (
+      differenceInMilliseconds(new Date(), domain.registrarRefusedAt) >=
+      DOMAIN_REGISTRAR_REFUSAL_SUPPRESS_MS
+    ) {
+      return
+    }
+    throw new ConflictException({
+      message: `The registrar refused the purchase of ${domain.name}; it is not retryable`,
+      errorCode: 'DOMAIN_REGISTRAR_ORDER_REJECTED',
+      registrarCode: domain.registrarRefusalCode,
+      orderId: domain.operationId,
+      retryable: false,
     })
   }
 
@@ -879,6 +1060,77 @@ export class DomainsService
         status: preflight.domain.status,
         price: preflight.domain.price?.toNumber() ?? null,
       },
+    }
+  }
+
+  private async checkAvailabilityAndPrice(
+    domainName: string,
+    maxPrice: number,
+  ): Promise<number> {
+    let availabilityResp: Awaited<
+      ReturnType<typeof this.route53.checkDomainAvailability>
+    >
+    try {
+      availabilityResp = await this.route53.checkDomainAvailability(domainName)
+    } catch (error) {
+      throw new BadGatewayException(
+        `Could not check availability for ${domainName}: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      )
+    }
+    if (availabilityResp.Availability !== DomainAvailability.AVAILABLE) {
+      throw new ConflictException(`Domain ${domainName} is no longer available`)
+    }
+
+    const price = await this.lookupDomainPrice(domainName)
+
+    if (price > maxPrice) {
+      throw new ConflictException(
+        `Domain ${domainName} price ${price} exceeds maxPrice ${maxPrice}`,
+      )
+    }
+    return price
+  }
+
+  /**
+   * The stored price of this campaign's own failed attempt at `domainName`,
+   * when Vercel shows the domain as bought on our team. Null otherwise, which
+   * sends the caller down the normal availability and price checks.
+   *
+   * Scoped to an inactive row for the same campaign and name, so it only ever
+   * re-drives a purchase this campaign already started. A domain our team
+   * owns for anyone else is never handed over.
+   */
+  private async findBoughtRetryPrice(
+    campaignId: number,
+    domainName: string,
+  ): Promise<number | null> {
+    const prior = await this.model.findUnique({
+      where: { name: domainName },
+      include: { website: { select: { campaignId: true } } },
+    })
+    if (
+      !prior ||
+      prior.status !== DomainStatus.inactive ||
+      prior.website.campaignId !== campaignId ||
+      !prior.price
+    ) {
+      return null
+    }
+    try {
+      const details = await this.vercel.getDomainDetails(domainName)
+      return details.domain.boughtAt ? prior.price.toNumber() : null
+    } catch (error) {
+      // Not found means the earlier order never completed, which is the
+      // normal retry. Anything else falls back to the normal checks too.
+      if (!this.vercel.isVercelNotFoundError(error)) {
+        this.logger.warn(
+          { err: error, domainName },
+          'could not check Vercel ownership of a retried domain',
+        )
+      }
+      return null
     }
   }
 
@@ -929,29 +1181,17 @@ export class DomainsService
       }
     }
 
-    let availabilityResp: Awaited<
-      ReturnType<typeof this.route53.checkDomainAvailability>
-    >
-    try {
-      availabilityResp = await this.route53.checkDomainAvailability(domainName)
-    } catch (error) {
-      throw new BadGatewayException(
-        `Could not check availability for ${domainName}: ${
-          error instanceof Error ? error.message : 'Unknown error'
-        }`,
-      )
-    }
-    if (availabilityResp.Availability !== DomainAvailability.AVAILABLE) {
-      throw new ConflictException(`Domain ${domainName} is no longer available`)
-    }
-
-    const price = await this.lookupDomainPrice(domainName)
-
-    if (price > maxPrice) {
-      throw new ConflictException(
-        `Domain ${domainName} price ${price} exceeds maxPrice ${maxPrice}`,
-      )
-    }
+    // A retry of a purchase whose registrar order went through after we gave
+    // up on it. The name now reads as taken (by us), so the availability check
+    // would 409 and the caller would buy a different domain. Skip both checks
+    // and let completeDomainRegistration attach the domain we already own.
+    const boughtRetryPrice = await this.findBoughtRetryPrice(
+      campaign.id,
+      domainName,
+    )
+    const price =
+      boughtRetryPrice ??
+      (await this.checkAvailabilityAndPrice(domainName, maxPrice))
 
     const locked = await this.reserveDomainForCampaign(
       campaign.id,
@@ -1063,6 +1303,15 @@ export class DomainsService
   }
 
   async setupDomainEmailForwarding(domain: Domain) {
+    // Forward Email has no vendor mock, so in mock mode this would send a
+    // domain that only exists in the Vercel mock to the live API, where calls
+    // come back 429 or hang to the 10s timeout.
+    if (VENDOR_MODE === 'mock') {
+      this.logger.debug(
+        `Mock vendor mode: skipping email forwarding for *@${domain.name}`,
+      )
+      return null
+    }
     const forwardingEmailAddress = GP_CAMPAIGN_DOMAIN_FORWARD_ADDRESS
     let forwardEmailDomain: ForwardEmailDomainResponse | null = null
     let existingForwardEmailDomain: ForwardEmailDomainResponse | null = null
@@ -1363,6 +1612,48 @@ export class DomainsService
           existingProjectDomain ||
           (await this.vercel.addDomainToProject(domain.name))
       } catch (error) {
+        if (error instanceof RegistrarOrderRejectedError) {
+          // A refusal is terminal, and it is ours to see: this order is billed
+          // to GoodParty's own Vercel account, so the registrar declining the
+          // charge fails every campaign's purchase until billing is fixed.
+          // Persisting the refused order and the registrar's code is what lets
+          // a retry answer the same refusal instead of placing another order.
+          await this.model.update({
+            where: { id: domain.id },
+            data: {
+              status: DomainStatus.inactive,
+              operationId: error.orderId,
+              registrarRefusalCode: error.registrarCode,
+              registrarRefusedAt: new Date(),
+            },
+          })
+
+          this.logger.error(
+            {
+              domainId: domain.id,
+              domainName: domain.name,
+              orderId: error.orderId,
+              registrarCode: error.registrarCode,
+              // Whether the candidate's Stripe payment had already succeeded
+              // when the registrar refused: on the paid checkout path it has,
+              // so the refusal is a charge with no domain and the alert's
+              // reader owes a refund or a completed purchase. The agent
+              // reservation path above charges nothing.
+              paid: !options.skipPaymentVerification,
+              paymentId: domain.paymentId ?? null,
+            },
+            'Domain registrar rejected the purchase order; not retryable',
+          )
+
+          throw new ConflictException({
+            message: `The registrar refused the purchase of ${domain.name}; it is not retryable`,
+            errorCode: 'DOMAIN_REGISTRAR_ORDER_REJECTED',
+            registrarCode: error.registrarCode,
+            orderId: error.orderId,
+            retryable: false,
+          })
+        }
+
         this.logger.error({ error }, 'Error registering domain with Vercel:')
 
         await this.model.update({
@@ -1395,6 +1686,10 @@ export class DomainsService
       data: {
         operationId: registrarOrderId ?? `vercel-${domain.name}-${Date.now()}`,
         status: DomainStatus.submitted,
+        // The order this row now carries completed, so any earlier refusal is
+        // spent: leaving it would answer a future call with a stale 409.
+        registrarRefusalCode: null,
+        registrarRefusedAt: null,
         // The registrant contact is a constant, already-ICANN-verified
         // GoodParty identity (see DOMAIN_REGISTRANT_CONTACT), so the registrar
         // reuses that verified tuple and the contact is confirmed at
@@ -1423,28 +1718,78 @@ export class DomainsService
     orderId: string,
     domainName: string,
   ): Promise<void> {
-    for (
-      let attempt = 1;
-      attempt <= REGISTRAR_ORDER_POLL_MAX_ATTEMPTS;
-      attempt++
-    ) {
-      const order = await this.vercel.getRegistrarOrder(orderId)
-      if (order.status === GetOrderStatus.Completed) {
+    const startedAt = new Date()
+    let lastPollError: unknown = null
+    for (;;) {
+      let order: Awaited<
+        ReturnType<VercelService['getRegistrarOrder']>
+      > | null = null
+      // Clamped to what is left of the budget, so the budget is a real
+      // ceiling on the wait and not a point after which one more slow poll
+      // can still start.
+      const remainingMs =
+        REGISTRAR_ORDER_POLL_BUDGET_MS -
+        differenceInMilliseconds(new Date(), startedAt)
+      if (remainingMs <= 0) {
+        break
+      }
+      try {
+        order = await this.vercel.getRegistrarOrder(
+          orderId,
+          Math.min(REGISTRAR_ORDER_REQUEST_TIMEOUT_MS, remainingMs),
+        )
+      } catch (error) {
+        // A failed poll says nothing about the order. Keep polling until the
+        // budget runs out; only the order's own status is a verdict.
+        lastPollError = error
+        this.logger.warn(
+          { err: error, orderId, domainName },
+          'registrar order poll failed; polling again',
+        )
+      }
+      if (order?.status === GetOrderStatus.Completed) {
         return
       }
-      if (order.status === GetOrderStatus.Failed) {
+      if (order?.status === GetOrderStatus.Failed) {
+        const registrarCode = order.error?.code ?? null
+        if (
+          registrarCode !== null &&
+          TERMINAL_REGISTRAR_ORDER_CODES.has(registrarCode)
+        ) {
+          // The registrar's verdict, not ours: this order will never
+          // complete, so the caller must not be told to try again. The rest
+          // of this function is the opposite case — an outcome we could not
+          // observe, or one we cannot attribute to a terminal cause.
+          throw new RegistrarOrderRejectedError(
+            orderId,
+            domainName,
+            registrarCode,
+          )
+        }
+        // Unchanged from before: a failed order we cannot call terminal is a
+        // fault the caller may re-drive, so the row goes inactive and the next
+        // attempt places a fresh order.
         throw new Error(
           `Registrar order ${orderId} for ${domainName} failed` +
             (order.error ? `: ${JSON.stringify(order.error)}` : ''),
         )
       }
-      if (attempt < REGISTRAR_ORDER_POLL_MAX_ATTEMPTS) {
-        await sleep(REGISTRAR_ORDER_POLL_INTERVAL_MS)
+      const elapsedMs = differenceInMilliseconds(new Date(), startedAt)
+      if (
+        elapsedMs + REGISTRAR_ORDER_POLL_INTERVAL_MS >=
+        REGISTRAR_ORDER_POLL_BUDGET_MS
+      ) {
+        break
       }
+      await sleep(REGISTRAR_ORDER_POLL_INTERVAL_MS)
     }
+    const cause =
+      lastPollError instanceof Error
+        ? `; last poll: ${lastPollError.message}`
+        : ''
     throw new Error(
-      `Registrar order ${orderId} for ${domainName} did not complete after ` +
-        `${REGISTRAR_ORDER_POLL_MAX_ATTEMPTS} polls`,
+      `Registrar order ${orderId} for ${domainName} did not complete within ` +
+        `${REGISTRAR_ORDER_POLL_BUDGET_MS / 1000}s${cause}`,
     )
   }
 

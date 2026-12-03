@@ -25,14 +25,14 @@ lerna-debug.log*
 
 # Tests
 /coverage
+# Case scout quality bench runs (src/chats/evals/caseScoutBench)
+/bench-out
+/.vitest-fs-module-cache
 /.nyc_output
 /test-scripts
 /postman
 /newman
 /test-results
-/e2e-tests/test-results
-/e2e-tests/playwright-report
-/e2e-tests/postman-old-tests
 
 # IDEs and editors
 /.vscode

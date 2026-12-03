@@ -1,9 +1,12 @@
 'use client'
 
+import { duplicateName } from '../duplicateOutreach'
+import { shortOutreachDate } from '../outreachDate.util'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import type {
   OutreachDetail,
+  ProposalLink,
   ServeSocialDraftRequest,
   ServeSocialGenerateRequest,
   ServeSocialPurpose,
@@ -12,17 +15,21 @@ import type {
   SocialAssetPlatform,
   SocialDraftRequest,
   SocialGenerateRequest,
+  SocialDraftState,
   SocialPurpose,
   SocialSaveRequest,
   SocialTone,
 } from '@goodparty_org/contracts'
 import { excludedSocialPlatformsForPurpose } from '@goodparty_org/contracts'
-import { Button } from '@styleguide'
+import { Alert, AlertDescription, Button, toast } from '@styleguide'
 import { CheckCircleIcon } from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
+import { createFlowDraft, updateFlowDraft } from 'helpers/createOutreachDraft'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
   outreachEventProps,
+  type OutreachFlowSource,
+  type OutreachLaunchSource,
   type OutreachTrackerOrigin,
 } from '../../util/outreachAnalytics'
 import { ChannelBadge } from '../channelMeta'
@@ -34,6 +41,7 @@ import {
   SERVE_SOCIAL_PURPOSES,
   serveSocialPurposeNameSuggestion,
 } from '../serveSocialPurposes'
+import { DRAFT_AUTOSAVE_COPY, useDraftAutosave } from '../gate/useDraftAutosave'
 import { PurposeStep } from './PurposeStep'
 import { ComposeStep } from './ComposeStep'
 import { PlatformsStep } from './PlatformsStep'
@@ -66,11 +74,16 @@ interface SocialFlowGenerateInput {
   platforms: SocialAssetPlatform[]
 }
 
-interface SocialFlowSaveInput {
+interface SocialFlowSaveInput extends ProposalLink {
   name: string
   purpose: SocialFlowPurpose
   draftMessage: string
   assets: SocialAsset[]
+  // Win only: the campaign-plan task the flow was opened from, which the
+  // task list marks done once the post is saved.
+  trackerTaskId?: string
+  // The saved draft this post was finished from, removed by the same save.
+  sourceDraftOutreachId?: number
 }
 
 // A caller-supplied surface parametrizes purpose cards, the name-suggestion
@@ -121,11 +134,26 @@ const WIN_SOCIAL_SURFACE: SocialFlowSurface = {
       )
       return data.assets
     },
-    save: async (input) => {
-      const { data } = await clientRequest(
-        'POST /v1/outreach/social',
-        input as SocialSaveRequest,
-      )
+    save: async ({
+      name,
+      purpose,
+      draftMessage,
+      assets,
+      proposalKey,
+      trackerTaskId,
+      sourceDraftOutreachId,
+    }) => {
+      // Named, not rest-spread: Win's save takes a Campaign Manager card's
+      // key alone, never the rest of a Serve link.
+      const { data } = await clientRequest('POST /v1/outreach/social', {
+        name,
+        purpose,
+        draftMessage,
+        assets,
+        trackerTaskId,
+        sourceDraftOutreachId,
+        ...(proposalKey !== undefined && { proposalKey }),
+      } as SocialSaveRequest)
       return data
     },
   },
@@ -168,17 +196,36 @@ export const SERVE_SOCIAL_SURFACE: SocialFlowSurface = {
 export interface SocialFlowPrefill {
   draftText: string
   purpose?: string | null
+  // From a chat card's proposal: saved with the post, linking it to its
+  // priority and making a second save of the same proposal return the first.
+  proposalLink?: ProposalLink
 }
 
 interface SocialFlowProps {
   open: boolean
   onClose: () => void
-  onSaved: (detail: OutreachDetail) => void
+  // `replacedDraftId` is the saved draft the post was finished from, which
+  // the save removed.
+  onSaved: (detail: OutreachDetail, replacedDraftId: number | null) => void
+  // A paid candidate or an official: the post saves as a draft as they go,
+  // and Exit keeps it. Off, Exit with changes asks to discard them.
+  savesDrafts?: boolean
+  // The saved draft the flow reopens on.
+  resumeDraft?: OutreachDetail | null
+  // A post to copy into a new one: its purpose, message, platforms and a
+  // "Duplicate -" name, never the original's row. Read on open.
+  duplicateOf?: OutreachDetail | null
+  // Exit saved the draft: the caller refreshes its history.
+  onDraftSaved?: () => Promise<void> | void
   surface?: SocialFlowSurface
   prefill?: SocialFlowPrefill
   // The tracker task this flow was launched from, carried onto the completion
   // event so a completed task and the post it produced are one funnel.
   tracker?: OutreachTrackerOrigin
+  // Where the flow was opened from, for its stage events.
+  source: OutreachFlowSource
+  // The chat card that launched this post, for the Outreach events.
+  launchSource?: OutreachLaunchSource
 }
 
 const SuccessScreen = ({
@@ -210,21 +257,36 @@ const SuccessScreen = ({
   </div>
 )
 
-// Flow state is flat client state owned here (phase 1 TDD): no server
-// drafts — nothing persists until Save, and reopening starts fresh.
+// Flow state is flat client state owned here. With `savesDrafts` it is
+// also kept as a draft from the compose step on, and reopens from one.
 export const SocialFlow = ({
   open,
   onClose,
   onSaved,
+  savesDrafts = false,
+  resumeDraft = null,
+  duplicateOf = null,
+  onDraftSaved,
   surface = WIN_SOCIAL_SURFACE,
   prefill,
   tracker,
+  source,
+  launchSource,
 }: SocialFlowProps) => {
+  // A draft reopened from history carries its campaign-plan task, which the
+  // hub does not hand back as `tracker`.
+  const trackerTaskId =
+    tracker?.trackerTaskId ?? resumeDraft?.trackerTaskId ?? null
   const [stepId, setStepId] = useState<StepId>('purpose')
   const [purpose, setPurpose] = useState<SocialFlowPurpose | null>(null)
   const [tone, setTone] = useState<SocialTone>('warm')
   const [draft, setDraft] = useState('')
-  const [manuallyEdited, setManuallyEdited] = useState(false)
+  // Whether the words are the candidate's (typed, prefilled or polished)
+  // rather than an untouched fresh draft, as on SMS: a tone change polishes
+  // them instead of replacing them, and Improve stays on offer.
+  const [ownWords, setOwnWords] = useState(false)
+  // The candidate's words from just before the last AI change replaced
+  // them. Typing clears it: going back would throw the typing away.
   const [undoText, setUndoText] = useState<string | null>(null)
   // Last text shown under each tone this compose session (generated or
   // manually edited). Revisiting a tone restores from here; only the
@@ -239,10 +301,17 @@ export const SocialFlow = ({
   const [name, setName] = useState('')
   const [nameEdited, setNameEdited] = useState(false)
   const [saved, setSaved] = useState(false)
+  // The step a reopened draft lands on: where the flow stood at its last
+  // save. Read when the save runs, so it is a ref.
+  const draftStepRef = useRef<SocialDraftState['step']>('compose')
 
   // Guards against an out-of-order response (or one from a closed flow)
   // clobbering a newer draft.
   const draftRequestRef = useRef(0)
+  // Whether the last draft call was an Improve, so Try again repeats the
+  // kind of call that failed (a Regenerate or an Improve) with what is on
+  // screen now, such as instructions edited since.
+  const lastDraftWasImproveRef = useRef(false)
 
   const draftMutation = useMutation({
     mutationFn: (input: SocialFlowDraftInput) => surface.endpoints.draft(input),
@@ -276,6 +345,11 @@ export const SocialFlow = ({
         purpose: purpose as SocialFlowPurpose,
         draftMessage: draft.trim(),
         assets: assets as SocialAsset[],
+        ...(trackerTaskId && !surface.isServe ? { trackerTaskId } : {}),
+        ...(autosave.draftId !== null && {
+          sourceDraftOutreachId: autosave.draftId,
+        }),
+        ...prefill?.proposalLink,
       }),
     onSuccess: (detail) => {
       setSaved(true)
@@ -292,6 +366,8 @@ export const SocialFlow = ({
           campaignName: name.trim(),
           outreachCampaignId: detail.id,
           ...(tracker ? { tracker } : {}),
+          launchSource,
+          ...(purpose ? { purpose } : {}),
         }),
       )
       // Save is social's completion: the assets exist and the candidate has
@@ -306,12 +382,85 @@ export const SocialFlow = ({
           sendDate: new Date(),
           outreachCampaignId: detail.id,
           ...(tracker ? { tracker } : {}),
+          launchSource,
+          ...(purpose ? { purpose } : {}),
         }),
         platformCount: assets?.length ?? 0,
       })
-      onSaved(detail)
+      onSaved(detail, autosave.draftId)
     },
   })
+
+  const draftState = (): SocialDraftState | null =>
+    purpose && draft.trim().length > 0
+      ? {
+          channel: 'social',
+          step: draftStepRef.current,
+          purpose,
+          tone,
+          message: draft,
+          ownWords,
+          platforms,
+        }
+      : null
+  // "Write my own" names nothing, so its drafts carry the day they were
+  // started to tell them apart.
+  const draftDayRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!open) draftDayRef.current = null
+  }, [open])
+  const draftName = () => {
+    if (name.trim()) return name.trim()
+    if (!purpose) return ''
+    if (purpose !== 'custom') return surface.nameSuggestion(purpose)
+    draftDayRef.current ??= shortOutreachDate(
+      resumeDraft?.createdAt ?? new Date(),
+    )
+    return `${surface.nameSuggestion(purpose)}, ${draftDayRef.current}`
+  }
+  const draftPayload = (state: SocialDraftState) => ({
+    outreachType: 'socialMedia' as const,
+    name: draftName(),
+    draftState: state,
+    ...(trackerTaskId && !surface.isServe ? { trackerTaskId } : {}),
+  })
+
+  // A chat card's post carries its proposal link, which a draft cannot
+  // keep, so it is not saved as one.
+  const autosavesDraft = savesDrafts && !saved && !prefill?.proposalLink
+  const autosave = useDraftAutosave({
+    enabled: autosavesDraft,
+    open,
+    initialDraft: resumeDraft,
+    create: () => {
+      const state = draftState()
+      return state
+        ? createFlowDraft(surface.isServe, draftPayload(state))
+        : Promise.resolve(null)
+    },
+    update: (id) => {
+      const state = draftState()
+      return state
+        ? updateFlowDraft(surface.isServe, id, draftPayload(state))
+        : Promise.resolve(null)
+    },
+    onCreated: (created) =>
+      trackEvent(
+        EVENTS.Outreach.Draft.Saved,
+        outreachEventProps({
+          channel: 'socialMedia',
+          isServe: surface.isServe,
+          campaignName: created.name ?? draftName(),
+          outreachCampaignId: created.id,
+          ...(tracker ? { tracker } : {}),
+          launchSource,
+          ...(purpose ? { purpose } : {}),
+        }),
+      ),
+  })
+  const holdsDraft =
+    autosavesDraft &&
+    (autosave.draftId !== null || autosave.saving || draftState() !== null)
 
   const { mutate: generate, reset: resetGenerate } = generateMutation
   const { reset: resetSave } = saveMutation
@@ -319,9 +468,9 @@ export const SocialFlow = ({
 
   // Fresh flow every open — a cancelled-then-reopened flow must not resume a
   // half-built campaign (reset on open, CreateListWizard convention).
-  // When a prefill arrives (COS compose handoff), apply it after the reset:
-  // a valid purpose + draftText jumps straight to platforms; draftText alone
-  // (or an unrecognised purpose slug) lands on compose.
+  // When a prefill arrives (COS compose handoff), apply it after the reset.
+  // It always lands on compose, so the official sees the words before they
+  // go anywhere; a valid purpose is kept behind it.
   useEffect(() => {
     if (!open) return
     draftRequestRef.current += 1
@@ -329,7 +478,7 @@ export const SocialFlow = ({
     setPurpose(null)
     setTone('warm')
     setDraft('')
-    setManuallyEdited(false)
+    setOwnWords(false)
     setUndoText(null)
     setPlatforms(ALL_SOCIAL_PLATFORM_IDS)
     setAssets(null)
@@ -339,6 +488,54 @@ export const SocialFlow = ({
     resetDraftMutation()
     resetGenerate()
     resetSave()
+    const resumed =
+      resumeDraft?.draftState?.channel === 'social'
+        ? resumeDraft.draftState
+        : null
+    draftStepRef.current = resumed?.step ?? 'compose'
+    if (resumed) {
+      const resumedPurpose = resumed.purpose as SocialFlowPurpose
+      const excluded = surface.excludedPlatforms(resumedPurpose)
+      setPurpose(resumedPurpose)
+      setTone(resumed.tone)
+      setDraft(resumed.message)
+      setOwnWords(resumed.ownWords)
+      setPlatforms(
+        resumed.platforms.length > 0
+          ? resumed.platforms
+          : ALL_SOCIAL_PLATFORM_IDS.filter((p) => !excluded.includes(p)),
+      )
+      setName(resumeDraft?.name ?? '')
+      setNameEdited(Boolean(resumeDraft?.name))
+      setStepId(resumed.step)
+      return
+    }
+    const copied = duplicateOf?.social
+    if (copied) {
+      const copiedPurpose = surface.purposes.some(
+        (p) => p.id === copied.purpose,
+      )
+        ? (copied.purpose as SocialFlowPurpose)
+        : null
+      const excluded = copiedPurpose
+        ? surface.excludedPlatforms(copiedPurpose)
+        : []
+      const copiedPlatforms = copied.assets
+        .map((a) => a.platform)
+        .filter((p) => !excluded.includes(p))
+      setPurpose(copiedPurpose)
+      setDraft(copied.draftMessage)
+      setOwnWords(true)
+      setPlatforms(
+        copiedPlatforms.length > 0
+          ? copiedPlatforms
+          : ALL_SOCIAL_PLATFORM_IDS.filter((p) => !excluded.includes(p)),
+      )
+      setName(duplicateName(duplicateOf.name))
+      setNameEdited(true)
+      setStepId('compose')
+      return
+    }
     if (prefill?.draftText) {
       const matchedPurpose = surface.purposes.find(
         (p) => p.id === prefill.purpose,
@@ -346,21 +543,30 @@ export const SocialFlow = ({
       if (matchedPurpose) {
         setPurpose(prefill.purpose as SocialFlowPurpose)
         setDraft(prefill.draftText)
-        setManuallyEdited(true)
+        setOwnWords(true)
         const excluded = surface.excludedPlatforms(
           prefill.purpose as SocialFlowPurpose,
         )
         setPlatforms(
           ALL_SOCIAL_PLATFORM_IDS.filter((p) => !excluded.includes(p)),
         )
-        setStepId('platforms')
+        setStepId('compose')
       } else {
         setDraft(prefill.draftText)
-        setManuallyEdited(true)
+        setOwnWords(true)
         setStepId('compose')
       }
     }
-  }, [open, resetDraftMutation, resetGenerate, resetSave, prefill, surface])
+  }, [
+    open,
+    resetDraftMutation,
+    resetGenerate,
+    resetSave,
+    prefill,
+    surface,
+    resumeDraft,
+    duplicateOf,
+  ])
 
   // Entering the share step (including Back-and-return after edits, which
   // clear `assets`) kicks off the one generate call.
@@ -390,12 +596,13 @@ export const SocialFlow = ({
     nextPurpose: SocialFlowPurpose | null,
     nextTone: SocialTone,
     priorDraft: string,
-    priorManuallyEdited: boolean,
+    priorOwnWords: boolean,
     currentDraft?: string,
   ) => {
     if (!nextPurpose) return
     if (nextPurpose === 'custom' && currentDraft === undefined) return
     const requestId = ++draftRequestRef.current
+    lastDraftWasImproveRef.current = currentDraft !== undefined
     draftMutation.mutate(
       {
         purpose: nextPurpose,
@@ -405,12 +612,14 @@ export const SocialFlow = ({
       {
         onSuccess: (generated) => {
           if (requestId !== draftRequestRef.current) return
-          if (priorManuallyEdited) {
-            setUndoText(priorDraft)
-            setManuallyEdited(false)
-          }
+          setUndoText(priorOwnWords ? priorDraft : null)
           setDraft(generated)
-          setToneDrafts((prev) => ({ ...prev, [nextTone]: generated }))
+          setOwnWords(currentDraft !== undefined)
+          // Only fresh drafts are remembered per tone: a polish is of the
+          // candidate's words, which a tone switch must not swap away.
+          if (currentDraft === undefined) {
+            setToneDrafts((prev) => ({ ...prev, [nextTone]: generated }))
+          }
           invalidateAssets()
         },
       },
@@ -420,7 +629,7 @@ export const SocialFlow = ({
   const handleSelectPurpose = (selected: SocialFlowPurpose) => {
     setPurpose(selected)
     setTone('warm')
-    setManuallyEdited(false)
+    setOwnWords(false)
     setUndoText(null)
     setDraft('')
     setToneDrafts({})
@@ -438,6 +647,15 @@ export const SocialFlow = ({
 
   const handleToneChange = (nextTone: SocialTone) => {
     if (nextTone === tone) return
+    // The candidate's own words are polished in the new tone, never
+    // replaced by a fresh draft in it.
+    if (ownWords) {
+      setTone(nextTone)
+      if (draft.trim().length > 0) {
+        requestDraft(purpose, nextTone, draft, true, draft)
+      }
+      return
+    }
     if (!purpose || purpose === 'custom') {
       setTone(nextTone)
       return
@@ -456,31 +674,38 @@ export const SocialFlow = ({
       draftRequestRef.current += 1
       resetDraftMutation()
       setDraft(remembered)
-      setManuallyEdited(false)
+      setOwnWords(false)
+      // Undo belonged to the words just swapped out, not to this draft.
+      setUndoText(null)
       invalidateAssets()
       return
     }
-    requestDraft(purpose, nextTone, draft, manuallyEdited)
+    requestDraft(purpose, nextTone, draft, ownWords)
   }
 
   const handleDraftChange = (value: string) => {
     setDraft(value)
-    setManuallyEdited(true)
+    setOwnWords(true)
+    setUndoText(null)
     invalidateAssets()
-    // Typing supersedes a failed draft call — clear the inline error.
-    if (draftMutation.isError) resetDraftMutation()
+    // An edit wins over a reply still in flight, which would otherwise land
+    // on top of it. Dropping the call also clears a failed one's error.
+    draftRequestRef.current += 1
+    if (draftMutation.isPending || draftMutation.isError) resetDraftMutation()
   }
 
   const handleImprove = () => {
     if (draft.trim().length === 0) return
-    requestDraft(purpose, tone, draft, manuallyEdited, draft)
+    requestDraft(purpose, tone, draft, ownWords, draft)
   }
 
   const handleUndo = () => {
     if (undoText === null) return
+    draftRequestRef.current += 1
+    resetDraftMutation()
     setDraft(undoText)
     setUndoText(null)
-    setManuallyEdited(true)
+    setOwnWords(true)
     invalidateAssets()
   }
 
@@ -496,6 +721,8 @@ export const SocialFlow = ({
   const handleNext = () => {
     if (stepId === 'compose') {
       setStepId('platforms')
+      draftStepRef.current = 'platforms'
+      void autosave.save()
       return
     }
     if (stepId === 'platforms') {
@@ -506,16 +733,32 @@ export const SocialFlow = ({
         setName(surface.nameSuggestion(purpose))
       }
       setStepId('share')
+      draftStepRef.current = 'share'
+      void autosave.save()
     }
   }
+
+  // Exit keeps the draft: it saves what is on screen, then closes. A save
+  // that fails keeps the flow open, saying so above the buttons.
+  const closeFlow = holdsDraft
+    ? async () => {
+        draftStepRef.current = stepId === 'purpose' ? 'compose' : stepId
+        if (!(await autosave.save())) return
+        toast(DRAFT_AUTOSAVE_COPY.saved)
+        await Promise.resolve(onDraftSaved?.()).catch(() => undefined)
+        onClose()
+      }
+    : onClose
 
   const handleBack = () => {
     const previous = STEP_ORDER[stepIndex - 1]
     if (previous) setStepId(previous)
   }
 
+  // A saved draft is the opposite of unsaved work: closing loses nothing.
   const dirty =
     !saved &&
+    !holdsDraft &&
     (purpose !== null ||
       draft.trim().length > 0 ||
       platforms.length !== ALL_SOCIAL_PLATFORM_IDS.length)
@@ -539,6 +782,7 @@ export const SocialFlow = ({
               label: 'Save',
               onClick: () => saveMutation.mutate(),
               disabled:
+                autosave.saving ||
                 generateMutation.isPending ||
                 generateMutation.isError ||
                 assets === null ||
@@ -551,10 +795,11 @@ export const SocialFlow = ({
   return (
     <OutreachFlowShell
       open={open}
-      onClose={onClose}
+      onClose={closeFlow}
       title={saved ? 'Done' : STEP_TITLES[stepId]}
       headerBadge={<ChannelBadge type={OUTREACH_TYPES.socialMedia} />}
       channel="social"
+      source={source}
       trackedStep={saved ? null : stepId}
       settled={saved}
       currentStep={stepIndex + 1}
@@ -576,20 +821,22 @@ export const SocialFlow = ({
         />
       ) : stepId === 'compose' ? (
         <ComposeStep
-          isServe={surface.isServe}
           tone={tone}
           onToneChange={handleToneChange}
           draft={draft}
           onDraftChange={handleDraftChange}
-          onRegenerate={() =>
-            requestDraft(purpose, tone, draft, manuallyEdited)
-          }
+          onRegenerate={() => requestDraft(purpose, tone, draft, ownWords)}
           onImprove={handleImprove}
-          canImprove={manuallyEdited && draft.trim().length > 0}
+          canImprove={ownWords && draft.trim().length > 0}
           isDrafting={draftMutation.isPending}
           isDraftError={draftMutation.isError}
           canUndo={undoText !== null}
           onUndo={handleUndo}
+          onRetry={() =>
+            lastDraftWasImproveRef.current
+              ? handleImprove()
+              : requestDraft(purpose, tone, draft, ownWords)
+          }
           isCustomPurpose={purpose === 'custom'}
         />
       ) : stepId === 'platforms' ? (
@@ -602,7 +849,6 @@ export const SocialFlow = ({
         />
       ) : (
         <ShareStep
-          isServe={surface.isServe}
           platforms={platforms}
           assets={assets}
           isGenerating={generateMutation.isPending}
@@ -615,9 +861,14 @@ export const SocialFlow = ({
           }}
         />
       )}
+      {autosave.failed && !saved && (
+        <Alert variant="destructive" className="mt-4">
+          <AlertDescription>{DRAFT_AUTOSAVE_COPY.failed}</AlertDescription>
+        </Alert>
+      )}
       {saveMutation.isError && !saved && (
         <p className="mt-4 text-sm text-destructive">
-          We couldn&apos;t save this campaign. Try again.
+          We couldn&apos;t save this post. Try again.
         </p>
       )}
     </OutreachFlowShell>

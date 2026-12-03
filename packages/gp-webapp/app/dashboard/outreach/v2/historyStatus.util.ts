@@ -1,13 +1,24 @@
 import type { Outreach } from 'app/dashboard/outreach/hooks/OutreachContext'
 import type { MembershipState } from 'app/dashboard/shared/membership/deriveMembershipState'
+import { SMS_CUTOFF_COPY } from 'app/dashboard/campaign-verification/verificationCopy'
 
 // The two legacy status vocabularies the unified history has to keep
 // rendering. One DELIBERATE divergence from the legacy table's vocabulary:
 // `completed` renders "Done" here (the v2 design's vocabulary, per the
 // prototype's history table) rather than "Sent" — a product call, not drift.
 
-export interface HistoryRow extends Outreach {
-  p2pJob?: { status?: string; start_date?: string }
+// The row as the dashboard receives it. It used to carry an extra `p2pJob`
+// object — the texting vendor's live view of the job, fetched on every page
+// load — and the status column read from it. It does not any more: the vendor is
+// read by the hourly status sweep instead, which writes what it learns onto the
+// row's own `status`, so everything below is derived from columns we store.
+export type HistoryRow = Outreach
+
+// gp-api lists email sends with `outreachType: 'email'`, a type the
+// hand-rolled OutreachType does not name.
+export const isEmailRow = (row: HistoryRow | null | undefined): boolean => {
+  const type: string | undefined = row?.outreachType
+  return type === 'email'
 }
 
 type StatusKey =
@@ -74,18 +85,34 @@ export const DRAFT_LABELS = {
   verification: 'Verification needed',
   inReview: 'Verification in review',
   pin: 'PIN needed',
-  ready: 'Ready to schedule',
+  // Nothing left in the way: a paid draft is simply a draft until it is
+  // scheduled and paid for.
+  ready: 'Draft',
+  closed: SMS_CUTOFF_COPY.closedLabel,
 } as const
 
 export const draftLabelFor = (
   row: HistoryRow,
   membership: MembershipState | null,
 ): string | null => {
+  // A social post, call list or door knocking campaign has nothing to clear:
+  // it is saved by a paid campaign or an office, and finishing it costs
+  // nothing.
+  if (
+    row.outreachType === 'socialMedia' ||
+    row.outreachType === 'nativePhoneBanking' ||
+    row.outreachType === 'nativeDoorKnocking'
+  ) {
+    return DRAFT_LABELS.ready
+  }
   if (!membership) return null
-  if (membership.tier === 'free') return DRAFT_LABELS.pro
   // Only the texting channels gate on TCR/CV verification — a robocall or
   // other Pro-only draft has nothing left to clear but the send itself.
   const texting = row.outreachType === 'p2p' || row.outreachType === 'text'
+  // Closed texting outranks the tier, as it does in useOutreachGate: Pro
+  // would not get this draft sent.
+  if (texting && membership.texting === 'closed') return DRAFT_LABELS.closed
+  if (membership.tier === 'free') return DRAFT_LABELS.pro
   if (!texting) return DRAFT_LABELS.ready
   switch (membership.texting) {
     case 'needs_verification':
@@ -96,6 +123,8 @@ export const draftLabelFor = (
       return DRAFT_LABELS.pin
     case 'cleared':
       return DRAFT_LABELS.ready
+    case 'closed':
+      return DRAFT_LABELS.closed
   }
 }
 
@@ -120,17 +149,42 @@ export const draftLabelFor = (
 const isServeSmsRow = (row: HistoryRow, isServe: boolean): boolean =>
   isServe && row.outreachType === 'text' && row.phoneListId == null
 
+// A priority text's follow-up reads Draft until its recipients are picked
+// and Scheduled once they are. Only a follow-up still waiting on its send
+// comes through here; the rest read from their status as any text does.
+export const isFollowUpRow = (row: HistoryRow): boolean =>
+  row.roundOneOutreachId != null
+
+export const followUpPickedAt = (row: HistoryRow): string | Date | null =>
+  isFollowUpRow(row) ? (row.voterFileFilter?.sampledAt ?? null) : null
+
+// Set by gp-api when a follow-up's draw finds nobody left to text.
+export const FOLLOW_UP_DREW_NOBODY = 'round_two_drew_nobody'
+
+export const followUpDrewNobody = (row: HistoryRow): boolean =>
+  isFollowUpRow(row) &&
+  row.status === 'canceled' &&
+  row.canceledBy === FOLLOW_UP_DREW_NOBODY
+
+const getFollowUpLabel = (row: HistoryRow): string | null => {
+  if (!isFollowUpRow(row) || row.status !== 'pending') return null
+  return followUpPickedAt(row) === null ? 'Draft' : 'Scheduled'
+}
+
 const getP2pStatusLabel = (row: HistoryRow): string | null => {
-  const { p2pJob, status } = row
+  const { status } = row
   if (!status || !isStatusKey(status)) {
     return null
   }
-  // Cancel deletes the vendor job, so a canceled row has no p2pJob to
-  // merge — requiring one here read every canceled campaign as "n/a".
+  // Cancel deletes the vendor job and clears nothing on our side, so a canceled
+  // row is read from its own status before anything else.
   if (status === 'canceled') {
     return p2pStatusLabels.canceled
   }
-  if (!p2pJob?.status) {
+  // No vendor job minted for this row yet (projectId is written when the job is
+  // created at the vendor), so there is no send to describe. This is the case
+  // that used to be "we fetched the vendor's jobs and yours was not among them".
+  if (!row.projectId) {
     return null
   }
   // Done is the spine's word, never the vendor's. Peerly's job status has no
@@ -145,33 +199,32 @@ const getP2pStatusLabel = (row: HistoryRow): string | null => {
   if (status === 'completed') {
     return p2pStatusLabels.completed
   }
-  // A queued job (not yet loaded by a Peerly agent) has sent nothing even
-  // past its date — a stale schedule that was never picked up.
-  if (p2pJob.status === 'pending') {
+  // `pending` is the sweep's word for "this send has not started": either its
+  // day has not come, or a Peerly agent never picked the job up — a stale
+  // schedule that sent nothing even past its date. Both read Scheduled, which
+  // is what the live vendor read used to say for a queued job. The sweep is
+  // hourly, so a send that began within the last hour can still read Scheduled
+  // for a few more minutes; the ratchet only ever moves forward, so the label
+  // never goes back.
+  if (status === 'pending') {
     return p2pStatusLabels.paid
   }
-  // Sending begins at the candidate's own send time. The row's `date` is the
-  // instant they picked; the job's start_date is a bare calendar day and
-  // stands in only for legacy rows that carry no timestamp.
+  // Sending begins at the candidate's own send time. The sweep moves the row to
+  // in_progress once the vendor's job is past its start day, and this is the
+  // row's own instant, so the two agree to within the sweep's hour.
   const sendStart = sendStartMs(row)
   if (sendStart !== null) {
     return Date.now() < sendStart ? p2pStatusLabels.paid : 'Sending'
   }
-  // A pending row WITH a vendor job is a scheduled send awaiting its start
-  // day, not an unfinished draft — draft-first finalize leaves the spine at
-  // `pending` until the completion sweep advances it, so 'Draft' would be a
-  // lie the moment verification cleared.
-  return p2pStatusLabels[status === 'pending' ? 'paid' : status]
+  return p2pStatusLabels[status]
 }
 
+// The instant the candidate chose. Rows created before that was captured carry
+// no date at all, and fall through to their status's own label.
 const sendStartMs = (row: HistoryRow): number | null => {
   if (row.date) {
     const fromRow = new Date(row.date).getTime()
     if (!Number.isNaN(fromRow)) return fromRow
-  }
-  if (row.p2pJob?.start_date) {
-    const fromJob = Date.parse(`${row.p2pJob.start_date}T00:00:00Z`)
-    if (!Number.isNaN(fromJob)) return fromJob
   }
   return null
 }
@@ -185,6 +238,16 @@ export const getHistoryStatusLabel = (
   isServe = false,
 ): string | null => {
   if (row.status === 'draft') {
+    // Serve passes no membership: an office's email, text or poll draft has
+    // no Pro or verification step, only its send.
+    if (
+      isServe &&
+      (isEmailRow(row) ||
+        row.outreachType === 'text' ||
+        row.outreachType === 'poll')
+    ) {
+      return DRAFT_LABELS.ready
+    }
     return draftLabelFor(row, membership)
   }
   // phoneListId marks a row created via the P2P flow, even when its type is
@@ -218,6 +281,13 @@ export const getHistoryStatusLabel = (
   // and social share that map but have no in_progress lifecycle, so the map is
   // left untouched and only robocall is relabeled here.
   if (row.outreachType === 'robocall') {
+    // A pay-time hold that was declined: the spine sits at pending_payment
+    // and the satellite at hold_failed. It is not an abandoned draft — the
+    // candidate updates their card and resends from here — so it reads as a
+    // failed payment rather than the map's neutral "Pending payment".
+    if (row.robocall?.settleState === 'hold_failed') {
+      return 'Payment failed'
+    }
     if (status === 'pending') {
       return 'Scheduled'
     }
@@ -243,12 +313,27 @@ export const getHistoryStatusLabel = (
   // because this state spans the send AND the days of replies after it —
   // "Sending" would name only its first half.
   if (isServeSmsRow(row, isServe)) {
+    const followUp = getFollowUpLabel(row)
+    if (followUp) return followUp
     if (status === 'pending') {
       return 'Scheduled'
     }
     if (status === 'in_progress') {
       return 'In progress'
     }
+  }
+  // An email's `pending` is paid and waiting for its send time, and its
+  // `in_progress` is the send going out, so both read the way the email's own
+  // status page does rather than the map's request-review words.
+  if (isEmailRow(row)) {
+    if (status === 'pending') return 'Scheduled'
+    if (status === 'in_progress') return 'Sending'
+  }
+  // A paid poll is HELD for staff approval, so `pending` stays "In review" (the
+  // map's word, and what the official was told at checkout). Once approved it
+  // is delivered and collecting replies, which "Scheduled" would misname.
+  if (row.outreachType === 'poll' && status === 'in_progress') {
+    return 'In progress'
   }
   return nonP2pStatusLabels[status]
 }

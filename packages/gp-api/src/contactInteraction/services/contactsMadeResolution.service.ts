@@ -2,10 +2,8 @@ import { BadRequestException, Injectable } from '@nestjs/common'
 import { Prisma } from '@/generated/prisma'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import type { IdOverrides } from '@goodparty_org/contracts'
-import {
-  type IdFilterResolution,
-  MAX_RESOLVED_ID_SET_SIZE,
-} from './activityConditionResolution.service'
+import { type IdFilterResolution } from './activityConditionResolution.service'
+import { MAX_RESOLVED_ID_SET_SIZE } from '../resolvedIdSetCap.const'
 
 // 5 means "5+" (>= 5 logged interactions). Mirrors
 // CONTACTS_MADE_BUCKET_FIELDS in voterFileFilter.utils.ts.
@@ -26,6 +24,18 @@ const toBucket = (contacts: number): NonZeroContactsMadeBucket =>
         : contacts === 4
           ? 4
           : 5
+
+// The rest window counts asks, so a civic panel invite or the panel's
+// thank-you text never makes someone "reached": both go to people nobody
+// has asked anything yet.
+const NOT_A_PANEL_TEXT = Prisma.sql`NOT EXISTS (
+  SELECT 1 FROM outreach
+  WHERE outreach.id = contact_interaction_text.outreach_id
+    AND (
+      outreach.asks_to_join_civic_panel
+      OR outreach.managed_panel_confirmation_for_id IS NOT NULL
+    )
+)`
 
 // A contacts-made selection either collapses onto the shared `id`
 // in/notIn operator (buckets excluding 0, or {0} alone) or needs the
@@ -78,6 +88,182 @@ export class ContactsMadeResolutionService extends createPrismaBase(
       HAVING ${Prisma.join(havingClauses, ' OR ')}
     `)
     return new Set(rows.map((row) => row.personId))
+  }
+
+  // Every interaction row the org has across the four channels: the total of
+  // what personIdsByContactCount buckets per person.
+  async countContactsMade(organizationSlug: string): Promise<number> {
+    const [row] = await this.client.$queryRaw<{ count: number }[]>(Prisma.sql`
+      SELECT (
+        (SELECT COUNT(*) FROM contact_interaction_text
+          WHERE organization_slug = ${organizationSlug})
+        + (SELECT COUNT(*) FROM contact_interaction_robocall
+          WHERE organization_slug = ${organizationSlug})
+        + (SELECT COUNT(*) FROM contact_interaction_door_knock
+          WHERE organization_slug = ${organizationSlug})
+        + (SELECT COUNT(*) FROM contact_interaction_phone_banking
+          WHERE organization_slug = ${organizationSlug})
+      )::int AS count
+    `)
+    return row?.count ?? 0
+  }
+
+  // Everyone the org reached on any channel since `since`: the rest window
+  // a "not contacted recently" filter leaves out. Same four tables as the
+  // count above, each on its (organization_slug, person_id, occurred_at)
+  // index.
+  async personIdsContactedSince(
+    organizationSlug: string,
+    since: Date,
+  ): Promise<string[]> {
+    const rows = await this.client.$queryRaw<{ personId: string }[]>(Prisma.sql`
+      SELECT DISTINCT person_id AS "personId"
+      FROM (
+        SELECT person_id FROM contact_interaction_text
+        WHERE organization_slug = ${organizationSlug} AND occurred_at >= ${since}
+          AND ${NOT_A_PANEL_TEXT}
+        UNION ALL
+        SELECT person_id FROM contact_interaction_robocall
+        WHERE organization_slug = ${organizationSlug} AND occurred_at >= ${since}
+        UNION ALL
+        SELECT person_id FROM contact_interaction_door_knock
+        WHERE organization_slug = ${organizationSlug} AND occurred_at >= ${since}
+        UNION ALL
+        SELECT person_id FROM contact_interaction_phone_banking
+        WHERE organization_slug = ${organizationSlug} AND occurred_at >= ${since}
+      ) recent
+    `)
+    this.assertUnderCap(organizationSlug, rows.length, 'exclude')
+    return rows.map((row) => row.personId)
+  }
+
+  // Everyone whose LAST contact on any channel falls in [from, toExclusive):
+  // the rest window's rule read the other way, for "last asked" on a list.
+  // Someone reached inside the range and again after it is not in it.
+  async personIdsLastReachedBetween(
+    organizationSlug: string,
+    from: Date | null,
+    toExclusive: Date | null,
+  ): Promise<string[]> {
+    const having: Prisma.Sql[] = []
+    if (from) having.push(Prisma.sql`MAX(occurred_at) >= ${from}`)
+    if (toExclusive) having.push(Prisma.sql`MAX(occurred_at) < ${toExclusive}`)
+    const rows = await this.client.$queryRaw<{ personId: string }[]>(Prisma.sql`
+      SELECT person_id AS "personId"
+      FROM (
+        SELECT person_id, occurred_at FROM contact_interaction_text
+        WHERE organization_slug = ${organizationSlug}
+          AND ${NOT_A_PANEL_TEXT}
+        UNION ALL
+        SELECT person_id, occurred_at FROM contact_interaction_robocall
+        WHERE organization_slug = ${organizationSlug}
+        UNION ALL
+        SELECT person_id, occurred_at FROM contact_interaction_door_knock
+        WHERE organization_slug = ${organizationSlug}
+        UNION ALL
+        SELECT person_id, occurred_at FROM contact_interaction_phone_banking
+        WHERE organization_slug = ${organizationSlug}
+      ) reached
+      GROUP BY person_id
+      ${having.length > 0 ? Prisma.sql`HAVING ${Prisma.join(having, ' AND ')}` : Prisma.empty}
+    `)
+    this.assertUnderCap(organizationSlug, rows.length, 'include')
+    return rows.map((row) => row.personId)
+  }
+
+  // When the org last reached one person on any channel, or null if never.
+  async lastReachedAt(
+    organizationSlug: string,
+    personId: string,
+  ): Promise<Date | null> {
+    const [row] = await this.client.$queryRaw<{ at: Date | null }[]>(Prisma.sql`
+      SELECT MAX(occurred_at) AS at
+      FROM (
+        SELECT occurred_at FROM contact_interaction_text
+        WHERE organization_slug = ${organizationSlug} AND person_id = ${personId}
+          AND ${NOT_A_PANEL_TEXT}
+        UNION ALL
+        SELECT occurred_at FROM contact_interaction_robocall
+        WHERE organization_slug = ${organizationSlug} AND person_id = ${personId}
+        UNION ALL
+        SELECT occurred_at FROM contact_interaction_door_knock
+        WHERE organization_slug = ${organizationSlug} AND person_id = ${personId}
+        UNION ALL
+        SELECT occurred_at FROM contact_interaction_phone_banking
+        WHERE organization_slug = ${organizationSlug} AND person_id = ${personId}
+      ) reached
+    `)
+    return row?.at ?? null
+  }
+
+  // How many of `personIds` the org reached since `since`, by the same rule
+  // as personIdsContactedSince. Counted in SQL so a busy office's contacted
+  // set never has to come back whole, and so never trips its cap.
+  async countContactedSinceAmong(
+    organizationSlug: string,
+    since: Date,
+    personIds: string[],
+  ): Promise<number> {
+    if (personIds.length === 0) return 0
+    const [row] = await this.client.$queryRaw<{ count: number }[]>(Prisma.sql`
+      SELECT COUNT(DISTINCT person_id)::int AS count
+      FROM (
+        SELECT person_id FROM contact_interaction_text
+        WHERE organization_slug = ${organizationSlug} AND occurred_at >= ${since}
+          AND person_id = ANY(${personIds})
+          AND ${NOT_A_PANEL_TEXT}
+        UNION ALL
+        SELECT person_id FROM contact_interaction_robocall
+        WHERE organization_slug = ${organizationSlug} AND occurred_at >= ${since}
+          AND person_id = ANY(${personIds})
+        UNION ALL
+        SELECT person_id FROM contact_interaction_door_knock
+        WHERE organization_slug = ${organizationSlug} AND occurred_at >= ${since}
+          AND person_id = ANY(${personIds})
+        UNION ALL
+        SELECT person_id FROM contact_interaction_phone_banking
+        WHERE organization_slug = ${organizationSlug} AND occurred_at >= ${since}
+          AND person_id = ANY(${personIds})
+      ) recent
+    `)
+    return row?.count ?? 0
+  }
+
+  // The org's sends that reached any of `personIds`, read off the same four
+  // interaction tables as the counts above, so a send is in here exactly
+  // when it is what made someone "reached". A text, robocall or knock names
+  // its send; a call names its list, whose envelope is the send. Manual logs
+  // name none and so are never a send.
+  async outreachIdsReachingAmong(
+    organizationSlug: string,
+    personIds: string[],
+  ): Promise<number[]> {
+    if (personIds.length === 0) return []
+    const rows = await this.client.$queryRaw<{ outreachId: number }[]>(
+      Prisma.sql`
+      SELECT DISTINCT outreach_id AS "outreachId"
+      FROM (
+        SELECT outreach_id FROM contact_interaction_text
+        WHERE organization_slug = ${organizationSlug}
+          AND person_id = ANY(${personIds})
+        UNION ALL
+        SELECT outreach_id FROM contact_interaction_robocall
+        WHERE organization_slug = ${organizationSlug}
+          AND person_id = ANY(${personIds})
+        UNION ALL
+        SELECT outreach_id FROM contact_interaction_door_knock
+        WHERE organization_slug = ${organizationSlug}
+          AND person_id = ANY(${personIds})
+        UNION ALL
+        SELECT outreach.id FROM contact_interaction_phone_banking dial
+        JOIN outreach ON outreach.phone_banking_list_id = dial.phone_banking_list_id
+        WHERE dial.organization_slug = ${organizationSlug}
+          AND dial.person_id = ANY(${personIds})
+      ) reached
+      WHERE outreach_id IS NOT NULL
+    `,
+    )
+    return rows.map((row) => row.outreachId)
   }
 
   // Every contacted person's bucket, for the door-knocking pack's

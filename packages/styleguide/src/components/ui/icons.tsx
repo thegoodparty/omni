@@ -1,3 +1,10 @@
+/**
+ * Add it with the `Foo as FooIcon` alias pattern; see the Icons section of
+ * packages/gp-webapp/AGENTS.md. For the AI sparkle mark, use AiIcon.
+ *
+ * @summary Use for every icon: this is the approved set. Import icons from here,
+ * never straight from lucide-react, and add a missing icon here first.
+ */
 export {
   Swords as SwordsIcon,
   ChartColumn as ChartColumnIcon,
@@ -13,12 +20,17 @@ export {
   AlignRight as AlignRightIcon,
   ArrowLeft as ArrowLeftIcon,
   ArrowRight as ArrowRightIcon,
+  ArrowUp as ArrowUpIcon,
+  ArrowDown as ArrowDownIcon,
+  Smartphone as SmartphoneIcon,
+  Monitor as MonitorIcon,
   Bold as BoldIcon,
   Bot as BotIcon,
   Briefcase as BriefcaseIcon,
   Bug as BugIcon,
   Construction as ConstructionIcon,
   GraduationCap as GraduationCapIcon,
+  Heart as HeartIcon,
   HeartPulse as HeartPulseIcon,
   House as HouseIcon,
   Landmark as LandmarkIcon,
@@ -36,6 +48,7 @@ export {
   ChevronsUpDown as ChevronsUpDownIcon,
   CircleAlert as CircleAlertIcon,
   CircleSlash as CircleSlashIcon,
+  CircleSlash2 as CircleSlash2Icon,
   CircleUserRound as CircleUserRoundIcon,
   ContactRound as ContactRoundIcon,
   ClipboardList as ClipboardListIcon,
@@ -57,6 +70,7 @@ export {
   GripVertical as GripVerticalIcon,
   Image as ImageIcon,
   Info as InfoIcon,
+  Italic as ItalicIcon,
   LayoutDashboard as LayoutDashboardIcon,
   NotebookPen as NotebookPenIcon,
   Link2 as Link2Icon,
@@ -68,6 +82,7 @@ export {
   MapPinOff as MapPinOffIcon,
   Menu as MenuIcon,
   MessageSquare as MessageSquareIcon,
+  MessagesSquare as MessagesSquareIcon,
   Mic as MicIcon,
   Minus as MinusIcon,
   Plus as PlusIcon,
@@ -129,6 +144,7 @@ export {
   DoorOpen as DoorOpenIcon,
   MessageSquareMore as MessageSquareMoreIcon,
   CalendarClock as CalendarClockIcon,
+  CalendarCheck as CalendarCheckIcon,
   CircleDot as CircleDotIcon,
   Headset as HeadsetIcon,
   Facebook as FacebookIcon,
@@ -147,4 +163,7 @@ export {
   LocateFixed as LocateFixedIcon,
   LocateOff as LocateOffIcon,
   Activity as ActivityIcon,
+  FlaskConical as FlaskConicalIcon,
+  PenLine as PenLineIcon,
+  ChartColumnIncreasing as ChartColumnIncreasingIcon,
 } from 'lucide-react'

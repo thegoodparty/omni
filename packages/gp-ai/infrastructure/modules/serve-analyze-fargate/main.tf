@@ -39,10 +39,16 @@ variable "failure_notification_email" {
   default     = ""
 }
 
-variable "shared_slack_notifier_lambda_arn" {
-  description = "ARN of the shared Slack notifier Lambda function (leave empty to disable Slack notifications)"
+variable "swarm_alert_forwarder_lambda_arn" {
+  description = "ARN of the swarm alert forwarder Lambda to subscribe to the failure topic (empty disables swarm alerts)"
   type        = string
   default     = ""
+}
+
+variable "enable_swarm_alert_forwarder" {
+  description = "Whether to subscribe the forwarder to the failure topic. A count can only depend on plan-time-known values, and this ARN is a computed attribute of a Lambda in the same apply, so the gate is this boolean rather than the ARN itself."
+  type        = bool
+  default     = false
 }
 
 resource "aws_s3_bucket" "pipeline_data" {
@@ -118,7 +124,7 @@ resource "aws_iam_role_policy" "task_execution_secrets_access" {
         Action = [
           "secretsmanager:GetSecretValue"
         ]
-        Resource = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}-*"
+        Resource = "arn:aws:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}-*"
       }
     ]
   })
@@ -156,7 +162,8 @@ resource "aws_iam_role_policy" "task_s3_access" {
         ]
         Resource = [
           aws_s3_bucket.pipeline_data.arn,
-          "${aws_s3_bucket.pipeline_data.arn}/input/*"
+          "${aws_s3_bucket.pipeline_data.arn}/input/*",
+          "${aws_s3_bucket.pipeline_data.arn}/feedback-input/*"
         ]
       },
       {
@@ -233,7 +240,7 @@ resource "aws_ecs_task_definition" "pipeline" {
         logDriver = "awslogs"
         options = {
           "awslogs-group"         = aws_cloudwatch_log_group.pipeline.name
-          "awslogs-region"        = data.aws_region.current.name
+          "awslogs-region"        = data.aws_region.current.region
           "awslogs-stream-prefix" = "ecs"
         }
       }
@@ -241,19 +248,15 @@ resource "aws_ecs_task_definition" "pipeline" {
       secrets = [
         {
           name      = "GEMINI_API_KEY"
-          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:GEMINI_API_KEY::"
+          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:GEMINI_API_KEY::"
         },
         {
           name      = "SERVE_API_KEY"
-          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:SERVE_API_KEY::"
-        },
-        {
-          name      = "SLACK_WEBHOOK_URL"
-          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:SLACK_WEBHOOK_URL::"
+          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:SERVE_API_KEY::"
         },
         {
           name      = "BRAINTRUST_API_KEY"
-          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:BRAINTRUST_API_KEY::"
+          valueFrom = "arn:aws:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:AI_SECRETS_${upper(var.environment)}:BRAINTRUST_API_KEY::"
         }
       ]
 
@@ -329,7 +332,7 @@ resource "aws_lambda_function" "pipeline_trigger" {
   function_name    = "serve-analyze-trigger-${var.environment}"
   role             = aws_iam_role.lambda_trigger.arn
   handler          = "index.handler"
-  runtime          = "nodejs22.x"
+  runtime          = "nodejs24.x"
   timeout          = 60
 
   environment {
@@ -365,6 +368,13 @@ resource "aws_s3_bucket_notification" "pipeline_trigger" {
     lambda_function_arn = aws_lambda_function.pipeline_trigger.arn
     events              = ["s3:ObjectCreated:*"]
     filter_prefix       = "input/"
+    filter_suffix       = ".csv"
+  }
+
+  lambda_function {
+    lambda_function_arn = aws_lambda_function.pipeline_trigger.arn
+    events              = ["s3:ObjectCreated:*"]
+    filter_prefix       = "feedback-input/"
     filter_suffix       = ".csv"
   }
 
@@ -493,7 +503,7 @@ resource "aws_cloudwatch_event_target" "send_to_sns" {
   "stoppedReason": <stoppedReason>,
   "exitCode": <exitCode>,
   "time": <time>,
-  "logs": "https://console.aws.amazon.com/cloudwatch/home?region=${data.aws_region.current.name}#logsV2:log-groups/log-group/$252Fecs$252Fserve-analyze-${var.environment}",
+  "logs": "https://console.aws.amazon.com/cloudwatch/home?region=${data.aws_region.current.region}#logsV2:log-groups/log-group/$252Fecs$252Fserve-analyze-${var.environment}",
   "s3_bucket": "${aws_s3_bucket.pipeline_data.id}",
   "description": "Serve-Analyze pipeline failed during execution. Check CloudWatch logs for detailed error information."
 }
@@ -525,7 +535,7 @@ resource "aws_cloudwatch_event_target" "send_startup_failure_to_sns" {
   "stoppedReason": <stoppedReason>,
   "stopCode": <stopCode>,
   "time": <time>,
-  "logs": "https://console.aws.amazon.com/cloudwatch/home?region=${data.aws_region.current.name}#logsV2:log-groups/log-group/$252Fecs$252Fserve-analyze-${var.environment}",
+  "logs": "https://console.aws.amazon.com/cloudwatch/home?region=${data.aws_region.current.region}#logsV2:log-groups/log-group/$252Fecs$252Fserve-analyze-${var.environment}",
   "s3_bucket": "${aws_s3_bucket.pipeline_data.id}",
   "description": "Serve-Analyze task failed to start. Common causes: image pull failure, resource constraints, or configuration issues."
 }
@@ -596,7 +606,7 @@ resource "aws_iam_role_policy" "step_functions_ecs" {
           "ecs:StopTask",
           "ecs:DescribeTasks"
         ]
-        Resource = "arn:aws:ecs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:task/${aws_ecs_cluster.pipeline.name}/*"
+        Resource = "arn:aws:ecs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:task/${aws_ecs_cluster.pipeline.name}/*"
         Condition = {
           ArnEquals = {
             "ecs:cluster" = aws_ecs_cluster.pipeline.arn
@@ -608,7 +618,7 @@ resource "aws_iam_role_policy" "step_functions_ecs" {
         Action = [
           "ecs:TagResource"
         ]
-        Resource = "arn:aws:ecs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:task/${aws_ecs_cluster.pipeline.name}/*"
+        Resource = "arn:aws:ecs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:task/${aws_ecs_cluster.pipeline.name}/*"
       },
       {
         Effect = "Allow"
@@ -663,10 +673,31 @@ output "state_machine_arn" {
   description = "Step Functions state machine ARN"
 }
 
-# Subscribe to shared Slack notifier Lambda if provided
-resource "aws_sns_topic_subscription" "shared_slack_notifier" {
-  count     = var.shared_slack_notifier_lambda_arn != "" ? 1 : 0
+# Subscribe the swarm alert forwarder if provided
+resource "aws_sns_topic_subscription" "swarm_alert_forwarder" {
+  count     = var.enable_swarm_alert_forwarder ? 1 : 0
   topic_arn = aws_sns_topic.pipeline_failures.arn
   protocol  = "lambda"
-  endpoint  = var.shared_slack_notifier_lambda_arn
+  endpoint  = var.swarm_alert_forwarder_lambda_arn
+}
+
+resource "aws_lambda_permission" "allow_sns_invoke_swarm_forwarder" {
+  count         = var.enable_swarm_alert_forwarder ? 1 : 0
+  statement_id  = "AllowSNSInvokeFromPipelineFailures-${var.environment}"
+  action        = "lambda:InvokeFunction"
+  function_name = var.swarm_alert_forwarder_lambda_arn
+  principal     = "sns.amazonaws.com"
+  source_arn    = aws_sns_topic.pipeline_failures.arn
+}
+
+# Slack used to be the destination for these failures; the swarm triages them as
+# bugs now. The release train refuses any plan that deletes, so the old
+# subscription is forgotten here rather than unsubscribed: it stays in AWS, still
+# delivering to shared-slack-notifier, until an operator deletes it by hand.
+removed {
+  from = aws_sns_topic_subscription.shared_slack_notifier
+
+  lifecycle {
+    destroy = false
+  }
 }

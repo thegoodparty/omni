@@ -1,10 +1,14 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from 'src/fixtures/test'
 import {
   blockSlowScripts,
   NavigationHelper,
 } from '../../../src/helpers/navigation.helper'
 import { completeOnboardingUpToPledge } from '../../../src/helpers/onboarding.helper'
-import { acceptCookieBanner } from '../../../src/helpers/campaignStory.helper'
+import {
+  acceptCookieBanner,
+  NEXT_TASK_EXPERIENCE_FLAG,
+  setFlagOverrides,
+} from '../../../src/helpers/campaignStory.helper'
 import { authenticateTestUser } from 'tests/utils/api-registration'
 
 // The campaign story (three onboarding steps + the "Your Story" dashboard page
@@ -20,6 +24,9 @@ test.describe('campaign story flow', () => {
   test.beforeEach(async ({ page }) => {
     await blockSlowScripts(page)
     await acceptCookieBanner(page)
+    // These specs check the Campaign Manager home and the plan page it
+    // keeps.
+    await setFlagOverrides(page, { [NEXT_TASK_EXPERIENCE_FLAG]: 'off' })
   })
 
   test('story steps render for every new candidate and are each skippable', async ({
@@ -49,7 +56,7 @@ test.describe('campaign story flow', () => {
     await completeOnboardingUpToPledge(page)
 
     await expect(
-      page.getByRole('heading', { level: 1, name: /take our pledge/i }),
+      page.getByRole('heading', { level: 1, name: /people first pledge/i }),
     ).toBeVisible()
   })
 
@@ -78,7 +85,8 @@ test.describe('campaign story flow', () => {
     await expect(submit).toBeEnabled()
     await submit.click()
 
-    await page.waitForURL('**/dashboard', { timeout: 30000 })
+    // Onboarding lands on /dashboard?welcome=1, which Home reads once.
+    await page.waitForURL(/\/dashboard(\?welcome=1)?$/, { timeout: 30000 })
     await expect(
       page.getByRole('heading', {
         name: 'Meet your virtual Campaign Manager',
@@ -87,7 +95,7 @@ test.describe('campaign story flow', () => {
     ).toBeVisible({ timeout: 30000 })
   })
 
-  test('campaign plan tab gates an incomplete story behind a link to the campaign manager', async ({
+  test('campaign plan tab generates without asking, and invites the story alongside it', async ({
     page,
   }) => {
     // Dedicated user: this scenario depends on the story being empty, so it
@@ -96,27 +104,31 @@ test.describe('campaign story flow', () => {
 
     await page.goto('/dashboard/campaign-plan')
 
-    // No plan + incomplete story -> the gate, not a redirect to /dashboard.
-    await expect(
-      page.getByRole('heading', {
-        name: /your campaign plan starts with your story/i,
-      }),
-    ).toBeVisible({ timeout: 30000 })
+    // The story-pinned card is on the plan itself, so reaching it proves the
+    // plan rendered rather than a gate standing in front of it.
+    const storyLink = page.getByRole('link', { name: /add your story/i })
+    await expect(storyLink).toBeVisible({ timeout: 30000 })
 
-    // The gate's incomplete-state CTA links to /dashboard?personalize=1, which
-    // opens the Campaign Manager chat straight into the story intake (rather
-    // than showing the meet-card home), so assert the intake copy the chat
-    // streams, not the meet-card heading (which is hidden once the chat opens).
-    await page
-      .getByRole('link', { name: /open your campaign manager/i })
-      .click()
+    // Nobody generates their own plan: opening the tab is the request, so
+    // there is nothing here to press. Asserted by role+name rather than by
+    // the old gate's heading, which would pass simply by having been deleted.
+    await expect(
+      page.getByRole('button', { name: /generate my campaign plan/i }),
+    ).toHaveCount(0)
+
+    // The story is still invited, via the same /dashboard?personalize=1 deep
+    // link, which opens the Campaign Manager chat straight into the story
+    // intake (rather than showing the meet-card home) — so assert the intake
+    // copy the chat streams, not the meet-card heading, which is hidden once
+    // the chat opens.
+    await storyLink.click()
     await page.waitForURL('**/dashboard**', { timeout: 30000 })
     await expect(page.getByText(/get your Campaign Story down/i)).toBeVisible({
       timeout: 30000,
     })
   })
 
-  test('"Your Story" nav item is visible and the plan tab reads "Campaign Tracker"', async ({
+  test('"Your Story" nav item is visible and the plan tab reads "Campaign Plan"', async ({
     page,
   }) => {
     await authenticateTestUser(page, { isolated: true })
@@ -126,7 +138,7 @@ test.describe('campaign story flow', () => {
 
     await expect(page.locator('#campaign-story-dashboard')).toBeVisible()
     await expect(page.locator('#campaign-plan-dashboard')).toHaveText(
-      /campaign tracker/i,
+      /campaign plan/i,
     )
   })
 
@@ -165,5 +177,57 @@ test.describe('campaign story flow', () => {
     await expect(page.getByRole('textbox').first()).toHaveValue(whyAnswer, {
       timeout: 15000,
     })
+  })
+
+  // Each save sends gp-api's campaignStoryCompleted job, which regenerates an
+  // existing plan once the story is complete. A test campaign never has a
+  // plan to regenerate (gp-api skips plan generation for test users), so the
+  // regeneration itself is asserted in gp-api's
+  // campaignStoryCompleted.jobs.test.ts; this drives the real write path to a
+  // complete story on the preview, where the job runs.
+  test('/dashboard/campaign-story completes the story and persists every answer', async ({
+    page,
+  }) => {
+    const { client } = await authenticateTestUser(page, { isolated: true })
+
+    await page.goto('/dashboard/campaign-story')
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Your Story' }),
+    ).toBeVisible({ timeout: 15000 })
+    await expect(page.getByRole('heading', { name: /^Priority/ })).toHaveCount(
+      0,
+    )
+
+    const stamp = Date.now()
+    const whyAnswer = `I'm running because my community deserves better ${stamp}`
+    const backgroundAnswer = `Ten years organizing tenants on the east side ${stamp}`
+    const issueTitle = `Affordable housing ${stamp}`
+    const issueDescription = 'Build more homes near transit and jobs.'
+
+    const fields = page.getByRole('textbox')
+    await fields.nth(0).fill(whyAnswer)
+    await fields.nth(1).fill(backgroundAnswer)
+    await page.getByRole('button', { name: 'Add a policy priority' }).click()
+    await fields.nth(2).fill(issueTitle)
+    await fields.nth(3).fill(issueDescription)
+
+    const saveButton = page.getByRole('button', { name: 'Save' })
+    await expect(saveButton).toBeEnabled()
+    await saveButton.click()
+    await expect(saveButton).toBeDisabled({ timeout: 15000 })
+
+    await page.reload()
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Your Story' }),
+    ).toBeVisible({ timeout: 15000 })
+    await expect(fields.nth(0)).toHaveValue(whyAnswer, { timeout: 15000 })
+    await expect(fields.nth(1)).toHaveValue(backgroundAnswer)
+    await expect(fields.nth(2)).toHaveValue(issueTitle)
+    await expect(fields.nth(3)).toHaveValue(issueDescription)
+
+    const { data: story } = await client.get<{ background: string | null }>(
+      '/v1/campaigns/mine/story',
+    )
+    expect(story.background).toBe(backgroundAnswer)
   })
 })

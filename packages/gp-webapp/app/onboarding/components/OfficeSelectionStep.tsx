@@ -17,7 +17,7 @@ import { useMemo, useState, useEffect, useRef } from 'react'
 import { clientFetch } from 'gpApi/clientFetch'
 import { clientRequest } from 'gpApi/typed-request'
 import { apiRoutes } from 'gpApi/routes'
-import { reportErrorToSentry } from '@shared/sentry'
+import { reportClientError } from '@shared/observability/reportClientError'
 import { useSnackbar } from 'helpers/useSnackbar'
 import type { Race } from '../[slug]/[step]/components/ballotOffices/types'
 import type {
@@ -282,7 +282,7 @@ export const OfficeSelectionStep = ({
 
   useEffect(() => {
     if (!query.error) return
-    reportErrorToSentry(query.error, {
+    reportClientError(query.error, {
       context: 'onboarding.officeSelection.fetchRaces',
       zip: submittedZip,
     })
@@ -374,7 +374,7 @@ export const OfficeSelectionStep = ({
 
   const hydrateRace = async (race: Race): Promise<Race | null> => {
     if (!race.brPositionId || !race.election?.electionDay || !submittedZip) {
-      errorSnackbar('Could not load this race. Please try a different one.')
+      errorSnackbar('Could not load this office. Please try a different one.')
       return null
     }
     try {
@@ -393,7 +393,7 @@ export const OfficeSelectionStep = ({
       // `id: race.id` override no longer breaks the picker.
       return data
     } catch {
-      errorSnackbar('Could not load race details. Please try again.')
+      errorSnackbar('Could not load office details. Please try again.')
       return null
     }
   }

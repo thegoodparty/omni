@@ -2,6 +2,15 @@ import { BadGatewayException, Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 import type { AgentPlan, RoutePlannerResult } from '@geoapify/route-planner-sdk'
 import { recordGeoapifyCall } from '../observability/geoapify.metrics'
+import { vendorBaseUrl, VENDOR_MODE } from 'src/shared/util/appEnvironment.util'
+import {
+  RoutePlannerResponseSchema,
+  RoutingResponseSchema,
+} from '../schemas/geoapify.schema'
+
+// Mirrors CallHub's CALLHUB_MOCK_API_KEY pattern: the client sends this
+// constant in mock mode, and the mock controller accepts exactly it.
+export const GEOAPIFY_MOCK_API_KEY = 'mock-key'
 
 // The SDK's package.json says type:module, which makes Node parse its
 // "require" entry (CJS content, .js extension) as ESM — requiring it from
@@ -122,6 +131,15 @@ export class RoutePlanRejectedError extends Error {
   }
 }
 
+// A non-2xx from the Routing API. Carries the status as data so a caller can
+// report it without ever touching the message or the request URL.
+export class GeoapifyHttpStatusError extends Error {
+  constructor(readonly status: number) {
+    super(`Routing API answered ${status}`)
+    this.name = 'GeoapifyHttpStatusError'
+  }
+}
+
 @Injectable()
 export class GeoapifyRoutePlannerService {
   constructor(private readonly logger: PinoLogger) {
@@ -132,6 +150,7 @@ export class GeoapifyRoutePlannerService {
   // dark, and an import-time throw would block boot (and the whole test
   // suite) in environments where the key isn't provisioned yet.
   private apiKey(): string {
+    if (VENDOR_MODE === 'mock') return GEOAPIFY_MOCK_API_KEY
     const key = process.env.GEOAPIFY_API_KEY
     if (!key) {
       throw new BadGatewayException(
@@ -152,9 +171,17 @@ export class GeoapifyRoutePlannerService {
     // billed call saved, and it reports as `routingWaypoints: 0` exactly as a
     // failed one does, because in both cases nothing was charged.
     fetchGeometry?: boolean
+    organizationSlug?: string
   }): Promise<RoutePlannerPlan> {
     const sdk = await loadSdk()
-    const planner = new sdk.RoutePlanner({ apiKey: this.apiKey() })
+    const planner = new sdk.RoutePlanner({
+      apiKey: this.apiKey(),
+      baseUrl: vendorBaseUrl(
+        'geoapify',
+        'https://api.geoapify.com',
+        args.organizationSlug,
+      ),
+    })
     planner.setMode(args.mode)
     const agent = new sdk.Agent()
     if (args.agent.start_location) {
@@ -195,6 +222,14 @@ export class GeoapifyRoutePlannerService {
       throw new BadGatewayException('Route optimization failed')
     }
     recordGeoapifyCall('route_planner', 'success')
+
+    const parseResult = RoutePlannerResponseSchema.safeParse(result.getRaw())
+    if (!parseResult.success) {
+      this.logger.warn(
+        { err: parseResult.error },
+        'Geoapify routeplanner response failed schema validation (observe)',
+      )
+    }
 
     const issues = result.getRaw().properties?.issues
     const agentPlan = result.getAgentPlans()[0]
@@ -284,6 +319,146 @@ export class GeoapifyRoutePlannerService {
       locations,
       routingWaypoints: path.billedWaypoints,
       pathGeometry: path.geometry,
+    }
+  }
+
+  // The street path through waypoints in an order we already chose, for a
+  // caller whose planner jobs are not the points it walks (door knocking
+  // plans block faces, then sequences the doors itself). Same Routing API
+  // and the same best-effort contract as fetchPathGeometry: null legs mean
+  // the call failed or came back unreadable, and the caller keeps its own.
+  async routeThrough(args: {
+    mode: 'walk' | 'drive'
+    waypoints: LngLat[]
+    organizationSlug?: string
+  }): Promise<{
+    geometry: RoutePathGeometry | null
+    legs: Array<{ seconds: number; meters: number }> | null
+    billedWaypoints: number
+  }> {
+    if (args.waypoints.length < 2) {
+      return { geometry: null, legs: null, billedWaypoints: 0 }
+    }
+    // Built outside the try: a missing key is a deploy fault and keeps
+    // throwing, rather than becoming a path-less route.
+    const url = this.routingUrl(args)
+    let body: unknown
+    try {
+      body = await this.requestRoutingBody(url)
+    } catch (error) {
+      recordGeoapifyCall('routing', 'failed')
+      this.logger.warn(
+        { message: error instanceof Error ? error.message : String(error) },
+        'Geoapify door-order routing failed; route ships without a path',
+      )
+      return { geometry: null, legs: null, billedWaypoints: 0 }
+    }
+    recordGeoapifyCall('routing', 'success')
+    const billedWaypoints = args.waypoints.length
+
+    const routingParse = RoutingResponseSchema.safeParse(body)
+    if (!routingParse.success) {
+      this.logger.warn(
+        { err: routingParse.error },
+        'Geoapify routing response failed schema validation (observe)',
+      )
+    }
+
+    const feature =
+      typeof body === 'object' &&
+      body !== null &&
+      'features' in body &&
+      Array.isArray(body.features)
+        ? (body.features[0] as unknown)
+        : undefined
+    if (typeof feature !== 'object' || feature === null) {
+      return { geometry: null, legs: null, billedWaypoints }
+    }
+    const geometry =
+      'geometry' in feature && isRoutePathGeometry(feature.geometry)
+        ? feature.geometry
+        : null
+    const rawLegs =
+      'properties' in feature &&
+      typeof feature.properties === 'object' &&
+      feature.properties !== null &&
+      'legs' in feature.properties &&
+      Array.isArray(feature.properties.legs)
+        ? (feature.properties.legs as unknown[])
+        : []
+    const legs = rawLegs.map((leg) => ({
+      seconds:
+        typeof leg === 'object' &&
+        leg !== null &&
+        'time' in leg &&
+        typeof leg.time === 'number'
+          ? Math.round(leg.time)
+          : NaN,
+      meters:
+        typeof leg === 'object' &&
+        leg !== null &&
+        'distance' in leg &&
+        typeof leg.distance === 'number'
+          ? Math.round(leg.distance)
+          : NaN,
+    }))
+    const legsUsable =
+      legs.length === args.waypoints.length - 1 &&
+      legs.every((leg) => Number.isFinite(leg.seconds + leg.meters))
+    return { geometry, legs: legsUsable ? legs : null, billedWaypoints }
+  }
+
+  private routingUrl(args: {
+    mode: 'walk' | 'drive'
+    waypoints: LngLat[]
+    organizationSlug?: string
+  }): URL {
+    const baseUrl = vendorBaseUrl(
+      'geoapify',
+      'https://api.geoapify.com',
+      args.organizationSlug,
+    )
+    const url = new URL(`${baseUrl}/v1/routing`)
+    url.searchParams.set(
+      'waypoints',
+      args.waypoints.map(([lng, lat]) => `${lat},${lng}`).join('|'),
+    )
+    url.searchParams.set('mode', args.mode)
+    url.searchParams.set('apiKey', this.apiKey())
+    return url
+  }
+
+  // One GET /v1/routing, shared by routeThrough (which swallows a failure) and
+  // the nightly drift probe (which must see it). Throws on a non-2xx with the
+  // status only: the URL carries ?apiKey=<key>, so no URL or body ever reaches
+  // an error message.
+  private requestRoutingBody(url: URL): Promise<unknown> {
+    return raceWithDeadline<unknown>(
+      fetch(url).then((response) => {
+        if (!response.ok) {
+          throw new GeoapifyHttpStatusError(response.status)
+        }
+        return response.json()
+      }),
+      'Routing request timed out',
+    )
+  }
+
+  // The raw Routing API body for one billed call, for the nightly vendor drift
+  // probe to parse with RoutingResponseSchema in enforce mode. routeThrough
+  // cannot serve it: it parses in observe mode and returns only the fields the
+  // door ordering reads, so a drifted body would never reach the caller.
+  async fetchRoutingBodyForProbe(args: {
+    mode: 'walk' | 'drive'
+    waypoints: LngLat[]
+  }): Promise<unknown> {
+    try {
+      const body = await this.requestRoutingBody(this.routingUrl(args))
+      recordGeoapifyCall('routing', 'success')
+      return body
+    } catch (error) {
+      recordGeoapifyCall('routing', 'failed')
+      throw error
     }
   }
 

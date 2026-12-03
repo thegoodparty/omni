@@ -96,6 +96,19 @@ describe('tcrComplianceBaseShape address fields', () => {
     ).toBe(true)
   })
 
+  it('rejects a placeholder committeeName such as "N/A"', () => {
+    expect(tcrComplianceBaseShape.committeeName.safeParse('N/A').success).toBe(
+      false,
+    )
+    expect(
+      tcrComplianceBaseShape.committeeName.safeParse(' none ').success,
+    ).toBe(false)
+    expect(
+      tcrComplianceBaseShape.committeeName.safeParse('Sykora for Council')
+        .success,
+    ).toBe(true)
+  })
+
   it('rejects an empty or whitespace-only candidateName', () => {
     expect(tcrComplianceBaseShape.candidateName.safeParse('').success).toBe(
       false,
@@ -349,4 +362,19 @@ describe('tcrComplianceSuperRefine — non-federal FEC filing URL', () => {
     })
     expect(result.success).toBe(true)
   })
+})
+
+describe('tcrComplianceBaseShape.phone', () => {
+  it('accepts a candidate phone', () => {
+    expect(tcrComplianceBaseShape.phone.safeParse('+14155550132').success).toBe(
+      true,
+    )
+  })
+
+  it.each(['+1.3126851162', '+13126851162', '(312) 685-1162', '3126851162'])(
+    'rejects the GoodParty registrant number as %s',
+    (value) => {
+      expect(tcrComplianceBaseShape.phone.safeParse(value).success).toBe(false)
+    },
+  )
 })

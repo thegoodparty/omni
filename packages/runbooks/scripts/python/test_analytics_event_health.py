@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 import analytics_event_health as eh
+import intent_ledger as il
 import sem_anchors as sa
 
 TODAY = date(2026, 6, 25)  # a Thursday; current (in-progress) week starts Mon 2026-06-22
@@ -393,7 +394,7 @@ def test_rank_record_priority():
         base.update(kw)
         return base
 
-    assert eh.rank_record(rec(status="active", call_site_count=0)) == 0
+    assert eh.rank_record(rec(status="active", call_site_count=0)) == 2
     assert eh.rank_record(rec(status="orphaned_firing")) == 1
     # NEW: declared in code, zero call sites, not firing -> high-severity flag
     assert eh.rank_record(rec(status="dormant", call_site_count=0)) == 2
@@ -418,62 +419,50 @@ def test_rank_record_null_call_sites_does_not_flag():
     assert eh.rank_record(rec) == 8
 
 
-def test_rank_record_zero_calls_firing_normally_is_counter_blind_spot():
-    # DATA-2106 canary: a client event cannot fire normally with zero call sites -- the data
-    # axis contradicts the code axis, so the counter is blind (aliased/wrapped reference),
-    # not the event dead. Rank 0 tooling alert, NOT the rank-2 retirement path. (Before
-    # DATA-2106 this exact record fell through to 99 and the false zero sat silent in the CSV.)
-    rec = {"status": "active", "elevated": False, "anomaly": None,
-           "divergence": None, "call_site_count": 0, "event_count_30d": 50}
-    assert eh.rank_record(rec) == 0
+def test_rank_record_zero_calls_still_firing_is_call_site_removed():
+    # DATA-2721: zero call sites on an event still firing normally used to be a rank-0
+    # "counter blind spot" alert. In 11 of 11 cases it was a real removal the provenance
+    # walk could not date, so it takes the rank-2 path like any other removal.
+    for extra in (
+        {},
+        {"anomaly": {"current": 1, "baseline": 9}},
+        {"call_site_retired_date": "2026-09-08", "last_seen_date": "2026-09-09"},
+        {"call_site_retired_date": "2026-09-01", "last_seen_date": "2026-09-30"},
+        {"call_site_retired_date": None, "last_seen_date": "2026-09-09"},
+    ):
+        rec = {"status": "active", "elevated": False, "anomaly": None, "divergence": None,
+               "call_site_count": 0, "event_count_30d": 1883, **extra}
+        assert eh.rank_record(rec) == 2, extra
 
 
-def test_rank_record_zero_calls_active_with_anomaly_stays_rank_2():
-    # An anomaly drop alongside the zero is the signature of a GENUINE recent removal (count
-    # falling as old clients drain) -- that stays on the rank-2 retirement path, not the canary.
-    rec = {"status": "active", "elevated": False, "anomaly": {"current": 1, "baseline": 9},
-           "divergence": None, "call_site_count": 0, "event_count_30d": 50}
-    assert eh.rank_record(rec) == 2
+def test_the_last_counter_blind_spots_replay_as_an_undated_removal():
+    # Replay of the 2026-09-28 run, whose digest listed these five under "Counter blind
+    # spots". The provenance CSV at that run (c046b76705) had each at call_site_count 0
+    # with no retired_date and no call_site_retired_date; #2298 retired them on 10-01.
+    names = [
+        "Schedule Text Campaign - Audience: Enter Audience Request",
+        "Schedule Text Campaign - Audience: Check Audience",
+        "Schedule Text Campaign - Audience: Check Political Party",
+        "Schedule Text Campaign - Audience: Check Gender",
+        "Schedule Text Campaign - Script: Click Generate a new script",
+    ]
+    records = []
+    for name in names:
+        rec = {"event_type": name, "status": "active", "elevated": False, "anomaly": None,
+               "divergence": None, "call_site_count": 0, "call_site_retired_date": None,
+               "event_count_30d": 100}
+        rec["rank"] = eh.rank_record(rec)
+        records.append(rec)
+    [group] = eh.cluster_flagged(records)
+    assert group["cause"] == "call_site_removed@unknown"
+    assert sorted(group["events"]) == sorted(names)
 
 
-def test_rank_record_zero_calls_firing_only_before_removal_is_not_canary():
-    # DATA-2427: the canary's premise ("a client event cannot fire normally with zero call
-    # sites") breaks when the 30-day window STRADDLES the call site's removal -- the firing is
-    # all pre-removal traffic, so the zero is a genuine retirement, not a blind counter. Same
-    # straddle trap DATA-2140 fixed for orphaned_firing, now on call_site_retired_date. Without
-    # this gate a single flag-removal PR posts a burst of false rank-0 tooling alerts.
-    rec = {"status": "active", "elevated": False, "anomaly": None, "divergence": None,
-           "call_site_count": 0, "event_count_30d": 1883,
-           "call_site_retired_date": "2026-09-08", "last_seen_date": "2026-09-09"}
-    assert eh.rank_record(rec) == 2
-
-
-def test_rank_record_zero_calls_firing_after_removal_stays_canary():
-    # Firing that continues well past the removal is the real contradiction: the counter is
-    # blind, or the event fires from somewhere the scan cannot see. Still rank 0.
-    rec = {"status": "active", "elevated": False, "anomaly": None, "divergence": None,
-           "call_site_count": 0, "event_count_30d": 1883,
-           "call_site_retired_date": "2026-09-01", "last_seen_date": "2026-09-09"}
-    assert eh.rank_record(rec) == 0
-
-
-def test_rank_record_zero_calls_with_no_removal_date_stays_canary():
-    # No attributable removal at all -> nothing to straddle -> the canary still fires.
-    rec = {"status": "active", "elevated": False, "anomaly": None, "divergence": None,
-           "call_site_count": 0, "event_count_30d": 50,
-           "call_site_retired_date": None, "last_seen_date": "2026-09-09"}
-    assert eh.rank_record(rec) == 0
-
-
-def test_rank_record_null_call_sites_never_canary():
-    # Backend / dynamic events (no resolvable key-path) have None, not zero: no canary.
+def test_rank_record_null_call_sites_does_not_reach_rank_2():
+    # Backend / dynamic events (no resolvable key-path) have None, not zero.
     rec = {"status": "active", "elevated": False, "anomaly": None,
            "divergence": None, "call_site_count": None, "event_count_30d": 50}
     assert eh.rank_record(rec) == 99
-
-
-def test_rank_label_covers_counter_blind_spot():
-    assert eh._RANK_LABEL[0]
 
 
 # --- weekly_series -----------------------------------------------------------
@@ -707,7 +696,7 @@ def test_reconcile_stamps_watchlist_status():
     result = eh.reconcile(
         catalog, weekly_rows=[], code={}, today=today,
         watchlist_events=["Sign Up Clicked"], watched_families=["win_onboarding"],
-        dismissed_events=["Noise Event"],
+        dismissed_events=["Noise Event"], okr_by_event={"Fresh Live Event": "win_activated_users"},
     )
     status = {r["event_type"]: r["watchlist_status"] for r in result["records"]}
     assert status["Sign Up Clicked"] == "tracked"
@@ -1119,72 +1108,6 @@ def test_render_groups_by_cause_and_keeps_per_event_detail_collapsed():
     assert "2 priority in 1 cause(s)" in out
 
 
-def test_render_routes_counter_blind_spots_out_of_the_queue():
-    # Our call-site counter failing to see a reference is a bug in our tooling. It ranks
-    # 0 for visibility but it is not a product finding, and it must not compete with one.
-    canary = _flag("Aliased", 0, "active", call_site_count=0, event_count_30d=2167)
-    real = _flag("Orphan", 1, "orphaned_firing")
-    out = _digest([canary, real])
-    assert "### Counter blind spots (our tooling, not the product)" in out
-    assert "1 event(s) fire normally with zero counted call sites" in out
-    causes = out.split("### Flagged (by cause)")[1].split("<details>")[0]
-    assert "Aliased" not in causes
-    assert "declared not-in-use, still firing" in causes
-    assert "1 priority in 1 cause(s), 1 counter blind spot(s)" in out
-
-
-def test_render_strikes_through_a_dismissed_cause_but_still_counts_it():
-    # Silenced, never deleted: a cluster someone waved through that keeps growing has to
-    # stay visible, or the dismissal becomes the next blind spot.
-    flagged = [
-        _flag("Gone A", 2, "dormant", call_site_count=0,
-              call_site_retired_date="2026-09-01", dismissed_cause="retired with the flow"),
-        _flag("Gone B", 2, "dormant", call_site_count=0,
-              call_site_retired_date="2026-09-01", dismissed_cause="retired with the flow"),
-    ]
-    out = _digest(flagged)
-    assert "~~call sites removed on 2026-09-01~~ — 2 event(s), dismissed: retired with the flow" in out
-    assert "| Gone A |" in out  # still in the per-event detail
-
-
-def test_load_cause_dismissals_reads_only_cause_rows(tmp_path):
-    path = tmp_path / "monitored_events.yaml"
-    path.write_text(
-        "dismissed:\n"
-        "  - {cause: 'call_site_removed@2026-09-01', reason: 'retired with the flow'}\n"
-        "  - {event: 'Some Event', reason: 'UI micro-interaction'}\n"
-        "  - {event: 'Other', metric: 'win_activated_users', reason: 'overclaims'}\n"
-    )
-    dismissals, problems = eh.load_cause_dismissals(path)
-    assert dismissals == {"call_site_removed@2026-09-01": "retired with the flow"}
-    assert problems == []
-    # The proposal queue and Queue C keep their own dismissal shapes, untouched.
-    assert eh.load_watchlist(path)[2] == ["Some Event"]
-
-
-def test_load_cause_dismissals_refuses_to_silence_a_latched_okr_anchor(tmp_path):
-    # The rule was written in the runbook and the triage skill. Prose is one YAML edit
-    # away from being ignored, and the edit that ignores it silences exactly the alert
-    # this whole loop exists for: a number the company steers by going quiet.
-    path = tmp_path / "monitored_events.yaml"
-    path.write_text(
-        "dismissed:\n"
-        "  - {cause: 'okr_anchor_dormant', reason: 'noisy'}\n"
-        "  - {cause: 'counter_blind_spot', reason: 'our bug'}\n"
-        "  - {cause: 'orphaned_firing', reason: 'content builder is gone'}\n"
-    )
-    dismissals, problems = eh.load_cause_dismissals(path)
-    assert dismissals == {"orphaned_firing": "content builder is gone"}
-    assert len(problems) == 2
-    assert all("cannot be dismissed" in p for p in problems)
-
-
-def test_digest_says_so_when_a_dismissal_was_refused():
-    out = _digest([_flag("Orphan", 1, "orphaned_firing")],
-                  dismissal_problems=["`okr_anchor_dormant` cannot be dismissed; ignored."])
-    assert "> **Dismissal refused.** `okr_anchor_dormant` cannot be dismissed" in out
-
-
 def test_render_collapses_dormant_tail_and_caps_changes():
     flagged = [
         _flag("Orphan", 1, "orphaned_firing", elevated=True, event_count_30d=9),
@@ -1223,7 +1146,7 @@ def test_render_collapses_dormant_tail_and_caps_changes():
     assert "fill first): Onboarding - Party Step" in out
     assert "missing a description: 14 (not listed)" in out
     # self-healing proposals section, rendered as a ready-to-paste yaml row
-    assert "### Watchlist proposals (self-healing)" in out
+    assert "### Watchlist proposals (OKR legs)" in out
     assert '- {event: "Onboarding - New Step", product: win, family: win_onboarding' in out
 
 
@@ -1380,30 +1303,25 @@ def test_build_slack_triage_runs_on_changes(monkeypatch):
     assert triage is not None and triage["items"][0]["event_type"] == "A"
 
 
-def test_build_slack_triage_drops_canaries_and_dismissed_causes(monkeypatch):
-    # Slack is the surface one person reads on a Monday. A bug in our own counter and a
-    # cause already ruled on are not decisions, and they crowd out the ones that are.
-    # Both stay in the digest and the JSON report, which is where the audit trail lives.
+def test_build_slack_triage_keeps_an_undated_removal_that_still_fires(monkeypatch):
+    # DATA-2721: an event still firing with zero call sites is a removal like any other,
+    # so it reaches the person reading the post instead of being held out as a tooling
+    # alert.
     monkeypatch.setattr(
         "digest_triage.run_triage", lambda items, **kw: {"status": "ok", "items": items})
     base = {"okr": None, "on_watchlist": False, "elevated": False, "anomaly": None,
             "last_seen_date": None, "instrumented_pr": None, "divergence": None,
             "gpmeta": None, "call_site_retired_date": None}
-    canary = {**base, "event_type": "Aliased", "status": "active", "rank": 0,
-              "call_site_count": 0, "event_count_30d": 2167}
-    settled = {**base, "event_type": "Gone", "status": "dormant", "rank": 2,
-               "call_site_count": 0, "event_count_30d": 0,
-               "dismissed_cause": "retired with the flow"}
+    removed = {**base, "event_type": "Aliased", "status": "active", "rank": 2,
+               "call_site_count": 0, "event_count_30d": 2167}
     real = {**base, "event_type": "Orphan", "status": "orphaned_firing", "rank": 1,
             "call_site_count": None, "event_count_30d": 9}
     result = {"run_date": date(2026, 8, 4), "proposals": [], "status_counts": {},
-              "total_events": 3, "flagged": [canary, settled, real]}
-    changes = {"new": ["Aliased", "Gone", "Orphan"], "escalated": [], "resolved": [],
+              "total_events": 2, "flagged": [removed, real]}
+    changes = {"new": ["Aliased", "Orphan"], "escalated": [], "resolved": [],
                "still_open": []}
     triage = eh.build_slack_triage(result, changes, state_path=None, gap=None)
-    assert [i["event_type"] for i in triage["items"]] == ["Orphan"]
-    # Not mutated: the caller's result still carries everything for the digest + report.
-    assert len(result["flagged"]) == 3
+    assert sorted(i["event_type"] for i in triage["items"]) == ["Aliased", "Orphan"]
 
 
 # --- qualified legs (DATA-2421 Part B, widened for `excluding` in DATA-2422) ---
@@ -1476,33 +1394,25 @@ def test_fetch_qualified_weekly_passes_rows_through_under_the_leg_key():
 # --- latch ranking (DATA-2421 Part B) -----------------------------------------
 
 
-def test_latched_record_outranks_the_counter_blind_spot_canary():
+def test_latched_record_ranks_zero():
     record = {"status": "active", "elevated": True, "anomaly": None, "divergence": None,
               "call_site_count": 5, "okr": "win_active_candidates_30d", "latched": True}
     assert eh.rank_record(record) == 0
 
 
-def test_latched_record_with_zero_call_sites_takes_the_okr_cause_not_the_canary():
-    # The overlap is the dangerous shape: a latched OKR anchor can also satisfy the
-    # blind-spot predicate (active, no anomaly, zero counted call sites). Routed to
-    # counter_blind_spot it would leave the queue, leave Slack, and become dismissable
-    # — a number the company steers by going quiet, which is the failure the latch
-    # exists to prevent. Every guard that picks between the two is asserted here.
+def test_latched_record_with_zero_call_sites_takes_the_okr_cause():
+    # A latched OKR anchor with zero counted call sites would otherwise rank as a removal;
+    # a number the company steers by going quiet has to stay the cause it files under.
     record = _flag("Campaign Plan - Campaign Tracker Viewed", 0, "active",
                    elevated=True, call_site_count=0,
                    okr="win_active_candidates_30d", latched=True)
-    assert eh.is_counter_blind_spot(record)  # the predicate really does fire
     assert eh.rank_record(record) == 0
     assert eh.cause_key(record) == "okr_anchor_dormant"
-    assert eh.cause_key(record) not in eh.UNDISMISSABLE_CAUSES - {"okr_anchor_dormant"}
-    assert eh.cause_key(record) in eh.UNDISMISSABLE_CAUSES
 
     clusters = eh.cluster_flagged([record])
     assert [c["cause"] for c in clusters] == ["okr_anchor_dormant"]
 
-    # And the digest keeps it in the queue rather than the tooling section.
     out = _digest([record])
-    assert "### Counter blind spots" not in out
     causes = out.split("### Flagged (by cause)")[1].split("<details>")[0]
     assert "OKR anchor dormant" in causes
 
@@ -1919,26 +1829,6 @@ def test_a_leg_the_semantic_layer_stopped_declaring_clears_its_latch(tmp_path):
 
     assert result["latches"] == {}
     assert all(r["event_type"] != _TRACKER for r in result["flagged"])
-
-
-def test_rank_zero_canary_and_latch_render_different_labels():
-    # Rank 0 is the line a reader acts on first and it covers two unrelated findings.
-    # Labelling a tooling alert as a dormant OKR metric costs the digest its credibility
-    # exactly where it can least afford to.
-    # The canary carries an okr: tag too, so the label has to key off `latched` rather
-    # than "is this event OKR-anchored" — an anchored event can hit the canary while its
-    # instrument is perfectly healthy.
-    canary = _flag("Canary", 0, "active", call_site_count=0, event_count_30d=50,
-                   okr=_METRIC)
-    latched = _flag("Latched", 0, "active", latched=True, okr=_METRIC, event_count_30d=50)
-    out = eh.render_digest_section(_render_result(flagged=[canary, latched]), _NO_CHANGES)
-
-    canary_row = next(ln for ln in out.splitlines() if "| Canary |" in ln)
-    latched_row = next(ln for ln in out.splitlines() if "| Latched |" in ln)
-    assert "counter blind spot" in canary_row
-    assert "OKR anchor dormant" not in canary_row
-    assert "OKR anchor dormant (latched)" in latched_row
-    assert "counter blind spot" not in latched_row
 
 
 # --- degradation branches (DATA-2421 Part B, review round 2) ------------------
@@ -2406,6 +2296,39 @@ def test_run_monitor_reports_alignment_findings(tmp_path):
     assert "### Registry vs semantic layer" in digest
 
 
+def test_run_monitor_reads_dated_intents_for_each_watched_metric(tmp_path, monkeypatch):
+    intent_dir = tmp_path / "analytics-intents"
+    intent_dir.mkdir()
+    monkeypatch.setattr(eh, "INTENT_DIR", intent_dir)
+    record = "2026-12-03-101500-campaign-tracker-viewed.yaml"
+    (intent_dir / record).write_text(
+        f'event: "{_TRACKER}"\n'
+        f'metrics: [{_METRIC}, other_metric, historical_metric]\n'
+        'intent: successor\nsuccessor: "Campaign Plan - Tracker Opened"\n'
+        'reason: "Replace the tracker view with the new event."\ndate: "2026-12-03"\n'
+    )
+    (intent_dir / "2026-12-03-101501-tracker-moved.yaml").write_text(
+        f'event: "{_TRACKER}"\nmetric: {_METRIC}\nintent: moved\n'
+        'to: new.tsx\nreason: "Move a call without changing the metric."\ndate: "2026-12-03"\n'
+    )
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": _TRACKER, "call_site_count": 3}],
+        latches={}, watchlist="intents: []\n")
+    result, _ = eh.run_monitor(
+        _fake_query([_cat(_TRACKER, "win_dashboard", "Tracker.", cnt30=8)], []),
+        today=TODAY, csv_path=csv_path, watchlist_path=wl_path, state_path=state_path,
+        anchors={_METRIC: [sa.Leg(_TRACKER)], "other_metric": [sa.Leg(_TRACKER)],
+                 "historical_metric": [sa.Leg(_TRACKER, era="historical")]})
+
+    findings = [f for f in result["anchor_alignment"] if "intent_file" in f["evidence"]]
+    assert [(f["metric"], f["suggested"], f["evidence"]["intent_file"]) for f in findings] == [
+        (_METRIC, "Campaign Plan - Tracker Opened", record),
+        ("other_metric", "Campaign Plan - Tracker Opened", record),
+    ]
+    assert all(f["kind"] == "declared_leg_changed_by_pr" for f in findings)
+    assert not any(f["kind"] == "intent_row_resolved" for f in result["anchor_alignment"])
+
+
 def test_a_partial_sem_read_does_not_accuse_a_correct_metric_pointer(tmp_path, monkeypatch):
     # One sem file read, the other failed. A behavior pointing into the file that failed
     # still has a correct pointer, and the read failure is already reported red in
@@ -2492,3 +2415,589 @@ def test_alignment_alone_does_not_force_a_post(monkeypatch):
         {"case": 2, "kind": "k", "behavior_id": "b", "metric": "m", "surface_label": None,
          "event_key": "Old", "suggested": "New", "evidence": {}, "headline": "case two"}])
     assert eh.build_slack_triage(result, _NO_CHANGES, state_path=None, gap=None) is None
+
+
+# --------------------------------------------------------------------------- #
+# A blank provenance row is not proof of code (DATA-2508)
+# --------------------------------------------------------------------------- #
+
+_BLANK_CODE_ROW = {
+    "event_type": "", "event_type_slug": "", "instrumented_commit": "", "instrumented_pr": "",
+    "instrumented_date": "", "instrumented_author_email": "", "retired_commit": "", "retired_pr": "",
+    "retired_date": "", "retired_author_email": "", "last_code_change_date": "", "call_site_count": "",
+    "call_site_retired_date": "", "updated_at": "2026-09-21T11:07:29",
+}
+
+
+def _blank(event_type):
+    return _BLANK_CODE_ROW | {"event_type": event_type, "event_type_slug": event_type.lower()}
+
+
+def test_has_code_provenance_reads_csv_blanks_as_absent():
+    assert not eh.has_code_provenance(_blank("Pro Upgrade - Pitch Viewed"))
+    assert eh.has_code_provenance(_blank("X") | {"instrumented_date": "2026-01-01"})
+    assert eh.has_code_provenance(_blank("X") | {"call_site_count": "0"})
+
+
+def test_reconcile_never_fired_blank_row_is_code_unknown_not_never_observed():
+    # The nine Pro Upgrade events: declared in Govern, never written, never fired. They reach
+    # the never-observed loop (no catalog row), so that loop is where the code axis is read.
+    code = {
+        "Pro Upgrade - Pitch Viewed": _blank("Pro Upgrade - Pitch Viewed"),
+        "Built Never Fired": _blank("Built Never Fired") | {"instrumented_date": "2026-05-01"},
+    }
+    result = eh.reconcile([], [], code, TODAY)
+
+    by = {r["event_type"]: r for r in result["records"]}
+    assert by["Pro Upgrade - Pitch Viewed"]["status"] == "code_unknown"
+    assert by["Built Never Fired"]["status"] == "instrumented_never_observed"
+    assert [r["event_type"] for r in result["flagged"]] == ["Built Never Fired"]
+
+
+def test_reconcile_fired_blank_row_is_code_unknown():
+    catalog = [_cat("Fires Without Code", "other", None), _cat("Quiet Without Code", "other", None, cnt30=0)]
+    code = {e: _blank(e) for e in ("Fires Without Code", "Quiet Without Code")}
+
+    by = {r["event_type"]: r for r in eh.reconcile(catalog, [], code, TODAY)["records"]}
+
+    assert by["Fires Without Code"]["status"] == "code_unknown"
+    assert by["Quiet Without Code"]["status"] == "code_unknown"
+
+
+def test_reconcile_blank_row_on_auto_tracked_event_stays_system():
+    catalog = [_cat("page", "amplitude_autotrack", None)]
+
+    by = {r["event_type"]: r for r in eh.reconcile(catalog, [], {"page": _blank("page")}, TODAY)["records"]}
+
+    assert by["page"]["status"] == "system"
+
+
+# --- never-observed grace period (DATA-2597) ---
+
+
+def test_never_observed_inside_the_grace_period_is_counted_not_flagged():
+    # TODAY is 2026-06-25. An event instrumented a fortnight ago that has not fired yet
+    # is "too new to judge", not a finding; one silent for 31 days is.
+    code = {
+        "Shipped Last Week": _blank("Shipped Last Week") | {"instrumented_date": "2026-06-18"},
+        "Exactly Thirty": _blank("Exactly Thirty") | {"instrumented_date": "2026-05-26"},
+        "Thirty One": _blank("Thirty One") | {"instrumented_date": "2026-05-25"},
+    }
+    result = eh.reconcile([], [], code, TODAY)
+
+    by = {r["event_type"]: r for r in result["records"]}
+    assert all(r["status"] == "instrumented_never_observed" for r in by.values())
+    assert result["status_counts"]["instrumented_never_observed"] == 3
+    assert [r["event_type"] for r in result["flagged"]] == ["Thirty One"]
+    assert result["never_observed_in_grace"] == ["Exactly Thirty", "Shipped Last Week"]
+
+
+def test_never_observed_without_an_instrumented_date_gets_no_grace():
+    code = {"Undated": _blank("Undated") | {"instrumented_pr": "#9"}}
+    result = eh.reconcile([], [], code, TODAY)
+
+    assert [r["event_type"] for r in result["flagged"]] == ["Undated"]
+    assert result["never_observed_in_grace"] == []
+
+
+def test_never_observed_with_an_unparseable_date_gets_no_grace():
+    code = {"Junk": _blank("Junk") | {"instrumented_date": "not a date"}}
+    result = eh.reconcile([], [], code, TODAY)
+
+    assert [r["event_type"] for r in result["flagged"]] == ["Junk"]
+
+
+def test_digest_counts_events_held_by_the_grace_period():
+    out = _digest([], never_observed_in_grace=["Shipped Last Week", "Exactly Thirty"])
+    assert (
+        f"**Too new to judge (2)**: instrumented in the last {eh.NEVER_OBSERVED_GRACE_DAYS} "
+        "days and not fired yet, so not flagged: Shipped Last Week · Exactly Thirty"
+    ) in out
+
+
+def test_digest_omits_the_grace_line_when_nothing_is_inside_it():
+    assert "Too new to judge" not in _digest([])
+
+
+def test_never_observed_elevated_inside_grace_is_still_flagged():
+    # An onboarding event that shipped last week and has never fired is exactly where a
+    # month of silence costs most, so the grace period does not apply to it.
+    code = {
+        "Onboarding - Account Created": _blank("Onboarding - Account Created")
+        | {"instrumented_date": "2026-06-18"},
+    }
+    result = eh.reconcile([], [], code, TODAY)
+
+    by = {r["event_type"]: r for r in result["records"]}
+    assert by["Onboarding - Account Created"]["elevated"]
+    assert [r["event_type"] for r in result["flagged"]] == ["Onboarding - Account Created"]
+    assert result["never_observed_in_grace"] == []
+
+
+def test_never_observed_watchlisted_event_is_elevated_and_gets_no_grace():
+    code = {"Watched Step": _blank("Watched Step") | {"instrumented_date": "2026-06-18"}}
+    result = eh.reconcile([], [], code, TODAY, watchlist_events=["Watched Step"])
+
+    by = {r["event_type"]: r for r in result["records"]}
+    assert by["Watched Step"]["elevated"] and by["Watched Step"]["on_watchlist"]
+    assert [r["event_type"] for r in result["flagged"]] == ["Watched Step"]
+
+
+# --- watchlist removals (DATA-2676) -------------------------------------------
+
+
+def test_removals_propose_retired_watched_rows():
+    code = {"A": {"retired_date": "2026-07-13"}, "B": {"retired_date": ""}}
+    out = eh.propose_watchlist_removals(["A", "B"], code, okr_events=[], kept=[])
+    assert out == [{"event_type": "A", "reason": "retired", "retired_date": date(2026, 7, 13)}]
+
+
+def test_removals_never_propose_an_okr_leg():
+    code = {"A": {"retired_date": "2026-07-13"}}
+    assert eh.propose_watchlist_removals(["A"], code, okr_events=["A"], kept=[]) == []
+
+
+def test_removals_skip_kept_events():
+    code = {"A": {"retired_date": "2026-07-13"}}
+    assert eh.propose_watchlist_removals(["A"], code, okr_events=[], kept=["A"]) == []
+
+
+def test_removals_ignore_events_missing_from_the_code_axis():
+    assert eh.propose_watchlist_removals(["A"], {}, okr_events=[], kept=[]) == []
+
+
+def test_removals_sort_oldest_retirement_first():
+    code = {"A": {"retired_date": "2026-09-01"}, "B": {"retired_date": "2026-07-13"}}
+    out = eh.propose_watchlist_removals(["A", "B"], code, okr_events=[], kept=[])
+    assert [r["event_type"] for r in out] == ["B", "A"]
+
+
+def test_load_watchlist_kept_reads_rows(tmp_path):
+    p = tmp_path / "w.yaml"
+    p.write_text('kept:\n  - {event: "A", reason: "r", date: "2026-10-21"}\n')
+    assert eh.load_watchlist_kept(p) == {"A"}
+    assert eh.load_watchlist_kept(tmp_path / "missing.yaml") == set()
+
+
+def test_run_monitor_proposes_removing_a_retired_events_row(tmp_path):
+    catalog = [_cat("Old Step", "win_onboarding", "Old.", cnt30=0)]
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": "Old Step", "retired_date": "2026-03-01"}],
+        watchlist='events:\n  - {event: "Old Step", product: win, family: win_onboarding}\n',
+    )
+    result, _ = eh.run_monitor(
+        _fake_query(catalog, []), today=TODAY, csv_path=csv_path,
+        watchlist_path=wl_path, state_path=state_path, anchors={})
+    assert [r["event_type"] for r in result["removal_proposals"]] == ["Old Step"]
+    record = next(r for r in result["records"] if r["event_type"] == "Old Step")
+    assert record["watchlist_status"] == "remove_proposed"
+
+
+def test_run_monitor_never_proposes_removing_a_behavior_only_event(tmp_path):
+    # Only a literal events: row can be removed; a behavior surface is the question's.
+    catalog = [_cat("Old Step", "win_onboarding", "Old.", cnt30=0)]
+    watchlist = (
+        "events: []\n"
+        "behaviors:\n"
+        "  - id: b1\n"
+        "    question: Q?\n"
+        "    surfaces:\n"
+        "      - {path: x.tsx, label: x, instrumented_by: \"Old Step\"}\n"
+    )
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": "Old Step", "retired_date": "2026-03-01"}],
+        watchlist=watchlist,
+    )
+    result, _ = eh.run_monitor(
+        _fake_query(catalog, []), today=TODAY, csv_path=csv_path,
+        watchlist_path=wl_path, state_path=state_path, anchors={})
+    assert result["removal_proposals"] == []
+
+
+def test_run_monitor_respects_kept_rows(tmp_path):
+    catalog = [_cat("Old Step", "win_onboarding", "Old.", cnt30=0)]
+    watchlist = (
+        'events:\n  - {event: "Old Step", product: win, family: win_onboarding}\n'
+        'kept:\n  - {event: "Old Step", reason: "still read", date: "2026-10-21"}\n'
+    )
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": "Old Step", "retired_date": "2026-03-01"}],
+        watchlist=watchlist,
+    )
+    result, _ = eh.run_monitor(
+        _fake_query(catalog, []), today=TODAY, csv_path=csv_path,
+        watchlist_path=wl_path, state_path=state_path, anchors={})
+    assert result["removal_proposals"] == []
+
+
+def test_reconcile_lists_only_okr_leg_proposals():
+    # DATA-2676: a behavior's instrument enrolls itself, so the family proposer only ever
+    # names an OKR leg that is not yet watched; the rest is a count, not a list.
+    today = date(2026, 8, 3)
+    catalog = [
+        {"event_type": "Leg Event", "family": "win_onboarding", "govern_description": "",
+         "event_count_30d": 5, "last_seen_date": "2026-08-01", "first_seen_date": "2026-07-25"},
+        {"event_type": "Other Event", "family": "win_onboarding", "govern_description": "",
+         "event_count_30d": 5, "last_seen_date": "2026-08-01", "first_seen_date": "2026-07-25"},
+    ]
+    result = eh.reconcile(
+        catalog, weekly_rows=[], code={}, today=today, watched_families=["win_onboarding"],
+        okr_by_event={"Leg Event": "win_activated_users"},
+    )
+    assert [p["event_type"] for p in result["proposals"]] == ["Leg Event"]
+    assert result["unneeded_proposal_count"] == 1
+    status = {r["event_type"]: r["watchlist_status"] for r in result["records"]}
+    assert status["Other Event"] == "—"
+
+
+# --- removals: digest, state, delta (DATA-2676) --------------------------------
+
+
+def _removal(event, retired="2026-07-13"):
+    return {"event_type": event, "reason": "retired",
+            "retired_date": date.fromisoformat(retired)}
+
+
+def test_digest_renders_watchlist_removals():
+    out = eh.render_digest_section(
+        _render_result(removal_proposals=[_removal("Old Step")]), _NO_CHANGES)
+    assert "### Watchlist removals" in out
+    assert "| Old Step | 2026-07-13 |" in out
+
+
+def test_digest_counts_proposals_no_question_needs():
+    out = eh.render_digest_section(_render_result(unneeded_proposal_count=7), _NO_CHANGES)
+    assert "7 new event(s) in watched families with no question; see the JSON report." in out
+
+
+def test_digest_omits_both_when_empty():
+    out = eh.render_digest_section(_render_result(), _NO_CHANGES)
+    assert "Watchlist removals" not in out and "no question" not in out
+
+
+def test_main_persists_removal_proposals(monkeypatch, tmp_path):
+    def _stub(*_a, **_k):
+        result = {"run_date": "2026-09-21", "current_week_basis": "x", "flagged": [],
+                  "status_counts": {}, "total_events": 0,
+                  "removal_proposals": [_removal("B"), _removal("A")]}
+        return result, {"new": [], "escalated": [], "resolved": [], "still_open": []}
+
+    monkeypatch.setattr(eh, "run_monitor", _stub)
+    state = tmp_path / "s.json"
+    assert eh.main(["--log", str(tmp_path / "log.md"), "--today", "2026-09-21",
+                    "--state", str(state)]) == 0
+    assert json.loads(state.read_text())["removal_proposals"] == ["A", "B"]
+
+
+def _retired_row_env(tmp_path, prior_state=None):
+    catalog = [_cat("Old Step", "win_onboarding", "Old.", cnt30=0)]
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": "Old Step", "retired_date": "2026-03-01"}],
+        watchlist='events:\n  - {event: "Old Step", product: win, family: win_onboarding}\n',
+    )
+    if prior_state is not None:
+        state_path.write_text(json.dumps(prior_state))
+    return eh.run_monitor(
+        _fake_query(catalog, []), today=TODAY, csv_path=csv_path,
+        watchlist_path=wl_path, state_path=state_path, anchors={})
+
+
+def test_run_monitor_first_run_treats_every_removal_as_new(tmp_path):
+    result, _ = _retired_row_env(tmp_path)
+    assert result["new_removal_proposals"] == ["Old Step"]
+
+
+def test_run_monitor_standing_removal_is_not_new(tmp_path):
+    result, _ = _retired_row_env(tmp_path, {"flagged": {}, "removal_proposals": ["Old Step"]})
+    assert result["new_removal_proposals"] == []
+
+
+# --- qualified OKR legs (DATA-2676 review) --------------------------------------
+
+_QUALIFIED = sa.Leg("Leg Event", None, None, (("product", ("serve",)),))
+
+
+def test_run_monitor_proposes_adding_a_qualified_legs_base_event(tmp_path):
+    # Most declared legs carry an exclusion, so their key is not the bare event name.
+    catalog = [{**_cat("Leg Event", "win_onboarding", "L.", cnt30=5),
+                "first_seen_date": TODAY - timedelta(days=10)}]
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [], watchlist="watched_families: [win_onboarding]\nevents: []\n")
+    result, _ = eh.run_monitor(
+        _fake_query(catalog, []), today=TODAY, csv_path=csv_path,
+        watchlist_path=wl_path, state_path=state_path, anchors={_METRIC: [_QUALIFIED]})
+    assert [p["event_type"] for p in result["proposals"]] == ["Leg Event"]
+
+
+def test_run_monitor_never_proposes_removing_a_qualified_legs_base_event(tmp_path):
+    catalog = [_cat("Leg Event", "win_onboarding", "L.", cnt30=0)]
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": "Leg Event", "retired_date": "2026-03-01"}],
+        watchlist='events:\n  - {event: "Leg Event", product: win, family: win_onboarding}\n')
+    result, _ = eh.run_monitor(
+        _fake_query(catalog, []), today=TODAY, csv_path=csv_path,
+        watchlist_path=wl_path, state_path=state_path, anchors={_METRIC: [_QUALIFIED]})
+    assert result["removal_proposals"] == []
+    record = next(r for r in result["records"] if r["event_type"] == "Leg Event")
+    assert record["okr_base"] is True
+
+
+def test_reconcile_derives_base_events_from_qualified_leg_keys_without_okr_events():
+    # event_state_assembler calls reconcile with leg-keyed okr_by_event and no okr_events.
+    today = date(2026, 8, 3)
+    catalog = [{"event_type": "Leg Event", "family": "win_onboarding", "govern_description": "",
+                "event_count_30d": 5, "last_seen_date": "2026-08-01",
+                "first_seen_date": "2026-07-25"}]
+    result = eh.reconcile(
+        catalog, weekly_rows=[], code={}, today=today, watched_families=["win_onboarding"],
+        okr_by_event={"Leg Event[excluding product=serve]": "win_activated_users"},
+    )
+    assert result["records"][0]["okr_base"] is True
+    assert [p["event_type"] for p in result["proposals"]] == ["Leg Event"]
+
+
+def test_digest_puts_the_no_question_count_under_its_heading():
+    out = eh.render_digest_section(_render_result(unneeded_proposal_count=7), _NO_CHANGES)
+    heading = out.index("### Watchlist proposals (OKR legs)")
+    assert "No OKR leg to add." in out
+    assert out.index("7 new event(s) in watched families with no question") > heading
+
+
+def test_main_posts_a_removal_once_and_is_quiet_on_the_next_identical_run(monkeypatch, tmp_path):
+    import databricks_oauth as dbc
+    import event_state_slack as slk
+
+    catalog = [_cat("Old Step", "win_onboarding", "Old.", cnt30=0)]
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": "Old Step", "retired_date": "2026-03-01"}],
+        watchlist='events:\n  - {event: "Old Step", product: win, family: win_onboarding}\n',
+    )
+    monkeypatch.setattr(dbc, "run_query", _fake_query(catalog, []))
+    monkeypatch.setattr(sa, "load_anchors", lambda *a, **k: ({}, []))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv(slk.TOKEN_ENV, "t")
+    monkeypatch.setenv(slk.CHANNEL_ENV, "c")
+    posts = []
+    monkeypatch.setattr(slk, "post_message", lambda blocks, **k: posts.append(blocks) or "1.1")
+    args = ["--slack", "--today", TODAY.isoformat(), "--csv", str(csv_path),
+            "--watchlist", str(wl_path), "--state", str(state_path),
+            "--log", str(tmp_path / "log.md")]
+
+    assert eh.main(args) == 0
+    first = len(posts)
+    assert eh.main(args) == 0
+
+    assert first > 0, "the first run must post the new removal"
+    assert len(posts) == first, "an unchanged removal must not post again"
+
+
+# --- label_findings ----------------------------------------------------------
+
+
+def _lab(event_type, family="other", first_seen=date(2026, 6, 10), cnt30=10, product=None, conflict=False):
+    return {
+        "event_type": event_type,
+        "family": family,
+        "first_seen_date": first_seen,
+        "event_count_30d": cnt30,
+        "govern_product": product,
+        "product_label_conflict": conflict,
+    }
+
+
+def test_label_findings_flags_new_unlabeled_other():
+    out = eh.label_findings([_lab("New Thing")], TODAY)
+    assert out == [
+        {
+            "event_type": "New Thing",
+            "kind": "no_product_label",
+            "family": "other",
+            "first_seen_date": date(2026, 6, 10),
+        }
+    ]
+
+
+def test_label_findings_skips_dismissed_system_and_old():
+    catalog = [
+        _lab("Dismissed Thing"),
+        _lab("page", family="amplitude_autotrack"),
+        _lab("Old Thing", first_seen=TODAY - timedelta(days=eh.PROPOSAL_WINDOW_DAYS + 1)),
+        _lab("Quiet Thing", cnt30=0),
+        _lab("Labeled Thing", product="win"),
+        _lab("Placed Thing", family="win_onboarding"),
+    ]
+    assert eh.label_findings(catalog, TODAY, dismissed_events=["Dismissed Thing"]) == []
+
+
+def test_label_findings_flags_conflict():
+    old = date(2024, 1, 1)
+    catalog = [
+        _lab("Old Conflict", family="win_onboarding", first_seen=old, cnt30=0, product="win", conflict=True),
+        _lab("Dismissed Conflict", conflict=True),
+    ]
+    out = eh.label_findings(catalog, TODAY, dismissed_events=["Dismissed Conflict"])
+    assert [(r["event_type"], r["kind"]) for r in out] == [("Old Conflict", "product_label_conflict")]
+
+
+def test_label_findings_conflict_accepts_numpy_bool():
+    np = pytest.importorskip("numpy")
+    row = _lab("Np Conflict", product="win", conflict=True)
+    row["product_label_conflict"] = np.bool_(True)
+    out = eh.label_findings([row], TODAY)
+    assert [r["kind"] for r in out] == ["product_label_conflict"]
+
+
+def test_digest_renders_labels_section():
+    findings = eh.label_findings([_lab("New Thing"), _lab("Mixed", conflict=True)], TODAY)
+    out = _digest([], label_findings=findings)
+    assert "### Labels" in out
+    assert "New Thing" in out and "no_product_label" in out
+    assert "Mixed" in out and "product_label_conflict" in out
+    assert "### Labels" not in _digest([])
+
+
+def test_catalog_sql_reads_label_columns():
+    assert "govern_product" in eh.CATALOG_SQL
+    assert "product_label_conflict" in eh.CATALOG_SQL
+
+
+# --- recorded intents (DATA-2884) -------------------------------------------
+
+_QUIET = "Polls - Poll Sent"
+
+
+def _intent_watchlist(*rows):
+    return "events: []\nintents:\n" + "".join(f"  - {r}\n" for r in rows)
+
+
+def _quiet_monitor(tmp_path, watchlist, desc="Poll sent."):
+    catalog = [_cat(_QUIET, "win_polls", desc, cnt30=0)]
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": _QUIET, "call_site_count": 2}], watchlist=watchlist)
+    return eh.run_monitor(_fake_query(catalog, []), today=TODAY, csv_path=csv_path,
+                          watchlist_path=wl_path, state_path=state_path, anchors={})
+
+
+def test_a_quiet_event_with_a_retirement_row_is_not_flagged(tmp_path):
+    flagged, _ = _quiet_monitor(tmp_path, "events: []\n")
+    assert [r["event_type"] for r in flagged["flagged"]] == [_QUIET]
+
+    retire = ('{event: "Polls - Poll Sent", intent: retire_activity, '
+              'reason: "polls moved into Outreach", date: "2026-06-10"}')
+    result, _ = _quiet_monitor(tmp_path, _intent_watchlist(retire))
+
+    assert result["flagged"] == []
+    assert result["retired_on_purpose"] == [{
+        "event_type": _QUIET, "source": "ledger", "kind": "retire_activity",
+        "reason": "polls moved into Outreach", "date": "2026-06-10", "successor": None}]
+    digest = eh.render_digest_section(result, {"new": [], "resolved": [], "still_open": [],
+                                               "escalated": []})
+    assert "### Retired on purpose" in digest
+    assert "| Polls - Poll Sent | retire_activity | polls moved into Outreach | " \
+           "2026-06-10 (intent row) |" in digest
+
+
+def test_a_successor_row_names_the_new_event(tmp_path):
+    row = ('{event: "Polls - Poll Sent", intent: successor, successor: "Outreach - Poll Sent", '
+           'reason: "one outreach event", date: "2026-06-10"}')
+    result, _ = _quiet_monitor(tmp_path, _intent_watchlist(row))
+    assert result["flagged"] == []
+    digest = eh.render_digest_section(result, {"new": [], "resolved": [], "still_open": [],
+                                               "escalated": []})
+    assert "| successor → Outreach - Poll Sent |" in digest
+
+
+def test_moved_and_added_rows_do_not_explain_a_quiet_event(tmp_path):
+    for row in ('{event: "Polls - Poll Sent", intent: moved, to: "a.tsx", reason: "r", '
+                'date: "2026-06-10"}',
+                '{event: "Polls - Poll Sent", intent: added, reason: "r", date: "2026-06-10"}'):
+        result, _ = _quiet_monitor(tmp_path, _intent_watchlist(row))
+        assert [r["event_type"] for r in result["flagged"]] == [_QUIET], row
+
+
+def test_the_newest_row_wins(tmp_path):
+    retire = ('{event: "Polls - Poll Sent", intent: retire_activity, reason: "off", '
+              'date: "2026-05-01"}')
+    readded = '{event: "Polls - Poll Sent", intent: added, reason: "back", date: "2026-06-01"}'
+    result, _ = _quiet_monitor(tmp_path, _intent_watchlist(retire, readded))
+    assert [r["event_type"] for r in result["flagged"]] == [_QUIET]
+
+
+def test_govern_not_in_use_keeps_the_retirement_after_the_row_is_synced(tmp_path):
+    desc = "<!-- gp-meta -->\npurpose\nnot in use: 2026-06-12 (retired, #1790)\n<!-- /gp-meta -->"
+    result, _ = _quiet_monitor(tmp_path, "events: []\n", desc=desc)
+    assert result["flagged"] == []
+    assert result["retired_on_purpose"][0]["source"] == "govern"
+
+
+def test_a_retirement_row_never_hides_an_okr_latch(tmp_path):
+    # Quiet in the 30-day count, so nothing but the latch keeps it off the retired list.
+    catalog = [_cat(_TRACKER, "win_dashboard", "Tracker.", cnt30=0)]
+    row = (f'{{event: "{_TRACKER}", intent: retire_activity, reason: "r", '
+           'date: "2026-06-10"}')
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": _TRACKER, "call_site_count": 3}],
+        latches={_TRACKER: _latch()}, watchlist=_intent_watchlist(row))
+    result, _ = eh.run_monitor(
+        _fake_query(catalog, _weeks_before(_TRACKER, [2, 2, 2, 2, 2])), today=TODAY,
+        csv_path=csv_path, watchlist_path=wl_path, state_path=state_path,
+        anchors={_METRIC: [sa.Leg(_TRACKER, None, None)]})
+    assert [(r["event_type"], r["rank"]) for r in result["flagged"]] == [(_TRACKER, 0)]
+    assert result["retired_on_purpose"] == []
+
+
+def test_dated_retirement_leaves_the_inbox_after_govern_sync(tmp_path, monkeypatch):
+    intent_dir = tmp_path / "analytics-intents"
+    intent_dir.mkdir()
+    monkeypatch.setattr(eh, "INTENT_DIR", intent_dir)
+    record = "2026-05-01-120000-polls-sent.yaml"
+    (intent_dir / record).write_text(
+        f'event: "{_QUIET}"\nintent: retire_activity\nreason: "Polls moved."\ndate: "2026-05-01"\n'
+    )
+    result, _ = _quiet_monitor(tmp_path, "events: []\n")
+    assert result["flagged"] == []
+    assert result["retired_on_purpose"][0]["source"] == "ledger"
+    assert result["intent_inbox"] == {"waiting": 1, "stale": [
+        {"event": _QUIET, "intent": "retire_activity", "date": "2026-05-01", "intent_file": record}]}
+
+    govern = "<!-- gp-meta -->\npurpose\nnot in use: 2026-06-12 (retired, #1790)\n<!-- /gp-meta -->"
+    result, _ = _quiet_monitor(
+        tmp_path, f'synced_intent_files:\n  - {{file: "{record}"}}\n', desc=govern)
+    assert result["retired_on_purpose"][0]["source"] == "govern"
+    assert result["intent_inbox"] == {"waiting": 0, "stale": []}
+    assert (intent_dir / record).is_file()
+
+
+def test_rows_older_than_the_inbox_window_are_listed_as_not_synced(tmp_path):
+    old = '{event: "Polls - Poll Sent", intent: added, reason: "r", date: "2026-05-01"}'
+    fresh = '{event: "Other - Event", intent: added, reason: "r", date: "2026-06-20"}'
+    result, _ = _quiet_monitor(tmp_path, _intent_watchlist(old, fresh))
+    assert result["intent_inbox"] == {
+        "waiting": 2, "stale": [{"event": _QUIET, "intent": "added", "date": "2026-05-01"}]}
+    digest = eh.render_digest_section(result, {"new": [], "resolved": [], "still_open": [],
+                                               "escalated": []})
+    assert "1 of 2 row(s) in `intents:` are over 30 days old" in digest
+
+
+def test_a_retirement_the_event_fired_past_stays_flagged(tmp_path):
+    # No retired_date, zero call sites, still firing: rank 2. The row is older than the
+    # grace window and last_seen (2026-06-24) is after it, so the retirement did not take.
+    catalog = [_cat(_QUIET, "win_polls", "Poll sent.", cnt30=40)]
+    row = ('{event: "Polls - Poll Sent", intent: retire_activity, reason: "off", '
+           'date: "2026-06-01"}')
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": _QUIET, "call_site_count": 0}],
+        watchlist=_intent_watchlist(row))
+    result, _ = eh.run_monitor(_fake_query(catalog, []), today=TODAY, csv_path=csv_path,
+                               watchlist_path=wl_path, state_path=state_path, anchors={})
+    assert [(r["event_type"], r["rank"]) for r in result["flagged"]] == [(_QUIET, 2)]
+    assert result["retired_on_purpose"] == []
+
+
+def test_govern_supersession_original_is_not_a_successor():
+    gpmeta = {"intent": "not_in_use", "intent_date": "2026-06-12", "supersession": "original"}
+    assert il.intended_retirement(None, gpmeta)["kind"] == "retire_activity"
+    gpmeta["supersession"] = "superseded by Outreach - Poll Sent (one event)"
+    got = il.intended_retirement(None, gpmeta)
+    assert (got["kind"], got["reason"]) == (
+        "successor", "superseded by Outreach - Poll Sent (one event)")

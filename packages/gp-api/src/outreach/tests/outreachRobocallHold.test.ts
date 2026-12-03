@@ -6,7 +6,6 @@ import Stripe from 'stripe'
 import { useTestService } from '@/test-service'
 import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { HubspotSingleSendService } from '@/crm/hubspotSingleSend.service'
 import { OutreachRobocallService } from '@/outreach/services/outreachRobocall.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { OutreachRobocallHoldService } from '@/outreach/services/outreachRobocallHold.service'
@@ -14,12 +13,8 @@ import { OutreachNotificationService } from '@/outreach/services/outreachNotific
 import { Campaign, RobocallSettleState } from '../../generated/prisma'
 
 // The CAS schedule notice is fire-and-forget, so poll for the background call.
-const waitForCalls = async (
-  spy: { mock: { calls: unknown[] } },
-  count: number,
-  tries = 200,
-): Promise<void> => {
-  for (let i = 0; i < tries && spy.mock.calls.length < count; i += 1) {
+const waitUntil = async (done: () => boolean, tries = 200): Promise<void> => {
+  for (let i = 0; i < tries && !done(); i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
 }
@@ -36,7 +31,6 @@ let orgSlug: string
 let filterId: number
 let deriveSpy: ReturnType<typeof vi.spyOn>
 let trackSpy: ReturnType<typeof vi.spyOn>
-let singleSendSpy: ReturnType<typeof vi.spyOn>
 let notifySpy: ReturnType<typeof vi.spyOn>
 
 afterEach(() => {
@@ -63,9 +57,6 @@ beforeEach(async () => {
   trackSpy = vi
     .spyOn(service.app.get(AnalyticsService), 'track')
     .mockResolvedValue(undefined as never)
-  singleSendSpy = vi
-    .spyOn(service.app.get(HubspotSingleSendService), 'sendSingleSend')
-    .mockResolvedValue(undefined as never)
   notifySpy = vi
     .spyOn(
       service.app.get(OutreachNotificationService),
@@ -89,7 +80,6 @@ beforeEach(async () => {
       isPro: true,
       details: { state: 'TX', city: 'Georgetown', zip: '78634' },
       data: {},
-      aiContent: {},
     },
   })
 
@@ -206,7 +196,7 @@ describe('POST /v1/outreach/robocall/:outreachId/authorize', () => {
       off_session: true,
     })
     expect(createArgs?.[1]?.idempotencyKey).toBe(
-      `robocall-hold-${outreachId}-1`,
+      `robocall-hold-cus_test-${outreachId}-1`,
     )
 
     const satellite = await readSatellite(outreachId)
@@ -244,10 +234,6 @@ describe('POST /v1/outreach/robocall/:outreachId/authorize', () => {
     expect(scheduled?.[0]).toBe(service.user.id)
     expect(scheduled?.[2]).toMatchObject({ channel: 'robocall', outreachId })
     expect(scheduled?.[4]).toBe(`${outreachId}:campaign_scheduled`)
-
-    // HUBSPOT_ROBOCALL_HOLD_PLACED_EMAIL_ID is unset by default (ENG-11035) —
-    // no single-send call, no behavior change from before the cutover.
-    expect(singleSendSpy).not.toHaveBeenCalled()
   })
 
   it('posts the CAS schedule notice once when a robocall is authorized', async () => {
@@ -269,62 +255,16 @@ describe('POST /v1/outreach/robocall/:outreachId/authorize', () => {
 
     // Fire-and-forget notice: wait for the background call to land, then confirm
     // the pending_payment -> pending transition fired it exactly once.
-    await waitForCalls(notifySpy, 1)
-    expect(notifySpy).toHaveBeenCalledTimes(1)
-  })
-
-  it('sends the HoldPlaced single-send email to the account that authorized, with the held amount', async () => {
-    vi.stubEnv('HUBSPOT_ROBOCALL_HOLD_PLACED_EMAIL_ID', '4242')
-    const outreachId = await createDraft({ sendInDays: 2 })
-    deriveSpy.mockResolvedValue(100)
-    paymentMethodsRetrieve.mockResolvedValue({
-      id: 'pm_1',
-      customer: 'cus_test',
-      type: 'card',
-    })
-    paymentIntentsCreate.mockResolvedValue({
-      id: 'pi_hold_1',
-      status: 'requires_capture',
-      capture_before: captureBeforeUnix(),
-    })
-
-    await postAuthorize(outreachId)
-
-    expect(singleSendSpy).toHaveBeenCalledTimes(1)
-    expect(singleSendSpy).toHaveBeenCalledWith({
-      emailId: 4242,
-      to: service.user.email,
-      customProperties: {
-        outreach_id: String(outreachId),
-        amount_dollars: String(calcRobocallTotalInCents(100) / 100),
-      },
-    })
-  })
-
-  it('still authorizes the hold when the HubSpot single-send call fails', async () => {
-    vi.stubEnv('HUBSPOT_ROBOCALL_HOLD_PLACED_EMAIL_ID', '4242')
-    singleSendSpy.mockRejectedValue(new Error('hubspot down'))
-    const outreachId = await createDraft({ sendInDays: 2 })
-    deriveSpy.mockResolvedValue(100)
-    paymentMethodsRetrieve.mockResolvedValue({
-      id: 'pm_1',
-      customer: 'cus_test',
-      type: 'card',
-    })
-    paymentIntentsCreate.mockResolvedValue({
-      id: 'pi_hold_1',
-      status: 'requires_capture',
-      capture_before: captureBeforeUnix(),
-    })
-
-    const res = await postAuthorize(outreachId)
-
-    // The money op already committed; a lost single-send email must never
-    // fail the request whose hold succeeded.
-    expect(res.status).toBe(HttpStatus.CREATED)
-    expect(res.data.status).toBe('authorized')
-    const satellite = await readSatellite(outreachId)
-    expect(satellite.settleState).toBe(RobocallSettleState.authorized)
+    // Counted for this outreach only: an earlier test's notice can land after
+    // this test's mocks were cleared.
+    const forThisOutreach = () =>
+      (
+        notifySpy.mock.calls as Parameters<
+          OutreachNotificationService['notifyRobocallScheduled']
+        >[]
+      ).filter(([, , outreach]) => outreach.id === outreachId)
+    await waitUntil(() => forThisOutreach().length >= 1)
+    expect(forThisOutreach()).toHaveLength(1)
   })
 
   it('failSend voids the hold, sets send_failed + failed spine, emails once', async () => {
@@ -355,41 +295,6 @@ describe('POST /v1/outreach/robocall/:outreachId/authorize', () => {
     const [, event, , , messageId] = trackSpy.mock.calls[0] ?? []
     expect(event).toBe(EVENTS.Robocall.SendFailed)
     expect(messageId).toBe(`${outreachId}:send_failed`)
-    // HUBSPOT_ROBOCALL_SEND_FAILED_EMAIL_ID unset by default — no single-send.
-    expect(singleSendSpy).not.toHaveBeenCalled()
-  })
-
-  it('failSend sends the SendFailed single-send email with the failure reason, and voids the hold even if it fails', async () => {
-    vi.stubEnv('HUBSPOT_ROBOCALL_SEND_FAILED_EMAIL_ID', '4243')
-    singleSendSpy.mockRejectedValue(new Error('hubspot down'))
-    const outreachId = await createDraft({
-      settleState: RobocallSettleState.staging,
-      authorizationIntentId: 'pi_hold_9',
-    })
-    paymentIntentsCancel.mockResolvedValue({
-      id: 'pi_hold_9',
-      status: 'canceled',
-    })
-
-    const hold = service.app.get(OutreachRobocallHoldService)
-    await hold.failSend(outreachId, 'staging')
-
-    // A HubSpot failure must never corrupt the (already-committed) hold void
-    // or the satellite/spine terminal state.
-    const satellite = await readSatellite(outreachId)
-    expect(satellite.settleState).toBe(RobocallSettleState.send_failed)
-    expect(paymentIntentsCancel).toHaveBeenCalled()
-    expect((await readSpine(outreachId)).status).toBe('failed')
-
-    expect(singleSendSpy).toHaveBeenCalledTimes(1)
-    expect(singleSendSpy).toHaveBeenCalledWith({
-      emailId: 4243,
-      to: service.user.email,
-      customProperties: {
-        outreach_id: String(outreachId),
-        failure_reason: 'staging',
-      },
-    })
   })
 
   it('failSend records the staged campaign as orphaned so cleanup ABORTs it', async () => {
@@ -514,7 +419,7 @@ describe('POST /v1/outreach/robocall/:outreachId/authorize', () => {
     expect(res.data.status).toBe('authorized')
     // Fresh idempotency key off the bumped attempt (2), not the declined 1.
     expect(paymentIntentsCreate.mock.calls[0]?.[1]?.idempotencyKey).toBe(
-      `robocall-hold-${outreachId}-2`,
+      `robocall-hold-cus_test-${outreachId}-2`,
     )
     const satellite = await readSatellite(outreachId)
     expect(satellite.settleState).toBe(RobocallSettleState.authorized)
@@ -696,6 +601,33 @@ describe('POST /v1/outreach/robocall/:outreachId/authorize', () => {
     ).toHaveLength(0)
   })
 
+  // A payment-failed resend rescheduled beyond the window: the new card is
+  // saved and the row leaves hold_failed for the deferred sweep, rather than
+  // the card being dropped and the candidate told it failed again.
+  it('defers a hold_failed resend beyond the hold window, saving the new card', async () => {
+    const outreachId = await createDraft({
+      sendInDays: 10,
+      settleState: RobocallSettleState.hold_failed,
+      payAttempt: 1,
+    })
+    paymentMethodsRetrieve.mockResolvedValue({
+      id: 'pm_1',
+      customer: 'cus_test',
+      type: 'card',
+    })
+
+    const res = await postAuthorize(outreachId)
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    expect(res.data.status).toBe('deferred')
+    expect(paymentIntentsCreate).not.toHaveBeenCalled()
+    const satellite = await readSatellite(outreachId)
+    expect(satellite.settleState).toBe(RobocallSettleState.pending_payment)
+    expect(satellite.paymentMethodId).toBe('pm_1')
+    const spine = await readSpine(outreachId)
+    expect(spine.status).toBe('pending')
+  })
+
   it('rejects an estimate over the per-run ceiling and reverts to pending_payment', async () => {
     const outreachId = await createDraft({ sendInDays: 2 })
     // 250000 landlines → $11,252, over the $10,000 sanity cap.
@@ -785,35 +717,6 @@ describe('POST /v1/outreach/robocall/:outreachId/authorize', () => {
     // later card-update retry that declines again — past Segment's 24h dedup
     // window — still sends a distinct "update your card" email.
     expect(messageId).toBe(`${outreachId}:hold_failed:1`)
-    // HUBSPOT_ROBOCALL_HOLD_FAILED_EMAIL_ID unset by default — no single-send.
-    expect(singleSendSpy).not.toHaveBeenCalled()
-  })
-
-  it('sends the HoldFailed single-send email to the account on a decline', async () => {
-    vi.stubEnv('HUBSPOT_ROBOCALL_HOLD_FAILED_EMAIL_ID', '4244')
-    const outreachId = await createDraft({ sendInDays: 2 })
-    deriveSpy.mockResolvedValue(100)
-    paymentMethodsRetrieve.mockResolvedValue({
-      id: 'pm_1',
-      customer: 'cus_test',
-      type: 'card',
-    })
-    paymentIntentsCreate.mockRejectedValue(
-      new Stripe.errors.StripeCardError({
-        type: 'card_error',
-        message: 'Your card was declined.',
-        code: 'card_declined',
-      }),
-    )
-
-    await postAuthorize(outreachId)
-
-    expect(singleSendSpy).toHaveBeenCalledTimes(1)
-    expect(singleSendSpy).toHaveBeenCalledWith({
-      emailId: 4244,
-      to: service.user.email,
-      customProperties: { outreach_id: String(outreachId) },
-    })
   })
 
   it('gives a second decline attempt a distinct HoldFailed messageId', async () => {

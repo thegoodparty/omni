@@ -6,8 +6,9 @@ import {
   ChatAttachmentSource,
   ChatAttachmentStatus,
   ChatConversation,
-  ChatMessage,
   ChatMessageRole,
+  ChatMessageSegmentKind,
+  ChatScope,
 } from '../../generated/prisma'
 import { createMockLogger } from 'src/shared/test-utils/mockLogger.util'
 import type {
@@ -21,14 +22,18 @@ import {
   CHAT_INTERRUPTED_BEFORE_OUTPUT_MARKER,
   ChatStreamService,
   ChatStreamChunk,
+  FinalizeTurn,
   MAX_BUFFERED_CHUNKS,
   MAX_CHAT_HISTORY_MESSAGES,
 } from './chatStream.service'
-import type { ChatStoreService, PersistedSegment } from './chatStore.prisma'
+import type {
+  ChatMessageWithSegments,
+  ChatStoreService,
+  PersistedSegment,
+} from './chatStore.prisma'
 import { BraintrustService } from 'src/vendors/braintrust/braintrust.service'
 import type { ChatAttachmentsService } from './chatAttachments.service'
 import type { S3Service } from '@/vendors/aws/services/s3.service'
-import type { FeaturesService } from '@/features/services/features.service'
 
 const DEFAULT_SYS = 'sys'
 const SAMPLE_USER = 'q'
@@ -46,19 +51,25 @@ interface AppendArgs {
   conversationId: string
   role: ChatMessageRole
   content: string
-  clientMessageId?: string
+  id?: string
   segments?: PersistedSegment[]
+  inputTokens?: number
+  outputTokens?: number
+  agentMessages?: unknown
 }
 
 class FakeChatStore {
   private conversations = new Map<string, ChatConversation>()
-  private messagesByConversation = new Map<string, ChatMessage[]>()
+  private messagesByConversation = new Map<string, ChatMessageWithSegments[]>()
   private nextMessageId = 1
   public events: string[] = []
   public lastListRecentLimit: number | undefined
   public listRecentCalls = 0
   public deletedBeforeUserAppend = false
   public lastAppendedSegments: PersistedSegment[] | undefined
+  public userAppendIds: (string | undefined)[] = []
+  public replayedFor: string | undefined
+  public replyConversationId = ''
 
   seedConversation(seed: FakeConversationSeed): ChatConversation {
     const row: ChatConversation = {
@@ -81,15 +92,26 @@ class FakeChatStore {
     role: ChatMessageRole
     content: string
     createdAt?: Date
-  }): ChatMessage {
-    const row: ChatMessage = {
+    segments?: PersistedSegment[]
+  }): ChatMessageWithSegments {
+    const row: ChatMessageWithSegments = {
       id: `seed-${this.nextMessageId++}`,
       conversationId: args.conversationId,
       role: args.role,
       content: args.content,
-      clientMessageId: null,
+      model: null,
+      inputTokens: null,
+      outputTokens: null,
       createdAt: args.createdAt ?? new Date(),
-    } as unknown as ChatMessage
+      segments: (args.segments ?? []).map((s, ordinal) => ({
+        kind: s.kind,
+        text: s.text ?? null,
+        toolName: s.toolName ?? null,
+        toolCallId: s.toolCallId ?? null,
+        payload: s.payload ?? null,
+        ordinal,
+      })),
+    }
     const list = this.messagesByConversation.get(args.conversationId) ?? []
     list.push(row)
     this.messagesByConversation.set(args.conversationId, list)
@@ -108,7 +130,9 @@ class FakeChatStore {
     return Promise.resolve(row)
   }
 
-  listMessagesByConversation(conversationId: string): Promise<ChatMessage[]> {
+  listMessagesByConversation(
+    conversationId: string,
+  ): Promise<ChatMessageWithSegments[]> {
     const list = this.messagesByConversation.get(conversationId) ?? []
     return Promise.resolve([...list])
   }
@@ -116,7 +140,7 @@ class FakeChatStore {
   listRecentMessagesByConversation(
     conversationId: string,
     limit: number,
-  ): Promise<ChatMessage[]> {
+  ): Promise<ChatMessageWithSegments[]> {
     this.listRecentCalls += 1
     this.lastListRecentLimit = limit
     this.events.push('listRecentMessagesByConversation')
@@ -125,13 +149,29 @@ class FakeChatStore {
     return Promise.resolve([...sliced])
   }
 
+  replayedReplyTo({
+    userMessageId,
+  }: {
+    userMessageId: string
+  }): Promise<ChatMessageWithSegments | null> {
+    this.replayedFor = userMessageId
+    const list = this.messagesByConversation.get(this.replyConversationId) ?? []
+    const userIndex = list.findIndex((m) => m.id === userMessageId)
+    if (userIndex === -1) return Promise.resolve(null)
+    const reply = list
+      .slice(userIndex + 1)
+      .find((m) => m.role === ChatMessageRole.assistant)
+    return Promise.resolve(reply ?? null)
+  }
+
   appendUserMessageIfAlive(args: {
     conversationId: string
     ownerUserId: number
     content: string
-    clientMessageId?: string
-  }): Promise<ChatMessage | null> {
+    id?: string
+  }): Promise<{ message: ChatMessageWithSegments; replayed: boolean } | null> {
     this.events.push('appendUserMessageIfAlive')
+    this.userAppendIds.push(args.id)
     if (this.deletedBeforeUserAppend) {
       const row = this.conversations.get(args.conversationId)
       if (row) row.deletedAt = new Date()
@@ -140,36 +180,40 @@ class FakeChatStore {
     if (!row) return Promise.resolve(null)
     if (row.ownerUserId !== args.ownerUserId) return Promise.resolve(null)
     if (row.deletedAt !== null) return Promise.resolve(null)
+    // The id is the primary key, so a repeated send finds its own turn.
+    const list = this.messagesByConversation.get(args.conversationId) ?? []
+    const existing =
+      args.id === undefined ? undefined : list.find((m) => m.id === args.id)
+    if (existing) return Promise.resolve({ message: existing, replayed: true })
     return this.appendMessage({
       conversationId: args.conversationId,
       role: ChatMessageRole.user,
       content: args.content,
-      ...(args.clientMessageId !== undefined && {
-        clientMessageId: args.clientMessageId,
-      }),
-    })
+      ...(args.id !== undefined && { id: args.id }),
+    }).then((message) => ({ message, replayed: false }))
   }
 
-  appendMessage(args: AppendArgs): Promise<ChatMessage> {
+  appendMessage(args: AppendArgs): Promise<ChatMessageWithSegments> {
     this.events.push(`appendMessage:${args.role}`)
     if (args.segments !== undefined) this.lastAppendedSegments = args.segments
-    if (args.clientMessageId !== undefined) {
-      const list = this.messagesByConversation.get(args.conversationId) ?? []
-      const existing = list.find(
-        (m) =>
-          (m as unknown as { clientMessageId: string | null })
-            .clientMessageId === args.clientMessageId,
-      )
-      if (existing) return Promise.resolve(existing)
-    }
-    const row: ChatMessage = {
-      id: `msg-${this.nextMessageId++}`,
+    const row: ChatMessageWithSegments = {
+      id: args.id ?? `msg-${this.nextMessageId++}`,
       conversationId: args.conversationId,
       role: args.role,
       content: args.content,
-      clientMessageId: args.clientMessageId ?? null,
+      model: null,
+      inputTokens: null,
+      outputTokens: null,
       createdAt: new Date(),
-    } as unknown as ChatMessage
+      segments: (args.segments ?? []).map((s, ordinal) => ({
+        kind: s.kind,
+        text: s.text ?? null,
+        toolName: s.toolName ?? null,
+        toolCallId: s.toolCallId ?? null,
+        payload: s.payload ?? null,
+        ordinal,
+      })),
+    }
     const list = this.messagesByConversation.get(args.conversationId) ?? []
     list.push(row)
     this.messagesByConversation.set(args.conversationId, list)
@@ -180,7 +224,11 @@ class FakeChatStore {
     return Promise.resolve()
   }
 
-  getPersistedMessages(conversationId: string): ChatMessage[] {
+  recordAssistantUsage(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  getPersistedMessages(conversationId: string): ChatMessageWithSegments[] {
     return [...(this.messagesByConversation.get(conversationId) ?? [])]
   }
 
@@ -197,6 +245,10 @@ type StreamScriptItem =
       name: string
       input: Record<string, unknown>
       output: Record<string, unknown>
+      // Defaults to `test-<name>`; set it when a script calls one tool twice.
+      toolCallId?: string
+      // When set, the tool throws instead of returning `output`.
+      error?: Error
     }
   | { kind: 'error'; error: Error }
   // Models the AI SDK routing a mid-generation error to onError (via
@@ -238,16 +290,27 @@ const consumeScriptItem = async (
   if (item.kind === 'toolCall') {
     const id = `call-${toolCallIds.length + 1}`
     toolCallIds.push(id)
+    const toolCallId = item.toolCallId ?? `test-${item.name}`
     options.onToolCallStart?.({
       name: item.name,
       input: item.input,
-      toolCallId: `test-${item.name}`,
+      toolCallId,
     })
-    options.onToolCallEnd?.({
-      name: item.name,
-      input: item.input,
-      output: item.output,
-    })
+    if (item.error) {
+      options.onToolCallError?.({
+        name: item.name,
+        input: item.input,
+        toolCallId,
+        error: item.error,
+      })
+    } else {
+      options.onToolCallEnd?.({
+        name: item.name,
+        input: item.input,
+        output: item.output,
+        toolCallId,
+      })
+    }
     return { done: false }
   }
   throw item.error
@@ -359,9 +422,11 @@ const baseStreamArgs = (
     userMessage: string
     tools: Record<string, LlmStreamTool>
     signal: AbortSignal
-    clientMessageId: string
+    userMessageId: string
     maxSteps: number
     attachmentIds: string[]
+    scope: ChatScope
+    agentName: string
   }> = {},
 ) => ({
   conversationId: overrides.conversationId ?? CONVERSATION_ID,
@@ -370,12 +435,16 @@ const baseStreamArgs = (
   tools: overrides.tools ?? {},
   userMessage: overrides.userMessage ?? SAMPLE_USER,
   ...(overrides.signal && { signal: overrides.signal }),
-  ...(overrides.clientMessageId !== undefined && {
-    clientMessageId: overrides.clientMessageId,
+  ...(overrides.userMessageId !== undefined && {
+    userMessageId: overrides.userMessageId,
   }),
   ...(overrides.maxSteps !== undefined && { maxSteps: overrides.maxSteps }),
   ...(overrides.attachmentIds !== undefined && {
     attachmentIds: overrides.attachmentIds,
+  }),
+  ...(overrides.scope !== undefined && { scope: overrides.scope }),
+  ...(overrides.agentName !== undefined && {
+    agentName: overrides.agentName,
   }),
 })
 
@@ -520,6 +589,45 @@ describe('ChatStreamService', () => {
       expect(userIdx).toBeLessThan(llmIdx)
     })
 
+    it('groups the turn under its chat scope for Agent Observability', async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      llm.setScript([{ kind: 'text', delta: 'ok' }])
+
+      await collect(
+        service.stream(
+          baseStreamArgs({
+            userMessage: 'hello',
+            scope: ChatScope.chief_of_staff,
+          }),
+        ),
+      )
+
+      expect(firstOrThrow(llm.calls).options.agentTrace).toEqual({
+        conversationId: CONVERSATION_ID,
+        agentName: ChatScope.chief_of_staff,
+      })
+    })
+
+    it('files the turn under an explicit agent name over the scope', async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      llm.setScript([{ kind: 'text', delta: 'ok' }])
+
+      await collect(
+        service.stream(
+          baseStreamArgs({
+            userMessage: 'hello',
+            scope: ChatScope.chief_of_staff,
+            agentName: ChatScope.briefing_annotation,
+          }),
+        ),
+      )
+
+      expect(firstOrThrow(llm.calls).options.agentTrace).toEqual({
+        conversationId: CONVERSATION_ID,
+        agentName: ChatScope.briefing_annotation,
+      })
+    })
+
     it('passes the persisted user message in history to llm', async () => {
       store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
       llm.setScript([{ kind: 'text', delta: 'ok' }])
@@ -644,6 +752,281 @@ describe('ChatStreamService', () => {
       expect(assistantContent()).toBe('answer')
     })
 
+    it("passes the turn's tool calls and results to the hook, paired by id", async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      llm.setScript([
+        {
+          kind: 'toolCall',
+          name: 'query_constituent_data',
+          input: { sql: 'select 1' },
+          output: { rows: [], rowsSuppressed: 2 },
+        },
+        { kind: 'text', delta: 'Here are the counts.' },
+      ])
+      const seen: FinalizeTurn[] = []
+
+      await collect(
+        service.stream({
+          ...baseStreamArgs(),
+          finalizeText: (_text, turn) => {
+            seen.push(turn)
+            return null
+          },
+        }),
+      )
+
+      expect(seen).toEqual([
+        {
+          conversationId: CONVERSATION_ID,
+          toolEvents: [
+            {
+              toolCallId: 'test-query_constituent_data',
+              name: 'query_constituent_data',
+              args: { sql: 'select 1' },
+              status: 'returned',
+              result: { rows: [], rowsSuppressed: 2 },
+            },
+          ],
+        },
+      ])
+    })
+
+    it('passes empty toolEvents on a text-only turn', async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      llm.setScript([{ kind: 'text', delta: 'answer' }])
+      const seen: FinalizeTurn[] = []
+
+      await collect(
+        service.stream({
+          ...baseStreamArgs(),
+          finalizeText: (_text, turn) => {
+            seen.push(turn)
+            return null
+          },
+        }),
+      )
+
+      expect(seen).toEqual([
+        { toolEvents: [], conversationId: CONVERSATION_ID },
+      ])
+    })
+
+    it('gives two calls to the same tool their own results, by id', async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      llm.setScript([
+        {
+          kind: 'toolCall',
+          name: 'count_contacts',
+          input: { filter: 'a' },
+          output: { count: 10 },
+          toolCallId: 'call-a',
+        },
+        {
+          kind: 'toolCall',
+          name: 'count_contacts',
+          input: { filter: 'b' },
+          output: { count: 20 },
+          toolCallId: 'call-b',
+        },
+        { kind: 'text', delta: 'Two counts.' },
+      ])
+      let turn: FinalizeTurn | undefined
+
+      await collect(
+        service.stream({
+          ...baseStreamArgs(),
+          finalizeText: (_text, t) => {
+            turn = t
+            return null
+          },
+        }),
+      )
+
+      expect(turn?.toolEvents).toEqual([
+        {
+          toolCallId: 'call-a',
+          name: 'count_contacts',
+          args: { filter: 'a' },
+          status: 'returned',
+          result: { count: 10 },
+        },
+        {
+          toolCallId: 'call-b',
+          name: 'count_contacts',
+          args: { filter: 'b' },
+          status: 'returned',
+          result: { count: 20 },
+        },
+      ])
+    })
+
+    it('records a tool that threw as an error, with no result', async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      llm.setScript([
+        {
+          kind: 'toolCall',
+          name: 'compose_handoff',
+          input: { channel: 'email' },
+          output: {},
+          error: new Error('drawer unavailable'),
+        },
+        { kind: 'text', delta: 'I could not open the draft.' },
+      ])
+      let turn: FinalizeTurn | undefined
+
+      await collect(
+        service.stream({
+          ...baseStreamArgs(),
+          finalizeText: (_text, t) => {
+            turn = t
+            return null
+          },
+        }),
+      )
+
+      expect(turn?.toolEvents).toEqual([
+        {
+          toolCallId: 'test-compose_handoff',
+          name: 'compose_handoff',
+          args: { channel: 'email' },
+          status: 'failed',
+          error: 'drawer unavailable',
+        },
+      ])
+    })
+
+    it('keeps a result whose id matches no call as unpaired', async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      llm.setScript([{ kind: 'text', delta: 'answer' }])
+      let turn: FinalizeTurn | undefined
+      const iter = service.stream({
+        ...baseStreamArgs(),
+        finalizeText: (_text, t) => {
+          turn = t
+          return null
+        },
+      })
+      // Fire a stray result through the live options once the stream is open.
+      const chunks: ChatStreamChunk[] = []
+      for await (const c of iter) {
+        chunks.push(c)
+        if (c.type === 'text') {
+          firstOrThrow(llm.calls).options.onToolCallEnd?.({
+            name: 'count_contacts',
+            input: {},
+            output: { count: 1 },
+            toolCallId: 'never-started',
+          })
+        }
+      }
+
+      expect(turn?.toolEvents).toEqual([
+        {
+          toolCallId: 'never-started',
+          name: 'count_contacts',
+          status: 'unpaired',
+          result: { count: 1 },
+        },
+      ])
+    })
+
+    it('keeps a second result for an already-settled call as unpaired', async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      llm.setScript([
+        {
+          kind: 'toolCall',
+          name: 'count_contacts',
+          input: { filter: 'a' },
+          output: { count: 10 },
+          toolCallId: 'call-a',
+        },
+        { kind: 'text', delta: 'answer' },
+      ])
+      let turn: FinalizeTurn | undefined
+      const iter = service.stream({
+        ...baseStreamArgs(),
+        finalizeText: (_text, t) => {
+          turn = t
+          return null
+        },
+      })
+      for await (const c of iter) {
+        if (c.type === 'text') {
+          firstOrThrow(llm.calls).options.onToolCallEnd?.({
+            name: 'count_contacts',
+            input: { filter: 'a' },
+            output: { count: 99 },
+            toolCallId: 'call-a',
+          })
+        }
+      }
+
+      expect(turn?.toolEvents).toEqual([
+        {
+          toolCallId: 'call-a',
+          name: 'count_contacts',
+          args: { filter: 'a' },
+          status: 'returned',
+          result: { count: 10 },
+        },
+        {
+          toolCallId: 'call-a',
+          name: 'count_contacts',
+          status: 'unpaired',
+          result: { count: 99 },
+        },
+      ])
+    })
+
+    it('records a non-Error failure as its string form, and an unknown id as unpaired', async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      llm.setScript([
+        {
+          kind: 'toolCall',
+          name: 'web_search',
+          input: { q: 'x' },
+          output: {},
+          toolCallId: 'native-1',
+          error: new Error('unused'),
+        },
+        { kind: 'text', delta: 'answer' },
+      ])
+      let turn: FinalizeTurn | undefined
+      const iter = service.stream({
+        ...baseStreamArgs(),
+        finalizeText: (_text, t) => {
+          turn = t
+          return null
+        },
+      })
+      for await (const c of iter) {
+        if (c.type === 'text') {
+          firstOrThrow(llm.calls).options.onToolCallError?.({
+            name: 'fetch_url',
+            input: {},
+            toolCallId: 'never-started',
+            error: 'rate limited',
+          })
+        }
+      }
+
+      expect(turn?.toolEvents).toEqual([
+        {
+          toolCallId: 'native-1',
+          name: 'web_search',
+          args: { q: 'x' },
+          status: 'failed',
+          error: 'unused',
+        },
+        {
+          toolCallId: 'never-started',
+          name: 'fetch_url',
+          status: 'unpaired',
+          error: 'rate limited',
+        },
+      ])
+    })
+
     it('does not append on a provider-error turn', async () => {
       store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
       llm.setScript([
@@ -725,56 +1108,182 @@ describe('ChatStreamService', () => {
     })
   })
 
-  describe('idempotency via clientMessageId', () => {
-    it('forwards clientMessageId to appendMessage for the user row only', async () => {
+  describe('card replay', () => {
+    const seedTurns = (segments: PersistedSegment[], content: string) => {
       store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      store.seedMessage({
+        conversationId: CONVERSATION_ID,
+        role: ChatMessageRole.user,
+        content: 'plan some texts',
+      })
+      store.seedMessage({
+        conversationId: CONVERSATION_ID,
+        role: ChatMessageRole.assistant,
+        content,
+        segments,
+      })
+    }
+    const sentMessages = async () => {
       llm.setScript([{ kind: 'text', delta: 'ok' }])
-      const appendArgsSeen: AppendArgs[] = []
-      const origAppend = store.appendMessage.bind(store)
-      store.appendMessage = (args: AppendArgs) => {
-        appendArgsSeen.push(args)
-        return origAppend(args)
-      }
+      await collect(service.stream(baseStreamArgs({ userMessage: 'do #1' })))
+      return firstOrThrow(llm.calls).options.messages
+    }
 
-      await collect(
-        service.stream(baseStreamArgs({ clientMessageId: 'client-xyz' })),
+    it('replays what a card held, in order with the text', async () => {
+      seedTurns(
+        [
+          { kind: ChatMessageSegmentKind.text, text: 'Here is #1.' },
+          {
+            kind: ChatMessageSegmentKind.tool,
+            toolName: 'present_outreach_proposal',
+            payload: { channel: 'text', message: 'Code fixes start Monday' },
+          },
+          { kind: ChatMessageSegmentKind.text, text: 'Send when ready.' },
+        ],
+        'Here is #1.Send when ready.',
       )
 
-      const userAppend = appendArgsSeen.find(
-        (a) => a.role === ChatMessageRole.user,
+      const sent = await sentMessages()
+
+      const assistant = sent.find((m) => m.role === 'assistant')
+      expect(assistant?.content).toBe(
+        'Here is #1.\n\n[Card you showed: present_outreach_proposal ' +
+          '{"channel":"text","message":"Code fixes start Monday"}]' +
+          '\n\nSend when ready.',
       )
-      const assistantAppend = appendArgsSeen.find(
-        (a) => a.role === ChatMessageRole.assistant,
+      expect(String(firstOrThrow(sent).content)).toContain(
+        'record a card the app drew for you',
       )
-      expect(userAppend?.clientMessageId).toBe('client-xyz')
-      expect(assistantAppend?.clientMessageId).toBeUndefined()
     })
 
-    it('does not double-persist user message when same clientMessageId is sent twice', async () => {
+    it('replays a card-only turn instead of dropping it', async () => {
+      seedTurns(
+        [
+          {
+            kind: ChatMessageSegmentKind.tool,
+            toolName: 'ask_clarify_question',
+            payload: { question: 'Which first?' },
+          },
+        ],
+        '',
+      )
+
+      const sent = await sentMessages()
+
+      expect(sent.find((m) => m.role === 'assistant')?.content).toBe(
+        '[Card you showed: ask_clarify_question {"question":"Which first?"}]',
+      )
+    })
+
+    it("replays the Chief of Staff's weekly time question, which has no args", async () => {
+      seedTurns(
+        [
+          { kind: ChatMessageSegmentKind.text, text: 'A plan mixes texts.' },
+          {
+            kind: ChatMessageSegmentKind.tool,
+            toolName: 'ask_panel_weekly_time',
+            payload: {},
+          },
+        ],
+        'A plan mixes texts.',
+      )
+
+      const sent = await sentMessages()
+
+      expect(sent.find((m) => m.role === 'assistant')?.content).toBe(
+        'A plan mixes texts.\n\n[Card you showed: ask_panel_weekly_time {}]',
+      )
+    })
+
+    it('replays a card on a leading assistant turn', async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      store.seedMessage({
+        conversationId: CONVERSATION_ID,
+        role: ChatMessageRole.assistant,
+        content: '',
+        segments: [
+          {
+            kind: ChatMessageSegmentKind.tool,
+            toolName: 'present_outreach_proposal',
+            payload: { channel: 'text' },
+          },
+        ],
+      })
+
+      const system = String(firstOrThrow(await sentMessages()).content)
+
+      expect(system).toContain(
+        '[Card you showed: present_outreach_proposal {"channel":"text"}]',
+      )
+    })
+
+    it('leaves turns with only non-card tools as their text', async () => {
+      seedTurns(
+        [
+          {
+            kind: ChatMessageSegmentKind.tool,
+            toolName: 'count_contacts',
+            payload: { filters: [] },
+          },
+          { kind: ChatMessageSegmentKind.text, text: '1,200 people.' },
+        ],
+        '1,200 people.',
+      )
+
+      const sent = await sentMessages()
+
+      expect(sent.find((m) => m.role === 'assistant')?.content).toBe(
+        '1,200 people.',
+      )
+      expect(String(firstOrThrow(sent).content)).not.toContain('record a card')
+    })
+  })
+
+  describe('idempotency via the client-supplied message id', () => {
+    it('writes the user turn under the id the client sent', async () => {
       store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
       llm.setScript([{ kind: 'text', delta: 'ok' }])
-      await collect(
-        service.stream(
-          baseStreamArgs({
-            userMessage: 'first-text',
-            clientMessageId: 'dupe-1',
-          }),
-        ),
+      const userMessageId = '5f4a1f34-94a4-4f8a-9a3d-4a0e2b6c1d77'
+
+      await collect(service.stream(baseStreamArgs({ userMessageId })))
+
+      expect(store.userAppendIds).toEqual([userMessageId])
+      const userRow = store
+        .getPersistedMessages(CONVERSATION_ID)
+        .find((m) => m.role === ChatMessageRole.user)
+      expect(userRow?.id).toBe(userMessageId)
+    })
+
+    it('replays the stored reply instead of running the turn twice', async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      store.replyConversationId = CONVERSATION_ID
+      llm.setScript([{ kind: 'text', delta: 'ok' }])
+      const userMessageId = '5f4a1f34-94a4-4f8a-9a3d-4a0e2b6c1d77'
+
+      await collect(service.stream(baseStreamArgs({ userMessageId })))
+
+      // Second delivery of the same send: the reply is already stored, so the
+      // turn must not run again.
+      llm.setScript([{ kind: 'text', delta: 'a second answer' }])
+      const chunks = await collect(
+        service.stream(baseStreamArgs({ userMessageId })),
       )
 
-      llm.setScript([{ kind: 'text', delta: 'ok2' }])
-      await collect(
-        service.stream(
-          baseStreamArgs({
-            userMessage: 'first-text',
-            clientMessageId: 'dupe-1',
-          }),
-        ),
-      )
-
+      expect(chunks).toEqual([
+        { type: 'text', delta: 'ok' },
+        {
+          type: 'done',
+          assistantMessageId: expect.any(String) as unknown as string,
+        },
+      ])
+      expect(llm.calls).toHaveLength(1)
       const persisted = store.getPersistedMessages(CONVERSATION_ID)
-      const userRows = persisted.filter((m) => m.role === ChatMessageRole.user)
-      expect(userRows).toHaveLength(1)
+      expect(
+        persisted.filter((m) => m.role === ChatMessageRole.user),
+      ).toHaveLength(1)
+      expect(
+        persisted.filter((m) => m.role === ChatMessageRole.assistant),
+      ).toHaveLength(1)
     })
   })
 
@@ -809,6 +1318,7 @@ describe('ChatStreamService', () => {
           type: 'tool_result',
           toolName: 'web_search',
           result: { results: ['r1'] },
+          toolCallId: 'test-web_search',
         },
         { type: 'text', delta: 'after' },
       ])
@@ -844,6 +1354,7 @@ describe('ChatStreamService', () => {
           type: 'tool_result',
           toolName: 'web_search',
           result: { results: ['r1'] },
+          toolCallId: 'test-web_search',
         },
         { type: 'text', delta: 'done' },
       ])
@@ -853,6 +1364,33 @@ describe('ChatStreamService', () => {
           kind: 'tool',
           toolName: 'web_search',
           payload: { q: 'goodparty' },
+          toolCallId: 'test-web_search',
+        },
+        { kind: 'text', text: 'done' },
+      ])
+    })
+
+    it('drops the arguments of a call the tool refused, so its card never replays', async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      llm.setScript([
+        {
+          kind: 'toolCall',
+          name: 'web_search',
+          input: { q: 'bad' },
+          output: { error: 'Fix the arguments and call again.' },
+        },
+        { kind: 'text', delta: 'done' },
+      ])
+
+      await collect(
+        service.stream(baseStreamArgs({ tools: { web_search: fakeTool } })),
+      )
+
+      expect(store.lastAppendedSegments).toEqual([
+        {
+          kind: 'tool',
+          toolName: 'web_search',
+          payload: null,
           toolCallId: 'test-web_search',
         },
         { kind: 'text', text: 'done' },
@@ -1814,24 +2352,14 @@ describe('ChatStreamService', () => {
       }
     }
 
-    class FakeFeaturesService {
-      public enabled = true
-
-      isFeatureEnabled(_params: {
-        user: number
-        feature: string
-      }): Promise<boolean> {
-        return Promise.resolve(this.enabled)
-      }
-
-      asService(): FeaturesService {
-        return this as unknown as FeaturesService
-      }
-    }
+    // Attachments are injected only for a scope in ATTACHMENT_SCOPES; the
+    // chief of staff is the default here, tests that need Win pass its scope.
+    const attachmentArgs = (
+      overrides: Parameters<typeof baseStreamArgs>[0] = {},
+    ) => baseStreamArgs({ scope: ChatScope.chief_of_staff, ...overrides })
 
     const buildAttachmentService = (
       opts: {
-        flagEnabled?: boolean
         rows?: AttachmentRow[]
         s3Bytes?: Map<string, Buffer>
       } = {},
@@ -1848,10 +2376,6 @@ describe('ChatStreamService', () => {
       const fakeS3 = new FakeS3Service()
       if (opts.s3Bytes) fakeS3.fetchMap = opts.s3Bytes
 
-      const fakeFeatures = new FakeFeaturesService()
-      if (opts.flagEnabled !== undefined)
-        fakeFeatures.enabled = opts.flagEnabled
-
       const fakeLlmSrc = new FakeLlmServiceWithSource()
 
       const analyticsTrack = vi.fn().mockResolvedValue(undefined)
@@ -1866,7 +2390,6 @@ describe('ChatStreamService', () => {
         undefined,
         fakeChatAttachments.asService(),
         fakeS3.asService(),
-        fakeFeatures.asService(),
         fakeAnalytics,
       )
 
@@ -1880,9 +2403,40 @@ describe('ChatStreamService', () => {
       }
     }
 
-    it('skips attachment loading when flag is off', async () => {
+    it('skips attachment loading for a scope without attachment support', async () => {
       const { fakeLlmSrc, svc, attachmentsStore } = buildAttachmentService({
-        flagEnabled: false,
+        rows: [
+          {
+            id: 'att-1',
+            storageKey: 'key-1',
+            fileName: 'doc.pdf',
+            mimeType: 'application/pdf',
+            pageCount: 5,
+            source: ChatAttachmentSource.UPLOAD,
+            sourceUrl: null,
+            status: ChatAttachmentStatus.ready,
+            extractedText: null,
+          },
+        ],
+        s3Bytes: new Map([['key-1', Buffer.from('%PDF-1.4 fake pdf bytes')]]),
+      })
+
+      fakeLlmSrc.setScript([{ kind: 'text', delta: 'answer' }])
+      await collect(
+        svc.stream(attachmentArgs({ scope: ChatScope.ordinance_flow })),
+      )
+
+      const { messages } = firstOrThrow(fakeLlmSrc.calls).options
+      const lastUser = messages.findLast((m) => m.role === 'user')
+      // Outside ATTACHMENT_SCOPES the user turn stays a plain string
+      expect(typeof lastUser?.content).toBe('string')
+      // No <attached_documents> block in system prompt
+      expect(String(messages[0]?.content)).not.toContain('<attached_documents>')
+      void attachmentsStore
+    })
+
+    it('skips attachment loading when no scope is passed (e.g. briefing chats)', async () => {
+      const { fakeLlmSrc, svc } = buildAttachmentService({
         rows: [
           {
             id: 'att-1',
@@ -1904,17 +2458,40 @@ describe('ChatStreamService', () => {
 
       const { messages } = firstOrThrow(fakeLlmSrc.calls).options
       const lastUser = messages.findLast((m) => m.role === 'user')
-      // When flag is off, the user turn stays a plain string (no file parts)
       expect(typeof lastUser?.content).toBe('string')
-      // No <attached_documents> block in system prompt
       expect(String(messages[0]?.content)).not.toContain('<attached_documents>')
-      void attachmentsStore
+    })
+
+    it('injects attachments on the campaign_assistant scope', async () => {
+      const { fakeLlmSrc, svc } = buildAttachmentService({
+        rows: [
+          {
+            id: 'att-win',
+            storageKey: 'key-win',
+            fileName: 'notes.txt',
+            mimeType: 'text/plain',
+            pageCount: null,
+            source: ChatAttachmentSource.UPLOAD,
+            sourceUrl: null,
+            status: ChatAttachmentStatus.ready,
+            extractedText: 'win candidate notes',
+          },
+        ],
+      })
+
+      fakeLlmSrc.setScript([{ kind: 'text', delta: 'ok' }])
+      await collect(
+        svc.stream(attachmentArgs({ scope: ChatScope.campaign_assistant })),
+      )
+
+      const { messages } = firstOrThrow(fakeLlmSrc.calls).options
+      const lastUser = messages.findLast((m) => m.role === 'user')
+      expect(Array.isArray(lastUser?.content)).toBe(true)
     })
 
     it('injects PDF bytes as file part on latest user turn', async () => {
       const pdfBytes = Buffer.from('%PDF-1.4 fake pdf bytes')
       const { fakeLlmSrc, svc } = buildAttachmentService({
-        flagEnabled: true,
         rows: [
           {
             id: 'att-pdf',
@@ -1932,7 +2509,7 @@ describe('ChatStreamService', () => {
       })
 
       fakeLlmSrc.setScript([{ kind: 'text', delta: 'summary' }])
-      await collect(svc.stream(baseStreamArgs({ userMessage: 'summarize' })))
+      await collect(svc.stream(attachmentArgs({ userMessage: 'summarize' })))
 
       const { messages } = firstOrThrow(fakeLlmSrc.calls).options
       const lastUser = messages.findLast((m) => m.role === 'user')
@@ -1941,18 +2518,52 @@ describe('ChatStreamService', () => {
         type: string
         mediaType?: string
         filename?: string
+        citationsEnabled?: boolean
       }>
       const filePart = parts.find((p) => p.type === 'file')
       expect(filePart).toBeDefined()
       expect(filePart?.mediaType).toBe('application/pdf')
       expect(filePart?.filename).toBe('att-pdf')
+      expect(filePart?.citationsEnabled).toBe(true)
       const textPart = parts.find((p) => p.type === 'text')
       expect(textPart).toBeDefined()
     })
 
+    it('injects images without enabling citations', async () => {
+      const { fakeLlmSrc, svc } = buildAttachmentService({
+        rows: [
+          {
+            id: 'att-img',
+            storageKey: 'key-img',
+            fileName: 'flyer.png',
+            mimeType: 'image/png',
+            pageCount: null,
+            source: ChatAttachmentSource.UPLOAD,
+            sourceUrl: null,
+            status: ChatAttachmentStatus.ready,
+            extractedText: null,
+          },
+        ],
+        s3Bytes: new Map([['key-img', Buffer.from([0x89, 0x50, 0x4e, 0x47])]]),
+      })
+
+      fakeLlmSrc.setScript([{ kind: 'text', delta: 'a flyer' }])
+      await collect(svc.stream(attachmentArgs({ userMessage: 'what is it' })))
+
+      const { messages } = firstOrThrow(fakeLlmSrc.calls).options
+      const lastUser = messages.findLast((m) => m.role === 'user')
+      const parts = lastUser?.content as Array<{
+        type: string
+        mediaType?: string
+        citationsEnabled?: boolean
+      }>
+      const filePart = parts.find((p) => p.type === 'file')
+      expect(filePart?.mediaType).toBe('image/png')
+      expect(filePart?.citationsEnabled).toBeUndefined()
+    })
+
     it('injects DOCX extracted text as citationsEnabled text/plain part', async () => {
       const { fakeLlmSrc, svc } = buildAttachmentService({
-        flagEnabled: true,
         rows: [
           {
             id: 'att-docx',
@@ -1971,7 +2582,7 @@ describe('ChatStreamService', () => {
 
       fakeLlmSrc.setScript([{ kind: 'text', delta: 'ok' }])
       await collect(
-        svc.stream(baseStreamArgs({ userMessage: 'what is budget?' })),
+        svc.stream(attachmentArgs({ userMessage: 'what is budget?' })),
       )
 
       const { messages } = firstOrThrow(fakeLlmSrc.calls).options
@@ -1994,7 +2605,6 @@ describe('ChatStreamService', () => {
 
     it('leaves historical turns as strings and only injects on latest user turn', async () => {
       const { fakeLlmSrc, svc, attachmentsStore } = buildAttachmentService({
-        flagEnabled: true,
         rows: [
           {
             id: 'att-hist',
@@ -2023,7 +2633,7 @@ describe('ChatStreamService', () => {
       })
 
       fakeLlmSrc.setScript([{ kind: 'text', delta: 'ok' }])
-      await collect(svc.stream(baseStreamArgs({ userMessage: 'new question' })))
+      await collect(svc.stream(attachmentArgs({ userMessage: 'new question' })))
 
       const { messages } = firstOrThrow(fakeLlmSrc.calls).options
       const userMessages = messages.filter((m) => m.role === 'user')
@@ -2040,7 +2650,6 @@ describe('ChatStreamService', () => {
 
     it('appends <attached_documents> block to system prompt', async () => {
       const { fakeLlmSrc, svc } = buildAttachmentService({
-        flagEnabled: true,
         rows: [
           {
             id: 'att-sys',
@@ -2057,7 +2666,7 @@ describe('ChatStreamService', () => {
       })
 
       fakeLlmSrc.setScript([{ kind: 'text', delta: 'ok' }])
-      await collect(svc.stream(baseStreamArgs()))
+      await collect(svc.stream(attachmentArgs()))
 
       const { messages } = firstOrThrow(fakeLlmSrc.calls).options
       const systemContent = String(messages[0]?.content)
@@ -2069,7 +2678,6 @@ describe('ChatStreamService', () => {
 
     it('pushes citation chunks to the stream and persists segments', async () => {
       const { fakeLlmSrc, svc, attachmentsStore } = buildAttachmentService({
-        flagEnabled: true,
         rows: [
           {
             id: 'att-cite',
@@ -2103,7 +2711,7 @@ describe('ChatStreamService', () => {
         { kind: 'text', delta: 'the budget is set.' },
       ])
 
-      const chunks = await collect(svc.stream(baseStreamArgs()))
+      const chunks = await collect(svc.stream(attachmentArgs()))
 
       // Citation chunk must be in the stream
       const citationChunks = chunks.filter((c) => c.type === 'citation')
@@ -2145,7 +2753,6 @@ describe('ChatStreamService', () => {
         extractedText: 'The council resolves to allocate $500K.',
       })
       const { fakeLlmSrc, svc, analyticsTrack } = buildAttachmentService({
-        flagEnabled: true,
         rows: [row('att-a', 'key-a'), row('att-b', 'key-b')],
       })
 
@@ -2181,33 +2788,84 @@ describe('ChatStreamService', () => {
         { kind: 'text', delta: 'the budget is set.' },
       ])
 
-      await collect(svc.stream(baseStreamArgs()))
+      await collect(svc.stream(attachmentArgs()))
 
       expect(analyticsTrack).toHaveBeenCalledTimes(1)
       expect(analyticsTrack).toHaveBeenCalledWith(
         OWNER_ID,
         EVENTS.ChiefOfStaff.AttachedDocumentQueried,
-        { documentId: 'att-a', turnIndex: expect.any(Number) },
+        {
+          documentId: 'att-a',
+          turnIndex: expect.any(Number),
+          scope: ChatScope.chief_of_staff,
+        },
+      )
+    })
+
+    it('tags AttachedDocumentQueried with the caller-supplied scope', async () => {
+      const row = (id: string, storageKey: string): AttachmentRow => ({
+        id,
+        storageKey,
+        fileName: `${id}.txt`,
+        mimeType: 'text/plain',
+        pageCount: null,
+        source: ChatAttachmentSource.UPLOAD,
+        sourceUrl: null,
+        status: ChatAttachmentStatus.ready,
+        extractedText: 'The council resolves to allocate $500K.',
+      })
+      const { fakeLlmSrc, svc, analyticsTrack } = buildAttachmentService({
+        rows: [row('att-a', 'key-a')],
+      })
+
+      fakeLlmSrc.setScript([
+        { kind: 'text', delta: 'Per the document, ' },
+        {
+          kind: 'source',
+          sourceType: 'document',
+          id: 'src-1',
+          filename: 'att-a',
+          providerMetadata: {
+            anthropic: {
+              citedText: 'allocate',
+              startCharIndex: 28,
+              endCharIndex: 36,
+            },
+          },
+        },
+        { kind: 'text', delta: 'the budget is set.' },
+      ])
+
+      await collect(
+        svc.stream(attachmentArgs({ scope: ChatScope.campaign_assistant })),
+      )
+
+      expect(analyticsTrack).toHaveBeenCalledWith(
+        OWNER_ID,
+        EVENTS.ChiefOfStaff.AttachedDocumentQueried,
+        {
+          documentId: 'att-a',
+          turnIndex: expect.any(Number),
+          scope: ChatScope.campaign_assistant,
+        },
       )
     })
 
     it('does not track AttachedDocumentQueried for a turn without citations', async () => {
       const { fakeLlmSrc, svc, analyticsTrack } = buildAttachmentService({
-        flagEnabled: true,
         rows: [],
       })
 
       fakeLlmSrc.setScript([
         { kind: 'text', delta: 'plain answer, no sources' },
       ])
-      await collect(svc.stream(baseStreamArgs()))
+      await collect(svc.stream(attachmentArgs()))
 
       expect(analyticsTrack).not.toHaveBeenCalled()
     })
 
     it('injects only the requested attachment IDs when attachmentIds is set', async () => {
       const { fakeLlmSrc, svc } = buildAttachmentService({
-        flagEnabled: true,
         rows: [
           {
             id: 'att-included',
@@ -2236,7 +2894,7 @@ describe('ChatStreamService', () => {
 
       fakeLlmSrc.setScript([{ kind: 'text', delta: 'ok' }])
       await collect(
-        svc.stream(baseStreamArgs({ attachmentIds: ['att-included'] })),
+        svc.stream(attachmentArgs({ attachmentIds: ['att-included'] })),
       )
 
       const { messages } = firstOrThrow(fakeLlmSrc.calls).options
@@ -2255,7 +2913,6 @@ describe('ChatStreamService', () => {
 
     it('preserves greeting fold when attachments are present', async () => {
       const { fakeLlmSrc, svc, attachmentsStore } = buildAttachmentService({
-        flagEnabled: true,
         rows: [
           {
             id: 'att-greet',
@@ -2279,7 +2936,7 @@ describe('ChatStreamService', () => {
       })
 
       fakeLlmSrc.setScript([{ kind: 'text', delta: 'ok' }])
-      await collect(svc.stream(baseStreamArgs({ userMessage: 'hello' })))
+      await collect(svc.stream(attachmentArgs({ userMessage: 'hello' })))
 
       const { messages } = firstOrThrow(fakeLlmSrc.calls).options
       // Greeting folded into system prompt
@@ -2295,7 +2952,6 @@ describe('ChatStreamService', () => {
 
     it('skips attachments with no extractedText for non-binary types', async () => {
       const { fakeLlmSrc, svc } = buildAttachmentService({
-        flagEnabled: true,
         rows: [
           {
             id: 'att-notext',
@@ -2312,7 +2968,7 @@ describe('ChatStreamService', () => {
       })
 
       fakeLlmSrc.setScript([{ kind: 'text', delta: 'ok' }])
-      await collect(svc.stream(baseStreamArgs()))
+      await collect(svc.stream(attachmentArgs()))
 
       const { messages } = firstOrThrow(fakeLlmSrc.calls).options
       const lastUser = messages.findLast((m) => m.role === 'user')

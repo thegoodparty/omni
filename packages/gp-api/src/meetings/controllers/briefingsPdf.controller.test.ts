@@ -3,6 +3,7 @@ import { ExperimentRunStatus } from '../../generated/prisma'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
 import { BriefingPdfService } from '../services/briefingPdf.service'
+import { useAppEnvOverrides } from '@/shared/test-utils/appEnvOverrides'
 
 // In prod these two diverge: WEBAPP_ROOT is the MARKETING origin
 // (goodparty.org), served by a deployment with no /api/v1/* proxy, so a QR
@@ -10,18 +11,9 @@ import { BriefingPdfService } from '../services/briefingPdf.service'
 // through to this controller. `.env.test` collapses both onto
 // http://localhost:4000, so pin distinct sentinels to make the difference
 // observable.
-const { APP_ROOT, WEBAPP_ROOT } = vi.hoisted(() => ({
-  APP_ROOT: 'https://app.test.example',
-  WEBAPP_ROOT: 'https://marketing.test.example',
-}))
-
-vi.mock('@/shared/util/appEnvironment.util', async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import('@/shared/util/appEnvironment.util')
-  >()),
-  APP_ROOT,
-  WEBAPP_ROOT,
-}))
+const APP_ROOT = 'https://app.test.example'
+const WEBAPP_ROOT = 'https://marketing.test.example'
+useAppEnvOverrides({ APP_ROOT, WEBAPP_ROOT })
 
 const service = useTestService()
 
@@ -42,8 +34,9 @@ const seedBriefing = async (
   orgSlug: string,
   options: {
     meetingDate: string
-    artifactBucket: string
-    artifactKey: string
+    artifactBucket: string | null
+    artifactKey: string | null
+    artifact?: PrismaJson.MeetingBriefingArtifact
   },
 ) => {
   const briefingRun = await service.prisma.experimentRun.create({
@@ -62,6 +55,7 @@ const seedBriefing = async (
       experimentRunId: briefingRun.runId,
       artifactBucket: options.artifactBucket,
       artifactKey: options.artifactKey,
+      ...(options.artifact ? { artifact: options.artifact } : {}),
     },
   })
 }
@@ -165,6 +159,41 @@ describe('GET /v1/briefings/:uuid', () => {
     // Missing required `executive_summary` + `items`.
     mockS3({
       'bad-shape.json': JSON.stringify({ meeting_name: 'City Council' }),
+    })
+
+    const result = await service.client.get(`/v1/briefings/${seeded.id}`)
+    expect(result.status).toBe(404)
+  })
+
+  it('renders a native row from its JSONB artifact with both S3 pointers null', async () => {
+    const orgSlug = 'eo-pdf-native-row'
+    const eo = await seedElectedOffice(orgSlug)
+    // A row a gp-api agent writes: the artifact is the row's own JSON and no
+    // object exists. A revert must not turn it into an S3 read of a null key.
+    const seeded = await seedBriefing(eo.id, orgSlug, {
+      meetingDate: '2026-06-08',
+      artifactBucket: null,
+      artifactKey: null,
+      artifact: validArtifact,
+    })
+    const getFile = vi.spyOn(service.app.get(S3Service), 'getFile')
+
+    const result = await service.client.get(`/v1/briefings/${seeded.id}`, {
+      responseType: 'arraybuffer',
+    })
+
+    expect(result.status).toBe(200)
+    expect(result.headers['content-type']).toContain('application/pdf')
+    expect(getFile).not.toHaveBeenCalled()
+  })
+
+  it('returns 404 for a row with neither an artifact nor pointers', async () => {
+    const orgSlug = 'eo-pdf-no-artifact'
+    const eo = await seedElectedOffice(orgSlug)
+    const seeded = await seedBriefing(eo.id, orgSlug, {
+      meetingDate: '2026-06-08',
+      artifactBucket: null,
+      artifactKey: null,
     })
 
     const result = await service.client.get(`/v1/briefings/${seeded.id}`)

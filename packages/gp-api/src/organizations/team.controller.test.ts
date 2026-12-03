@@ -1,5 +1,4 @@
 import { useTestService } from '@/test-service'
-import { FeaturesService } from '@/features/services/features.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { EmailService } from '@/email/email.service'
 import { ClerkInvitationsService } from '@/vendors/clerk/services/clerkInvitations.service'
@@ -7,7 +6,10 @@ import { CLERK_CLIENT_PROVIDER_TOKEN } from '@/vendors/clerk/providers/clerk-cli
 import { CrmTeamMembersService } from '@/crm/crmTeamMembers.service'
 import { OutreachAssignmentService } from '@/outreach/services/outreachAssignment.service'
 import { ClerkClient, Invitation } from '@clerk/backend'
+import { FeaturesService } from '@/features/services/features.service'
+import { WIN_PER_CAMPAIGN_PRICING_FLAG } from '@/shared/util/winPerCampaignPricingFlag.util'
 import { TeamInviteMetadata } from '@goodparty_org/contracts'
+import { BadGatewayException } from '@nestjs/common'
 import jwt from 'jsonwebtoken'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { OrganizationRole } from '../generated/prisma'
@@ -99,7 +101,6 @@ const mockInviteState = (
     metadata,
     verifiedEmails,
   })
-const stubFeatures = () => service.app.get(FeaturesService)
 const stubEmail = () => service.app.get(EmailService)
 const stubAnalytics = () => service.app.get(AnalyticsService)
 const stubCrmTeamMembers = () => service.app.get(CrmTeamMembersService)
@@ -109,7 +110,26 @@ const stubCrmTeamMembers = () => service.app.get(CrmTeamMembersService)
 // tests that don't care about it don't leave a real, unmocked DB lookup
 // racing in the background into the next test — individual tests below
 // re-spy these to assert on them or to simulate a HubSpot failure.
+// Amplitude is unconfigured in tests, so the flag read answers on for every
+// flag. The per-campaign pricing flag is pinned explicitly (off by default),
+// with the teamGateStart payload a human sets on the `on` variant.
+const GATE_START = '2026-12-01T00:00:00.000Z'
+const setPerCampaignPricing = (enabled: boolean, ...payload: [] | [unknown]) =>
+  vi
+    .spyOn(service.app.get(FeaturesService), 'getFeatureWithPayload')
+    .mockImplementation(async ({ feature }) =>
+      feature === WIN_PER_CAMPAIGN_PRICING_FLAG
+        ? {
+            enabled,
+            payload: payload.length
+              ? payload[0]
+              : { teamGateStart: GATE_START },
+          }
+        : { enabled: true, payload: undefined },
+    )
+
 beforeEach(() => {
+  setPerCampaignPricing(false)
   vi.spyOn(stubCrmTeamMembers(), 'syncTeamMember').mockResolvedValue(undefined)
   vi.spyOn(
     stubCrmTeamMembers(),
@@ -147,6 +167,26 @@ describe('GET /v1/organizations/team', () => {
         email: service.user.email,
       }),
     ])
+    expect(result.data.pendingInvites).toEqual([])
+  })
+
+  it('still lists members when Clerk cannot list pending invites', async () => {
+    await createOrg()
+    const member = await createMemberUser({ email: 'member@example.com' })
+    await addMembership(member.id, OrganizationRole.campaignAdmin)
+    vi.spyOn(
+      stubClerkInvitations(),
+      'listPendingTeamInvitations',
+    ).mockRejectedValue(
+      new BadGatewayException('Failed to list team invitations'),
+    )
+
+    const result = await service.client.get(TEAM_PATH, {
+      headers: { [ORG_SLUG_HEADER]: ORG_SLUG },
+    })
+
+    expect(result.status).toBe(200)
+    expect(result.data.members).toHaveLength(2)
     expect(result.data.pendingInvites).toEqual([])
   })
 
@@ -222,19 +262,6 @@ describe('GET /v1/organizations/team', () => {
 describe('POST /v1/organizations/team/invites', () => {
   const INVITES_PATH = `${TEAM_PATH}/invites`
 
-  it('404s when the flag is disabled, even for the owner', async () => {
-    await createOrg()
-    vi.spyOn(stubFeatures(), 'isFeatureEnabled').mockResolvedValueOnce(false)
-
-    const result = await service.client.post(
-      INVITES_PATH,
-      { email: 'new@example.com', name: 'New Person', role: 'campaignAdmin' },
-      { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
-    )
-
-    expect(result.status).toBe(404)
-  })
-
   // ENG-11058: a general volunteer invite (no outreach) is legal — the
   // outreach drawer's list-scoped invite (ENG-11049) is a second, optional
   // entry point, not a requirement.
@@ -299,25 +326,6 @@ describe('POST /v1/organizations/team/invites', () => {
     expect(result.status).toBe(400)
   })
 
-  it('404s when the flag is disabled for a volunteer invite too', async () => {
-    await createOrg()
-    const outreach = await createOutreachForOrg()
-    vi.spyOn(stubFeatures(), 'isFeatureEnabled').mockResolvedValueOnce(false)
-
-    const result = await service.client.post(
-      INVITES_PATH,
-      {
-        email: 'new@example.com',
-        name: 'New Person',
-        role: 'volunteer',
-        outreachId: outreach.id,
-      },
-      { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
-    )
-
-    expect(result.status).toBe(404)
-  })
-
   it("rejects a volunteer invite pointing at another org's outreach, persisting nothing and never reaching Clerk", async () => {
     await createOrg()
     const otherOrg = await service.prisma.organization.create({
@@ -361,6 +369,7 @@ describe('POST /v1/organizations/team/invites', () => {
   // membership row on an eo- org would half-work, since no Serve surface
   // checks for anything but ownership.
   it('rejects an eo- (elected-office) organization even when the flag is on', async () => {
+    setPerCampaignPricing(true)
     const EO_SLUG = 'eo-team-org'
     await service.prisma.organization.create({
       data: { slug: EO_SLUG, ownerId: service.user.id },
@@ -373,6 +382,262 @@ describe('POST /v1/organizations/team/invites', () => {
     )
 
     expect(result.status).toBe(400)
+  })
+
+  it('GET team reports ELECTED_OFFICE for an eo- organization', async () => {
+    vi.spyOn(
+      stubClerkInvitations(),
+      'listPendingTeamInvitations',
+    ).mockResolvedValue([])
+    const EO_SLUG = 'eo-team-org'
+    await service.prisma.organization.create({
+      data: { slug: EO_SLUG, ownerId: service.user.id },
+    })
+
+    const result = await service.client.get(TEAM_PATH, {
+      headers: { [ORG_SLUG_HEADER]: EO_SLUG },
+    })
+
+    expect(result.data.invites).toEqual({
+      allowed: false,
+      reason: 'ELECTED_OFFICE',
+    })
+  })
+
+  describe('Team plan gate', () => {
+    const AFTER_GATE = new Date('2099-01-01T00:00:00.000Z')
+    const BEFORE_GATE = new Date('2020-01-01T00:00:00.000Z')
+
+    const seedCampaign = (createdAt: Date, plan: 'free' | 'pro' | 'team') =>
+      service.prisma.campaign.create({
+        data: {
+          organizationSlug: ORG_SLUG,
+          userId: service.user.id,
+          slug: 'gate-campaign',
+          createdAt,
+          plan,
+          isPro: plan !== 'free',
+        },
+      })
+
+    const invite = () =>
+      service.client.post(
+        INVITES_PATH,
+        {
+          email: 'gated@example.com',
+          name: 'Gated Person',
+          role: 'campaignAdmin',
+        },
+        { headers: { [ORG_SLUG_HEADER]: ORG_SLUG } },
+      )
+
+    const stubClerkSuccess = () => {
+      vi.spyOn(
+        stubClerkInvitations(),
+        'listPendingTeamInvitations',
+      ).mockResolvedValue([])
+      vi.spyOn(
+        stubClerkInvitations(),
+        'createTeamInvitation',
+      ).mockResolvedValue(mockInvitation({ emailAddress: 'gated@example.com' }))
+      vi.spyOn(stubAnalytics(), 'track').mockResolvedValue(undefined as never)
+    }
+
+    it('403s TEAM_PLAN_REQUIRED for a Pro campaign created after the gate', async () => {
+      setPerCampaignPricing(true)
+      await createOrg()
+      await seedCampaign(AFTER_GATE, 'pro')
+      const createInvitation = vi.spyOn(
+        stubClerkInvitations(),
+        'createTeamInvitation',
+      )
+
+      const result = await invite()
+
+      expect(result.status).toBe(403)
+      expect(result.data).toMatchObject({ code: 'TEAM_PLAN_REQUIRED' })
+      expect(createInvitation).not.toHaveBeenCalled()
+    })
+
+    it('creates the invite for a Team campaign created after the gate', async () => {
+      setPerCampaignPricing(true)
+      await createOrg()
+      await seedCampaign(AFTER_GATE, 'team')
+      stubClerkSuccess()
+
+      const result = await invite()
+
+      expect(result.status).toBe(201)
+    })
+
+    it('creates the invite for a Pro campaign created before the gate', async () => {
+      setPerCampaignPricing(true)
+      await createOrg()
+      await seedCampaign(BEFORE_GATE, 'pro')
+      stubClerkSuccess()
+
+      const result = await invite()
+
+      expect(result.status).toBe(201)
+    })
+
+    const getInvites = async () => {
+      vi.spyOn(
+        stubClerkInvitations(),
+        'listPendingTeamInvitations',
+      ).mockResolvedValue([])
+      const result = await service.client.get(TEAM_PATH, {
+        headers: { [ORG_SLUG_HEADER]: ORG_SLUG },
+      })
+      expect(result.status).toBe(200)
+      return result.data.invites
+    }
+
+    it('GET team reports TEAM_PLAN_REQUIRED for a Pro campaign created after the gate', async () => {
+      setPerCampaignPricing(true)
+      await createOrg()
+      await seedCampaign(AFTER_GATE, 'pro')
+
+      expect(await getInvites()).toEqual({
+        allowed: false,
+        reason: 'TEAM_PLAN_REQUIRED',
+      })
+    })
+
+    it('GET team allows invites for a Team campaign created after the gate', async () => {
+      setPerCampaignPricing(true)
+      await createOrg()
+      await seedCampaign(AFTER_GATE, 'team')
+
+      expect(await getInvites()).toEqual({ allowed: true, reason: null })
+    })
+
+    it('GET team allows invites for a Pro campaign created before the gate', async () => {
+      setPerCampaignPricing(true)
+      await createOrg()
+      await seedCampaign(BEFORE_GATE, 'pro')
+
+      expect(await getInvites()).toEqual({ allowed: true, reason: null })
+    })
+
+    it('gates a campaign created on the payload date exactly', async () => {
+      setPerCampaignPricing(true, { teamGateStart: AFTER_GATE.toISOString() })
+      await createOrg()
+      await seedCampaign(AFTER_GATE, 'pro')
+
+      expect(await getInvites()).toEqual({
+        allowed: false,
+        reason: 'TEAM_PLAN_REQUIRED',
+      })
+    })
+
+    it('GET team allows a campaign created before the payload date', async () => {
+      setPerCampaignPricing(true, { teamGateStart: AFTER_GATE.toISOString() })
+      await createOrg()
+      await seedCampaign(BEFORE_GATE, 'pro')
+
+      expect(await getInvites()).toEqual({ allowed: true, reason: null })
+    })
+
+    it.each([
+      ['missing', undefined],
+      ['empty', {}],
+      ['unparseable date', { teamGateStart: 'soon' }],
+      ['non-string date', { teamGateStart: null }],
+    ])('GET team allows invites when the payload is %s', async (_, payload) => {
+      setPerCampaignPricing(true, payload)
+      await createOrg()
+      await seedCampaign(AFTER_GATE, 'pro')
+
+      expect(await getInvites()).toEqual({ allowed: true, reason: null })
+    })
+
+    it('creates the invite after the gate when the payload is malformed', async () => {
+      setPerCampaignPricing(true, { teamGateStart: 'soon' })
+      await createOrg()
+      await seedCampaign(AFTER_GATE, 'pro')
+      stubClerkSuccess()
+
+      expect((await invite()).status).toBe(201)
+    })
+
+    it('GET team allows invites after the gate when the flag is off', async () => {
+      await createOrg()
+      await seedCampaign(AFTER_GATE, 'pro')
+
+      expect(await getInvites()).toEqual({ allowed: true, reason: null })
+    })
+
+    it('GET team reports TEST_ORGANIZATION and the invite 409s the same way', async () => {
+      setPerCampaignPricing(true)
+      await createOrg()
+      await seedCampaign(AFTER_GATE, 'free')
+      await service.prisma.organization.update({
+        where: { slug: ORG_SLUG },
+        data: { testModeCreatedAt: new Date() },
+      })
+
+      expect(await getInvites()).toEqual({
+        allowed: false,
+        reason: 'TEST_ORGANIZATION',
+      })
+      expect((await invite()).status).toBe(409)
+    })
+
+    it('GET team still lists members and allows invites when the flag lookup hangs', async () => {
+      await createOrg()
+      await seedCampaign(AFTER_GATE, 'pro')
+      vi.spyOn(
+        service.app.get(FeaturesService),
+        'getFeatureWithPayload',
+      ).mockImplementation(
+        () =>
+          new Promise<{ enabled: boolean; payload: unknown }>(() => undefined),
+      )
+
+      expect(await getInvites()).toEqual({ allowed: true, reason: null })
+    })
+
+    it('GET team for a manager follows the owner flag, not the manager flag', async () => {
+      await createOrg()
+      await seedCampaign(AFTER_GATE, 'pro')
+      const manager = await createMemberUser({
+        email: 'manager@example.com',
+        clerkId: 'user_manager_1',
+      })
+      await addMembership(manager.id, OrganizationRole.campaignAdmin)
+      const ownerId = service.user.id
+      vi.spyOn(
+        service.app.get(FeaturesService),
+        'getFeatureWithPayload',
+      ).mockImplementation(async ({ user, feature }) => ({
+        enabled: feature !== WIN_PER_CAMPAIGN_PRICING_FLAG || user === ownerId,
+        payload: { teamGateStart: GATE_START },
+      }))
+
+      const result = await service.client.get(TEAM_PATH, {
+        headers: {
+          [ORG_SLUG_HEADER]: ORG_SLUG,
+          ...authHeaderFor('user_manager_1'),
+        },
+      })
+
+      expect(result.data.invites).toEqual({
+        allowed: false,
+        reason: 'TEAM_PLAN_REQUIRED',
+      })
+    })
+
+    it('creates the invite after the gate when the flag is off', async () => {
+      setPerCampaignPricing(false)
+      await createOrg()
+      await seedCampaign(AFTER_GATE, 'pro')
+      stubClerkSuccess()
+
+      const result = await invite()
+
+      expect(result.status).toBe(201)
+    })
   })
 
   it('a campaignAdmin member can invite', async () => {
@@ -1933,6 +2198,22 @@ describe('GET /v1/organizations/team/invites/mine', () => {
 
     const result = await service.client.get(MINE_PATH, {
       headers: authHeaderFor('user_mine_3'),
+    })
+
+    expect(result.status).toBe(200)
+    expect(result.data).toEqual({ invite: null })
+  })
+
+  it('returns null instead of a 502 when Clerk is unavailable', async () => {
+    await service.prisma.user.create({
+      data: { email: 'mine-clerk-down@x.com', clerkId: 'user_mine_4' },
+    })
+    vi.spyOn(stubClerkInvitations(), 'getTeamInviteState').mockRejectedValue(
+      new BadGatewayException('Failed to fetch Clerk user'),
+    )
+
+    const result = await service.client.get(MINE_PATH, {
+      headers: authHeaderFor('user_mine_4'),
     })
 
     expect(result.status).toBe(200)

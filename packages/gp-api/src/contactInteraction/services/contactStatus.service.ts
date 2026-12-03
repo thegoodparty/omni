@@ -3,10 +3,14 @@ import {
   ContactStatusEvent,
   ContactStatusField,
   ContactStatusSource,
+  ManagedCivicPanelStatus,
   Prisma,
   User,
 } from '@/generated/prisma'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
+import { AnalyticsService } from '@/analytics/analytics.service'
+import { trackForOffice } from '@/priorities/util/priorityAnalytics.util'
+import { EVENTS } from 'src/vendors/segment/segment.types'
 import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
 import { retryIf } from '@/shared/util/retry-if'
 
@@ -41,6 +45,19 @@ export type ChangeStatusInput = {
 // unique) still propagates as a real Prisma error instead of being retried.
 class CurrentStatusRaceError extends Error {}
 
+// How someone joined or left the civic panel, as Membership Changed spells
+// it. A by-hand change is the office's; the share page has no surface left.
+export const MEMBERSHIP_SOURCE: Record<
+  ContactStatusSource,
+  'text' | 'call' | 'door' | 'manual'
+> = {
+  sms: 'text',
+  phone_banking: 'call',
+  door_knock: 'door',
+  manual: 'manual',
+  share_page: 'manual',
+}
+
 // The activity feed (ContactEngagementService, ENG-10835) always needs the
 // writer's name alongside each event — this is the one shape it reads.
 export type ContactStatusEventWithActor = ContactStatusEvent & {
@@ -57,11 +74,44 @@ export class ContactStatusService extends createPrismaBase(
   // corrupting the append-only history. `FOR UPDATE` locks the current-state
   // row for the transaction's lifetime, serializing concurrent writers so
   // each sees the previous writer's committed value.
+  constructor(private readonly analytics: AnalyticsService) {
+    super()
+  }
+
   async changeStatus(input: ChangeStatusInput) {
-    return retryIf(() => this.attemptChangeStatus(input), {
+    const event = await retryIf(() => this.attemptChangeStatus(input), {
       shouldRetry: (err) => err instanceof CurrentStatusRaceError,
       retries: 1,
     })
+    // Every way onto or off the civic panel (a JOIN, LEAVE or STOP reply, a
+    // call or door answer, the official's own edit) writes through here.
+    if (event && event.field === ContactStatusField.civic_panel) {
+      const managedPanel = await this.client.managedCivicPanel
+        .findUnique({
+          where: { organizationSlug: event.organizationSlug },
+          select: { status: true },
+        })
+        .catch(() => null)
+      await trackForOffice(
+        this.client,
+        this.analytics,
+        { organizationSlug: event.organizationSlug },
+        [
+          [
+            EVENTS.Contacts.CivicPanelMembershipChanged,
+            {
+              fromStatus: event.fromValue,
+              toStatus: event.toValue,
+              source: MEMBERSHIP_SOURCE[event.source],
+              managed:
+                managedPanel !== null &&
+                managedPanel.status !== ManagedCivicPanelStatus.stopped,
+            },
+          ],
+        ],
+      )
+    }
+    return event
   }
 
   private async attemptChangeStatus(input: ChangeStatusInput) {

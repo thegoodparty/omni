@@ -6,12 +6,23 @@ import { api } from 'helpers/test-utils/api-mocking'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import RecordKnockForm from './RecordKnockForm'
 import { DoorKnockingSurfaceProvider } from './doorKnockingSurface'
+import { useServeCitizenPanelsFlag } from 'app/shared/experiments/serveCitizenPanelsFlag'
+
+vi.mock('app/shared/experiments/serveCitizenPanelsFlag', () => ({
+  useServeCitizenPanelsFlag: vi.fn(),
+}))
 
 vi.mock('helpers/analyticsHelper', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('helpers/analyticsHelper')>()
   return { ...actual, trackEvent: vi.fn() }
 })
+
+// The form confirms an offline save with a snackbar, whose provider lives in
+// the app shell.
+vi.mock('helpers/useSnackbar', () => ({
+  useSnackbar: () => ({ successSnackbar: vi.fn(), errorSnackbar: vi.fn() }),
+}))
 
 // Stand in for the shared dictation hook so a transcript can be delivered
 // without the real getUserMedia / WebSocket / AudioWorklet stack.
@@ -62,7 +73,11 @@ const target: RoutePayloadTarget = {
 // next value for the field.
 const dictate = (text: string) => act(() => mocks.input.current?.onChange(text))
 
-const renderForm = (onRecorded = vi.fn(), serveMode = false) => {
+const renderForm = (
+  onRecorded = vi.fn(),
+  serveMode = false,
+  civicPanelOnly = false,
+) => {
   render(
     <DoorKnockingSurfaceProvider value={serveMode}>
       <RecordKnockForm
@@ -70,6 +85,7 @@ const renderForm = (onRecorded = vi.fn(), serveMode = false) => {
         target={target}
         clientKey="6f1d7a9c-3f1e-4f0a-9f4e-2f5a6b7c8d90"
         onRecorded={onRecorded}
+        civicPanelOnly={civicPanelOnly}
       />
     </DoorKnockingSurfaceProvider>,
   )
@@ -93,6 +109,10 @@ const walkToEngaged = () => {
 beforeEach(() => {
   testQueryClient.clear()
   vi.mocked(trackEvent).mockClear()
+  vi.mocked(useServeCitizenPanelsFlag).mockReturnValue({
+    ready: true,
+    enabled: true,
+  })
   mocks.input.current = null
   api.mock('POST /v1/door-knocking/interactions', {
     status: 200,
@@ -135,15 +155,15 @@ describe('RecordKnockForm walkthrough', () => {
     walkToEngaged()
 
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
-    answer('Do they support you?', 'Yes')
-    expect(screen.getByText('Will they vote this election?')).toBeVisible()
+    answer('Will they vote this election?', 'Yes')
+    expect(screen.getByText('Do they support you?')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
 
-    answer('Will they vote this election?', 'Yes')
+    answer('Do they support you?', 'Yes')
 
     expect(screen.getByText('Did they answer?')).toBeVisible()
     expect(screen.getByText('Did they engage?')).toBeVisible()
-    expect(screen.getByText('Do they support you?')).toBeVisible()
+    expect(screen.getByText('Will they vote this election?')).toBeVisible()
     expect(screen.getByText('Note')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Save' })).toBeVisible()
   })
@@ -168,8 +188,8 @@ describe('RecordKnockForm walkthrough', () => {
 
     expect(screen.getByText('Note')).toBeVisible()
     // The canvas's placeholder, and the end of the canvas's ladder: "Did they
-    // answer?" → "Did they engage?" → "Do they support you?" → "Will they vote
-    // this election?" → Note → Save above Cancel.
+    // answer?" → "Did they engage?" → "Will they vote this election?" → "Do they
+    // support you?" → Note → Save above Cancel.
     expect(
       screen.getByPlaceholderText("What did they say? We'll clean it up."),
     ).toBeVisible()
@@ -221,7 +241,7 @@ describe('RecordKnockForm walkthrough', () => {
     expect(screen.queryByText('Note')).toBeNull()
 
     answer('Did they engage?', 'Engaged')
-    answer('Do they support you?', 'Yes')
+    answer('Will they vote this election?', 'Yes')
 
     expect(screen.queryByText('Note')).toBeNull()
   })
@@ -232,7 +252,7 @@ describe('RecordKnockForm walkthrough', () => {
     answer('Did they engage?', 'Refused')
 
     expect(screen.getByRole('button', { name: 'Save' })).toBeVisible()
-    expect(screen.queryByText('Do they support you?')).toBeNull()
+    expect(screen.queryByText('Will they vote this election?')).toBeNull()
   })
 
   // Tapping the chosen answer again clears it, and everything it opened goes
@@ -240,30 +260,30 @@ describe('RecordKnockForm walkthrough', () => {
   it('collapses the follow-ups when an answer is tapped off', () => {
     renderForm()
     walkToEngaged()
-    answer('Do they support you?', 'Yes')
-    expect(screen.getByText('Will they vote this election?')).toBeVisible()
+    answer('Will they vote this election?', 'Yes')
+    expect(screen.getByText('Do they support you?')).toBeVisible()
 
-    answer('Do they support you?', 'Yes')
+    answer('Will they vote this election?', 'Yes')
 
-    expect(screen.queryByText('Will they vote this election?')).toBeNull()
+    expect(screen.queryByText('Do they support you?')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
   // A collapsed row must come back empty. Reopening it on the answer given
   // before the correction would offer a Save the canvasser never walked to.
-  it('forgets the will-vote answer once support is tapped off', () => {
+  it('forgets the support answer once will-vote is tapped off', () => {
     renderForm()
     walkToEngaged()
-    answer('Do they support you?', 'Yes')
-    answer('Will they vote this election?', 'No')
+    answer('Will they vote this election?', 'Yes')
+    answer('Do they support you?', 'No')
     expect(screen.getByRole('button', { name: 'Save' })).toBeVisible()
 
-    answer('Do they support you?', 'Yes')
-    answer('Do they support you?', 'No')
+    answer('Will they vote this election?', 'Yes')
+    answer('Will they vote this election?', 'No')
 
-    expect(screen.getByText('Will they vote this election?')).toBeVisible()
+    expect(screen.getByText('Do they support you?')).toBeVisible()
     expect(
-      question('Will they vote this election?').getByRole('radio', {
+      question('Do they support you?').getByRole('radio', {
         name: 'No',
       }),
     ).toHaveAttribute('data-state', 'off')
@@ -273,8 +293,8 @@ describe('RecordKnockForm walkthrough', () => {
   it('returns to the first question when the walk is cancelled', () => {
     renderForm()
     walkToEngaged()
-    answer('Do they support you?', 'Yes')
     answer('Will they vote this election?', 'Yes')
+    answer('Do they support you?', 'Yes')
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
@@ -297,8 +317,8 @@ describe('RecordKnockForm saving', () => {
     const onRecorded = renderForm()
 
     walkToEngaged()
-    answer('Do they support you?', 'Yes')
     answer('Will they vote this election?', 'Unsure')
+    answer('Do they support you?', 'Yes')
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(posted).toHaveLength(1))
@@ -310,6 +330,30 @@ describe('RecordKnockForm saving', () => {
       willVote: 'unsure',
     })
     expect(onRecorded).toHaveBeenCalledWith('person-1', 'supporter')
+  })
+
+  it('records a voter who has already voted', async () => {
+    const posted: unknown[] = []
+    api.mock('POST /v1/door-knocking/interactions', ({ body }) => {
+      posted.push(body)
+      return {
+        status: 200,
+        data: { personId: 'person-1', knockStatus: 'supporter' },
+      }
+    })
+    renderForm()
+
+    walkToEngaged()
+    answer('Will they vote this election?', 'Already voted')
+    answer('Do they support you?', 'Yes')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0]).toMatchObject({
+      outcome: 'answered',
+      supportAnswer: 'supporter',
+      willVote: 'already_voted',
+    })
   })
 
   // The second question is what the door ends as: step one's `answered` was
@@ -349,8 +393,8 @@ describe('RecordKnockForm saving', () => {
     renderForm()
 
     walkToEngaged()
-    answer('Do they support you?', 'Yes')
     answer('Will they vote this election?', 'Yes')
+    answer('Do they support you?', 'Yes')
     answer('Did they answer?', 'Not home')
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
@@ -405,8 +449,8 @@ describe('RecordKnockForm saving', () => {
     renderForm()
 
     walkToEngaged()
-    answer('Do they support you?', 'Yes')
     answer('Will they vote this election?', 'Yes')
+    answer('Do they support you?', 'Yes')
     fireEvent.change(
       screen.getByPlaceholderText("What did they say? We'll clean it up."),
       {
@@ -467,8 +511,8 @@ describe('RecordKnockForm saving', () => {
     renderForm()
 
     walkToEngaged()
-    answer('Do they support you?', 'Yes')
     answer('Will they vote this election?', 'Yes')
+    answer('Do they support you?', 'Yes')
     fireEvent.change(
       screen.getByPlaceholderText("What did they say? We'll clean it up."),
       {
@@ -630,6 +674,102 @@ describe('RecordKnockForm in serve mode', () => {
     expect(posted[0]).not.toHaveProperty('followUp')
   })
 
+  it('asks the civic panel question after follow-up and posts the answer', async () => {
+    const posted: unknown[] = []
+    api.mock('POST /v1/door-knocking/interactions', ({ body }) => {
+      posted.push(body)
+      return {
+        status: 200,
+        data: { personId: 'person-1', knockStatus: 'engaged' },
+      }
+    })
+    renderForm(vi.fn(), true)
+    walkToEngaged()
+
+    expect(
+      screen.queryByText('Do they want to join your civic panel?'),
+    ).toBeNull()
+    answer('Do they need follow-up?', 'No')
+    answer('Do they want to join your civic panel?', 'Yes')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0]).toMatchObject({ followUp: 'no', joinCivicPanel: 'yes' })
+  })
+
+  // On a turf of panel members the door asks whether they want to stay on,
+  // and the answer goes out as that question's, so a No takes them off.
+  it('asks a panel member whether they want to stay on the civic panel', async () => {
+    const posted: unknown[] = []
+    api.mock('POST /v1/door-knocking/interactions', ({ body }) => {
+      posted.push(body)
+      return {
+        status: 200,
+        data: { personId: 'person-1', knockStatus: 'engaged' },
+      }
+    })
+    renderForm(vi.fn(), true, true)
+    walkToEngaged()
+    answer('Do they need follow-up?', 'No')
+
+    expect(
+      screen.queryByText('Do they want to join your civic panel?'),
+    ).toBeNull()
+    answer('Do they want to stay on your civic panel?', 'No')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0]).toMatchObject({ followUp: 'no', stayOnCivicPanel: 'no' })
+    expect(posted[0]).not.toHaveProperty('joinCivicPanel')
+  })
+
+  it('saves without a civic panel answer when the canvasser skips it', async () => {
+    const posted: unknown[] = []
+    api.mock('POST /v1/door-knocking/interactions', ({ body }) => {
+      posted.push(body)
+      return {
+        status: 200,
+        data: { personId: 'person-1', knockStatus: 'engaged' },
+      }
+    })
+    renderForm(vi.fn(), true)
+    walkToEngaged()
+    answer('Do they need follow-up?', 'No')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0]).not.toHaveProperty('joinCivicPanel')
+  })
+
+  it('never asks the civic panel question with serve-citizen-panels off', async () => {
+    vi.mocked(useServeCitizenPanelsFlag).mockReturnValue({
+      ready: true,
+      enabled: false,
+    })
+    const posted: unknown[] = []
+    api.mock('POST /v1/door-knocking/interactions', ({ body }) => {
+      posted.push(body)
+      return {
+        status: 200,
+        data: { personId: 'person-1', knockStatus: 'engaged' },
+      }
+    })
+    renderForm(vi.fn(), true)
+    walkToEngaged()
+    answer('Do they need follow-up?', 'No')
+
+    expect(
+      screen.queryByText('Do they want to join your civic panel?'),
+    ).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0]).not.toHaveProperty('joinCivicPanel')
+  })
+
   // Win regression: an org that isn't in serve mode keeps the question and
   // keeps sending the answer.
   it('still asks support and will-vote in win mode', async () => {
@@ -645,10 +785,13 @@ describe('RecordKnockForm in serve mode', () => {
     walkToEngaged()
 
     expect(screen.queryByText('Do they need follow-up?')).toBeNull()
-    answer('Do they support you?', 'Yes')
-
-    expect(screen.getByText('Will they vote this election?')).toBeVisible()
+    expect(
+      screen.queryByText('Do they want to join your civic panel?'),
+    ).toBeNull()
     answer('Will they vote this election?', 'Yes')
+
+    expect(screen.getByText('Do they support you?')).toBeVisible()
+    answer('Do they support you?', 'Yes')
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
@@ -664,8 +807,8 @@ describe('RecordKnockForm dictation', () => {
   const walkToNote = () => {
     renderForm()
     walkToEngaged()
-    answer('Do they support you?', 'Yes')
     answer('Will they vote this election?', 'Yes')
+    answer('Do they support you?', 'Yes')
   }
 
   it('offers dictation on the notes field', () => {

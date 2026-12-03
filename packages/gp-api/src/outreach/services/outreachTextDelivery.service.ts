@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common'
 import { format, isValid, parseISO } from 'date-fns'
 import parseCsv from 'neat-csv'
-import { MAX_RESOLVED_ID_SET_SIZE } from '@/contactInteraction/services/activityConditionResolution.service'
+import { MAX_RESOLVED_ID_SET_SIZE } from '@/contactInteraction/resolvedIdSetCap.const'
 import { ContactInteractionTextService } from '@/contactInteraction/services/contactInteractionText.service'
 import {
   ContactsFilterResolutionInput,
@@ -16,16 +16,32 @@ import {
 } from '@/contacts/services/contacts.service'
 import type { PersonOutput } from '@/contacts/schemas/person.schema'
 import { resolveFilterAudience } from '@/contacts/utils/audienceResolution.util'
-import { Organization, OutreachStatus, User } from '@/generated/prisma'
+import {
+  Organization,
+  OutreachHandoffApiStep,
+  OutreachHandoffHandler,
+  OutreachHandoffStatus,
+  OutreachStatus,
+  User,
+} from '@/generated/prisma'
 import { createPrismaBase, MODELS } from '@/prisma/util/prisma.util'
 import { csvEscape } from '@/shared/util/csv.util'
 import { normalizePhoneNumber } from '@/shared/util/strings.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { VoterFileFilterService } from '@/voters/services/voterFileFilter.service'
 import {
+  resolveBucket,
+  resolveSendKeyPrefix,
+} from '../util/outreachTextCsvLocation.util'
+import {
   TEXT_DELIVERY_HANDOFF_PORT,
   TextDeliveryHandoffPort,
 } from '../interfaces/textDeliveryHandoff.interface'
+import {
+  fundedTextSendWhere,
+  OutreachTextSendFundingService,
+  type TextSendUnfundedReason,
+} from './outreachTextSendFunding.service'
 
 /**
  * The shared delivery layer's outbound half. Knows nothing about polls or
@@ -43,10 +59,8 @@ import {
  * Who to reach. The product resolves its own audience; delivery owns what
  * happens to it.
  *
- * The sample branch exists on day one even though only polls will pass one,
- * and nothing calls it that way yet. That is deliberate: if the sample branch
- * does not work, the layer is not actually shared, and we would not find out
- * until polls tried to move onto it.
+ * The sample branch is what a self-serve poll passes when it asks for a random
+ * sample of the district instead of a saved list.
  */
 export type TextDeliveryAudience =
   | { kind: 'savedFilter'; voterFileFilterId: number }
@@ -72,6 +86,25 @@ export interface RequestSendInput {
    * count, which is not capped rather than capped to zero.
    */
   paidRecipientCap?: number
+  /**
+   * Set by a caller whose send a swarm agent will schedule in the vendor
+   * console. Delivery records the hand-off row the agent polls and says so in
+   * the Slack post; it never learns why the caller chose the agent.
+   */
+  agentHandoff?: {
+    /** Missing reads as 'agent'. */
+    handler?: 'agent' | 'api'
+    mode: 'shadow' | 'auto'
+    sendAt: Date
+    timeZone: string
+  }
+  /**
+   * The job's abort signal. Checked while the audience resolves and before
+   * anything is handed off, so a send cut short by a deploy hands its claim
+   * back and its retry sends, instead of being killed mid-way and stranding
+   * the row `in_progress`.
+   */
+  signal?: AbortSignal
 }
 
 export interface RequestSendResult {
@@ -97,12 +130,14 @@ export interface RequestSendResult {
   sendKey: string
   /**
    * Set only when nothing was handed off and never will be, so the caller
-   * acks rather than redelivering. `not_sendable` is the spine refusing the
+   * completes rather than retrying. `not_sendable` is the spine refusing the
    * claim — canceled, unpaid, or already sent — and leaves the row where it
    * was. `send_failed` is a send that cannot be made at all (see the 4xx
-   * rule in `requestSend`) and leaves the row `failed`.
+   * rule in `requestSend`) and leaves the row `failed`. `unfunded` is a
+   * pending send with neither a paid checkout nor a live managed civic panel
+   * wave behind it; the row is left where it was and the alarm is raised.
    */
-  terminalReason?: 'not_sendable' | 'send_failed'
+  terminalReason?: 'not_sendable' | 'send_failed' | 'unfunded'
 }
 
 /**
@@ -121,64 +156,18 @@ const CSV_COLUMNS = ['id', 'firstName', 'lastName', 'cellPhone'] as const
 const SERVER_ERROR_FLOOR: number = HttpStatus.INTERNAL_SERVER_ERROR
 
 /**
- * Where the recipient CSVs live. The dedicated name is preferred so the
- * shared layer is not spelled after one of its two products, with the poll
- * bucket as the fallback that already exists in every environment — the
- * object is an idempotency record, not a deliverable, so the two products
- * sharing one bucket is fine. Split them by setting the first var.
- */
-/**
- * Namespaces the recipient CSV per deployment, because the bucket is NOT
- * per-deployment: preview stacks and local machines both read and write
- * `serve-analyze-data-dev`. Outreach ids are per-database and every preview
- * database starts at 1, so without this an unrelated stack's `1-1.csv` is a
- * cache hit — `runClaimedSend` would skip audience resolution, parse someone
- * else's recipients, capture them against THIS org, and hand their phone
- * numbers to fulfilment.
- *
- * Derived from the queue name rather than OTEL_SERVICE_ENVIRONMENT because
- * that is only ever 'preview' for every PR stack at once, and a local .env
- * routinely sets it to 'prod'. `SQS_QUEUE` is already unique per deployment
- * AND per developer — `pr-2025-Queue.fifo`, `develop-Queue.fifo`,
- * `StephenT_Queue.fifo`.
- *
- * Throws when unset, matching resolveBucket: a missing value here is a
- * deploy misconfiguration, and guessing a prefix is how the collision this
- * exists to prevent comes back.
- */
-const resolveSendKeyPrefix = (): string => {
-  const queue = process.env.SQS_QUEUE
-  if (!queue) {
-    throw new Error(
-      'SQS_QUEUE is required to hand off a text send: it namespaces the ' +
-        'recipient CSV so deployments sharing one bucket cannot collide',
-    )
-  }
-  return queue.replace(/[-_]?Queue\.fifo$/i, '').replace(/[^A-Za-z0-9_-]/g, '-')
-}
-
-const resolveBucket = (): string => {
-  const bucket =
-    process.env.OUTREACH_TEXT_CSVS_BUCKET || process.env.TEVYN_POLL_CSVS_BUCKET
-  if (!bucket) {
-    throw new Error(
-      'OUTREACH_TEXT_CSVS_BUCKET (or TEVYN_POLL_CSVS_BUCKET) is required to ' +
-        'hand off a text send',
-    )
-  }
-  return bucket
-}
-
-/**
  * The only spine status a send may start from: what the purchase handler's
  * `pending_payment → pending` CAS leaves behind. Anything else means the row
  * was canceled, is already sending, or was never paid for, and none of those
  * may reach fulfilment.
  *
- * An expansion (`sendSeq > 1`) is its own trigger's problem: it has to return
- * the row to `pending` before enqueueing, the way the purchase handler does.
+ * An expansion (`sendSeq > 1`) is a follow-on to a send that already moved
+ * the spine, so it claims its own `OutreachPollExpansion` row, the same
+ * `pending → in_progress`, and never writes the spine.
  */
 const SENDABLE_STATUS = OutreachStatus.pending
+
+const FIRST_SEND_SEQ = 1
 
 type ResolvedRecipient = {
   personId: string
@@ -245,8 +234,26 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     private readonly s3Service: S3Service,
     @Inject(TEXT_DELIVERY_HANDOFF_PORT)
     private readonly handoffPort: TextDeliveryHandoffPort,
+    private readonly funding: OutreachTextSendFundingService,
   ) {
     super()
+  }
+
+  private async refuseUnfunded(
+    outreachId: number,
+    sendSeq: number,
+    reason: TextSendUnfundedReason,
+    sendKey: string,
+  ): Promise<RequestSendResult> {
+    await this.funding.reportRefusal(outreachId, sendSeq, reason)
+    return {
+      audienceResolved: false,
+      recipientCount: 0,
+      excludedOptedOutCount: 0,
+      excludedDuplicateCount: 0,
+      sendKey,
+      terminalReason: 'unfunded',
+    }
   }
 
   /**
@@ -258,12 +265,15 @@ export class OutreachTextDeliveryService extends createPrismaBase(
    * reuses a previous attempt's CSV reports 0 for each and flags
    * `audienceResolved: false`. Read that flag before reading the counts.
    *
-   * Never throws for a condition redelivery cannot fix. The only caller is
-   * the SQS consumer, and a throw there is a requeue, so a permanent fault
-   * would spend the whole redrive budget on its way to the DLQ. Those come
+   * Never throws for a condition a retry cannot fix. The only caller is
+   * the outreachTextSend job, and a throw there is a retry, so a permanent
+   * fault would spend every attempt on its way to a dead letter. Those come
    * back as a `terminalReason` instead. Transient faults still throw.
    */
   async requestSend(input: RequestSendInput): Promise<RequestSendResult> {
+    // Taken before any read, so every claim written after this attempt began
+    // (a concurrent attempt's, never a dead one's) is at or after it.
+    const attemptStartedAt = new Date()
     const { outreachId, sendSeq } = input
     // Deterministic on (outreach, send), so a redelivered queue message
     // reuses this object instead of resampling a different audience. Polls
@@ -272,7 +282,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     const sendKey = `${resolveSendKeyPrefix()}/${outreachId}-${sendSeq}.csv`
 
     try {
-      return await this.runSend(input, sendKey)
+      return await this.runSend(input, sendKey, attemptStartedAt)
     } catch (error) {
       // A 4xx out of this path describes the DATA, not the infrastructure: a
       // deleted outreach, an organization that does not exist, a saved list
@@ -290,15 +300,21 @@ export class OutreachTextDeliveryService extends createPrismaBase(
       // Serve row carries no phone list, so `pending` renders "In review" —
       // it would tell the official a human is working a send that can never
       // go out. `failed` already renders "Couldn't send".
-      await this.client.outreach.updateMany({
-        where: {
-          id: outreachId,
-          status: {
-            in: [OutreachStatus.pending, OutreachStatus.in_progress],
-          },
-        },
-        data: { status: OutreachStatus.failed },
-      })
+      const inFlight = {
+        in: [OutreachStatus.pending, OutreachStatus.in_progress],
+      }
+      await (sendSeq > FIRST_SEND_SEQ
+        ? this.client.outreachPollExpansion.updateMany({
+            where: { outreachId, sendSeq, status: inFlight },
+            data: { status: OutreachStatus.failed },
+          })
+        : this.client.outreach.updateMany({
+            // Null stamp: this caller's own claim was already handed back
+            // (or never taken), so a stamped row is the claim of the retry
+            // that took over from this attempt, and is not ours to fail.
+            where: { id: outreachId, status: inFlight, sendClaimedAt: null },
+            data: { status: OutreachStatus.failed },
+          }))
       this.logger.error(
         { outreachId, sendSeq, sendKey, err: error },
         'Text send failed permanently; the row is now failed. It is already ' +
@@ -322,6 +338,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
   private async runSend(
     input: RequestSendInput,
     sendKey: string,
+    attemptStartedAt: Date,
   ): Promise<RequestSendResult> {
     const { outreachId, sendSeq } = input
     const { organization, official } = await this.loadSendContext(outreachId)
@@ -330,17 +347,54 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     // the end. A read would not be enough and the trailing CAS was not
     // enough: a candidate can cancel between the check and the handoff, and
     // by then a human has the CSV and will send it. Claiming closes that
-    // window, because `cancelOutreach` is `pending`-only — once this row
-    // reads `in_progress` a cancel is refused rather than racing the send.
+    // window, because `cancelOutreach` refuses an `in_progress` text send
+    // (only a p2p row cancels from there) — once this row reads
+    // `in_progress` a cancel is refused rather than racing the send.
     //
     // The claim IS the spine advance; there is no separate "claimed" state to
     // add. A redelivered message, or a message for a canceled / unpaid /
     // already-sent row, matches nothing and does no work.
-    const claimed = await this.client.outreach.updateMany({
-      where: { id: outreachId, status: SENDABLE_STATUS },
-      data: { status: OutreachStatus.in_progress },
-    })
-    if (claimed.count === 0) {
+    //
+    // The funding gate runs first and is repeated inside the claim's filter,
+    // so a managed panel stopped between the two still matches nothing.
+    const funding = await this.funding.check(outreachId, sendSeq)
+    if (!funding.funded && funding.reason !== 'not_sendable') {
+      return this.refuseUnfunded(outreachId, sendSeq, funding.reason, sendKey)
+    }
+    // Only the spine row is stamped. An expansion's recipients share the
+    // outreach's `OutreachTextRecipient` rows, so "no recipients yet" cannot
+    // prove an expansion has not handed off, and it is never re-claimed.
+    const claimStamp = sendSeq > FIRST_SEND_SEQ ? null : new Date()
+    const claimed = await (sendSeq > FIRST_SEND_SEQ
+      ? this.client.outreachPollExpansion.updateMany({
+          where: {
+            outreachId,
+            sendSeq,
+            status: SENDABLE_STATUS,
+            stripeCheckoutSessionId: { not: null },
+          },
+          data: { status: OutreachStatus.in_progress },
+        })
+      : this.client.outreach.updateMany({
+          where: {
+            id: outreachId,
+            status: SENDABLE_STATUS,
+            AND: [fundedTextSendWhere()],
+          },
+          data: {
+            status: OutreachStatus.in_progress,
+            sendClaimedAt: claimStamp,
+          },
+        }))
+    const reclaimStamp =
+      claimed.count === 0 && claimStamp !== null
+        ? await this.reclaimAbandonedSend(outreachId, attemptStartedAt)
+        : null
+    if (claimed.count === 0 && !reclaimStamp) {
+      const recheck = await this.funding.check(outreachId, sendSeq)
+      if (!recheck.funded && recheck.reason !== 'not_sendable') {
+        return this.refuseUnfunded(outreachId, sendSeq, recheck.reason, sendKey)
+      }
       this.logger.warn(
         { outreachId, sendSeq },
         'Text send skipped: the outreach was not pending, so it is canceled, ' +
@@ -355,26 +409,97 @@ export class OutreachTextDeliveryService extends createPrismaBase(
         terminalReason: 'not_sendable',
       }
     }
+    const heldStamp = reclaimStamp ?? claimStamp
 
     try {
       return await this.runClaimedSend(input, {
         organization,
         official,
         sendKey,
+        claimStamp: heldStamp,
       })
     } catch (error) {
       // Hand the claim back so a transient fault can retry. Guarded on
-      // `in_progress`, which can only be this send's own claim: the queue is
-      // FIFO with a per-outreach message group, so two deliveries for one
-      // outreach serialize, and a cancel cannot have landed while the row
-      // was claimed. `requestSend` decides whether the retry actually
-      // happens or the row goes to `failed` instead.
-      await this.client.outreach.updateMany({
-        where: { id: outreachId, status: OutreachStatus.in_progress },
-        data: { status: SENDABLE_STATUS },
-      })
+      // `in_progress` and, for the spine row, on this caller's own stamp: an
+      // expired attempt's late revert must not clear the claim of the retry
+      // that re-claimed it. A cancel cannot have landed while the row was
+      // claimed.
+      // `requestSend` decides whether the retry actually happens or the row
+      // goes to `failed` instead.
+      await (sendSeq > FIRST_SEND_SEQ
+        ? this.client.outreachPollExpansion.updateMany({
+            where: {
+              outreachId,
+              sendSeq,
+              status: OutreachStatus.in_progress,
+            },
+            data: { status: SENDABLE_STATUS },
+          })
+        : this.client.outreach.updateMany({
+            where: {
+              id: outreachId,
+              status: OutreachStatus.in_progress,
+              sendClaimedAt: heldStamp,
+            },
+            data: { status: SENDABLE_STATUS, sendClaimedAt: null },
+          }))
       throw error
     }
+  }
+
+  /**
+   * Take over a claim a dead or expired attempt left behind: the row sits
+   * `in_progress` and the plain claim refuses the job's retry. The job is
+   * grouped per outreach, so a job that finds the row claimed runs after the
+   * attempt that claimed it died or passed its timeout, and the claim is
+   * re-claimable as long as nothing downstream exists yet: no recipient rows
+   * and no hand-off row. All of it is one conditional update on the exact old
+   * stamp, so an expired attempt still running finds its stamp gone before
+   * it posts (runClaimedSend) and cannot hand back or fail the retry's claim.
+   *
+   * Only a stamp older than this attempt's start is abandoned: a claim
+   * written after it began belongs to a concurrent attempt that is alive.
+   * Returns the fresh stamp written, or null when nothing was re-claimed.
+   *
+   * A row with a null stamp (claimed before the column existed) is left
+   * alone; recover it by hand.
+   */
+  private async reclaimAbandonedSend(
+    outreachId: number,
+    attemptStartedAt: Date,
+  ): Promise<Date | null> {
+    const abandoned = await this.client.outreach.findFirst({
+      where: {
+        id: outreachId,
+        status: OutreachStatus.in_progress,
+        sendClaimedAt: { not: null, lt: attemptStartedAt },
+      },
+      select: { sendClaimedAt: true },
+    })
+    if (!abandoned?.sendClaimedAt) {
+      return null
+    }
+    const claimStamp = new Date()
+    const reclaimed = await this.client.outreach.updateMany({
+      where: {
+        id: outreachId,
+        status: OutreachStatus.in_progress,
+        sendClaimedAt: abandoned.sendClaimedAt,
+        textRecipients: { none: {} },
+        textHandoff: { is: null },
+        AND: [fundedTextSendWhere()],
+      },
+      data: { sendClaimedAt: claimStamp },
+    })
+    if (reclaimed.count === 0) {
+      return null
+    }
+    this.logger.warn(
+      { outreachId, abandonedClaimedAt: abandoned.sendClaimedAt },
+      'Re-claimed a text send whose worker died after the claim, before ' +
+        'any recipient or hand-off was written',
+    )
+    return claimStamp
   }
 
   /**
@@ -383,7 +508,12 @@ export class OutreachTextDeliveryService extends createPrismaBase(
    */
   private async runClaimedSend(
     input: RequestSendInput,
-    context: { organization: Organization; official: User; sendKey: string },
+    context: {
+      organization: Organization
+      official: User
+      sendKey: string
+      claimStamp: Date | null
+    },
   ): Promise<RequestSendResult> {
     const {
       outreachId,
@@ -393,8 +523,10 @@ export class OutreachTextDeliveryService extends createPrismaBase(
       scheduledLocalDate,
       sendSeq,
       paidRecipientCap,
+      agentHandoff,
+      signal,
     } = input
-    const { organization, official, sendKey } = context
+    const { organization, official, sendKey, claimStamp } = context
     const organizationSlug = organization.slug
 
     const excludePersonIds = await this.resolveOptOutScrub(organizationSlug)
@@ -415,10 +547,12 @@ export class OutreachTextDeliveryService extends createPrismaBase(
         audience,
         organization,
         excludePersonIds,
+        outreachId,
+        signal,
       )
       if (resolved.recipients.length === 0) {
         // Nothing is written and nothing is handed off. A 4xx, so
-        // `requestSend` lands the row in `failed` and the consumer acks.
+        // `requestSend` lands the row in `failed` and the job completes.
         throw new BadRequestException(
           'No contacts matched this send with a valid cell phone after the ' +
             'opt-out scrub.',
@@ -427,7 +561,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
       // NEVER EXCEED WHAT WAS AUTHORIZED. Checkout priced the audience as it
       // stood at draft; this resolution happens up to 30 days later against
       // the live list. Shrinkage is fine (it is logged as overBilledBy by
-      // the consumer). Growth is not: it would hand fulfilment more numbers
+      // the job). Growth is not: it would hand fulfilment more numbers
       // than the official bought. Truncation is deliberate over refusal —
       // a paid send that reaches the people it paid for beats one that
       // reaches nobody because the list gained a row.
@@ -468,18 +602,48 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     // both the fresh and the reused path.
     const captured = await this.parseRecipients(csv, outreachId)
 
+    signal?.throwIfAborted()
     const occurredAt = new Date()
-    await this.model.createMany({
-      data: captured.map((recipient) => ({
-        outreachId,
-        organizationSlug,
-        personId: recipient.personId,
-        phone: recipient.phone,
-      })),
-      // (outreachId, personId) is unique, so a redelivered message is a
-      // no-op here rather than a duplicate.
-      skipDuplicates: true,
-    })
+    // The hand-off row rides the recipient map's transaction: a row the agent
+    // can claim must never exist without the map its replies resolve through.
+    // `outreachId` is unique, so a redelivery is a no-op here too.
+    await this.client.$transaction([
+      ...(agentHandoff
+        ? [
+            this.client.outreachTextHandoff.createMany({
+              data: [
+                {
+                  outreachId,
+                  status: OutreachHandoffStatus.queued,
+                  mode: agentHandoff.mode,
+                  sendAt: agentHandoff.sendAt,
+                  timeZone: agentHandoff.timeZone,
+                  ...(agentHandoff.handler === 'api'
+                    ? {
+                        handler: OutreachHandoffHandler.api,
+                        apiStep: OutreachHandoffApiStep.pending,
+                        recipientCsvKey: sendKey,
+                        recipientCount: captured.length,
+                      }
+                    : { handler: OutreachHandoffHandler.agent }),
+                },
+              ],
+              skipDuplicates: true,
+            }),
+          ]
+        : []),
+      this.client.outreachTextRecipient.createMany({
+        data: captured.map((recipient) => ({
+          outreachId,
+          organizationSlug,
+          personId: recipient.personId,
+          phone: recipient.phone,
+        })),
+        // (outreachId, personId) is unique, so a redelivered message is a
+        // no-op here rather than a duplicate.
+        skipDuplicates: true,
+      }),
+    ])
     await this.contactInteractionTextService.createManyIdempotent(
       captured.map((recipient) => ({
         organizationSlug,
@@ -488,6 +652,25 @@ export class OutreachTextDeliveryService extends createPrismaBase(
         occurredAt,
       })),
     )
+
+    // The post is the one step that cannot be taken back. An attempt that ran
+    // past its job's timeout may have had its claim re-claimed by the retry;
+    // the re-claim only succeeds while no recipient row exists, so by here the
+    // other attempt's claim has either replaced ours (stop) or never will.
+    if (claimStamp) {
+      const stillHeld = await this.client.outreach.count({
+        where: {
+          id: outreachId,
+          status: OutreachStatus.in_progress,
+          sendClaimedAt: claimStamp,
+        },
+      })
+      if (stillHeld === 0) {
+        throw new Error(
+          `Text send ${outreachId} lost its claim to a re-claim; not posting`,
+        )
+      }
+    }
 
     await this.handoffPort.send({
       outreachId: String(outreachId),
@@ -505,6 +688,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
         email: official.email,
         phone: official.phone ?? undefined,
       },
+      agentHandoff,
     })
 
     return {
@@ -594,14 +778,22 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     audience: TextDeliveryAudience,
     organization: Organization,
     excludePersonIds: Set<string>,
+    outreachId: number,
+    signal: AbortSignal | undefined,
   ): Promise<ResolvedAudience> {
     return audience.kind === 'savedFilter'
       ? this.resolveSavedFilterAudience(
           audience.voterFileFilterId,
           organization,
           excludePersonIds,
+          signal,
         )
-      : this.resolveSampleAudience(audience, organization, excludePersonIds)
+      : this.resolveSampleAudience(
+          audience,
+          organization,
+          excludePersonIds,
+          outreachId,
+        )
   }
 
   /** SMS today, polls later. */
@@ -609,6 +801,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     voterFileFilterId: number,
     organization: Organization,
     excludePersonIds: Set<string>,
+    signal: AbortSignal | undefined,
   ): Promise<ResolvedAudience> {
     const filter =
       await this.voterFileFilterService.findByIdAndOrganizationSlug(
@@ -630,6 +823,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     const resolution = resolveFilterAudience(this.contactsService, {
       filterInput,
       organization,
+      dataset: await this.contactsService.resolvePeopleDataset(organization),
       // Empty on purpose, with the scrub applied through `isEligible`
       // instead. Handing the ids to people-api as an exclusion filter means
       // those rows never come back, so the layer can only ever report how
@@ -641,9 +835,11 @@ export class OutreachTextDeliveryService extends createPrismaBase(
       // warns about. The cost is that opted-out rows are paged over before
       // being discarded.
       excludePersonIds: new Set(),
-      // No deadline on this path: the send is already paid for and running off
-      // a queue, so the page-1 pre-flight's speed-for-precision trade is the
-      // wrong way round here. It reads the MATCHED count, and this caller's
+      // No deadline on this path — neither guard: no timeBudgetMs is passed
+      // (nothing is waiting for a response, so a resolution that takes four
+      // minutes is fine) and the pre-flight cap is off. The send is already
+      // paid for and running off a queue, so the page-1 pre-flight's
+      // speed-for-precision trade is the wrong way round here. It reads the MATCHED count, and this caller's
       // matched-minus-resolved gap is routinely the size of the org's opt-out
       // set (scrubbed below rather than in the query), so the pre-flight would
       // refuse sends that resolve well under the cap and complete fine — and a
@@ -664,6 +860,7 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     })
     let next = await resolution.next()
     while (!next.done) {
+      signal?.throwIfAborted()
       recipients.push(toRecipient(next.value))
       next = await resolution.next()
     }
@@ -677,14 +874,14 @@ export class OutreachTextDeliveryService extends createPrismaBase(
 
   /**
    * District-wide random sample, with `hasCellPhone` forced inside
-   * `sampleContacts`. Nothing calls this yet — polls needs it when it moves
-   * onto this layer, and a branch that is never exercised is a branch that
-   * does not work.
+   * `sampleContacts`. Polls are the caller: a self-serve poll that asks for a
+   * random sample of the district rather than a saved list.
    */
   private async resolveSampleAudience(
     audience: Extract<TextDeliveryAudience, { kind: 'sample' }>,
     organization: Organization,
     excludePersonIds: Set<string>,
+    outreachId: number,
   ): Promise<ResolvedAudience> {
     // The sample branch keeps sending exclusions UPSTREAM, unlike the filter
     // branch. A sample is a request for N people, so the scrub has to narrow
@@ -692,16 +889,52 @@ export class OutreachTextDeliveryService extends createPrismaBase(
     // fewer than N. That makes `excludedOptedOutCount` 0 here and correct: a
     // caller asking for N still gets N, so this audience lost nobody.
     //
-    // It does mean this branch inherits people-api's id-filter cap on the
-    // exclusion list, which the filter branch no longer has. Polls has to
-    // resolve that when it adopts this layer; nothing calls it today.
+    // The exclusion list rides to people-api as an id filter, which caps it
+    // at `MAX_ID_FILTER_VALUES`; a poll's org will not reach that.
     const excludeIds = [
       ...new Set([...excludePersonIds, ...(audience.excludePersonIds ?? [])]),
     ]
+
+    // The upstream draw throws when the pool minus the exclusions is smaller
+    // than the size asked for, and a throw here lands a PAID send in
+    // `failed`. A poll sized to the whole pool hits it whenever somebody
+    // opts out while it sits in review, so ask for what is still reachable.
+    // Same arithmetic as `samplePeople`, so the two cannot disagree.
+    const { totalConstituentsWithCellPhone } =
+      await this.contactsService.getDistrictStats(organization)
+    const remaining =
+      totalConstituentsWithCellPhone -
+      Math.min(excludeIds.length, totalConstituentsWithCellPhone)
+    const size = Math.min(audience.size, remaining)
+    if (size < audience.size) {
+      this.logger.warn(
+        { outreachId, requested: audience.size, delivered: size },
+        'Sample pool shrank since checkout; sending to what is still ' +
+          'reachable, so the send is short of what was paid for',
+      )
+    }
+    if (size < 1) {
+      return {
+        recipients: [],
+        excludedDuplicateCount: 0,
+        excludedOptedOutCount: 0,
+      }
+    }
+
     const sample = await this.contactsService.sampleContacts(
-      { size: audience.size, excludeIds },
+      { size, excludeIds },
       organization,
     )
+
+    const alreadyAsked = new Set(audience.excludePersonIds)
+    const overlap = sample.filter((person) => alreadyAsked.has(person.id))
+    if (overlap.length > 0) {
+      this.logger.error(
+        { outreachId, overlapCount: overlap.length },
+        'Sample drew people an earlier send already reached; the exclusion ' +
+          'did not hold',
+      )
+    }
 
     // Dedupe by phone here too, for the same reason the filter branch does:
     // the capture row is a phone-to-person map, and two people on one number

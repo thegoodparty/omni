@@ -1,0 +1,1544 @@
+import { useTestService } from '@/test-service'
+import { HttpStatus } from '@nestjs/common'
+import {
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+  type MockInstance,
+} from 'vitest'
+import { v7 as uuidv7 } from 'uuid'
+import type {
+  PriorityReadStatus,
+  PriorityResults,
+} from '@goodparty_org/contracts'
+import {
+  ContactStatusField,
+  DoorKnockOutcome,
+  ManagedCivicPanelStatus,
+  OutreachStatus,
+  OutreachType,
+  PollIndividualMessageSender,
+  PriorityAnswerCode,
+  PriorityAnswerSource,
+  PrioritySource,
+  SynthesisRunStatus,
+  SynthesisScope,
+} from '@/generated/prisma'
+import { ContactsService } from '@/contacts/services/contacts.service'
+import { StatsService } from '@/peopleDb/services/stats.service'
+import { FeaturesService } from '@/features/services/features.service'
+import { seedTurfEffort } from '@/constituentFeedback/tests/issueCaptureFixtures'
+import {
+  ACS_COUNT_KEYS,
+  type AcsCounts,
+} from '@/peopleDb/databricks/districtCensusSql.util'
+import type {
+  DistrictCell,
+  PersonAnswer,
+} from '@/peopleDb/databricks/districtCensusSql.util'
+import {
+  CENSUS_COMPOSITION_SOURCE,
+  type CensusCompositionSource,
+  type ReadInputs,
+} from './services/censusComposition'
+
+const service = useTestService({ jobs: true })
+
+let eoId: string
+let eoOrgSlug: string
+let priorityId: string
+
+const headers = () => ({ headers: { 'x-organization-slug': eoOrgSlug } })
+
+const getResults = (id = priorityId) =>
+  service.client.get<PriorityResults>(`/v1/priorities/${id}/results`, headers())
+
+const getReadStatus = (id = priorityId) =>
+  service.client.get<PriorityReadStatus>(
+    `/v1/priorities/${id}/read-status`,
+    headers(),
+  )
+
+// The read is computed in the background: a view finds it stale and queues
+// its refresh, and the next view, once that ran, has it.
+const viewed = async <T>(view: () => Promise<T>): Promise<T> => {
+  await view()
+  await service.jobs.settle()
+  return view()
+}
+
+const results = (id = priorityId) => viewed(() => getResults(id))
+
+const readStatus = (id = priorityId) => viewed(() => getReadStatus(id))
+
+let readInputs: MockInstance<CensusCompositionSource['readInputs']>
+
+// A district of 800 people 35 to 44 and 200 aged 65 and over. Whoever is
+// in `older` answered from the older band, everyone else from the younger.
+const OLDER = new Set<string>()
+const FRAME: ReadInputs['frame'] = [
+  { count: 800, values: { age: '35to44' } },
+  { count: 200, values: { age: '65plus' } },
+]
+const inputsOf = (answers: PersonAnswer[]): ReadInputs => {
+  const cell = (band: string, people: PersonAnswer[]) => ({
+    answers: people.length,
+    values: { age: band },
+  })
+  return {
+    frame: FRAME,
+    answers: [
+      cell(
+        '35to44',
+        answers.filter(({ personId }) => !OLDER.has(personId)),
+      ),
+      cell(
+        '65plus',
+        answers.filter(({ personId }) => OLDER.has(personId)),
+      ),
+    ].filter((c) => c.answers > 0),
+    raceNameable: false,
+  }
+}
+
+const code = async (
+  outreachId: number,
+  people: string[],
+  answer: PriorityAnswerCode = PriorityAnswerCode.yes,
+) =>
+  service.prisma.priorityAnswer.createMany({
+    data: people.map((personId) => ({
+      organizationSlug: eoOrgSlug,
+      outreachId,
+      personId,
+      source: PriorityAnswerSource.text,
+      sourceId: `${outreachId}:${personId}`,
+      code: answer,
+      model: 'claude-test',
+      codedAt: new Date(),
+    })),
+  })
+
+// A send whose respondents all answered yes, the first `older` of them from
+// the older band.
+const createCodedSend = async (respondentCount: number, older: number) => {
+  const send = await createTextSend(respondentCount, 0)
+  send.respondents.slice(0, older).forEach((id) => OLDER.add(id))
+  await code(send.outreach.id, send.respondents)
+  return send
+}
+
+const pointsFor = (ids: string[]) =>
+  ids.map((id, index) => ({
+    id,
+    lat: 35.59 + index * 0.0101234,
+    lng: -82.55 - index * 0.0101234,
+  }))
+
+const createTextSend = async (
+  respondentCount: number,
+  silentCount: number,
+  overrides: { priorityId?: string | null; status?: OutreachStatus } = {},
+) => {
+  const outreach = await service.prisma.outreach.create({
+    data: {
+      outreachType: OutreachType.text,
+      organizationSlug: eoOrgSlug,
+      campaignId: null,
+      status: overrides.status ?? OutreachStatus.completed,
+      name: 'Flooding: homeowners',
+      priorityId:
+        overrides.priorityId === undefined ? priorityId : overrides.priorityId,
+    },
+  })
+  const respondents = Array.from({ length: respondentCount }, () => uuidv7())
+  const silent = Array.from({ length: silentCount }, () => uuidv7())
+  await service.prisma.contactInteractionText.createMany({
+    data: [
+      ...respondents.map((personId) => ({
+        organizationSlug: eoOrgSlug,
+        personId,
+        outreachId: outreach.id,
+        occurredAt: new Date(),
+        respondedAt: new Date(),
+      })),
+      ...silent.map((personId) => ({
+        organizationSlug: eoOrgSlug,
+        personId,
+        outreachId: outreach.id,
+        occurredAt: new Date(),
+      })),
+    ],
+  })
+  await service.prisma.pollIndividualMessage.createMany({
+    data: respondents.map((personId) => ({
+      id: uuidv7(),
+      personId,
+      outreachId: outreach.id,
+      electedOfficeId: eoId,
+      sender: PollIndividualMessageSender.CONSTITUENT,
+      sentAt: new Date(),
+      content: 'Yes, the drain backs up.',
+      isOptOut: false,
+    })),
+  })
+  return { outreach, respondents }
+}
+
+beforeEach(async () => {
+  OLDER.clear()
+  eoId = uuidv7()
+  eoOrgSlug = `eo-${eoId}`
+  await service.prisma.organization.create({
+    data: { slug: eoOrgSlug, ownerId: service.user.id },
+  })
+  await service.prisma.electedOffice.create({
+    data: { id: eoId, userId: service.user.id, organizationSlug: eoOrgSlug },
+  })
+  priorityId = (
+    await service.prisma.priority.create({
+      data: {
+        electedOfficeId: eoId,
+        title: 'Oak Street flooding',
+        description: 'Drains back up into homes.',
+        source: PrioritySource.user_stated,
+      },
+    })
+  ).id
+  vi.spyOn(
+    service.app.get(ContactsService),
+    'pointsForPeople',
+  ).mockImplementation(async (ids) => ({
+    points: pointsFor(ids),
+    truncated: false,
+  }))
+  vi.spyOn(
+    service.app.get(ContactsService),
+    'resolveEligibleDistrict',
+  ).mockResolvedValue({ districtId: 'd-1', dataset: { base: 'voters' } })
+  readInputs = vi
+    .spyOn(
+      service.app.get<CensusCompositionSource>(CENSUS_COMPOSITION_SOURCE),
+      'readInputs',
+    )
+    .mockClear()
+    .mockImplementation(async ({ answers }) => inputsOf(answers))
+})
+
+describe('GET /v1/priorities/:id/results', () => {
+  it("pools a priority's sends into reach, respondents and their places", async () => {
+    const { respondents } = await createTextSend(12, 8)
+    await service.prisma.contactCurrentStatus.create({
+      data: {
+        organizationSlug: eoOrgSlug,
+        personId: respondents[0]!,
+        field: ContactStatusField.civic_panel,
+        value: 'member',
+      },
+    })
+
+    const res = await results()
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.sends).toEqual([
+      expect.objectContaining({ channel: 'text', reached: 20, responded: 12 }),
+    ])
+    expect(res.data.respondents).toEqual({
+      total: 12,
+      byChannel: { text: 12, phoneBanking: 0, doorKnocking: 0 },
+      joinedCivicPanel: 1,
+    })
+    expect(res.data.points).toHaveLength(12)
+    // Rounded to three places: a block, never a house.
+    for (const { lat, lng } of res.data.points) {
+      expect(Math.round(lat * 1000) / 1000).toBe(lat)
+      expect(Math.round(lng * 1000) / 1000).toBe(lng)
+    }
+    // Nobody's answer is coded yet: no group has been heard.
+    expect(res.data.readStatus).toEqual({
+      answers: 12,
+      checkOut: true,
+      needed: 18,
+      groupsHeard: 0,
+      groupsTotal: 2,
+      groupsNext: 2,
+      representativeAnswers: 0,
+      representativeNeeded: 15,
+      good: false,
+      status: 'tooEarly',
+      underrepresented: ['age35to44', 'age65plus'],
+      unheard: ['age35to44', 'age65plus'],
+    })
+  })
+
+  it('reads the status off the coded answers counted per group', async () => {
+    await createCodedSend(16, 4)
+
+    const res = await results()
+
+    expect(res.data.readStatus).toMatchObject({
+      answers: 16,
+      checkOut: true,
+      needed: 16,
+      groupsHeard: 2,
+      good: true,
+      status: 'representative',
+    })
+    expect(readInputs).toHaveBeenCalledWith({
+      districtId: 'd-1',
+      dataset: { base: 'voters' },
+      answers: expect.arrayContaining([expect.objectContaining({ yes: 1 })]),
+    })
+  })
+
+  it("compares the read's groups in the answers with the district", async () => {
+    await createCodedSend(12, 4)
+
+    const res = await results()
+
+    expect(res.data.groups).toEqual([
+      {
+        group: 'age35to44',
+        districtShare: expect.closeTo(0.8),
+        answerShare: expect.closeTo(8 / 12),
+      },
+      {
+        group: 'age65plus',
+        districtShare: expect.closeTo(0.2),
+        answerShare: expect.closeTo(4 / 12),
+      },
+    ])
+  })
+
+  it('has no groups to compare when the district cannot be read, not an error', async () => {
+    readInputs.mockResolvedValue(null)
+    await createCodedSend(12, 4)
+
+    const res = await results()
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.groups).toEqual([])
+  })
+
+  it('does not count a reply that was only STOP as hearing from someone', async () => {
+    const { outreach } = await createTextSend(3, 0)
+    const optedOut = uuidv7()
+    await service.prisma.contactInteractionText.create({
+      data: {
+        organizationSlug: eoOrgSlug,
+        personId: optedOut,
+        outreachId: outreach.id,
+        occurredAt: new Date(),
+        respondedAt: new Date(),
+        optedOutAt: new Date(),
+      },
+    })
+    await service.prisma.pollIndividualMessage.create({
+      data: {
+        id: uuidv7(),
+        personId: optedOut,
+        outreachId: outreach.id,
+        electedOfficeId: eoId,
+        sender: PollIndividualMessageSender.CONSTITUENT,
+        sentAt: new Date(),
+        content: 'STOP',
+        isOptOut: true,
+      },
+    })
+
+    const res = await results()
+
+    expect(res.data.sends[0]).toMatchObject({ reached: 4, responded: 3 })
+    expect(res.data.respondents.total).toBe(3)
+  })
+
+  it('counts a person who answered two texts once on that channel', async () => {
+    const { respondents } = await createTextSend(3, 0)
+    const second = await createTextSend(2, 0)
+    await service.prisma.pollIndividualMessage.create({
+      data: {
+        id: uuidv7(),
+        personId: respondents[0]!,
+        outreachId: second.outreach.id,
+        electedOfficeId: eoId,
+        sender: PollIndividualMessageSender.CONSTITUENT,
+        sentAt: new Date(),
+        content: 'Still flooding.',
+        isOptOut: false,
+      },
+    })
+
+    const res = await results()
+
+    expect(res.data.respondents.total).toBe(5)
+    expect(res.data.respondents.byChannel.text).toBe(5)
+  })
+
+  describe('summarizing', () => {
+    const run = (status: SynthesisRunStatus) =>
+      service.prisma.feedbackSynthesisRun.create({
+        data: {
+          organizationSlug: eoOrgSlug,
+          scope: SynthesisScope.priority,
+          priorityId,
+          status,
+          conversations: 5,
+          memos: 5,
+          confirmed: 5,
+          engine: 'test',
+        },
+      })
+
+    it('reads as summarizing before the first run, once enough people answered', async () => {
+      await createTextSend(5, 0)
+
+      const res = await results()
+
+      expect(res.data.themes).toEqual([])
+      expect(res.data.summarizing).toBe(true)
+    })
+
+    it('is not summarizing with too few answers for themes', async () => {
+      await createTextSend(4, 0)
+
+      expect((await results()).data.summarizing).toBe(false)
+    })
+
+    it('reads as summarizing while a run is in flight', async () => {
+      await createTextSend(5, 0)
+      await run(SynthesisRunStatus.running)
+
+      expect((await results()).data.summarizing).toBe(true)
+    })
+
+    it('stops summarizing once a run failed, so it never waits forever', async () => {
+      await createTextSend(5, 0)
+      await run(SynthesisRunStatus.failed)
+
+      expect((await results()).data.summarizing).toBe(false)
+    })
+
+    it('stops summarizing once a run completed', async () => {
+      await createTextSend(5, 0)
+      await run(SynthesisRunStatus.completed)
+
+      expect((await results()).data.summarizing).toBe(false)
+    })
+  })
+
+  describe('themes', () => {
+    let themeCells: MockInstance<CensusCompositionSource['themeCells']>
+
+    // Each theme's people by age band, from OLDER, the way the warehouse
+    // counts them.
+    beforeEach(() => {
+      themeCells = vi
+        .spyOn(
+          service.app.get<CensusCompositionSource>(CENSUS_COMPOSITION_SOURCE),
+          'themeCells',
+        )
+        .mockImplementation(async ({ themes }) =>
+          ['35to44', '65plus'].map((band) => ({
+            values: { age: band, gender: null, tract: null, race: null },
+            themes: themes.map(
+              (people) =>
+                people.filter((id) => OLDER.has(id) === (band === '65plus'))
+                  .length,
+            ),
+          })),
+        )
+      onTestFinished(() => themeCells.mockRestore())
+    })
+
+    // A completed run whose themes each hold the replies of the people
+    // given, in the run's own rank order.
+    const completedRun = async (
+      outreachId: number,
+      themes: Array<{ title: string; people: string[] }>,
+    ) => {
+      const replies = await service.prisma.pollIndividualMessage.findMany({
+        where: { outreachId },
+        select: { id: true, personId: true },
+      })
+      const replyOf = new Map(replies.map((r) => [r.personId, r.id]))
+      const run = await service.prisma.feedbackSynthesisRun.create({
+        data: {
+          organizationSlug: eoOrgSlug,
+          scope: SynthesisScope.priority,
+          priorityId,
+          status: SynthesisRunStatus.completed,
+          completedAt: new Date(),
+          conversations: 5,
+          memos: 5,
+          confirmed: 5,
+          engine: 'test',
+        },
+      })
+      for (const [index, theme] of themes.entries()) {
+        await service.prisma.feedbackTheme.create({
+          data: {
+            runId: run.id,
+            rank: index + 1,
+            title: theme.title,
+            summary: `${theme.title} summary`,
+            details: '',
+            members: {
+              create: theme.people.map((personId) => ({
+                textReplyId: replyOf.get(personId)!,
+              })),
+            },
+          },
+        })
+      }
+    }
+
+    it('ranks themes by the people who raised them', async () => {
+      const { outreach, respondents } = await createCodedSend(8, 3)
+      await completedRun(outreach.id, [
+        { title: 'Drains', people: respondents.slice(0, 2) },
+        { title: 'Insurance', people: respondents.slice(0, 5) },
+      ])
+
+      const res = await results()
+
+      expect(res.data.themes.map((theme) => theme.title)).toEqual([
+        'Insurance',
+        'Drains',
+      ])
+    })
+
+    it('labels each theme by how many groups have at least 3 of its people', async () => {
+      // The first 3 answered from the older band, the other 6 the younger.
+      const { outreach, respondents } = await createCodedSend(9, 3)
+      const older = respondents.slice(0, 3)
+      const younger = respondents.slice(3)
+      await completedRun(outreach.id, [
+        { title: 'Every group', people: [...older, ...younger.slice(0, 3)] },
+        { title: 'Half the groups', people: younger.slice(0, 5) },
+        { title: 'Few voices', people: [...older.slice(0, 2), younger[0]!] },
+      ])
+
+      const res = await results()
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(
+        res.data.themes.map(({ title, voices }) => ({ title, voices })),
+      ).toEqual([
+        { title: 'Every group', voices: 'strong' },
+        { title: 'Half the groups', voices: 'fair' },
+        { title: 'Few voices', voices: 'thin' },
+      ])
+      expect(themeCells).toHaveBeenCalledWith({
+        districtId: 'd-1',
+        dataset: { base: 'voters' },
+        themes: [
+          expect.arrayContaining([...older, ...younger.slice(0, 3)]),
+          expect.arrayContaining(younger.slice(0, 5)),
+          expect.arrayContaining([...older.slice(0, 2), younger[0]]),
+        ],
+      })
+    })
+
+    it('leaves the label off when the district cannot be read', async () => {
+      readInputs.mockResolvedValue(null)
+      const { outreach, respondents } = await createCodedSend(6, 3)
+      await completedRun(outreach.id, [
+        { title: 'Drains', people: respondents },
+      ])
+
+      const res = await results()
+
+      expect(res.data.themes).toEqual([
+        {
+          id: expect.any(String),
+          title: 'Drains',
+          summary: 'Drains summary',
+          people: 6,
+        },
+      ])
+      expect(themeCells).not.toHaveBeenCalled()
+    })
+
+    it('leaves the label off when the theme counts cannot be read', async () => {
+      themeCells.mockResolvedValue(null)
+      const { outreach, respondents } = await createCodedSend(6, 3)
+      await completedRun(outreach.id, [
+        { title: 'Drains', people: respondents },
+      ])
+
+      const res = await results()
+
+      expect(res.status).toBe(HttpStatus.OK)
+      expect(res.data.themes[0]).not.toHaveProperty('voices')
+    })
+  })
+
+  it("leaves out sends that are another priority's, unpaid or canceled", async () => {
+    await createTextSend(3, 0, { priorityId: null })
+    await createTextSend(3, 0, { status: OutreachStatus.pending_payment })
+    await createTextSend(3, 0, { status: OutreachStatus.canceled })
+
+    const res = await results()
+
+    expect(res.data.sends).toEqual([])
+    expect(res.data.respondents.total).toBe(0)
+  })
+
+  it('counts a walk by the knocks logged under it, not other knocks on the same people', async () => {
+    const walk = await service.prisma.outreach.update({
+      where: { id: (await seedTurfEffort(service, eoOrgSlug)).outreachId },
+      data: { priorityId },
+    })
+    const other = await seedTurfEffort(service, eoOrgSlug)
+    const [a, b, c] = [uuidv7(), uuidv7(), uuidv7()]
+    const knock = (
+      personId: string,
+      outreachId: number | null,
+      outcome: DoorKnockOutcome,
+    ) => ({
+      organizationSlug: eoOrgSlug,
+      personId,
+      occurredAt: new Date(),
+      outcome,
+      outreachId,
+    })
+    await service.prisma.contactInteractionDoorKnock.createMany({
+      data: [
+        knock(a, walk.id, DoorKnockOutcome.answered),
+        knock(b, walk.id, DoorKnockOutcome.not_home),
+        knock(b, other.outreachId, DoorKnockOutcome.answered),
+        knock(c, null, DoorKnockOutcome.answered),
+      ],
+    })
+
+    const res = await results()
+
+    expect(res.data.sends).toEqual([
+      expect.objectContaining({
+        channel: 'doorKnocking',
+        reached: 2,
+        responded: 1,
+      }),
+    ])
+    expect(res.data.respondents.byChannel.doorKnocking).toBe(1)
+  })
+
+  it("404s on a priority this office doesn't hold", async () => {
+    const res = await results(uuidv7())
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+  })
+
+  it('404s with serve-citizen-panels off', async () => {
+    await createTextSend(3, 0)
+    const flag = vi
+      .spyOn(service.app.get(FeaturesService), 'isFeatureEnabled')
+      .mockResolvedValue(false)
+    onTestFinished(() => flag.mockRestore())
+
+    const res = await results()
+
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+  })
+})
+
+describe('GET /v1/priorities/:id/read-status', () => {
+  it('is too early while a major group has no answer, and names it', async () => {
+    await createCodedSend(8, 0)
+
+    const res = await readStatus()
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data).toEqual({
+      answers: 8,
+      checkOut: true,
+      // The district's floor: three from the older fifth takes 15.
+      needed: 15,
+      groupsHeard: 1,
+      groupsTotal: 2,
+      groupsNext: 1,
+      representativeAnswers: 8,
+      representativeNeeded: 15,
+      good: false,
+      status: 'tooEarly',
+      // The younger band has its three; only the older one is short.
+      underrepresented: ['age65plus'],
+      unheard: ['age65plus'],
+    })
+  })
+
+  it('is not yet representative while a major group has fewer than three', async () => {
+    await createCodedSend(10, 2)
+
+    const res = await readStatus()
+
+    expect(res.data).toEqual({
+      answers: 10,
+      checkOut: true,
+      needed: 15,
+      groupsHeard: 1,
+      groupsTotal: 2,
+      groupsNext: 1,
+      representativeAnswers: 10,
+      representativeNeeded: 15,
+      good: false,
+      status: 'notYetRepresentative',
+      underrepresented: ['age65plus'],
+      unheard: [],
+    })
+  })
+
+  it('is not yet representative under the floor, though every group has three', async () => {
+    await createCodedSend(14, 3)
+
+    const res = await readStatus()
+
+    expect(res.data).toMatchObject({
+      answers: 14,
+      needed: 15,
+      groupsHeard: 2,
+      groupsTotal: 2,
+      good: false,
+      status: 'notYetRepresentative',
+      underrepresented: [],
+    })
+  })
+
+  it('is a good read once every major group has three and the floor is met', async () => {
+    await createCodedSend(15, 3)
+
+    const res = await readStatus()
+
+    expect(res.data).toEqual({
+      answers: 15,
+      checkOut: true,
+      needed: 15,
+      groupsHeard: 2,
+      groupsTotal: 2,
+      groupsNext: 0,
+      representativeAnswers: 15,
+      representativeNeeded: 15,
+      good: true,
+      status: 'representative',
+      underrepresented: [],
+      unheard: [],
+    })
+  })
+
+  it('stays a good read as answers go past what it needs', async () => {
+    await createCodedSend(160, 40)
+
+    const res = await readStatus()
+
+    expect(res.data).toEqual({
+      answers: 160,
+      checkOut: true,
+      needed: 160,
+      groupsHeard: 2,
+      groupsTotal: 2,
+      groupsNext: 0,
+      representativeAnswers: 15,
+      representativeNeeded: 15,
+      good: true,
+      status: 'representative',
+      underrepresented: [],
+      unheard: [],
+    })
+  })
+
+  it("reads each person's coded answers once, averaged, leaving out non-answers", async () => {
+    const first = await createTextSend(3, 0)
+    const [yes, mixed, none] = first.respondents
+    await code(first.outreach.id, [yes!])
+    await code(first.outreach.id, [mixed!], PriorityAnswerCode.mixed)
+    await code(first.outreach.id, [none!], PriorityAnswerCode.not_an_answer)
+    const second = await createTextSend(0, 0)
+    await code(second.outreach.id, [yes!], PriorityAnswerCode.no)
+    const elsewhere = await createTextSend(1, 0, { priorityId: null })
+    await code(elsewhere.outreach.id, elsewhere.respondents)
+
+    await readStatus()
+
+    const answers = readInputs.mock.calls[0]?.[0].answers
+    expect(answers).toHaveLength(2)
+    expect(answers).toEqual(
+      expect.arrayContaining([
+        { personId: yes, yes: 0.5 },
+        { personId: mixed, yes: 0.5 },
+      ]),
+    )
+  })
+
+  it('pools people across sends and channels, counting each once', async () => {
+    const { respondents } = await createTextSend(6, 0)
+    const second = await createTextSend(4, 0)
+    await service.prisma.pollIndividualMessage.create({
+      data: {
+        id: uuidv7(),
+        personId: respondents[0]!,
+        outreachId: second.outreach.id,
+        electedOfficeId: eoId,
+        sender: PollIndividualMessageSender.CONSTITUENT,
+        sentAt: new Date(),
+        content: 'Still flooding.',
+        isOptOut: false,
+      },
+    })
+
+    const res = await readStatus()
+
+    expect(res.data.answers).toBe(10)
+  })
+
+  it("leaves out another priority's answers", async () => {
+    await createTextSend(9, 0, { priorityId: null })
+
+    const res = await readStatus()
+
+    expect(res.data).toMatchObject({ answers: 0, good: false })
+  })
+
+  it('says when a paid follow-up text goes out, until it does', async () => {
+    const { outreach } = await createTextSend(3, 0)
+    const followUp = await service.prisma.outreach.create({
+      data: {
+        organizationSlug: eoOrgSlug,
+        outreachType: OutreachType.text,
+        status: OutreachStatus.pending,
+        priorityId,
+        roundOneOutreachId: outreach.id,
+        scheduledLocalDate: '2026-11-03',
+        textCount: 250,
+      },
+    })
+
+    expect((await readStatus()).data.followUp).toEqual({
+      scheduledLocalDate: '2026-11-03',
+      texts: 250,
+    })
+
+    await service.prisma.outreach.update({
+      where: { id: followUp.id },
+      data: { status: OutreachStatus.in_progress },
+    })
+    expect((await readStatus()).data.followUp).toBeUndefined()
+    expect((await readStatus()).data.followUpSent).toBe(true)
+  })
+
+  it('treats a denied or failed follow-up as closed, never a third text', async () => {
+    const { outreach } = await createTextSend(3, 0)
+    await service.prisma.outreach.create({
+      data: {
+        organizationSlug: eoOrgSlug,
+        outreachType: OutreachType.text,
+        status: OutreachStatus.failed,
+        priorityId,
+        roundOneOutreachId: outreach.id,
+        scheduledLocalDate: '2026-11-03',
+        textCount: 250,
+      },
+    })
+
+    const read = (await readStatus()).data
+    expect(read.followUp).toBeUndefined()
+    expect(read.followUpSent).toBe(true)
+  })
+
+  it('says no check is out until something has gone to residents', async () => {
+    expect((await readStatus()).data.checkOut).toBeUndefined()
+
+    await createTextSend(3, 0)
+
+    expect((await readStatus()).data.checkOut).toBe(true)
+  })
+
+  describe('a civic panel that ran out of texts', () => {
+    const exhaustedPanel = async (members: number) => {
+      await service.prisma.managedCivicPanel.create({
+        data: {
+          organizationSlug: eoOrgSlug,
+          status: ManagedCivicPanelStatus.exhausted,
+          inviteMessage: 'Reply JOIN to weigh in.',
+          consentVersion: 'v1',
+          approvedAt: new Date(),
+          goalMembers: 240,
+        },
+      })
+      await service.prisma.contactCurrentStatus.createMany({
+        data: Array.from({ length: members }, () => ({
+          organizationSlug: eoOrgSlug,
+          personId: uuidv7(),
+          field: ContactStatusField.civic_panel,
+          value: 'member',
+        })),
+      })
+    }
+
+    const askPanel = async (civicPanelMember: boolean) => {
+      const { outreach } = await createTextSend(4, 0)
+      const filter = await service.prisma.voterFileFilter.create({
+        data: { organizationSlug: eoOrgSlug, civicPanelMember },
+      })
+      await service.prisma.outreach.update({
+        where: { id: outreach.id },
+        data: { voterFileFilterId: filter.id },
+      })
+    }
+
+    it('shows what it heard when every send asked it and it has 30 members', async () => {
+      await exhaustedPanel(30)
+      await askPanel(true)
+
+      const res = await readStatus()
+
+      expect(res.data.good).toBe(false)
+      expect(res.data.shortCivicPanel).toBe(true)
+      expect((await results()).data.readStatus.shortCivicPanel).toBe(true)
+    })
+
+    it('holds it back under 30 members', async () => {
+      await exhaustedPanel(29)
+      await askPanel(true)
+
+      expect((await readStatus()).data.shortCivicPanel).toBeUndefined()
+    })
+
+    it('holds it back once a send went past the civic panel', async () => {
+      await exhaustedPanel(30)
+      await askPanel(true)
+      await askPanel(false)
+
+      expect((await readStatus()).data.shortCivicPanel).toBeUndefined()
+    })
+  })
+
+  it('says enough answers, not representative, when the district cannot be read', async () => {
+    readInputs.mockResolvedValue(null)
+    await createCodedSend(100, 3)
+
+    const res = await readStatus()
+
+    expect(res.data).toEqual({
+      answers: 100,
+      checkOut: true,
+      needed: 100,
+      groupsHeard: 0,
+      groupsTotal: 0,
+      groupsNext: 0,
+      representativeAnswers: 100,
+      representativeNeeded: 100,
+      good: true,
+      status: 'enoughAnswers',
+      underrepresented: [],
+      unheard: [],
+    })
+  })
+
+  it('sizes for the smallest major group when the district is unknown', async () => {
+    readInputs.mockResolvedValue(null)
+    await createTextSend(12, 0)
+
+    const res = await readStatus()
+
+    expect(res.data).toEqual({
+      answers: 12,
+      checkOut: true,
+      needed: 100,
+      groupsHeard: 0,
+      groupsTotal: 0,
+      groupsNext: 0,
+      representativeAnswers: 12,
+      representativeNeeded: 100,
+      good: false,
+      status: 'tooEarly',
+      underrepresented: [],
+      unheard: [],
+    })
+  })
+
+  it('never reads the district on the request, and serves the read once it lands', async () => {
+    await createCodedSend(16, 4)
+
+    const first = await getReadStatus()
+
+    expect(first.data).toMatchObject({ answers: 16, groupsTotal: 0 })
+    await service.jobs.settle()
+    expect((await getReadStatus()).data).toMatchObject({
+      answers: 16,
+      groupsTotal: 2,
+      status: 'representative',
+    })
+  })
+
+  it('reads a priority once per coded answers, and again after a new one', async () => {
+    const { outreach } = await createCodedSend(12, 4)
+
+    await readStatus()
+    await readStatus()
+    expect(readInputs).toHaveBeenCalledTimes(1)
+
+    await code(outreach.id, [uuidv7()])
+    await readStatus()
+
+    expect(readInputs).toHaveBeenCalledTimes(2)
+  })
+
+  // A row the opinion model stored, its groups with wide ranges: served by
+  // its counts, then rewritten without them.
+  it('reads a row the model stored by its counts until its refresh lands', async () => {
+    await createCodedSend(15, 3)
+    const range = { mean: 0.5, low: 0.1, high: 0.9 }
+    const stored = {
+      result: {
+        district: range,
+        groups: [
+          { dimension: 'age', value: '35to44', share: 0.8, answers: 12 },
+          { dimension: 'age', value: '65plus', share: 0.2, answers: 3 },
+        ].map((group) => ({ ...group, ...range })),
+      },
+      raceNameable: false,
+      answersNeeded: 15,
+    }
+    await service.prisma.priorityRead.create({
+      data: {
+        priorityId,
+        inputsKey: '2:stored-by-the-model',
+        read: stored,
+        computedAt: new Date(),
+      },
+    })
+
+    expect((await getReadStatus()).data).toMatchObject({
+      groupsHeard: 2,
+      good: true,
+      status: 'representative',
+    })
+    await service.jobs.settle()
+    const row = await service.prisma.priorityRead.findUniqueOrThrow({
+      where: { priorityId },
+    })
+    expect(row.inputsKey).not.toBe('2:stored-by-the-model')
+    expect(row.read?.result.groups).toEqual([
+      { dimension: 'age', value: '35to44', share: 0.8, answers: 12 },
+      { dimension: 'age', value: '65plus', share: 0.2, answers: 3 },
+    ])
+  })
+
+  it('serves the last read while a newer one is computed', async () => {
+    const { outreach } = await createCodedSend(16, 4)
+    expect((await readStatus()).data.groupsTotal).toBe(2)
+    readInputs.mockImplementation(async ({ answers }) => ({
+      ...inputsOf(answers),
+      frame: [...FRAME, { count: 500, values: { age: '18to24' } }],
+    }))
+
+    await code(outreach.id, [uuidv7()])
+
+    expect((await getReadStatus()).data.groupsTotal).toBe(2)
+    await service.jobs.settle()
+    expect((await getReadStatus()).data.groupsTotal).toBe(3)
+  })
+
+  it('tries again when the district could not be read', async () => {
+    readInputs.mockResolvedValueOnce(null)
+    await createCodedSend(16, 4)
+
+    expect((await readStatus()).data.status).toBe('representative')
+    expect(readInputs).toHaveBeenCalledTimes(2)
+  })
+
+  it('tries a district it could not read again on a view an hour later', async () => {
+    readInputs.mockResolvedValue(null)
+    await createCodedSend(16, 4)
+    expect((await readStatus()).data.groupsTotal).toBe(0)
+    readInputs.mockImplementation(async ({ answers }) => inputsOf(answers))
+
+    expect((await readStatus()).data.groupsTotal).toBe(0)
+    await service.prisma.priorityRead.update({
+      where: { priorityId },
+      data: { computedAt: new Date(Date.now() - 61 * 60 * 1000) },
+    })
+
+    expect((await readStatus()).data.groupsTotal).toBe(2)
+  })
+
+  it('refreshes every read a day old, for district data that moved under it', async () => {
+    await createCodedSend(16, 4)
+    await readStatus()
+    await service.prisma.priorityRead.update({
+      where: { priorityId },
+      data: { computedAt: new Date(Date.now() - 25 * 60 * 60 * 1000) },
+    })
+
+    await service.jobs.runSchedule('priorityReadRefreshDaily')
+
+    expect(readInputs).toHaveBeenCalledTimes(2)
+  })
+
+  it("404s on a priority this office doesn't hold", async () => {
+    const res = await readStatus(uuidv7())
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+  })
+
+  it('404s with serve-citizen-panels off', async () => {
+    const flag = vi
+      .spyOn(service.app.get(FeaturesService), 'isFeatureEnabled')
+      .mockResolvedValue(false)
+    onTestFinished(() => flag.mockRestore())
+
+    const res = await readStatus()
+
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+  })
+})
+
+describe('GET /v1/priorities/:id/read-status under the district floor', () => {
+  // Six age bands, two sexes and twelve tracts: twenty major groups, the
+  // smallest tract 3% of the district, so the district needs 100 answers.
+  const AGE_BANDS = ['18to24', '25to34', '35to44', '45to54', '55to64', '65plus']
+  const GENDERS = ['male', 'female']
+  const TRACTS = Array.from({ length: 12 }, (_, i) => `370210${1000 + i}`)
+  const FLOOR_FRAME: ReadInputs['frame'] = TRACTS.flatMap((tract, t) =>
+    AGE_BANDS.flatMap((age) =>
+      GENDERS.map((gender) => ({
+        count: t === 0 ? 33 : 97,
+        values: { age, gender, tract },
+      })),
+    ),
+  )
+  // Answers spread evenly: every group gets at least three of 40.
+  const valuesOf = (i: number) => ({
+    age: AGE_BANDS[i % AGE_BANDS.length]!,
+    gender: GENDERS[Math.floor(i / AGE_BANDS.length) % GENDERS.length]!,
+    tract: TRACTS[i % TRACTS.length]!,
+  })
+
+  // The no answers placed first, so where they land never rests on the
+  // order the answers are read in.
+  beforeEach(() => {
+    readInputs.mockImplementation(async ({ answers }) => ({
+      frame: FLOOR_FRAME,
+      answers: [...answers]
+        .sort((a, b) => a.yes - b.yes)
+        .map((_answer, i) => ({
+          answers: 1,
+          values: valuesOf(i),
+        })),
+      raceNameable: false,
+    }))
+  })
+
+  const answer = async (count: number, no: number) => {
+    const { outreach, respondents } = await createTextSend(count, 0)
+    await code(outreach.id, respondents.slice(no))
+    await code(outreach.id, respondents.slice(0, no), PriorityAnswerCode.no)
+  }
+
+  // Every group has its three, so only the total holds it back.
+  it('reads 40 answers over twenty groups as not yet representative', async () => {
+    await answer(40, 2)
+
+    const res = await readStatus()
+
+    expect(res.data).toMatchObject({
+      answers: 40,
+      needed: 100,
+      groupsHeard: 20,
+      groupsTotal: 20,
+      good: false,
+      status: 'notYetRepresentative',
+      underrepresented: [],
+    })
+  })
+
+  it('reads as representative at the floor, nine in ten saying yes', async () => {
+    await answer(100, 10)
+
+    const res = await readStatus()
+
+    expect(res.data).toMatchObject({
+      answers: 100,
+      needed: 100,
+      groupsHeard: 20,
+      groupsTotal: 20,
+      good: true,
+      status: 'representative',
+    })
+  })
+})
+
+describe('GET /v1/priorities/:id/read-status against census sex by age', () => {
+  const zero = Object.fromEntries(
+    ACS_COUNT_KEYS.map((key) => [key, 0]),
+  ) as AcsCounts
+  // The census says 60% of adults are 35 to 44 and 40% are 65 and over.
+  const CENSUS: AcsCounts = {
+    ...zero,
+    populationMale35To44: 300,
+    populationFemale35To44: 300,
+    populationMale65Plus: 200,
+    populationFemale65Plus: 200,
+    populationMale18Plus: 500,
+    populationFemale18Plus: 500,
+  }
+  const voterCell = (
+    ageBand: DistrictCell['ageBand'],
+    count: number,
+  ): DistrictCell => ({
+    ageBand,
+    gender: null,
+    tract: null,
+    race: null,
+    count,
+  })
+
+  const stubWarehouse = (voterFile: DistrictCell[]) => {
+    readInputs.mockRestore()
+    const stats = service.app.get(StatsService)
+    vi.spyOn(stats, 'findDistrictCells').mockResolvedValue({
+      district: CENSUS,
+      cells: voterFile,
+      tractAdults: new Map(),
+    })
+    vi.spyOn(stats, 'findAnswerCells').mockImplementation(
+      async (_districtId, _dataset, answers) => [
+        {
+          ageBand: '35to44',
+          gender: null,
+          tract: null,
+          race: null,
+          yes: answers.length,
+          count: answers.length,
+        },
+      ],
+    )
+  }
+
+  it('asks for the answers round 1 is sized to, from the same frame', async () => {
+    stubWarehouse([voterCell('35to44', 600), voterCell('65plus', 400)])
+    await createCodedSend(1, 0)
+
+    const res = await readStatus()
+
+    const target = await service.app
+      .get<CensusCompositionSource>(CENSUS_COMPOSITION_SOURCE)
+      .districtAnswersNeeded({ districtId: 'd-1', dataset: { base: 'voters' } })
+    // The 65 and over are 40%: three answers from them takes 8 in all,
+    // more than the 6 the groups alone are missing.
+    expect(target).toBe(8)
+    expect(res.data).toMatchObject({ needed: target, good: false })
+  })
+
+  it('names a group the census holds as major though the voter file is thin on it', async () => {
+    // 2% of the voter file is 65 and over: under the 3% rule on its own.
+    stubWarehouse([voterCell('35to44', 980), voterCell('65plus', 20)])
+    await createCodedSend(8, 0)
+
+    const res = await readStatus()
+
+    expect(res.data).toMatchObject({
+      groupsTotal: 2,
+      groupsHeard: 1,
+      good: false,
+      status: 'tooEarly',
+    })
+    expect(res.data.underrepresented).toContain('age65plus')
+  })
+})
+
+const AGE_BANDS = [
+  '18to24',
+  '25to34',
+  '35to44',
+  '45to54',
+  '55to64',
+  '65plus',
+] as const
+const RACES = ['white', 'black', 'hispanic', 'asian', 'other'] as const
+const zeroCensus = Object.fromEntries(
+  ACS_COUNT_KEYS.map((key) => [key, 0]),
+) as AcsCounts
+const LARGE_DISTRICT: AcsCounts = {
+  ...zeroCensus,
+  populationMale18To24: 500,
+  populationFemale18To24: 500,
+  populationMale25To34: 600,
+  populationFemale25To34: 600,
+  populationMale35To44: 600,
+  populationFemale35To44: 600,
+  populationMale45To54: 600,
+  populationFemale45To54: 600,
+  populationMale55To64: 600,
+  populationFemale55To64: 600,
+  populationMale65Plus: 700,
+  populationFemale65Plus: 700,
+  populationMale18Plus: 3600,
+  populationFemale18Plus: 3600,
+}
+const tractsInCounty = (county: string, count: number) =>
+  Array.from(
+    { length: count },
+    (_, i) => `${county}${String(i + 1).padStart(6, '0')}`,
+  )
+const voterFileOf = (tracts: string[]): DistrictCell[] =>
+  tracts.flatMap((tract) =>
+    AGE_BANDS.flatMap((ageBand) =>
+      (['male', 'female'] as const).flatMap((gender) =>
+        RACES.map((race) => ({ ageBand, gender, tract, race, count: 7 })),
+      ),
+    ),
+  )
+
+// The district's people and adults per tract from the warehouse, the read
+// counted for real. `tractOf` places the i-th answer.
+const stubLargeDistrict = (
+  tracts: string[],
+  tractOf: (i: number) => string | undefined,
+) => {
+  readInputs.mockRestore()
+  // A district of its own, so no other test's cells are shared with it.
+  vi.spyOn(
+    service.app.get(ContactsService),
+    'resolveEligibleDistrict',
+  ).mockResolvedValue({ districtId: uuidv7(), dataset: { base: 'voters' } })
+  const stats = service.app.get(StatsService)
+  vi.spyOn(stats, 'findDistrictCells').mockResolvedValue({
+    district: LARGE_DISTRICT,
+    cells: voterFileOf(tracts),
+    tractAdults: new Map(tracts.map((tract) => [tract, 2400])),
+  })
+  vi.spyOn(stats, 'findAnswerCells').mockImplementation(
+    async (_districtId, _dataset, answers) =>
+      answers.map((answer, i) => ({
+        ageBand: AGE_BANDS[i % AGE_BANDS.length] ?? null,
+        gender: i % 2 === 0 ? 'male' : 'female',
+        tract: tractOf(i) ?? null,
+        race: null,
+        yes: answer.yes,
+        count: 1,
+      })),
+  )
+}
+
+// A priority in a statewide district (North Carolina, 3,003 tracts): no
+// tract holds 3% of the state, so its tracts group into county areas the
+// read can name.
+describe('GET /v1/priorities/:id read for a statewide district', () => {
+  // A hundred counties, each a tract count falling off with its rank like a
+  // state's: the largest is 19% of the state, 82 are under 1%.
+  const COUNTIES = Array.from({ length: 100 }, (_, c) =>
+    tractsInCounty(
+      `37${String(2 * c + 1).padStart(3, '0')}`,
+      c === 0 ? 577 : Math.round(579 / (c + 1)),
+    ),
+  )
+  const TRACTS = COUNTIES.flat()
+
+  beforeEach(() => {
+    // Each answer from its own tract: the first 48 all in the largest
+    // county's first run of tracts.
+    stubLargeDistrict(TRACTS, (i) => TRACTS[i])
+  })
+
+  it('reads the status promptly, naming the areas not reached', async () => {
+    expect(TRACTS).toHaveLength(3003)
+    await createCodedSend(48, 0)
+
+    const started = performance.now()
+    expect((await getReadStatus()).status).toBe(HttpStatus.OK)
+    await service.jobs.settle()
+    const res = await getReadStatus()
+    expect(performance.now() - started).toBeLessThan(5000)
+
+    // Six age bands and two sexes, every one heard, and the 11 areas
+    // holding 3% of the state: five runs of the largest county, two of the
+    // next, and four counties whole. Only the first run has answered.
+    expect(res.data).toMatchObject({
+      answers: 48,
+      groupsTotal: 19,
+      groupsHeard: 9,
+      status: 'tooEarly',
+    })
+    expect(res.data.underrepresented).toContain('unreachedAreas')
+    expect(res.data.unheard).toContain('unreachedAreas')
+  })
+
+  it('reads the results page promptly', async () => {
+    await createCodedSend(48, 0)
+
+    const started = performance.now()
+    expect((await getResults()).status).toBe(HttpStatus.OK)
+    expect(performance.now() - started).toBeLessThan(5000)
+    await service.jobs.settle()
+
+    expect((await getResults()).data.groups.length).toBeGreaterThan(0)
+  })
+})
+
+// A county-wide district: one county, so its 800 tracts split into runs.
+describe('GET /v1/priorities/:id/read-status for a one-county district', () => {
+  const TRACTS = tractsInCounty('37119', 800)
+
+  it('names each run of tracts as an area', async () => {
+    stubLargeDistrict(TRACTS, (i) => TRACTS[i])
+    await createCodedSend(48, 0)
+
+    const res = await readStatus()
+
+    // Six age bands, two sexes and 30 runs of the county's tracts.
+    expect(res.data).toMatchObject({
+      answers: 48,
+      groupsTotal: 38,
+      groupsHeard: 10,
+    })
+    expect(res.data.underrepresented).toContain('unreachedAreas')
+  })
+})
+
+describe('POST /v1/voters/voter-file/filter kept to the parts not reached yet', () => {
+  const REACHED = '37021000100'
+  const UNREACHED = '37021000200'
+  const TRACT_FRAME: ReadInputs['frame'] = [
+    { count: 500, values: { tract: REACHED } },
+    { count: 500, values: { tract: UNREACHED } },
+  ]
+  const reachedCell = (input: {
+    answers: PersonAnswer[]
+  }): ReadInputs['answers'][number] => ({
+    answers: input.answers.length,
+    values: { tract: REACHED },
+  })
+  const inside = [uuidv7(), uuidv7()]
+
+  const createFilter = (body: Record<string, unknown>) =>
+    service.client.post('/v1/voters/voter-file/filter', body, headers())
+
+  let gridCells: MockInstance<StatsService['findTractGridCells']>
+  let geoMembers: MockInstance<ContactsService['resolveGeoMemberIds']>
+
+  beforeEach(() => {
+    // The read counts the district's two tracts: REACHED has voices,
+    // UNREACHED has none.
+    readInputs.mockImplementation(async ({ answers }) => ({
+      frame: TRACT_FRAME,
+      answers: answers.length === 0 ? [] : [reachedCell({ answers })],
+      raceNameable: false,
+    }))
+    gridCells = vi
+      .spyOn(service.app.get(StatsService), 'findTractGridCells')
+      .mockResolvedValue([
+        { row: 8900, col: -20640 },
+        { row: 8900, col: -20639 },
+      ])
+    geoMembers = vi
+      .spyOn(service.app.get(ContactsService), 'resolveGeoMemberIds')
+      .mockResolvedValue(inside)
+  })
+
+  it('saves the area as the list boundary, with its people frozen', async () => {
+    await createCodedSend(160, 0)
+    await readStatus()
+
+    const res = await createFilter({
+      name: 'Parts we have not heard from',
+      unreachedAreaOfPriorityId: priorityId,
+    })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    expect(gridCells).toHaveBeenCalledWith(
+      'd-1',
+      { base: 'voters' },
+      [UNREACHED],
+      0.004,
+    )
+    const row = await service.prisma.voterFileFilter.findUniqueOrThrow({
+      where: { id: res.data.id },
+    })
+    expect(row.geoPoly).toMatchObject({ type: 'Polygon' })
+    expect(row.geoPolyLabels).toEqual([
+      { name: 'Not reached yet', color: '#d97706' },
+    ])
+    expect(geoMembers.mock.calls[0]?.[1]).toEqual(row.geoPoly)
+    const members = await service.prisma.voterFileFilterGeoMember.findMany({
+      where: { voterFileFilterId: res.data.id },
+      select: { personId: true },
+    })
+    expect(members.map((m) => m.personId).sort()).toEqual([...inside].sort())
+  })
+
+  it('draws a sample only from the people inside the area', async () => {
+    await createCodedSend(160, 0)
+    await readStatus()
+    const draw = vi
+      .spyOn(service.app.get(ContactsService), 'drawListSample')
+      .mockResolvedValue([inside[0]!])
+
+    const res = await createFilter({
+      name: 'A sample where we have not heard',
+      unreachedAreaOfPriorityId: priorityId,
+      sample: { size: 1 },
+    })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    expect(draw.mock.calls[0]?.[2]).toMatchObject({
+      size: 1,
+      withinPersonIds: inside,
+    })
+  })
+
+  it('refuses when every part of the district has answered', async () => {
+    readInputs.mockImplementation(async ({ answers }) => ({
+      frame: [{ count: 500, values: { tract: REACHED } }],
+      answers: [reachedCell({ answers })],
+      raceNameable: false,
+    }))
+    await createCodedSend(160, 0)
+    await readStatus()
+
+    const res = await createFilter({
+      name: 'Nowhere left',
+      unreachedAreaOfPriorityId: priorityId,
+    })
+
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+  })
+
+  it("saves the tracts of a large district's areas not reached yet", async () => {
+    // 800 tracts in one county, so 30 runs of tracts; four answers from the
+    // middle of each run but the last.
+    const tracts = Array.from(
+      { length: 800 },
+      (_, i) => `37119${String(i + 1).padStart(6, '0')}`,
+    )
+    stubLargeDistrict(
+      tracts,
+      (i) => tracts[Math.floor(((i % 29) + 0.5) * (800 / 30))],
+    )
+    await createCodedSend(29 * 4, 0)
+    await readStatus()
+
+    const res = await createFilter({
+      name: 'Parts we have not heard from',
+      unreachedAreaOfPriorityId: priorityId,
+    })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    // The last run: the county's last 27 tracts.
+    expect(gridCells).toHaveBeenCalledWith(
+      expect.any(String),
+      { base: 'voters' },
+      tracts.slice(773),
+      0.004,
+    )
+  })
+
+  it("404s on another office's priority", async () => {
+    const res = await createFilter({
+      name: 'Not ours',
+      unreachedAreaOfPriorityId: 'not-a-priority',
+    })
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+  })
+})

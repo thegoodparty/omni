@@ -2,12 +2,13 @@ import { Injectable, Optional } from '@nestjs/common'
 import {
   ChatAttachmentSource,
   ChatAttachmentStatus,
-  ChatMessage,
   ChatMessageRole,
   ChatMessageSegmentKind,
+  ChatScope,
   Prisma,
 } from '../../generated/prisma'
 import { PinoLogger } from 'nestjs-pino'
+import { isToolRefusal } from '@goodparty_org/contracts'
 import {
   type LlmFilePart,
   type LlmMessage,
@@ -19,13 +20,20 @@ import {
   LlmTool,
 } from '@/llm/services/llm.service'
 import { BraintrustService } from 'src/vendors/braintrust/braintrust.service'
-import { ChatStoreService, PersistedSegment } from './chatStore.prisma'
 import {
+  ChatMessageWithSegments,
+  ChatStoreService,
+  PersistedSegment,
+} from './chatStore.prisma'
+import {
+  AgentMessageDraft,
+  turnToAgentMessages,
+} from './chatAgentMessages.util'
+import {
+  ATTACHMENT_SCOPES,
   ChatAttachmentsService,
-  SERVE_CHAT_ATTACHMENTS_FLAG,
 } from './chatAttachments.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
-import { FeaturesService } from '@/features/services/features.service'
 import { sanitizeUntrustedContent } from '@/ai/util/sanitizePromptInput.util'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
@@ -48,7 +56,12 @@ export type ChatStreamChunk =
       args: unknown
       toolCallId: string
     }
-  | { type: 'tool_result'; toolName: string; result: unknown }
+  | {
+      type: 'tool_result'
+      toolName: string
+      result: unknown
+      toolCallId: string
+    }
   | {
       type: 'citation'
       attachmentId: string
@@ -69,6 +82,46 @@ export type ChatStreamChunk =
       retryable: boolean
     }
 
+// One tool call of a turn, as seen by the finalize hook. A call starts
+// `open`, then becomes `returned` with its result or `failed` with the error
+// message. A result or error whose id matches no open call is kept as
+// `unpaired` and never attached to another call. A provider-run tool that the
+// provider never reports on stays `open`.
+//
+// This is not the persisted `segments` list: it carries tool results, which
+// can hold constituent data, so it lives only in memory for the turn and a
+// hook must never log it or copy result contents into the reply.
+export type TurnToolEvent =
+  | { toolCallId: string; name: string; args: unknown; status: 'open' }
+  | {
+      toolCallId: string
+      name: string
+      args: unknown
+      status: 'returned'
+      result: unknown
+    }
+  | {
+      toolCallId: string
+      name: string
+      args: unknown
+      status: 'failed'
+      error: string
+    }
+  | {
+      toolCallId: string
+      name: string
+      status: 'unpaired'
+      result?: unknown
+      error?: string
+    }
+
+export interface FinalizeTurn {
+  toolEvents: TurnToolEvent[]
+  // For a hook that logs what it found; absent in tests that build a turn
+  // by hand.
+  conversationId?: string
+}
+
 export interface StreamArgs {
   conversationId: string
   ownerUserId: number
@@ -76,7 +129,9 @@ export interface StreamArgs {
   tools: Record<string, LlmTool>
   userMessage: string
   signal?: AbortSignal
-  clientMessageId?: string
+  // The user message's own id, when the client sent one. It becomes that
+  // row's id, so a retried send finds the turn already stored.
+  userMessageId?: string
   models?: string[]
   maxSteps?: number
   // Called once after a clean finish with the turn's resolved token usage and
@@ -87,14 +142,24 @@ export interface StreamArgs {
   // scopes, so the caller supplies a scope-specific name (e.g.
   // 'ordinance_flow-chat-stream'); falls back to a generic name if unset.
   traceName?: string
+  // The agent this turn is filed under in Grafana Agent Observability
+  // (gen_ai.agent.name). Falls back to the scope, then to 'chat'. Set it for a
+  // route that passes no scope but is still its own agent there: briefing chat
+  // cannot pass one, because scope also decides attachment injection and the
+  // citation analytics event.
+  agentName?: string
   // Optional post-generation hook. On a clean finish, given the full assembled
-  // text, returns a line to append (e.g. the CoS professional-advice
-  // disclaimer) or null. Streamed as the final text chunk and included in the
-  // persisted turn; a throw is logged, never fails the turn.
-  finalizeText?: (fullText: string) => string | null
+  // text and the turn's tool events, returns a line to append (a guardrail
+  // backstop line) or null. Streamed as the final text chunk and included in
+  // the persisted turn; a throw is logged, never fails the turn.
+  finalizeText?: (fullText: string, turn: FinalizeTurn) => string | null
   // Subset of attachment IDs the client wants injected on this turn. When
   // omitted all ready attachments for the conversation are injected.
   attachmentIds?: string[]
+  // The caller's chat scope. Attachments are injected only for a scope in
+  // ATTACHMENT_SCOPES, and the AttachedDocumentQueried analytics event needs
+  // it to attribute a citation to the right product (Win vs Serve).
+  scope?: ChatScope
 }
 
 export const MAX_CHAT_HISTORY_MESSAGES = 40
@@ -130,10 +195,38 @@ const RETRYABLE: Record<ChatStreamErrorCode, boolean> = {
 // Tool args arrive typed as `unknown` from the AI SDK, but they are JSON by
 // construction (the model produced them against the tool's JSON schema), so
 // persisting them as the segment payload is safe.
-const toJsonPayload = (value: unknown): Prisma.InputJsonValue | null => {
+export const toJsonPayload = (value: unknown): Prisma.InputJsonValue | null => {
   if (value === null || value === undefined) return null
 
   return value as Prisma.InputJsonValue
+}
+
+// What an assistant turn persists, or nothing. Separate from the method that
+// writes it so a row can be built in this shape without the ability to write
+// one into an arbitrary conversation — this is the one write in the chat
+// stack with no ownership check on it.
+//
+// Persist the structure when the turn used a tool or citation: a pure-text
+// turn renders identically from `content`, so storing a single text segment
+// would be wasted rows. A widget-only turn (tool calls, no text) persists
+// only with `allowToolOnly`, on a clean finish, so the widget replays;
+// otherwise a zero-text turn is dropped and the caller writes the interrupted
+// sentinel instead.
+export const assistantRowToPersist = (
+  text: string,
+  segments?: PersistedSegment[],
+  allowToolOnly = false,
+): { content: string; segments?: PersistedSegment[] } | null => {
+  const usedTool = segments?.some((s) => s.kind === ChatMessageSegmentKind.tool)
+  const hasCitation = segments?.some(
+    (s) => s.kind === ChatMessageSegmentKind.citation,
+  )
+  const hasStructured = usedTool || hasCitation
+  if (text.length === 0 && !(allowToolOnly && usedTool)) return null
+  return {
+    content: text,
+    ...(hasStructured && segments ? { segments } : {}),
+  }
 }
 
 const isAbortError = (err: unknown, signal?: AbortSignal): boolean => {
@@ -183,9 +276,46 @@ const roleToOpenAiRole = (
   role: ChatMessageRole,
 ): 'user' | 'assistant' | 'system' | 'tool' => role
 
+// Only a turn's text replays on its own, so without these notes the model
+// cannot recall what it put on a card: the message, the audience, the options.
+// A later "do #1" or "change that text" was then answered against a card it
+// had forgotten.
+const CARD_NOTE_PREFIX = '[Card you showed:'
+
+// The Chief of Staff's weekly time question is a fixed question the app
+// draws, so its note is what tells the model it asked.
+const QUESTION_TOOLS = ['ask_clarify_question', 'ask_panel_weekly_time']
+
+const isCardTool = (toolName: string | null | undefined): boolean =>
+  typeof toolName === 'string' &&
+  (toolName.startsWith('present_') || QUESTION_TOOLS.includes(toolName))
+
+const replayAssistantContent = (m: ChatMessageWithSegments): string =>
+  m.segments.some(
+    (s) => s.kind === ChatMessageSegmentKind.tool && isCardTool(s.toolName),
+  )
+    ? m.segments
+        .map((s) =>
+          s.kind === ChatMessageSegmentKind.text
+            ? (s.text ?? '')
+            : s.kind === ChatMessageSegmentKind.tool && isCardTool(s.toolName)
+              ? `\n\n${CARD_NOTE_PREFIX} ${s.toolName} ` +
+                `${JSON.stringify(s.payload)}]\n\n`
+              : '',
+        )
+        .join('')
+        .trim()
+    : m.content
+
+const CARD_NOTE_SYSTEM_LINE =
+  `Lines in your earlier replies that start with "${CARD_NOTE_PREFIX}" ` +
+  'record a card the app drew for you, with what was on it. The user saw ' +
+  'the card, not that line. Never write such a line yourself; to show a ' +
+  'card, call its tool.'
+
 const toLlmMessages = (
   systemPrompt: string,
-  history: ChatMessage[],
+  history: ChatMessageWithSegments[],
 ): LlmMessage[] => {
   // A scope may seed an assistant greeting as the conversation's first message
   // (Campaign Manager) so it persists and replays. Anthropic requires the
@@ -196,27 +326,44 @@ const toLlmMessages = (
   const [first, ...tail] = history
   const leadingGreeting =
     first?.role === ChatMessageRole.assistant ? first : null
-  const system = leadingGreeting
-    ? `${systemPrompt}\n\nYou already greeted the candidate with:\n${leadingGreeting.content}`
+  const greeting = leadingGreeting
+    ? replayAssistantContent(leadingGreeting)
+    : null
+  const greeted = greeting
+    ? `${systemPrompt}\n\nYou already greeted the candidate with:\n${greeting}`
     : systemPrompt
   const rest = leadingGreeting ? tail : history
 
+  const replayed = rest.map((m) => ({
+    role: roleToOpenAiRole(m.role),
+    content:
+      m.role === ChatMessageRole.assistant
+        ? replayAssistantContent(m)
+        : m.content,
+  }))
+  const hasCardNote =
+    greeting?.includes(CARD_NOTE_PREFIX) ||
+    replayed.some(
+      (m) => m.role === 'assistant' && m.content.includes(CARD_NOTE_PREFIX),
+    )
+  const system = hasCardNote
+    ? `${greeted}\n\n${CARD_NOTE_SYSTEM_LINE}`
+    : greeted
+
   const out: LlmMessage[] = [{ role: 'system', content: system }]
-  for (const m of rest) {
-    const role = roleToOpenAiRole(m.role)
-    if (role === 'system') {
+  for (const m of replayed) {
+    if (m.role === 'system') {
       out.push({ role: 'system', content: m.content })
       continue
     }
-    if (role === 'user') {
+    if (m.role === 'user') {
       out.push({ role: 'user', content: m.content })
       continue
     }
-    if (role === 'assistant') {
-      // A widget-only turn persists with empty content (its tool segments
-      // aren't replayed to the model). Sending `{content: ''}` makes Anthropic
-      // reject the turn ("text content blocks must be non-empty"), so drop
-      // empty-content assistant turns from the replayed history.
+    if (m.role === 'assistant') {
+      // A widget-only turn with no card to describe still has empty content.
+      // Sending `{content: ''}` makes Anthropic reject the turn ("text content
+      // blocks must be non-empty"), so drop it from the replayed history.
       if (m.content.length === 0) continue
       out.push({ role: 'assistant', content: m.content })
       continue
@@ -382,7 +529,6 @@ export class ChatStreamService {
     @Optional() private readonly braintrust?: BraintrustService,
     @Optional() private readonly chatAttachments?: ChatAttachmentsService,
     @Optional() private readonly s3?: S3Service,
-    @Optional() private readonly features?: FeaturesService,
     @Optional() private readonly analytics?: AnalyticsService,
   ) {
     this.logger.setContext(ChatStreamService.name)
@@ -396,18 +542,14 @@ export class ChatStreamService {
 
   private async loadAttachmentBlocks(
     conversationId: string,
-    ownerUserId: number,
+    scope?: ChatScope,
     attachmentIds?: string[],
   ): Promise<{
     fileParts: LlmFilePart[]
     attachments: AttachedDocMeta[]
   } | null> {
-    if (!this.chatAttachments || !this.s3 || !this.features) return null
-    const enabled = await this.features.isFeatureEnabled({
-      user: ownerUserId,
-      feature: SERVE_CHAT_ATTACHMENTS_FLAG,
-    })
-    if (!enabled) return null
+    if (!this.chatAttachments || !this.s3) return null
+    if (!scope || !ATTACHMENT_SCOPES.has(scope)) return null
 
     const rows = await this.chatAttachments.model.findMany({
       where: {
@@ -470,6 +612,8 @@ export class ChatStreamService {
           data: new Uint8Array(bytes),
           mediaType: row.mimeType,
           filename: row.id,
+          // Images can't carry citations; only PDF document blocks do.
+          ...(isPdf && { citationsEnabled: true }),
         })
       } else {
         const text = row.extractedText
@@ -491,17 +635,32 @@ export class ChatStreamService {
   private async *run(
     args: StreamArgs,
   ): AsyncGenerator<ChatStreamChunk, void, void> {
-    const userMessage = await this.store.appendUserMessageIfAlive({
+    const appended = await this.store.appendUserMessageIfAlive({
       conversationId: args.conversationId,
       ownerUserId: args.ownerUserId,
       content: args.userMessage,
-      ...(args.clientMessageId !== undefined && {
-        clientMessageId: args.clientMessageId,
-      }),
+      ...(args.userMessageId !== undefined && { id: args.userMessageId }),
     })
-    if (!userMessage) {
+    if (!appended) {
       yield buildErrorChunk('conversation_not_found')
       return
+    }
+    if (appended.replayed) {
+      // The same send arrived twice. Its turn already ran, so replay the reply
+      // it produced rather than paying for and storing a second one. A retry
+      // that arrived before the turn finished has no reply yet, and finishes
+      // the turn instead, and so does a retry of a turn that was interrupted
+      // before any output.
+      const reply = await this.store.replayedReplyTo({
+        userMessageId: appended.message.id,
+        conversationId: args.conversationId,
+        ownerUserId: args.ownerUserId,
+      })
+      if (reply && reply.content !== CHAT_INTERRUPTED_BEFORE_OUTPUT_MARKER) {
+        yield { type: 'text', delta: reply.content }
+        yield { type: 'done', assistantMessageId: reply.id }
+        return
+      }
     }
 
     const history = await this.store.listRecentMessagesByConversation(
@@ -512,7 +671,7 @@ export class ChatStreamService {
 
     const attachmentResult = await this.loadAttachmentBlocks(
       args.conversationId,
-      args.ownerUserId,
+      args.scope,
       args.attachmentIds,
     )
 
@@ -587,6 +746,31 @@ export class ChatStreamService {
     const textBuffer: string[] = []
     let toolCallCount = 0
 
+    // The turn's tool calls, handed to finalizeText so a backstop can act on
+    // what the tools reported. A result is paired to its call by toolCallId
+    // and never by name: two calls to the same tool in one turn each keep
+    // their own result. A result with no open call of that id is recorded as
+    // unpaired rather than attached to the wrong call.
+    const toolEvents: TurnToolEvent[] = []
+    const settleToolEvent = (
+      toolCallId: string,
+      name: string,
+      outcome: { result: unknown } | { error: string },
+    ): void => {
+      const index = toolEvents.findIndex(
+        (event) => event.toolCallId === toolCallId && event.status === 'open',
+      )
+      const open = index === -1 ? undefined : toolEvents[index]
+      if (!open || open.status !== 'open') {
+        toolEvents.push({ toolCallId, name, status: 'unpaired', ...outcome })
+        return
+      }
+      toolEvents[index] =
+        'result' in outcome
+          ? { ...open, status: 'returned', result: outcome.result }
+          : { ...open, status: 'failed', error: outcome.error }
+    }
+
     // Ordered display structure of the turn (text runs and tool calls
     // interleaved), built at PRODUCTION time as the model streams — not as the
     // client drains — so it is complete regardless of how far the SSE consumer
@@ -636,12 +820,26 @@ export class ChatStreamService {
       if (persisted || persisting) return
       persisting = true
       try {
+        const text = textBuffer.join('')
+        const toPersist = assistantRowToPersist(text, segments, cleanFinish)
+        const agentMessages =
+          cleanFinish && toPersist
+            ? await this.turnAgentMessages(
+                args.conversationId,
+                result,
+                text,
+                segments,
+                toPersist.segments,
+              )
+            : undefined
         const row =
           (await this.persistAssistantText(
             args.conversationId,
-            textBuffer.join(''),
+            text,
             segments,
             cleanFinish,
+            agentMessages,
+            !cleanFinish,
           )) ??
           // Only an interrupted turn falls back to the sentinel. A clean finish
           // that produced no content was not interrupted — persist nothing
@@ -679,6 +877,10 @@ export class ChatStreamService {
         ...(args.models && { models: args.models }),
         ...(args.maxSteps && { maxSteps: args.maxSteps }),
         ...(args.signal && { abortSignal: args.signal }),
+        agentTrace: {
+          conversationId: args.conversationId,
+          agentName: args.agentName ?? args.scope ?? 'chat',
+        },
         onStreamError: (err) => {
           streamError = err
         },
@@ -687,6 +889,7 @@ export class ChatStreamService {
         },
         onToolCallStart: ({ name, input, toolCallId }) => {
           toolCallCount += 1
+          toolEvents.push({ toolCallId, name, args: input, status: 'open' })
           segments.push({
             kind: ChatMessageSegmentKind.tool,
             toolName: name,
@@ -700,11 +903,26 @@ export class ChatStreamService {
             toolCallId,
           })
         },
-        onToolCallEnd: ({ name, output }) => {
+        onToolCallEnd: ({ name, output, toolCallId }) => {
+          settleToolEvent(toolCallId, name, { result: output })
+          if (isToolRefusal(output)) {
+            const segment = segments.find(
+              (s) =>
+                s.kind === ChatMessageSegmentKind.tool &&
+                s.toolCallId === toolCallId,
+            )
+            if (segment) segment.payload = null
+          }
           void queue.push({
             type: 'tool_result',
             toolName: name,
             result: output,
+            toolCallId,
+          })
+        },
+        onToolCallError: ({ name, toolCallId, error }) => {
+          settleToolEvent(toolCallId, name, {
+            error: error instanceof Error ? error.message : String(error),
           })
         },
         onSource: (source) => {
@@ -779,7 +997,10 @@ export class ChatStreamService {
         // throw here must not fail an otherwise-complete turn.
         if (!args.signal?.aborted && args.finalizeText) {
           try {
-            const extra = args.finalizeText(textBuffer.join(''))
+            const extra = args.finalizeText(textBuffer.join(''), {
+              toolEvents,
+              conversationId: args.conversationId,
+            })
             if (extra) {
               textBuffer.push(extra)
               pushTextDelta(extra)
@@ -855,7 +1076,11 @@ export class ChatStreamService {
               .track(
                 args.ownerUserId,
                 EVENTS.ChiefOfStaff.AttachedDocumentQueried,
-                { documentId: firstAttachmentId, turnIndex },
+                {
+                  documentId: firstAttachmentId,
+                  turnIndex,
+                  ...(args.scope && { scope: args.scope }),
+                },
               )
               .catch((err: unknown) => {
                 this.logger.error(
@@ -864,6 +1089,25 @@ export class ChatStreamService {
                 )
               })
           }
+        }
+      }
+      // Written before the done frame so a client that reads the conversation
+      // right after done sees this turn priced.
+      if (cleanFinish && persistedId !== undefined) {
+        try {
+          const usage = await result.usage
+          await this.store.recordAssistantUsage(persistedId, {
+            model: result.model,
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            cacheReadTokens: usage.cacheReadTokens,
+            cacheWriteTokens: usage.cacheWriteTokens,
+          })
+        } catch (usageErr) {
+          this.logger.error(
+            { err: usageErr, conversationId: args.conversationId },
+            'failed to write assistant message usage',
+          )
         }
       }
       // Meter usage only on a clean finish; a partial/aborted turn's usage is
@@ -941,31 +1185,63 @@ export class ChatStreamService {
     }
   }
 
+  // The turn's model messages as AgentMessage rows, so its tool results are
+  // kept. Undefined when they are unavailable or would not read back as the
+  // reply the user saw; the store then writes the reply the way the backfill
+  // does.
+  private async turnAgentMessages(
+    conversationId: string,
+    result: LlmStreamResult,
+    content: string,
+    segments: PersistedSegment[],
+    persistedSegments?: PersistedSegment[],
+  ): Promise<AgentMessageDraft[] | undefined> {
+    if (!result.responseMessages || !result.stepUsages) return undefined
+    try {
+      const [responseMessages, stepUsages] = await Promise.all([
+        result.responseMessages,
+        result.stepUsages,
+      ])
+      const drafts = turnToAgentMessages({
+        content,
+        segments,
+        ...(persistedSegments && { persistedSegments }),
+        responseMessages,
+        stepUsages,
+        model: result.model,
+      })
+      if (!drafts) {
+        this.logger.warn(
+          { conversationId },
+          'turn model messages do not match the streamed reply; storing the reply without tool results',
+        )
+      }
+      return drafts ?? undefined
+    } catch (err) {
+      this.logger.warn(
+        { err, conversationId },
+        'turn model messages unavailable; storing the reply without tool results',
+      )
+      return undefined
+    }
+  }
+
   private async persistAssistantText(
     conversationId: string,
     text: string,
     segments?: PersistedSegment[],
     allowToolOnly = false,
-  ): Promise<ChatMessage | null> {
-    // Persist the structure when the turn used a tool or citation — a
-    // pure-text turn renders identically from `content`, so storing a single
-    // text segment would be wasted rows.
-    const usedTool = segments?.some(
-      (s) => s.kind === ChatMessageSegmentKind.tool,
-    )
-    const hasCitation = segments?.some(
-      (s) => s.kind === ChatMessageSegmentKind.citation,
-    )
-    const hasStructured = usedTool || hasCitation
-    // A widget-only turn (tool calls, no text) still persists on a clean finish
-    // so the widget replays; without `allowToolOnly` a zero-text turn is
-    // dropped (the caller writes the interrupted sentinel instead).
-    if (text.length === 0 && !(allowToolOnly && usedTool)) return null
+    agentMessages?: AgentMessageDraft[],
+    interrupted = false,
+  ): Promise<ChatMessageWithSegments | null> {
+    const row = assistantRowToPersist(text, segments, allowToolOnly)
+    if (!row) return null
     return this.store.appendMessage({
       conversationId,
       role: ChatMessageRole.assistant,
-      content: text,
-      ...(hasStructured && segments ? { segments } : {}),
+      ...row,
+      ...(agentMessages && { agentMessages }),
+      ...(interrupted && { interrupted }),
     })
   }
 }

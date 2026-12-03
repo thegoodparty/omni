@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { ChatScope } from '@/generated/prisma'
 import { ChiefOfStaffContextService } from './chiefOfStaffContext.service'
 import type { PrioritiesToolPort } from './prioritiesPort'
-import type { FeaturesService } from '@/features/services/features.service'
 
 const CONVERSATION = {
   id: 'conv-b',
@@ -30,18 +29,13 @@ const port: PrioritiesToolPort = {
 // loader makes and capture the args of the count that decides first-run.
 type CountWhere = Record<string, unknown>
 
-const buildFeatures = (): FeaturesService =>
-  ({
-    isFeatureEnabled: vi.fn(async () => false),
-  }) as unknown as FeaturesService
-
 const serviceWith = (priorCount: number) => {
   const seen: CountWhere[] = []
   const count = vi.fn(async (args: { where: CountWhere }) => {
     seen.push(args.where)
     return priorCount
   })
-  const service = new ChiefOfStaffContextService(buildFeatures())
+  const service = new ChiefOfStaffContextService()
   Object.assign(service, {
     findFirst: async () => CONVERSATION,
     count,
@@ -50,40 +44,6 @@ const serviceWith = (priorCount: number) => {
   })
   return { service, seen }
 }
-
-describe('ChiefOfStaffContextService attachments flag caching', () => {
-  it('calls isFeatureEnabled only once for the same user across turns', async () => {
-    const features = buildFeatures()
-    const service = new ChiefOfStaffContextService(features)
-    const stub = {
-      findFirst: async () => CONVERSATION,
-      count: async () => 0,
-      _prisma: { electedOffice: { findFirst: async () => ELECTED_OFFICE } },
-    }
-    Object.assign(service, stub)
-
-    await service.load('conv-b', 7, port)
-    await service.load('conv-c', 7, port)
-
-    expect(features.isFeatureEnabled).toHaveBeenCalledTimes(1)
-  })
-
-  it('calls isFeatureEnabled separately for distinct users', async () => {
-    const features = buildFeatures()
-    const service = new ChiefOfStaffContextService(features)
-    const stub = {
-      findFirst: async () => CONVERSATION,
-      count: async () => 0,
-      _prisma: { electedOffice: { findFirst: async () => ELECTED_OFFICE } },
-    }
-    Object.assign(service, stub)
-
-    await service.load('conv-b', 7, port)
-    await service.load('conv-b', 8, port)
-
-    expect(features.isFeatureEnabled).toHaveBeenCalledTimes(2)
-  })
-})
 
 describe('ChiefOfStaffContextService first-run detection', () => {
   it('counts prior conversations that hold a message, not bare rows', async () => {
@@ -96,7 +56,7 @@ describe('ChiefOfStaffContextService first-run detection', () => {
     expect(where).toMatchObject({ id: { not: 'conv-b' } })
     // Requires a message, so an empty row from a retried POST /chats does
     // not make a first-time user look like a returning one.
-    expect(where).toMatchObject({ messages: { some: {} } })
+    expect(where).toMatchObject({ agentMessages: { some: {} } })
     expect(where).toMatchObject({
       ownerUserId: 7,
       scope: ChatScope.chief_of_staff,

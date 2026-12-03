@@ -20,7 +20,10 @@ the People table's Doors / Calls / Total / Last active columns, read from
 ## Role vocabulary (locked)
 
 UI labels are **Owner / Campaign Manager / Volunteer**, read from
-`team.util.ts`'s `ROLE_LABELS` — never restated as literals. Never "Admin"
+`team.util.ts`'s `ROLE_LABELS` — never restated as literals. Display sites
+read them through `useRoleLabel` (`roleLabel` outside React), which sentence-cases
+Campaign Manager to "Campaign manager" under `win_per_campaign_pricing`; the
+constant itself never changes. Never "Admin"
 (collides with the internal super-admin role in support conversations) and
 never "Candidate" (the account creator isn't always the candidate). The
 Lovable prototype (joy-navigate-palette.lovable.app) still uses the OLD
@@ -29,28 +32,29 @@ its labels. `ROLE_DESCRIPTIONS` is likewise locked copy shared verbatim by
 the invite drawer's role cards and the "How roles work" card, so the two
 can't drift.
 
-## Flag
-
-Everything rides `win-team-accounts` (`TEAM_ACCOUNTS_FLAG_KEY` in
-`@shared/experiments/teamAccountsFlag.ts`) — one flag for phases 1 and 1.5,
-no separate volunteer flag. `page.tsx` wraps the page in `FeatureFlagGuard`;
-the nav item reads the same hook with `trackExposure: false` (the page is
-the experiment's treatment surface; nav reads aren't). Server-side, gp-api
-flag-gates only `POST team/invites` — with no membership rows every other
-surface is inert, which is what lets all of this merge to `main` dark.
-
 ## Key files
 
 | File                                | Role                                                                                                                                                                                                  |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `page.tsx`                          | RSC wrapper: auth redirect + flag guard. The URL is deliberately `/dashboard/team`, not the design's `/settings/team` — this app has no `/settings` segment; it's the sibling of `/dashboard/account` |
+| `page.tsx`                          | RSC wrapper: `candidateAccess()` (the same server-side gate every sibling `/dashboard/*` page calls — bounces a volunteer's active org to `/volunteer` before anything renders). The URL is deliberately `/dashboard/team`, not the design's `/settings/team` — this app has no `/settings` segment; it's the sibling of `/dashboard/account`              |
 | `components/TeamPage.tsx`           | The page: "How roles work" card, People table, Pending invites table, and the revoke/remove/role-change mutations                                                                                     |
 | `components/InviteMemberDrawer.tsx` | The team page's Invite: a two-step bottom drawer (ENG-11058/ENG-11067) — step 1 name/phone/email, step 2 role cards                                                                                   |
 | `components/InviteMemberDialog.tsx` | The single-step dialog kept for the outreach drawer's list-scoped entry point — it knows `role`/`outreachId` up front, so it has no step to pick either                                               |
-| `team.util.ts`                      | `ROLE_LABELS`, `ROLE_DESCRIPTIONS`, `teamQueryKey`, `formatName`, `toInviteErrorMessage` — shared with the outreach assignees section so the vocabulary and cache key can't drift                     |
+| `team.util.ts`                      | `ROLE_LABELS`, `roleLabel`, `ROLE_DESCRIPTIONS`, `teamQueryKey`, `formatName`, `toInviteErrorMessage` — shared with the outreach assignees section so the vocabulary and cache key can't drift                     |
 
 ## Patterns and gotchas
 
+- **Team gate (ENG-11695, ENG-11709):** gp-api decides, the page renders.
+  `GET /v1/organizations/team` returns `invites: { allowed, reason }`, computed
+  by the code `POST team/invites` enforces and keyed on the owner's flag
+  (never re-derive it here; the cutoff lives in the flag payload).
+  `useTeamInviteGate(data?.invites)` maps it: `TEAM_PLAN_REQUIRED` makes an
+  owner's Invite open `ProPitchDialog` with `invite` (Team, $399 from Free, the
+  $100 difference from Pro; checkout returns to `/dashboard/team`, which reopens
+  the drawer via `?invite=1`) and a manager gets a snackbar, since only the
+  owner can buy. `TEST_ORGANIZATION` / `ELECTED_OFFICE` disable Invite with a
+  one-line reason. A 403 `TEAM_PLAN_REQUIRED` on submit (`isTeamPlanRequired`)
+  stays as the fallback.
 - **Nav placement (ENG-11061):** Team lives in the account menu
   (`accountManagementMenuItems.team`, id `nav-dash-team` in
   `DashboardMenu.tsx`), not the primary left rail.

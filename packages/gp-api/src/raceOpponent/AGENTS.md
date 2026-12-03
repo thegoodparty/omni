@@ -32,9 +32,11 @@ change "opponent research", be explicit about which one.
 |------|------|
 | `raceOpponent.controller.ts` | All routes (`campaigns/mine/race-opponent`). HTTP only; gating + service dispatch. Heavily commented — the routes are the spec. |
 | `raceOpponent.constants.ts` | Experiment-type strings, `MAX_*_ATTEMPTS` caps, `CONTRAST_ALLOWED_CATEGORIES`, `CONTRAST_INFLATION_TERMS`, `DATASET_SOURCE_SCHEMES` |
-| `services/raceOpponent.service.ts` | **Relaxed path** + the module's `assertAccess` (Pro). `collect` / `collectManual` / `get`; dispatches `race_opponent_collection`, reads the summary |
+| `services/raceOpponent.service.ts` | **Relaxed path** + the module's `assertAccess` (Pro). `collect` / `collectManual` / `get`; dispatches the chain and reads the summary |
+| `services/raceOpponentRun.ts` | One chain link's newest run and its in-flight check, read from BOTH engine tables (dispatch is the only switch-picked path), and the one status vocabulary both map onto |
+| `services/raceOpponentPersist.service.ts` | The chain's writes, shared by both engines' completion paths |
 | `services/opponentResearch.service.ts` | **Strict engine** dispatch: `identify` / `start` / `profile`; builds `candidate_platform` from `Website.content.about` (NOT CampaignStory — see ENG-10607) |
-| `services/selfResearch.service.ts` | Strict engine front door: `start` / `status` / `report` of the candidate's own pass |
+| `services/selfResearch.service.ts` | Strict engine front door: `start` / `status` / `report` of the candidate's own pass. Dispatches through `runsOnGpApi('self_research')` |
 | `services/selfResearchGate.service.ts` | The hard 403 gate (PRD Requirement B). `assertSelfResearchComplete` |
 | `services/contrastEngine.service.ts` | Pairs findings with the candidate's positions into contrasts; category allowlist enforced |
 | `services/contrastTone.service.ts` | Deterministic inflation-term strip; a draft that still reads near-the-line routes to fair-line review |
@@ -42,7 +44,7 @@ change "opponent research", be explicit about which one.
 | `services/contrastRouting.service.ts` | Route an approved contrast into **Website issues** (legacy: Campaign Story) or a draft texting Outreach — DRAFT only, never sends |
 | `services/contrastEdit.service.ts` | Candidate edits draft contrast text before routing |
 | `services/raceOpponentActivity.service.ts` | "What's new" finding stream; advances `lastViewedAt` |
-| `services/opponentResearchSchedule.service.ts` | Daily refresh cron (Pro campaigns); dispatches `opponent_research` |
+| `services/opponentResearchSchedule.service.ts` | `opponentResearchRefreshDaily` pg-boss schedule (Pro campaigns), one `opponentResearchRedispatch` job per row; dispatches `opponent_research` |
 | `services/*Persist.service.ts` | Persist helpers exported for reuse (`RaceOpponentPersistService`, `RaceOpponentResearchPersistService`) |
 
 ## Routes + gating
@@ -64,26 +66,116 @@ Every route is owner-scoped (`@UseCampaign`) and gated by **`assertAccess`**
 
 `race_opponent_collection`, `race_opponent_summary`, `race_opponent_actions`,
 `self_research`, `opponent_research` — manifests in
-`packages/runbooks/experiments/<id>/`. Dispatch goes through
-`ExperimentRunsService` (SQS → gp-ai pmf_engine). In-flight
-dedup on `ExperimentRun` keyed by type+status prevents double paid runs; the
+`packages/runbooks/experiments/<id>/`. In-flight
+dedup on the run table keyed by type+status prevents double paid runs; the
 auto-dispatch trigger (Pro upgrade) and the daily cron reuse the same guard. Per-row
 lifetime caps (`MAX_SELF_RESEARCH_ATTEMPTS`, `MAX_OPPONENT_RESEARCH_ATTEMPTS`) surface
 `retry` instead of looping paid Fargate runs.
 
-The relaxed pipeline chains: a completed collection persists rows then dispatches
-`race_opponent_summary`; a completed summary persists `RaceOpponentSummary` rows
-then dispatches `race_opponent_actions` (flat `state`/`l2_district_*` params from
-`DistrictResolverService`, omitted all-or-nothing — the dispatch Lambda reserves a
-nested `district` param for scope derivation). Each link has a terminal-state
-re-chain for a newer upstream run its in-flight dedup skipped, and
-`collectionStatus` ignores actions runs entirely. A completed actions run
+**The relaxed chain runs on either engine, per link.** `runsOnGpApi(link)` is read
+by the DISPATCH side only: `dispatchChain` picks `AgentsService.run` or the PMF
+Engine's `dispatchRun`. Every reader reads BOTH tables: `services/raceOpponentRun.ts`'s
+`latestChainRun` and `findInFlightChainRun` query `AgentRun` and `ExperimentRun`
+and take the newer run (`collectionStatus`, `postCollectionStatus`, and both
+re-chain readers go through them). A reader that picked one table from the switch,
+or that chose the table from it, sees no run the other engine wrote — so the chain
+looks idle and the page re-dispatches a paid run, and after a revert the gate
+cannot see the runs gp-api left behind. Two-way reads are what make reverting this
+migration's `deploy/agentsOnGpApi.ts` lines a safe rollback
+(`docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md`).
+`opponent_research` stays on the PMF Engine. `self_research` also has a gp-api
+agent (`selfResearchAgent/`, registered as `self_research` in
+`src/agents/agents.registry.ts`), and this module's migration names it in every
+environment's list (see the section below).
+
+The chain passes output stage to stage **through the database, never through the
+engine**: a completed collection persists its items and rows replace the
+campaign's, then `dispatchSummary` reads those rows back into the summary input; a
+completed summary persists `RaceOpponentSummary` rows, then `dispatchActions`
+flattens them into the actions input. Each link's `onArtifact` calls the SAME
+`persistCollection` / `persistSummary` / `persistActions` body the PMF Engine's
+result consumer calls, so a gp-api run lands exactly where a PMF run does. A
+completed actions run
 persists its cards into `RaceOpponentStandoutAction` (delete+createMany in one
 transaction, `order` = artifact index; per-card contract validation drops a bad
 card, but a non-empty artifact whose EVERY card fails is malformed and fails the
 run without touching prior rows — while a validly-empty `actions: []` clears
-them and stays COMPLETED). `get()` serves the cards as `standoutActions`,
+them and stays completed). `get()` serves the cards as `standoutActions`,
 ordered by `order`, re-validated on read (a bad row is omitted, never thrown).
+
+The chain's agents live next to this module: `raceOpponentCollectionAgent/`,
+`raceOpponentSummaryAgent/`, `raceOpponentActionsAgent/`. Collection and summary
+are web-tools-only. Actions reads the district's `hs_*` sentiment off
+`queryDatabricks`, scoped by the flat `state`/`l2_district_*` params from
+`DistrictResolverService` (omitted all-or-nothing), and declares the manifest's
+`data_required_unless` so a run that read no data cannot claim district numbers.
+Its grant is one table, the row cap, and `dimensions: ['Active']` alone: the
+`hs_*` columns are never filtered or grouped, only read inside an aggregate's own
+`CASE`, so declaring them would widen the slicing allowlist for nothing. The
+`>= 50`/`>= 70` counts are `SUM(CASE WHEN CAST(hs_x AS DOUBLE) >= 50 THEN 1 ELSE
+0 END)`, the people-count form the tool shares with the constituent-data tools:
+`SUM(hs_x)` and `COUNT_IF` stay refused, and a passing `SUM(CASE ...)` is held to
+the cell-size floor as a count of people. Its `WHEN` is a filter, so it may name
+only a declared dimension or an `hs_*` score: `AND LALVOTERID <> 'x'` inside the
+CASE would otherwise isolate one voter's answer the floor cannot see.
+
+Each link's gp-api completion releases the next one from `onArtifact` and from
+`onFailure`, and both re-chains exclude their own run id: the engine calls them
+before the run is marked terminal, so the finishing row still looks in flight and
+would answer its own dedup. A summary run also skips a collected source the
+summary input schema cannot accept (a non-http URL, empty text) rather than
+failing the whole dispatch for it; each skip is logged, because a dropped source
+is evidence that did not reach the summary.
+
+**The chain's readers are two-way, not switch-picked.** `raceOpponentRun.ts`'s
+`latestChainRun` and `findInFlightChainRun` query `AgentRun` and `ExperimentRun`
+both and take the newer one, instead of choosing a table from `runsOnGpApi`. The
+switch still decides where a *new* run is dispatched; it never decides where a
+reader looks. This is the rollback promise
+(`docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md`):
+reverting this migration's `deploy/agentsOnGpApi.ts` lines only restores the PMF
+Engine if a reader still sees the runs gp-api wrote across the flip, or the gate
+finds no run for an org that has one and dispatches a duplicate. The judge never
+tests a revert, so this is review's job.
+
+## `self_research` on gp-api
+
+`SelfResearchService` dispatches through `runsOnGpApi('self_research')`, and
+this PR names the agent in the preview, dev and prod lists, so the experiment
+runs on gp-api's engine in every environment. Reverting those list lines is the
+rollback (`docs/adr/2026-11-25-an-agent-migration-is-one-pr-judged-on-the-pr.md`).
+
+Three pieces hold on the gp-api side:
+
+- **`selfResearchAgent/selfResearch.schema.ts` is the manifest's schemas.** The
+  model never writes `generated_at`; `selfResearchArtifact` stamps it, so
+  `onArtifact` hands the persist the same artifact the PMF Engine publishes.
+- **The run and the row bind together.** `start()` claims the row, then on this
+  engine creates the `AgentRun` and writes its id onto the claim in one
+  transaction, so no worker can pick the run up before the row names it.
+  `ingestAgentArtifact` persists to the row bound to that exact run id, and
+  adopts it when this run superseded the one it names (see below).
+- **A research row is settled from whichever engine ran it.** The persist marks
+  it `completed` on success. Nothing flips it on an `AgentRun` failure — there is
+  no completion callback — so `SelfResearchService`'s own read
+  (`reconciledSelfRow`) settles it from the run the row is bound to, reading that
+  id in BOTH run tables, with no switch check: `runsOnGpApi` picks the engine for
+  the *next* run, and a rollback must not strand a row bound either way.
+  A completed pass is settled only off the write that persists its findings: an
+  `AgentRun` is `completed` after `onArtifact` returns, while the PMF Engine
+  writes `COMPLETED` before its consumer persists, so that branch leaves the row
+  in flight and lets the consumer set it.
+  `superseded` is read in each engine's own vocabulary, the way
+  `raceOpponentRun.ts` and `sectionRun.ts` read it. The PMF Engine's resume sweep
+  writes it on a predecessor whose successor shares the run id, so that work is
+  still in flight. gp-api's `supersede` starts a successor under a new id nothing
+  links, so there the predecessor is followed to that successor and the row
+  rebinds to it — the successor runs the same input and is the run that will
+  actually produce the artifact. `ingestAgentArtifact` makes the same adoption for
+  the same reason: a replacement can finish before any read settles the row, and
+  dropping its findings would throw away a paid run.
+- **No subagent fan-out.** The manifest has six researcher subagents; a gp-api
+  run is one conversation, so the prompt works the six categories in sequence.
 
 ## Sourced-or-silent + fair-line (the strict engine's invariants)
 

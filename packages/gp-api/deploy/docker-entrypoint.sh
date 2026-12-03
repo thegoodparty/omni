@@ -17,11 +17,12 @@ if [ -z "$DB_HOST" ] || [ -z "$DB_PASSWORD" ] || [ -z "$DB_USER" ] || [ -z "$DB_
 fi
 
 # Preview shares one Aurora Serverless v2 instance across all PR stacks. Each
-# preview container opens two pools against it: Prisma (connection_limit below)
-# and PollResponsesDownloadService's pg.Pool (max 5). At 5 each that is ~10
-# connections per preview, so ~10 concurrent previews fit under the
-# ~100-connection ceiling of a 0.5-ACU instance; Aurora auto-scales above that
-# and the connections alarm fires at 80. Dev/prod get the standard 20.
+# preview container opens three pools against it: Prisma (connection_limit
+# below), PollResponsesDownloadService's pg.Pool (max 5) and pg-boss (max 3 on
+# preview, plus its NOTIFY listener). That is ~14 connections per preview, so
+# ~7 concurrent previews fit under the ~100-connection ceiling of a 0.5-ACU
+# instance; Aurora auto-scales above that and the connections alarm fires at
+# 80. Dev/prod get the standard 20.
 if [ "$IS_PREVIEW" = "true" ]; then
   DB_CONN_LIMIT=5
 else
@@ -33,7 +34,7 @@ export DATABASE_URL="postgresql://$DB_USER:$DB_PASSWORD@$DB_HOST:5432/$DB_NAME?c
 # Must run before prisma migrate deploy because $DB_NAME may not exist yet on
 # the shared Aurora cluster. Connects to the maintenance "postgres" db (which
 # always exists) and issues CREATE DATABASE only when pg_database has no
-# matching row; migrate deploy + seed below populate it.
+# matching row; migrate deploy below populates it.
 # CREATE DATABASE cannot run inside a transaction, so this uses a plain client
 # connection rather than a transaction block.
 # The pg package is a direct (non-dev) dependency, so it is present in --omit=dev
@@ -116,6 +117,42 @@ while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
   fi
 done
 
+# election-db lives on its own Aurora cluster, loaded by ETL. gp-api owns its
+# schema since the election-api service was absorbed, so its migrations run
+# here too, and fatally: a failed election migration must stop the deploy
+# rather than start a task whose generated client disagrees with the database.
+# ECS's deployment circuit breaker keeps the previous tasks serving, so the
+# blast radius is "deploys are blocked", not "gp-api is down".
+#
+# Previews are the exception. They read the shared dev election database
+# rather than cloning it (cloning would give every preview an empty one, and
+# every election-backed feature would render nothing), so a preview must never
+# apply an unmerged migration to a database other PRs are reading.
+if [ "$IS_PREVIEW" = "true" ]; then
+  echo "Preview environment: skipping election-db migrations (reads shared dev)."
+elif [ -z "$ELECTION_DATABASE_URL" ]; then
+  echo "ERROR: ELECTION_DATABASE_URL is not set."
+  exit 1
+else
+  echo "Running election-db migrations..."
+  ELECTION_RETRY_COUNT=0
+  while [ $ELECTION_RETRY_COUNT -lt $MAX_RETRIES ]; do
+    if npx prisma migrate deploy --schema=prisma-election/schema 2>&1; then
+      echo "✅ election-db migrations completed successfully."
+      break
+    else
+      ELECTION_RETRY_COUNT=$((ELECTION_RETRY_COUNT + 1))
+      if [ $ELECTION_RETRY_COUNT -lt $MAX_RETRIES ]; then
+        echo "⏳ election-db not ready yet. Retrying in 10s..."
+        sleep 10
+      else
+        echo "❌ ERROR: election-db migrations failed after $MAX_RETRIES attempts."
+        exit 1
+      fi
+    fi
+  done
+fi
+
 if [ -z "$CLERK_SECRET_KEY" ] || [ -z "$CLERK_PUBLISHABLE_KEY" ]; then
   echo "ERROR: CLERK_SECRET_KEY or CLERK_PUBLISHABLE_KEY is not set."
   exit 1
@@ -139,15 +176,6 @@ case "$CLERK_SECRET_KEY" in
     exit 1
     ;;
 esac
-
-if [ "$IS_PREVIEW" = "true" ]; then
-  echo "Preview environment detected. Running seed..."
-  if npx tsx seed/seed.ts; then
-    echo "Seed completed successfully."
-  else
-    echo "WARNING: Seed failed with exit code $?. Continuing with app startup..."
-  fi
-fi
 
 # For preview environments, start app in background, sync content, then wait
 if [ "$IS_PREVIEW" = "true" ]; then

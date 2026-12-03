@@ -37,6 +37,31 @@ afterEach(() => {
 })
 
 describe('Textarea', () => {
+  it('drops the border, padding and focus ring when seamless, and marks itself for the card', () => {
+    render(<Textarea aria-label="Message" variant="seamless" />)
+    const el = screen.getByLabelText('Message')
+    expect(el).toHaveClass('border-0', 'p-0', 'focus-visible:ring-0')
+    expect(el).not.toHaveClass('px-3', 'py-2', 'focus-visible:ring-[3px]')
+    expect(el).toHaveAttribute('data-variant', 'seamless')
+  })
+
+  it('sets a text style at every width, with no fill, in place of the responsive size', () => {
+    render(
+      <Textarea aria-label="Headline" variant="seamless" textStyle="heading" />,
+    )
+    const el = screen.getByLabelText('Headline')
+    expect(el).toHaveClass('text-xl', 'leading-7', 'font-semibold')
+    expect(el).toHaveClass('bg-transparent')
+    expect(el).not.toHaveClass('md:text-sm', 'text-base')
+  })
+
+  it('keeps the bordered, padded field by default', () => {
+    render(<Textarea aria-label="Message" />)
+    const el = screen.getByLabelText('Message')
+    expect(el).toHaveClass('border', 'px-3', 'py-2')
+    expect(el).not.toHaveClass('border-0')
+  })
+
   it('keeps the fixed min height and sets no inline height without autoGrow', () => {
     scrollHeight = 200
     render(<Textarea aria-label="Message" />)

@@ -168,18 +168,16 @@ if len(messages) >= 20:
 | **Step Functions** | Orchestration + retry logic | 3 retries with exponential backoff |
 | **Lambda** | S3 event trigger | Starts Step Functions on CSV upload |
 | **CloudWatch** | Logging + monitoring | 30-day retention, Container Insights |
-| **SNS** | Failure notifications | Email + Slack alerts |
+| **SNS** | Failure notifications | Email; prod also forwards to the Delegate swarm |
 | **Secrets Manager** | API keys | GEMINI_API_KEY, SERVE_API_KEY |
 
 ### Terraform Infrastructure
 
 ```
 infrastructure/
-├── shared/
-│   ├── ecr/                    # Shared ECR repository
-│   └── slack-notifier/         # Shared Slack Lambda
 ├── modules/
-│   └── serve-analyze-fargate/  # Reusable ECS Fargate module
+│   ├── serve-analyze-fargate/   # Reusable ECS Fargate module
+│   └── swarm-alert-forwarder/   # Posts prod failures to the swarm webhook
 └── environments/
     ├── dev/serve-analyze-fargate/
     ├── qa/serve-analyze-fargate/
@@ -347,6 +345,16 @@ serve/v1_pipeline/output/
   }
 ]
 ```
+
+### Feedback source
+
+`v1_pipeline` also groups issue-capture memos for gp-api. gp-api uploads a CSV with the columns `respondent_id,message_text,sent_at` (every field quoted, `respondent_id` a memo id) as `feedback-input/<runId>.csv`. The bucket notification on that prefix starts the run with `SOURCE_TYPE=constituent_feedback`, `SOURCE_ID=<runId>` and `PUBLISH_TOP_N=10`; `input/` stays the poll prefix. A manual re-run POSTs:
+
+```json
+{ "sourceType": "constituent_feedback", "sourceId": "<runId>", "csvS3Path": "s3://<bucket>/feedback-input/<runId>.csv", "topN": 10 }
+```
+
+The memo id stands in for the phone number all the way through. Themes need at least 2 distinct respondents, and the run publishes one `feedbackSynthesisComplete` event (`sourceType`, `sourceId`, `totalResponses`, `responsesLocation: null`, and `issues` whose quotes carry `respondent_id` and whose `memberIds` list every respondent) with `MessageGroupId` `feedback-<sourceId>`. Polls are unchanged. Detail in [v1_pipeline/README.md](./v1_pipeline/README.md#feedback-source).
 
 ### Hierarchical Discovery (Research)
 
@@ -852,7 +860,7 @@ The `serve` directory implements a **production-ready, serverless, cost-optimize
 
 ✅ **Event-driven** - S3 upload or HTTP API triggers pipeline
 ✅ **Resilient** - Step Functions with 3 retries and exponential backoff
-✅ **Monitored** - CloudWatch logs, Container Insights, SNS + Slack alerts
+✅ **Monitored** - CloudWatch logs, Container Insights, SNS alerts
 ✅ **Cost-effective** - ARM64 Graviton saves 20%, ~$15-20/month for 300 runs (we could probably switch down to spot to save more, since these are not time sensitive and if they are )
 ✅ **Secure** - Private subnets, Secrets Manager, encrypted S3, IAM least privilege
 ✅ **Scalable** - Fargate auto-scales, no server management

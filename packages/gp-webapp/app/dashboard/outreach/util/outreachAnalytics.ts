@@ -6,9 +6,10 @@ import type {
 
 // The analytics channel vocabulary is the campaign tracker's `TaskChannel`,
 // not `OutreachType`, so an outreach event and a tracker task can be joined on
-// one value. The two vocabularies differ in four places and this map is the
-// whole cross-walk: `p2p` is a text send, the two `native*` types collapse onto
-// the channel they are a surface of, and `events` is singular in the contract.
+// one value. The two vocabularies differ in five places and this map is the
+// whole cross-walk: `p2p` and `poll` are text sends, the two `native*` types
+// collapse onto the channel they are a surface of, and `events` is singular in
+// the contract.
 //
 // Pre-cutover rows carry the un-normalized `OutreachType` spellings; see
 // `docs/features/voter-outreach-analytics.md` for the cutover date.
@@ -22,6 +23,7 @@ const OUTREACH_TYPE_TO_CHANNEL: Record<string, TaskChannel> = {
   nativePhoneBanking: 'phoneBanking',
   socialMedia: 'socialMedia',
   directMail: 'directMail',
+  email: 'email',
   events: 'event',
   // The flow shell, the audience hook and the gate each named the channels
   // themselves before this vocabulary existed, so a text send had four
@@ -33,6 +35,9 @@ const OUTREACH_TYPE_TO_CHANNEL: Record<string, TaskChannel> = {
   door: 'doorKnocking',
   'phone-bank': 'phoneBanking',
   'Phone Banking': 'phoneBanking',
+  // A Serve poll is an SMS send, so it counts wherever a text does. The
+  // `outreachType: 'poll'` property is what tells it apart from a plain text.
+  poll: 'text',
 }
 
 export const outreachChannel = (type: string): TaskChannel =>
@@ -55,6 +60,73 @@ export const outreachProduct = (isServe: boolean): OutreachProduct =>
 export interface OutreachTrackerOrigin {
   trackerTaskId: string
   phase: CampaignStrategyPhaseKey
+}
+
+// Where an outreach flow was opened from: a hub tile, a saved draft, or the
+// surface a compose link was pressed on. Carried on the flow's stage events
+// and, at the Pro gate, on `Pro Upgrade - Flow Started`.
+export type OutreachFlowSource =
+  | 'outreach_page'
+  | 'draft'
+  | 'campaign_plan'
+  | 'campaign_manager'
+  | 'voter_data'
+  | 'navigation'
+  | 'door_knocking_page'
+  | 'deep_link'
+  // Copied from a row in the outreach history (its Duplicate action).
+  | 'duplicate'
+
+// Which agent surface launched the outreach, when one did: a priority card
+// that answered Get answers, any other priority card, or a card in the
+// Chief of Staff or Campaign Manager chat. Omitted when the
+// official started the outreach themselves. Analytics only: it never rides on
+// a server payload.
+export type OutreachLaunchSource =
+  | 'expand_panel'
+  | 'priorities'
+  | 'chief_of_staff'
+  | 'campaign_manager'
+
+// Door knocking and phone banking complete on another page, often days after
+// the list was made, so the launch source is kept by list in this browser.
+// A list finished on another device reports no launch source.
+const LAUNCH_SOURCE_PREFIX = 'outreach-launch-source:'
+const LAUNCH_SOURCES: readonly OutreachLaunchSource[] = [
+  'expand_panel',
+  'priorities',
+  'chief_of_staff',
+  'campaign_manager',
+]
+
+export const rememberLaunchSource = (
+  channel: TaskChannel,
+  listId: number,
+  launchSource: OutreachLaunchSource | undefined,
+): void => {
+  if (!launchSource) return
+  try {
+    window.localStorage.setItem(
+      `${LAUNCH_SOURCE_PREFIX}${channel}:${listId}`,
+      launchSource,
+    )
+  } catch {
+    // Without storage the completion reports no launch source.
+  }
+}
+
+export const recalledLaunchSource = (
+  channel: TaskChannel,
+  listId: number,
+): OutreachLaunchSource | undefined => {
+  try {
+    const stored = window.localStorage.getItem(
+      `${LAUNCH_SOURCE_PREFIX}${channel}:${listId}`,
+    )
+    return LAUNCH_SOURCES.find((source) => source === stored)
+  } catch {
+    return undefined
+  }
 }
 
 export interface OutreachEventInput {
@@ -85,6 +157,18 @@ export interface OutreachEventInput {
   listId?: number
   audienceSource?: string
   tracker?: OutreachTrackerOrigin
+  // What the send is for, where the flow knows it (Serve's purpose picker:
+  // a civic panel invite, a report back, ...).
+  purpose?: string
+  // The priority a chat card's send answers, so a priority's asks can be
+  // counted without joining on the outreach.
+  priorityId?: string
+  // Serve texts only: whether the send asks people to join the civic panel.
+  asksToJoinCivicPanel?: boolean
+  launchSource?: OutreachLaunchSource
+  // Set only when a send is a kind of outreach that rides on another channel's
+  // `medium`: a poll reports `medium: text`. Omitted for every plain send.
+  outreachType?: 'poll'
 }
 
 // A Date is reduced to its LOCAL calendar day, never `toISOString()`'s UTC
@@ -112,7 +196,7 @@ const toSendDate = (value: string | Date): string => {
  */
 export const outreachEventProps = (
   input: OutreachEventInput,
-): Record<string, string | number> => ({
+): Record<string, string | number | boolean> => ({
   medium: input.channel,
   fanout: CHANNEL_FANOUT[input.channel],
   product: outreachProduct(input.isServe),
@@ -137,4 +221,11 @@ export const outreachEventProps = (
   ...(input.tracker
     ? { trackerTaskId: input.tracker.trackerTaskId, phase: input.tracker.phase }
     : {}),
+  ...(input.purpose ? { purpose: input.purpose } : {}),
+  ...(input.priorityId ? { priorityId: input.priorityId } : {}),
+  ...(input.asksToJoinCivicPanel !== undefined
+    ? { asksToJoinCivicPanel: input.asksToJoinCivicPanel }
+    : {}),
+  ...(input.launchSource ? { launchSource: input.launchSource } : {}),
+  ...(input.outreachType ? { outreachType: input.outreachType } : {}),
 })

@@ -27,7 +27,25 @@ fixes track under ENG-10744.
   `PeopleQueryModule` (`src/peopleDb/`) from the `mart_gp_api` schema in
   Databricks. `personId` everywhere is that voter row's `id` — a stable hash
   of `LALVOTERID` (~97% month-over-month stability; orphaned enhancement
-  rows from L2 churn are accepted).
+  rows from L2 churn are accepted), or a gp-api-minted uuid for a person
+  only an import added (next point).
+- **Imported contacts join the read; nothing here stores them.** For an org
+  (Serve, or Win) with `serve-import-contacts` on and at least one imported
+  contact, `PeopleDatasetService` puts the org on the dataset and every people read joins the org's uploaded rows in
+  (`src/peopleDb/AGENTS.md`, "Imported contacts join the read"). Uploaded
+  phone, address and email win; `Person.email` and `Person.isNewContact`
+  carry the result. Uploads themselves live in `src/contactUploads/`.
+- **On Win, a person only an import added is a "new contact added", never a
+  voter.** Totals still count everyone. For a Win campaign with the overlay
+  (`ContactsService.countsNewContacts`), `GET /v1/contacts/stats` and
+  `POST /v1/contacts/count` add `newContactsCount`, and both list-detail
+  routes add `demographics.newContactsCount` and `newContactsReachable` per
+  channel: of each total, the new contacts, from the same statement. Voters
+  are the total less them. Serve, and Win without imports, omit them. The `source` filter
+  (`voterFile` / `imported`, a `VoterFileFilter` column and a Win-only
+  catalog dimension offered only with the overlay) keeps one side; Serve
+  400s on it like party.
+  `docs/adr/2026-10-30-win-new-contacts-counted-next-to-voters.md`.
 - **Enhancements live in gp-api Postgres**, keyed
   `(organizationSlug, personId)`: `ContactNote` plus the per-channel
   `ContactInteraction*` models. Orgs are legally isolated — outreach data
@@ -62,13 +80,20 @@ fixes track under ENG-10744.
   Activity conditions likewise: selected outcomes OR within one
   condition, conditions AND across. Empty `actions` = membership in that
   outreach ("everyone it reached").
+- **Party is a registration in some states and an L2 estimate in others.**
+  `src/peopleDb/partySource.ts` is the one place that says which (from L2's
+  own state-by-state account): `getFilterDimensions` re-marks the party
+  dimension `modeled` with a note for a Win org in a state with no party
+  registration, the CSV export's party headers follow the district's state,
+  and the Campaign Manager's constituent-data tools word the column the same
+  way. Add a party label anywhere else and read it from there.
 - **Win vs Serve is the `eo-` org-slug prefix**, nothing else. Serve never
   receives `politicalParty` (server-stripped) and party filters 400. The
   person activity feed strips the same way and for the same reason
   (`contactEngagement.service.ts`): a door-knock or phone-banking row's
   `supportAnswer`/`willVote` are Win facts about a person, so both read null
   for an `eo-` org. Stripped server-side rather than hidden per reader,
-  because that feed has two — the walk's person sheet and the Constituent Data
+  because that feed has two — the walk's person sheet and the Constituents
   overlay — and one null fixes both plus whatever reads it next. Precinct
   is NOT in that set — it is offered to both, because a precinct is an
   administrative subdivision of the district an official already serves.
@@ -105,652 +130,93 @@ fixes track under ENG-10744.
 | `src/vendors/peerly/`                        | Peerly client, phone-list upload + capture (`PeerlyPhoneList[Recipient]`)                                                                                                          |
 | `src/chats/general/crm-tools/`               | The AI assistant's in-code tools (`count_contacts`, `describe_filter_dimensions`, `crud_saved_filters`)                                                                            |
 | `src/peopleDb/`                              | The voter engine: filter pipeline, `id in/notIn`, name search, stats/aggregates, read from Databricks. See `src/peopleDb/CLAUDE.md`                                                |
+| `src/contactUploads/`                        | Import contacts (Serve, and Win Pro): CSV upload, matching to people, review, per-field "Came from". See `src/contactUploads/AGENTS.md`                                            |
 | `packages/gp-webapp/app/dashboard/contacts/` | All UI (own CLAUDE.md)                                                                                                                                                             |
 
 Not this feature: `src/crm/` is the HubSpot **company** sync. `WebsiteContact`
-and `EcanvasserContact` are unrelated models.
+is an unrelated model.
 
 ## HTTP surface
 
-All person-facing routes resolve the org via `@UseOrganization()` +
-`X-Organization-Slug`; ownership and org-scoping come from that, Pro
-gating is per-action inside the services (see Access control).
-
-| Route                                                                              | What                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/contacts`                                                                 | List/search. Small page doubles as the typeahead backend                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `GET /v1/contacts/:id`                                                             | Person detail (+ derived `supportStatus`, `optedOutAt`)                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `GET /v1/contacts/stats`                                                           | District aggregates (stat cards; open to non-Pro)                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `POST /v1/contacts/count`                                                          | Live count for an unsaved filter (wizard running total; assistant `count_contacts` parity). Takes an optional `boundaryFromSegmentId`: the saved list being EDITED, whose drawn boundary is then intersected with the inline criteria. Only the boundary is read from it — every filter field still comes from the body, because those are what the holder is editing. Without it the edit wizard counted a boundaried list at its pre-boundary size (an inline filter carries neither `id` nor `geoPoly`, so `resolveGeoIdFilter` saw no boundary), so a list reading 339 on its detail sheet offered "Save changes (5,356)". Resolved through the org-scoped segment lookup, so a client-supplied id 404s unless this org owns it. Open to a free Win campaign (outreach-pro-gating-v2): the outreach build path prices a list before the upgrade, and a count is a number about the district, not a voter record |
-| `GET /v1/contacts/precincts`                                                       | The Precinct filter's option list: distinct `(County, Precinct)` in the org's district with a voter count each, capped at 5,000 with a `truncated` flag. Pro-gated, served to Win and Serve alike, and deliberately UNFILTERED — the list is the dimension's vocabulary, so it must not shrink as other filters narrow and strand an already-picked precinct                                                                                       |
-| `POST /v1/contacts/overlap-count`                                                  | Saved-list overlap for the wizard's "N (P%) voters already exist in lists you've saved" strip (ENG-10840): the in-progress selection AND'd with the union of the org's saved lists (capped at the 25 most recent, truncation logged). Same in-progress payload as `count`, and open to a free campaign the same way                                                                                                                                                                     |
-| `POST /v1/contacts/polygon-preview`                                                | Live count for a boundary drawn over an in-progress list: same unsaved-draft payload and gates as `count`, narrowed by a bbox prefilter plus an in-process ray-cast (people_db has no geometry column, so there is no ST_Contains to run). A boundary can have several parts (`GeoJsonShape` — one `Polygon`, or a `MultiPolygon`), and each part is scanned against its OWN bbox and unioned by person id, so the count is unique across parts and one box around scattered parts never drags most of the district through the cap. Returns `{ count, audienceEmpty }` — `audienceEmpty` separates "your filters match nobody" from "this shape holds none of your audience", which are the same zero on the wire and different problems. Over the query's cap it 400s rather than truncating                                                                                                 |
-| `POST /v1/contacts/points`                                                        | The dots the Serve wizard's draw step draws on: everyone the in-progress filters match across the whole district, as bare `{ id, lat, lng }`. Sibling of `polygon-preview` — same unsaved-draft payload and gates, minus the shape, because the map has to show the list before there is a shape to narrow it with. Names and addresses are deliberately absent (the step has no person overlay behind its dots, and this is the widest read in the CRM). Unlike its sibling it **truncates rather than 400s** past its cap (`MAX_RESULTS_PER_PAGE`, matching the saved-list map) and says so with `truncated` — a map that declines to draw teaches the holder less than a partial one                                                                                                 |
-| `GET /v1/campaigns/mine/recommended-lists/:variant/download` (recommendedLists module) | The saved-list CSV for a recommendation not saved yet: resolves the variant's global universe, then `ContactsService.downloadFilter` — `downloadContacts` fed an inline filter, always individual voters (`docs/features/recommended-lists.md`) |
-| `POST /v1/contacts/list-detail`                                                    | The same demographics + reachability for an UNSAVED filter — the body is the count endpoint's inline filter (`CountContactsDTO`), run through the same resolution. `outreachHistory` is always `[]`: nothing has been sent to a list that does not exist. Backs the voter data page's recommended-list detail sheet (`docs/features/recommended-lists.md`). Aggregates only, so open to a free campaign like `count` |
-| `GET /v1/contacts/list-detail`                                                     | Saved-segment detail (`segment` param): demographics, reachable-by-channel (sms/robocall/phoneBanking/doorKnocking/polls), outreach history. Aggregates only, so open to a free campaign like `count` (the outreach audience step prices a saved list off it before the upgrade). Omitting `segment` returns the universe row's detail instead — the whole unfiltered district, `outreachHistory` always `[]` (ENG-10778). History excludes `doorKnocking` rows (the door-knock tool writes its own interaction rows) and orders null `date`s last with `createdAt` fallback fields (ENG-10776) |
-| `GET /v1/contacts/download`                                                        | Streaming CSV export: a curated ~76-column subset with friendly headers (`DOWNLOAD_COLUMNS`, ENG-10766, widened in DATA-2281), not the raw L2 columns. Serve downloads drop the party, turnout propensity, vote history, ethnicity, and L2 voter id **columns** entirely via projection (`SERVE_EXCLUDED_DOWNLOAD_COLUMNS`, which is `EXCLUDABLE_VOTER_COLUMNS` verbatim, ENG-10830 + #1933) since a stream can't be post-processed                                                            |
-| `GET/POST /v1/contacts/:personId/notes`, `PATCH/DELETE /v1/contacts/notes/:noteId` | Notes CRUD, org-scoped (cross-org id = 404). `@AllowVolunteer()` (ENG-11057) — a volunteer gets full CRUD, but only on people reachable through an assigned outreach envelope; see Access control                                                                                                                                                                                                                                                          |
-| `PATCH /v1/contacts/:personId/follow-up`                                           | Serve's standing follow-up flag (`{ value: 'requested' \| 'cleared' }` → `{ followUp }`). 400s for a non-`eo-` org, the mirror of the status route's Serve rejection. Its own route rather than a third `field` on that one, whose response promises both of Win's editable statuses and which a Serve write can honestly supply neither of                                                                                                                       |
-| `POST /v1/contacts/:personId/interactions`                                         | Manual interaction log. **No webapp caller** (UI removed in ENG-10711); the API stays                                                                                                                                                                                                                                                                                                                                                                      |
-| `GET /v1/contact-engagement/:id/activities`                                        | Unified feed: interactions + polls + legacy outreach rows. Notes are deliberately excluded (ENG-10780) — they live only in the dedicated Notes section, never the feed                                                                                                                                                                                                                                                                                     |
-| `POST /v1/voters/voter-file/filter`, `GET /filters`, `GET/PUT/DELETE /filter/:id`  | Saved-filter CRUD; PUT/DELETE 409 once locked. Create is not Pro-gated (outreach-pro-gating-v2, a free candidate can save a list before upgrading); PUT/DELETE still call `filterAccessCheck`                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `POST /v1/outreach`                                                                | Outreach create (draft-first); launch triggers materialization                                                                                                                                                                                                                                                                                                                                                                                             |
-
-Underlying people data access in `ContactsService` routes list/count/overlap-count,
-person detail, download, stats, aggregates, and sample lookups directly to
-`PeopleQueryModule` services in-process (`src/peopleDb/`) — this is the sole
-path; the flag that used to gate it (`USE_LOCAL_PEOPLE_DB`) and the legacy
-people-api HTTP/S2S client it fell back to are gone. `PeopleQueryModule` has
-no user-facing routes and enforces district scoping via a district join — the
-id-list filter can't enumerate outside the org's district.
+Moved to [`docs/http-surface.md`](docs/http-surface.md) (~24 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ## Data model
 
-| Model (table)                                  | Role / key facts                                                                                                                                                                                                                                                                                                                                                                      |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `VoterFileFilter`                              | The saved filter (UI "list"). ~60 demographic columns, `search`, `supportStatus`, `firstUsedForOutreachAt` (the lock), org FK cascade, plus `recommendedVariant` / `recommendedChannel` / `recommendedIntent` / `recommendedModified` — provenance stamped at create when the list came from a recommended-list card, never a filter criterion (`docs/features/recommended-lists.md`) |
-| `VoterFileFilterActivityCondition`             | Owned condition rows: `outreachType` + `outreachId?` (null = any campaign of that channel) + `actions[]` (`ActivityConditionAction` enum; per-channel validity is Zod-enforced at the boundary, 400 otherwise)                                                                                                                                                                        |
-| `VoterFileFilterGeoMember`                     | The person-id set a drawn boundary resolved to, frozen at draw time. The GEOGRAPHIC half of a list, not its membership. `geoPoly` set with zero rows means the shape enclosed nobody and must resolve to empty, never to "no constraint". A boundary of several parts resolves to ONE set — a person standing where two parts overlap is one member, which is why the parts may overlap at all                                                                                                       |
-| `ContactInteractionText`                       | Per-recipient send truth: `outreachId` FK, `respondedAt`, `optedOutAt`, `sourceEventId`, `manual`. Unique `[outreachId, personId]`                                                                                                                                                                                                                                                    |
-| `ContactInteractionRobocall`                   | Same shape for robocall (`answeredAt` / `voicemailLeftAt`, `sourceCallId`) — but **the outcome columns are only ever written by the manual log**; campaign-materialized rows have them null forever (ADR 0013)                                                                                                                                                                        |
-| `ContactInteractionDoorKnock`                  | `outcome`, three-way `supportAnswer`, `note`, `manual`, `sourceId`, `actorUserId`. Unique `[organizationSlug, sourceId]`. Written by the in-house door-knocking tool, never by outreach launch                                                                                                                                                                                        |
-| `ContactNote`                                  | Org-authored per-person notes (body ≤ 10k)                                                                                                                                                                                                                                                                                                                                            |
-| `PeerlyPhoneList` / `PeerlyPhoneListRecipient` | Capture tables: which people (and which phone per person) actually landed on a Peerly phone list. The phone↔person mapping the inbound sweep depends on                                                                                                                                                                                                                               |
-| `Outreach`                                     | Carries `organizationSlug` on new writes (legacy rows resolve org via campaign join), `voterFileFilterId?`, `phoneListId?`, `status`                                                                                                                                                                                                                                                  |
-| `VoterOutreachActivity`                        | **Deprecated.** Read-only legacy feed rows; only remaining writer is the eCanvasser door-knock path (own removal workstream). No new writes                                                                                                                                                                                                                                           |
-
-Outcome→column mapping used by filter resolution: SMS `responded` =
-`respondedAt` not null, `no_response` = null, `opted_out` = `optedOutAt`
-not null; robocall `answered`/`voicemail_left` from their timestamps,
-`no_answer` = both null; door knock from `outcome` and `supportAnswer`.
-
-**The three robocall actions do not mean what they read as (ADR 0013).** No
-robocall vendor is integrated, so campaign-materialized rows never get either
-timestamp: pinned to a campaign, `answered`/`voicemail_left` match zero people
-always and `no_answer` matches every recipient of that campaign. Only manual
-(`manual = true`, `outreachId` null) rows carry a real robocall outcome, and
-`resolveRobocall` does not consult `manual` — so unpinned conditions blend
-hand-logged observations with never-observed sends. Do not build reporting or
-a follow-up audience on these until the sweep in ADR 0013 exists.
-
-**Actor stamping (who-logged-it).** `ContactInteractionPhoneBanking`,
-`ContactNote`, `ContactStatus`, and `ContactInteractionDoorKnock` (ENG-10824)
-all carry the same `actorUserId Int? @map("actor_user_id")` +
-`actor User? @relation(..., onDelete: SetNull)` shape: nullable so existing
-rows render authorless (no backfill), and `SetNull` because attribution
-history must survive user deletion — unlike `Organization.owner`, which
-cascades. The manual/CRM write path stamps `request.user.id` via `@ReqUser()`
-(the pattern `phoneBanking.controller.ts` `recordCall` and
-`contactNotes.controller.ts` `createNote` set first); under impersonation
-`request.user` **is** the impersonated member, so attribution lands on the
-member, not the impersonating admin (`request.actorUser`). Door knock's
-second write path — the door-knocking tool's `recordIdempotent` sync — stamps
-the canvasser's id on `create` only; the `update` branch deliberately omits
-`actorUserId` so a re-sync of the same `sourceId` never clears or overwrites
-an existing stamp. The one exception: `emitLikelihoodEvent`'s derived
-`voter_likelihood` `ContactStatusEvent` always writes `actorUserId: null` — a
-canvass answer isn't attributed to a staff user, only the interaction row
-that produced it is. The activity feed surfaces the stamp as
-`actorName`/`actorUserId` (`ContactEngagementService`, `*_ACTOR_INCLUDE`
-constants), nullable in the contract so a legacy null row renders without
-an author instead of 500ing the feed.
+Moved to [`docs/data-model.md`](docs/data-model.md) (~23 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ## The flows
 
 ### Read path (list, typeahead, detail, count, download)
 
-webapp → `GET /v1/contacts` → `ContactsService.findContacts` → resolve
-filters (`convertVoterFileFilterToFilters` in
-`utils/voterFileFilter.utils.ts` + activity/support resolution below) →
-`VoterQueryService.findPeople` → join/strip (party choke point
-`stripWinOnlyFieldsIfElectedOffice`) → respond. Typeahead is the same endpoint
-with a small page; person detail adds derived `supportStatus` and
-`optedOutAt` (`ContactInteractionTextService.latestOptOutAt`). The count
-endpoint runs the identical translation with `resultsPerPage: 1` and
-returns `{ count }`. A voter read that exceeds the warehouse's timeout fails
-loudly as a `GatewayTimeoutException` (504) rather than degrading into a
-floored or partial count — see `src/peopleDb/CLAUDE.md`.
-
-A `segment` is either a built-in name (`segmentsToFiltersMap.const.ts`) or a
-`VoterFileFilter` id this org owns. Anything else — malformed, deleted,
-cross-org — is a **404** (`resolveCustomSegment`), never "no filter". Widening
-an unresolvable segment to the whole district is the most expensive possible
-default: it served, and let `GET /v1/contacts/download` stream, every voter in
-the district with a 200.
+Moved to [`docs/flows-read-and-vocabulary.md`](docs/flows-read-and-vocabulary.md) (~5 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ### Activity-condition + support-status resolution
 
-`ActivityConditionResolutionService` (contactInteraction) resolves each
-condition to a `personId` set with plain SQL over the channel's
-`contact_interaction_*` table (scoped to `outreachId` when named,
-restricted to selected outcomes when `actions` is non-empty); sets
-AND-compose. `SupportStatusService` resolves the support buckets the same
-way. Both travel to the voter engine as `id: { in | notIn }` on the Voter
-PK — a `::uuid[]` SQL builder in `src/peopleDb`'s filter pipeline
-(`filters.schema.ts` → `transformFilters` → `buildVoterFiltersSql`),
-**capped at 100k ids** (400 beyond; the trigger to revisit the projection
-fallback). A condition naming a specific `outreachId` only accepts
-**completed** outreaches.
+Moved to [`docs/flows-read-and-vocabulary.md`](docs/flows-read-and-vocabulary.md) (~5 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ### The Voter_Status propensity vocabulary
 
-`Voter_Status` is a turnout-propensity bucket for the 2026 General, derived
-from the in-house model probability: `Unlikely` (<0.25), `Unreliable` (<0.50),
-`Likely` (<0.75), `Super` (>=0.75), `Unknown` (no score). All five are real,
-populated values.
+Moved to [`docs/flows-read-and-vocabulary.md`](docs/flows-read-and-vocabulary.md) (~5 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
-This replaced an older participation-count CASE on 2026-07-31 (gp-data-platform
-#725 / DATA-2209), which reached production on 2026-08-04. The old vocabulary
-had a `First Time` value and no `Unreliable`; both facts are now false, and
-the `expandUnreliableVoterStatus` workaround that compensated for them has
-been removed. `First Time` matches zero rows and is no longer offered
-anywhere.
+### The Early_Vote_Status vocabulary
 
-The model is scoped to a specific election cycle and will be re-cut. If
-`Voter_Status` stops matching the five values above, every likelihood filter in
-the product is silently wrong — check the live vocabulary against the
-`mart_gp_api` voter mart in Databricks before trusting any filter-related bug
-report.
+Moved to [`docs/flows-read-and-vocabulary.md`](docs/flows-read-and-vocabulary.md) (~5 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ### Override-aware Voter Likelihood filtering (ENG-10838)
 
-The wizard's Voter Likelihood filter (the `audience*` booleans /
-`AUDIENCE_VOTER_STATUS_VALUES`) respects per-person `voter_likelihood`
-overrides (`ContactStatusService`, ENG-10833) rather than only the seed
-`Voter_Status` column. `ContactsService.resolveVoterLikelihoodFilter` runs
-after `convertVoterFileFilterToFilters` on every read-path consumer (list,
-count, overlap-count's current selection, `findContactsForFilter`, list-detail
-aggregates, download): it maps the selected override-vocabulary values back to
-their seed value (one-to-one since `Unreliable` gained its own member — see
-the propensity vocabulary section above), then resolves `include` (overridden
-TO one of the selected values) and `exclude`
-(overridden to something else) person-id sets via two
-`ContactStatusService.personIdsByFieldValue` calls. Both travel to the people-db query layer
-as a new top-level `idOverrides: { include?, exclude? }` sibling of `filters`
-(NOT a `PeopleFilters` field — `IdOverridesSchema` in
-`@goodparty_org/contracts`), which `buildVoterFiltersSql` composes as an OR
-scoped to ONLY the voterStatus clause: `(<other filters>) AND ((<voterStatus>
-AND id != ALL(excl)) OR id = ANY(incl))` — an override-included person still
-has to pass every other selected filter. A no-op or 400 for `eo-` orgs
-(`hasElectedOfficeAccess`): Serve never writes `voter_likelihood` overrides, so
-the two lookups would always come back empty — skipped rather than paid for
-nothing. `idOverrides` is omitted entirely when no likelihood filter is
-selected or the org has zero overrides, so the SQL is byte-identical to
-before this ticket in that case.
-
-**Saved-list overlap count's saved sets DO honour a drawn boundary** (ENG follow-up to the boundary work): `resolveSavedFilterSets` composes each saved list's frozen `VoterFileFilterGeoMember` rows into that set's id resolution, alongside its activity conditions and its follow-up flag. Without it a boundaried list joined the union at its pre-boundary size — every person its criteria matched anywhere in the district — and the wizard's strip told the holder a new list was already covered by an audience that list does not hold (measured: 5,356 contributed where the list held 339). A shape enclosing nobody drops the set entirely rather than contributing its unbounded criteria, the same way an activity condition resolving to nobody already does.
-
-**Saved-list overlap count's saved sets are NOT override-aware** (a
-deliberate, scoped-out gap): `resolveSavedFilterSets` converts each saved
-`VoterFileFilter` straight through `convertVoterFileFilterToFilters` with no
-call into `resolveVoterLikelihoodFilter`, and `buildOverlapCountSql` builds
-each saved set via plain `buildVoterFiltersSql` with no per-set `idOverrides`.
-So a saved list's own membership in the overlap union still reflects seed
-`Voter_Status` only. The "current selection" side of the overlap (the
-in-progress wizard filter) IS override-aware. Extending saved sets needs a
-per-set `idOverrides` on the wire (`PeopleOverlapCountRequestSchema`'s
-`savedFilterSets` would need to become `{ filters, idOverrides }[]`) — a real
-follow-up, not a one-line change.
+Moved to [`docs/flows-filters.md`](docs/flows-filters.md) (~15 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ### Contacts-made filter (ENG-10839)
 
-The wizard's "Prior contacts made" pill row (0/1/2/3/4/5+, Win-only — hidden for
-Serve like Political Party) counts every logged interaction ROW across
-`contact_interaction_text`/`_robocall`/`_door_knock`/`_phone_banking`,
-regardless of outcome — a 3-attempt door-knock sync that logs 3 rows counts
-as 3. Six booleans on `VoterFileFilter` (`contactsMade0`…`contactsMade4`,
-`contactsMade5Plus`, 5Plus meaning ≥5), added additively (migration
-`20260729042120_add_contacts_made_filter_columns`) and excluded from
-`convertVoterFileFilterToFilters`'s generic loop (`fieldsHandledSeparately`,
-same treatment as the `audience*` booleans) since they resolve through
-`ContactsMadeResolutionService.resolveContactsMade`, not a
-`PeopleFilters` key.
-
-Resolution (`ContactsMadeResolutionService`, contactInteraction) runs one
-grouped SQL query per request — `SELECT person_id, COUNT(*) FROM (UNION ALL
-of the four tables) GROUP BY person_id HAVING <bucket predicate>` — never
-six per-bucket queries. Selection `S ⊆ {0,1,2,3,4,5}` maps to one of three
-shapes:
-
-- **`S` excludes 0**: `{ kind: 'filter', idFilter: { in: <union of the
-selected buckets' ids> } }` — the ordinary `buildIdFilter` path.
-- **`S = {0}`**: `{ kind: 'filter', idFilter: { notIn: <everyone ever
-contacted> } }` — enumerating "everyone NOT contacted" directly isn't
-  tractable (could be the whole district), so `notIn` expresses it without
-  enumeration.
-- **`S = {0, …non-zero}`**: `{ kind: 'override', idOverrides: { include:
-<bucket ids>, exclude: <everyone contacted> } }` — bucket ids are a
-  subset of the contacted set, so this can't collapse to a single
-  in/notIn operator. It reuses `src/peopleDb`'s `composeIdOverridesClause`
-  (ENG-10838) with an **absent base clause** (`composeIdOverridesClause(null,
-…)` already falls back to `TRUE`), traveling as a second, independent
-  top-level sibling `contactsMadeIdOverrides: { include?, exclude? }` —
-  same `IdOverridesSchema` shape as ENG-10838's `idOverrides`, but a
-  **separate wire field** composed unconditionally in
-  `buildVoterFiltersSql` (AND-ed with everything else, never scoped to a
-  single filter key) rather than sharing the voterStatus-scoped
-  `idOverrides` channel, since a request can select both a Voter
-  Likelihood override AND a contacts-made mixed bucket at once and the two
-  id sets must not conflate.
-
-`ContactsService.resolveIdFilterWithContactsMade` composes this with the
-existing `ActivityConditionResolutionService.resolveIdFilter` call: both can
-produce a plain `id` in/notIn constraint destined for the same `PeopleFilters`
-`id` key, so the two are AND-intersected first via the exported
-`intersectIdFilterResolutions` (activityConditionResolution.service.ts) —
-two `notIn` sets union their exclusions, an `in`/`notIn` pair subtracts, two
-`in` sets intersect. The mixed-case `contactsMadeIdOverrides` never goes
-through this intersection — it AND-composes at the SQL level instead. Every
-read-path consumer that already calls activity/support resolution also calls
-this (list, count, overlap-count's current selection, `findContactsForFilter`,
-list-detail aggregates, download) — capped at the same
-`MAX_RESOLVED_ID_SET_SIZE` (100k) as activity-condition resolution, thrown
-as a `BadRequestException` rather than silently truncated.
-
-Win-only enforcement mirrors party: `assertNoContactsMadeFilterForElectedOffice`
-(same shape as `assertNoPartyFilterForElectedOffice`, but checked on the raw
-pre-conversion `VoterFileFilter`/DTO booleans since contactsMade fields never
-reach the converted `FilterObject`) 400s at `resolveBaseFilters` and
-`segmentToFilters` — the same choke points party is asserted at, minus the
-two legacy voter-file endpoints (`countVoterFilePeople`,
-`downloadVoterFilePeople`) which skip activity/support resolution entirely
-and so skip contacts-made too, by the same existing precedent.
+Moved to [`docs/flows-filters.md`](docs/flows-filters.md) (~15 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ### Recommended-list filter dimensions
 
-Three dimensions added as groundwork for recommended lists. All resolve
-against `mart_gp_api.gp_api_voters`, the same table every other voter filter
-hits, and all four are persisted `VoterFileFilter` columns
-(`20260903190310_add_affinity_ideology_address_phone_filters`) so a saved
-list can express them.
-
-| Dimension            | Persisted columns                                                                   | Mart column                  | Wire filter key                      |
-| -------------------- | ----------------------------------------------------------------------------------- | ---------------------------- | ------------------------------------ |
-| Independent affinity | `independentAffinity`                                                               | `Voter_Independent_Affinity` | `independentAffinity: { eq: 'Yes' }` |
-| Ideology             | `ideologyConservative` / `ideologyLiberal` / `ideologyModerate` / `ideologyUnknown` | `hf_ideology_general`        | `ideology: { in \| eq }`             |
-| Any phone            | `hasAnyPhone`                                                                       | the two `VoterTelephones_*`  | `hasAnyPhone: true`                  |
-
-`hasAnyPhone` already existed as a people-db filter key and SQL case, and
-also backs the phone-banking reachability tile and the `phoneBanking`
-built-in segment. What it lacked was a persisted column, so
-`voterFilterBaseSchema` silently stripped it on save and a list built with it
-lost the filter. `CountContactsDTO` no longer extends the base schema with
-`hasAnyPhone`; it is a real column now.
-
-**There is deliberately no has-address filter.** A sizing eval found
-`Residence_Addresses_AddressLine` 100% populated — zero null or empty across
-30.6M voters in CA, MD and LA — so the filter would match every voter and
-could never narrow a list. A column was added by
-`20260903190310` and dropped again by `20260903200114_drop_has_address_filter`
-rather than edited out of the first, which had already been applied to the
-PR's preview database. `hasAddress` survives as a people-db **wire** filter
-and SQL case. Both pre-date this work and are untouched by it; only the
-persisted column and the user-facing dimension are gone. What they back is
-the **`doorKnocking` reachability tile** — `buildListDetailAggregatesSql`
-emits `COUNT_IF(addressPresentSql()) AS doorKnocking` — NOT the
-`doorKnocking` built-in segment, which carries `filters: []` and has never
-filtered on address. Since the column is 100% populated, that tile always
-equals the list's total count; it predates this change and is a separate
-ticket, not a bug introduced here.
-
-**`independentAffinity` is an enum on the wire, not a boolean.**
-`Voter_Independent_Affinity` is a non-nullable BOOLEAN (no Unknown bucket
-exists — the file classifies everyone), so the presence-check path every
-other has-\* filter takes would compile to `IS NOT NULL` and match all 219M
-rows, silently un-filtering the request. `buildIndependentAffinityFilter`
-compares against `TRUE`/`FALSE` instead, and selecting both values is no
-constraint at all so it emits nothing.
-
-**Ideology's Unknown bucket is ~40% of the file.** It resolves through
-`VALUE_MAPPERS.ideology` (identity for the three real values, `null` for
-Unknown), so `buildMappedFieldFilter` turns it into `IS NULL` on its own and
-`OR`s the null branch when Unknown is mixed with real values — the same
-mechanism education/marital/gender use. Dropping it would return the
-complement of what was asked for. The mart column's third value is
-`Liberal`; the product labels it **Progressive**. The persisted key, wire
-value, and `VALUE_MAPPERS` entry all follow the data; only the label differs
-(`filterDimensions.catalog.ts` and the wizard both show Progressive).
-
-**Win/Serve.** `independentAffinity` **and `ideology`** are Win-only like
-party: `assertNoRecommendedListFilterForElectedOffice` 400s either at all
-five choke points the party gate covers, and both carry `modes: 'win'` in
-the catalog. Unlike party this is not a licensing rule but a product one —
-both describe how someone votes in a contested election, which has no
-meaning for an office holder who serves everyone in the district.
-`hasAnyPhone` stays `both`: plain contactability, and Serve runs phone
-banking and robocall too.
-
-This Win gate and the webapp's own visibility prop are **two independent
-mechanisms** and both apply. The prop decides whether a surface renders the
-groups; the Win gate decides who may filter on them at all, permanently, and
-holds regardless of what any surface renders.
-
-**Phone interaction.** Three phone booleans now exist and they AND together.
-`hasAnyPhone` is the OR of the other two, so it cannot be expressed by
-combining them — hence its own option. Every phone value is presence-only,
-so a combination is **redundant, never contradictory** (`hasAnyPhone AND
-hasCellPhone` is just `hasCellPhone`): the resolver keeps plain AND
-semantics rather than 400ing or dropping a key, and the wizard is what makes
-the three mutually exclusive of the "any" option. A saved row carrying both
-still resolves the obvious way.
-
-**Visibility is a webapp concern only.** Which surfaces render the three
-groups is decided there (`VoterFileStep`'s `showRecommendedListFilters`); the
-columns, contract, translation, SQL and the dimensions catalog all ship
-unconditionally, so a saved list resolves whatever rendered it. The AI
-assistant therefore advertises these dimensions wherever the catalog reaches,
-independent of any UI.
+Moved to [`docs/flows-filters.md`](docs/flows-filters.md) (~15 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ### Door-knock willVote writes a voter_likelihood override (ENG-10841)
 
-The door-knocking tool's `willVote` answer (yes/no/unsure) is the one
-activity signal (besides manual overrides) that writes a `voter_likelihood`
-`ContactStatusService.changeStatus` event today — PO-confirmed mapping:
-`yes` → `likely`, `no` → `unlikely`, `unsure` → no event at all.
-`ContactInteractionDoorKnockService.create`/`recordIdempotent` (both
-`ContactInteractionDoorKnock` write paths — manual/CRM and the door-knocking
-tool's sync) call a shared private hook after persisting the interaction row,
-keyed off the row's `willVote` column; manual logs never carry `willVote`
-(`LogDoorKnockInteractionSchema` has no such field), so the hook is a no-op
-there without a separate manual/sync branch. `source: door_knock`,
-`actorUserId: null` (a canvass answer isn't attributed to a staff user),
-`sourceId` is the interaction's own `sourceId` (the sync's `clientKey`) or its
-row `id` for manual writes. `fallbackFromValue` is `null` — no cheap local
-seed value is available at knock-sync time (unlike the manual status PATCH
-endpoint, which already has a fresh people-db read), and the field is
-advisory-only (decorates the very first override's feed "before" label,
-non-null for every write after the first since the row-locked current-state
-read then supplies the real fromValue).
-
-**Idempotency (re-sync no double-write).** The event table's unique
-`(organizationSlug, field, sourceId)` (ENG-10833) is a different constraint
-from the interaction row's own `(organizationSlug, sourceId)` upsert key.
-`ContactStatusService.attemptChangeStatus` catches a unique-constraint
-violation on the event insert and resolves it to a silent no-op (`null`,
-not a thrown error) whenever `sourceId` is set — a re-synced/replayed
-door-knock must not fail the interaction write. This constraint can only
-fire when `sourceId` is non-null (Postgres treats NULLs as distinct, so
-manual edits never collide on it). One accepted limitation: `sourceId` is
-keyed to the physical knock, not the value, so a _corrected_ `willVote` on
-a re-synced clientKey still no-ops rather than recording a second event —
-tested explicitly in `doorKnocking.routes.test.ts`.
-
-**Win-only.** The door-knocking module has no Win/Serve gate of its own
-(no endpoint in `DoorKnockingController` checks `hasElectedOfficeAccess`),
-so an `eo-` org can technically reach these write paths. The hook checks
-`organizationSlug.startsWith('eo-')` and skips itself, mirroring the
-system-wide invariant that Serve never carries `voter_likelihood`
-overrides — a real (if currently UI-unreachable) gap in the shared module,
-not a speculative guard.
+Moved to [`docs/flows-filters.md`](docs/flows-filters.md) (~15 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ### Serve's follow-up flag
 
-`ContactStatusField.follow_up` is the layered status model's fifth field and
-the only one Serve writes. It is deliberately not a column on the interaction
-tables: `contact_interaction_phone_banking.follow_up` and
-`contact_interaction_door_knock.follow_up` answer "did this ONE call or knock
-end owing this person something", which is immutable history, while this field
-answers "is anything still owed", which an official toggles as they work
-through people. Vocabulary is `FollowUpStatus { requested, cleared }`, with
-`cleared` a real value rather than a deleted row for the ADR 0007 reason —
-"who followed up, and when" is the question the feature exists to answer.
+Moved to [`docs/flows-civic-panel.md`](docs/flows-civic-panel.md) (~27 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
-Three writers, all through `ContactStatusService.changeStatus`:
-`ContactsService.updateFollowUp` (`source: manual`, `actorUserId` from
-`@ReqUser()`, no Pro gate — an `eo-` org clears `hasElectedOfficeAccess`
-outright), `PhoneBankingCallService.emitFollowUpEvents`
-(`source: phone_banking`, `sourceId` minted per save from
-`(interactionId, updatedAt)` so a corrected answer records a new event), and
-`ContactInteractionDoorKnockService.emitFollowUpEvent` (`source: door_knock`,
-`sourceId` stable per synced knock so a replay no-ops, same accepted
-correction limitation as the `willVote` twin above). Each carries the inverse
-of the likelihood writers' guard — `startsWith('eo-')` must be true — and
-`fallbackFromValue: FollowUpStatus.cleared`, since nothing derives this field
-and nobody is born flagged.
+### Serve's civic panel
 
-**Latest answer wins**, including a caller's "no" clearing a flag set by hand
-on the contact card. Only-ever-raising was rejected: the flag's job is to say
-what is STILL owed, and a flag that only accumulates is one nobody trusts. The
-clear is its own event with its own actor.
+Moved to [`docs/flows-civic-panel.md`](docs/flows-civic-panel.md) (~27 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
-**No backfill** from the follow-up answers already on interaction rows —
-replaying history would raise flags on people whose request may long since
-have been met, and an official cannot tell a stale flag from a live one.
+### Sizing and steering the panel
 
-**The audience side.** `voter_file_filter.follow_up_requested` is the saved-
-filter dimension that turns the flag into people you can act on. It is not a
-voter-file column: it resolves through
-`ContactStatusService.personIdsByFieldValue(follow_up, [requested])` into an
-`id: { in }` constraint, AND-composed via `intersectIdFilterResolutions` the
-same way `contactsMade` is, and it sits in `fieldsHandledSeparately` so the
-generic loop never tries to map it. Serve-only and the exact mirror of
-`contactsMade`: `resolveIdFilterWithContactsMade` takes one branch or the
-other, and `assertNoFollowUpFilterForCampaign` 400s a Win org rather than
-ignoring the key, because a silently-dropped dimension returns a WIDER
-audience than asked for and a phone list built from it calls people nobody
-selected. Nobody flagged resolves to an EMPTY audience, never an absent
-filter, for the same reason.
+Moved to [`docs/flows-civic-panel.md`](docs/flows-civic-panel.md) (~27 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
-AND-ed with an activity condition pinned to one outreach, it expresses "who
-from that closed campaign still needs calling back" — which is what the
-results drawer's follow-up block saves, and what phone banking then builds a
-call sheet from. Because it reads the standing flag, that list shrinks as the
-official works it down, while the campaign's own `byFollowUp.yes` count is
-frozen history and can only grow; the two are supposed to disagree.
+### Managed civic panel
 
-`ContactEngagementService` filters the feed's `contact_status_event` read by
-field rather than skipping it for Serve: `field: follow_up` for an `eo-` org,
-`field: { not: follow_up }` otherwise, so neither surface can read back the
-answer to a question its own canvassers never asked. `findPerson` includes
-`followUp` on the person payload for `eo-` orgs only, the exact mirror of
-`voterLikelihood`'s Win-only inclusion.
+Moved to [`docs/flows-managed-civic-panel.md`](docs/flows-managed-civic-panel.md) (~11 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ### Saved-filter lifecycle
 
-Create/edit via the wizard (or the assistant's `crud_saved_filters`) →
-`voters/voter-file` CRUD. At first outreach launch
-`stampFirstUsedForOutreach` claims the lock atomically
-(`updateMany WHERE first_used_for_outreach_at IS NULL`) — after that,
-PUT/DELETE 409 ("duplicate to edit"; the webapp reposts criteria as a
-copy). The stamp happens **before** the channel guard in materialization,
-so channels without an interaction model still lock the filter.
+Moved to [`docs/flows-lists-and-assistant.md`](docs/flows-lists-and-assistant.md) (~13 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ### Outreach launch → materialization (the "list")
 
-`OutreachMaterializationService.materializeOutreach`:
-
-1. Stamp the filter lock (if a filter is attached — p2p can carry a phone
-   list without one).
-2. Only `text | p2p | robocall` materialize. `doorKnocking` and
-   `phoneBanking` are permanently excluded — each writes its own rows from
-   its own logging endpoint (the phone-banking call-outcome endpoint,
-   `src/phoneBanking/`, ENG-10915) rather than at launch; `socialMedia` has
-   no model yet.
-3. p2p/text with a captured Peerly phone list: rows come from
-   `PeerlyPhoneListRecipient` — the actual SMS-reachable recipients — one
-   `ContactInteractionText` per person (`createMany` +
-   `skipDuplicates`, idempotent under retry). Fallback when an outreach
-   has a `phoneListId` but no capture rows (pre-epic list or failed
-   capture write): re-resolve the filter fresh, which can overstate.
-   Robocall always resolves the filter.
-4. `occurredAt` = launch time, not send-completion time.
-5. Pages through the segment (`SEGMENT_PAGE_SIZE` 1000, cap
-   `MAX_MATERIALIZED_VOTERS` 100k).
-
-Phone-list generation for saved-filter sends goes through the contacts
-pipeline (`findContactsForFilter`), so activity/support conditions are
-honored — the list matches what the wizard's count promised
-(`src/vendors/peerly/services/p2pPhoneListUpload.service.ts` +
-`peerlyPhoneListCapture.service.ts`).
-
-**Opt-out scrub (ENG-10800).** `P2pPhoneListUploadService` excludes every
-org-wide opted-out person (`ContactInteractionTextService.findOptedOutPersonIds`
-— any past text/p2p send, not just the outreach that recorded it) from a new
-phone-list build via `findContactsForFilter`'s `excludePersonIds` param, which
-folds into whatever `id` resolution activity conditions/support status already
-produced (`ContactsService.excludePersonIdsFromResolution`). Over the
-people-db 100k id-filter cap (`MAX_RESOLVED_ID_SET_SIZE`), the scrub is
-skipped and logged loudly rather than blocking the send. The excluded count is
-persisted on `PeerlyPhoneList.excludedOptedOutCount` for a later UI ticket
-(ENG-10808) to surface. The materialization fallback above (re-resolving the
-filter when an outreach has a `phoneListId` but no capture rows) does **not**
-run this scrub — it already overstates by design, and ENG-10800 didn't touch
-it.
-
-**Phone dedup (ENG-10801).** `P2pPhoneListUploadService.buildPhoneList` keeps
-one CSV row per phone number: a `Set` of seen numbers spans the whole
-pagination loop, and a person whose number was already kept is skipped
-(first-seen wins — deterministic given the people-db query's stable ordering). This
-also fixes the inbound sweep's phone->person mapping (`PeerlyPhoneListRecipient`),
-which was ambiguous whenever two people shared a captured phone. The skipped
-count is persisted on `PeerlyPhoneList.excludedDuplicatePhoneCount`, alongside
-`excludedOptedOutCount`, for the same ENG-10808 UI to surface.
-
-**The audience cap is checked BEFORE the resolution, not during it.**
-`resolveFilterAudience` asks for the matched count on page 1 only (`skipCount:
-page > 1`) and refuses a filter whose count already exceeds `maxRecipients`.
-The in-loop cap it backs up is correct but was unreachable in production: it
-can only throw once `maxRecipients` recipients have been resolved, i.e. page
-101 at the phone-list defaults, which at the ~2.17s/page measured in prod is
-~219s — and the gateway gives up at ~120s. So an over-cap `POST
-/v1/p2p/phone-list` was killed in flight at 120s (logging `statusCode: null`,
-which is what pages the `p2p-route-errors` rule), and the handler then spent
-another ~99s paging toward a 400 no client was still connected to receive. Ten
-of those in the 30 days to 2026-09-27.
-
-Two things to know before touching it:
-
-- **The count is an upper bound, so the refusal is slightly over-eager.**
-  Every later step (missing-phone skip, `isEligible`, phone dedupe) only
-  removes people, so a matched count over the cap does not prove the
-  resolution would have tripped it — a dedupe-heavy list matching 110,500 rows
-  can resolve 99,500 recipients. That list is refused now. It also could not
-  be served before: 111 pages is ~241s. The honest fix for the band between
-  "resolves under the cap" and "cannot resolve inside 120s" is to take the
-  build off the request path; until then a fast refusal beats a silent hang.
-- **The COUNT is nearly free, and only because it is parallel.** The Databricks
-  path runs the count and the page query in `Promise.all`
-  (`databricksVoter.service.ts`), so page 1 costs no extra round trip. Moving
-  the check to its own call, or asking for the count on every page, would
-  reintroduce the per-page COUNT `skipCount` exists to avoid.
-
-`outreachServeSmsCreate.service.ts` drives the same resolver on a request path
-and gets the same guard for free. `outreachTextDelivery.service.ts` passes
-`skipPreflightCap: true` and keeps only the in-loop cap: it is SQS-driven, so no
-gateway deadline ever applied to it, and there the over-eagerness above is not a
-tolerable trade but a regression. Two reasons, either sufficient. Its
-matched-minus-resolved gap is routinely the size of the org's whole opt-out set,
-because it scrubs opt-outs in-process rather than as a query filter (so the
-official can be shown how many *this* audience lost); and `requestSend` reads a
-4xx out of the resolver as "the data is wrong, a retry reads the same rows" and
-marks the outreach permanently `failed` — on a row that is already paid, which
-its own log line calls out as needing a refund decision. So a filter matching
-105,000 rows and resolving 85,000 recipients must keep sending, and does.
+Moved to [`docs/flows-lists-and-assistant.md`](docs/flows-lists-and-assistant.md) (~13 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ### Write-back (collect-forward)
 
-Two `@Cron` sweeps in `src/outreach/services/` (scheduled fetch — Peerly
-has no signed webhook):
-
-- `outreachCompletion.service.ts` — flips Peerly job status
-  `pending → in_progress → completed`. Completion gates "specific
-  campaign" activity conditions. Watch: it infers from `end_date` (the
-  scheduled end), not delivery truth — refinement via CDR ingestion is
-  ENG-10740 (open).
-- `outreachInboundSweep.service.ts` — fetches per-lead results for
-  active/recently-completed jobs, maps phone → person through the capture
-  rows, writes `respondedAt` / `optedOutAt` idempotently on the vendor
-  event id. Opt-outs drive the record's Opted In/Out chip.
+Moved to [`docs/flows-lists-and-assistant.md`](docs/flows-lists-and-assistant.md) (~13 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ### The AI assistant
 
-Tools are **in-code functions with Zod schemas** (foreground CAP agent
-pattern — explicitly not MCP): `crm-tools/` builders registered in the
-campaign-manager handler (Win, unconditional) and chief-of-staff
-handler (Serve, unconditional). Each tool calls the same services as
-the UI routes in the user's org context, so mode rules, Pro gates, and
-free-tier rules are inherited, never re-implemented. **No tool returns an
-individual voter row** — aggregates, dimension metadata, and filter
-ids/names only. `describe_filter_dimensions` reads
-`filterDimensions.catalog.ts`, the single mode-aware vocabulary source.
-`crud_saved_filters` gained `action='get'`, the only way to read a SAVED
-list's current size: `list` returns ids and names, `create` counts the filter
-it was handed, and nothing answered "how big is list 7 now" — so the
-assistant quoted whatever figure appeared earlier in the conversation, which
-goes stale the moment a boundary is drawn on that list. It counts via
-`ContactsService.countSegment`, which resolves by segment and therefore
-applies the frozen geo members and the stored search the way every other
-read of that list does. Counts stay OFF `action='list'` deliberately: one
-count per saved list is the per-row N+1 that 504'd the lists index in prod.
-Every list reference it returns also carries `hasBoundary` — whether a shape
-is on the list, never where it is. A holder can draw one from the Chief of
-Staff transcript's own map card, so a list's size can change between turns
-with the model calling nothing; the webapp sends a hidden turn on that save
-and the flag is the recovery path for a conversation that missed it
-(`docs/cap-interactive-agents.md` § A drawn boundary reaches the
-conversation). Geometry stays out of the INPUT schema: every model-facing
-tool is built on `voterFilterBaseSchema`, which has no `geoPoly`, so the
-assistant can never create a list already scoped to a shape — the prompt
-tells it to say so rather than refuse.
-Most catalog entries carry an optional `provenance` mark
-(`observed` | `modeled` | `derived`) and the catalog exports the one rule
-string that tells the model what a mark obliges it to say
-(`FILTER_DIMENSION_PROVENANCE_RULES`, imported by the describe tool's
-description and by the Chief of Staff prompt's `CRM_TOOLS_RULES` —
-never restated). Most L2 demographics are `modeled`: the warehouse value
-says "Likely"/"Probable"/"Estimated"/"Inferred" and the catalog label
-strips it, so without the mark the assistant reported modeled ethnicity
-as observed fact (Chief of Staff eval D3-05). Two dimensions (`children`,
-`languageCodes`) carry no mark at all: `serve/output/l2_haystaq_codebook`
-(the L2 National Models User Guide) only documents `hs_*` opinion-score
-models, not these base columns, so rather than guess, the rule text tells
-the model to treat an unmarked dimension exactly like `modeled` until
-someone sources the real answer and a follow-up adds the mark.
-The TDD's `GET /v1/contacts/filter-dimensions` route was deliberately
-skipped (tools call services in-process). The webapp assistant bar rides
-the existing `campaign_assistant` / `chief_of_staff` chat scopes — no new
-scope.
+Moved to [`docs/flows-lists-and-assistant.md`](docs/flows-lists-and-assistant.md) (~13 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ## Access control and mode rules
 
-| Rule                              | Enforcement                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Win contacts access is default-on | The `win-voter-data` flag gate was removed 2026-07-20 (PRs #885–#887); `assertContactsAccess` is gone. Any Win campaign reaches the page                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Pro is per-action, not page-level | Non-Pro Win: real district aggregates + a **synthetic** preview (`utils/previewContacts.utils.ts` — fabricated rows, never real PII; `totalResults` is set to the real count so the stat card doesn't regress). `findContacts` rejects search/named segments; `findPerson`, `countContacts`, `downloadContacts`, notes, and interactions all reject non-Pro (`PRO_FILTERING_REQUIRED_MESSAGE`). **Every pro gate refuses with a `ForbiddenException` (403), never a `BadRequestException`** — a paywall refusal is an entitlement answer, not a malformed request. Alerting is why it changed (one free-tier user hitting the gate used to page the on-call, back when `EXCLUDED_STATUS_CODES` in `deploy/components/alerting/route-alerts.ts` counted 400) but no longer why it holds: that list excludes 400 now too, and 403 stays because it is the honest status. The same rule holds for `FILTER_PRO_REQUIRED_MESSAGE` (`voters/services/voterFileFilter.service.ts`) and `assertProAccess`, which door knocking, phone banking, and outreach all call. `filterAccessCheck` (the `FILTER_PRO_REQUIRED_MESSAGE` gate) only guards saved-filter update and delete plus its outreach-use call sites now — `POST /v1/voters/voter-file/filter` (create) dropped it (outreach-pro-gating-v2) so a free candidate can save a recommended list as a named list before upgrading                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Serve = `eo-` slug prefix         | `hasElectedOfficeAccess`; Serve orgs are license-equivalent to Pro                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Affinity + ideology are Win-only  | `assertNoRecommendedListFilterForElectedOffice` 400s either at the same five choke points the party gate covers, and the dimensions catalog marks both `modes: 'win'`. Not a licensing rule like party — a permanent product rule, and a separate mechanism from the webapp's own visibility prop; see the recommended-list dimensions section                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Party never reaches Serve         | `stripWinOnlyFieldsIfElectedOffice` (list + detail + typeahead), download drops party (plus turnout propensity + vote history, ENG-10830) via projection, party **filters** 400 (`assertNoPartyFilterForElectedOffice`), the door-knocking route payload nulls it per target (`doorKnockingServe.service.ts`, which also declares `isServe` so the two paper surfaces can read one field rather than re-derive the prefix), and the dimensions catalog hides party. A party value in any `eo-` response is a bug — there's a party-leak test suite, in `contacts.service.test.ts` and in `doorKnocking.routes.test.ts`                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Ethnicity never reaches Serve     | Win-only, and a product rule rather than a licensing one. #1933 removed ethnicity subsetting from both products; the Win half was reverted and the rule now binds Serve alone. The catalog marks the dimension `modes: 'win'` so the Chief of Staff never learns it exists, `assertNoEthnicityFilterForElectedOffice` 400s the key at the same six choke points the party gate covers, `resolveSavedFilterSets` drops a pre-rule saved list carrying the columns rather than failing the whole union, `stripWinOnlyFieldsIfElectedOffice` removes `ethnicityGroup` from list/detail/typeahead, both CSV paths drop the column via projection (`EXCLUDABLE_VOTER_COLUMNS` and `SERVE_EXCLUDED_VOTER_FILE_COLUMNS`), and the door-knocking route payload nulls it per target. Aggregate district composition is a different question and stays (`voters.service.ts`'s `getEthnicityCounts`). The Chief of Staff prompt refuses the ask by name and refuses a proxy for it (language, surname, a neighborhood standing in); the Campaign Manager prompt carries no ethnicity rule, because Win may cut a list by the dimension |
-| L2 voter id never leaves a file   | Narrower than the party and ethnicity rules by design, and not a dimension gate: there is no filter to 400 and nothing to strip from a response — `lalVoterId` stays on the person payload, because contact activity is keyed on it. Only the file that leaves someone's hands drops it, and both CSV paths do so via projection (`EXCLUDABLE_VOTER_COLUMNS` and `SERVE_EXCLUDED_VOTER_FILE_COLUMNS`). Win keeps the column — its download is a voter-file extract, and this is a Serve rule |
-| Free tier / AI                    | District stats stay open to non-Pro; counts are Pro-gated like search (the assistant's `count_contacts` recognizes `PRO_FILTERING_REQUIRED_MESSAGE` and suggests the upgrade); assistant tools are aggregate-only by construction                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Team accounts (ENG-11025)         | `GET /v1/contact-engagement/:id/activities` (`UseEngagementContextGuard`) resolves org access via `OrganizationMembershipService.resolveRole` and now admits an org's `owner` or a `campaignAdmin` member, not just the owner; a `volunteer` membership row is denied. `eo-` (Serve) orgs stay owner-only regardless of role — Serve staff accounts are a Phase-1 non-goal. Voter-file download (`CanDownloadVoterFileGuard`) uses the same role resolution plus its own plan/eligibility check; `volunteer` is denied there too. **Carve-out (ENG-11057):** the four notes routes (`contactNotes.controller.ts`) carry `@AllowVolunteer()` and give a volunteer full CRUD scoped to people they can reach through an `OutreachAssignment` on a phone-banking or door-knocking envelope (`ContactNoteVolunteerAccessService`, `src/contactNote/`, mirroring the ENG-11050 phone-banking admission check — 404, not 403, on an unreachable person or note) — every other volunteer-denying surface in this table is unchanged |
+Moved to [`docs/access-control.md`](docs/access-control.md) (~16 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ## Debugging playbook
 
-First stop for prod issues: Grafana Loki
-`{service_name="gp-api", deployment_environment_name="prod"}`. Frontend errors: Sentry org `goodparty`.
-
-| Symptom                                                        | Where to look                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Count ≠ what outreach reached                                  | Count is dynamic (filter re-resolved now); the send used the phone-list capture at launch. Compare `PeerlyPhoneListRecipient` rows vs a fresh `findContactsForFilter`. Also: channel reachability (SMS needs a cell phone) trims at phone-list build, not in the count                                                                                                                                                                                                                                                                                                |
-| Outcome filter matches nothing                                 | Expected for pre-feature-5 sends (collect-forward, no backfill). Check the outreach's `ContactInteractionText` rows exist and sweeps ran                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| responded/opted-out never appears                              | Inbound sweep: is the job in the sweep window (anchored on scheduled send date)? Do capture rows exist for the phone list (phone→person mapping)? Check `sourceEventId` idempotency collisions and Loki for sweep errors                                                                                                                                                                                                                                                                                                                                              |
-| "Specific campaign" missing from the wizard's campaign chips   | Only **completed** outreaches qualify; the completion sweep infers from Peerly `end_date` — a stale/never-run job can sit `in_progress` (ENG-10739 fixed the predicate; ENG-10740 tracks CDR truth)                                                                                                                                                                                                                                                                                                                                                                   |
-| 409 on filter edit/delete                                      | `firstUsedForOutreachAt` is stamped — by design (duplicate to edit). A filter `updatedAt` newer than its stamp would be a real bug                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| Party visible to a Serve org                                   | The choke points are `stripWinOnlyFieldsIfElectedOffice` + the download projection. Treat as a sev bug (license)                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Non-Pro sees real voter rows                                   | Must be impossible — `previewContacts.utils.ts` fabricates rows. Check nothing bypasses `findContacts`'s pro branch                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Empty contacts page on dev                                     | The dev voter mart genuinely lacks person rows for many districts (district-specific, not dev-wide). Stats can exist while rows don't — warned on since ENG-10745. Cheyenne WY 82001 has dev rows                                                                                                                                                                                                                                                                                                                                                                     |
-| `VOTER_DATA_UNAVAILABLE` on an org that clearly has a district | Two different failures share that error code: `resolveDistrictInfoFromOrg` found no district at all, **or** the district resolved but has no `DistrictStats` row (`fetchStatsByDistrictId`, and the sample read on the poll-send path). Deliberate — they're the same user-facing state, and callers gate on the code, not the cause. The code lives in `shared/constants/voterData.consts.ts` rather than here, because `peopleDb/` raises it too and must not depend on contacts. Check `gp_api_district_stats` for the resolved `districtId` to tell the two apart |
-| Typeahead empty / slow                                         | Name search is `lower(col) LIKE` over the mart (`buildSearchSql`), with a 3-character minimum on substring tokens. A slow one is warehouse queue/startup time — check the `people-db voter read` log line's `dbxMs` and `statementIds` against Databricks query history (see `src/peopleDb/CLAUDE.md`)                                                                                                                                                                                                                                                                |
-| Filter 400 "too many ids"                                      | The 100k id-set cap in `src/peopleDb`'s filter pipeline — an activity/support condition resolved to more people than the transport allows. Logged; the projection fallback is the designed escape                                                                                                                                                                                                                                                                                                                                                                     |
-| Assistant refuses / weird tool behavior                        | Serve: tools register whenever `contacts` + the organization resolve, no flag. Win: the same, and only while the campaign row does not say `isPro: false`; a campaign without Pro gets no voter file tool at all, and the prompt says why from the product map. Locked-filter 409 surfaces as an explanation                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| Feed missing legacy Win outreach rows                          | Legacy `VoterOutreachActivity` rows render only during the sunset and only for Win; new channels need a feed-mapping branch in `ContactEngagementService` + a `ConstituentActivity` variant                                                                                                                                                                                                                                                                                                                                                                           |
-
-Useful SQL truths: derived support status =
-`DISTINCT ON (organization_slug, person_id) … ORDER BY occurred_at DESC`
-over interaction rows with a non-null `support_answer`; a "list" =
-`SELECT person_id FROM contact_interaction_text WHERE outreach_id = X`.
+Moved to [`docs/debugging-playbook.md`](docs/debugging-playbook.md) (~10 KB). Grep it for the file, class, or route you are working on; do not read it whole.
 
 ## Gotchas
 
@@ -805,8 +271,7 @@ over interaction rows with a non-null `support_answer`; a "list" =
   `tests/contactsAgeFilters.routes.test.ts`,
   `tests/contactsVoterLikelihoodOverride.routes.test.ts`,
   `tests/contactsMade.routes.test.ts`,
-  `tests/contactsAffinityIdeologyFilters.routes.test.ts`,
-  `contacts.e2e.ts`.
+  `tests/contactsAffinityIdeologyFilters.routes.test.ts`.
   Assistant/UI parity: `chats/general/crm-tools/countContactsParity.routes.test.ts`.
 - Resolution + derivation: `src/contactInteraction/tests/`, including
   `contactsMadeResolution.service.test.ts` (the bucket SQL + the

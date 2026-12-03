@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from 'src/fixtures/test'
 import type { AxiosInstance } from 'axios'
 import { blockSlowScripts } from 'src/helpers/navigation.helper'
 import {
@@ -46,7 +46,7 @@ const setUpCrmContacts = async (page: Page): Promise<AxiosInstance> => {
   })
   await gotoCrmContacts(page)
   await expect(
-    page.getByRole('heading', { name: 'Constituent Data' }),
+    page.getByRole('heading', { name: 'Constituents', exact: true }),
   ).toBeVisible({ timeout: 20_000 })
   return client
 }

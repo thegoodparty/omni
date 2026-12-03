@@ -4,11 +4,8 @@ import { clientRequest } from 'gpApi/typed-request'
 import { useOrganization } from '@shared/organization-picker'
 import { useSnackbar } from 'helpers/useSnackbar'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
-import {
-  drawnRings,
-  ringsToGeoJsonShape,
-  type PolygonRing,
-} from 'app/dashboard/shared/ringGeometry'
+import { useWinVoterContext } from 'app/dashboard/shared/useWinVoterContext'
+import { shapesToSave, type ListShape } from 'app/dashboard/shared/listShapes'
 import { LOCKED_LIST_MESSAGE } from '../shared/constants'
 import { boundarySaveErrorMessage } from '../shared/boundarySaveError'
 import { listPeopleQueryKey } from './useListPeople'
@@ -43,24 +40,31 @@ export const useSaveListBoundary = (
   const { successSnackbar, errorSnackbar } = useSnackbar()
   const queryClient = useQueryClient()
   const orgSlug = useOrganization()?.slug
+  const { isWin } = useWinVoterContext()
 
   return useMutation({
-    mutationFn: (rings: PolygonRing[]) =>
+    mutationFn: (shapes: ListShape[]) =>
       clientRequest('PUT /v1/voters/voter-file/filter/:id', {
         id: String(listId),
-        geoPoly: ringsToGeoJsonShape(rings),
+        ...shapesToSave(shapes),
       }).then((res) => res.data),
-    onSuccess: async (_data, rings) => {
-      const drawn = drawnRings(rings)
-      const cleared = drawn.length === 0
-      trackEvent(EVENTS.ConstituentData.ListBoundarySaved, {
-        listId,
-        cleared,
-        // How many parts the saved boundary has, so "do holders actually
-        // draw more than one" is answerable without reading geometry back.
-        shapeCount: drawn.length,
-        surface,
-      })
+    onSuccess: async (_data, shapes) => {
+      const { geoPolyLabels } = shapesToSave(shapes)
+      const shapeCount = geoPolyLabels?.length ?? 0
+      const cleared = shapeCount === 0
+      trackEvent(
+        isWin
+          ? EVENTS.VoterData.ListBoundarySaved
+          : EVENTS.ConstituentData.ListBoundarySaved,
+        {
+          listId,
+          cleared,
+          // How many parts the saved boundary has, so "do holders actually
+          // draw more than one" is answerable without reading geometry back.
+          shapeCount,
+          surface,
+        },
+      )
       successSnackbar('List updated')
       // Who is in the list changed, so both the summary the sheet renders
       // and the members the map draws are stale. The chat reads the list row

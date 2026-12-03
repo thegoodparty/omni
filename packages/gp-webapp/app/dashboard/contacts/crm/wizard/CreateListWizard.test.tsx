@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, screen } from '@testing-library/react'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
@@ -105,14 +105,16 @@ const skipBoundaryStep = async (
   await user.click(await screen.findByRole('button', { name: 'Continue' }))
 }
 
-// The shape is cut full-screen: the step itself carries a read-only preview
-// and a CTA into the overlay, and the ring only reaches the wizard on Save.
+// The shapes are cut full-screen: the step itself carries a card into the
+// overlay, and a shape only reaches the wizard on Save.
 const drawBoundary = async (
   user: ReturnType<typeof userEvent.setup>,
 ): Promise<void> => {
-  await user.click(
-    await screen.findByRole('button', { name: /draw an area|edit area/i }),
-  )
+  const draw = await screen.findByRole('button', {
+    name: /draw shapes|draw another shape/i,
+  })
+  await waitFor(() => expect(draw).toBeEnabled())
+  await user.click(draw)
   for (const label of ['place point 1', 'place point 2', 'place point 3']) {
     await user.click(await screen.findByRole('button', { name: label }))
   }
@@ -157,7 +159,7 @@ const clickSaveList = async (
   user: ReturnType<typeof userEvent.setup>,
 ): Promise<void> => {
   const save = screen.getByRole('button', { name: 'Save list' })
-  await vi.waitFor(() => expect(save).toBeEnabled(), { timeout: 10_000 })
+  await waitFor(() => expect(save).toBeEnabled(), { timeout: 10_000 })
   await user.click(save)
 }
 
@@ -168,6 +170,11 @@ const eventCalls = (event: string) =>
   vi.mocked(trackEvent).mock.calls.filter(([name]) => name === event)
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  // Testing Library only advances a fake clock inside findBy/waitFor when it
+  // sees a `jest` global. Without it every findBy waits out the 600ms count
+  // and polygon debounces in real time.
+  vi.stubGlobal('jest', { advanceTimersByTime: vi.advanceTimersByTime })
   api.reset()
   vi.clearAllMocks()
   refreshCustomSegments.mockClear()
@@ -197,9 +204,14 @@ beforeEach(() => {
   })
 })
 
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
 describe('CreateListWizard — step navigation', () => {
   it('disables Continue on step 1 until a branch is chosen', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     const next = screen.getByRole('button', { name: 'Continue' })
@@ -214,7 +226,7 @@ describe('CreateListWizard — step navigation', () => {
   })
 
   it('advances to the voter-file step 2 and back to step 1', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
@@ -235,7 +247,7 @@ describe('CreateListWizard — step navigation', () => {
   })
 
   it('shares one mode-aware step-2 heading across both branches (Win)', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
@@ -251,7 +263,7 @@ describe('CreateListWizard — step navigation', () => {
     await user.click(screen.getByRole('button', { name: 'Back' }))
     await user.click(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Continue' }))
@@ -260,7 +272,7 @@ describe('CreateListWizard — step navigation', () => {
     ).toBeInTheDocument()
   })
 
-  it('keeps the Win wizard at three steps with both branch cards', () => {
+  it('runs the Win wizard in four steps with both branch cards', () => {
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     // Stepper's own "Step X of Y" label was retired; position is read off
@@ -269,11 +281,11 @@ describe('CreateListWizard — step navigation', () => {
     // would make screen readers announce step 1 of 3 as 0%.
     const stepper = screen.getByRole('progressbar', { name: 'Progress' })
     expect(stepper).toHaveAttribute('aria-valuenow', '1')
-    expect(stepper).toHaveAttribute('aria-valuemax', '3')
+    expect(stepper).toHaveAttribute('aria-valuemax', '4')
     expect(stepper).toHaveAttribute('aria-valuemin', '0')
     expect(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     ).toBeInTheDocument()
     expect(
@@ -285,7 +297,7 @@ describe('CreateListWizard — step navigation', () => {
 
   // ENG-10750: Serve has no outreach, so its wizard drops the branch chooser
   // entirely — it opens directly on the constituent filters. The boundary
-  // step then makes it three, and Win's stays at three of its own.
+  // step then makes it three, one fewer than Win's.
   it('opens Serve directly on the constituent filters step with no activity option', () => {
     setContext({ isWinContext: false, isElectedOfficial: true })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
@@ -297,16 +309,16 @@ describe('CreateListWizard — step navigation', () => {
     expect(stepper).toHaveAttribute('aria-valuenow', '1')
     expect(stepper).toHaveAttribute('aria-valuemax', '3')
     expect(
-      screen.queryByRole('radio', { name: /previous campaign activity/i }),
+      screen.queryByRole('radio', { name: /past outreach/i }),
     ).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'Back' }),
     ).not.toBeInTheDocument()
   })
 
-  it('gives Serve a boundary step between the conditions and the name, and Win none', async () => {
+  it('gives both products a boundary step between the conditions and the name', async () => {
     setContext({ isWinContext: false, isElectedOfficial: true })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const { unmount } = render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(pillForOption('Female'))
@@ -335,8 +347,13 @@ describe('CreateListWizard — step navigation', () => {
     )
 
     expect(
-      screen.getByRole('heading', { name: 'Name your list' }),
+      screen.getByRole('heading', {
+        name: 'What area should this list cover?',
+      }),
     ).toBeInTheDocument()
+    const stepper = screen.getByRole('progressbar', { name: 'Progress' })
+    expect(stepper).toHaveAttribute('aria-valuenow', '3')
+    expect(stepper).toHaveAttribute('aria-valuemax', '4')
   })
 
   // The whole point of POST /v1/contacts/points. The step used to draw
@@ -359,13 +376,16 @@ describe('CreateListWizard — step navigation', () => {
         },
       }
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(pillForOption('Female'))
     await user.click(
       await screen.findByRole('button', { name: /build your list \(250\)/i }),
     )
+    const draw = await screen.findByRole('button', { name: 'Draw shapes' })
+    await waitFor(() => expect(draw).toBeEnabled())
+    await user.click(draw)
 
     const map = await screen.findByTestId('contact-map-stub')
     expect(map).toHaveAttribute('data-people', '2')
@@ -377,7 +397,7 @@ describe('CreateListWizard — step navigation', () => {
 
   it('advances Serve to the name step as Step 3 of 3, with Back returning through the boundary', async () => {
     setContext({ isWinContext: false, isElectedOfficial: true })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(pillForOption('Female'))
@@ -414,7 +434,7 @@ describe('CreateListWizard — step navigation', () => {
 
   it('keeps the drawn ring when Back returns to the boundary step', async () => {
     setContext({ isWinContext: false, isElectedOfficial: true })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(pillForOption('Female'))
@@ -422,15 +442,12 @@ describe('CreateListWizard — step navigation', () => {
       await screen.findByRole('button', { name: /build your list \(250\)/i }),
     )
     await drawBoundary(user)
-    expect(screen.getByTestId('contact-map-stub')).toHaveAttribute(
-      'data-other-rings',
-      JSON.stringify([BOUNDARY_TAPS]),
-    )
+    expect(screen.getByText('Shape 1')).toBeInTheDocument()
 
     const continueButton = await screen.findByRole('button', {
       name: 'Continue',
     })
-    await vi.waitFor(() => expect(continueButton).toBeEnabled(), {
+    await waitFor(() => expect(continueButton).toBeEnabled(), {
       timeout: 10_000,
     })
     await user.click(continueButton)
@@ -439,19 +456,19 @@ describe('CreateListWizard — step navigation', () => {
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Back' }))
-    expect(screen.getByTestId('contact-map-stub')).toHaveAttribute(
-      'data-other-rings',
-      JSON.stringify([BOUNDARY_TAPS]),
-    )
+    expect(screen.getByText('Shape 1')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Draw another shape' }),
+    ).toBeInTheDocument()
   })
 
   it('advances to the activity step 2 and disables the step-2 CTA until every row has a channel', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Continue' }))
@@ -463,11 +480,11 @@ describe('CreateListWizard — step navigation', () => {
     // 86ajrth65: selecting a channel starts the (now-enabled) count query,
     // which is itself loading/disabled until it settles — wait for that
     // rather than asserting synchronously.
-    await vi.waitFor(() => expect(cta).toBeEnabled(), { timeout: 10_000 })
+    await waitFor(() => expect(cta).toBeEnabled(), { timeout: 10_000 })
   })
 
   it('resets all state when reopened after being cancelled', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const onOpenChange = vi.fn()
     const { rerender } = render(
       <CreateListWizard open onOpenChange={onOpenChange} />,
@@ -493,7 +510,7 @@ describe('CreateListWizard — step navigation', () => {
 
 describe('CreateListWizard — voter-file branch payload assembly', () => {
   it('sends the exact demographic + support-status request body', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     let sentBody: Record<string, unknown> | null = null
     api.mock('POST /v1/voters/voter-file/filter', ({ body }) => {
       sentBody = body as Record<string, unknown>
@@ -519,10 +536,11 @@ describe('CreateListWizard — voter-file branch payload assembly', () => {
     await user.click(
       await screen.findByRole('button', { name: /build your list \(250\)/i }),
     )
+    await skipBoundaryStep(user)
     await user.type(screen.getByLabelText(/list name/i), 'Likely Dem women')
     await clickSaveList(user)
 
-    await vi.waitFor(() => expect(sentBody).not.toBeNull())
+    await waitFor(() => expect(sentBody).not.toBeNull())
     expect(sentBody).toMatchObject({
       name: 'Likely Dem women',
       genderFemale: true,
@@ -531,13 +549,13 @@ describe('CreateListWizard — voter-file branch payload assembly', () => {
     })
     expect(sentBody).not.toHaveProperty('activityConditions')
 
-    await vi.waitFor(() => expect(refreshCustomSegments).toHaveBeenCalled())
-    await vi.waitFor(() => expect(selectList).toHaveBeenCalledWith(101))
+    await waitFor(() => expect(refreshCustomSegments).toHaveBeenCalled())
+    await waitFor(() => expect(selectList).toHaveBeenCalledWith(101))
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
   it('does not persist a voterCount on create', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     let sentBody: Record<string, unknown> | null = null
     api.mock('POST /v1/voters/voter-file/filter', ({ body }) => {
       sentBody = body as Record<string, unknown>
@@ -557,10 +575,11 @@ describe('CreateListWizard — voter-file branch payload assembly', () => {
     await user.click(
       await screen.findByRole('button', { name: /build your list \(250\)/i }),
     )
+    await skipBoundaryStep(user)
     await user.type(screen.getByLabelText(/list name/i), 'Counted list')
     await clickSaveList(user)
 
-    await vi.waitFor(() => expect(sentBody).not.toBeNull())
+    await waitFor(() => expect(sentBody).not.toBeNull())
     expect(sentBody).toMatchObject({ name: 'Counted list' })
     // The stored voterCount was retired — the outreach send count is the
     // authoritative number now, so the wizard never persists a filter count.
@@ -568,7 +587,7 @@ describe('CreateListWizard — voter-file branch payload assembly', () => {
   })
 
   it('keeps the build CTA (and so the whole flow) blocked while the live count never resolves (ENG-10769/86ajrth65)', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     // A count that never settles: pre-86ajrth65, this test reached the name
     // step (the CTA stayed clickable while loading) to prove Save itself
     // gated on the unresolved count — the exact voterCount-omission bug
@@ -593,7 +612,7 @@ describe('CreateListWizard — voter-file branch payload assembly', () => {
     await user.click(pillForOption('Female'))
 
     const cta = await screen.findByRole('button', { name: 'Build your list' })
-    await vi.waitFor(() => expect(cta).toHaveAttribute('data-loading', 'true'))
+    await waitFor(() => expect(cta).toHaveAttribute('data-loading', 'true'))
     expect(cta).toBeDisabled()
 
     // Programmatic activation must not advance either — the guard isn't
@@ -604,7 +623,7 @@ describe('CreateListWizard — voter-file branch payload assembly', () => {
 
   it('hides the Political Party section for an elected official', async () => {
     setContext({ isElectedOfficial: true })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
@@ -620,7 +639,7 @@ describe('CreateListWizard — voter-file branch payload assembly', () => {
   })
 
   it('shows "Clear filters" only once a pill is selected, and clearing resets the payload', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     let sentBody: Record<string, unknown> | null = null
     api.mock('POST /v1/voters/voter-file/filter', ({ body }) => {
       sentBody = body as Record<string, unknown>
@@ -662,10 +681,11 @@ describe('CreateListWizard — voter-file branch payload assembly', () => {
     await user.click(
       await screen.findByRole('button', { name: /build your list \(250\)/i }),
     )
+    await skipBoundaryStep(user)
     await user.type(screen.getByLabelText(/list name/i), 'Cleared list')
     await clickSaveList(user)
 
-    await vi.waitFor(() => expect(sentBody).not.toBeNull())
+    await waitFor(() => expect(sentBody).not.toBeNull())
     expect(sentBody).toMatchObject({
       genderFemale: false,
       partyDemocrat: true,
@@ -680,23 +700,23 @@ describe('CreateListWizard — activity branch payload assembly', () => {
       data: { count: 250 },
     }))
     api.mock('POST /v1/contacts/count', countHandler)
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Continue' }))
 
     // An incomplete condition serializes to activityConditions: [] — the
     // backend would return the unfiltered total and poison the count cache.
-    await new Promise((resolve) => setTimeout(resolve, 800))
+    await act(() => vi.advanceTimersByTimeAsync(800))
     expect(countHandler).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('radio', { name: 'Text' }))
-    await vi.waitFor(() => expect(countHandler).toHaveBeenCalled())
+    await waitFor(() => expect(countHandler).toHaveBeenCalled())
   })
 
   it('sends two stacked conditions in the exact API shape (AC example)', async () => {
@@ -717,13 +737,13 @@ describe('CreateListWizard — activity branch payload assembly', () => {
       sentBody = body as Record<string, unknown>
       return { status: 200, data: { id: 202, name: 'Text + door knock' } }
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Continue' }))
@@ -753,10 +773,11 @@ describe('CreateListWizard — activity branch payload assembly', () => {
     )
     expect(cta).toBeEnabled()
     await user.click(cta)
+    await skipBoundaryStep(user)
     await user.type(screen.getByLabelText(/list name/i), 'Text + door knock')
     await clickSaveList(user)
 
-    await vi.waitFor(() => expect(sentBody).not.toBeNull())
+    await waitFor(() => expect(sentBody).not.toBeNull())
     expect(sentBody).toMatchObject({
       name: 'Text + door knock',
       activityConditions: [
@@ -774,7 +795,7 @@ describe('CreateListWizard — activity branch payload assembly', () => {
 
 describe('CreateListWizard — running total + CTA', () => {
   it('shows the debounced count on the step-2 CTA and in the step-3 count sentence', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
@@ -791,6 +812,7 @@ describe('CreateListWizard — running total + CTA', () => {
     expect(cta).toBeInTheDocument()
 
     await user.click(cta)
+    await skipBoundaryStep(user)
     expect(await screen.findByText(/250 voters match/i)).toBeInTheDocument()
   })
 
@@ -801,7 +823,7 @@ describe('CreateListWizard — running total + CTA', () => {
         message: 'This filter resolves too many people to apply directly',
       },
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
@@ -819,10 +841,11 @@ describe('CreateListWizard — running total + CTA', () => {
     // settled state. Locks in the regression this ticket's isCounting fix
     // closed.
     const cta = await screen.findByRole('button', { name: 'Build your list' })
-    await vi.waitFor(() => expect(cta).toHaveAttribute('data-loading', 'false'))
+    await waitFor(() => expect(cta).toHaveAttribute('data-loading', 'false'))
     expect(cta).toBeEnabled()
 
     await user.click(cta)
+    await skipBoundaryStep(user)
 
     expect(await screen.findByText(/too many people/i)).toBeInTheDocument()
     // The build button must still be usable once named — the cap is
@@ -833,7 +856,7 @@ describe('CreateListWizard — running total + CTA', () => {
     // omits voterCount (the count is a nice-to-have, not a submit-block). The
     // stale seed count can surface the cap message a beat before the debounce
     // settles, so wait for the gate to open rather than reading it synchronously.
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Save list' })).toBeEnabled(),
     )
   })
@@ -841,7 +864,7 @@ describe('CreateListWizard — running total + CTA', () => {
 
 describe('CreateListWizard — ENG-10751 zero-filter build block', () => {
   it('renders a truly disabled build CTA at zero selections that cannot advance to the name step', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
@@ -864,7 +887,7 @@ describe('CreateListWizard — ENG-10751 zero-filter build block', () => {
   })
 
   it('enables on a single selection and disables again after Clear filters', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
@@ -882,7 +905,7 @@ describe('CreateListWizard — ENG-10751 zero-filter build block', () => {
     await user.click(pillForOption('Female'))
     // 86ajrth65: selecting a pill restarts the debounce, so the CTA is
     // loading/disabled again until the count resettles for the new payload.
-    await vi.waitFor(() => expect(cta).toBeEnabled(), { timeout: 10_000 })
+    await waitFor(() => expect(cta).toBeEnabled(), { timeout: 10_000 })
 
     await user.click(screen.getByRole('button', { name: 'Clear filters' }))
     expect(cta).toBeDisabled()
@@ -894,7 +917,7 @@ describe('CreateListWizard — ENG-10751 zero-filter build block', () => {
       data: { count: 118099 },
     }))
     api.mock('POST /v1/contacts/count', countHandler)
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
@@ -904,7 +927,7 @@ describe('CreateListWizard — ENG-10751 zero-filter build block', () => {
     )
     await user.click(screen.getByRole('button', { name: 'Continue' }))
 
-    await vi.waitFor(() => expect(countHandler).toHaveBeenCalled())
+    await waitFor(() => expect(countHandler).toHaveBeenCalled())
     const cta = await screen.findByRole('button', {
       name: /build your list \(118,099\)/i,
     })
@@ -915,7 +938,7 @@ describe('CreateListWizard — ENG-10751 zero-filter build block', () => {
 describe('CreateListWizard — ENG-10781 zero-match build block', () => {
   it('disables the build CTA once a valid selection resolves to zero matches', async () => {
     api.mock('POST /v1/contacts/count', { status: 200, data: { count: 0 } })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
@@ -933,7 +956,7 @@ describe('CreateListWizard — ENG-10781 zero-match build block', () => {
       { name: /build your list \(0\)/i },
       { timeout: 10_000 },
     )
-    await vi.waitFor(() => expect(cta).toBeDisabled(), { timeout: 10_000 })
+    await waitFor(() => expect(cta).toBeDisabled(), { timeout: 10_000 })
 
     // Programmatic activation must not advance either (mirrors the
     // ENG-10751 zero-selection guard directly above).
@@ -950,7 +973,7 @@ describe('CreateListWizard — ENG-10781 zero-match build block', () => {
         data: { count: payload.partyDemocrat ? 42 : 0 },
       }
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
@@ -966,7 +989,7 @@ describe('CreateListWizard — ENG-10781 zero-match build block', () => {
       { name: /build your list \(0\)/i },
       { timeout: 10_000 },
     )
-    await vi.waitFor(() => expect(zeroCta).toBeDisabled(), { timeout: 10_000 })
+    await waitFor(() => expect(zeroCta).toBeDisabled(), { timeout: 10_000 })
 
     await user.click(pillForOption('Democrat'))
 
@@ -975,7 +998,7 @@ describe('CreateListWizard — ENG-10781 zero-match build block', () => {
       { name: /build your list \(42\)/i },
       { timeout: 10_000 },
     )
-    await vi.waitFor(() => expect(matchedCta).toBeEnabled(), {
+    await waitFor(() => expect(matchedCta).toBeEnabled(), {
       timeout: 10_000,
     })
   })
@@ -987,7 +1010,7 @@ describe('CreateListWizard — error handling', () => {
       status: 500,
       data: { message: 'server exploded' },
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const onOpenChange = vi.fn()
 
     render(<CreateListWizard open onOpenChange={onOpenChange} />)
@@ -1003,10 +1026,11 @@ describe('CreateListWizard — error handling', () => {
     await user.click(
       await screen.findByRole('button', { name: /build your list \(250\)/i }),
     )
+    await skipBoundaryStep(user)
     await user.type(screen.getByLabelText(/list name/i), 'Broken list')
     await clickSaveList(user)
 
-    await vi.waitFor(() => expect(errorSnackbar).toHaveBeenCalled())
+    await waitFor(() => expect(errorSnackbar).toHaveBeenCalled())
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
     // Stage Viewed/Completed events fired on the way in (ENG-10767), but a
     // failed create must emit neither the outcome nor the funnel completion.
@@ -1027,7 +1051,7 @@ describe('CreateListWizard — error handling', () => {
       status: 400,
       data: { message: capMessage },
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
@@ -1041,10 +1065,11 @@ describe('CreateListWizard — error handling', () => {
     await user.click(
       await screen.findByRole('button', { name: /build your list \(250\)/i }),
     )
+    await skipBoundaryStep(user)
     await user.type(screen.getByLabelText(/list name/i), 'Too big')
     await clickSaveList(user)
 
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(errorSnackbar).toHaveBeenCalledWith(
         capMessage,
         expect.objectContaining({ autoHideDuration: 6000 }),
@@ -1060,7 +1085,7 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
       status: 200,
       data: { id: 101, name: 'Likely Dem women' },
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
@@ -1081,13 +1106,17 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
     await user.click(
       await screen.findByRole('button', { name: /build your list \(250\)/i }),
     )
+    await skipBoundaryStep(user)
     await user.type(screen.getByLabelText(/list name/i), 'Likely Dem women')
     await clickSaveList(user)
 
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(eventCalls(EVENTS.VoterData.ListCreated)).toHaveLength(1),
     )
     expect(trackEvent).toHaveBeenCalledWith(EVENTS.VoterData.ListCreated, {
+      source: 'crmWizard',
+      branch: 'voterFile',
+      listId: 101,
       variableCount: 3,
       hasParty: true,
     })
@@ -1100,7 +1129,7 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
       sentBody = body as Record<string, unknown>
       return { status: 200, data: { id: 102, name: 'Reachable constituents' } }
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
@@ -1119,17 +1148,22 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
     )
     await clickSaveList(user)
 
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(eventCalls(EVENTS.ConstituentData.ListCreated)).toHaveLength(1),
     )
     expect(trackEvent).toHaveBeenCalledWith(
       EVENTS.ConstituentData.ListCreated,
-      { variableCount: 1 },
+      {
+        source: 'crmWizard',
+        branch: 'voterFile',
+        listId: 102,
+        variableCount: 1,
+      },
     )
     const [, properties] = eventCalls(EVENTS.ConstituentData.ListCreated)[0]!
     expect(properties).not.toHaveProperty('hasParty')
 
-    await vi.waitFor(() => expect(sentBody).not.toBeNull())
+    await waitFor(() => expect(sentBody).not.toBeNull())
     expect(sentBody).toMatchObject({
       name: 'Reachable constituents',
       genderFemale: true,
@@ -1140,14 +1174,14 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
     expect(sentBody).not.toHaveProperty('geoPoly')
   })
 
-  it('sends the drawn boundary as a closed geoPoly on create', async () => {
+  it('sends the drawn boundary as a closed geoPoly, with its names, on create', async () => {
     setContext({ isWinContext: false, isElectedOfficial: true })
     let sentBody: Record<string, unknown> | null = null
     api.mock('POST /v1/voters/voter-file/filter', ({ body }) => {
       sentBody = body as Record<string, unknown>
       return { status: 200, data: { id: 103, name: 'Riverside block' } }
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
     await user.click(pillForOption('Female'))
@@ -1159,15 +1193,57 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
     const continueButton = await screen.findByRole('button', {
       name: 'Continue',
     })
-    await vi.waitFor(() => expect(continueButton).toBeEnabled(), {
+    await waitFor(() => expect(continueButton).toBeEnabled(), {
       timeout: 10_000,
     })
     await user.click(continueButton)
     await user.type(screen.getByLabelText(/list name/i), 'Riverside block')
     await clickSaveList(user)
 
-    await vi.waitFor(() => expect(sentBody).not.toBeNull())
+    await waitFor(() => expect(sentBody).not.toBeNull())
     expect(sentBody).toMatchObject({
+      geoPoly: {
+        type: 'Polygon',
+        coordinates: [[...BOUNDARY_TAPS, BOUNDARY_TAPS[0]]],
+      },
+      geoPolyLabels: [{ name: 'Shape 1', color: '#2563eb' }],
+    })
+  })
+
+  it('sends a candidate’s drawn boundary on create too', async () => {
+    let sentBody: Record<string, unknown> | null = null
+    api.mock('POST /v1/voters/voter-file/filter', ({ body }) => {
+      sentBody = body as Record<string, unknown>
+      return { status: 200, data: { id: 104, name: 'Riverside voters' } }
+    })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+
+    render(<CreateListWizard open onOpenChange={vi.fn()} />)
+    await user.click(
+      screen.getByRole('radio', {
+        name: /build a list using voter demographics and data/i,
+      }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await user.click(pillForOption('Female'))
+    await user.click(
+      await screen.findByRole('button', { name: /build your list \(250\)/i }),
+    )
+    await drawBoundary(user)
+
+    const continueButton = await screen.findByRole('button', {
+      name: 'Continue',
+    })
+    await waitFor(() => expect(continueButton).toBeEnabled(), {
+      timeout: 10_000,
+    })
+    await user.click(continueButton)
+    await user.type(screen.getByLabelText(/list name/i), 'Riverside voters')
+    await clickSaveList(user)
+
+    await waitFor(() => expect(sentBody).not.toBeNull())
+    expect(sentBody).toMatchObject({
+      genderFemale: true,
       geoPoly: {
         type: 'Polygon',
         coordinates: [[...BOUNDARY_TAPS, BOUNDARY_TAPS[0]]],
@@ -1177,7 +1253,7 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
 
   it('shows the polygon count on the name step once a boundary is drawn', async () => {
     setContext({ isWinContext: false, isElectedOfficial: true })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
     await user.click(pillForOption('Female'))
@@ -1189,7 +1265,7 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
     const continueButton = await screen.findByRole('button', {
       name: 'Continue',
     })
-    await vi.waitFor(() => expect(continueButton).toBeEnabled(), {
+    await waitFor(() => expect(continueButton).toBeEnabled(), {
       timeout: 10_000,
     })
     await user.click(continueButton)
@@ -1208,7 +1284,7 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
       status: 200,
       data: { count: 0, audienceEmpty: false },
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
     await user.click(pillForOption('Female'))
@@ -1218,7 +1294,7 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
     await drawBoundary(user)
 
     expect(await screen.findByText(/no constituents here/i)).toBeInTheDocument()
-    await vi.waitFor(
+    await waitFor(
       () =>
         expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled(),
       { timeout: 10_000 },
@@ -1239,7 +1315,7 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
           'boundary or narrow the list.',
       },
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
     await user.click(pillForOption('Female'))
@@ -1251,7 +1327,7 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
     expect(
       await screen.findByText(/too many people to count/i),
     ).toBeInTheDocument()
-    await vi.waitFor(
+    await waitFor(
       () =>
         expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled(),
       { timeout: 10_000 },
@@ -1264,7 +1340,7 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
       status: 200,
       data: { count: 0, audienceEmpty: true },
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
     await user.click(pillForOption('Female'))
@@ -1296,13 +1372,13 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
       status: 200,
       data: { id: 202, name: 'Texted GOTV blast' },
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Continue' }))
@@ -1320,16 +1396,23 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
         { timeout: 10_000 },
       ),
     )
+    await skipBoundaryStep(user)
     await user.type(screen.getByLabelText(/list name/i), 'Texted GOTV blast')
     await clickSaveList(user)
 
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(eventCalls(EVENTS.VoterData.ActivityListCreated)).toHaveLength(1),
     )
     expect(trackEvent).toHaveBeenCalledWith(
       EVENTS.VoterData.ActivityListCreated,
       { sourceCampaign: 'GOTV blast', actionFilter: ['no_response'] },
     )
+    // An activity list is a saved list too, so it counts in List Created.
+    expect(trackEvent).toHaveBeenCalledWith(EVENTS.VoterData.ListCreated, {
+      source: 'crmWizard',
+      branch: 'activity',
+      listId: 202,
+    })
   })
 
   it('joins sourceCampaign and dedupes actionFilter across two stacked conditions', async () => {
@@ -1349,13 +1432,13 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
       status: 200,
       data: { id: 203, name: 'Text + door knock' },
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
       screen.getByRole('radio', {
-        name: /build a list from previous campaign activity/i,
+        name: /build a list from past outreach/i,
       }),
     )
     await user.click(screen.getByRole('button', { name: 'Continue' }))
@@ -1383,10 +1466,11 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
         { timeout: 10_000 },
       ),
     )
+    await skipBoundaryStep(user)
     await user.type(screen.getByLabelText(/list name/i), 'Text + door knock')
     await clickSaveList(user)
 
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(eventCalls(EVENTS.VoterData.ActivityListCreated)).toHaveLength(1),
     )
     expect(trackEvent).toHaveBeenCalledWith(
@@ -1399,7 +1483,7 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
   })
 
   it('never fires outcome analytics on wizard abandon (closed via X before completing)', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
@@ -1419,10 +1503,10 @@ describe('CreateListWizard — ENG-10709 List Created / Activity List Created an
 
 describe('CreateListWizard — ENG-10767 stage Viewed/Completed funnel', () => {
   it('fires Method Viewed on open, Method Completed + Conditions Viewed on advance (Win)', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(eventCalls(EVENTS.Contacts.ListWizard.MethodViewed)).toHaveLength(
         1,
       ),
@@ -1447,7 +1531,7 @@ describe('CreateListWizard — ENG-10767 stage Viewed/Completed funnel', () => {
       EVENTS.Contacts.ListWizard.MethodCompleted,
       { context: 'win', branch: 'voterFile' },
     )
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(
         eventCalls(EVENTS.Contacts.ListWizard.ConditionsViewed),
       ).toHaveLength(1),
@@ -1459,7 +1543,7 @@ describe('CreateListWizard — ENG-10767 stage Viewed/Completed funnel', () => {
   })
 
   it('re-fires the stage Viewed when navigating Back into an already-visited stage', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
@@ -1470,19 +1554,19 @@ describe('CreateListWizard — ENG-10767 stage Viewed/Completed funnel', () => {
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     await user.click(screen.getByRole('button', { name: 'Back' }))
 
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(eventCalls(EVENTS.Contacts.ListWizard.MethodViewed)).toHaveLength(
         2,
       ),
     )
   })
 
-  it('fires the Conditions Completed on advance to name, and Name Completed alongside List Created on save', async () => {
+  it('fires Conditions and Boundary Completed on the way to name, and Name Completed alongside List Created on save', async () => {
     api.mock('POST /v1/voters/voter-file/filter', {
       status: 200,
       data: { id: 101, name: 'Funnel list' },
     })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
     await user.click(
@@ -1501,14 +1585,25 @@ describe('CreateListWizard — ENG-10767 stage Viewed/Completed funnel', () => {
       EVENTS.Contacts.ListWizard.ConditionsCompleted,
       { context: 'win', branch: 'voterFile' },
     )
-    await vi.waitFor(() =>
+    await waitFor(() =>
+      expect(
+        eventCalls(EVENTS.Contacts.ListWizard.BoundaryViewed),
+      ).toHaveLength(1),
+    )
+
+    await skipBoundaryStep(user)
+    expect(trackEvent).toHaveBeenCalledWith(
+      EVENTS.Contacts.ListWizard.BoundaryCompleted,
+      { context: 'win', branch: 'voterFile', hasBoundary: false },
+    )
+    await waitFor(() =>
       expect(eventCalls(EVENTS.Contacts.ListWizard.NameViewed)).toHaveLength(1),
     )
 
     await user.type(screen.getByLabelText(/list name/i), 'Funnel list')
     await clickSaveList(user)
 
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(eventCalls(EVENTS.Contacts.ListWizard.NameCompleted)).toHaveLength(
         1,
       ),
@@ -1526,7 +1621,7 @@ describe('CreateListWizard — ENG-10767 stage Viewed/Completed funnel', () => {
     const { rerender } = render(
       <CreateListWizard open onOpenChange={onOpenChange} />,
     )
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(eventCalls(EVENTS.Contacts.ListWizard.MethodViewed)).toHaveLength(
         1,
       ),
@@ -1535,7 +1630,7 @@ describe('CreateListWizard — ENG-10767 stage Viewed/Completed funnel', () => {
     rerender(<CreateListWizard open={false} onOpenChange={onOpenChange} />)
     rerender(<CreateListWizard open onOpenChange={onOpenChange} />)
 
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(eventCalls(EVENTS.Contacts.ListWizard.MethodViewed)).toHaveLength(
         2,
       ),
@@ -1546,7 +1641,7 @@ describe('CreateListWizard — ENG-10767 stage Viewed/Completed funnel', () => {
     setContext({ isWinContext: false, isElectedOfficial: true })
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
 
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(
         eventCalls(EVENTS.Contacts.ListWizard.ConditionsViewed),
       ).toHaveLength(1),
@@ -1561,7 +1656,7 @@ describe('CreateListWizard — ENG-10767 stage Viewed/Completed funnel', () => {
 
 describe('CreateListWizard — dismissed mid-mutation (vaul swipe-close path)', () => {
   it('still completes onSuccess exactly once when the drawer closes while the create is in flight', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const onOpenChange = vi.fn()
 
     let resolveCreate: (data: { id: number; name: string }) => void
@@ -1589,6 +1684,7 @@ describe('CreateListWizard — dismissed mid-mutation (vaul swipe-close path)', 
     await user.click(
       await screen.findByRole('button', { name: /build your list \(250\)/i }),
     )
+    await skipBoundaryStep(user)
     await user.type(screen.getByLabelText(/list name/i), 'Mid-mutation list')
     await clickSaveList(user)
 
@@ -1606,14 +1702,17 @@ describe('CreateListWizard — dismissed mid-mutation (vaul swipe-close path)', 
     // The create DID happen server-side — onSuccess must still run exactly
     // once: the analytics event, the navigation, and the success snackbar
     // all fire despite the drawer no longer being visible.
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(eventCalls(EVENTS.VoterData.ListCreated)).toHaveLength(1),
     )
     expect(trackEvent).toHaveBeenCalledWith(EVENTS.VoterData.ListCreated, {
+      source: 'crmWizard',
+      branch: 'voterFile',
+      listId: 555,
       variableCount: 1,
       hasParty: false,
     })
-    await vi.waitFor(() => expect(selectList).toHaveBeenCalledWith(555))
+    await waitFor(() => expect(selectList).toHaveBeenCalledWith(555))
     expect(selectList).toHaveBeenCalledTimes(1)
     expect(successSnackbar).toHaveBeenCalledTimes(1)
   })
@@ -1642,12 +1741,12 @@ describe('CreateListWizard — district gating', () => {
       return { status: 200, data: { count: 250 } }
     })
     setContext({ voterDataUnavailable: false })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
     await openVoterFileStep(user)
 
-    await vi.waitFor(() => expect(onCount).toHaveBeenCalled(), {
+    await waitFor(() => expect(onCount).toHaveBeenCalled(), {
       timeout: 3000,
     })
   })
@@ -1661,11 +1760,11 @@ describe('CreateListWizard — district gating', () => {
       return { status: 200, data: { count: 250 } }
     })
     setContext({ voterDataUnavailable: true })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
 
     render(<CreateListWizard open onOpenChange={vi.fn()} />)
     await openVoterFileStep(user)
-    await new Promise((resolve) => setTimeout(resolve, 900))
+    await act(() => vi.advanceTimersByTimeAsync(900))
 
     expect(onCount).not.toHaveBeenCalled()
   })

@@ -2,12 +2,13 @@ import { forwardRef, Module } from '@nestjs/common'
 import { ClerkModule } from '@/vendors/clerk/clerk.module'
 import { ContactInteractionModule } from '@/contactInteraction/contactInteraction.module'
 import { ContactsModule } from '@/contacts/contacts.module'
-import { CronModule } from '@/cron/cron.module'
 import { ElectedOfficeModule } from '@/electedOffice/electedOffice.module'
 import { OrganizationsModule } from '@/organizations/organizations.module'
 import { GeoapifyModule } from '@/vendors/geoapify/geoapify.module'
 import { PeopleQueryModule } from '@/peopleDb/peopleQuery.module'
+import { PrioritiesModule } from '@/priorities/priorities.module'
 import { DoorKnockingController } from './doorKnocking.controller'
+import { DoorKnockingCampaignResultsService } from './services/doorKnockingCampaignResults.service'
 import { DoorKnockingActivityService } from './services/doorKnockingActivity.service'
 import { DoorKnockingTurfService } from './services/doorKnockingTurf.service'
 import { DoorKnockingCreateService } from './services/doorKnockingCreate.service'
@@ -32,16 +33,19 @@ import { DoorKnockingPreviewService } from './services/doorKnockingPreview.servi
     forwardRef(() => ContactsModule),
     // The canvassing-totals sweep's daily claim, so two ECS replicas firing
     // the same @Cron emit one rollup per org rather than two.
-    CronModule,
     // For the serve/turfs sibling's @UseElectedOffice() guard.
     ElectedOfficeModule,
     OrganizationsModule,
     GeoapifyModule,
     PeopleQueryModule,
+    // For PriorityStatusService: a walk built from a priority's check puts
+    // that check out.
+    forwardRef(() => PrioritiesModule),
   ],
   controllers: [DoorKnockingController],
   providers: [
     DoorKnockingActivityService,
+    DoorKnockingCampaignResultsService,
     DoorKnockingTurfService,
     DoorKnockingTurfCountsService,
     DoorKnockingCreateService,
@@ -57,7 +61,8 @@ import { DoorKnockingPreviewService } from './services/doorKnockingPreview.servi
   ],
   // The rail's counts aggregate, exported so the outreach detail read can
   // report doors/people/logged for a nativeDoorKnocking envelope off the same
-  // computation rather than a second one of its own (ADR 0010).
+  // computation rather than a second one of its own, so one quantity has one
+  // number.
   exports: [DoorKnockingTurfCountsService],
 })
 export class DoorKnockingModule {}

@@ -1,3 +1,4 @@
+import type { OutreachDetail } from '@goodparty_org/contracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
@@ -49,6 +50,8 @@ const baseProps = {
   onFiltersChange: vi.fn(),
   precincts: [],
   onPrecinctsChange: vi.fn(),
+  votedStatus: [],
+  onVotedStatusChange: vi.fn(),
   precinctOptions: {
     options: [],
     truncated: false,
@@ -58,6 +61,7 @@ const baseProps = {
   },
   onStepChange: vi.fn(),
   onClose: vi.fn(),
+  source: 'outreach_page' as const,
   districtBounds: null as [[number, number], [number, number]] | null,
   districtHouseholds: 1500,
   savedLists: [],
@@ -114,6 +118,8 @@ const savedTurf = {
   loggedCount: 0,
   knockedDoorCount: 0,
   routeSeconds: 1860,
+  priorityId: null,
+  purpose: null,
   completed: false,
   archivedAt: null,
   createdAt: new Date('2026-08-20T00:00:00Z'),
@@ -240,6 +246,117 @@ describe('CreateListFlow — a recommendation carried in on ?recommended=', () =
     const card = await screen.findByTestId('recommended-list-card')
     expect(card).toHaveTextContent('Voters you have not met')
     await waitFor(() => expect(card).toHaveAttribute('aria-pressed', 'true'))
+  })
+
+  // Arriving with a list is not the candidate's own work: Exit straight away
+  // keeps no draft and asks nothing, and once they act it is kept.
+  it('keeps no draft when the candidate leaves before acting', async () => {
+    api.mock('GET /v1/campaigns/mine/recommended-lists', ({ query }) => ({
+      status: 200,
+      data: query.variant === 'introNeverIded' ? [RECOMMENDATION] : [],
+    }))
+    const drafts: unknown[] = []
+    api.mock('POST /v1/outreach/drafts', ({ body }) => {
+      drafts.push(body)
+      return {
+        status: 200,
+        data: {
+          id: 61,
+          name: 'Door knocking',
+          status: 'draft',
+        } as OutreachDetail,
+      }
+    })
+    const onClose = vi.fn()
+    renderCarried({
+      savesDrafts: true,
+      onClose,
+      preselectedRecommendedVariant: 'introNeverIded',
+    })
+    const card = await screen.findByTestId('recommended-list-card')
+    await waitFor(() => expect(card).toHaveAttribute('aria-pressed', 'true'))
+
+    fireEvent.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(drafts).toHaveLength(0)
+    expect(screen.queryByText('Discard changes?')).not.toBeInTheDocument()
+  })
+
+  it('still keeps nothing when the page moves the flow on before the candidate acts', async () => {
+    const drafts: unknown[] = []
+    api.mock('GET /v1/campaigns/mine/recommended-lists', ({ query }) => ({
+      status: 200,
+      data: query.variant === 'introNeverIded' ? [RECOMMENDATION] : [],
+    }))
+    api.mock('POST /v1/outreach/drafts', ({ body }) => {
+      drafts.push(body)
+      return {
+        status: 200,
+        data: {
+          id: 61,
+          name: 'Door knocking',
+          status: 'draft',
+        } as OutreachDetail,
+      }
+    })
+    const onClose = vi.fn()
+    const props = {
+      savesDrafts: true,
+      onClose,
+      preselectedRecommendedVariant: 'introNeverIded' as const,
+    }
+    const { rerender } = renderCarried(props)
+    await screen.findByTestId('recommended-list-card')
+    rerender(<CreateListFlow {...baseProps} {...props} step="points" />)
+
+    fireEvent.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(drafts).toHaveLength(0)
+    expect(screen.queryByText('Discard changes?')).not.toBeInTheDocument()
+  })
+
+  it('keeps nothing once the page has spent the carried variant', async () => {
+    const drafts: unknown[] = []
+    api.mock('GET /v1/campaigns/mine/recommended-lists', ({ query }) => ({
+      status: 200,
+      data: query.variant === 'introNeverIded' ? [RECOMMENDATION] : [],
+    }))
+    api.mock('POST /v1/outreach/drafts', ({ body }) => {
+      drafts.push(body)
+      return {
+        status: 200,
+        data: {
+          id: 62,
+          name: 'Door knocking',
+          status: 'draft',
+        } as OutreachDetail,
+      }
+    })
+    const onClose = vi.fn()
+    const props = {
+      savesDrafts: true,
+      onClose,
+      preselectedRecommendedVariant: 'introNeverIded' as const,
+    }
+    const { rerender } = renderCarried(props)
+    await screen.findByTestId('recommended-list-card')
+    // The page drops the variant once it is applied.
+    rerender(
+      <CreateListFlow
+        {...baseProps}
+        step="filters"
+        {...props}
+        preselectedRecommendedVariant={undefined}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(drafts).toHaveLength(0)
+    expect(screen.queryByText('Discard changes?')).not.toBeInTheDocument()
   })
 
   // `existingFilterId` names a saved list the picker has to hold before it
@@ -463,7 +580,7 @@ describe('CreateListFlow — recommended lists', () => {
         step="name"
       />,
     )
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Tuesday evening' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -475,7 +592,7 @@ describe('CreateListFlow — recommended lists', () => {
         step="draw"
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() => expect(filterCalls).toHaveLength(1))
     expect(filterCalls[0]).toMatchObject({
@@ -558,14 +675,14 @@ describe('CreateListFlow — recommended lists', () => {
     rerender(
       <CreateListFlow {...baseProps} savedLists={savedLists} step="name" />,
     )
-    fireEvent.change(screen.getByLabelText('Campaign name'), {
+    fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Tuesday evening' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     rerender(
       <CreateListFlow {...baseProps} savedLists={savedLists} step="draw" />,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Create campaign' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create outreach' }))
 
     await waitFor(() => expect(turfBody).not.toBeNull())
     expect(filterCalls).toHaveLength(0)

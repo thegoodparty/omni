@@ -1,3 +1,10 @@
+// Why a candidate set a task aside. later keeps it from being the next task
+// for a few days; notForMe keeps it out until they bring it back.
+enum TrackerTaskSkipReason {
+  later
+  notForMe
+}
+
 // Campaign Tracker (ENG-10406) tasks. Schema mirrors CampaignTask plus `phase`
 // so the completion / CTA / digest / materialization logic is reused as-is; a
 // separate table keeps the new tracker isolated from existing users' tasks.
@@ -19,6 +26,16 @@ model CampaignTrackerTask {
   completed           Boolean                @default(false)
   // preLaunch | launch | active | gotv — drives the 4-phase UI grouping.
   phase               String?
+  skipReason          TrackerTaskSkipReason? @map("skip_reason")
+  skippedAt           DateTime?              @map("skipped_at")
+  snoozedUntil        DateTime?              @map("snoozed_until")
+  // Set when the candidate picks the task's date themselves. From then on the
+  // date is theirs: the timeline alignment on read leaves it alone.
+  rescheduledAt       DateTime?              @map("rescheduled_at")
+  // The run that generated this row, on either engine. Null on the static and
+  // outreach rows, and on every generation written before this column existed.
+  // A run appends at most once, which is what makes a retry a no-op.
+  sourceRunId         String?                @map("source_run_id")
   campaign            Campaign               @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   campaignId          Int                    @map("campaign_id")
   updateHistory       CampaignUpdateHistory? @relation(fields: [updateHistoryId], references: [id], onDelete: SetNull)
@@ -26,6 +43,7 @@ model CampaignTrackerTask {
 
   @@index([campaignId])
   @@index([campaignId, completed])
+  @@index([campaignId, sourceRunId])
   @@index([date])
   @@map("campaign_tracker_tasks")
 }

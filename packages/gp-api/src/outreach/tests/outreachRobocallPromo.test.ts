@@ -7,7 +7,6 @@ import { useTestService } from '@/test-service'
 import { StripeService } from '@/vendors/stripe/services/stripe.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
-import { HubspotSingleSendService } from '@/crm/hubspotSingleSend.service'
 import { OutreachRobocallService } from '@/outreach/services/outreachRobocall.service'
 import { OutreachRobocallHoldService } from '@/outreach/services/outreachRobocallHold.service'
 import { OutreachRobocallPromoService } from '@/outreach/services/outreachRobocallPromo.service'
@@ -107,10 +106,6 @@ beforeEach(async () => {
     .spyOn(service.app.get(AnalyticsService), 'track')
     .mockResolvedValue(undefined as never)
   vi.spyOn(
-    service.app.get(HubspotSingleSendService),
-    'sendSingleSend',
-  ).mockResolvedValue(undefined as never)
-  vi.spyOn(
     service.app.get(OutreachNotificationService),
     'notifyRobocallScheduled',
   ).mockResolvedValue(undefined)
@@ -129,7 +124,6 @@ beforeEach(async () => {
       isPro: true,
       details: { state: 'TX', city: 'Georgetown', zip: '78634' },
       data: {},
-      aiContent: {},
     },
   })
   const filter = await service.prisma.voterFileFilter.create({

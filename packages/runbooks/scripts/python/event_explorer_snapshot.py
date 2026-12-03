@@ -1,17 +1,17 @@
 """Build the analytics-event explorer's data file: everything the page renders, in one JSON.
 
 Joins, all in one pass:
-  - event_state_assembler.assemble() — the same rows the event-state sheet gets, so the
-    page and the sheet cannot disagree, and no Google credential is involved
+  - event_state_assembler.assemble()
   - accepted rows of event_anchors.json (where_it_fires / url, where Govern has none)
   - monitored_events.yaml behaviors + derived coverage (the questions layer)
   - area rollup derived from the event display-name prefix
+  - journey stage per event, from journey_stages.yaml
   - optional 9-week series per event from Databricks (--series)
 
 Runs in the analytics-governance workflow, which commits the result, and by hand:
 
   uv run event_explorer_snapshot.py --series \
-    -o ../../../prototypes/app/p/analytics-event-explorer/data/event-explorer.json
+    -o ../../surfaces/event-explorer/data/event-explorer.json
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from pathlib import Path
 
+import yaml
+
 PY = Path(__file__).resolve().parent
 sys.path.insert(0, str(PY))
 
@@ -31,8 +33,11 @@ import analytics_event_health as aeh          # noqa: E402
 import behavior_coverage as bcov              # noqa: E402
 import behavior_registry as brg               # noqa: E402
 import event_state_assembler as esa           # noqa: E402
+import journey_stages                         # noqa: E402
+import sem_anchors                            # noqa: E402
 
 ANCHORS = PY / "instrumentation_data" / "event_anchors.json"
+CODE_SOURCES = PY / "code_sources.yaml"
 
 PROVENANCE_COLS = (
     "instrumented_pr", "instrumented_date", "instrumented_author_email",
@@ -78,13 +83,6 @@ _WIN_REPORT = {
 # event display name -> the columns and reports that consume it. No column entries
 # until the data dictionary names its source events (DATA-2473).
 USED_BY: dict[str, list[dict]] = {name: [_WIN_REPORT] for name in REPORT_CONSUMERS}
-
-# The Analytics Questions ClickUp form. It takes a measurement question ("can we tell
-# whether users do X"), not an instrumentation request, which is why the page has no
-# "request an event" exit: nobody arrives wanting an event. A filed question enters the
-# registry through question_intake.py and comes back as a tracked question on this page.
-REQUEST_FORM_URL = "https://goodparty.clickup.com/90132012119/v/fm/2ky4jq2q-134133"
-
 
 def _cell(value):
     """The sheet stringified everything on the way out; the assembler hands back real
@@ -136,7 +134,46 @@ def load_accepted_anchors() -> dict[str, dict]:
     return {k: v for k, v in state.items() if v.get("disposition") == "accepted"}
 
 
-def build_events(rows: list[dict], anchors: dict, series: dict) -> list[dict]:
+def okr_legs(sem: dict) -> dict[str, list[dict]]:
+    """event_type -> every governed metric it feeds, from the semantic layer's legs.
+
+    Keyed on the leg's plain event name, not its series key. The assembler's `okr`
+    column serves the dormancy watch, so it drops historical legs, keys a qualified leg
+    as `Event[excluding method=manual]` (which matches no event) and keeps one metric
+    per event. That is right for an alarm and wrong for "does this feed an OKR": it
+    left Campaign Completed, which feeds two metrics, with none.
+    """
+    out: dict[str, list[dict]] = collections.defaultdict(list)
+    for metric, legs in sem.items():
+        for leg in legs:
+            quals = [f"on {leg.path}"] if leg.path else []
+            quals += [f"excluding {prop}={', '.join(vals)}" for prop, vals in leg.excluding]
+            out[leg.event].append({
+                "metric": metric,
+                "qualifier": "; ".join(quals),
+                "historical": not leg.watched,
+            })
+    return dict(out)
+
+
+def load_code_sources(path: Path = CODE_SOURCES) -> list[dict]:
+    return yaml.safe_load(Path(path).read_text())["sources"]
+
+
+def code_source(event_type: str, sources: list[dict]) -> dict | None:
+    """Where an event's code lives when it is not omni, from code_sources.yaml."""
+    for s in sources:
+        if event_type in (s.get("events") or []) or any(
+                event_type.startswith(p) for p in s.get("prefixes") or []):
+            return {"label": s["label"], "kind": s["kind"]}
+    return None
+
+
+def build_events(rows: list[dict], anchors: dict, series: dict,
+                 okr: dict[str, list[dict]] | None = None,
+                 sources: list[dict] | None = None) -> list[dict]:
+    okr = okr or {}
+    sources = load_code_sources() if sources is None else sources
     out = []
     for r in rows:
         name = r["event"]
@@ -165,19 +202,20 @@ def build_events(rows: list[dict], anchors: dict, series: dict) -> list[dict]:
             "series": series.get(r["event_type"], []),
             "tags": tags,
             "okr": r["okr"],
+            "okr_metrics": okr.get(r["event_type"], []),
             "supersession": r["supersession"],
             "declared_intent": r["declared_intent"],
             "watchlist_status": r["watchlist_status"],
             "questions": [q for q in r["questions"].split("; ") if q],
             "used_by": USED_BY.get(name, []),
             "provenance": {c: r[c] for c in PROVENANCE_COLS},
+            "code_source": code_source(r["event_type"], sources),
         })
     return out
 
 
 def build_questions(by_type: dict[str, dict]) -> list[dict]:
-    """One entry per behavior, keeping the human surface labels and the caveat that
-    the sheet's questions tab drops. The headline is the readable half of that caveat;
+    """One entry per behavior, keeping the human surface labels and the caveat. The headline is the readable half of that caveat;
     the prose stays, one click down, for whoever has to write the query."""
     behaviors = brg.load_validated_behaviors(aeh.WATCHLIST)
     out = []
@@ -189,6 +227,7 @@ def build_questions(by_type: dict[str, dict]) -> list[dict]:
             "also_answers": [str(a) for a in (b.get("answers") or [])],
             "coverage": st["coverage"],
             "product": b.get("product", ""),
+            "stages": list(b.get("stages") or []),
             "asked_by": b.get("asked_by", ""),
             "headline": b.get("headline", ""),
             "caveats": b.get("caveats", ""),
@@ -220,9 +259,11 @@ def fetch_series() -> tuple[list[str], dict[str, list[int]]]:
     sparkline exists to show. Densify against the full week axis."""
     from datetime import timedelta
 
-    from databricks_query import execute_query
+    # The monitor's OAuth client, not the PAT one: CI holds only the service principal,
+    # so the PAT client failed every scheduled run and the page silently stayed stale.
+    import databricks_oauth as dbc
 
-    rows = aeh.fetch_weekly(execute_query)
+    rows = aeh.fetch_weekly(dbc.run_query)
     monday = date.today() - timedelta(days=date.today().weekday())
     raw = aeh.weekly_series(rows, monday)
     weeks = sorted({w for pairs in raw.values() for w, _ in pairs})
@@ -262,20 +303,27 @@ def main() -> int:
             print(f"  SERIES FAILED: {exc}", file=sys.stderr, flush=True)
             return 1
 
-    events = build_events(rows, anchors, series)
+    sem, problems = sem_anchors.load_anchors()
+    for problem in problems:
+        print(f"  OKR legs: {problem}", file=sys.stderr, flush=True)
+    events = build_events(rows, anchors, series, okr_legs(sem))
     by_type = {e["event_type"]: {"status": e["status"]} for e in events}
     questions = build_questions(by_type)
     areas = build_areas(events)
+    staged, stage_defs = journey_stages.assign(events)
+    for e in events:
+        e["stages"] = staged[e["event_type"]]
 
     doc = {
         "refreshed_at": meta.get("refreshed_at", ""),
         "generated_at": date.today().isoformat(),
         "source": "assembled event state + accepted anchors + question registry",
         "series_weeks": weeks,
-        "request_form_url": REQUEST_FORM_URL,
         "events": events,
         "questions": questions,
         "areas": areas,
+        "stages": stage_defs,
+        "okr_labels": sem_anchors.load_metric_labels(),
     }
     Path(args.out).write_text(json.dumps(doc, indent=1))
     kb = Path(args.out).stat().st_size / 1024
@@ -287,6 +335,7 @@ def main() -> int:
           str(dict(collections.Counter(q['coverage'] for q in questions))))
     print(f"  areas     {len(areas)}")
     print(f"  series    {'yes' if series else 'no'}")
+    print(f"  okr       {sum(1 for e in events if e['okr_metrics'])} events feed a governed metric")
     return 0
 
 

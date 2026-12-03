@@ -22,6 +22,8 @@ cp .env.example .env
   - `http://dev.goodparty.org` (test against the dev app)
   - ...etc
 
+- Every PR preview is behind Vercel Authentication. To test against one, set `VERCEL_AUTOMATION_BYPASS_SECRET` in `.env` (gp-ui project, Settings > Deployment Protection > Protection Bypass for Automation). Leave it unset for `localhost` and `dev.goodparty.org`, which is exempt.
+
 - Reach out to other engineers (or in `#devs-only`) for any secret values that are needed in `.env`.
 
 - Some tests require you to be authenticated to the AWS CLI (e.g. via `aws sso login --profile gp-engineer`).
@@ -47,7 +49,7 @@ Tests that need an authenticated user call `authenticateTestUser(page)` from `te
 
 By default, a single user is cached and shared across tests in a worker. Pass `{ isolated: true }` to create a dedicated user for a test.
 
-Test users are not cleaned up per-run. A scheduled job on gp-api (`UsersService.deleteTestUsers`, every 6h) removes any `@test.goodparty.org` user older than 3 hours from both the DB and Clerk, so every e2e run leaves a short-lived footprint that the next scheduled sweep clears.
+Test users are not cleaned up per-run. A scheduled job on gp-api (`UsersService.deleteTestUsers`, hourly) removes any `@test.goodparty.org` user older than 3 hours from both the DB and Clerk, so every e2e run leaves a short-lived footprint that the next scheduled sweep clears.
 
 ```typescript
 import { authenticateTestUser } from '../utils/api-registration'

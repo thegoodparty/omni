@@ -1,6 +1,15 @@
 import { useState } from 'react'
-import { Button, LockIcon, ProBadge, Skeleton } from '@styleguide'
-import type { RecommendedList } from '@goodparty_org/contracts'
+import { Button, Skeleton } from '@styleguide'
+import { ProLockedLockup } from 'app/dashboard/shared/plan/ProLockedLockup'
+import {
+  ROBOCALL_FREE_OFFER_VARIANT,
+  type RecommendedList,
+} from '@goodparty_org/contracts'
+import {
+  FREE_OFFER_SECTION_TITLE,
+  freeOfferAudienceNote,
+} from 'app/dashboard/shared/robocallFreeOffer/freeOfferCopy'
+import { useRobocallFreeOffer } from 'app/dashboard/shared/robocallFreeOffer/useRobocallFreeOffer'
 import { useContactsTable } from '../ContactsTableProvider'
 import { useShowContactProModal } from '../ContactProModal'
 import RecommendedVoterListCard from './RecommendedVoterListCard'
@@ -29,8 +38,19 @@ export default function RecommendedListsSection() {
   const { recommendations, isLoading, isError } = useRecommendedLists(
     isWin && canUseProFeatures && !voterDataUnavailable,
   )
+  const { offer } = useRobocallFreeOffer()
 
   if (!isWin) return null
+
+  const freeOffer = offer
+    ? (recommendations.find(
+        (recommendation) =>
+          recommendation.variant === ROBOCALL_FREE_OFFER_VARIANT,
+      ) ?? null)
+    : null
+  const otherRecommendations = recommendations.filter(
+    (recommendation) => recommendation.variant !== ROBOCALL_FREE_OFFER_VARIANT,
+  )
 
   // A recommendation the candidate has already saved opens that list's own
   // sheet, history included; one that exists nowhere yet gets the
@@ -45,15 +65,7 @@ export default function RecommendedListsSection() {
 
   const body = !canUseProFeatures ? (
     <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-border bg-card px-4 py-6">
-      <div className="flex items-center gap-2">
-        <ProBadge />
-        <span
-          aria-label="Locked"
-          className="inline-flex size-6 items-center justify-center rounded-full bg-primary-light text-muted-foreground"
-        >
-          <LockIcon className="size-3.5" />
-        </span>
-      </div>
+      <ProLockedLockup />
       <p className="text-sm text-muted-foreground">
         Recommended voter lists are a Pro feature. Upgrade to see who to reach
         and why.
@@ -75,9 +87,9 @@ export default function RecommendedListsSection() {
     <p className="text-sm text-destructive">
       We couldn&apos;t load recommendations right now.
     </p>
-  ) : recommendations.length === 0 ? null : (
+  ) : otherRecommendations.length === 0 ? null : (
     <div className="flex flex-col gap-3">
-      {recommendations.map((recommendation) => (
+      {otherRecommendations.map((recommendation) => (
         <RecommendedVoterListCard
           key={recommendation.variant}
           recommendation={recommendation}
@@ -87,21 +99,50 @@ export default function RecommendedListsSection() {
     </div>
   )
 
-  if (body === null) return null
+  if (body === null && !freeOffer) return null
 
   return (
-    <section className="flex flex-col gap-4">
-      <div>
-        <h2 className="text-lg font-semibold">Recommended voter lists</h2>
-        <p className="text-sm text-muted-foreground">
-          Voter lists in your district who are likely to support your campaign.
-        </p>
-      </div>
-      {body}
+    <>
+      {/* The free robocall offer is its own section above the
+          recommendations, as it is in the robocall flow. */}
+      {freeOffer && (
+        <section
+          className="flex flex-col gap-4"
+          data-testid="free-offer-section"
+        >
+          <div>
+            <h2 className="text-lg font-semibold">
+              {FREE_OFFER_SECTION_TITLE}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {freeOfferAudienceNote(
+                offer?.count ?? null,
+                offer?.coveredCalls ?? null,
+              )}
+            </p>
+          </div>
+          <RecommendedVoterListCard
+            recommendation={freeOffer}
+            onDetails={() => handleDetails(freeOffer)}
+          />
+        </section>
+      )}
+      {body !== null && (
+        <section className="flex flex-col gap-4">
+          <div>
+            <h2 className="text-lg font-semibold">Recommended voter lists</h2>
+            <p className="text-sm text-muted-foreground">
+              Voter lists in your district who are likely to support your
+              campaign.
+            </p>
+          </div>
+          {body}
+        </section>
+      )}
       <RecommendedListDetailSheet
         recommendation={openRecommendation}
         onClose={() => setOpenRecommendation(null)}
       />
-    </section>
+    </>
   )
 }

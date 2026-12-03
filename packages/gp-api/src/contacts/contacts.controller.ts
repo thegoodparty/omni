@@ -1,7 +1,11 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
+  NotFoundException,
   Param,
   Patch,
   Post,
@@ -15,11 +19,24 @@ import {
   FollowUpStatusResponseSchema,
   UpdateFollowUpInputSchema,
   type UpdateFollowUpInput,
+  CivicPanelStatusResponseSchema,
+  CivicPanelSummarySchema,
+  UpdateCivicPanelInputSchema,
+  type UpdateCivicPanelInput,
   ListDetailContactsResponseSchema,
   PersonSchema,
   type UpdateContactStatusInput,
   UpdateContactStatusInputSchema,
   PeoplePrecinctsResponseSchema,
+  ManagedCivicPanelResponseSchema,
+  ApproveManagedCivicPanelInputSchema,
+  type ApproveManagedCivicPanelInput,
+  UpdateManagedCivicPanelInputSchema,
+  type UpdateManagedCivicPanelInput,
+  CivicPanelReachListResponseSchema,
+  CivicPanelReachOptionsResponseSchema,
+  CreateCivicPanelReachListInputSchema,
+  type CreateCivicPanelReachListInput,
 } from '@goodparty_org/contracts'
 import { Organization, User } from '../generated/prisma'
 import { FastifyReply } from 'fastify'
@@ -29,6 +46,8 @@ import { ReqOrganization } from 'src/organizations/decorators/ReqOrganization.de
 import { UseOrganization } from 'src/organizations/decorators/UseOrganization.decorator'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
+import { FeaturesService } from '@/features/services/features.service'
+import { SERVE_CITIZEN_PANELS_FLAG } from '@/shared/util/serveCitizenPanelsFlag.util'
 import { CountContactsDTO } from './schemas/countContacts.schema'
 import { GetPersonParamsDTO } from './schemas/getPerson.schema'
 import { ListDetailContactsDTO } from './schemas/listDetailContacts.schema'
@@ -40,13 +59,22 @@ import {
 } from './schemas/listContacts.schema'
 import { UpdateContactStatusParamsDTO } from './schemas/updateContactStatus.schema'
 import { ContactsService } from './services/contacts.service'
+import { CivicPanelSummaryService } from './services/civicPanelSummary.service'
+import { ManagedCivicPanelService } from './services/managedCivicPanel.service'
+import { CivicPanelReachService } from './services/civicPanelReach.service'
 
 @Controller('contacts')
 @UseOrganization()
 @UsePipes(ZodValidationPipe)
 @UseInterceptors(ZodResponseInterceptor)
 export class ContactsController {
-  constructor(private readonly contactsService: ContactsService) {}
+  constructor(
+    private readonly contactsService: ContactsService,
+    private readonly civicPanelSummary: CivicPanelSummaryService,
+    private readonly managedCivicPanel: ManagedCivicPanelService,
+    private readonly civicPanelReach: CivicPanelReachService,
+    private readonly features: FeaturesService,
+  ) {}
 
   @Get()
   async listContacts(
@@ -139,6 +167,79 @@ export class ContactsController {
     return this.contactsService.getFilterDetail(filters, organization)
   }
 
+  @Get('civic-panel')
+  @ResponseSchema(CivicPanelSummarySchema)
+  async getCivicPanelSummary(
+    @ReqOrganization() organization: Organization,
+    @ReqUser() user: User,
+  ) {
+    await this.assertCivicPanelsOn(user)
+    return this.civicPanelSummary.summaryFor(organization)
+  }
+
+  @Get('civic-panel/managed')
+  @ResponseSchema(ManagedCivicPanelResponseSchema)
+  async getManagedCivicPanel(
+    @ReqOrganization() organization: Organization,
+    @ReqUser() user: User,
+  ) {
+    await this.assertCivicPanelsOn(user)
+    return this.managedCivicPanel.read(organization)
+  }
+
+  @Post('civic-panel/managed')
+  @HttpCode(HttpStatus.OK)
+  @ResponseSchema(ManagedCivicPanelResponseSchema)
+  async approveManagedCivicPanel(
+    @Body(new ZodValidationPipe(ApproveManagedCivicPanelInputSchema))
+    body: ApproveManagedCivicPanelInput,
+    @ReqOrganization() organization: Organization,
+    @ReqUser() user: User,
+  ) {
+    await this.assertCivicPanelsOn(user)
+    return this.managedCivicPanel.approve(organization, body, user.id)
+  }
+
+  @Patch('civic-panel/managed')
+  @ResponseSchema(ManagedCivicPanelResponseSchema)
+  async updateManagedCivicPanel(
+    @Body(new ZodValidationPipe(UpdateManagedCivicPanelInputSchema))
+    body: UpdateManagedCivicPanelInput,
+    @ReqOrganization() organization: Organization,
+    @ReqUser() user: User,
+  ) {
+    await this.assertCivicPanelsOn(user)
+    return this.managedCivicPanel.update(organization, body.action)
+  }
+
+  @Get('civic-panel/reach-options')
+  @ResponseSchema(CivicPanelReachOptionsResponseSchema)
+  async getCivicPanelReachOptions(
+    @ReqOrganization() organization: Organization,
+    @ReqUser() user: User,
+  ) {
+    await this.assertCivicPanelsOn(user)
+    if (!organization.slug.startsWith('eo-')) {
+      throw new BadRequestException(
+        'The civic panel is not available for this organization',
+      )
+    }
+    return this.civicPanelReach.optionsFor(organization)
+  }
+
+  @Post('civic-panel/reach-lists')
+  @HttpCode(HttpStatus.CREATED)
+  @ResponseSchema(CivicPanelReachListResponseSchema)
+  async createCivicPanelReachList(
+    @Body(new ZodValidationPipe(CreateCivicPanelReachListInputSchema))
+    body: CreateCivicPanelReachListInput,
+    @ReqOrganization() organization: Organization,
+    @ReqUser() user: User,
+  ) {
+    await this.assertCivicPanelsOn(user)
+    return this.civicPanelReach.createList(organization, body)
+  }
+
   @Get(':id')
   @ResponseSchema(PersonSchema)
   async getContact(
@@ -169,6 +270,24 @@ export class ContactsController {
     )
   }
 
+  @Patch(':personId/civic-panel')
+  @ResponseSchema(CivicPanelStatusResponseSchema)
+  async updateCivicPanel(
+    @Param() { personId }: UpdateContactStatusParamsDTO,
+    @Body(new ZodValidationPipe(UpdateCivicPanelInputSchema))
+    body: UpdateCivicPanelInput,
+    @ReqOrganization() organization: Organization,
+    @ReqUser() user: User,
+  ) {
+    await this.assertCivicPanelsOn(user)
+    return this.contactsService.updateCivicPanel(
+      personId,
+      body.value,
+      organization,
+      user.id,
+    )
+  }
+
   @Patch(':personId/status')
   @ResponseSchema(ContactStatusesSchema)
   async updateContactStatus(
@@ -184,5 +303,15 @@ export class ContactsController {
       organization,
       user.id,
     )
+  }
+
+  // 404 rather than 403 when the flag is off: a surface the user has not
+  // been rolled out to should not advertise that it exists.
+  private async assertCivicPanelsOn(user: User): Promise<void> {
+    const enabled = await this.features.isFeatureEnabled({
+      user,
+      feature: SERVE_CITIZEN_PANELS_FLAG,
+    })
+    if (!enabled) throw new NotFoundException()
   }
 }

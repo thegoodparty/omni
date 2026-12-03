@@ -1,12 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { Editor } from '@tiptap/react'
 import type { PhoneBankingCreate } from '@goodparty_org/contracts'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { PhoneBankingFlow } from './PhoneBankingFlow'
 import type { OutreachGateState } from '../gate/useOutreachGate'
 import { gateRef } from '../gate/testing/mockReactiveGate'
+
+// The script field is a TokenField: its text lives in the editor TipTap
+// hangs on the textbox, not in a `value`.
+const scriptEditor = () =>
+  (
+    screen.getByRole('textbox', { name: 'Call script' }) as HTMLElement & {
+      editor: Editor
+    }
+  ).editor
+const scriptText = () => scriptEditor().getText({ blockSeparator: '\n' })
 
 // Same convention as the other flow tests: the gate's own flag/membership
 // plumbing has its own tests, so the hook is driven directly through the
@@ -17,6 +28,15 @@ vi.mock('../gate/useOutreachGate', async () => {
   return { useOutreachGate: useMockOutreachGate }
 })
 
+// Per-campaign pricing flag: off keeps the gate exactly as it was.
+const planFlagRef = vi.hoisted(() => ({ enabled: false }))
+vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
+  useWinPerCampaignPricingFlag: () => ({
+    ready: true,
+    enabled: planFlagRef.enabled,
+  }),
+}))
+
 // Mounts real Stripe surfaces; the flow only owns whether it is on screen and
 // what its completion runs, so the stand-in exposes the completion as a
 // button.
@@ -24,11 +44,18 @@ vi.mock('app/dashboard/pro-upgrade/components/ProUpgradeFlow', () => ({
   default: ({
     onComplete,
     onExit,
+    onFirstStepBack,
   }: {
     onComplete: () => void
     onExit: () => void
+    onFirstStepBack?: () => void
   }) => (
     <div data-testid="pro-upgrade-flow">
+      {onFirstStepBack && (
+        <button type="button" onClick={onFirstStepBack}>
+          Wizard back
+        </button>
+      )}
       <button type="button" onClick={onComplete}>
         Finish upgrade
       </button>
@@ -63,6 +90,7 @@ vi.mock('@shared/organization-picker', () => ({
 
 const FREE_GATE: OutreachGateState = {
   enabled: true,
+  resolved: true,
   requirement: 'pro',
   twoStep: false,
   membership: {
@@ -76,6 +104,7 @@ const FREE_GATE: OutreachGateState = {
 
 const PRO_GATE: OutreachGateState = {
   enabled: true,
+  resolved: true,
   requirement: null,
   twoStep: false,
   membership: {
@@ -120,9 +149,7 @@ const advanceToSheets = async () => {
     await screen.findByRole('button', { name: /Continue \([\d,]+\)/ }),
   )
   await screen.findAllByText('Write your call script')
-  await waitFor(() =>
-    expect(screen.getByLabelText('Call script')).not.toHaveValue(''),
-  )
+  await waitFor(() => expect(scriptText()).not.toBe(''))
   await user.click(screen.getByRole('button', { name: 'Continue' }))
   await screen.findAllByText(
     'How many call sheets would you like me to create?',
@@ -132,6 +159,7 @@ const advanceToSheets = async () => {
 describe('PhoneBankingFlow — the Pro gate', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    planFlagRef.enabled = false
     gateRef.set(PRO_GATE)
     api.mock('GET /v1/voters/voter-file/filters', {
       status: 200,
@@ -159,6 +187,7 @@ describe('PhoneBankingFlow — the Pro gate', () => {
           robocall: null,
           phoneBanking: 10,
           doorKnocking: null,
+          email: 0,
           polls: null,
         },
         outreachHistory: [],
@@ -170,9 +199,59 @@ describe('PhoneBankingFlow — the Pro gate', () => {
     })
   })
 
+  it('with per-campaign pricing on: no banner or lock, and the ready-screen button opens the dialog over it', async () => {
+    planFlagRef.enabled = true
+    gateRef.set(FREE_GATE)
+    const createCalls = mockCreateList()
+    render(<PhoneBankingFlow source="outreach_page" open onClose={vi.fn()} />)
+
+    expect(screen.queryByText(GATE_LINE)).toBeNull()
+    await advanceToSheets()
+    expect(screen.queryByText(GATE_LINE)).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findAllByText('Your call sheet is ready')
+    expect(screen.queryByText(GATE_LINE)).toBeNull()
+    expect(
+      screen.queryByRole('dialog', { name: 'Join Pro to call this list' }),
+    ).toBeNull()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Join Pro to call this list' }),
+    )
+
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Join Pro to call this list',
+    })
+    expect(document.querySelector('.lucide-lock')).toBeNull()
+    // The ready screen is still there behind the dialog.
+    expect(
+      screen.getAllByText('Your call sheet is ready').length,
+    ).toBeGreaterThan(0)
+    expect(
+      within(dialog).getByRole('link', { name: 'See all plans' }),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText('Later')).toBeNull()
+
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Join Pro for $299' }),
+    )
+    expect(await screen.findByTestId('pro-upgrade-flow')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Wizard back' }))
+
+    expect(screen.queryByTestId('pro-upgrade-flow')).not.toBeInTheDocument()
+    expect(
+      await screen.findByRole('dialog', {
+        name: 'Join Pro to call this list',
+      }),
+    ).toBeInTheDocument()
+    expect(createCalls).toHaveLength(0)
+  })
+
   it('shows the gate banner on every step for a free candidate', async () => {
     gateRef.set(FREE_GATE)
-    render(<PhoneBankingFlow open onClose={vi.fn()} />)
+    render(<PhoneBankingFlow source="outreach_page" open onClose={vi.fn()} />)
 
     expect(await screen.findByText(GATE_LINE)).toBeInTheDocument()
 
@@ -186,7 +265,7 @@ describe('PhoneBankingFlow — the Pro gate', () => {
   it('free candidate: the sheets Continue previews the ready screen, whose Continue opens the gate', async () => {
     gateRef.set(FREE_GATE)
     const createCalls = mockCreateList()
-    render(<PhoneBankingFlow open onClose={vi.fn()} />)
+    render(<PhoneBankingFlow source="outreach_page" open onClose={vi.fn()} />)
     await advanceToSheets()
 
     await user.click(screen.getByRole('button', { name: 'Continue' }))
@@ -206,7 +285,7 @@ describe('PhoneBankingFlow — the Pro gate', () => {
   it('free candidate: the preview download opens the gate instead of a file', async () => {
     gateRef.set(FREE_GATE)
     const createCalls = mockCreateList()
-    render(<PhoneBankingFlow open onClose={vi.fn()} />)
+    render(<PhoneBankingFlow source="outreach_page" open onClose={vi.fn()} />)
     await advanceToSheets()
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     await screen.findAllByText('Your call sheet is ready')
@@ -226,7 +305,7 @@ describe('PhoneBankingFlow — the Pro gate', () => {
   it('free candidate: the requirement clearing mid-upgrade leaves the gate up, and its completion creates the list', async () => {
     gateRef.set(FREE_GATE)
     const createCalls = mockCreateList()
-    render(<PhoneBankingFlow open onClose={vi.fn()} />)
+    render(<PhoneBankingFlow source="outreach_page" open onClose={vi.fn()} />)
     await advanceToSheets()
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     await screen.findAllByText('Your call sheet is ready')
@@ -250,7 +329,7 @@ describe('PhoneBankingFlow — the Pro gate', () => {
   it('free candidate: leaving the gate lands back on the ready screen', async () => {
     gateRef.set(FREE_GATE)
     const onClose = vi.fn()
-    render(<PhoneBankingFlow open onClose={onClose} />)
+    render(<PhoneBankingFlow source="outreach_page" open onClose={onClose} />)
     await advanceToSheets()
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     await screen.findAllByText('Your call sheet is ready')
@@ -272,7 +351,7 @@ describe('PhoneBankingFlow — the Pro gate', () => {
   it('free candidate: upgrading from the banner creates nothing and keeps the step', async () => {
     gateRef.set(FREE_GATE)
     const createCalls = mockCreateList()
-    render(<PhoneBankingFlow open onClose={vi.fn()} />)
+    render(<PhoneBankingFlow source="outreach_page" open onClose={vi.fn()} />)
 
     // Stop on the script step: the audience is picked, so a create fired
     // from here would really post — the purpose step would have thrown
@@ -301,7 +380,7 @@ describe('PhoneBankingFlow — the Pro gate', () => {
 
   it('Pro candidate: the sheets Continue creates the list, with no banner', async () => {
     const createCalls = mockCreateList()
-    render(<PhoneBankingFlow open onClose={vi.fn()} />)
+    render(<PhoneBankingFlow source="outreach_page" open onClose={vi.fn()} />)
     await advanceToSheets()
 
     expect(screen.queryByText(GATE_LINE)).not.toBeInTheDocument()

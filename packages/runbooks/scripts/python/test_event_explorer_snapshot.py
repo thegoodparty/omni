@@ -106,3 +106,65 @@ def test_the_tag_reaches_the_card_through_build_events():
     assert card["area"] == "Campaign Details"
     # The tag is still on the card, so the page can show why it is filed there.
     assert "surface:campaign-details" in card["tags"]
+
+
+def test_okr_legs_keep_every_metric_an_event_feeds():
+    # The three shapes the dormancy mapping drops: a qualified leg, an event in two
+    # metrics, and a historical leg.
+    import sem_anchors as sa
+
+    sem = {
+        "win_activated_users": [
+            sa.Leg("Voter Outreach - Campaign Completed", excluding=(("method", ("manual",)),)),
+            sa.Leg("Voter Outreach - Campaign Scheduled"),
+            sa.Leg("Outreach - Phone Banking: Complete", era="historical"),
+        ],
+        "win_product_output_users": [
+            sa.Leg("Voter Outreach - Campaign Completed", excluding=(("method", ("manual",)),)),
+            sa.Leg("Voter Outreach - Campaign Scheduled"),
+        ],
+        "win_active_candidates_30d": [sa.Leg("Viewed", path="/dashboard")],
+    }
+    legs = ees.okr_legs(sem)
+    completed = legs["Voter Outreach - Campaign Completed"]
+    assert [m["metric"] for m in completed] == ["win_activated_users", "win_product_output_users"]
+    assert completed[0]["qualifier"] == "excluding method=manual"
+    assert len(legs["Voter Outreach - Campaign Scheduled"]) == 2
+    assert legs["Outreach - Phone Banking: Complete"][0]["historical"] is True
+    assert legs["Viewed"][0]["qualifier"] == "on /dashboard"
+
+
+def test_build_events_carries_the_okr_legs():
+    rows = [{k: ees._cell(v) for k, v in _assembler_row().items()}]
+    okr = {"Voter Data - List Exported": [
+        {"metric": "win_product_output_users", "qualifier": "", "historical": False}]}
+    [event] = ees.build_events(rows, {}, {}, okr)
+    assert event["okr_metrics"][0]["metric"] == "win_product_output_users"
+    json.dumps(event)
+
+
+def test_code_sources_match_by_prefix_and_exact_name_only():
+    sources = ees.load_code_sources()
+    assert ees.code_source("Voter Guide - Profile Viewed", sources) == {
+        "label": "gp-marketing", "kind": "repo"}
+    assert ees.code_source("[Experiment] Exposure", sources)["kind"] == "vendor"
+    assert ees.code_source("Demo Request Submitted", sources)["kind"] == "outside"
+    assert ees.code_source("Voter Data - List Exported", sources) is None
+
+
+def test_every_code_source_has_a_kind_the_card_words():
+    # card.js has one sentence per kind; any other kind falls back to "Unknown".
+    for s in ees.load_code_sources():
+        assert s["kind"] in {"repo", "vendor", "outside"}, s
+        assert s["label"]
+
+
+def test_the_code_source_reaches_the_card_through_build_events():
+    row = _assembler_row(event="Voter Guide - Profile Viewed",
+                         event_type="Voter Guide - Profile Viewed")
+    rows = [{k: ees._cell(v) for k, v in row.items()}]
+    # The scheduled run calls build_events without sources, so the default must load them.
+    [event] = ees.build_events(rows, {}, {})
+    assert event["code_source"]["label"] == "gp-marketing"
+    [event] = ees.build_events(rows, {}, {}, None, [])
+    assert event["code_source"] is None

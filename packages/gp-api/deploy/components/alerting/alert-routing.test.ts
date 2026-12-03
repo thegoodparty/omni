@@ -3,12 +3,15 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   EXPECTED_PROD_RECEIVERS,
+  groupFor,
   misroutedAlerts,
   PolicyTree,
   receiverFor,
   samePolicyTree,
 } from './alert-routing'
+import { GLOBAL_ALERTS } from '../alerts'
 import { provisionedAlertSlugs } from './provisioned-alerts'
+import { routeErrorAlerts } from './route-alerts'
 
 const POLICY: PolicyTree = JSON.parse(
   readFileSync(join(__dirname, 'alert-routing.policy.json'), 'utf8'),
@@ -67,6 +70,142 @@ describe('routing every provisioned alert', () => {
   // modelled as an empty string.
   it('treats an alert with no environment label as non-prod', () => {
     expect(receiverFor(POLICY, { alert_slug: 'gp-api-5xx' })).toBe('nowhere')
+  })
+})
+
+// The fleet-down rule exists to page within about a minute, and the root
+// policy's 30s group_wait would be half of that.
+describe('routing gp-api-fleet-down', () => {
+  const labels = { alert_slug: 'gp-api-fleet-down', environment: 'prod' }
+
+  it('is a provisioned slug', () => {
+    expect(allSlugs()).toContain('gp-api-fleet-down')
+  })
+
+  it('reaches the same receiver as every other prod alert', () => {
+    expect(receiverFor(POLICY, labels)).toBe(POLICY.receiver)
+  })
+
+  it('is delivered with no group wait', () => {
+    const route = POLICY.routes?.find((r) =>
+      (r.object_matchers ?? []).some(
+        ([label, op, value]) =>
+          label === 'alert_slug' && op === '=' && value === labels.alert_slug,
+      ),
+    )
+
+    expect(route?.group_wait).toBe('0s')
+  })
+
+  it('still sends a non-prod copy nowhere', () => {
+    expect(receiverFor(POLICY, { ...labels, environment: 'dev' })).toBe(
+      'nowhere',
+    )
+  })
+})
+
+// The lost alert of 2026-09-30. POST /v1/domains/search fired at 18:16:40 UTC
+// and was delivered. POST /v1/domains/purchase fired on the same rule at
+// 18:17:07, joined the group search had already notified, waited out the
+// 5-minute group_interval, resolved inside it, and was delivered only as
+// resolved, which pages nobody. A group per endpoint gives the second
+// route its own group_wait delivery.
+describe('grouping route alerts', () => {
+  const SLUG = 'route-errors'
+  const SEARCH = 'POST /v1/domains/search'
+  const PURCHASE = 'POST /v1/domains/purchase'
+  const labelsFor = (endpoint: string) => ({
+    environment: 'prod',
+    alert_slug: SLUG,
+    request_endpoint: endpoint,
+  })
+
+  it('checks a slug the route rules really provision', () => {
+    expect(routeErrorAlerts().map((alert) => alert.slug)).toContain(SLUG)
+  })
+
+  it('puts two endpoints firing on one rule in different groups', () => {
+    expect(groupFor(POLICY, labelsFor(SEARCH))).toEqual({
+      alert_slug: SLUG,
+      request_endpoint: SEARCH,
+    })
+    expect(groupFor(POLICY, labelsFor(SEARCH))).not.toEqual(
+      groupFor(POLICY, labelsFor(PURCHASE)),
+    )
+  })
+
+  it('would have put them in one group under the old policy', () => {
+    const old: PolicyTree = { ...POLICY, group_by: ['alert_slug'] }
+
+    expect(groupFor(old, labelsFor(SEARCH))).toEqual(
+      groupFor(old, labelsFor(PURCHASE)),
+    )
+  })
+
+  it('still groups an alert with no endpoint by slug alone', () => {
+    expect(
+      groupFor(POLICY, { environment: 'prod', alert_slug: 'gp-api-5xx' }),
+    ).toEqual({ alert_slug: 'gp-api-5xx' })
+  })
+
+  it('lets a nested route override the inherited grouping', () => {
+    const tree: PolicyTree = {
+      receiver: 'root',
+      group_by: ['alert_slug', 'request_endpoint'],
+      routes: [
+        {
+          receiver: 'child',
+          group_by: ['alert_slug'],
+          object_matchers: [['environment', '=', 'prod']],
+        },
+      ],
+    }
+
+    expect(groupFor(tree, labelsFor(SEARCH))).toEqual({ alert_slug: SLUG })
+  })
+})
+
+// The same loss, for any rule that pages once per series. Without
+// `keepFiringFor`, a second series joining an already-notified group resolves
+// before `group_interval` flushes it, so every label the rule groups by has to
+// be in the policy's `group_by`. queue-message-discarded shipped grouped by
+// `queueMessageType` with a policy that did not split on it.
+describe('grouping every per-series rule that does not hold', () => {
+  const perSeriesRules = [...GLOBAL_ALERTS, ...routeErrorAlerts()].flatMap(
+    (alert) => {
+      const match = /^\(?\s*sum by \(([^)]+)\)/.exec(alert.expr)
+      if (!match || alert.keepFiringFor !== undefined) return []
+      return [{ slug: alert.slug, labels: match[1]!.split(/,\s*/) }]
+    },
+  )
+
+  it('finds the rules it is meant to check', () => {
+    expect(perSeriesRules.map((rule) => rule.slug)).toEqual(
+      expect.arrayContaining([
+        'queue-message-discarded',
+        'route-errors',
+        'jobs-dead-letter',
+        'jobs-backed-up',
+      ]),
+    )
+  })
+
+  it('gives each series its own notification group', () => {
+    for (const { slug, labels } of perSeriesRules) {
+      for (const label of labels) {
+        const instance = (value: string) => ({
+          environment: 'prod',
+          alert_slug: slug,
+          ...Object.fromEntries(labels.map((l) => [l, 'same'])),
+          [label]: value,
+        })
+
+        expect(
+          groupFor(POLICY, instance('first')),
+          `${slug} groups by ${label}`,
+        ).not.toEqual(groupFor(POLICY, instance('second')))
+      }
+    }
   })
 })
 

@@ -175,7 +175,7 @@ import { dirname, join, relative } from 'node:path'
 // mutating button pair (flag / undo) rendered inside the client-only
 // PersonSheet, peer to RecordKnockForm.tsx, so it can't render on the server.
 // 2026-08-17: 566 -> 567 for door-knocking/native/NotAVoterControl.tsx — the
-// ADR 0008 follow-up and its marker, same shape and same reason as
+// not-a-voter follow-up and its marker, same shape and same reason as
 // DoNotKnockControl above: it POSTs on tap and renders from the response,
 // inside the client-only PersonSheet. The paper surfaces read the same reason
 // through statusPresentation.ts, which stays directive-free so print/ keeps its
@@ -258,7 +258,7 @@ import { dirname, join, relative } from 'node:path'
 // 2026-08-24: merge reconciliation — main's 604 minus this branch's WhoStep.tsx
 // deletion (phone banking's inline audience builder, replaced by the shared
 // v2/audience/ step) = 603.
-// 2026-08-24: 603 -> 604 for door-knocking/native/DoorNotesCard.tsx (ADR 0011).
+// 2026-08-24: 603 -> 604 for door-knocking/native/DoorNotesCard.tsx.
 // The door's Notes section owns a compose draft, an in-place editor, three
 // mutations and a dictation session, so it cannot render on the server — the
 // same shape and the same reason as DoNotKnockControl and NotAVoterControl
@@ -457,7 +457,7 @@ import { dirname, join, relative } from 'node:path'
 // oversight to copy. The other four files added with it — serveSmsPurposes.ts
 // and three test files — are directive-free and stay that way.
 // 2026-09-21: 572 -> 574 for the Serve SMS results surface (slice 3).
-// ServeSmsRepliesSection.tsx holds the per-reply expanded/collapsed state and
+// SmsRepliesSection.tsx (then ServeSmsRepliesSection.tsx) holds the per-reply expanded/collapsed state and
 // the "Show all {n} responses" page size, and useOutreachResults.ts is a
 // React Query hook module (useQuery over the results and replies reads) — a
 // server component can do neither. The Statistics card itself added nothing:
@@ -507,7 +507,48 @@ import { dirname, join, relative } from 'node:path'
 // 2026-09-29: 592 -> 591. The Priorities chat's own turnBlocks.tsx, a copy of
 // the shared splicer, was deleted when every chat moved onto the shared widget
 // registry. Locked in per the policy above.
-const BASELINE = 591
+// 2026-10-14: 591 -> 593 for the SMS compliance cutoff. SmsCutoffNotice fires
+// its viewed event from an effect and tracks the channel a candidate picks,
+// and useSmsCompliance reads the campaign through the client campaign
+// context, so neither can render on the server. SmsCutoffNoticeDialog and
+// SmsCutoffPage carry no directive.
+// 2026-10-14: 593 -> 594 for the Serve poll create flow. PollFlow owns the
+// step, draft, audience and checkout state of a multi-step flow; its topic and
+// question steps carry no directive and inherit the boundary from it.
+// 2026-10-15: 594 -> 595 for the Serve poll results page. PollResultsPage is
+// the client boundary for the live results read (a 15s refetch while a poll
+// runs), the favorite and read marks, and the Gather more feedback flow; the
+// theme list, theme detail, comment list and CRM panel carry no directive and
+// inherit it, and the server page above it only validates the route.
+// 2026-10-28: 595 -> 596 for PaymentHoldCard (email B3, #3316). It mounts
+// Stripe Elements and confirms a SetupIntent in the browser, with React state
+// for the decline and retry states, so it cannot render on the server.
+// 2026-10-28: 596 -> 599 for the email public pages and status page (email
+// D3). The unsubscribe and forward-confirm pages are opened from email by
+// people with no session and act on a button press, and the status page reads
+// the router, so all three are client components under server page files.
+// 2026-10-29: 599 -> 601 for Import contacts' Upload history and upload detail
+// pages (UploadHistory, UploadDetail). Both poll an upload while it matches
+// and hold review answers in state, so each is the client boundary under its
+// server page; everything they render inherits it.
+// 2026-11-13: 601 -> 602 for SmsTestSendForm (Win test text). It holds the
+// phone numbers and per-number results in state and posts the test, so it
+// is a client component under the server-free outreach drawer and flow.
+// 2026-11-14: 602 -> 603 for SmsCropStep (Win SMS image crop). The crop box,
+// the image element and the async canvas render all live in browser state
+// and refs, so it cannot be a server component.
+// 2026-11-19: 603 -> 600 removing the outreach-pro-gating-v2 flag. The legacy
+// door-knocking page gate, the value prop step and the candidate profile step
+// were client components that only rendered with the flag off.
+// 2026-11-19: 600 -> 601 for the plans comparison page (PlansPage). It reads
+// the campaign plan and the pricing flag from client hooks, so it is the client
+// boundary under its server page.
+// 2026-11-19: 601 -> 602 for AppServiceWorker. It now registers the service
+// worker itself (an effect, so a browser refusal is reported as a log line
+// rather than surfacing as an unhandled rejection, ENG-11671); the effect is
+// why it cannot stay a server component. Everything it imports — Serwist's
+// provider and Faro — is already in the client graph, so nothing new ships.
+const BASELINE = 602
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const IGNORED_DIRS = new Set(['node_modules', '.next', 'dist'])

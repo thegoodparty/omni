@@ -1,4 +1,5 @@
 import { useTestService } from '@/test-service'
+import { signTestVercelOidcToken, useTestVercelOidc } from '@/test-vercel-oidc'
 import {
   PersonProfileIssueStatus,
   PrioritySource,
@@ -9,6 +10,7 @@ import { subMinutes } from 'date-fns'
 import { describe, expect, it } from 'vitest'
 
 const service = useTestService()
+useTestVercelOidc()
 
 const PERSON_ID = '11111111-1111-1111-1111-111111111111'
 const SECOND_PERSON_ID = '22222222-2222-2222-2222-222222222222'
@@ -47,8 +49,17 @@ const seedPriority = async (title: string) => {
   })
 }
 
+// The reads are ServiceReadGuard-gated; gp-marketing calls them with a
+// Vercel OIDC token, so the tests do too.
+const asServiceReader = () => ({
+  headers: { Authorization: `Bearer ${signTestVercelOidcToken()}` },
+})
+
 const get = (personId: string = PERSON_ID) =>
-  service.client.get('/v1/public-person-profiles', { params: { personId } })
+  service.client.get('/v1/public-person-profiles', {
+    params: { personId },
+    ...asServiceReader(),
+  })
 
 describe('GET /v1/public-person-profiles', () => {
   it('404s when no profile exists', async () => {
@@ -112,7 +123,10 @@ describe('GET /v1/public-person-profiles', () => {
 
   it('lists only live profiles at /published', async () => {
     await seedProfile()
-    const res = await service.client.get('/v1/public-person-profiles/published')
+    const res = await service.client.get(
+      '/v1/public-person-profiles/published',
+      asServiceReader(),
+    )
     expect(res.status).toBe(200)
     expect(Array.isArray(res.data)).toBe(true)
     expect(res.data).toHaveLength(1)
@@ -123,7 +137,10 @@ describe('GET /v1/public-person-profiles', () => {
 
   it('excludes unpublished and deleted profiles from /published', async () => {
     await seedProfile({ publishedAt: null })
-    const res = await service.client.get('/v1/public-person-profiles/published')
+    const res = await service.client.get(
+      '/v1/public-person-profiles/published',
+      asServiceReader(),
+    )
     expect(res.status).toBe(200)
     expect(res.data).toHaveLength(0)
   })
@@ -334,7 +351,10 @@ describe('public profile render-gate scenarios (local DB)', () => {
     })
     await seedProfile() // service.user, created after `older`
 
-    const res = await service.client.get('/v1/public-person-profiles/published')
+    const res = await service.client.get(
+      '/v1/public-person-profiles/published',
+      asServiceReader(),
+    )
     expect(res.status).toBe(200)
     expect(res.data).toHaveLength(2)
     expect(res.data[0].personId).toBe(PERSON_ID)

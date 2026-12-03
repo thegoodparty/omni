@@ -17,7 +17,10 @@ import {
 } from '@styleguide'
 import { OutreachSheet } from './OutreachSheet'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
-import { outreachChannel } from 'app/dashboard/outreach/util/outreachAnalytics'
+import {
+  outreachChannel,
+  type OutreachFlowSource,
+} from 'app/dashboard/outreach/util/outreachAnalytics'
 
 export interface FlowShellCta {
   label: string
@@ -54,6 +57,9 @@ interface OutreachFlowShellProps {
   currentStep: number
   totalSteps: number
   onBack?: () => void
+  // Back on a first step leaves the flow, through the same unsaved-work
+  // confirm as Close, instead of calling onBack.
+  backExits?: boolean
   // Shell-owned, step-keyed footer CTA; null renders no footer (e.g. the
   // purpose step, where selecting a card advances the flow). Back on its
   // own also renders the footer, so a step with only a Back stays reachable.
@@ -63,16 +69,24 @@ interface OutreachFlowShellProps {
   // it is the only thing in it.
   banner?: ReactNode
   // Which channel wizard this is, carried as a property on the stage events
-  // so per-channel drop-off is a filter rather than three event families.
-  // Optional because door-knocking and phone banking borrow this chrome and
-  // are not instrumented here: omitting it fires nothing, so adopting stage
-  // tracking stays opt-in per flow.
-  channel?: 'sms' | 'robocall' | 'social'
+  // so per-channel drop-off is a filter rather than one event family per
+  // channel. Omitting it fires nothing, so adopting stage tracking stays
+  // opt-in per flow.
+  channel?: 'sms' | 'robocall' | 'social' | 'phone-bank' | 'door' | 'poll'
+  // Where the flow was opened from, carried on every stage event.
+  source?: OutreachFlowSource
+  // Whether this attempt started behind the Pro wall (`useLockedAtOpen`).
+  // Null while the gate is still resolving: stage events are held until it
+  // answers, so none reports a guess. Omitted by flows with no Pro wall.
+  locked?: boolean | null
   // The current stage's stable id, or null to fire nothing. Callers pass null
   // for the compliance-gate sub-flow and the success screen: both borrow this
   // chrome but are not stages of the channel funnel, and tracking them here
   // would merge two funnels into one series.
   trackedStep?: string | null
+  // Carried as `mode` on the stage events, for a step reused by more than one
+  // flow variant.
+  trackedMode?: string
   // True once the flow has reached its terminal state (campaign scheduled,
   // post saved, payment settled). Settling is the last stage completing, and
   // that stage is the one that converts, so it must be recorded whether or not
@@ -101,10 +115,14 @@ export const OutreachFlowShell = ({
   currentStep,
   totalSteps,
   onBack,
+  backExits = false,
   cta,
   banner,
   channel,
+  source,
+  locked,
   trackedStep = null,
+  trackedMode,
   settled = false,
   dirty,
   instant = false,
@@ -123,14 +141,22 @@ export const OutreachFlowShell = ({
   // Stage drop-off. Held in a ref rather than state so recording the previous
   // stage never costs a render, and reset on close so reopening the flow is a
   // fresh funnel rather than a Back from wherever the last one stopped.
-  const lastStage = useRef<{ step: number; id: string } | null>(null)
+  const lastStage = useRef<{
+    step: number
+    id: string
+    mode?: string
+  } | null>(null)
   useEffect(() => {
     if (!open) {
       lastStage.current = null
       return
     }
-    if (!channel) return
+    if (!channel || locked === null) return
     const previous = lastStage.current
+    const attribution = {
+      ...(source ? { source } : {}),
+      ...(locked !== undefined ? { locked } : {}),
+    }
 
     // Settling ends the funnel, so the stage we were on is the one that
     // completed. Checked before trackedStep so the caller's success-screen
@@ -143,6 +169,8 @@ export const OutreachFlowShell = ({
           channel,
           medium: outreachChannel(channel),
           step: previous.id,
+          ...(previous.mode ? { mode: previous.mode } : {}),
+          ...attribution,
         })
         lastStage.current = null
       }
@@ -158,15 +186,32 @@ export const OutreachFlowShell = ({
         channel,
         medium: outreachChannel(channel),
         step: previous.id,
+        ...(previous.mode ? { mode: previous.mode } : {}),
+        ...attribution,
       })
     }
-    lastStage.current = { step: currentStep, id: trackedStep }
+    lastStage.current = {
+      step: currentStep,
+      id: trackedStep,
+      mode: trackedMode,
+    }
     trackEvent(EVENTS.Outreach.Flow.StepViewed, {
       channel,
       medium: outreachChannel(channel),
       step: trackedStep,
+      ...(trackedMode ? { mode: trackedMode } : {}),
+      ...attribution,
     })
-  }, [open, channel, trackedStep, currentStep, settled])
+  }, [
+    open,
+    channel,
+    trackedStep,
+    trackedMode,
+    currentStep,
+    settled,
+    source,
+    locked,
+  ])
 
   const requestClose = (nextOpen: boolean) => {
     if (nextOpen) return
@@ -260,7 +305,7 @@ export const OutreachFlowShell = ({
                       variant="ghost"
                       aria-label="Back"
                       className="shrink-0 lg:min-w-[140px]"
-                      onClick={onBack}
+                      onClick={backExits ? () => requestClose(false) : onBack}
                     >
                       Back
                     </Button>

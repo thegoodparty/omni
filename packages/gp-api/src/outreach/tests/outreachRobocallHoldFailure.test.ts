@@ -4,15 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { OutreachRobocallHoldFailureService } from '@/outreach/services/outreachRobocallHoldFailure.service'
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { HubspotSingleSendService } from '@/crm/hubspotSingleSend.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { Campaign, RobocallSettleState } from '../../generated/prisma'
+import { disableVendorCrons } from '@/shared/test-utils/appEnvOverrides'
 
-const service = useTestService()
+const service = useTestService({ jobs: true })
 
 let holdFailure: OutreachRobocallHoldFailureService
 let trackSpy: ReturnType<typeof vi.spyOn>
-let singleSendSpy: ReturnType<typeof vi.spyOn>
 
 let campaign: Campaign
 let orgSlug: string
@@ -35,9 +34,6 @@ beforeEach(async () => {
   trackSpy = vi
     .spyOn(service.app.get(AnalyticsService), 'track')
     .mockResolvedValue(undefined as never)
-  singleSendSpy = vi
-    .spyOn(service.app.get(HubspotSingleSendService), 'sendSingleSend')
-    .mockResolvedValue(undefined as never)
 
   const campaignId = 997
   orgSlug = `campaign-${campaignId}`
@@ -54,7 +50,6 @@ beforeEach(async () => {
       isPro: true,
       details: { state: 'TX', city: 'Georgetown', zip: '78634' },
       data: {},
-      aiContent: {},
     },
   })
   const filter = await service.prisma.voterFileFilter.create({
@@ -99,18 +94,11 @@ const createDraft = async ({
 const readSatellite = (outreachId: number) =>
   service.prisma.outreachRobocall.findUniqueOrThrow({ where: { outreachId } })
 
-const readSendAt = async (outreachId: number) => {
-  const spine = await service.prisma.outreach.findUniqueOrThrow({
-    where: { id: outreachId },
-  })
-  return spine.date!.toISOString()
-}
-
-describe('OutreachRobocallHoldFailureService reminders', () => {
+describe('the robocallHoldFailureReminderSweep schedule', () => {
   it('reminds a future-dated hold_failed draft once and stamps lastReminderSentAt', async () => {
     const outreachId = await createDraft()
 
-    await holdFailure.sweepHoldFailureReminders()
+    await service.jobs.runSchedule('robocallHoldFailureReminderSweep')
 
     expect(trackSpy).toHaveBeenCalledTimes(1)
     const now = new Date()
@@ -122,36 +110,13 @@ describe('OutreachRobocallHoldFailureService reminders', () => {
       `${outreachId}:reminder:${format(now, 'yyyy-MM-dd')}`,
     )
     expect((await readSatellite(outreachId)).lastReminderSentAt).not.toBeNull()
-    // HUBSPOT_ROBOCALL_REMINDER_EMAIL_ID unset by default — no single-send.
-    expect(singleSendSpy).not.toHaveBeenCalled()
-  })
-
-  it('sends the Reminder single-send email with the scheduled send date, and still stamps the reminder if it fails', async () => {
-    vi.stubEnv('HUBSPOT_ROBOCALL_REMINDER_EMAIL_ID', '4246')
-    singleSendSpy.mockRejectedValue(new Error('hubspot down'))
-    const outreachId = await createDraft()
-    const scheduledAt = await readSendAt(outreachId)
-
-    await holdFailure.sweepHoldFailureReminders()
-
-    // A HubSpot failure must not corrupt the already-committed reminder claim.
-    expect((await readSatellite(outreachId)).lastReminderSentAt).not.toBeNull()
-    expect(singleSendSpy).toHaveBeenCalledTimes(1)
-    expect(singleSendSpy).toHaveBeenCalledWith({
-      emailId: 4246,
-      to: service.user.email,
-      customProperties: {
-        outreach_id: String(outreachId),
-        scheduled_at: scheduledAt,
-      },
-    })
   })
 
   it('does not re-remind on a second same-day sweep', async () => {
     await createDraft()
 
-    await holdFailure.sweepHoldFailureReminders()
-    await holdFailure.sweepHoldFailureReminders()
+    await service.jobs.runSchedule('robocallHoldFailureReminderSweep')
+    await service.jobs.runSchedule('robocallHoldFailureReminderSweep')
 
     expect(trackSpy).toHaveBeenCalledTimes(1)
   })
@@ -161,7 +126,7 @@ describe('OutreachRobocallHoldFailureService reminders', () => {
       lastReminderSentAt: subHours(new Date(), 25),
     })
 
-    await holdFailure.sweepHoldFailureReminders()
+    await service.jobs.runSchedule('robocallHoldFailureReminderSweep')
 
     expect(trackSpy).toHaveBeenCalledTimes(1)
     expect(trackSpy).toHaveBeenCalledWith(
@@ -176,7 +141,7 @@ describe('OutreachRobocallHoldFailureService reminders', () => {
   it('does not remind a non-hold_failed draft', async () => {
     await createDraft({ settleState: RobocallSettleState.authorized })
 
-    await holdFailure.sweepHoldFailureReminders()
+    await service.jobs.runSchedule('robocallHoldFailureReminderSweep')
 
     expect(trackSpy).not.toHaveBeenCalled()
   })
@@ -184,7 +149,7 @@ describe('OutreachRobocallHoldFailureService reminders', () => {
   it('does not remind a draft whose send deadline has passed', async () => {
     await createDraft({ sendInHours: -1 })
 
-    await holdFailure.sweepHoldFailureReminders()
+    await service.jobs.runSchedule('robocallHoldFailureReminderSweep')
 
     expect(trackSpy).not.toHaveBeenCalled()
   })
@@ -193,19 +158,19 @@ describe('OutreachRobocallHoldFailureService reminders', () => {
     await createDraft()
 
     await Promise.all([
-      holdFailure.sweepHoldFailureReminders(),
-      holdFailure.sweepHoldFailureReminders(),
+      service.jobs.runSchedule('robocallHoldFailureReminderSweep'),
+      service.jobs.runSchedule('robocallHoldFailureReminderSweep'),
     ])
 
     expect(trackSpy).toHaveBeenCalledTimes(1)
   })
 })
 
-describe('OutreachRobocallHoldFailureService cancel-at-deadline', () => {
+describe('the robocallHoldFailureCancelSweep schedule', () => {
   it('cancels a past-deadline hold_failed draft and emits Canceled once', async () => {
     const outreachId = await createDraft({ sendInHours: -1 })
 
-    await holdFailure.sweepHoldFailureCancellations()
+    await service.jobs.runSchedule('robocallHoldFailureCancelSweep')
 
     expect((await readSatellite(outreachId)).settleState).toBe(
       RobocallSettleState.cancelled,
@@ -218,32 +183,12 @@ describe('OutreachRobocallHoldFailureService cancel-at-deadline', () => {
       undefined,
       `${outreachId}:canceled`,
     )
-    // HUBSPOT_ROBOCALL_CANCELED_EMAIL_ID unset by default — no single-send.
-    expect(singleSendSpy).not.toHaveBeenCalled()
-  })
-
-  it('sends the Canceled single-send email with the missed send date', async () => {
-    vi.stubEnv('HUBSPOT_ROBOCALL_CANCELED_EMAIL_ID', '4247')
-    const outreachId = await createDraft({ sendInHours: -1 })
-    const scheduledAt = await readSendAt(outreachId)
-
-    await holdFailure.sweepHoldFailureCancellations()
-
-    expect(singleSendSpy).toHaveBeenCalledTimes(1)
-    expect(singleSendSpy).toHaveBeenCalledWith({
-      emailId: 4247,
-      to: service.user.email,
-      customProperties: {
-        outreach_id: String(outreachId),
-        scheduled_at: scheduledAt,
-      },
-    })
   })
 
   it('does not cancel a future-dated hold_failed draft', async () => {
     const outreachId = await createDraft({ sendInHours: 24 })
 
-    await holdFailure.sweepHoldFailureCancellations()
+    await service.jobs.runSchedule('robocallHoldFailureCancelSweep')
 
     expect((await readSatellite(outreachId)).settleState).toBe(
       RobocallSettleState.hold_failed,
@@ -267,13 +212,13 @@ describe('OutreachRobocallHoldFailureService cancel-at-deadline', () => {
 })
 
 describe('OutreachRobocallHoldFailureService prod guard', () => {
-  it('no-ops both sweeps off prod', async () => {
-    process.env.OTEL_SERVICE_ENVIRONMENT = 'dev'
+  it('no-ops both sweeps on a non-prod deploy in live mode', async () => {
+    disableVendorCrons()
     const reminded = await createDraft({ sendInHours: 24 })
     const expired = await createDraft({ sendInHours: -1 })
 
-    await holdFailure.sweepHoldFailureReminders()
-    await holdFailure.sweepHoldFailureCancellations()
+    await service.jobs.runSchedule('robocallHoldFailureReminderSweep')
+    await service.jobs.runSchedule('robocallHoldFailureCancelSweep')
 
     expect(trackSpy).not.toHaveBeenCalled()
     expect((await readSatellite(reminded)).lastReminderSentAt).toBeNull()

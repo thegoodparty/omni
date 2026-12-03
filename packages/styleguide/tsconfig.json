@@ -4,7 +4,6 @@
     "lib": ["dom", "dom.iterable", "esnext"],
     "module": "esnext",
     "moduleResolution": "bundler",
-    "baseUrl": ".",
     "paths": {
       "@styleguide": ["./src"],
       "@styleguide/*": ["./src/*"]
@@ -27,5 +26,5 @@
     "isolatedModules": true
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "vitest.setup.ts"],
-  "exclude": ["node_modules", "src/stories"]
+  "exclude": ["node_modules"]
 }

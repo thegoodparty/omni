@@ -1,19 +1,19 @@
 import { randomUUID } from 'crypto'
-import { expect, test } from '@playwright/test'
+import { expect, test } from 'src/fixtures/test'
 import { blockSlowScripts } from 'src/helpers/navigation.helper'
-import { clerkBackend, createHeadlessTestUser } from 'tests/utils/headless-user'
-import { clerkThrottle } from 'tests/utils/throttle-requests-with-retry'
+import { createTestUser } from '@goodparty_org/test-users'
+import { clerkBackend } from 'src/helpers/clerkBackend.helper'
+import { clerkThrottle } from '@goodparty_org/test-users'
 
 // The real new-user invite path (ENG-11027): a Clerk invitation's hosted
 // accept URL redirects to /team-invite with __clerk_ticket, the signed-out
 // invitee creates their account through the ticket, and accept lands them in
 // the inviter's org. The invitation is created directly via the Clerk
-// backend API rather than POST team/invites — that route is flag-gated
-// per-user and a fresh headless owner doesn't carry the win-team-accounts
-// flag, while everything this spec exercises (/team-invite, accept) is
-// deliberately ungated. notify:false keeps Clerk from emailing the throwaway
-// address; the returned invitation.url is the same hosted link the email
-// would carry.
+// backend API rather than POST team/invites, since a fresh headless owner
+// has no browser session to call the app route through and this spec only
+// needs a valid invitation to exercise /team-invite + accept. notify:false
+// keeps Clerk from emailing the throwaway address; the returned
+// invitation.url is the same hosted link the email would carry.
 test.describe('Team invite — new-user ticket redemption', () => {
   test.beforeEach(async ({ page }) => {
     await blockSlowScripts(page)
@@ -27,8 +27,8 @@ test.describe('Team invite — new-user ticket redemption', () => {
     // two 12s backoffs on top of throttled setup.
     test.setTimeout(7 * 60 * 1000)
 
-    const owner = await createHeadlessTestUser({ product: 'win' })
-    const inviteeEmail = `test-${Date.now()}-invitee@test.goodparty.org`
+    const owner = await createTestUser({ product: 'win' })
+    const inviteeEmail = `test-${Date.now()}-invitee+clerk_test@test.goodparty.org`
 
     // Through clerkThrottle like every other direct Clerk SDK call in the
     // suite: it spends from the same instance-wide 100req/10s budget, and

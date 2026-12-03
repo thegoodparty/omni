@@ -1,19 +1,42 @@
+import { DistrictResolverService } from '@/chats/briefing-chats/services/districtResolver.service'
+import { ContactUploadFilesModule } from '@/contactUploads/contactUploadFiles.module'
 import { ElectionsModule } from '@/elections/elections.module'
-import { ElectedOfficeModule } from '@/electedOffice/electedOffice.module'
 import { OrganizationsModule } from '@/organizations/organizations.module'
+import { OutreachModule } from '@/outreach/outreach.module'
 import { ClerkModule } from '@/vendors/clerk/clerk.module'
+import { StripeModule } from '@/vendors/stripe/stripe.module'
+import { VendorMocksModule } from '@/vendorMocks/vendorMocks.module'
+import { WebsitesModule } from '@/websites/websites.module'
 import { Module } from '@nestjs/common'
+import { ActivitySeedModule } from './activitySeed.module'
+import { PollResultsSeedModule } from './pollResultsSeed.module'
 import { TestFixturesController } from './testFixtures.controller'
+import { TestFixturesScenariosController } from './testFixturesScenarios.controller'
+import { TestFixturesStatesController } from './testFixturesStates.controller'
+import { TestFixturesVendorMocksController } from './testFixturesVendorMocks.controller'
 import { TestFixturesService } from './services/testFixtures.service'
+import { StateTransitionsModule } from './stateTransitions.module'
 
 @Module({
   imports: [
+    ActivitySeedModule,
     ClerkModule,
+    ContactUploadFilesModule,
     ElectionsModule,
-    ElectedOfficeModule,
     OrganizationsModule,
+    OutreachModule,
+    PollResultsSeedModule,
+    StateTransitionsModule,
+    StripeModule,
+    VendorMocksModule,
+    WebsitesModule,
   ],
-  controllers: [TestFixturesController],
-  providers: [TestFixturesService],
+  controllers: [
+    TestFixturesController,
+    TestFixturesScenariosController,
+    TestFixturesStatesController,
+    TestFixturesVendorMocksController,
+  ],
+  providers: [DistrictResolverService, TestFixturesService],
 })
 export class TestFixturesModule {}

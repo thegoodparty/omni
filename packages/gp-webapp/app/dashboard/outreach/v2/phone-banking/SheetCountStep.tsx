@@ -8,7 +8,15 @@ import {
 import { Alert, AlertDescription, Input, Label } from '@styleguide'
 import { Intro } from '../social/Intro'
 
+// An elected official makes the calls themselves, so Serve's body names no
+// volunteers.
+const SHEETS_BODY = {
+  win: 'Creating multiple call sheets makes it simpler to share with volunteers, friends, and family.',
+  serve: 'Creating multiple call sheets breaks a long list into shorter ones.',
+}
+
 interface SheetCountStepProps {
+  isServe: boolean
   sheetCount: number
   onSheetCountChange: (count: number) => void
   createErrorMessage: string | null
@@ -21,6 +29,7 @@ const isValidSheetCount = (n: number): boolean =>
   Number.isInteger(n) && n >= 1 && n <= PHONE_BANKING_MAX_SHEET_COUNT
 
 export const SheetCountStep = ({
+  isServe,
   sheetCount,
   onSheetCountChange,
   createErrorMessage,
@@ -64,7 +73,7 @@ export const SheetCountStep = ({
       <Intro
         channel="phoneBanking"
         title="How many call sheets would you like me to create?"
-        body="Creating multiple call sheets makes it simpler to share with volunteers, friends, and family."
+        body={isServe ? SHEETS_BODY.serve : SHEETS_BODY.win}
       />
       <div className="space-y-2">
         <Label htmlFor="phone-banking-sheet-count">Number of call sheets</Label>
@@ -111,7 +120,7 @@ export const SheetCountStep = ({
       {overCapacity && (
         <Alert variant="destructive">
           <AlertDescription>
-            {`Up to ${maxReach.toLocaleString()} contacts will be included in this campaign. Contacts already called in an earlier campaign from this list are excluded automatically — if more remain afterward, create another campaign with this same list to continue.`}
+            {`Up to ${maxReach.toLocaleString()} contacts will be on this call list. Anyone already called from this list is left off. If more remain, make another call list from it.`}
           </AlertDescription>
         </Alert>
       )}

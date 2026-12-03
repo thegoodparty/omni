@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { Organization, User } from '../../../generated/prisma'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import type { ChatStreamChunk } from '@/chats/services/chatStream.service'
-import type { FeaturesService } from '@/features/services/features.service'
 import type { ChatAttachmentsService } from '@/chats/services/chatAttachments.service'
 import type { GeneralChatsService } from '../services/general-chats.service'
 import type {
@@ -57,11 +56,12 @@ const ORG = { slug: 'eo-1' } as unknown as Organization
 const QUERY = { scope: 'ordinance_flow' } as unknown as ChatHistoryQueryDto
 const BODY = { content: 'hi' } as unknown as SendChatMessageDto
 
-const FEATURES = {
-  isFeatureEnabled: async () => false,
-} as unknown as FeaturesService
-
 const ATTACHMENTS = {} as unknown as ChatAttachmentsService
+import type { ChatStoreService } from '@/chats/services/chatStore.prisma'
+
+const STORE = {
+  userMessageIdIsAvailable: () => Promise.resolve(true),
+} as unknown as ChatStoreService
 
 const run = (
   controller: GeneralChatsController,
@@ -78,8 +78,8 @@ describe('GeneralChatsController.streamMessage', () => {
       buildService(
         buildIterable([{ type: 'text', delta: 'hello' }, { type: 'done' }]),
       ),
-      FEATURES,
       ATTACHMENTS,
+      STORE,
       createMockLogger(),
     )
 
@@ -102,8 +102,8 @@ describe('GeneralChatsController.streamMessage', () => {
     }
     const controller = new GeneralChatsController(
       buildService(throwing),
-      FEATURES,
       ATTACHMENTS,
+      STORE,
       logger,
     )
 
@@ -133,8 +133,8 @@ describe('GeneralChatsController.streamMessage', () => {
       buildService({ [Symbol.asyncIterator]: () => longStream() }, (args) => {
         signalRef.signal = args.signal
       }),
-      FEATURES,
       ATTACHMENTS,
+      STORE,
       createMockLogger(),
     )
     const { req, emitter } = buildReq()
@@ -169,8 +169,8 @@ describe('GeneralChatsController.streamMessage', () => {
           { type: 'done' },
         ]),
       ),
-      FEATURES,
       ATTACHMENTS,
+      STORE,
       createMockLogger(),
     )
 

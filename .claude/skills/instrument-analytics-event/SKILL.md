@@ -1,11 +1,11 @@
 ---
 name: instrument-analytics-event
-description: Add a Segment/Amplitude analytics event when building a feature — in the webapp (frontend, via trackEvent) or in gp-api (backend, via AnalyticsService). Decide whether it earns an event, which side fires it, name it per the standard, register it, and fire it. For frontend events it then hands off to the event-metadata skill to record governance metadata, and it also handles client events a change removes (routing them to retirement).
+description: Add a Segment/Amplitude analytics event when building a feature — in the webapp (frontend, via trackEvent) or in gp-api (backend, via AnalyticsService). Decide whether it earns an event, which side fires it, name it per the standard, register it, and fire it. It then hands off to the event-metadata skill to record governance metadata (frontend and backend events alike), and it also handles client events a change removes (routing them to retirement).
 ---
 
 # Instrument an analytics event
 
-Use when adding or changing something a dashboard might ask about — a new flow, screen, primary button, form submit, funnel step, outcome, async job, payment, or status change — in **gp-webapp** (frontend) or **gp-api** (backend). This skill decides whether the moment earns an event, which side should fire it, names it, registers it, and fires it. For frontend events it then hands off to the `event-metadata` skill to record the event's governance metadata in Amplitude (step 6); and when a change **removes** a client event, it routes that event to retirement (see "When a change removes an event").
+Use when adding or changing something a dashboard might ask about — a new flow, screen, primary button, form submit, funnel step, outcome, async job, payment, or status change — in **gp-webapp** (frontend) or **gp-api** (backend). This skill decides whether the moment earns an event, which side should fire it, names it, registers it, and fires it. It then hands off to the `event-metadata` skill to record the event's governance metadata in Amplitude (step 6); and when a change **removes** a client event, it routes that event to retirement (see "When a change removes an event").
 
 Background: events flow app/api → Segment → Amplitude (and HubSpot). There are two registries:
 
@@ -32,6 +32,7 @@ Naming and governance are adopted from the Analytics Event Tracking Guide (produ
    - Primary calls to action: the main action a screen exists to drive.
    - Outcomes: the user produced the thing the feature makes (a poll sent, a website published). When a flow's final stage both completes the funnel and produces the outcome, fire both — the stage `Completed` (funnel completion) and the outcome event (the thing produced) answer different questions; do not collapse them into one.
    - Blockers and errors that stop a user (they explain drop-off).
+   - A step where the user chooses something that changes what the product produces (outreach purpose, tone, template, audience source, AI regenerate, platforms picked) records the choice, not only the step: put it as a property on the event the flow already fires (`Created` / `Completed`), never a new event per option.
 
    Concrete pattern — a multi-step flow done right (from the live registry): `Onboarding V2` fires `… - {Stage} Viewed` when a screen renders and `… - {Stage} Completed` when the user advances, all within a single route (e.g. `Onboarding V2 - Office Viewed` then `Onboarding V2 - Office Completed`). A purely informational stage with no user decision (a success page, a read-only value-prop slide) is legitimately `Viewed`-only — it presents no action to complete, so omitting `Completed` is correct and does not count as a missing instrumentation. Counter-example to fix, not copy: the `Schedule Text Campaign` wizard fired only `Next` / `Back` / `Submit` clicks, so per-stage entry and completion — and therefore drop-off — are invisible. The fix there is a `Viewed` + `Completed` per stage, not more click events.
 
@@ -60,6 +61,8 @@ Naming and governance are adopted from the Analytics Event Tracking Guide (produ
 
    Format: `{Product Area} - {Noun} {Past-Tense Verb}`, in Title Case. Prefer the verbs `Viewed` and `Completed`; reach for `Created`, `Updated`, `Dismissed`, `Blocked`, `Errored` only when those do not fit.
 
+   **One ` - ` separator, and no colons.** The product area is the only prefix. Never add a second segment after a colon, and never name an event after the click: `Pro Upgrade - Upgrade Interstitial Dismissed`, not `Pro Upgrade - Interstitial: Click maybe later`. Whatever the button says belongs in a property (`cta`, `choice`) or in the noun, and the verb says what the candidate did to the noun. Many older events use the `Area - Thing: Click X` shape. It is legacy, not a pattern to copy. Do not rename one just to remove its colon, though: a rename is a supersession that splits the event's history (see `event-metadata`), so it happens only when someone asks for it.
+
    ```
    Briefing Assistant - Briefing Viewed
    Briefing Assistant - Agenda Submitted
@@ -68,7 +71,7 @@ Naming and governance are adopted from the Analytics Event Tracking Guide (produ
 
    - Product area is the navigation area the user is in (frontend) or the domain the work belongs to (backend). Follow the app's navigation as the source of truth for the area name rather than inventing one or leaning on a fixed list; the canonical set is still evolving, so match how the product is organized in the nav today.
    - If it is something the user _is_ or _has_ (officeType, isPro, onboardingCompleted), it is a **user property**, not an event — set it with `identifyUser` (frontend, from `@shared/utils/analytics`) or `AnalyticsService.identify` (backend), not a track call.
-   - **Never put the product in the name.** A surface both Win and Serve reach fires one event carrying `product: 'win' | 'serve'`, not two events named `Voter Outreach - X` and `Constituent Outreach - X`. Two names make every cross-product total a union, and missing one undercounts with no error. This is the analytics half of the Win/Serve vocabulary rule in `docs/product-vocabulary.md`: user-facing copy is mode-keyed, analytics event names are not, because the property carries the distinction instead. `npm run check:serve-vocabulary` does not cover analytics constants, so nothing catches this for you.
+   - **Never put the product in the name.** A surface both Win and Serve reach fires one event carrying `product: 'win' | 'serve'`, not two events named `Voter Outreach - X` and `Constituent Outreach - X`. Web events now carry `activeProduct` automatically, so add `product` only where the feature itself decides the product, because `product` feeds the governed outreach exclusions. Two names make every cross-product total a union, and missing one undercounts with no error. This is the analytics half of the Win/Serve vocabulary rule in `docs/product-vocabulary.md`: user-facing copy is mode-keyed, analytics event names are not, because the property carries the distinction instead. `npm run check:serve-vocabulary` does not cover analytics constants, so nothing catches this for you.
    - **Outreach events use the `Outreach -` namespace.** Anything both products fire is `Outreach - {Channel} {Thing}`, with `product:` carrying Win vs Serve. `Voter Outreach -` survives only on the Win-only leftovers that predate this rule; do not add to it.
    - **Before adding a second event, ask whether a property would do.** One event with a property beats N events: N events can go dark one at a time behind a healthy-looking total, which is exactly how three per-channel completion events were lost for a month. Reuse the property the existing charts already filter on rather than forking a second one that means the same thing.
 
@@ -160,25 +163,26 @@ Naming and governance are adopted from the Analytics Event Tracking Guide (produ
 
    Key format stays camelCase: `<collection><N><Field>`, 1-based. Cap `N` at a fixed, documented max (e.g. top 5 by rank) so the property set stays bounded and predefinable in HubSpot, and keep the true total in a `<collection>Count` prop. This applies to **any** event a user email is built from, not just this one.
 
-6. **Record the event's metadata (frontend/client events).**
+6. **Record the event's metadata (frontend and backend events).**
 
    **If this change only removes a frontend `trackEvent` call (no new event is being added),** skip directly to "When a change removes an event" below, complete the RETIRE handoff (including its CSV step), then go to step 8.
 
-   A new event is illegible later without its governance metadata. For a new **frontend** event, hand off to the **`event-metadata`** skill, which writes the purpose, status, product tag, and supersession lineage into Amplitude. Pass an ADD payload — you supply hints, it owns the write and the human confirmations:
+   A new event is illegible later without its governance metadata. For a new event, frontend or backend, hand off to the **`event-metadata`** skill, which writes the purpose, status, product tag, and supersession lineage into Amplitude. Pass an ADD payload; you supply hints, it owns the write and the human confirmations:
    - `mode=add`,
    - `event` = the Title Case event-name string you just registered (e.g. `Briefing Assistant - Agenda Submitted`),
    - `purposeDraft` = the one-line question this event answers (you already reasoned about this when naming it),
    - `productHint` = `win | serve | shared` (from the nav area you used to name it),
    - `supersedes` = the event it replaces — **only** if this event explicitly replaces a named one. Never infer a supersession from an unrelated event being removed in the same change.
 
-   Backend (`segment.types.ts`) events are out of scope for metadata for now (ClickUp 86aj7bdkp) — skip the handoff for them.
+   Include a `surface:` tag for every new event: the nav label, or the page title for a
+   page not in the nav, lower-kebab. It is part of done.
 
    If this change also **removes** a frontend `trackEvent` call, go to "When a change removes an event" below and complete the RETIRE handoff (including its CSV step), then complete steps 7–8.
 
 7. **Record code provenance (frontend AND backend).**
 
-   Unlike the metadata handoff above (client-only), this step runs for **every** event you
-   instrument — frontend or backend. It writes a *provisional* row into the omni provenance
+   Like the metadata handoff above, this step runs for **every** event you
+   instrument, frontend or backend. It writes a *provisional* row into the omni provenance
    CSV (`packages/runbooks/scripts/python/instrumentation_data/amplitude_event_provenance.csv`),
    the curated summary of instrumentation-related git events in this repo, read by the
    DATA-1952 monitor. Resolve the PR number once (`gh pr view --json number -q .number` on the
@@ -187,14 +191,21 @@ Naming and governance are adopted from the Analytics Event Tracking Guide (produ
    ```bash
    uv run --project packages/runbooks/scripts/python \
      python packages/runbooks/scripts/python/amplitude_event_provenance_backfill.py \
-     upsert --event "Briefing Assistant - Agenda Submitted" --direction add --pr 1234
+     upsert --event "Briefing Assistant - Agenda Submitted" --direction add --pr 1234 \
+     --product <win|serve|shared>
    ```
+
+   Pass the product the human confirmed in step 6, not a fresh guess.
 
    The engine stores the PR as a full link (`https://github.com/thegoodparty/omni/pull/1234`),
    writes today's date and status `present`, and leaves the exact merge SHA blank for the
    periodic git-walk (`packages/runbooks/books/refresh-event-provenance.md`) to fill. The skill is the freshness
    writer; the walk is the truth writer. Do not hand-edit the CSV — always go through `upsert`
    so the file's sort and quoting stay identical to a full walk.
+
+   The warehouse counts an event by the Govern `product:` tag that step 6 writes. The CSV
+   `product` is how the analytics guard sees that step 6 ran. The guard warns when a new
+   event's row has none; proceed or consciously skip, the warning never blocks.
 
    If you upserted before the PR existed, re-run the same command with `--pr` once it is
    open. `add` fills an empty `instrumented_pr` and never overwrites one already recorded,
@@ -217,6 +228,8 @@ Naming and governance are adopted from the Analytics Event Tracking Guide (produ
    npm run verify -w packages/gp-api
    ```
 
+   If an E2E spec drives the flow, assert the event and its choice property with `expectEvent` (`packages/gp-webapp/e2e-tests/src/helpers/analyticsEvents.helper.ts`), so the required E2E check catches it going dark.
+
    To confirm the event actually reaches Segment, trigger the interaction and watch the Segment debugger — frontend: also the browser network tab for the Segment `t` call; backend: the `[ANALYTICS]` debug logs.
 
    To confirm the provenance write, `git status` should show the modified
@@ -230,7 +243,57 @@ Naming and governance are adopted from the Analytics Event Tracking Guide (produ
 - It is a variation of an existing event — add a property instead of a new event.
 - It is a user attribute, not an action — use `identifyUser` (frontend) or `AnalyticsService.identify` (backend), not a track call.
 
+## The analytics guard
+
+The local hook runs `scripts/analytics-governance/governance-guard.ts` after edits to event code or a webapp `page.tsx`. The **Analytics Guard** runs for every PR.
+
+**Record intent for each changed event.** Ask the human who requested the change what it does and why, including additions and property changes. Write their reason in a new dated YAML file in `docs/analytics-intents/` in the same PR. Use `added` or `changed` for additions or ordinary edits. For a rename, link the old event to the new one with `successor:` and record why the new event is added. Never invent intent. See `docs/analytics-intents/README.md` for the filename and fields.
+
+- **An OKR event loses a call site.** The events an OKR counts are the watched legs in
+  `packages/runbooks/scripts/python/instrumentation_data/sem/` (a committed copy of the
+  semantic layer). Removing, moving to a new file, or unmounting any one of their call
+  sites blocks, even if the event still fires elsewhere, because each call site can be a
+  separate activity inside the metric. Ask the human what is happening to the activity,
+  then name the affected metric with `metric:` or affected metrics with `metrics:` in the new intent file.
+  Use `retire_activity`, `successor` (+ `successor:`), `relocated` (+ `route:`), or
+  `not_a_change`, always with the human's reason. A move that keeps the same activity
+  uses `moved` with `to:` and no metric. The guard checks that the destination gained
+  a call site and is used. If the move changed what the user does to fire the event,
+  record the affected metrics instead.
+- **An event's last call site is removed but its `EVENTS` key stays.** Delete the key
+  and follow "When a change removes an event" below. If the event still fires in a way
+  the guard cannot see, add a `not_a_change` intent file without a metric and record
+  why; triage reviews it as a guard bug.
+- **An event now fires from a different place** (`surface_moved`, a warning, never a
+  block). The change stopped the event firing from an area it used to, for example by
+  turning its page into a redirect while another page still imports the component.
+  Areas are compared by name, so a page that only moves route under the same area name
+  (`/dashboard/profile` to `/profile`, both "Profile") does not warn.
+  **Relabel, do not rename**: leave the event name in code alone and add the
+  `relabels:` row the warning prints to `monitored_events.yaml`, with the human's reason.
+  Triage writes it to Govern after merge.
+- **A new event has no product label** (`no_product_label`, a warning, never a block).
+  Complete step 6 (`event-metadata` writes the `product:` tag the warehouse reads), then
+  re-run the step 7 upsert with the same `--product <win|serve|shared>`.
+- **A new page fires no frontend event** (`page_without_event`, always a warning, since the
+  guard cannot see gp-api events). No webapp event fires from the new `page.tsx`, from anything it renders, or from a
+  section layout above it. Events from shared chrome (the org switcher, the 10DLC banners,
+  anything the guard traces to five or more areas) don't count, since they fire on every
+  page. The guard cannot see gp-api events: if one already records what people do on the
+  page, name it in the PR. Otherwise add the event for the main thing a person does there; if the page carries a choice
+  that changes what the product produces, put it on the flow's Created/Completed event as a
+  property (the "Instrument these moments" list in step 1).
+- **A new webapp event has no E2E assertion** (`no_event_assertion`, a warning until the
+  DATA-2861 block date). No spec under `packages/gp-webapp/e2e-tests/` calls
+  `expectEvent('<name>', ...)`. Add the assertion to the spec that drives the flow
+  (`packages/gp-webapp/e2e-tests/AGENTS.md`, "Assert the events a flow fires"). If no
+  spec reaches the flow, say so in the PR body. Backend events are exempt: the E2E helper
+  only sees browser `trackEvent` calls.
+Before finishing, run `npx --no-install tsx scripts/analytics-governance/governance-guard.ts check --base "$(git merge-base origin/main HEAD)"` from the repo root. Add `--head HEAD` to verify committed event changes against the ledger. Exit 2 means the report lists a blocking finding. Exit 1 means the guard could not run. CI blocks in either case.
+
 ## When a change removes an event
+
+Delete the event's `EVENTS` key in the same change. The analytics guard blocks a PR that leaves it.
 
 If the change you are working on **removes** a `trackEvent` call (a frontend/client event is being deleted), that event still reads as in use in Amplitude until its metadata says otherwise — and "no recent data" alone cannot tell an intentional removal from a silent break. So when you see a client `EVENTS` entry / `trackEvent` literal being deleted:
 
@@ -267,6 +330,7 @@ restating it. Skip if the symptom is already a row.
 - Renaming a backend event marked `⚠️ DO NOT MODIFY` — it breaks the HubSpot workflow that triggers on that exact string.
 - `await`-ing a non-critical backend `track` and letting a Segment hiccup block or fail the request — use `void … .catch(() => undefined)` for telemetry.
 - Passing a string literal to `trackEvent` / `track` instead of an `EVENTS` entry — defeats the single source of truth and drifts the catalog.
+- A colon or a `Click X` in the name (`Pitch: Click join`). Name the noun and what happened to it (`Pitch Completed`), and put the button in a property.
 - Minting a new event for what is really a property (one event per outreach channel instead of a `channel` property).
 - Wrong casing — group keys PascalCase, event-name values Title Case, property keys camelCase.
 - Firing a "Viewed" event on every render instead of once in a `useEffect`.

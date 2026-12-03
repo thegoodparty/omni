@@ -63,7 +63,6 @@ beforeEach(async () => {
         normalizedOffice: 'City Council',
       },
       data: {},
-      aiContent: {},
     },
   })
 })
@@ -99,12 +98,6 @@ const userContent = () => {
     ?.content as string
 }
 
-const systemContent = () => {
-  const call = jsonCompletion.mock.calls[0]?.[0]
-  return call.messages.find((m: { role: string }) => m.role === 'system')
-    ?.content as string
-}
-
 describe('POST /v1/outreach/robocall/draft', () => {
   it('returns the generated script grounded in office and place', async () => {
     mockDraft('Hi, this is Jane Doe, and I am running for City Council.')
@@ -120,7 +113,6 @@ describe('POST /v1/outreach/robocall/draft', () => {
     const call = jsonCompletion.mock.calls[0]?.[0]
     expect(call.temperature).toBe(0.8)
     const userPrompt = userContent()
-    expect(userPrompt).toContain('introduce the candidate to voters')
     expect(userPrompt).toContain('Warm:')
     expect(userPrompt).toContain('City Council')
     expect(userPrompt).toContain(
@@ -159,75 +151,78 @@ describe('POST /v1/outreach/robocall/draft', () => {
     expect(userPrompt).toContain('Housing: Build more affordable units')
   })
 
-  it('requires the candidate self-ID opener and bans compliance lines', async () => {
+  // The app writes "Paid for by" and the callback number and locks them in
+  // the script, so the current webapp's draft request carries no number.
+  it('never asks the model for the disclosure on a current request', async () => {
     mockDraft('A script.')
 
     const res = await postDraft({ purpose: 'introduce_myself', tone: 'warm' })
     expect(res.status).toBe(HttpStatus.CREATED)
 
-    const systemPrompt = systemContent()
-    expect(systemPrompt).toContain('"This is"')
-    expect(systemPrompt).toContain('"candidate for"')
-    expect(systemPrompt).toContain('"Paid for by"')
-    expect(systemPrompt).toContain('callback phone number')
-    expect(systemPrompt).toContain('"Reply STOP"')
+    expect(userContent()).not.toContain('Callback number')
   })
 
-  it('requires the spoken disclosure when a callbackNumber is given', async () => {
-    mockDraft('A script that ends with the disclosure.')
+  // Improve rewrites the whole script, so the disclosure line goes to the
+  // model as a marker and comes back exactly as the app wrote it.
+  it('hides the disclosure from Improve and puts it back', async () => {
+    const disclosure = 'Paid for by Jane Doe for City Council, 202-555-0147.'
+    const script = `Hi, this is Jane, running for council.\n\n${disclosure}`
+    // A polish that keeps every marker: echo the masked script back.
+    jsonCompletion.mockImplementation(
+      ({ messages }: { messages: { role: string; content: string }[] }) => {
+        const user = messages.find((m) => m.role === 'user')?.content ?? ''
+        const masked = user.split('"""')[1]?.trim() ?? ''
+        return Promise.resolve({ object: { draft: masked } })
+      },
+    )
 
     const res = await postDraft({
       purpose: 'introduce_myself',
       tone: 'warm',
-      callbackNumber: '+12025550147',
+      currentDraft: script,
     })
     expect(res.status).toBe(HttpStatus.CREATED)
 
-    const systemPrompt = systemContent()
-    expect(systemPrompt).toContain('callback number given below')
-    // The ban rule must NOT apply once a number is provided.
-    expect(systemPrompt).not.toContain('Do NOT include a "Paid for by" line')
-
-    const userPrompt = userContent()
-    // The number is formatted to a plain grouped form for the script, so the
-    // model echoes "202-555-0147" instead of spelling out every digit.
-    expect(userPrompt).toContain('Callback number to read aloud: 202-555-0147')
-    expect(userPrompt).toContain('"Paid for by" name:')
+    expect(userContent()).not.toContain('Paid for by')
+    expect(userContent()).not.toContain('202-555-0147')
+    expect(res.data).toEqual({ draft: script })
   })
 
-  it('requires the disclosure on the improve path too', async () => {
-    mockDraft('A polished script that still ends with the disclosure.')
+  // Cutting a long reply to fit would take the closing disclosure off, so a
+  // polish over the limit is refused rather than truncated.
+  it('refuses an Improve reply over the script limit rather than cutting it', async () => {
+    jsonCompletion.mockImplementation(
+      ({ messages }: { messages: { role: string; content: string }[] }) => {
+        const user = messages.find((m) => m.role === 'user')?.content ?? ''
+        const masked = user.split('"""')[1]?.trim() ?? ''
+        return Promise.resolve({
+          object: { draft: `${'Vote early. '.repeat(170)}${masked}` },
+        })
+      },
+    )
 
     const res = await postDraft({
       purpose: 'introduce_myself',
       tone: 'warm',
-      currentDraft: 'Hi, this is Jane, running for council.',
-      callbackNumber: '+12025550147',
+      currentDraft: 'Hi, vote Tuesday.\n\nPaid for by Jane Doe, 202-555-0147.',
     })
-    expect(res.status).toBe(HttpStatus.CREATED)
 
-    expect(systemContent()).toContain('END with the spoken disclosure')
-    // The improve path must also normalize a digit-by-digit number, not just
-    // preserve whatever the original draft had.
-    expect(systemContent()).toContain(
-      'rewrite a digit-by-digit number into that grouped form',
-    )
-    expect(userContent()).toContain(
-      'Callback number to read aloud: 202-555-0147',
-    )
+    expect(res.status).toBe(HttpStatus.BAD_GATEWAY)
   })
 
-  it.each(['early_voting', 'election_day_turnout'])(
-    'includes voting logistics placeholders for %s',
-    async (purpose) => {
-      mockDraft('A script.')
+  it('refuses an Improve reply that drops the disclosure', async () => {
+    mockDraft('Hi, this is Jane. Vote Tuesday.')
 
-      const res = await postDraft({ purpose, tone: 'urgent' })
-      expect(res.status).toBe(HttpStatus.CREATED)
+    const res = await postDraft({
+      purpose: 'introduce_myself',
+      tone: 'warm',
+      currentDraft:
+        'Hi, vote Tuesday.\n\nPaid for by Jane Doe for City Council, 202-555-0147.',
+    })
 
-      expect(userContent()).toContain('voting logistics as bracketed')
-    },
-  )
+    expect(res.status).toBe(HttpStatus.BAD_GATEWAY)
+    expect(jsonCompletion).toHaveBeenCalledTimes(2)
+  })
 
   it('polishes the given text when currentDraft is present', async () => {
     mockDraft('A clearer version of my own words.')
@@ -241,10 +236,6 @@ describe('POST /v1/outreach/robocall/draft', () => {
     expect(res.status).toBe(HttpStatus.CREATED)
     expect(res.data).toEqual({ draft: 'A clearer version of my own words.' })
 
-    expect(systemContent()).toContain('polish')
-    expect(systemContent()).toContain(
-      'Every concrete detail in the original MUST appear in your output',
-    )
     const userPrompt = userContent()
     expect(userPrompt).toContain('Hi, this is Jane, running for council.')
     expect(userPrompt).toContain('Polish the script.')
@@ -295,7 +286,92 @@ describe('POST /v1/outreach/robocall/draft', () => {
     expect(res.status).toBe(HttpStatus.BAD_GATEWAY)
   })
 
-  // Not Pro-gated (outreach-pro-gating-v2): the free build path drafts a
+  describe('election-day reminder timing', () => {
+    beforeEach(async () => {
+      await service.prisma.campaign.update({
+        where: { id: campaign.id },
+        data: { details: { ...campaign.details, electionDate: '2026-11-03' } },
+      })
+      mockDraft('A script.')
+    })
+
+    const expectDateNeutral = (userPrompt: string) => {
+      expect(userPrompt).toContain('a reminder to vote on Election Day')
+      expect(userPrompt).toContain('"[election date]"')
+      expect(userPrompt).not.toContain('today is Election Day')
+      expect(userPrompt).not.toContain('tomorrow is Election Day')
+      expect(userPrompt).not.toContain('vote today')
+    }
+
+    it('says today is Election Day when the call goes out on election day', async () => {
+      const res = await postDraft({
+        purpose: 'election_day_turnout',
+        tone: 'warm',
+        scheduledLocalDate: '2026-11-03',
+      })
+
+      expect(res.status).toBe(HttpStatus.CREATED)
+      expect(userContent()).toContain('a reminder that today is Election Day')
+      expect(userContent()).not.toContain('tomorrow is Election Day')
+    })
+
+    it('says tomorrow is Election Day when the call goes out the day before', async () => {
+      const res = await postDraft({
+        purpose: 'election_day_turnout',
+        tone: 'warm',
+        scheduledLocalDate: '2026-11-02',
+      })
+
+      expect(res.status).toBe(HttpStatus.CREATED)
+      expect(userContent()).toContain(
+        'a reminder that tomorrow is Election Day',
+      )
+      expect(userContent()).not.toContain('today is Election Day')
+    })
+
+    it.each([
+      ['an earlier send day', { scheduledLocalDate: '2026-10-30' }],
+      ['no send day', {}],
+    ])('keeps the wording date-neutral with %s', async (_label, extra) => {
+      const res = await postDraft({
+        purpose: 'election_day_turnout',
+        tone: 'warm',
+        ...extra,
+      })
+
+      expect(res.status).toBe(HttpStatus.CREATED)
+      expectDateNeutral(userContent())
+    })
+
+    it('keeps the wording date-neutral when the campaign has no election date', async () => {
+      await service.prisma.campaign.update({
+        where: { id: campaign.id },
+        data: { details: campaign.details },
+      })
+
+      const res = await postDraft({
+        purpose: 'election_day_turnout',
+        tone: 'warm',
+        scheduledLocalDate: '2026-11-03',
+      })
+
+      expect(res.status).toBe(HttpStatus.CREATED)
+      expectDateNeutral(userContent())
+    })
+
+    it('rejects a malformed send day without calling the LLM', async () => {
+      const res = await postDraft({
+        purpose: 'election_day_turnout',
+        tone: 'warm',
+        scheduledLocalDate: '2026-11-03T09:00:00Z',
+      })
+
+      expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+      expect(jsonCompletion).not.toHaveBeenCalled()
+    })
+  })
+
+  // Not Pro-gated: the free build path drafts a
   // script before upgrading, exactly as the sms script draft already does.
   it('allows a non-Pro campaign to draft a script', async () => {
     await service.prisma.campaign.update({

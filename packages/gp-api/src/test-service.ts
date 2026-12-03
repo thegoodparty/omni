@@ -1,8 +1,10 @@
 import { UnauthorizedException } from '@nestjs/common'
 import { NestFastifyApplication } from '@nestjs/platform-fastify'
-import { User } from './generated/prisma'
+import { Prisma, User } from './generated/prisma'
 import axios, { AxiosInstance } from 'axios'
 import { randomBytes } from 'crypto'
+import http from 'node:http'
+import { setTimeout as sleep } from 'node:timers/promises'
 import jwt from 'jsonwebtoken'
 import { Client } from 'pg'
 import { afterAll, beforeAll, beforeEach, vi } from 'vitest'
@@ -20,9 +22,12 @@ import {
   testPostgresUri,
   withDatabase,
 } from './test-postgres'
-import { ElectionApiTokenService } from './vendors/clerk/services/electionApiToken.service'
 import { ElectionsService } from './elections/services/elections.service'
+import { ElectionReadCacheInterceptor } from './elections/interceptors/electionReadCache.interceptor'
+import { PositionsService } from './electionDb/positions/positions.service'
 import { District } from './elections/types/elections.types'
+import { JobsService } from './jobs/jobs.service'
+import type { ScheduleName } from './jobs/jobs.registry'
 
 export const TEST_CLERK_ID = 'user_test_123'
 
@@ -41,38 +46,32 @@ const RESET_TIMEOUT_MS = 30_000
 // budget.
 const HOOK_TIMEOUT_MS = 60_000
 
+// Under vitest's 30s testTimeout, so a stuck job fails with settle()'s
+// message, which names it, rather than a bare test timeout.
+const SETTLE_TIMEOUT_MS = 20_000
+const SETTLE_POLL_MS = 100
+
 /**
  * Empty every table, then seed the one user the suite authenticates as.
  *
- * Truncating all 88 tables unconditionally costs a flat ~350ms, because the
- * commit syncs a new relation file for each one; asking all 88 whether they
- * hold a row costs ~15ms in a single round trip, and a test typically dirties
- * a handful. So probe first and truncate only what the last test actually
- * wrote. CASCADE may pull in an empty child table, which is harmless — the
- * post-condition is only that every table is empty.
+ * DELETE, not TRUNCATE. A test leaves a handful of rows, and TRUNCATE swaps
+ * in a new relation file for every table it touches, which invalidates each
+ * pooled connection's cached view of those tables and costs ~55ms a reset
+ * plus slower queries after it. DELETE on 88 near-empty tables is ~5ms in one
+ * round trip. Replica mode skips the foreign key checks, so order does not
+ * matter; every table is emptied, so nothing is left dangling.
  */
 const resetDatabase = async (
   prisma: PrismaService,
   tables: string[],
 ): Promise<User> => {
-  const dirty = tables.length
-    ? await prisma.$queryRawUnsafe<Array<{ tablename: string }>>(
-        tables
-          .map(
-            (table) =>
-              `SELECT '${table}' AS tablename ` +
-              `WHERE EXISTS (SELECT 1 FROM "public"."${table}")`,
-          )
-          .join(' UNION ALL '),
-      )
-    : []
-
-  if (dirty.length > 0) {
-    const tableList = dirty
-      .map(({ tablename }) => `"public"."${tablename}"`)
-      .join(', ')
-    await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${tableList} CASCADE;`)
-  }
+  // pgboss.job too, so a job one test queued never runs in the next. Its
+  // queue rows stay: JobsService creates them once, at boot.
+  await prisma.$executeRawUnsafe(
+    `DO $$ BEGIN SET LOCAL session_replication_role = replica; ` +
+      tables.map((table) => `DELETE FROM "public"."${table}";`).join(' ') +
+      ` DELETE FROM "pgboss"."job"; END $$`,
+  )
 
   return prisma.user.create({
     data: {
@@ -83,6 +82,42 @@ const resetDatabase = async (
       lastName: 'Goodparty',
     },
   })
+}
+
+export type JobsSettleOptions = {
+  /** Default 20s, under vitest's 30s test timeout. */
+  timeoutMs?: number
+  /** Return dead letters instead of throwing on them. */
+  allowDeadLetters?: boolean
+}
+
+export type DeadLetter = {
+  /** The job's queue: a JOBS or SCHEDULES key. */
+  name: string
+  data: Prisma.JsonValue
+  /** The last attempt's error message. */
+  error: string | null
+}
+
+export type JobsSettleResult = { deadLetters: DeadLetter[] }
+
+/** Needs `useTestService({ jobs: true })`. src/jobs/AGENTS.md § Tests. */
+export type TestJobs = {
+  /**
+   * Wait until no job in any of our queues is queued, retrying or running,
+   * so every job the test triggered, and every job those sent, has finished.
+   * Throws on a timeout, naming what is still unfinished, and on any dead
+   * letter in this test unless `allowDeadLetters` is set.
+   */
+  settle: (options?: JobsSettleOptions) => Promise<JobsSettleResult>
+  /**
+   * Run a schedule as if its cron came due: queue one run of it the way
+   * pg-boss does, then settle(), so the run and its fan-out finish.
+   */
+  runSchedule: (
+    name: ScheduleName,
+    options?: JobsSettleOptions,
+  ) => Promise<JobsSettleResult>
 }
 
 export type TestServiceContext = {
@@ -97,6 +132,9 @@ export type TestServiceContext = {
 
   /** A Prisma client instance. */
   prisma: PrismaService
+
+  /** Run background jobs to completion. Needs `{ jobs: true }`. */
+  jobs: TestJobs
 }
 
 /**
@@ -117,7 +155,26 @@ export type TestServiceContext = {
  * })
  * ```
  */
-export const useTestService = (): TestServiceContext => {
+export type TestServiceOptions = {
+  /**
+   * Register the app's `@Cron`, `@Interval` and `@Timeout` jobs and let them
+   * fire on real timers. Off by default, so no job writes rows mid-suite; a
+   * test runs a job by calling its method on the service instead.
+   */
+  scheduler?: boolean
+  /**
+   * Start the pg-boss workers, so a job a test sends runs through its
+   * worker (src/jobs/jobs.registry.ts). Off by default: sent jobs stay
+   * queued. Wait for them with `service.jobs.settle()`, and run a schedule
+   * with `service.jobs.runSchedule(name)` (src/jobs/AGENTS.md § Tests).
+   */
+  jobs?: boolean
+}
+
+export const useTestService = ({
+  scheduler = false,
+  jobs = false,
+}: TestServiceOptions = {}): TestServiceContext => {
   let baseConnectionUri: string
   let app: NestFastifyApplication
   let client: AxiosInstance
@@ -128,7 +185,7 @@ export const useTestService = (): TestServiceContext => {
   // When a hook exceeds its timeout vitest rejects the hook's promise but
   // cannot cancel the queries already in flight, so an abandoned reset runs to
   // completion regardless. Unordered, its user insert lands after the NEXT
-  // test's truncate and every later test in the file dies on a duplicate id —
+  // test's delete and every later test in the file dies on a duplicate id —
   // which is how one slow reset used to fail a whole file. Chaining keeps an
   // abandoned reset strictly ahead of its successor, so it costs one test.
   let pendingReset: Promise<unknown> = Promise.resolve()
@@ -171,8 +228,21 @@ export const useTestService = (): TestServiceContext => {
     // Set DATABASE_URL for Prisma with the unique database
     process.env.DATABASE_URL = databaseUrl
 
+    // Read by AppModule's ScheduleModule factory during bootstrap.
+    process.env.TEST_SCHEDULER = scheduler ? 'on' : 'off'
+    // Read by JobsService during bootstrap.
+    process.env.TEST_JOBS = jobs ? 'on' : 'off'
+
+    // Constructing PrismaClient loads packages/gp-api/.env again, which CI
+    // does not have. Drop what it adds, as test-file-cleanup.ts does on import.
+    const envBeforeBoot = new Set(Object.keys(process.env))
+
     // Create NestJS application using the same bootstrap function as production
     app = await bootstrap({ loggingEnabled: false })
+
+    for (const key of Object.keys(process.env)) {
+      if (!envBeforeBoot.has(key)) delete process.env[key]
+    }
 
     const authProvider = app.get<AuthProvider>(AUTH_PROVIDER_TOKEN)
     // .bind() returns any — TypeScript cannot infer the bound method signature
@@ -200,21 +270,12 @@ export const useTestService = (): TestServiceContext => {
       },
     )
 
-    // election-api calls now require a Clerk M2M token (ElectionApiTokenService).
-    // Route tests don't set GP_API_MACHINE_SECRET, so stub the token —
-    // otherwise authHeader() throws and every election-api-backed endpoint
-    // (e.g. district resolution behind contacts count) returns a 502.
-    const electionApiTokenService = app.get(ElectionApiTokenService)
-    vi.spyOn(electionApiTokenService, 'authHeader').mockResolvedValue({
-      Authorization: 'Bearer test-election-api-token',
-    })
-
-    // ...and stub the two lookups that token was only ever buying access to.
-    // Stubbing the token alone left the REQUEST live, so any suite that did not
-    // stub election-api itself was quietly reading the dev deployment. That was
-    // invisible until election-api began enforcing M2M unconditionally, at
-    // which point the 401 surfaced as a 502 on every route that resolves a
-    // district (door-knocking, phone-banking, outreach — 138 tests).
+    // Stub the two election lookups route tests reach through. These used to
+    // be HTTP calls to election-api and are now in-process reads against the
+    // election database, which no test has: ElectionDbService fails soft at
+    // boot and `.instance` throws at query time, so without these every route
+    // that resolves a district (door-knocking, phone-banking, outreach — 138
+    // tests) would fail.
     //
     // Both are only reached when the org carries the corresponding id, so this
     // cannot manufacture a district for an org that has none — the "no
@@ -238,6 +299,22 @@ export const useTestService = (): TestServiceContext => {
     // ballotLevel) accordingly. Manufacturing one here would silently take that
     // fallback away. Suites that need a real position stub it themselves.
     vi.spyOn(electionsService, 'getPositionById').mockResolvedValue(null)
+    // PeopleDatasetService reads the position straight from PositionsService
+    // for every org with serve-import-contacts on, which is every org here:
+    // the placeholder Amplitude key turns flags on. A position with no
+    // district, so the overlay gets the same no-district answer the stub
+    // above gives ContactsService.
+    vi.spyOn(app.get(PositionsService), 'getPositionById').mockImplementation(
+      async ({ id }) => ({
+        id,
+        brPositionId: id,
+        brDatabaseId: id,
+        state: 'IL',
+        level: null,
+        isWinIcp: null,
+        isServeIcp: null,
+      }),
+    )
 
     // Start the application on a random available port
     await app.listen({ port: 0, host: '127.0.0.1' })
@@ -257,6 +334,13 @@ export const useTestService = (): TestServiceContext => {
       // automatic throwing on status codes, in favor of using explicit assertions
       // for success/failure in the test code.
       validateStatus: () => true,
+      // A test that awaits a burst of identical requests opens one connection
+      // each, and the kernel resets every connect past the listen backlog
+      // (macOS clamps it to kern.ipc.somaxconn, 128). A 200-request wave then
+      // fails with ECONNRESET before the app sees it, and the test reads that
+      // as the route failing. Keep the client's concurrent connects under the
+      // backlog so a burst measures the route, not the socket limit.
+      httpAgent: new http.Agent({ keepAlive: true, maxSockets: 64 }),
     })
 
     // Add a user authentication token to every request
@@ -283,6 +367,10 @@ export const useTestService = (): TestServiceContext => {
   }, HOOK_TIMEOUT_MS)
 
   beforeEach(async () => {
+    // The election read cache is keyed by URL alone, so a 200 the previous test
+    // warmed would answer this test's identical URL from the previous test's
+    // rows — a page read is asserted against rows this test just wrote.
+    ElectionReadCacheInterceptor.clear()
     const reset = pendingReset
       .catch(() => undefined)
       .then(() => resetDatabase(app.get(PrismaService), tables))
@@ -314,10 +402,88 @@ export const useTestService = (): TestServiceContext => {
     }
   }, HOOK_TIMEOUT_MS)
 
+  const requireWorkers = () => {
+    if (!jobs) {
+      throw new Error(
+        'service.jobs needs useTestService({ jobs: true }): without workers ' +
+          'a sent job never runs',
+      )
+    }
+  }
+
+  const settle = async ({
+    timeoutMs = SETTLE_TIMEOUT_MS,
+    allowDeadLetters = false,
+  }: JobsSettleOptions = {}): Promise<JobsSettleResult> => {
+    requireWorkers()
+    const prisma = app.get(PrismaService)
+    // performance, not Date: a test may fake Date to move the schedule.
+    const deadline = performance.now() + timeoutMs
+    for (;;) {
+      // A dead letter sits in its -dlq queue in state created forever: no
+      // worker reads one. pg-boss's own __pgboss__ queues are not ours.
+      const unfinished = await prisma.$queryRaw<
+        Array<{ name: string; state: string; data: Prisma.JsonValue }>
+      >`SELECT name, state::text, data FROM pgboss.job
+        WHERE NOT starts_with(name, '__pgboss__')
+          AND name NOT LIKE '%-dlq'
+          AND state IN ('created', 'retry', 'active')
+        ORDER BY created_on`
+      if (unfinished.length === 0) break
+      if (performance.now() > deadline) {
+        throw new Error(
+          `settle(): jobs still unfinished after ${timeoutMs}ms:\n` +
+            unfinished
+              .map(
+                (job) =>
+                  `- ${job.name} (${job.state}) ${JSON.stringify(job.data)}`,
+              )
+              .join('\n'),
+        )
+      }
+      app
+        .get(JobsService)
+        .wakeWorkersForTest([...new Set(unfinished.map((job) => job.name))])
+      // timers/promises: fake timers do not reach it.
+      await sleep(SETTLE_POLL_MS)
+    }
+    // The per-test reset empties pgboss.job, so every dead letter here is
+    // from this test.
+    const deadLetters = await prisma.$queryRaw<DeadLetter[]>`
+      SELECT source_name AS name, data,
+        COALESCE(source_output->>'message', source_output::text) AS error
+      FROM pgboss.job WHERE name LIKE '%-dlq' ORDER BY created_on`
+    if (deadLetters.length > 0 && !allowDeadLetters) {
+      throw new Error(
+        `settle(): ${deadLetters.length} job(s) dead-lettered. Pass ` +
+          '{ allowDeadLetters: true } if the test expects it:\n' +
+          deadLetters
+            .map(
+              (letter) =>
+                `- ${letter.name} ${JSON.stringify(letter.data)}: ` +
+                `${letter.error}`,
+            )
+            .join('\n'),
+      )
+    }
+    return { deadLetters }
+  }
+
+  const testJobs: TestJobs = {
+    settle,
+    runSchedule: async (name, options) => {
+      requireWorkers()
+      await app.get(JobsService).sendScheduleRunForTest(name)
+      return settle(options)
+    },
+  }
+
   // Return the context object
   // Note: This object is returned immediately, but the actual values
   // (client, app, etc.) are populated in the before hook
   return {
+    jobs: testJobs,
+
     get client() {
       return client
     },

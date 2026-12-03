@@ -3,50 +3,41 @@ import { screen, fireEvent, waitFor } from '@testing-library/react'
 import { render } from 'helpers/test-utils/render'
 import DashboardError from './error'
 
-vi.mock('gpApi/clientFetch', () => ({
-  clientFetch: vi.fn(),
+vi.mock('@shared/observability/reportClientError', () => ({
+  reportClientError: vi.fn(),
+  reportClientInterruption: vi.fn(),
 }))
 
-vi.mock('@shared/sentry', () => ({
-  reportErrorToSentry: vi.fn(),
-}))
+import {
+  reportClientError,
+  reportClientInterruption,
+} from '@shared/observability/reportClientError'
 
-vi.mock('@clerk/nextjs', () => ({
-  useUser: vi.fn(() => ({ user: null, isLoaded: true })),
-}))
+const mockReportClientError = vi.mocked(reportClientError)
 
-import { reportErrorToSentry } from '@shared/sentry'
-import { clientFetch } from 'gpApi/clientFetch'
-import { apiRoutes } from 'gpApi/routes'
-
-const mockReportErrorToSentry = vi.mocked(reportErrorToSentry)
-const mockClientFetch = vi.mocked(clientFetch)
+const chunkLoadErrors = [
+  // webpack
+  new Error('Loading chunk 4 failed'),
+  // Turbopack, which Next 16 builds with
+  new Error(
+    'Failed to load chunk /_next/static/chunks/17bg_j5w-edpf.js from module 355143',
+  ),
+]
 
 beforeEach(() => {
+  window.sessionStorage.clear()
   vi.clearAllMocks()
 })
 
 describe('DashboardError', () => {
-  it('renders the fallback message and reports the error to Sentry', async () => {
+  it('renders the fallback message and reports the error', () => {
     const error = new Error('gp-api timed out')
     render(<DashboardError error={error} reset={vi.fn()} />)
 
     expect(
       screen.getByText(/something went wrong loading this page/i),
     ).toBeInTheDocument()
-    expect(mockReportErrorToSentry).toHaveBeenCalledWith(error)
-
-    await waitFor(() => {
-      expect(mockClientFetch).toHaveBeenCalledTimes(1)
-    })
-    expect(mockClientFetch).toHaveBeenCalledWith(
-      apiRoutes.logError,
-      expect.objectContaining({
-        message: 'gp-api timed out',
-        url: expect.any(String),
-        userAgent: expect.any(String),
-      }),
-    )
+    expect(mockReportClientError).toHaveBeenCalledWith(error)
   })
 
   it('calls reset exactly once when "Try again" is clicked', () => {
@@ -58,36 +49,30 @@ describe('DashboardError', () => {
     expect(reset).toHaveBeenCalledTimes(1)
   })
 
-  it('flushes telemetry to the error logger before reloading on a chunk-load error', async () => {
-    const reloadSpy = vi.fn()
-    const originalLocation = window.location
-    Object.defineProperty(window, 'location', {
-      configurable: true,
-      value: { ...originalLocation, reload: reloadSpy },
-    })
+  it.each(chunkLoadErrors)(
+    'logs a retry for %s without reporting an exception, then reloads',
+    async (error) => {
+      const reloadSpy = vi.fn()
+      const originalLocation = window.location
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: { ...originalLocation, reload: reloadSpy },
+      })
 
-    render(
-      <DashboardError
-        error={new Error('Loading chunk 4 failed')}
-        reset={vi.fn()}
-      />,
-    )
+      render(<DashboardError error={error} reset={vi.fn()} />)
 
-    expect(mockClientFetch).toHaveBeenCalledTimes(1)
-    expect(mockClientFetch).toHaveBeenCalledWith(
-      apiRoutes.logError,
-      expect.objectContaining({ message: 'Loading chunk 4 failed' }),
-    )
-    expect(reloadSpy).not.toHaveBeenCalled()
+      expect(reportClientInterruption).toHaveBeenCalledOnce()
+      expect(mockReportClientError).not.toHaveBeenCalled()
+      expect(reloadSpy).not.toHaveBeenCalled()
 
-    await waitFor(() => {
-      expect(reloadSpy).toHaveBeenCalled()
-    })
-    expect(mockClientFetch).toHaveBeenCalledTimes(1)
+      await waitFor(() => {
+        expect(reloadSpy).toHaveBeenCalled()
+      })
 
-    Object.defineProperty(window, 'location', {
-      configurable: true,
-      value: originalLocation,
-    })
-  })
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: originalLocation,
+      })
+    },
+  )
 })

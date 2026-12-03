@@ -48,6 +48,14 @@ describe('<OpponentProLockedView>', () => {
     ).toBeInTheDocument()
   })
 
+  it('marks the page with the shared Pro and lock lockup', () => {
+    render(<OpponentProLockedView />)
+
+    expect(screen.getByLabelText('PRO')).toBeInTheDocument()
+    expect(screen.getByLabelText('Locked')).toBeInTheDocument()
+    expect(screen.queryByText('Pro feature')).toBeNull()
+  })
+
   it('lists all four Pro benefits', () => {
     render(<OpponentProLockedView />)
 
@@ -66,7 +74,9 @@ describe('<OpponentProLockedView>', () => {
       screen.getByRole('button', { name: 'Upgrade to Pro' }),
     )
 
-    expect(push).toHaveBeenCalledWith('/dashboard/pro-upgrade')
+    expect(push).toHaveBeenCalledWith(
+      '/dashboard/pro-upgrade?source=opponent_research&channel=generic&cta=Upgrade+to+Pro',
+    )
   })
 
   it('fires Win - Opponent Upgrade Viewed once when the locked view renders', () => {

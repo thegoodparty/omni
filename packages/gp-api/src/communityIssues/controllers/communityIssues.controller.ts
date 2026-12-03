@@ -30,6 +30,7 @@ import {
   DispatchRequestDto,
   DispatchResponseSchema,
   IssueIdParamDto,
+  OnboardingStartResponseSchema,
   SeedRequestDto,
   SeedResponseSchema,
   SelfDispatchRequestDto,
@@ -105,6 +106,22 @@ export class CommunityIssuesController {
   @ResponseSchema(DispatchResponseSchema)
   async dispatchIfNeeded(@ReqElectedOffice() electedOffice: ElectedOffice) {
     return this.dispatch.dispatchIfNeeded(electedOffice.organizationSlug)
+  }
+
+  /**
+   * Serve onboarding calls this once the office is known, and returns before the
+   * paid work runs: a Gemini search for starter issues, then the full runs, took
+   * 25 to 55 seconds and a mobile browser gave up on the connection first. The
+   * priorities step already polls for issues that land late, so the work moved
+   * to the communityIssueOnboarding job and this only queues it.
+   */
+  @Post('onboarding')
+  @UseElectedOffice()
+  @HttpCode(HttpStatus.OK)
+  @ResponseSchema(OnboardingStartResponseSchema)
+  async startForOnboarding(@ReqElectedOffice() electedOffice: ElectedOffice) {
+    await this.dispatch.queueOnboardingStart(electedOffice)
+    return { queued: true }
   }
 
   @Get()

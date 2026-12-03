@@ -6,31 +6,53 @@ Secrets are referenced via environment variables — **no tokens are committed**
 
 ## Configured servers
 
-| Server       | Transport | What it's for                                                                                                                                            |
-| ------------ | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `grafana`    | stdio     | Logs (Loki), metrics (Prometheus), traces (Tempo). The priority server for debugging. See `docs/observability.md`.                                       |
-| `sentry`     | http      | Frontend error investigation. Remote server at `mcp.sentry.dev`; authenticate via OAuth on first use (`/mcp`).                                           |
-| `playwright` | stdio     | Drive a real browser for UI verification / e2e exploration.                                                                                              |
-| `clickup`    | http      | ClickUp tasks and design docs. Hosted server at `mcp.clickup.com`; authorize your ClickUp workspace via OAuth on first use (`/mcp`).                     |
-| `amplitude`  | http      | Product analytics and feature flags. Hosted server at `mcp.amplitude.com`; authorize via OAuth on first use (`/mcp`). Drives the `amplitude-flag` skill. |
+| Server       | Transport | What it's for                                                                                                                                                                                        |
+| ------------ | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `grafana`    | stdio     | Logs (Loki), metrics (Prometheus), traces (Tempo). The priority server for debugging. See `docs/observability.md`.                                                                                   |
+| `playwright` | stdio     | Drive a real browser for UI verification / e2e exploration.                                                                                                                                          |
+| `clickup`    | http      | ClickUp tasks and design docs. Hosted server at `mcp.clickup.com`; authorize your ClickUp workspace via OAuth on first use (`/mcp`).                                                                 |
+| `amplitude`  | http      | Amplitude event taxonomy: tags and display names, which the `amp` CLI can't write yet. Hosted at `mcp.amplitude.com`; authorize via OAuth on first use (`/mcp`). Used by the `event-metadata` skill. |
 
 ## Required environment variables
 
-Only Grafana needs a secret. Set it in your shell before launching Claude Code; the
-token must belong to a service account with at least Viewer/Editor access to logs,
-metrics, and traces.
+Only Grafana needs a secret, and `npm run setup` vends it: the GitHub device flow
+writes a Viewer-role token to the gitignored `.env.mcp.local` at the repo root
+(`docs/development.md`). Restart Claude Code after setup writes it. Already set up?
+`npm run setup -- --secrets-only --refresh` fetches it.
 
 | Variable                        | Used by | Notes                                          |
 | ------------------------------- | ------- | ---------------------------------------------- |
 | `GRAFANA_SERVICE_ACCOUNT_TOKEN` | grafana | Required. Grafana Cloud service-account token. |
 
+- `.mcp.json` starts `grafana` through `scripts/mcp/grafana.sh`. A token exported in
+  your shell wins; otherwise it reads `.env.mcp.local` from the current checkout,
+  then from the main checkout, so worktrees need no copy.
+- Keep the token out of the `env` block in `.mcp.json`. The server inherits it from
+  your shell, and pi does not expand `${VAR:-}`, so a placeholder there reaches
+  Grafana as a literal string and every call fails with `Invalid API key`.
 - `grafana` needs `uvx` (from `uv`) on your PATH; its URL is hardcoded to
   `https://goodparty.grafana.net` in `.mcp.json`.
 - `playwright` runs via `npx` and needs no env vars. It is configured `--headless
 --isolated` so it never opens a visible browser window — agents snapshot pages
   silently. Don't override it to headed.
-- `sentry`, `clickup`, and `amplitude` are remote HTTP servers and use OAuth, so they
+- `clickup` and `amplitude` are remote HTTP servers and use OAuth, so they
   need no token in env — authorize them on first use via `/mcp`.
+
+## Amplitude: prefer the `amp` CLI
+
+Use Amplitude's `amp` CLI for flags and anything else it covers. Install it once with
+`npm install -g @amplitude/developer-cli` and run `amp auth login`; the login refreshes
+itself. `amp <command> --help --json` lists a command's flags. On a laptop the `amplitude-flag`
+skill needs only amp. Keep the `amplitude` MCP server only for event taxonomy
+tags and display names until amp supports them.
+
+Delegate can't hold an amp login, so it manages flags through the Experiment
+Management API with `AMPLITUDE_MANAGEMENT_API_KEY`, and the `amplitude-flag` skill
+detects which path a session has. That key never goes on a laptop. Delegate has no
+other Amplitude access: analytics queries and event metadata writes are developer-run.
+
+To answer a usage, funnel, or retention question from Amplitude, a developer runs the
+`query-analytics-data` skill.
 
 ## Plugins
 
@@ -56,7 +78,7 @@ gets used. Do not use it to read a design.
 The cap is per-read, not per-file: the underlying `read_file` takes `offset` and
 `limit`. The **`claude-design-read`** skill pages around it and verifies the
 result against the server's own line count. `list_files` is unaffected, and note
-`list_projects` returns only design *systems* — address a regular design project
+`list_projects` returns only design _systems_ — address a regular design project
 by id.
 
 ## Design docs in ClickUp

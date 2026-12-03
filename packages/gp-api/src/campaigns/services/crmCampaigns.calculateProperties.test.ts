@@ -1,6 +1,5 @@
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { HubspotService } from '@/crm/hubspot.service'
-import { SlackService } from '@/vendors/slack/services/slack.service'
 import { HubSpot } from '@/crm/crm.types'
 import { formatDateForCRM } from '@/crm/util/cms.util'
 import { Campaign } from '@/generated/prisma'
@@ -10,9 +9,7 @@ import { CrmCampaignsService } from './crmCampaigns.service'
 import { CampaignsService } from './campaigns.service'
 import { UsersService } from '../../users/services/users.service'
 import { OrganizationsService } from '../../organizations/services/organizations.service'
-import { AiChatService } from '../ai/chat/aiChat.service'
 import { VoterFileDownloadAccessService } from '../../shared/services/voterFileDownloadAccess.service'
-import { EcanvasserIntegrationService } from '../../vendors/ecanvasserIntegration/services/ecanvasserIntegration.service'
 
 const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -25,20 +22,16 @@ const measure = async (fn: () => Promise<void>) => {
 
 type Latency = {
   user: number
-  aiChat: number
   liveMetrics: number
   org: number
   tcr: number
-  ecanvasser: number
 }
 
 const noLatency: Latency = {
   user: 0,
-  aiChat: 0,
   liveMetrics: 0,
   org: 0,
   tcr: 0,
-  ecanvasser: 0,
 }
 
 const user = {
@@ -55,20 +48,16 @@ const orgContext = {
   ballotReadyPositionId: 'br-100',
 }
 
-const ecanvasser = {
-  contacts: [{}, {}, {}],
-  interactions: [{}, {}],
-  houses: [{}],
-}
-
 const campaign = {
   id: 42,
   slug: 'jane-doe-for-mayor',
   organizationSlug: 'campaign-42',
   isActive: false,
   isPro: true,
+  plan: 'pro',
+  planPricingModel: 'one_time',
+  planEndsAtOverride: new Date('2028-12-13T00:00:00Z'),
   userId: 7,
-  aiContent: { intro: {}, bio: {} },
   data: {
     currentStep: 3,
     lastStepDate: '2024-01-15',
@@ -147,25 +136,9 @@ const buildService = (latency: Latency) => {
     }),
   } as unknown as OrganizationsService
 
-  const aiChat = {
-    count: vi.fn(async () => {
-      await delay(latency.aiChat)
-      return 5
-    }),
-  } as unknown as AiChatService
-
   const voterFile = {
     canDownload: vi.fn(() => true),
   } as unknown as VoterFileDownloadAccessService
-
-  const ecanvasserService = {
-    findByCampaignId: vi.fn(async () => {
-      await delay(latency.ecanvasser)
-      return ecanvasser
-    }),
-  } as unknown as EcanvasserIntegrationService
-
-  const slack = { errorMessage: vi.fn() } as unknown as SlackService
 
   return new CrmCampaignsService(
     campaigns,
@@ -174,10 +147,7 @@ const buildService = (latency: Latency) => {
     {} as never,
     {} as never,
     organizations,
-    aiChat,
     voterFile,
-    slack,
-    ecanvasserService,
     createMockLogger(),
   )
 }
@@ -194,12 +164,9 @@ describe('CrmCampaignsService.calculateCRMCompanyProperties', () => {
       calls_made: '10',
       direct_mail_sent: '5',
       event_impressions: '2',
-      knocked_doors: '2',
       doors_knocked: '3',
       online_impressions: '4',
       yard_signs_impressions: '1',
-      ecanvasser_contacts_count: '3',
-      ecanvasser_houses_count: '1',
       candidate_district: 'District 5',
       candidate_email: 'jane@example.com',
       candidate_name: 'Jane Doe',
@@ -217,6 +184,9 @@ describe('CrmCampaignsService.calculateCRMCompanyProperties', () => {
       pro_candidate: HubSpot.ProCandidate.YES,
       pro_subscription_status: HubSpot.ProSubStatus.ACTIVE,
       pro_upgrade_date: formatDateForCRM('2024-01-10'),
+      win_plan: 'pro',
+      win_plan_pricing_model: 'one_time',
+      win_plan_ends_at: formatDateForCRM('2028-12-13'),
       running: HubSpot.Running.YES,
       n10_dlc_filing_email: 'tcr@example.com',
       n10_dlc_filing_phone: '5551234567',
@@ -231,13 +201,59 @@ describe('CrmCampaignsService.calculateCRMCompanyProperties', () => {
       last_portal_visit: formatDateForCRM('2024-01-20'),
       last_step: '3',
       last_step_date: formatDateForCRM('2024-01-15'),
-      campaign_assistant_chats: '5',
-      my_content_pieces_created: '2',
       product_sessions: '12',
       voter_files_created: '2',
       voter_data_adoption: HubSpot.VoterDataAdoption.UNLOCKED,
       votegoal: '3000',
       win_number: '1000',
+    })
+  })
+
+  it('clears the plan end and pricing model on a free plan', async () => {
+    const free = {
+      ...campaign,
+      plan: 'free',
+      planPricingModel: null,
+      planEndsAtOverride: null,
+    } as unknown as Campaign
+    const result = await calculate(buildService(noLatency), free)
+
+    expect(result).toMatchObject({
+      win_plan: 'free',
+      win_plan_pricing_model: '',
+      win_plan_ends_at: '',
+    })
+  })
+
+  it('sends election date plus the access window for a paid plan with no override', async () => {
+    const legacyPro = {
+      ...campaign,
+      plan: 'pro',
+      planPricingModel: 'subscription',
+      planEndsAtOverride: null,
+    } as unknown as Campaign
+    const result = await calculate(buildService(noLatency), legacyPro)
+
+    expect(result).toMatchObject({
+      win_plan: 'pro',
+      win_plan_pricing_model: 'subscription',
+      win_plan_ends_at: formatDateForCRM('2024-11-19'),
+    })
+  })
+
+  it('reports an expired one-time plan as free and clears its pricing model and end', async () => {
+    const expired = {
+      ...campaign,
+      plan: 'pro',
+      planPricingModel: 'one_time',
+      planEndedAt: new Date('2024-11-19T00:00:00Z'),
+    } as unknown as Campaign
+    const result = await calculate(buildService(noLatency), expired)
+
+    expect(result).toMatchObject({
+      win_plan: 'free',
+      win_plan_pricing_model: '',
+      win_plan_ends_at: '',
     })
   })
 
@@ -266,11 +282,9 @@ describe('CrmCampaignsService.calculateCRMCompanyProperties benchmark', () => {
   const LEAF_MS = 40
   const benchLatency: Latency = {
     user: LEAF_MS,
-    aiChat: LEAF_MS,
     liveMetrics: LEAF_MS,
     org: LEAF_MS * 2,
     tcr: LEAF_MS,
-    ecanvasser: LEAF_MS,
   }
 
   it('runs concurrently: parallel wall time is far below the sequential sum', async () => {
@@ -278,12 +292,10 @@ describe('CrmCampaignsService.calculateCRMCompanyProperties benchmark', () => {
     // including two separate org-row + position round-trips (no dedup).
     const before = await measure(async () => {
       await delay(benchLatency.user)
-      await delay(benchLatency.aiChat)
       await delay(benchLatency.liveMetrics)
       await delay(LEAF_MS * 2) // getDistrictAndBallotLevelForOrgSlug
       await delay(LEAF_MS * 2) // resolvePositionContextByOrgSlug (duplicate)
       await delay(benchLatency.tcr)
-      await delay(benchLatency.ecanvasser)
     })
 
     // AFTER: the real method fetches everything concurrently and resolves the
@@ -295,12 +307,10 @@ describe('CrmCampaignsService.calculateCRMCompanyProperties benchmark', () => {
 
     const sequentialSum =
       benchLatency.user +
-      benchLatency.aiChat +
       benchLatency.liveMetrics +
       LEAF_MS * 2 +
       LEAF_MS * 2 +
-      benchLatency.tcr +
-      benchLatency.ecanvasser
+      benchLatency.tcr
 
     console.log(
       `[benchmark] BEFORE sequential ≈ ${before.toFixed(0)}ms ` +

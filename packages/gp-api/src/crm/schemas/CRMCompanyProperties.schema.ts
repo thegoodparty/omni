@@ -15,12 +15,9 @@ export const CRMCompanyPropertiesSchema = z
     [HS_PROPS.calls_made]: intSchema,
     [HS_PROPS.direct_mail_sent]: intSchema,
     [HS_PROPS.event_impressions]: intSchema,
-    [HS_PROPS.knocked_doors]: intSchema,
     [HS_PROPS.doors_knocked]: intSchema,
     [HS_PROPS.online_impressions]: intSchema,
     [HS_PROPS.yard_signs_impressions]: intSchema,
-    [HS_PROPS.ecanvasser_contacts_count]: intSchema,
-    [HS_PROPS.ecanvasser_houses_count]: intSchema,
 
     // candidate details
     [HS_PROPS.candidate_district]: z.string(),
@@ -43,6 +40,10 @@ export const CRMCompanyPropertiesSchema = z
       z.literal('Inactive'),
     ]),
     [HS_PROPS.pro_upgrade_date]: timestampSchema,
+    [HS_PROPS.win_plan]: z.enum(['free', 'pro', 'team']),
+    // '' clears the HubSpot property; undefined would leave a stale value.
+    [HS_PROPS.win_plan_pricing_model]: z.enum(['subscription', 'one_time', '']),
+    [HS_PROPS.win_plan_ends_at]: z.union([timestampSchema, z.literal('')]),
     [HS_PROPS.running]: yesNoSchema,
 
     // 10DLC compliance filing details
@@ -67,8 +68,6 @@ export const CRMCompanyPropertiesSchema = z
     [HS_PROPS.last_portal_visit]: timestampSchema,
     [HS_PROPS.last_step]: z.string(),
     [HS_PROPS.last_step_date]: timestampSchema,
-    [HS_PROPS.campaign_assistant_chats]: intSchema,
-    [HS_PROPS.my_content_pieces_created]: intSchema,
     [HS_PROPS.product_sessions]: intSchema,
     [HS_PROPS.voter_files_created]: intSchema,
     [HS_PROPS.voter_data_adoption]: z.union([

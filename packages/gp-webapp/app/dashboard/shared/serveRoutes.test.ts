@@ -19,6 +19,10 @@ describe('isServeRoutePath', () => {
     expect(isServeRoutePath('/dashboard/constituent-outreach/history')).toBe(
       true,
     )
+    expect(isServeRoutePath('/dashboard/contacts/citizens-panel')).toBe(true)
+    // The constituent data page and its upload pages are shared with Win.
+    expect(isServeRoutePath('/dashboard/contacts')).toBe(false)
+    expect(isServeRoutePath('/dashboard/contacts/uploads/upload-1')).toBe(false)
   })
 
   it('excludes the public /serve/welcome redemption page', () => {

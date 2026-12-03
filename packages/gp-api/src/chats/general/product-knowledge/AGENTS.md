@@ -19,7 +19,22 @@ feature in your head.
 | `productMapCoverage.test.ts` | Where CI fails when the map goes stale.                                      |
 
 Rendered into `../campaign-manager/campaignManagerPrompt.ts` (`'win'`) and
-`../chief-of-staff/services/chiefOfStaffPrompt.ts` (`'serve'`).
+`../chief-of-staff/services/chiefOfStaffPrompt.ts` (`'serve'`). The nightly
+case scout renders the same blocks into its scoring and drafting prompts
+(`src/caseScout/caseScout.prompts.ts`), so a step the map spells out is never
+scored or drafted as one the assistant made up.
+
+The analytics product map (`packages/runbooks/surfaces/product-map/build.py`)
+also reads each area's `name`, `path` and `modes` from this file, with a regex.
+Keep each area an object literal with those keys on their own lines at four
+spaces; `test_the_map_reads_every_area_in_productMap` in the runbooks suite
+fails if they move.
+
+The map also tells the Campaign Manager where a message was sent from: the
+webapp sends the page path with each message, and `areaForPath` (in
+`productMap.ts`) resolves it to the most specific area holding it. A path the
+map does not know adds nothing, so a page missing from the map is also a page
+the manager cannot recognize.
 
 The map has a companion: `../help-center/` holds `search_help_center`, which
 searches our published support articles. The two split cleanly.

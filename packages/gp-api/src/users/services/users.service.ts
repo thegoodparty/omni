@@ -7,7 +7,10 @@ import {
 import { CLERK_CLIENT_PROVIDER_TOKEN } from '@/vendors/clerk/providers/clerk-client.provider'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { ClerkClient } from '@clerk/backend'
-import { type ListUsersPagination } from '@goodparty_org/contracts'
+import {
+  type CrmEmailSync,
+  type ListUsersPagination,
+} from '@goodparty_org/contracts'
 import {
   BadGatewayException,
   BadRequestException,
@@ -15,8 +18,8 @@ import {
   forwardRef,
   Inject,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common'
-import { Cron } from '@nestjs/schedule'
 import { Campaign, Prisma, User } from '../../generated/prisma'
 import { isPrismaError } from 'src/prisma/util/prismaErrors.util'
 import { addSeconds, subHours } from 'date-fns'
@@ -27,8 +30,15 @@ import {
   WrapperType,
 } from 'src/shared/types/utility.types'
 import { AnalyticsService } from '../../analytics/analytics.service'
-import { MarketingRevalidationService } from '../../personProfiles/services/marketing-revalidation.service'
-import { toLowerAndTrim, trimMany } from '../../shared/util/strings.util'
+import {
+  MarketingRevalidationService,
+  PersonListing,
+} from '../../personProfiles/services/marketing-revalidation.service'
+import {
+  normalizePersonName,
+  toLowerAndTrim,
+  trimMany,
+} from '../../shared/util/strings.util'
 import { StripeService } from '../../vendors/stripe/services/stripe.service'
 import {
   CreateUserInputDto,
@@ -37,6 +47,7 @@ import {
 import { hashPassword } from '../util/passwords.util'
 import {
   FIXTURE_USER_EMAIL_DOMAIN,
+  FIXTURE_USER_EMAIL_PATTERN,
   FIXTURE_USER_EMAIL_PREFIX,
   isTestUser,
   TEST_USER_DOMAIN,
@@ -44,9 +55,13 @@ import {
 import { APP_ROOT } from 'src/shared/util/appEnvironment.util'
 import { CrmUsersService } from './crmUsers.service'
 import { UserAvatarService } from './userAvatar.service'
+import { recordClerkUserCounts } from '../util/clerkUsers.metrics'
 import { clerkThrottle } from '@/vendors/clerk/util/clerkThrottle.util'
-import { CronLockService } from '@/cron/services/cronLock.service'
-import { EASTERN_TIMEZONE } from '@/shared/util/date.util'
+import { clerkCall } from '@/vendors/clerk/util/clerkCall.util'
+import {
+  CONTACT_UPLOAD_FILE_SELECT,
+  ContactUploadFilesService,
+} from '@/contactUploads/services/contactUploadFiles.service'
 
 /** Result of resolving a gp-api Clerk user by email for impersonation actor.sub. */
 export type ResolvedActorIdentity =
@@ -57,8 +72,11 @@ const REGISTER_USER_CRM_FORM_ID = '37d98f01-7062-405f-b0d1-c95179057db1'
 
 const CLERK_PAGE_SIZE = 500
 
-const TEST_USER_SWEEP_CRON = '37 */6 * * *'
-const TEST_USER_SWEEP_JOB = 'testUserSweep'
+// E2E runs mint ~900 users an hour against a dev Clerk instance capped at
+// 50k. QA fixture users outlive a single run (eval judge sweeps,
+// validate-feature approval waits), so they keep a full day.
+const E2E_USER_MAX_AGE_HOURS = 3
+const FIXTURE_USER_MAX_AGE_HOURS = 24
 
 // The long-lived deploys: exactly one gp-api per Clerk instance.
 const SWEEP_DEPLOY_ENVIRONMENTS = new Set(['dev', 'prod'])
@@ -87,7 +105,7 @@ export class UsersService extends createPrismaBase(MODELS.User) {
     private readonly clerkClient: ClerkClient,
     private readonly userAvatar: UserAvatarService,
     private readonly marketingRevalidation: MarketingRevalidationService,
-    private readonly cronLock: CronLockService,
+    private readonly contactUploadFiles: ContactUploadFilesService,
   ) {
     super()
   }
@@ -174,13 +192,7 @@ export class UsersService extends createPrismaBase(MODELS.User) {
       throw new ConflictException('User with this email already exists')
     }
 
-    const {
-      firstName: firstNameTrimmed,
-      lastName: lastNameTrimmed,
-      ...trimmed
-    } = trimMany({
-      firstName,
-      lastName,
+    const trimmed = trimMany({
       ...(phone ? { phone } : {}),
       ...(zip ? { zip } : {}),
     })
@@ -189,13 +201,20 @@ export class UsersService extends createPrismaBase(MODELS.User) {
       textNotifications: allowTexts,
     }
 
+    const normalizedFirstName = normalizePersonName(firstName)
+    const normalizedLastName = normalizePersonName(lastName)
+
     const userDataToPersist = {
       ...restUserData,
       ...trimmed,
       email,
+      firstName: normalizedFirstName,
+      lastName: normalizedLastName,
       ...(hashedPassword ? { password: hashedPassword } : {}),
       hasPassword: !!hashedPassword,
-      name: name?.trim() || `${firstNameTrimmed} ${lastNameTrimmed}`,
+      name: normalizePersonName(
+        name?.trim() || `${normalizedFirstName} ${normalizedLastName}`,
+      ),
       metaData,
     }
 
@@ -208,8 +227,16 @@ export class UsersService extends createPrismaBase(MODELS.User) {
     await this.crm.submitCrmForm(
       REGISTER_USER_CRM_FORM_ID,
       [
-        { name: 'firstName', value: firstName, objectTypeId: '0-1' },
-        { name: 'lastName', value: lastName, objectTypeId: '0-1' },
+        {
+          name: 'firstName',
+          value: normalizedFirstName,
+          objectTypeId: '0-1',
+        },
+        {
+          name: 'lastName',
+          value: normalizedLastName,
+          objectTypeId: '0-1',
+        },
         { name: 'email', value: email, objectTypeId: '0-1' },
         ...(phone
           ? [{ name: 'phone', value: phone, objectTypeId: '0-1' }]
@@ -306,14 +333,17 @@ export class UsersService extends createPrismaBase(MODELS.User) {
       return this.maybeIngestAvatar(backfilled, data.avatarUrl)
     }
 
+    const firstName = normalizePersonName(data.firstName)
+    const lastName = normalizePersonName(data.lastName)
+
     try {
       const user = await this.model.create({
         data: {
           clerkId: data.clerkId,
           email: toLowerAndTrim(data.email),
-          firstName: data.firstName,
-          lastName: data.lastName,
-          name: `${data.firstName} ${data.lastName}`.trim(),
+          firstName,
+          lastName,
+          name: `${firstName} ${lastName}`.trim(),
           ...(data.phone ? { phone: data.phone } : {}),
         },
       })
@@ -463,19 +493,193 @@ export class UsersService extends createPrismaBase(MODELS.User) {
   }
 
   async updateUser(where: Prisma.UserWhereUniqueInput, data: Partial<User>) {
-    return this.optimisticLockingUpdate({ where }, (existing) => {
-      const { metaData: incomingMetaData, ...fields } = data
-      if (incomingMetaData === undefined) {
-        return fields
+    let previousName: Pick<User, 'firstName' | 'lastName'> | undefined
+    const updated = await this.optimisticLockingUpdate(
+      { where },
+      (existing) => {
+        previousName = {
+          firstName: existing.firstName,
+          lastName: existing.lastName,
+        }
+        const { metaData: incomingMetaData, ...rawFields } = data
+        const fields = {
+          ...rawFields,
+          ...(rawFields.firstName
+            ? { firstName: normalizePersonName(rawFields.firstName) }
+            : {}),
+          ...(rawFields.lastName
+            ? { lastName: normalizePersonName(rawFields.lastName) }
+            : {}),
+          ...(rawFields.name
+            ? { name: normalizePersonName(rawFields.name) }
+            : {}),
+        }
+        const firstName =
+          fields.firstName !== undefined ? fields.firstName : existing.firstName
+        const lastName =
+          fields.lastName !== undefined ? fields.lastName : existing.lastName
+        // `name` is what most surfaces render, so a first/last change that
+        // leaves it alone would keep showing the old full name.
+        if (
+          rawFields.name === undefined &&
+          (firstName !== existing.firstName || lastName !== existing.lastName)
+        ) {
+          fields.name = `${firstName ?? ''} ${lastName ?? ''}`.trim()
+        }
+        if (incomingMetaData === undefined) {
+          return fields
+        }
+        return {
+          ...fields,
+          metaData: {
+            ...(existing.metaData ?? {}),
+            ...(incomingMetaData ?? {}),
+          },
+        }
+      },
+    )
+
+    // gp-api owns the name; Clerk keeps a copy for its own UI and emails.
+    // A failed copy must not fail the save, since every product surface and
+    // the data pipeline read gp-api.
+    const { clerkId } = updated
+    if (
+      clerkId &&
+      previousName &&
+      (updated.firstName !== previousName.firstName ||
+        updated.lastName !== previousName.lastName)
+    ) {
+      try {
+        await clerkCall('users.updateUser', { 'user.id': updated.id }, () =>
+          this.clerkClient.users.updateUser(clerkId, {
+            firstName: updated.firstName ?? '',
+            lastName: updated.lastName ?? '',
+          }),
+        )
+      } catch (err) {
+        this.logger.error(
+          { err, userId: updated.id, clerkId },
+          'Failed to copy name change to Clerk',
+        )
       }
-      return {
-        ...fields,
-        metaData: {
-          ...(existing.metaData ?? {}),
-          ...(incomingMetaData ?? {}),
-        },
-      }
+    }
+
+    return updated
+  }
+
+  // The only way a user changes their own User.email: they verify the new
+  // address in Clerk, and the webapp asks us to copy Clerk's verified primary
+  // across. Nothing from the request body is trusted.
+  async syncEmailFromClerk(user: User): Promise<User> {
+    if (!user.clerkId) return user
+    const { clerkId } = user
+    const clerkUser = await clerkCall(
+      'users.getUser',
+      { 'clerk.user_id': clerkId },
+      () => this.clerkClient.users.getUser(clerkId),
+    ).catch((err: unknown) => {
+      this.logger.error({ err, userId: user.id }, 'Failed to read Clerk user')
+      throw new BadGatewayException('Failed to read Clerk user')
     })
+    // Verified primary only. The dev Clerk instance skips verification at
+    // sign-up, so there an unverified primary is normal and must not count.
+    const primary = clerkUser.primaryEmailAddress
+    if (primary?.verification?.status !== 'verified') return user
+    const email = toLowerAndTrim(primary.emailAddress)
+    if (email === user.email) return user
+
+    const holder = await this.findUserByEmail(email)
+    if (holder && holder.id !== user.id) {
+      throw new ConflictException('Email belongs to another account')
+    }
+    try {
+      const updated = await this.model.update({
+        where: { id: user.id },
+        data: { email },
+      })
+      this.logger.info({ userId: user.id }, 'Copied verified email from Clerk')
+      return updated
+    } catch (err) {
+      if (isPrismaError(err, 'P2002')) {
+        throw new ConflictException('Email belongs to another account')
+      }
+      throw err
+    }
+  }
+
+  // Staff path (gp-admin). Clerk moves first: if the DB write then fails,
+  // the webapp's sync-email call copies Clerk's verified primary across on
+  // the user's next visit, so the two can't stay split. The old address
+  // stays on the Clerk user as a secondary so an OAuth link to it survives.
+  async changeEmailAsStaff(
+    id: number,
+    rawEmail: string,
+  ): Promise<{ user: User; crm: CrmEmailSync }> {
+    const user = await this.findUser({ id })
+    if (!user) throw new NotFoundException('User not found')
+    const email = toLowerAndTrim(rawEmail)
+    if (email === toLowerAndTrim(user.email)) {
+      throw new BadRequestException('That is already the user’s email')
+    }
+
+    const holder = await this.findUserByEmail(email)
+    if (holder && holder.id !== user.id) {
+      throw new ConflictException(`Email belongs to user ${holder.id}`)
+    }
+
+    const { clerkId } = user
+    if (clerkId) {
+      await this.moveClerkPrimaryEmail(user.id, clerkId, email)
+    }
+
+    const updated = await this.model.update({
+      where: { id: user.id },
+      data: { email },
+    })
+    this.logger.info({ userId: user.id }, 'Staff changed user email')
+    const crm = await this.crm.syncContactEmail(updated, user.email)
+    return { user: updated, crm }
+  }
+
+  private async moveClerkPrimaryEmail(
+    userId: number,
+    clerkId: string,
+    email: string,
+  ) {
+    const attrs = { 'user.id': userId, 'clerk.user_id': clerkId }
+    const translate = (message: string) => (err: Error) => {
+      this.logger.error({ err, userId, clerkId }, message)
+      throw new BadGatewayException(message)
+    }
+
+    const { data: holders } = await clerkCall('users.getUserList', attrs, () =>
+      this.clerkClient.users.getUserList({ emailAddress: [email] }),
+    ).catch(translate('Failed to look up the email in Clerk'))
+    const otherHolder = holders.find((holder) => holder.id !== clerkId)
+    if (otherHolder) {
+      throw new ConflictException(
+        `Email belongs to another Clerk account (${otherHolder.id})`,
+      )
+    }
+
+    const existing = holders
+      .find((holder) => holder.id === clerkId)
+      ?.emailAddresses.find(
+        (address) => toLowerAndTrim(address.emailAddress) === email,
+      )
+    await clerkCall('emailAddresses.setPrimary', attrs, () =>
+      existing
+        ? this.clerkClient.emailAddresses.updateEmailAddress(existing.id, {
+            verified: true,
+            primary: true,
+          })
+        : this.clerkClient.emailAddresses.createEmailAddress({
+            userId: clerkId,
+            emailAddress: email,
+            verified: true,
+            primary: true,
+          }),
+    ).catch(translate('Failed to set the email in Clerk'))
   }
 
   // Atomic compare-and-swap on the single tracked checkout session id: the
@@ -553,7 +757,10 @@ export class UsersService extends createPrismaBase(MODELS.User) {
   async deleteUser(id: number, initiatedByUserId: number) {
     const user = await this.model.findUnique({
       where: { id },
-      include: { campaigns: true },
+      include: {
+        campaigns: true,
+        personProfile: { select: { publishedAt: true, deletedAt: true } },
+      },
     })
 
     // Every campaign, not only the first: a user with more than one campaign
@@ -575,6 +782,10 @@ export class UsersService extends createPrismaBase(MODELS.User) {
         // UserAgendaUpload has one) is rejected before Clerk or Stripe is
         // touched at all, leaving a user who cannot be deleted with both an
         // identity and a subscription rather than neither.
+        const uploadFiles = await tx.contactUpload.findMany({
+          where: { organization: { ownerId: id } },
+          select: CONTACT_UPLOAD_FILE_SELECT,
+        })
         await tx.user.delete({ where: { id } })
         this.logger.info({ userId: id }, 'User deleted from database')
 
@@ -605,6 +816,11 @@ export class UsersService extends createPrismaBase(MODELS.User) {
             throw err
           }
         }
+
+        // The uploads bucket is versioned and nothing in it expires, so the
+        // owned orgs' files go here or never: after the commit no row is left
+        // to name them. A failure rolls the delete back for a retry.
+        await this.contactUploadFiles.deleteFiles(uploadFiles)
 
         // Clerk goes last because it is the one step nothing can undo, and a
         // rolled-back deletion restores the user row with its old clerkId:
@@ -649,7 +865,13 @@ export class UsersService extends createPrismaBase(MODELS.User) {
     // until the page's own revalidate window expires. Best-effort by the
     // service's contract; never throws.
     if (user?.personId) {
-      await this.marketingRevalidation.revalidatePerson(user.personId)
+      const profile = user.personProfile
+      await this.marketingRevalidation.revalidatePerson(user.personId, [
+        ...(profile?.publishedAt && !profile.deletedAt
+          ? [PersonListing.published]
+          : []),
+        ...(profile?.deletedAt ? [PersonListing.unlisted] : []),
+      ])
     }
 
     await this.trackUserDeletion(id, initiatedByUserId, user)
@@ -1025,7 +1247,8 @@ export class UsersService extends createPrismaBase(MODELS.User) {
   }
 
   /**
-   * Six-hourly sweep of stale e2e and fixture users.
+   * Hourly sweep of stale e2e and fixture users: the testUserSweep
+   * schedule's worker (src/jobs/jobs.registry.ts).
    *
    * Runs only on the long-lived dev and prod deploys. Every ephemeral
    * PR-preview stack and every local gp-api holds the same dev Clerk secret,
@@ -1034,40 +1257,54 @@ export class UsersService extends createPrismaBase(MODELS.User) {
    * answers that with 429s, which gp-api surfaces as bare 401s on e2e setup.
    * Allowlisted rather than `!== 'preview'` so an absent or unexpected value
    * fails closed: a skipped sweep is recoverable, a stampede is not.
+   *
+   * One job, not one per user: the Clerk calls go through this task's
+   * share of that budget (clerkThrottle), which assumes jobs add no Clerk
+   * demand.
    */
-  @Cron(TEST_USER_SWEEP_CRON, {
-    name: TEST_USER_SWEEP_JOB,
-    timeZone: EASTERN_TIMEZONE,
-  })
-  async sweepTestUsers() {
+  async sweepTestUsers(signal?: AbortSignal) {
     const environment = process.env.OTEL_SERVICE_ENVIRONMENT ?? ''
     if (!SWEEP_DEPLOY_ENVIRONMENTS.has(environment)) {
       return
     }
 
-    // Prod runs two replicas, which fire this cron on the same instant
-    // against the same Clerk instance. Hourly and not daily: a daily claim
-    // would throttle a six-hourly job to one pass per UTC day.
-    const now = new Date()
-    if (!(await this.cronLock.tryClaimHourlyRun(TEST_USER_SWEEP_JOB, now))) {
-      return
-    }
+    await this.reportClerkUserCounts()
+    await this.deleteTestUsers(signal)
+  }
 
+  /**
+   * Records how full the deploy's Clerk instance is, for the
+   * `clerk-dev-user-cap-headroom` Grafana alert. Counted before the sweep
+   * deletes anything, so the reading is the hour's high-water mark rather
+   * than what the sweep leaves behind. Two `/users/count` calls an hour,
+   * through the same throttle as the sweep, so it barely touches the shared
+   * Backend API budget.
+   */
+  async reportClerkUserCounts() {
     try {
-      await this.deleteTestUsers()
-    } finally {
-      await this.cronLock.markHourlyCompleted(TEST_USER_SWEEP_JOB, now)
+      const total = await clerkThrottle(() => this.clerkClient.users.getCount())
+      const testDomain = await clerkThrottle(() =>
+        this.clerkClient.users.getCount({ query: TEST_USER_DOMAIN }),
+      )
+      recordClerkUserCounts({ total, testDomain })
+      this.logger.info({ total, testDomain }, 'Clerk instance user count')
+    } catch (err) {
+      this.logger.error({ err }, 'Failed to count Clerk users')
     }
   }
 
   /**
-   * Deletes old e2e test users that were created more than 24 hours ago.
-   * Cleans out users from both the postgres db and from Clerk. Scheduled by
-   * {@link sweepTestUsers}, which owns the environment gate and the lock.
+   * Deletes e2e test users older than {@link E2E_USER_MAX_AGE_HOURS} and QA
+   * fixture users older than {@link FIXTURE_USER_MAX_AGE_HOURS}, from both
+   * the postgres db and Clerk. Scheduled by {@link sweepTestUsers}, which
+   * owns the environment gate. A shutdown stops it between users; the
+   * retry starts over, and finds only what is left.
    */
-  async deleteTestUsers() {
+  async deleteTestUsers(signal?: AbortSignal) {
     try {
-      const cutoff = subHours(new Date(), 24)
+      const now = new Date()
+      const e2eCutoff = subHours(now, E2E_USER_MAX_AGE_HOURS)
+      const fixtureCutoff = subHours(now, FIXTURE_USER_MAX_AGE_HOURS)
 
       // 1. Delete DB users. The SQL clauses only prefilter candidates; the
       // isTestUser pass is what makes the fixture match exact (qa-<uuid>
@@ -1075,15 +1312,18 @@ export class UsersService extends createPrismaBase(MODELS.User) {
       const candidates = await this.model.findMany({
         where: {
           OR: [
-            { email: { endsWith: TEST_USER_DOMAIN } },
+            {
+              email: { endsWith: TEST_USER_DOMAIN },
+              createdAt: { lt: e2eCutoff },
+            },
             {
               email: {
                 startsWith: FIXTURE_USER_EMAIL_PREFIX,
                 endsWith: FIXTURE_USER_EMAIL_DOMAIN,
               },
+              createdAt: { lt: fixtureCutoff },
             },
           ],
-          createdAt: { lt: cutoff },
         },
         select: { id: true, email: true },
       })
@@ -1093,7 +1333,14 @@ export class UsersService extends createPrismaBase(MODELS.User) {
 
       let dbDeleted = 0
       for (const dbUser of dbUsers) {
+        signal?.throwIfAborted()
         try {
+          await this.contactUploadFiles.deleteFiles(
+            await this.client.contactUpload.findMany({
+              where: { organization: { ownerId: dbUser.id } },
+              select: CONTACT_UPLOAD_FILE_SELECT,
+            }),
+          )
           await this.model.delete({ where: { id: dbUser.id } })
           dbDeleted++
           this.logger.info({ userId: dbUser.id }, 'Deleted DB test user')
@@ -1105,60 +1352,71 @@ export class UsersService extends createPrismaBase(MODELS.User) {
         }
       }
 
-      // 2. Delete Clerk users. Page through users oldest-first, deleting any
-      // on the test domain created before the cutoff. Clerk's SDK has no
-      // server-side created-at or email-domain filter, so we filter both
-      // client-side and advance `offset` past the users we leave behind each
-      // page (non-test users and any failed deletes) while deleted users drop
-      // out of the list. This drains the entire backlog across passes rather
-      // than only ever inspecting the most recent page — the old `query`
-      // search never surfaced the bulk of the backlog.
-      const cutoffMs = cutoff.getTime()
+      // 2. Delete Clerk users. Clerk's `query` filters server-side, so a
+      // pass pages only through matching users, oldest-first, rather than
+      // the whole instance; walking the whole instance outran the dev
+      // deploys that kill a running pass. Matches are re-checked
+      // client-side (`qa-` also hits e2e addresses) and `offset` advances
+      // past the ones left behind, while deleted users drop out of the list.
+      const clerkSearches = [
+        {
+          query: TEST_USER_DOMAIN,
+          cutoffMs: e2eCutoff.getTime(),
+          matches: (email: string) => email.endsWith(TEST_USER_DOMAIN),
+        },
+        {
+          query: FIXTURE_USER_EMAIL_PREFIX,
+          cutoffMs: fixtureCutoff.getTime(),
+          matches: (email: string) => FIXTURE_USER_EMAIL_PATTERN.test(email),
+        },
+      ]
       let clerkDeleted = 0
-      let offset = 0
-      for (;;) {
-        const { data: page } = await clerkThrottle(() =>
-          this.clerkClient.users.getUserList({
-            limit: CLERK_PAGE_SIZE,
-            offset,
-            orderBy: '+created_at',
-          }),
-        )
-        if (page.length === 0) break
+      for (const { query, cutoffMs, matches } of clerkSearches) {
+        let offset = 0
+        for (;;) {
+          signal?.throwIfAborted()
+          const { data: page } = await clerkThrottle(() =>
+            this.clerkClient.users.getUserList({
+              query,
+              limit: CLERK_PAGE_SIZE,
+              offset,
+              orderBy: '+created_at',
+            }),
+          )
+          if (page.length === 0) break
 
-        const toDelete = page.filter(
-          (user) =>
-            user.createdAt < cutoffMs &&
-            user.emailAddresses.some((e) =>
-              isTestUser({ email: e.emailAddress }),
-            ),
-        )
+          const stale = page.filter((user) => user.createdAt < cutoffMs)
+          const toDelete = stale.filter((user) =>
+            user.emailAddresses.some((e) => matches(e.emailAddress)),
+          )
 
-        let deletedThisPage = 0
-        for (const clerkUser of toDelete) {
-          try {
-            await clerkThrottle(() =>
-              this.clerkClient.users.deleteUser(clerkUser.id),
-            )
-            clerkDeleted++
-            deletedThisPage++
-            this.logger.info(
-              { userId: clerkUser.id },
-              'Deleted Clerk test user',
-            )
-          } catch (err) {
-            this.logger.error(
-              { err, userId: clerkUser.id },
-              'Failed to delete Clerk test user, skipping',
-            )
+          let deletedThisPage = 0
+          for (const clerkUser of toDelete) {
+            signal?.throwIfAborted()
+            try {
+              await clerkThrottle(() =>
+                this.clerkClient.users.deleteUser(clerkUser.id),
+              )
+              clerkDeleted++
+              deletedThisPage++
+              this.logger.info(
+                { userId: clerkUser.id },
+                'Deleted Clerk test user',
+              )
+            } catch (err) {
+              this.logger.error(
+                { err, userId: clerkUser.id },
+                'Failed to delete Clerk test user, skipping',
+              )
+            }
           }
-        }
 
-        // Oldest-first: once a page holds no users older than the cutoff,
-        // every later page is newer too, so there is nothing left to clean up.
-        if (!page.some((user) => user.createdAt < cutoffMs)) break
-        if (page.length < CLERK_PAGE_SIZE) break
-        offset += page.length - deletedThisPage
+          // Oldest-first: once a page reaches users newer than the cutoff,
+          // every later page is newer too.
+          if (stale.length < page.length) break
+          if (page.length < CLERK_PAGE_SIZE) break
+          offset += page.length - deletedThisPage
+        }
       }
 
       this.logger.info(
@@ -1166,6 +1424,7 @@ export class UsersService extends createPrismaBase(MODELS.User) {
         'Test user cleanup pass complete',
       )
     } catch (err) {
+      if (signal?.aborted) throw err
       this.logger.error({ err }, 'Failed to delete test users')
     }
   }

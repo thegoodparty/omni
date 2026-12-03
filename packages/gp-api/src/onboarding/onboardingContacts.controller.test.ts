@@ -1,8 +1,9 @@
-import { BadRequestException } from '@nestjs/common'
-import { Organization } from '../generated/prisma'
+import { BadRequestException, UnauthorizedException } from '@nestjs/common'
+import { Organization, User } from '../generated/prisma'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContactsService } from '@/contacts/services/contacts.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
+import { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
 import { OnboardingContactsController } from './onboardingContacts.controller'
 
 describe('OnboardingContactsController', () => {
@@ -10,30 +11,37 @@ describe('OnboardingContactsController', () => {
   let resolveDistrictIdFromPosition: ReturnType<typeof vi.fn>
   let fetchStatsByDistrictId: ReturnType<typeof vi.fn>
   let getDistrictAndLevelForOrgSlug: ReturnType<typeof vi.fn>
+  let resolveDataset: ReturnType<typeof vi.fn>
 
   const organization = { slug: 'org-slug' } as Organization
+  const user = { id: 123 } as User
   const stats = { totalConstituents: 1000 }
 
   beforeEach(() => {
     resolveDistrictIdFromPosition = vi.fn()
     fetchStatsByDistrictId = vi.fn().mockResolvedValue(stats)
     getDistrictAndLevelForOrgSlug = vi.fn()
+    resolveDataset = vi.fn().mockResolvedValue({ base: 'voters' })
     controller = new OnboardingContactsController(
       {
         resolveDistrictIdFromPosition,
         fetchStatsByDistrictId,
       } as unknown as ContactsService,
       { getDistrictAndLevelForOrgSlug } as unknown as OrganizationsService,
+      { resolve: resolveDataset } as unknown as PeopleDatasetService,
     )
   })
 
   it('uses an explicit districtId without touching the resolvers', async () => {
     const result = await controller.getOnboardingStats(
       { districtId: 'd-1' },
+      user,
       organization,
     )
 
-    expect(fetchStatsByDistrictId).toHaveBeenCalledWith('d-1')
+    expect(fetchStatsByDistrictId).toHaveBeenCalledWith('d-1', {
+      base: 'voters',
+    })
     expect(resolveDistrictIdFromPosition).not.toHaveBeenCalled()
     expect(getDistrictAndLevelForOrgSlug).not.toHaveBeenCalled()
     expect(result).toEqual(stats)
@@ -44,11 +52,14 @@ describe('OnboardingContactsController', () => {
 
     const result = await controller.getOnboardingStats(
       { ballotReadyPositionId: 'br-pos-1' },
+      user,
       organization,
     )
 
     expect(resolveDistrictIdFromPosition).toHaveBeenCalledWith('br-pos-1')
-    expect(fetchStatsByDistrictId).toHaveBeenCalledWith('d-2')
+    expect(fetchStatsByDistrictId).toHaveBeenCalledWith('d-2', {
+      base: 'voters',
+    })
     expect(getDistrictAndLevelForOrgSlug).not.toHaveBeenCalled()
     expect(result).toEqual(stats)
   })
@@ -61,10 +72,12 @@ describe('OnboardingContactsController', () => {
       level: 'local',
     })
 
-    const result = await controller.getOnboardingStats({}, organization)
+    const result = await controller.getOnboardingStats({}, user, organization)
 
     expect(getDistrictAndLevelForOrgSlug).toHaveBeenCalledWith('org-slug')
-    expect(fetchStatsByDistrictId).toHaveBeenCalledWith('d-3')
+    expect(fetchStatsByDistrictId).toHaveBeenCalledWith('d-3', {
+      base: 'voters',
+    })
     expect(result).toEqual(stats)
   })
 
@@ -75,15 +88,43 @@ describe('OnboardingContactsController', () => {
     })
 
     await expect(
-      controller.getOnboardingStats({}, organization),
+      controller.getOnboardingStats({}, user, organization),
     ).rejects.toBeInstanceOf(BadRequestException)
     expect(fetchStatsByDistrictId).not.toHaveBeenCalled()
   })
 
-  it('rejects anonymous param-less requests without an organization', async () => {
+  it('answers anonymous param-less requests with a bare 401', async () => {
+    // No session and nothing to resolve a district from: the caller's session
+    // is gone, which is an auth answer, not a bad request (ENG-11674).
     await expect(
-      controller.getOnboardingStats({}, undefined),
-    ).rejects.toBeInstanceOf(BadRequestException)
+      controller.getOnboardingStats({}, undefined, undefined),
+    ).rejects.toBeInstanceOf(UnauthorizedException)
     expect(getDistrictAndLevelForOrgSlug).not.toHaveBeenCalled()
+    expect(fetchStatsByDistrictId).not.toHaveBeenCalled()
+  })
+
+  it('reads the table the request organization resolves to', async () => {
+    resolveDataset.mockResolvedValue({ base: 'constituents' })
+    const serveOrg = { slug: 'eo-council', ownerId: 7 } as Organization
+
+    await controller.getOnboardingStats({ districtId: 'd-4' }, user, serveOrg)
+
+    expect(resolveDataset).toHaveBeenCalledWith(serveOrg)
+    expect(fetchStatsByDistrictId).toHaveBeenCalledWith('d-4', {
+      base: 'constituents',
+    })
+  })
+
+  it('reads voters for an anonymous request', async () => {
+    await controller.getOnboardingStats(
+      { districtId: 'd-5' },
+      undefined,
+      undefined,
+    )
+
+    expect(resolveDataset).not.toHaveBeenCalled()
+    expect(fetchStatsByDistrictId).toHaveBeenCalledWith('d-5', {
+      base: 'voters',
+    })
   })
 })

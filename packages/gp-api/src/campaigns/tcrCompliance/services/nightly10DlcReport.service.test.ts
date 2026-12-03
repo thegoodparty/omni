@@ -1,5 +1,4 @@
 import { Test, TestingModule } from '@nestjs/testing'
-import { formatInTimeZone } from 'date-fns-tz'
 import { addDays, format, subDays, subHours, subMinutes } from 'date-fns'
 import { PinoLogger } from 'nestjs-pino'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,15 +8,13 @@ import {
   WebsiteStatus,
 } from '../../../generated/prisma'
 import { PrismaService } from '@/prisma/prisma.service'
-import { QueueProducerService } from '../../../queue/producer/queueProducer.service'
-import { MessageGroup, QueueType } from '../../../queue/queue.types'
 import { SlackService } from '../../../vendors/slack/services/slack.service'
 import {
   SlackChannel,
   SlackMessageBlock,
   SlackMessageType,
 } from '../../../vendors/slack/slackService.types'
-import { DateFormats, EASTERN_TIMEZONE } from '../../../shared/util/date.util'
+import { DateFormats } from '../../../shared/util/date.util'
 import { createMockLogger } from '@/shared/test-utils/mockLogger.util'
 import { PeerlyCvVerificationStatus } from '../../../vendors/peerly/peerly.types'
 import {
@@ -25,9 +22,11 @@ import {
   PEERLY_PROFILE_STATUS_WAITING_TO_FINALIZE,
 } from '../../../vendors/peerly/services/peerly.const'
 import { PeerlyIdentityService } from '../../../vendors/peerly/services/peerlyIdentity.service'
+import { CrmCampaignsService } from '../../services/crmCampaigns.service'
 import { AnalyticsService } from 'src/analytics/analytics.service'
 import { PEERLY_BILLING_BLOCK_COOLDOWN_MINUTES } from './campaignTcrCompliance.service'
 import { REGISTRANT_STAMPING_UNIVERSAL_FROM } from './complianceState.service'
+import { TenDlcStatusSnapshotSchema } from '@goodparty_org/contracts'
 import { Nightly10DlcReportService } from './nightly10DlcReport.service'
 
 const { mockResolveNs } = vi.hoisted(() => ({ mockResolveNs: vi.fn() }))
@@ -81,7 +80,7 @@ const proRecord = (
   phone: '555-000-1234',
   cvInReviewEscalatedAt: null,
   finalizeStalledEscalatedAt: null,
-  campaign: { id: campaignId, slug, isPro: true },
+  campaign: { id: campaignId, slug, isPro: true, details: {} },
   ...overrides,
 })
 
@@ -161,7 +160,6 @@ const internalAlertCalls = (mockSlackMessage: ReturnType<typeof vi.fn>) =>
 
 describe('Nightly10DlcReportService', () => {
   let service: Nightly10DlcReportService
-  let mockQueue: { sendMessage: ReturnType<typeof vi.fn> }
   let mockSlack: { message: ReturnType<typeof vi.fn> }
   let mockModel: {
     findMany: ReturnType<typeof vi.fn>
@@ -171,15 +169,21 @@ describe('Nightly10DlcReportService', () => {
   }
   let mockDomain: { findMany: ReturnType<typeof vi.fn> }
   let mockExperimentRun: { findMany: ReturnType<typeof vi.fn> }
+  let mockAgentRun: { findMany: ReturnType<typeof vi.fn> }
   let mockPeerlyIdentity: {
     retrieveCampaignVerifyStatus: ReturnType<typeof vi.fn>
     getIdentityProfile: ReturnType<typeof vi.fn>
   }
   let mockAnalytics: { track: ReturnType<typeof vi.fn> }
+  let mockCrmCampaigns: { getCrmCompanyOwnerName: ReturnType<typeof vi.fn> }
 
   beforeEach(async () => {
-    mockQueue = { sendMessage: vi.fn().mockResolvedValue(undefined) }
     mockSlack = { message: vi.fn().mockResolvedValue('ok') }
+    // The CRM helper returns '' for an ownerless company — the snapshot must
+    // normalize that to null.
+    mockCrmCampaigns = {
+      getCrmCompanyOwnerName: vi.fn().mockResolvedValue(''),
+    }
     mockModel = {
       findMany: vi.fn().mockResolvedValue([]),
       count: vi.fn().mockResolvedValue(0),
@@ -191,6 +195,8 @@ describe('Nightly10DlcReportService', () => {
     // never trip the registry-hold sweep.
     mockResolveNs.mockResolvedValue(['ns1.vercel-dns.com'])
     mockExperimentRun = { findMany: vi.fn().mockResolvedValue([]) }
+    // agenticRunId may point at either engine's run table.
+    mockAgentRun = { findMany: vi.fn().mockResolvedValue([]) }
     // Defaults to "no CV request yet" so tests that don't care about the
     // poll (most of the pre-existing suite) never see an unexpected update.
     mockPeerlyIdentity = {
@@ -207,11 +213,12 @@ describe('Nightly10DlcReportService', () => {
             tcrCompliance: mockModel,
             domain: mockDomain,
             experimentRun: mockExperimentRun,
+            agentRun: mockAgentRun,
           },
         },
-        { provide: QueueProducerService, useValue: mockQueue },
         { provide: SlackService, useValue: mockSlack },
         { provide: PeerlyIdentityService, useValue: mockPeerlyIdentity },
+        { provide: CrmCampaignsService, useValue: mockCrmCampaigns },
         { provide: AnalyticsService, useValue: mockAnalytics },
         { provide: PinoLogger, useValue: createMockLogger() },
         Nightly10DlcReportService,
@@ -224,79 +231,6 @@ describe('Nightly10DlcReportService', () => {
   afterEach(() => {
     vi.unstubAllEnvs()
     vi.useRealTimers()
-  })
-
-  describe('triggerNightlyReport', () => {
-    it('does nothing outside prod so dev/qa never post', async () => {
-      vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'dev')
-
-      await service.triggerNightlyReport()
-
-      expect(mockQueue.sendMessage).not.toHaveBeenCalled()
-    })
-
-    it('enqueues once with a date-keyed FIFO deduplicationId in prod', async () => {
-      vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'prod')
-      const reportDate = formatInTimeZone(
-        new Date(),
-        EASTERN_TIMEZONE,
-        'yyyy-MM-dd',
-      )
-
-      await service.triggerNightlyReport()
-
-      expect(mockQueue.sendMessage).toHaveBeenCalledExactlyOnceWith(
-        {
-          type: QueueType.NIGHTLY_10DLC_REPORT,
-          data: { reportDate },
-        },
-        MessageGroup.nightly10DlcReport,
-        {
-          deduplicationId: `nightly10DlcReport-${reportDate}`,
-          throwOnError: true,
-        },
-      )
-    })
-
-    it('logs but does not throw when the enqueue fails', async () => {
-      vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'prod')
-      mockQueue.sendMessage.mockRejectedValueOnce(new Error('sqs down'))
-
-      await expect(service.triggerNightlyReport()).resolves.toBeUndefined()
-    })
-  })
-
-  describe('triggerVendorEscalations', () => {
-    it('does nothing outside prod so dev/qa never enqueue', async () => {
-      vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'dev')
-
-      await service.triggerVendorEscalations()
-
-      expect(mockQueue.sendMessage).not.toHaveBeenCalled()
-    })
-
-    it('enqueues once with a date-keyed FIFO deduplicationId in prod', async () => {
-      vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'prod')
-      const escalationDate = formatInTimeZone(
-        new Date(),
-        EASTERN_TIMEZONE,
-        'yyyy-MM-dd',
-      )
-
-      await service.triggerVendorEscalations()
-
-      expect(mockQueue.sendMessage).toHaveBeenCalledExactlyOnceWith(
-        {
-          type: QueueType.PEERLY_VENDOR_ESCALATION,
-          data: { escalationDate },
-        },
-        MessageGroup.peerlyVendorEscalation,
-        {
-          deduplicationId: `peerlyVendorEscalation-${escalationDate}`,
-          throwOnError: true,
-        },
-      )
-    })
   })
 
   describe('handleNightlyReport', () => {
@@ -460,6 +394,7 @@ describe('Nightly10DlcReportService', () => {
             ],
           },
         },
+        organization: { testModeCreatedAt: null },
       }
       for (const call of mockModel.findMany.mock.calls) {
         const [{ where }] = call as [{ where: WhereClause }]
@@ -676,6 +611,7 @@ describe('Nightly10DlcReportService', () => {
             id: campaignId,
             slug,
             isPro: true,
+            details: {},
             user: {
               firstName: 'Sam',
               lastName: 'Fixture',
@@ -742,6 +678,75 @@ describe('Nightly10DlcReportService', () => {
       })
 
       expect(result).toBe(false)
+    })
+  })
+
+  describe('post-election campaigns', () => {
+    const recordWithElection = (
+      slug: string,
+      campaignId: number,
+      electionDate: string | undefined,
+    ) =>
+      proRecord(`tcr-${slug}`, slug, campaignId, {
+        status: TcrComplianceStatus.rejected,
+        campaign: {
+          id: campaignId,
+          slug,
+          isPro: true,
+          userId: campaignId + 1,
+          details: electionDate === undefined ? {} : { electionDate },
+        },
+      })
+
+    const queueRejected = () =>
+      mockModel.findMany.mockImplementation(
+        ({ where }: { where: WhereClause }) =>
+          Promise.resolve(
+            where.status === TcrComplianceStatus.rejected
+              ? [
+                  recordWithElection(
+                    'past-election-camp',
+                    501,
+                    format(subDays(new Date(), 1), DateFormats.isoDate),
+                  ),
+                  recordWithElection(
+                    'election-today-camp',
+                    502,
+                    format(new Date(), DateFormats.isoDate),
+                  ),
+                  recordWithElection('no-election-date-camp', 503, undefined),
+                ]
+              : [],
+          ),
+      )
+
+    it('drops a campaign whose election has passed from the Slack report', async () => {
+      queueRejected()
+
+      await service.handleNightlyReport({ reportDate: '2026-11-13' })
+
+      const [{ blocks }] = mockSlack.message.mock.calls[0] as [
+        { blocks: SlackMessageBlock[] },
+      ]
+      const text = blocksText(blocks)
+      expect(text).toContain('2 stuck')
+      expect(text).not.toContain('past-election-camp')
+      expect(text).toContain('election-today-camp')
+      expect(text).toContain('no-election-date-camp')
+    })
+
+    it('drops a campaign whose election has passed from the admin page', async () => {
+      queueRejected()
+
+      const snapshot = await service.getAdminStatusSnapshot()
+
+      const rejected = snapshot.buckets.find(
+        (bucket) => bucket.key === 'rejected',
+      )
+      expect(rejected?.entries.map((entry) => entry.campaignSlug)).toEqual([
+        'election-today-camp',
+        'no-election-date-camp',
+      ])
     })
   })
 
@@ -1013,6 +1018,14 @@ describe('Nightly10DlcReportService', () => {
             803,
             PeerlyCvVerificationStatus.IN_REVIEW,
           ),
+          // A PIN out for only 2d: listed on the admin page (floor 0,
+          // ENG-11210) but still below this report's 7d nudge floor.
+          proRecord('tcr-f', 'fresh-pin-camp', 804, {
+            peerlyIdentityId: 'ident-804',
+            peerlyCvStatus: PeerlyCvVerificationStatus.APPROVED,
+            pinSentDetectedAt: subDays(new Date(), 2),
+            createdAt: subDays(new Date(), 3),
+          }),
         ],
         [],
         [],
@@ -1036,6 +1049,7 @@ describe('Nightly10DlcReportService', () => {
       expect(blocksText([nudge!])).toContain('PIN out 9d')
       expect(blocksText([nudge!])).not.toContain('requested-camp')
       expect(blocksText([nudge!])).not.toContain('in-review-camp')
+      expect(blocksText(blocks)).not.toContain('fresh-pin-camp')
 
       expect(blocksText([unissued!])).toContain('requested-camp (campaign 802)')
       expect(blocksText([unissued!])).toContain('in-review-camp (campaign 803)')
@@ -1524,11 +1538,10 @@ describe('Nightly10DlcReportService', () => {
       const record = inReviewRecord({ peerlyCvStatusChangedAt: FRIDAY_6PM_ET })
       queueFindManyResults(mockModel.findMany, [[record], []])
 
-      const result = await service.handleVendorEscalations({
+      await service.handleVendorEscalations({
         escalationDate: '2026-07-30',
       })
 
-      expect(result).toBe(true)
       expect(vendorCalls(mockSlack.message)).toHaveLength(1)
       const [{ blocks }, channel] = vendorCalls(mockSlack.message)[0] as [
         { blocks: SlackMessageBlock[] },
@@ -1569,11 +1582,10 @@ describe('Nightly10DlcReportService', () => {
       queueFindManyResults(mockModel.findMany, [[record], []])
       mockSlack.message.mockResolvedValueOnce(undefined) // vendor post fails
 
-      const result = await service.handleVendorEscalations({
+      await service.handleVendorEscalations({
         escalationDate: '2026-07-10',
       })
 
-      expect(result).toBe(true)
       expect(mockModel.updateMany).toHaveBeenNthCalledWith(1, {
         where: { id: record.id, cvInReviewEscalatedAt: null },
         data: { cvInReviewEscalatedAt: expect.any(Date) },
@@ -1651,11 +1663,10 @@ describe('Nightly10DlcReportService', () => {
       })
       queueFindManyResults(mockModel.findMany, [[], [record]])
 
-      const result = await service.handleVendorEscalations({
+      await service.handleVendorEscalations({
         escalationDate: '2026-07-30',
       })
 
-      expect(result).toBe(true)
       expect(vendorCalls(mockSlack.message)).toHaveLength(1)
       const [{ blocks }] = vendorCalls(mockSlack.message)[0] as [
         { blocks: SlackMessageBlock[] },
@@ -1694,11 +1705,10 @@ describe('Nightly10DlcReportService', () => {
       queueFindManyResults(mockModel.findMany, [[], [record]])
       mockSlack.message.mockResolvedValueOnce(undefined) // vendor post fails
 
-      const result = await service.handleVendorEscalations({
+      await service.handleVendorEscalations({
         escalationDate: '2026-07-10',
       })
 
-      expect(result).toBe(true)
       expect(mockModel.updateMany).toHaveBeenNthCalledWith(1, {
         where: { id: record.id, finalizeStalledEscalatedAt: null },
         data: { finalizeStalledEscalatedAt: expect.any(Date) },
@@ -1797,6 +1807,377 @@ describe('Nightly10DlcReportService', () => {
       const text = blocksText(blocks)
       expect(text).toContain('waiting_to_finalize >3 business days')
       expect(text).toContain('escalation pending')
+    })
+  })
+
+  describe('getAdminStatusSnapshot', () => {
+    // The admin page's rows come from real Prisma rows, which always carry
+    // these columns (null or valued) — the shared proRecord fixture predates
+    // the snapshot and leaves them undefined, which the contract would
+    // (rightly) reject.
+    const snapshotRecord = (
+      id: string,
+      slug: string,
+      campaignId: number,
+      overrides: object = {},
+    ) =>
+      proRecord(id, slug, campaignId, {
+        filingUrl: 'https://sos.example.gov/filing',
+        cvValidationFailedAt: null,
+        campaign: {
+          id: campaignId,
+          slug,
+          isPro: true,
+          userId: campaignId + 1,
+          details: {},
+        },
+        ...overrides,
+      })
+
+    const snapshotDomain = (name: string, campaignId: number) => ({
+      name,
+      status: 'registered',
+      createdAt: subDays(new Date(), 5),
+      registrantVerifiedAt: null,
+      website: {
+        campaignId,
+        campaign: {
+          id: campaignId,
+          slug: `domain-camp-${campaignId}`,
+          userId: campaignId + 1,
+          details: {},
+        },
+      },
+    })
+
+    it('maps every population into its bucket and validates against the contract', async () => {
+      const kickoffSentAt = subDays(new Date(), 3)
+      const pinApprovedAt = subDays(new Date(), 10)
+      const cvSubmittedAt = subDays(new Date(), 12)
+      const escalatedAt = subDays(new Date(), 1)
+      queueFindManyResults(mockModel.findMany, [
+        [
+          snapshotRecord('tcr-stuck', 'stuck-camp', 100, {
+            kickoffSentAt,
+            agenticRunId: 'run-1',
+          }),
+        ],
+        [
+          snapshotRecord('tcr-error', 'error-camp', 200, {
+            status: TcrComplianceStatus.error,
+          }),
+        ],
+        [
+          snapshotRecord('tcr-rejected', 'rejected-camp', 300, {
+            status: TcrComplianceStatus.rejected,
+            peerlyIdentityId: 'ident-300',
+          }),
+        ],
+        [
+          snapshotRecord('tcr-billing', 'billing-camp', 400, {
+            peerlyBillingBlockedAt: subMinutes(new Date(), 10),
+          }),
+        ],
+        [
+          snapshotRecord('tcr-pin', 'pin-camp', 500, {
+            peerlyIdentityId: 'ident-500',
+            peerlyCvStatus: PeerlyCvVerificationStatus.APPROVED,
+            peerlyCvStatusChangedAt: pinApprovedAt,
+            createdAt: subDays(new Date(), 20),
+          }),
+          snapshotRecord('tcr-unissued', 'unissued-camp', 600, {
+            peerlyIdentityId: 'ident-600',
+            peerlyCvStatus: PeerlyCvVerificationStatus.IN_REVIEW,
+            peerlySubmissionStartedAt: cvSubmittedAt,
+            createdAt: subDays(new Date(), 20),
+          }),
+        ],
+        [],
+        [],
+        [
+          snapshotRecord('tcr-in-review', 'in-review-camp', 700, {
+            peerlyIdentityId: 'ident-700',
+            peerlyCvStatus: PeerlyCvVerificationStatus.IN_REVIEW,
+            peerlyCvStatusChangedAt: subDays(new Date(), 10),
+            cvInReviewEscalatedAt: escalatedAt,
+          }),
+        ],
+        [
+          snapshotRecord('tcr-w2f', 'w2f-camp', 800, {
+            peerlyIdentityId: 'ident-800',
+            peerlyCvStatus: PeerlyCvVerificationStatus.VERIFIED,
+            peerlyProfileStatus: PEERLY_PROFILE_STATUS_WAITING_TO_FINALIZE,
+            peerlyProfileStatusChangedAt: subDays(new Date(), 10),
+          }),
+        ],
+        [
+          snapshotRecord('tcr-deferred', 'deferred-camp', 900, {
+            kickoffSentAt: null,
+            createdAt: subDays(new Date(), 4),
+            campaign: {
+              id: 900,
+              slug: 'deferred-camp',
+              isPro: true,
+              userId: 901,
+              details: {},
+              user: null,
+              website: null,
+              campaignPositions: [],
+            },
+          }),
+        ],
+      ])
+      mockDomain.findMany
+        .mockResolvedValueOnce([snapshotDomain('stuck-domain.site', 1000)])
+        .mockResolvedValueOnce([snapshotDomain('held-domain.site', 1100)])
+      mockResolveNs.mockRejectedValueOnce(dnsError('ENOTFOUND'))
+      mockExperimentRun.findMany.mockResolvedValueOnce([
+        { runId: 'run-1', status: 'FAILED' },
+      ])
+
+      const snapshot = await service.getAdminStatusSnapshot()
+
+      expect(() => TenDlcStatusSnapshotSchema.parse(snapshot)).not.toThrow()
+      expect(snapshot.buckets.map((bucket) => bucket.key)).toEqual([
+        'stuckSubmission',
+        'kickoffError',
+        'rejected',
+        'billingBlocked',
+        'domainPurchaseIncomplete',
+        'domainNotResolving',
+        'cvInReviewStalled',
+        'finalizeStalled',
+        'dispatchDeferred',
+        'awaitingPin',
+        'cvUnissued',
+      ])
+      const bucket = (key: string) =>
+        snapshot.buckets.find((candidate) => candidate.key === key)?.entries ??
+        []
+
+      expect(bucket('stuckSubmission')).toEqual([
+        expect.objectContaining({
+          campaignId: 100,
+          campaignSlug: 'stuck-camp',
+          userId: 101,
+          since: kickoffSentAt.toISOString(),
+          agenticRunId: 'run-1',
+          runStatus: 'FAILED',
+        }),
+      ])
+      expect(bucket('kickoffError')).toEqual([
+        expect.objectContaining({ campaignId: 200 }),
+      ])
+      // peerlyIdentityId decides which rejected-record recovery applies —
+      // the page must carry it.
+      expect(bucket('rejected')).toEqual([
+        expect.objectContaining({
+          campaignId: 300,
+          peerlyIdentityId: 'ident-300',
+        }),
+      ])
+      expect(bucket('billingBlocked')).toEqual([
+        expect.objectContaining({ campaignId: 400 }),
+      ])
+      expect(bucket('domainPurchaseIncomplete')).toEqual([
+        expect.objectContaining({
+          campaignId: 1000,
+          userId: 1001,
+          domainName: 'stuck-domain.site',
+          domainStatus: 'registered',
+        }),
+      ])
+      expect(bucket('domainNotResolving')).toEqual([
+        expect.objectContaining({
+          campaignId: 1100,
+          domainName: 'held-domain.site',
+        }),
+      ])
+      expect(bucket('cvInReviewStalled')).toEqual([
+        expect.objectContaining({
+          campaignId: 700,
+          escalatedAt: escalatedAt.toISOString(),
+        }),
+      ])
+      expect(bucket('finalizeStalled')).toEqual([
+        expect.objectContaining({ campaignId: 800, escalatedAt: null }),
+      ])
+      expect(bucket('dispatchDeferred')).toEqual([
+        expect.objectContaining({ campaignId: 900, missingUser: true }),
+      ])
+      // The bucket clocks are the report's clocks, never updatedAt: the PIN
+      // nudge ages from when CV reached APPROVED, the unissued wait from the
+      // CV submission.
+      expect(bucket('awaitingPin')).toEqual([
+        expect.objectContaining({
+          campaignId: 500,
+          since: pinApprovedAt.toISOString(),
+        }),
+      ])
+      expect(bucket('cvUnissued')).toEqual([
+        expect.objectContaining({
+          campaignId: 600,
+          since: cvSubmittedAt.toISOString(),
+        }),
+      ])
+    })
+
+    it('keeps the internal-alert populations (cases 1 and 3a) off the page and posts nothing', async () => {
+      queueFindManyResults(mockModel.findMany, [
+        [],
+        [],
+        [],
+        [],
+        [],
+        [
+          snapshotRecord('tcr-never-reached', 'never-camp', 1200, {
+            peerlyIdentityId: 'ident-1200',
+            peerlySubmissionStartedAt: subDays(new Date(), 2),
+          }),
+        ],
+        [
+          snapshotRecord('tcr-profile-stall', 'stall-camp', 1300, {
+            peerlyIdentityId: 'ident-1300',
+            peerlyCvStatus: PeerlyCvVerificationStatus.VERIFIED,
+            peerlyProfileStatus: PEERLY_PROFILE_STATUS_PENDING,
+            peerlyProfileStatusChangedAt: subDays(new Date(), 2),
+          }),
+        ],
+        [],
+        [],
+        [],
+      ])
+
+      const snapshot = await service.getAdminStatusSnapshot()
+
+      const campaignIds = snapshot.buckets.flatMap((candidate) =>
+        candidate.entries.map((row) => row.campaignId),
+      )
+      expect(campaignIds).not.toContain(1200)
+      expect(campaignIds).not.toContain(1300)
+      expect(mockSlack.message).not.toHaveBeenCalled()
+      expect(mockModel.updateMany).not.toHaveBeenCalled()
+    })
+
+    it('resolves Assigned to from the HubSpot owner, best-effort and deduped', async () => {
+      const ownedCampaign = (id: number, slug: string, hubspotId: string) => ({
+        id,
+        slug,
+        isPro: true,
+        userId: id + 1,
+        details: {},
+        data: { hubspotId },
+      })
+      queueFindManyResults(mockModel.findMany, [
+        [
+          snapshotRecord('tcr-owned', 'owned-camp', 100, {
+            kickoffSentAt: subDays(new Date(), 3),
+            campaign: ownedCampaign(100, 'owned-camp', 'hs-owned'),
+          }),
+          snapshotRecord('tcr-no-hubspot', 'no-hubspot-camp', 200, {
+            kickoffSentAt: subDays(new Date(), 3),
+          }),
+          snapshotRecord('tcr-ownerless', 'ownerless-camp', 400, {
+            kickoffSentAt: subDays(new Date(), 3),
+            campaign: ownedCampaign(400, 'ownerless-camp', 'hs-ownerless'),
+          }),
+        ],
+        [
+          snapshotRecord('tcr-same-owner', 'same-owner-camp', 500, {
+            status: TcrComplianceStatus.error,
+            campaign: ownedCampaign(500, 'same-owner-camp', 'hs-owned'),
+          }),
+        ],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+      ])
+      // The CRM helper never rejects: a HubSpot failure resolves '' — the
+      // same shape an ownerless company returns.
+      mockCrmCampaigns.getCrmCompanyOwnerName.mockImplementation(
+        (hubspotId: string) =>
+          Promise.resolve(hubspotId === 'hs-owned' ? ' Jane Smith ' : ''),
+      )
+
+      const snapshot = await service.getAdminStatusSnapshot()
+
+      const assignedBySlug = new Map(
+        snapshot.buckets.flatMap((candidate) =>
+          candidate.entries.map((row) => [row.campaignSlug, row.assignedPa]),
+        ),
+      )
+      expect(assignedBySlug.get('owned-camp')).toBe('Jane Smith')
+      expect(assignedBySlug.get('no-hubspot-camp')).toBeNull()
+      expect(assignedBySlug.get('ownerless-camp')).toBeNull()
+      expect(assignedBySlug.get('same-owner-camp')).toBe('Jane Smith')
+      // One read per HubSpot company: the shared owner is fetched once, and
+      // the hubspotId-less campaign never reaches the CRM at all.
+      expect(mockCrmCampaigns.getCrmCompanyOwnerName).toHaveBeenCalledWith(
+        'hs-owned',
+      )
+      expect(mockCrmCampaigns.getCrmCompanyOwnerName).toHaveBeenCalledWith(
+        'hs-ownerless',
+      )
+      expect(mockCrmCampaigns.getCrmCompanyOwnerName).toHaveBeenCalledTimes(2)
+    })
+
+    // ENG-11210: close to an election candidates report missing PINs within
+    // days, so the page lists every issued PIN for find-and-resend — only
+    // the Slack report keeps the 7d nudge floor. The no-PIN bucket keeps the
+    // floor everywhere: fresh IN_REVIEW is the normal pipeline, not a stall.
+    it('lists every issued PIN while the no-PIN bucket keeps its 7d floor', async () => {
+      const freshPinSentAt = subDays(new Date(), 1)
+      queueFindManyResults(mockModel.findMany, [
+        [],
+        [],
+        [],
+        [],
+        [
+          snapshotRecord('tcr-fresh-pin', 'fresh-pin-camp', 500, {
+            peerlyIdentityId: 'ident-500',
+            peerlyCvStatus: PeerlyCvVerificationStatus.APPROVED,
+            pinSentDetectedAt: freshPinSentAt,
+            createdAt: subDays(new Date(), 2),
+          }),
+          snapshotRecord('tcr-fresh-unissued', 'fresh-unissued-camp', 600, {
+            peerlyIdentityId: 'ident-600',
+            peerlyCvStatus: PeerlyCvVerificationStatus.IN_REVIEW,
+            peerlySubmissionStartedAt: subDays(new Date(), 2),
+            createdAt: subDays(new Date(), 2),
+          }),
+          snapshotRecord('tcr-old-unissued', 'old-unissued-camp', 700, {
+            peerlyIdentityId: 'ident-700',
+            peerlyCvStatus: PeerlyCvVerificationStatus.IN_REVIEW,
+            peerlySubmissionStartedAt: subDays(new Date(), 12),
+            createdAt: subDays(new Date(), 20),
+          }),
+        ],
+        [],
+        [],
+        [],
+        [],
+        [],
+      ])
+
+      const snapshot = await service.getAdminStatusSnapshot()
+
+      const bucket = (key: string) =>
+        snapshot.buckets.find((candidate) => candidate.key === key)?.entries ??
+        []
+      expect(bucket('awaitingPin')).toEqual([
+        expect.objectContaining({
+          campaignId: 500,
+          since: freshPinSentAt.toISOString(),
+        }),
+      ])
+      expect(bucket('cvUnissued').map((row) => row.campaignSlug)).toEqual([
+        'old-unissued-camp',
+      ])
     })
   })
 })

@@ -4,13 +4,13 @@ Guidance for Claude Code and other AI agents working in `candidate-sites`. Keep 
 
 ## Project
 
-Next.js 15 (App Router) + React 19 + Radix UI + Tailwind 3 app that renders **public candidate websites** authored in `gp-api`. Each request fetches the site's content from `gp-api` server-side and renders. Two entry points: vanity path (`/[vanityPath]`) and custom domain (`Host` header). Deployed on Vercel. There is **no auth** in this repo and **no database** — `gp-api` is the only data source. When a custom-domain request can't resolve to a published site, the route renders a minimal placeholder (just an `<h1>`); when a vanity-path request can't, it 404s. See `README.md` for the user-facing overview.
+Next.js 15 (App Router) + React 19 + Radix UI + Tailwind 3 app that renders **public candidate websites** authored in `gp-api`. Each request fetches the site's content from `gp-api` server-side and renders. Two entry points: vanity path (`/[vanityPath]`) and custom domain (`Host` header). Deployed on Vercel. There is **no user auth** in this repo and **no database** — `gp-api` is the only data source. The two server-side website reads send the deployment's Vercel OIDC token as a service token, behind `GP_API_AUTH_MODE` (see Environment); gp-api answers them with a 403 without one. When a custom-domain request can't resolve to a published site, the route renders a minimal placeholder (just an `<h1>`); when a vanity-path request can't, it 404s. See `README.md` for the user-facing overview.
 
 ## Commands (most-used first)
 
 ```bash
 npm run dev              # next dev --turbopack --port 4001
-npm run build            # next build (also runs TS type-checking)
+npm run build            # next typegen + tsc --noEmit (TS 7) + next build
 npm run start            # next start (serve the production build)
 npm test                 # vitest run
 npm run lint             # eslint . (ESLint CLI, flat config)
@@ -21,17 +21,17 @@ npm run format:fix       # prettier --write . (mutates files — stage first)
 
 Vitest runs the handful of tests this package has (`*.test.ts`, node environment, config in `vitest.config.ts`). It is not a broad suite — the rendering is covered by `next build` and by gp-webapp's tests — so only add a test here when the behaviour cannot be seen from either, as with the client-address forwarding in `app/api/`.
 
-There is **no `npm run typecheck` script.** Type errors surface during `next build` and through the editor's TS server. If you need a one-shot check, run `npx tsc --noEmit`.
+There is **no `npm run typecheck` script.** Type errors surface during `npm run build` (which runs `tsc --noEmit` before `next build`; `next.config.ts` sets `typescript.ignoreBuildErrors` so Next doesn't re-check on the slower TS 6 API) and through the editor's TS server. If you need a one-shot check, run `npx tsc --noEmit`.
 
 ## Verify
 
-Reproduce the CI **Validate** job (`.github/workflows/candidate-sites.yml`) before opening a PR. From the repo root:
+Reproduce the CI **Validate (candidate-sites)** job (`.github/workflows/candidate-sites.yml`) before opening a PR. From the repo root:
 
 ```bash
 npm run lint -w packages/candidate-sites     # eslint . --max-warnings 0
 npm run format -w packages/candidate-sites   # prettier -c . (read-only check)
 npm test -w packages/candidate-sites         # vitest run
-npm run build -w packages/candidate-sites    # next build (build smoke + typecheck)
+npm run build -w packages/candidate-sites    # tsc --noEmit + next build (typecheck + build smoke)
 ```
 
 ## Pointer table — when in doubt
@@ -41,8 +41,6 @@ npm run build -w packages/candidate-sites    # next build (build smoke + typeche
 | App shape, env vars, deploy basics                               | `README.md`                 |
 | Adding a route, section, or data flow                            | `docs/architecture.md`      |
 | Local dev quirks (gp-api wiring, custom-domain trick, port 4001) | `docs/getting-started.md`   |
-| AI rule-by-rule code review                                      | `ai-rules/` (git submodule) |
-| Why a thing is the way it is                                     | `docs/adr/`                 |
 
 ## Code style
 
@@ -73,6 +71,7 @@ app/
     └── types/website.type.ts           # Website shape
 helpers/
 ├── fetchHelper.ts                      # thin fetch wrapper around API_ROOT — returns T | null
+├── gpApiReadAuthHeaders.ts             # Authorization header for the two website reads
 ├── clientAddress.ts                    # visitor address for the api/ proxies to forward
 └── validations.ts
 appEnv.ts                               # API_ROOT + IS_PROD/IS_PREVIEW/IS_DEV/IS_LOCAL flags
@@ -100,13 +99,14 @@ Both entry points (`app/page.tsx` for custom-domain, `app/[vanityPath]/page.tsx`
 - Never drop `clientAddressHeaders(request)` from a proxy under `app/api/`. gp-api meters those public routes per IP, and without the forwarded address every visitor of every site arrives as this function's egress address and shares one bucket.
 - Never remove the `X-Robots-Tag` header in `next.config.ts` without confirming with the team — it's deliberate.
 - Never check in env values. Only `.env.example` (when added) belongs in git; real values go in Vercel project settings or local `.env.local`.
-- Never edit a file under `ai-rules/` directly — it's a submodule that points at `thegoodparty/ai-rules`. Update it via `git -C ai-rules pull` (and stage the new pin in the parent).
 
 ## Environment
 
-- **Node 22.x** — pinned via `.nvmrc` (`22.12.0`) and `engines.node` (`22.x`). Next 15 + React 19 + Turbopack need a modern LTS; the monorepo standardizes on Node 22. Run `nvm use` before installing.
+- **Node 24.x** — pinned via the repo-root `.nvmrc` and `engines.node` (`24.x`). Next 15 + React 19 + Turbopack need a modern LTS; the monorepo standardizes on Node 24. Run `nvm use` before installing.
 - **npm**, single workspace.
 - Required runtime env (set in Vercel or `.env.local`):
   - `NEXT_PUBLIC_API_BASE` — full `gp-api` base URL including `/v1` prefix (defaults to `http://localhost:3000/v1`).
   - `NEXT_PUBLIC_VERCEL_TARGET_ENV` — auto-set by Vercel; drives `appEnv.ts` flags.
-- The `postinstall` hook (`scripts/postinstall.js`) initializes the `ai-rules/` submodule. It's a no-op when `.gitmodules` is absent, and on failure it prints a one-line warning and exits 0 so `npm install` still succeeds — the Next build doesn't depend on `ai-rules/`.
+- Optional server-only env. `app/page.tsx` and `app/[vanityPath]/page.tsx` get their `Authorization: Bearer` header for the `by-domain` and `/view` reads from `helpers/gpApiReadAuthHeaders.ts`:
+  - `GP_API_AUTH_MODE` — `oidc` sends the deployment's Vercel OIDC token (`getVercelOidcToken()` from `@vercel/oidc`, fetched per request, never cached), or no header when the token can't be obtained. Unset (or any other value) sends no header. Not a secret. Must be `oidc` in Preview and Production: gp-api gates both reads with `ServiceReadGuard` and answers a read with no token with a 403, so the site doesn't render.
+  - Never put the token in a `NEXT_PUBLIC_` var or `next.config.ts` `env`, read it in `appEnv.ts` or `helpers/fetchHelper.ts`, import `helpers/gpApiReadAuthHeaders.ts` from a `'use client'` file, or send it from the `app/api/` proxies.

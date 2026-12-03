@@ -7,13 +7,19 @@ import { IdParamSchema } from '@/shared/schemas/IdParam.schema'
 import { PaginatedResponseSchema } from '@/shared/schemas/PaginatedResponse.schema'
 import { IS_NON_PROD_DEPLOY } from '@/shared/util/appEnvironment.util'
 import {
+  CampaignPlanSchema,
   CampaignWithLiveContextSchema,
   CampaignWithPositionNameSchema,
   FilingInstructionsContentSchema,
   ListCampaignsPaginationSchema,
+  PlanPricingModelSchema,
+  planEndsAt,
+  type PositionSource,
   ReadCampaignOutputSchema,
   SetDistrictOutputSchema,
+  SmsComplianceWindowSchema,
   UpdateCampaignM2MSchema,
+  zCoerceDate,
 } from '@goodparty_org/contracts'
 import {
   Body,
@@ -32,7 +38,13 @@ import {
   UseInterceptors,
   UsePipes,
 } from '@nestjs/common'
-import { Campaign, User, UserRole } from '../generated/prisma'
+import {
+  Campaign,
+  ElectedOfficeWinSource,
+  User,
+  UserRole,
+} from '../generated/prisma'
+import { WinOfficeService } from '@/electedOffice/services/winOffice.service'
 import { PinoLogger } from 'nestjs-pino'
 import { createZodDto, ZodValidationPipe } from 'nestjs-zod'
 import { z } from 'zod'
@@ -42,7 +54,6 @@ import {
   isTestUser,
   userHasRole,
 } from 'src/users/util/users.util'
-import { SlackService } from 'src/vendors/slack/services/slack.service'
 import { EVENTS } from 'src/vendors/segment/segment.types'
 import { ReqUser } from '../authentication/decorators/ReqUser.decorator'
 import { Roles } from '../authentication/decorators/Roles.decorator'
@@ -61,6 +72,7 @@ import { EligibilityService } from './services/eligibility.service'
 import { FilingInstructionsService } from './filingInstructions/filingInstructions.service'
 import { CampaignWith } from './campaigns.types'
 import { toCampaignGroupTraits } from './util/campaignGroupTraits.util'
+import { smsComplianceWindow } from './util/eligibility.util'
 
 class ListCampaignsPaginationDto extends createZodDto(
   ListCampaignsPaginationSchema,
@@ -71,9 +83,20 @@ class ListCampaignsPaginationDto extends createZodDto(
 // session-user name is NOT the candidate's. It stays off the shared
 // CampaignWithLiveContextSchema that the M2M GET :id also validates against.
 // getUserFullName always returns a string (possibly empty, coerced to null)
-// — never absent — so nullable, not nullish.
+// — never absent — so nullable, not nullish. ownerAvatar rides along so the
+// SMS composer can attach the candidate's photo, not a team member's.
 const CampaignMineSchema = CampaignWithLiveContextSchema.extend({
+  plan: CampaignPlanSchema,
+  planPricingModel: PlanPricingModelSchema.nullable(),
+  planPaidAt: zCoerceDate().nullable(),
+  planEndsAt: zCoerceDate().nullable(),
+  planEndedAt: zCoerceDate().nullable(),
+  outreachCreditCents: z.number().int().min(0),
   ownerName: z.string().nullable(),
+  smsCompliance: SmsComplianceWindowSchema.optional(),
+  smsCutoffDate: z.string().nullable().optional(),
+  generalElectionDate: z.string().nullable().optional(),
+  ownerAvatar: z.string().nullable(),
 })
 
 class UpdateCampaignM2MDto extends createZodDto(UpdateCampaignM2MSchema) {}
@@ -85,11 +108,11 @@ export class CampaignsController {
   constructor(
     private readonly campaigns: CampaignsService,
     private readonly planVersions: CampaignPlanVersionsService,
-    private readonly slack: SlackService,
     private readonly organizations: OrganizationsService,
     private readonly analytics: AnalyticsService,
     private readonly filingInstructions: FilingInstructionsService,
     private readonly eligibility: EligibilityService,
+    private readonly winOffices: WinOfficeService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(CampaignsController.name)
@@ -103,15 +126,22 @@ export class CampaignsController {
       'Use this on startup to understand who the user is, what office they are running for, ' +
       'and what state the campaign is in.',
   })
-  @UseCampaign({ include: { organization: true, user: true } })
+  @UseCampaign({
+    include: { organization: true, user: true, tcrCompliance: true },
+  })
   async findMine(
     @ReqCampaign()
-    campaign: CampaignWith<'organization' | 'user'>,
+    campaign: CampaignWith<'organization' | 'user' | 'tcrCompliance'>,
   ) {
     // The user relation is the campaign OWNER (Campaign.userId), not the
     // caller — a team member's request still resolves the owner here. Strip
     // the row from the response; only the display name leaves the API.
-    const { organization: org, user: owner, ...campaignFields } = campaign
+    const {
+      organization: org,
+      user: owner,
+      tcrCompliance,
+      ...campaignFields
+    } = campaign
 
     const [{ positionName }, liveMetrics] = await Promise.all([
       this.organizations.resolvePositionContext({
@@ -127,6 +157,13 @@ export class CampaignsController {
       positionName,
       raceTargetMetrics: liveMetrics,
       ownerName: (owner && getUserFullName(owner)) || null,
+      planEndsAt: planEndsAt(campaign),
+      ...smsComplianceWindow({
+        electionDate: campaign.details?.electionDate,
+        tcrCompliance,
+        now: new Date(),
+      }),
+      ownerAvatar: owner?.avatar?.trim() || null,
     }
   }
 
@@ -143,7 +180,14 @@ export class CampaignsController {
             customPositionName: organization?.customPositionName,
             positionId: organization?.positionId,
           })
-        return { ...campaign, positionName }
+        // positionId decides it: an admin rename sets customPositionName on a
+        // BallotReady office too.
+        const positionSource: PositionSource | null = organization?.positionId
+          ? 'ballotready'
+          : organization?.customPositionName
+            ? 'custom'
+            : null
+        return { ...campaign, positionName, positionSource }
       }),
     )
 
@@ -348,12 +392,9 @@ export class CampaignsController {
 
     this.logger.debug({ campaign, ...{ slug, body } }, 'Updating campaign')
 
-    // User-driven updates that move electionDate to a new upcoming date
-    // clear stale prior-race result state (ENG-10954). Staff paths never get
-    // this: the admin M2M update (PUT /:id) sets didWin explicitly, and the
-    // slug-override branch here must not silently wipe a recorded result —
-    // didWin isn't in UpdateCampaignSchema, so an admin couldn't re-supply
-    // it through this endpoint.
+    // The slug-override branch must not silently wipe a recorded result:
+    // didWin isn't in UpdateCampaignSchema, so an admin couldn't re-supply it
+    // through this endpoint.
     const updated = await this.campaigns.updateJsonFields(
       campaign.id,
       body,
@@ -363,7 +404,39 @@ export class CampaignsController {
       isAdminSlugOverride ? {} : { resetStaleElectionResults: true },
     )
     if (!updated) throw new NotFoundException('Campaign not found after update')
-    return updated
+
+    // A saved result, or a new race clearing the last one, creates or
+    // removes the campaign's dormant office.
+    if (
+      body.details?.wonGeneral !== undefined ||
+      body.details?.electionDate !== undefined
+    ) {
+      await this.winOffices.reconcile(
+        updated.id,
+        isAdminSlugOverride
+          ? ElectedOfficeWinSource.staff
+          : ElectedOfficeWinSource.self_reported,
+      )
+    }
+
+    // The webapp writes this response straight into its campaign cache, so it
+    // carries the same SMS window fields as GET mine or the cutoff UI reopens.
+    const tcrCompliance = await this.campaigns.client.tcrCompliance.findUnique({
+      where: { campaignId: updated.id },
+      select: {
+        kickoffSentAt: true,
+        internalTestingAt: true,
+        peerlyIdentityId: true,
+      },
+    })
+    return {
+      ...updated,
+      ...smsComplianceWindow({
+        electionDate: updated.details?.electionDate,
+        tcrCompliance,
+        now: new Date(),
+      }),
+    }
   }
 
   @UseGuards(M2MOnly)
@@ -391,7 +464,12 @@ export class CampaignsController {
       this.campaigns.fetchLiveRaceTargetMetrics(campaign),
     ])
 
-    return { ...campaign, positionName, raceTargetMetrics: liveMetrics }
+    return {
+      ...campaign,
+      positionName,
+      raceTargetMetrics: liveMetrics,
+      planEndsAt: planEndsAt(campaign),
+    }
   }
 
   @UseGuards(M2MOnly)
@@ -406,16 +484,29 @@ export class CampaignsController {
       select: { id: true },
     })
 
-    const { data, details, aiContent, ...scalarFields } = body
+    const { data, details, resetElectionResults, ...scalarFields } = body
 
-    return this.campaigns.updateJsonFields(
+    const updated = await this.campaigns.updateJsonFields(
       id,
-      { data, details, aiContent },
+      { data, details },
       true,
       Object.values(scalarFields).some((v) => v !== undefined)
         ? scalarFields
         : undefined,
+      undefined,
+      resetElectionResults === undefined
+        ? { resetStaleElectionResults: true, resultChangeSkipsReset: true }
+        : { resetStaleElectionResults: resetElectionResults },
     )
+    if (
+      scalarFields.didWin !== undefined ||
+      details?.wonGeneral !== undefined ||
+      details?.electionDate !== undefined ||
+      data?.hubSpotUpdates !== undefined
+    ) {
+      await this.winOffices.reconcile(id, ElectedOfficeWinSource.staff)
+    }
+    return updated
   }
 
   @Post('launch')
@@ -427,11 +518,6 @@ export class CampaignsController {
       return launchResult
     } catch (e) {
       this.logger.error({ e }, 'Error at campaign launch')
-      await this.slack.errorMessage({
-        message: 'Error at campaign launch',
-        error: e,
-      })
-
       throw e
     }
   }
