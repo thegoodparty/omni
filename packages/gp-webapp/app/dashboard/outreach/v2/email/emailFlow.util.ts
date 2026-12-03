@@ -7,6 +7,7 @@ import {
   composeIssues,
   fromContent,
   hasIssues,
+  isLetter,
   lookStepIssue,
   toContent,
   writeStepIssues,
@@ -25,17 +26,35 @@ export const EMAIL_STEP_ORDER = [
 ] as const
 export type EmailStep = (typeof EMAIL_STEP_ORDER)[number]
 
+// The photo_letter editor sets the color and the button on the email itself,
+// so it has no look step.
+export const LETTER_STEP_ORDER: readonly EmailStep[] = [
+  'goal',
+  'audience',
+  'write',
+  'schedule',
+  'review',
+  'pay',
+]
+
+export const emailStepOrder = (
+  compose: Pick<EmailComposeState, 'layout'>,
+): readonly EmailStep[] =>
+  isLetter(compose) ? LETTER_STEP_ORDER : EMAIL_STEP_ORDER
+
 export const emailDraftHref = (id: number): string =>
   `/dashboard/outreach/email?draft=${id}`
 
 export const emailDuplicateHref = (id: number): string =>
   `/dashboard/outreach/email?duplicate=${id}`
 
-// A photo_letter draft (made through the API or an agent) holds a signature
-// and a second photo this flow can't read back, and every save replaces the
-// whole draft, so opening one here would erase them.
-export const editsInFlow = (draft: Pick<EmailDraft, 'content'>): boolean =>
-  draft.content.layout !== 'photo_letter'
+// A photo_letter draft reopens only where the letter editor is on: the
+// original editor can't read back its signature and second photo, and every
+// save replaces the whole draft, so opening one there would erase them.
+export const editsInFlow = (
+  draft: Pick<EmailDraft, 'content'>,
+  letterEditor: boolean,
+): boolean => draft.content.layout !== 'photo_letter' || letterEditor
 
 // The warming ladder from the TDD, indexed by the sender's `warmingStep`.
 const WARMING_CAPS = [1_000, 5_000, 25_000, 100_000, 250_000] as const

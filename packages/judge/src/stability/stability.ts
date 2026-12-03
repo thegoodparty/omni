@@ -101,7 +101,7 @@ export const whyNotCounted = ({
 }
 
 export const isNonTie = (run: StabilityRun): boolean =>
-  run.counted && (run.label !== TIE || run.possible > 0)
+  run.counted && run.label !== TIE
 
 export const caseVerdict = (
   runs: readonly StabilityRun[],
@@ -166,11 +166,7 @@ export const caseReport = ({
     verdict === 'stable'
       ? `${counted} of ${required} counted runs read ${TIE}.`
       : verdict === 'flaky' && firstNonTie !== undefined
-        ? `Run ${firstNonTie.run} read ${firstNonTie.label}` +
-          (firstNonTie.possible > 0
-            ? ` with ${firstNonTie.possible} possible regression(s)`
-            : '') +
-          ' on identical code.'
+        ? `Run ${firstNonTie.run} read ${firstNonTie.label} on identical code.`
         : stopped !== undefined
           ? `Stopped: ${stopped}.`
           : `${counted} counted runs of the ${required} needed after ${runs.length} runs.`

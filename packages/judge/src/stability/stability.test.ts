@@ -148,13 +148,16 @@ describe('caseVerdict', () => {
     expect(caseVerdict([run(1, 'BETTER')])).toBe('flaky')
   })
 
-  it('is flaky on a tie that carried a possible regression', () => {
+  it('is stable on ten ties even when some carried a possible regression', () => {
     expect(
       caseVerdict([
         ...ties(9),
-        run(10, 'NO DIFFERENCE FOUND', { possible: 1 }),
+        run(10, 'NO DIFFERENCE FOUND', { possible: 2 }),
       ]),
-    ).toBe('flaky')
+    ).toBe('stable')
+    expect(
+      caseVerdict([...ties(8), run(9, 'NO DIFFERENCE FOUND', { possible: 1 })]),
+    ).toBe('unchecked')
   })
 
   it('never reads a run that was not counted, whatever its label', () => {

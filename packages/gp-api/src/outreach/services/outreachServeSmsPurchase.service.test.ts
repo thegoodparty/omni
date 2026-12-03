@@ -46,6 +46,7 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
   let analytics: { track: ReturnType<typeof vi.fn> }
   let jobs: { sendMany: ReturnType<typeof vi.fn> }
   let priorityStatus: { recordOutreachSent: ReturnType<typeof vi.fn> }
+  let drafts: { deleteServeSourceDraft: ReturnType<typeof vi.fn> }
 
   beforeEach(async () => {
     prisma = {
@@ -59,6 +60,7 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
     analytics = { track: vi.fn() }
     jobs = { sendMany: vi.fn().mockResolvedValue(['job-1']) }
     priorityStatus = { recordOutreachSent: vi.fn() }
+    drafts = { deleteServeSourceDraft: vi.fn() }
 
     const module = await Test.createTestingModule({
       providers: [
@@ -70,10 +72,7 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
         { provide: SlackService, useValue: slack },
         { provide: AnalyticsService, useValue: analytics },
         { provide: OutreachReportBackService, useValue: {} },
-        {
-          provide: OutreachDraftService,
-          useValue: { deleteServeSourceDraft: vi.fn() },
-        },
+        { provide: OutreachDraftService, useValue: drafts },
         { provide: PinoLogger, useValue: createMockLogger() },
       ],
     }).compile()
@@ -422,6 +421,23 @@ describe('OutreachServeSmsPurchaseHandlerService', () => {
         { outreachId: OUTREACH_ID, recipientCount: 250 },
         undefined,
         `${EVENTS.Polls.PollSubmitted}-${OUTREACH_ID}`,
+      )
+    })
+
+    it('deletes the saved poll it was finished from', async () => {
+      prisma.outreach.findFirst.mockResolvedValue({
+        ...pollRow,
+        sourceDraftOutreachId: 55,
+      })
+      prisma.outreach.updateMany.mockResolvedValue({ count: 1 })
+      prisma.outreach.findUnique.mockResolvedValue(pollRecord)
+
+      await service.executePostPurchase(SESSION_ID, stripeMetadata)
+
+      expect(drafts.deleteServeSourceDraft).toHaveBeenCalledWith(
+        ORG,
+        55,
+        OutreachType.poll,
       )
     })
 

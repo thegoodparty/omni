@@ -23,6 +23,7 @@ export const PREVIEW_AGENTS_ON_GP_API = [
   'race_opponent_actions',
   'race_opponent_collection',
   'race_opponent_summary',
+  'self_research',
   'top_community_issues',
   'trending_issues',
 ]
@@ -44,6 +45,7 @@ export const agentsOnGpApi = (
       'race_opponent_actions',
       'race_opponent_collection',
       'race_opponent_summary',
+      'self_research',
     ].join(',')
   return [
     'trending_issues',
@@ -57,5 +59,6 @@ export const agentsOnGpApi = (
     'race_opponent_actions',
     'race_opponent_collection',
     'race_opponent_summary',
+    'self_research',
   ].join(',')
 }

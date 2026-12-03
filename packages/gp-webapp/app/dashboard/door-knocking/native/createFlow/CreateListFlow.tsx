@@ -312,6 +312,9 @@ interface CreateListFlowProps {
   initialQuestion?: string
   // The civic panel invite's talking points, for a short group's walk.
   initialTalkingPoints?: string
+  // A campaign copied from its history row: its name and talking points.
+  // Its list rides `preselectedListId`; its turfs are never copied.
+  duplicateOf?: { name: string; talkingPoints: string }
   // Which saved list the who step is currently attached to. The draft is
   // booleans, and a list's support-status, activity and precinct clauses are
   // not, so the surface above cannot assemble the address-preview request from
@@ -491,6 +494,7 @@ export default function CreateListFlow({
   initialPurpose,
   initialQuestion,
   initialTalkingPoints,
+  duplicateOf,
   onSelectedListChange,
   siblingTurfs,
   campaignOutreachId,
@@ -561,7 +565,7 @@ export default function CreateListFlow({
   // "Finish outreach" links carry no task, so a reopened draft keeps its own.
   const trackerTaskId =
     trackerTaskIdProp ?? resumeDraft?.trackerTaskId ?? undefined
-  const [name, setName] = useState(resumed?.name ?? '')
+  const [name, setName] = useState(resumed?.name ?? duplicateOf?.name ?? '')
   // The two pre-draw stages the orchestrator cannot see: its `filters` step is
   // this flow's purpose → who phase, and which of the two is on screen is
   // nobody else's business. Survives Back from the draw step because this
@@ -570,8 +574,9 @@ export default function CreateListFlow({
   // intent maps onto: the candidate answered that question by picking the
   // card. Initial state, not an effect — this component mounts fresh on
   // every open, and Serve never carries one (the endpoint refuses it).
-  const carriedPurpose =
-    initialPurpose && serveMode
+  const carriedPurpose = duplicateOf
+    ? 'custom'
+    : initialPurpose && serveMode
       ? initialPurpose
       : preselectedRecommendedVariant !== undefined && !serveMode
         ? purposeForRecommendedVariant(preselectedRecommendedVariant)
@@ -675,9 +680,11 @@ export default function CreateListFlow({
   const [talkingPoints, setTalkingPoints] = useState(
     resumed
       ? resumed.talkingPoints
-      : civicPanelInvite
-        ? (initialTalkingPoints ?? '')
-        : '',
+      : duplicateOf
+        ? duplicateOf.talkingPoints
+        : civicPanelInvite
+          ? (initialTalkingPoints ?? '')
+          : '',
   )
   // Whether the field holds unmodified AI output or text the candidate typed.
   // It decides whether a regenerate is allowed to send the current text as
@@ -690,12 +697,16 @@ export default function CreateListFlow({
   const [pointsManuallyEdited, setPointsManuallyEdited] = useState(
     resumed
       ? resumed.pointsEdited
-      : civicPanelInvite && Boolean(initialTalkingPoints),
+      : duplicateOf
+        ? Boolean(duplicateOf.talkingPoints)
+        : civicPanelInvite && Boolean(initialTalkingPoints),
   )
   const [instructions, setInstructions] = useState(resumed?.instructions ?? '')
   // A reopened draft's points are the ones it saved, never re-drafted on
   // arrival at the step.
-  const keepResumedPointsRef = useRef(Boolean(resumed?.talkingPoints))
+  const keepResumedPointsRef = useRef(
+    Boolean(resumed?.talkingPoints || duplicateOf?.talkingPoints),
+  )
   // Discards a response that arrives after a newer request was fired, so a
   // slow first draft cannot overwrite a fast regenerate.
   const draftRequestRef = useRef(0)
@@ -1191,7 +1202,7 @@ export default function CreateListFlow({
   // A picked list's own name is deliberately NOT a source. It names an
   // audience that outlives this walk, and reusing it would title every turf
   // cut from that list identically.
-  const nameTouched = useRef(Boolean(resumed?.name))
+  const nameTouched = useRef(Boolean(resumed?.name || duplicateOf))
   const appliedSuggestion = useRef<string | null>(null)
   useEffect(() => {
     if (step !== 'name' || nameTouched.current) return

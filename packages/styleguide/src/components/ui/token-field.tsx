@@ -6,7 +6,11 @@ import type { Mark } from '@tiptap/pm/model'
 import { TextSelection } from '@tiptap/pm/state'
 
 import { cn } from '@styleguide/lib/utils'
-import { textareaVariants } from './textarea'
+import {
+  TEXTAREA_TEXT_STYLES,
+  textareaVariants,
+  type TextareaTextStyle,
+} from './textarea'
 import { blockedKey, tokenFieldExtensions } from './token-field.extensions'
 import {
   SKIP_GUARD_META,
@@ -42,6 +46,8 @@ interface TokenFieldProps {
   readOnly?: boolean
   // As `Textarea`'s: `seamless` for a field that is the content of a card.
   variant?: 'default' | 'seamless'
+  // As `Textarea`'s: the type of text typed in place on what it edits.
+  textStyle?: TextareaTextStyle
   className?: string
   id?: string
   'aria-label'?: string
@@ -84,7 +90,8 @@ interface TokenFieldRef {
 /**
  * Fully controlled: value is the flat string, tags as their text. Show the
  * onBlockedEdit message in a role="status" region. Use variant="seamless" inside
- * a compose card, as with Textarea.
+ * a compose card, as with Textarea, and a textStyle for text typed in place on
+ * what it edits, as with Textarea.
  *
  * @summary Use for writing an outreach message with merge tags, like first name,
  * and locked lines, like disclaimers. For plain multi-line text, use Textarea.
@@ -99,6 +106,7 @@ function TokenField({
   maxLength,
   readOnly = false,
   variant = 'default',
+  textStyle,
   className,
   id,
   'aria-label': ariaLabel,
@@ -201,7 +209,7 @@ function TokenField({
       ...(placeholder ? { 'aria-placeholder': placeholder } : {}),
       'data-variant': variant,
       class: cn(
-        textareaVariants(variant),
+        textareaVariants(variant, textStyle),
         'block min-h-16 whitespace-pre-wrap break-words',
         className,
       ),
@@ -215,6 +223,7 @@ function TokenField({
       readOnly,
       placeholder,
       variant,
+      textStyle,
       className,
     ],
   )
@@ -373,7 +382,10 @@ function TokenField({
         <div
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute inset-0 text-base text-muted-foreground md:text-sm',
+            'pointer-events-none absolute inset-0 text-muted-foreground',
+            textStyle
+              ? TEXTAREA_TEXT_STYLES[textStyle]
+              : 'text-base md:text-sm',
             variant === 'seamless'
               ? 'p-0'
               : 'border border-transparent px-3 py-2',

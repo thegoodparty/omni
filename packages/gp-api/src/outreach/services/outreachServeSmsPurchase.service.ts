@@ -1,6 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common'
 import { z } from 'zod'
-import { OutreachStatus, OutreachType, Prisma } from 'src/generated/prisma'
+import {
+  Outreach,
+  OutreachStatus,
+  OutreachType,
+  Prisma,
+} from 'src/generated/prisma'
 import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { PurchaseHandler } from 'src/payments/purchase.types'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
@@ -244,7 +249,7 @@ export class OutreachServeSmsPurchaseHandlerService
       // A redelivery records it again, which is how a status write that
       // failed after the send was enqueued gets another try.
       if (!isPoll) await this.priorityStatus.recordOutreachSent(outreachId)
-      await this.deleteSourceDraft(row.sourceDraftOutreachId, organizationSlug)
+      await this.deleteSourceDraft(row, organizationSlug)
       return
     }
 
@@ -258,6 +263,7 @@ export class OutreachServeSmsPurchaseHandlerService
         'Serve poll claimed after payment; held for review',
       )
       await this.notifyPollAwaitingReview(outreachId, organizationSlug)
+      await this.deleteSourceDraft(row, organizationSlug)
       return
     }
 
@@ -319,7 +325,7 @@ export class OutreachServeSmsPurchaseHandlerService
       'Serve SMS send claimed and enqueued after payment',
     )
     // The saved draft the office built this from is now a paid send.
-    await this.deleteSourceDraft(row.sourceDraftOutreachId, organizationSlug)
+    await this.deleteSourceDraft(row, organizationSlug)
     if (row.reportBackForOutreachId) {
       void this.trackReportBackSent(
         organizationSlug,
@@ -333,14 +339,16 @@ export class OutreachServeSmsPurchaseHandlerService
     await this.priorityStatus.recordOutreachSent(outreachId)
   }
 
+  // A text's draft is a text and a poll's is a poll.
   private async deleteSourceDraft(
-    sourceDraftOutreachId: number | null,
+    row: Pick<Outreach, 'sourceDraftOutreachId' | 'outreachType'>,
     organizationSlug: string,
   ): Promise<void> {
-    if (sourceDraftOutreachId === null) return
+    if (row.sourceDraftOutreachId === null) return
     await this.drafts.deleteServeSourceDraft(
       organizationSlug,
-      sourceDraftOutreachId,
+      row.sourceDraftOutreachId,
+      row.outreachType,
     )
   }
 

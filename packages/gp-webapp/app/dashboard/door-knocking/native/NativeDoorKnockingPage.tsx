@@ -1,5 +1,7 @@
 'use client'
 
+import { duplicateName } from 'app/dashboard/outreach/v2/duplicateOutreach'
+import { useSnackbar } from 'helpers/useSnackbar'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
@@ -164,6 +166,9 @@ interface NativeDoorKnockingPageProps {
   // `?draftId=` — a saved door knocking draft's "Finish outreach". The flow
   // opens where the draft was left, with its audience and turfs back.
   resumeDraftId?: number
+  // `?duplicate=` — a campaign's Duplicate in outreach history. The flow
+  // opens on its list and talking points, under a new name, with no turfs.
+  duplicateOutreachId?: number
 }
 
 // Where closing the walk should put the candidate back. Each way in has a
@@ -213,6 +218,7 @@ export default function NativeDoorKnockingPage({
   prefillArea,
   launchSource,
   resumeDraftId,
+  duplicateOutreachId,
 }: NativeDoorKnockingPageProps) {
   const queryClient = useQueryClient()
   // Doors logged with no signal wait on the phone; this sends them when it
@@ -270,6 +276,22 @@ export default function NativeDoorKnockingPage({
     gcTime: 0,
   })
   const [resumeDraft, setResumeDraft] = useState<OutreachDetail | null>(null)
+  const duplicateQuery = useQuery({
+    queryKey: ['door-knocking-duplicate', duplicateOutreachId, serveMode],
+    queryFn: () =>
+      (serveMode ? fetchServeOutreachDetail : fetchOutreachDetail)(
+        duplicateOutreachId ?? 0,
+      ),
+    enabled: duplicateOutreachId !== undefined && surfaceKnown,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  })
+  const { errorSnackbar } = useSnackbar()
+  const duplicateSource =
+    duplicateQuery.data?.outreachType === 'nativeDoorKnocking'
+      ? duplicateQuery.data
+      : null
   // The pack and every turf read resolve a district server-side
   // (resolveEligibleDistrictId), so without one they can only 400 — and a turf
   // cannot be drawn against a district we can't identify.
@@ -1211,7 +1233,11 @@ export default function NativeDoorKnockingPage({
     // A draft link waits for its draft. One that is gone, finished or not
     // this surface's opens a fresh flow instead.
     if (resumeDraftId !== undefined && resumeQuery.isPending) return
+    if (duplicateOutreachId !== undefined && duplicateQuery.isPending) return
     landingOpened.current = true
+    if (duplicateOutreachId !== undefined && !duplicateSource) {
+      errorSnackbar("Couldn't duplicate this outreach. Please try again.")
+    }
     const draft = resumeQuery.data
     if (
       savesDrafts &&
@@ -1232,6 +1258,10 @@ export default function NativeDoorKnockingPage({
     beginCreateFlow,
     resumeDraftId,
     resumeQuery.isPending,
+    duplicateOutreachId,
+    duplicateQuery.isPending,
+    duplicateSource,
+    errorSnackbar,
   ])
 
   // Puts a saved draft back: the audience pills and turfs the page holds,
@@ -1691,7 +1721,10 @@ export default function NativeDoorKnockingPage({
                   // Joining a campaign carries its audience in, so the map
                   // shades and counts the people the new turfs will knock.
                   preselectedListId={
-                    carriedListId ?? siblingTurfs?.[0]?.voterFileFilterId
+                    carriedListId ??
+                    siblingTurfs?.[0]?.voterFileFilterId ??
+                    duplicateSource?.voterFileFilterId ??
+                    undefined
                   }
                   onPreselectApplied={() =>
                     setSpentPreselectId(preselectedListId)
@@ -1724,6 +1757,12 @@ export default function NativeDoorKnockingPage({
                   }
                   savesDrafts={savesDrafts}
                   resumeDraft={resumeDraft}
+                  {...(duplicateSource && {
+                    duplicateOf: {
+                      name: duplicateName(duplicateSource.name ?? ''),
+                      talkingPoints: duplicateSource.script ?? '',
+                    },
+                  })}
                 />
               )}
             </div>

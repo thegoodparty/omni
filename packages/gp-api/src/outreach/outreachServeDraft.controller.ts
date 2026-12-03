@@ -33,6 +33,7 @@ import { FilesInterceptor } from '@/files/interceptors/files.interceptor'
 import { ResponseSchema } from '@/shared/decorators/ResponseSchema.decorator'
 import { ZodResponseInterceptor } from '@/shared/interceptors/ZodResponse.interceptor'
 import { ASSET_DOMAIN } from '@/shared/util/appEnvironment.util'
+import { SERVE_SELF_SERVE_POLLS_FLAG } from '@/shared/util/serveSelfServePollsFlag.util'
 import { SERVE_SMS_FLAG } from '@/shared/util/serveSmsFlag.util'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { ElectedOffice, User } from '../generated/prisma'
@@ -73,6 +74,7 @@ export class OutreachServeDraftController {
   ): Promise<OutreachDetail> {
     const { organizationSlug } = electedOffice
     const type = requireServeDraftType(body)
+    if (type === 'poll') await this.assertPollsEnabled(user)
     if (type !== 'text') {
       return this.drafts.createFlowDraft(
         { kind: 'serve', organizationSlug },
@@ -115,6 +117,7 @@ export class OutreachServeDraftController {
   ): Promise<OutreachDetail> {
     const { organizationSlug } = electedOffice
     const type = requireServeDraftType(body)
+    if (type === 'poll') await this.assertPollsEnabled(user)
     if (type !== 'text') {
       return this.drafts.updateFlowDraft(
         { kind: 'serve', organizationSlug },
@@ -160,12 +163,20 @@ export class OutreachServeDraftController {
     await this.drafts.deleteServeDraft(electedOffice.organizationSlug, id)
   }
 
-  // The same rollout gate as the Serve text create: a surface the office has
-  // not been given should not advertise that it exists.
+  // The same rollout gates as the Serve text and poll creates: a surface the
+  // office has not been given should not advertise that it exists.
   private async assertTextsEnabled(user: User): Promise<void> {
     const enabled = await this.features.isFeatureEnabled({
       user,
       feature: SERVE_SMS_FLAG,
+    })
+    if (!enabled) throw new NotFoundException()
+  }
+
+  private async assertPollsEnabled(user: User): Promise<void> {
+    const enabled = await this.features.isFeatureEnabled({
+      user,
+      feature: SERVE_SELF_SERVE_POLLS_FLAG,
     })
     if (!enabled) throw new NotFoundException()
   }
@@ -199,14 +210,15 @@ export class OutreachServeDraftController {
   }
 }
 
-// Serve polls have their own flow, and robocalls and Win texts are not Serve
-// channels. A Serve flow has no campaign-plan task to carry.
+// Robocalls and Win texts are not Serve channels. A Serve flow has no
+// campaign-plan task to carry.
 const requireServeDraftType = (
   body: CreateOutreachDraftRequest,
 ): FlowDraftType | 'text' => {
   if (body.outreachType !== 'text' && !isFlowDraftType(body.outreachType)) {
     throw new BadRequestException(
-      'Only text, social, phone banking and door knocking drafts are saved here',
+      'Only text, social, phone banking, door knocking and poll drafts are ' +
+        'saved here',
     )
   }
   if (body.trackerTaskId !== undefined) {

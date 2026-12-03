@@ -117,10 +117,12 @@ runtime it declares: `db`, `user` (scope `profile`), and `comments` (composer on
 
 ## Journey stages
 
-The questions and events are grouped by the user journey dashboard's stages:
-acquisition, activation, retention, revenue, referral, results. Picking a stage shows its
-questions and narrows the events table to it, headline events first. The Win and Serve
-filter applies on top.
+Events are grouped by the user journey dashboard's stages: acquisition, activation,
+retention, revenue, referral, results. Picking a stage shows its intro, its headline
+events and the product areas inside it, and narrows the events table to it, headline
+events first; picking one of those areas narrows further. Questions are not listed under
+a stage; they are reached by search. The product filter applies on top, and Win or Serve
+also keeps events tagged Shared, since those belong to both.
 
 - **A question's stage is declared on it**, as `stages:` in `monitored_events.yaml`. The
   registry rejects a question without one.
@@ -135,6 +137,16 @@ filter applies on top.
 - **Only live events are staged.** Retired events and automated ones (autocapture,
   session and page events, backend jobs, failure signals, navigation clicks) sit in no
   stage, but stay searchable and in the full table.
+
+## Events whose code is not in omni
+
+The provenance walk only reads omni, so an event fired from another repo has no code
+record and its card would read "Unknown". `scripts/python/code_sources.yaml` names where
+those events come from instead: another repo (the voter guide and other gp-marketing
+events), a vendor that sends its own events (Amplitude Experiment), or outside our code
+(found in no GoodParty repo). The card then says so. It is wording only: the status stays
+`code_unknown`. Add an event there when its source is confirmed; an unlisted event keeps
+the plain "Unknown" card.
 
 ## Search
 

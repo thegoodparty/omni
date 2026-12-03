@@ -1,3 +1,4 @@
+import type { OutreachDetail } from '@goodparty_org/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -104,6 +105,24 @@ vi.mock('@shared/experiments/serveEmailOutreachFlag', () => ({
   SERVE_EMAIL_OUTREACH_FLAG_KEY: 'serve-email-outreach',
   useServeEmailOutreachFlag: () => serveEmailFlag,
 }))
+
+// `serve-email-photo-letter-editor`, resolved off unless a test changes it.
+const emailLetterFlag = vi.hoisted(() => ({ ready: true, enabled: false }))
+vi.mock('@shared/experiments/emailPhotoLetterEditorFlag', () => ({
+  useEmailPhotoLetterEditorFlag: () => ({ ...emailLetterFlag }),
+}))
+
+// `serve-self-serve-polls`, off unless a test turns it on.
+const pollsFlag = vi.hoisted(() => ({ ready: true, enabled: false }))
+vi.mock(
+  '@shared/experiments/serveSelfServePollsFlag',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('@shared/experiments/serveSelfServePollsFlag')
+    >()),
+    useServeSelfServePollsFlag: () => pollsFlag,
+  }),
+)
 
 // `serve-citizen-panels`, off unless a test turns it on.
 const panelsFlag = vi.hoisted(() => ({ ready: true, enabled: false }))
@@ -846,7 +865,12 @@ describe('ConstituentOutreachPage — a chat card send', () => {
 })
 
 describe('ConstituentOutreachPage — email rows', () => {
-  const emailSend = (status: string) => ({
+  afterEach(() => {
+    emailLetterFlag.ready = true
+    emailLetterFlag.enabled = false
+  })
+
+  const emailSend = (status: string, layout = 'personal_letter') => ({
     id: 31,
     status,
     goal: 'Share an update',
@@ -863,7 +887,7 @@ describe('ConstituentOutreachPage — email rows', () => {
     voterFileFilterId: null,
     recipientCount: 0,
     content: {
-      layout: 'personal_letter' as const,
+      layout: layout as 'personal_letter',
       theme: 'classic_blue' as const,
       subject: 'Ward 2 update',
       blocks: [{ type: 'paragraph' as const, text: 'Hi there' }],
@@ -945,6 +969,46 @@ describe('ConstituentOutreachPage — email rows', () => {
     ).toBeInTheDocument()
     expect(
       screen.getAllByText('Who do you want to reach?').length,
+    ).toBeGreaterThan(0)
+  })
+
+  it('holds a letter draft until the letter flag resolves, then opens it', async () => {
+    emailLetterFlag.ready = false
+    emailLetterFlag.enabled = true
+    let reads = 0
+    api.mock('GET /v1/outreach/serve/email/:id', () => {
+      reads += 1
+      return { status: 200, data: emailSend('draft', 'photo_letter') }
+    })
+    api.mock('GET /v1/outreach/serve/email/sender', {
+      status: 200,
+      data: {
+        localPart: 'dana.ruiz',
+        address: 'dana.ruiz@outreachmail.goodparty.org',
+        displayName: 'Dana Ruiz',
+        forwardToEmail: 'dana@example.com',
+        pendingForwardToEmail: null,
+        warmingStep: 0,
+        availableCap: 1000,
+      },
+    })
+    api.mock('GET /v1/voters/voter-file/filters', { status: 200, data: [] })
+    const outreaches = emailRow('draft')
+    const { rerender } = render(
+      <ConstituentOutreachPage outreaches={outreaches} />,
+    )
+
+    const drawer = await openRow()
+    await user.click(
+      within(drawer).getByRole('button', { name: 'Schedule email' }),
+    )
+    await waitFor(() => expect(reads).toBeGreaterThan(0))
+    expect(screen.queryByText('Who do you want to reach?')).toBeNull()
+
+    emailLetterFlag.ready = true
+    rerender(<ConstituentOutreachPage outreaches={outreaches} />)
+    expect(
+      (await screen.findAllByText('Who do you want to reach?')).length,
     ).toBeGreaterThan(0)
   })
 
@@ -1102,6 +1166,65 @@ describe('ConstituentOutreachPage — text drafts', () => {
   })
 })
 
+describe('ConstituentOutreachPage — poll drafts', () => {
+  const pollDraftRow = [
+    {
+      id: 55,
+      date: null,
+      outreachType: 'poll',
+      name: 'Public safety poll',
+      status: 'draft',
+    },
+  ] as unknown as HistoryRow[]
+
+  const pollDraft = {
+    ...savedDetail,
+    id: 55,
+    outreachType: 'poll' as const,
+    name: 'Public safety poll',
+    status: 'draft' as const,
+    social: undefined,
+    draftState: {
+      channel: 'poll' as const,
+      step: 'schedule' as const,
+      topic: 'public_safety' as const,
+      tone: 'Neutral' as const,
+      drafted: true,
+      question: 'Do you feel safe walking at night?',
+      audience: { kind: 'sample' as const, size: 2767 },
+    },
+  }
+
+  beforeEach(() => {
+    pollsFlag.enabled = true
+    api.mock('GET /v1/outreach/serve/:id', { status: 200, data: pollDraft })
+  })
+
+  afterEach(() => {
+    pollsFlag.enabled = false
+  })
+
+  it('reads Draft and reopens in the poll flow from Schedule poll', async () => {
+    render(<ConstituentOutreachPage outreaches={pollDraftRow} />)
+
+    expect(within(desktopTable()).getAllByText('Draft').length).toBeGreaterThan(
+      0,
+    )
+    const row = within(desktopTable())
+      .getByText('Public safety poll')
+      .closest('tr')
+    await user.click(row as HTMLElement)
+    const drawer = await screen.findByRole('dialog')
+    await user.click(
+      await within(drawer).findByRole('button', { name: 'Schedule poll' }),
+    )
+
+    expect(
+      (await screen.findAllByText('When do you want to send it?')).length,
+    ).toBeGreaterThan(0)
+  })
+})
+
 describe('ConstituentOutreachPage — the row menu', () => {
   const openRowMenu = async (name: string) => {
     await user.click(
@@ -1114,6 +1237,121 @@ describe('ConstituentOutreachPage — the row menu', () => {
     api.mock('GET /v1/outreach/serve', { status: 200, data: [row] })
     return [row]
   }
+
+  describe('polls', () => {
+    beforeEach(() => {
+      pollsFlag.enabled = true
+    })
+    afterEach(() => {
+      pollsFlag.enabled = false
+    })
+    const sentPoll = {
+      id: 91,
+      createdAt: '2026-08-30T00:00:00Z',
+      outreachType: 'poll',
+      name: 'Housing poll',
+      status: 'completed',
+    } as HistoryRow
+
+    it('copies a sent poll into the poll flow on who to poll', async () => {
+      api.mock('GET /v1/outreach/serve/:id', {
+        status: 200,
+        data: {
+          ...sentPoll,
+          message:
+            'Hi {{first_name}}, this is Jane Doe. Is rent too high? Reply STOP to opt out.',
+          voterFileFilterId: null,
+          imageUrl: null,
+        } as unknown as OutreachDetail,
+      })
+      render(<ConstituentOutreachPage outreaches={rows(sentPoll)} />)
+
+      await openRowMenu('Housing poll')
+      await user.click(
+        await screen.findByRole('menuitem', { name: 'Duplicate' }),
+      )
+
+      expect(
+        (await screen.findAllByText('Who are you polling?')).length,
+      ).toBeGreaterThan(0)
+    })
+
+    it('offers no Duplicate on a poll draft', async () => {
+      render(
+        <ConstituentOutreachPage
+          outreaches={rows({ ...sentPoll, status: 'draft' } as HistoryRow)}
+        />,
+      )
+
+      await openRowMenu('Housing poll')
+      expect(await screen.findByRole('menu')).toBeInTheDocument()
+      expect(
+        screen.queryByRole('menuitem', { name: 'Duplicate' }),
+      ).not.toBeInTheDocument()
+    })
+  })
+
+  it('offers no Duplicate on a poll while polls are off', async () => {
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 92,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'poll',
+          name: 'Parks poll',
+          status: 'completed',
+        } as HistoryRow)}
+      />,
+    )
+
+    await openRowMenu('Parks poll')
+    expect(await screen.findByRole('menu')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('copies a door knocking campaign on the door knocking page', async () => {
+    router.push?.mockClear()
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 81,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'nativeDoorKnocking',
+          name: 'Ward walk',
+          status: 'completed',
+        })}
+      />,
+    )
+
+    await openRowMenu('Ward walk')
+    await user.click(await screen.findByRole('menuitem', { name: 'Duplicate' }))
+
+    expect(router.push).toHaveBeenCalledWith(
+      '/dashboard/door-knocking?create=1&source=duplicate&duplicate=81',
+    )
+  })
+
+  it('offers no Duplicate on a door knocking draft', async () => {
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 82,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'nativeDoorKnocking',
+          name: 'Draft walk',
+          status: 'draft',
+        })}
+      />,
+    )
+
+    await openRowMenu('Draft walk')
+    expect(await screen.findByRole('menu')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
 
   it('archives a done row', async () => {
     let archiveBody: unknown
@@ -1236,6 +1474,56 @@ describe('ConstituentOutreachPage — the row menu', () => {
     expect(
       screen.queryByRole('menuitem', { name: 'Duplicate' }),
     ).not.toBeInTheDocument()
+  })
+
+  it('closes the drawer again after a Duplicate from it was exited', async () => {
+    mockPhoneBankingAudience()
+    api.mock('GET /v1/outreach/serve/:id', {
+      status: 200,
+      data: {
+        ...savedDetail,
+        id: 88,
+        outreachType: 'nativePhoneBanking' as const,
+        name: 'Introduction calls',
+        status: 'completed' as const,
+        script: 'Hi, this is the mayor calling.',
+        social: undefined,
+      },
+    })
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 88,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'nativePhoneBanking',
+          name: 'Introduction calls',
+          status: 'completed',
+        })}
+      />,
+    )
+
+    await user.click(within(desktopTable()).getByText('Introduction calls'))
+    const drawer = await screen.findByRole('dialog')
+    await user.click(
+      within(drawer).getByRole('button', { name: 'More actions' }),
+    )
+    await user.click(await screen.findByRole('menuitem', { name: 'Duplicate' }))
+    await screen.findByText('Choose a voter list')
+    await user.click(screen.getByRole('button', { name: 'Exit' }))
+    const discard = screen.queryByRole('button', { name: 'Discard' })
+    if (discard) await user.click(discard)
+    await waitFor(() =>
+      expect(screen.queryByText('Choose a voter list')).not.toBeInTheDocument(),
+    )
+
+    await user.click(within(desktopTable()).getByText('Introduction calls'))
+    const reopened = await screen.findByRole('dialog')
+    const [closeX] = within(reopened).getAllByRole('button', { name: 'Close' })
+    await user.click(closeX as HTMLElement)
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    )
   })
 
   it('offers no Duplicate on a text while texting is off', async () => {
