@@ -561,6 +561,9 @@
   .stagepanel .lbl {
     margin: 0 0 8px;
   }
+  .stagepanel .arealbl {
+    margin-top: 16px;
+  }
   .qnote {
     margin-top: 10px;
     font-size: 13px;
@@ -745,6 +748,18 @@
     background: var(--surface-2);
     border: 1px solid var(--line-2);
   }
+  .ptag {
+    display: inline-block;
+    margin-right: 6px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    vertical-align: 2px;
+    color: var(--ink-2);
+    background: var(--surface-2);
+    border: 1px solid var(--line-2);
+  }
   .answeredby {
     display: inline-flex;
     align-items: center;
@@ -925,6 +940,7 @@
       ['shared', 'Shared'],
       ['unknown', 'Product unknown'],
     ]
+    var PRODUCT_LABEL = { win: 'Win', serve: 'Serve', shared: 'Shared' }
     var STATUS_GROUPS = [
       ['working', 'Working', ['active']],
       [
@@ -1464,8 +1480,14 @@
           return y.total - x.total || (x.name < y.name ? -1 : 1)
         })
     }
+    function stageQuestions(key) {
+      return QUESTIONS.filter(function (q) {
+        return (q.stages || []).indexOf(key) >= 0 && productOk(q.product)
+      })
+    }
     function stageCard(s) {
       var n = stageEvents(s.key).length,
+        nq = stageQuestions(s.key).length,
         na = stageAreas(s.key).length
       return (
         '<button class="areacard" aria-pressed="' +
@@ -1479,12 +1501,20 @@
         n +
         '</span></span>' +
         '<span class="dots">' +
-        (na ? na + (na === 1 ? ' area' : ' areas') : 'nothing here yet') +
+        (nq || na
+          ? [
+              nq ? nq + (nq === 1 ? ' question' : ' questions') : '',
+              na ? na + (na === 1 ? ' area' : ' areas') : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : 'nothing here yet') +
         '</span></button>'
       )
     }
     function stagePanel(s) {
-      var areas = stageAreas(s.key)
+      var areas = stageAreas(s.key),
+        qs = stageQuestions(s.key)
       var heads = (s.headline || [])
         .map(function (n) {
           return (
@@ -1503,10 +1533,11 @@
             heads +
             '</div>'
           : '') +
+        qs.map(questionCard).join('') +
         (areas.length
-          ? '<div class="lbl">Product areas in ' +
+          ? '<div class="lbl arealbl">Browse ' +
             esc(s.label) +
-            '</div><div class="areagrid">' +
+            ' events by product area</div><div class="areagrid">' +
             areas.map(areaCard).join('') +
             '</div>'
           : '') +
@@ -1552,6 +1583,9 @@
         (sel ? 1 : 0) +
         '">' +
         '<div class="qhead"><h3 class="qtext">' +
+        (PRODUCT_LABEL[q.product]
+          ? '<span class="ptag">' + PRODUCT_LABEL[q.product] + '</span>'
+          : '') +
         esc(q.question) +
         '</h3>' +
         badge(cov[0], cov[1]) +
@@ -1564,6 +1598,15 @@
             esc(q.answer_url) +
             '" target="_blank" rel="noreferrer">Answered by ' +
             esc(q.answer_label || 'this') +
+            ' \u2197</a>'
+          : '') +
+        (q.dashboard
+          ? '<a class="answeredby" href="' +
+            esc(q.dashboard.url) +
+            '" target="_blank" rel="noreferrer">' +
+            (q.dashboard.full ? 'Answered on' : 'Partly shown on') +
+            ' the GP User Journey dashboard, ' +
+            esc(q.dashboard.section) +
             ' \u2197</a>'
           : '') +
         (q.caveats
@@ -1587,7 +1630,6 @@
         '</button></div>' +
         '<div class="qmeta">' +
         (q.asked_by ? '<span>Asked by ' + esc(q.asked_by) + '</span>' : '') +
-        (q.product ? '<span>' + esc(q.product) + '</span>' : '') +
         (q.okr ? '<span>OKR: ' + esc(q.okr) + '</span>' : '') +
         (q.clickup_task
           ? '<a href="https://app.clickup.com/t/' +
@@ -2203,6 +2245,9 @@
           res.questions.length,
           '',
           res.questions
+            .filter(function (h) {
+              return productOk(h.it.product)
+            })
             .slice(0, 4)
             .map(function (h) {
               return questionCard(h.it)
