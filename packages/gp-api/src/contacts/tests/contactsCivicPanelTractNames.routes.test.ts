@@ -159,10 +159,19 @@ const labels = (res: { data: CivicPanelSummary }) =>
 
 let fill: MockInstance<CensusTractNameService['fillMissing']>
 
+// The fillMissing calls for these tracts only. A read the previous test made
+// can still start a naming of its own tracts after that test ends, and it
+// lands on this spy, so a plain call count is not this test's.
+const fillsFor = (tracts: string[]) =>
+  fill.mock.calls.flatMap(([, called], i) =>
+    called.some((tract) => tracts.includes(tract)) ? [i] : [],
+  )
+
 // The naming a read starts after its response, awaited.
-const naming = async (calls = 1) => {
-  await vi.waitFor(() => expect(fill).toHaveBeenCalledTimes(calls))
-  await fill.mock.results[calls - 1]?.value
+const naming = async (tracts: string[], calls = 1) => {
+  await vi.waitFor(() => expect(fillsFor(tracts)).toHaveLength(calls))
+  const call = fillsFor(tracts)[calls - 1]
+  if (call !== undefined) await fill.mock.results[call]?.value
 }
 
 // Reads the panel of a district of the given tracts, waits for them to be
@@ -173,7 +182,7 @@ const namedDistrict = async (tracts: string[]) => {
   await joinPanel(slug, 20)
   const res = await readPanel(slug)
   expect(res.status).toBe(200)
-  await naming()
+  await naming(tracts)
   return { slug, res: await readPanel(slug) }
 }
 
@@ -295,12 +304,12 @@ describe('census tract names on the civic panel', () => {
       { headers: headers(slug), validateStatus: () => true },
     )
     expect(approved.status).toBe(200)
-    await naming(1)
+    await naming([tract], 1)
     await joinPanel(slug, 20)
     const res = await readPanel(slug)
 
     expect(labels(res)).toEqual({ [tract]: 'West Asheville' })
-    expect(fill).toHaveBeenCalledTimes(1)
+    expect(fillsFor([tract])).toHaveLength(1)
   })
 
   it('geocodes a tract once, ever, after the first read', async () => {
@@ -315,12 +324,12 @@ describe('census tract names on the civic panel', () => {
 
     const before = await readPanel(slug)
     expect(labels(before)).toEqual({ [tract]: null })
-    await naming(1)
+    await naming([tract], 1)
     const after = await readPanel(slug)
     await readPanel(slug)
 
     expect(labels(after)).toEqual({ [tract]: 'Biltmore Village' })
-    expect(fill).toHaveBeenCalledTimes(1)
+    expect(fillsFor([tract])).toHaveLength(1)
     expect(geocodeCalls(fetchSpy)).toBe(1)
   })
 })

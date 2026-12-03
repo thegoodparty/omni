@@ -169,12 +169,8 @@ export const SERVE_CITIZENS_PANEL_COPY = {
     },
     ready: {
       title: 'Your civic panel is ready',
-      // A managed panel stays ready as members leave, so it only claims
-      // every seat while they still fill the goal.
-      line: (members: number, goal: number, place: string | null) =>
-        members >= goal
-          ? `All ${count(goal)} seats are filled. ${askWhenever(place)}`
-          : `Your civic panel has ${count(members)} ${members === 1 ? 'resident' : 'residents'}. ${askWhenever(place)}`,
+      line: (members: number, _goal: number, place: string | null) =>
+        `${count(members)} ${place ? `${place} ` : ''}${members === 1 ? 'resident is' : 'residents are'} on your civic panel. ${askWhenever(place)}`,
     },
     exhausted: {
       title: 'Every resident we can text has an invite',
@@ -213,6 +209,10 @@ export const SERVE_CITIZENS_PANEL_COPY = {
   groupSeats: (have: number, need: number) =>
     `${have} of ${need} ${need === 1 ? 'seat' : 'seats'}`,
   seeEveryGroup: 'See every group',
+  // A full civic panel's members by age, gender and race, beside the place.
+  makeupTitle: 'Your members by age, gender and race',
+  makeupLine: 'Out of every 100 seats on your civic panel.',
+  makeupKinds: { age: 'Age', gender: 'Gender', race: 'Race' },
   // A tract with no human name yet, never its number.
   unnamedTract: (place: string) => `A part of ${place}`,
   yourDistrict: 'your district',
@@ -221,8 +221,18 @@ export const SERVE_CITIZENS_PANEL_COPY = {
   chatPlaceholder: 'Ask who still needs to join your civic\u00a0panel',
   // Once the civic panel is full there is no one left to recruit.
   chatPlaceholderFull: 'Ask what your civic\u00a0panel should weigh in\u00a0on',
-  // Once every resident a text can reach has an invite.
-  chatPlaceholderExhausted: 'Ask how to reach the rest',
+  // Once every resident a text can reach has an invite: it can still be
+  // asked, and filling the rest is the official's call.
+  chatPlaceholderExhausted:
+    'Ask what your civic\u00a0panel should weigh in on, or how to reach the\u00a0rest',
+  // The one warning for a civic panel that ran out of texts short of its
+  // goal, worded the same on this page, the Constituents section, the
+  // priority and its results, and by the agents.
+  shortOfGoal: {
+    title: 'Your civic panel is short of its goal',
+    line: (place: string | null) =>
+      `What you hear may not reflect all of ${place ?? 'your district'}.`,
+  },
   // How the members joined, under the hero's bar and seats. Members the
   // office added by hand count with the door (`joinedBySources`).
   joinedBy: {

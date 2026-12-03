@@ -3,7 +3,13 @@ import { ElectedOfficeModule } from '@/electedOffice/electedOffice.module'
 import { ClerkModule } from '@/vendors/clerk/clerk.module'
 import { AgentExperimentsModule } from '@/agentExperiments/agentExperiments.module'
 import { LlmModule } from '@/llm/llm.module'
-import { forwardRef, Global, Module } from '@nestjs/common'
+import { forwardRef, Global, Inject, Module } from '@nestjs/common'
+import { PaymentsModule } from '@/payments/payments.module'
+import { PurchaseService } from '@/payments/services/purchase.service'
+import { PurchaseType } from '@/payments/purchase.types'
+import { WrapperType } from '@/shared/types/utility.types'
+import { CampaignPlanPurchaseService } from './plans/campaignPlanPurchase.service'
+import { PlanExpiryService } from './plans/planExpiry.service'
 import { AwsModule } from 'src/vendors/aws/aws.module'
 import { ElectionsModule } from 'src/elections/elections.module'
 import { EmailModule } from 'src/email/email.module'
@@ -31,6 +37,7 @@ import { CampaignTasksService } from './tasks/services/campaignTasks.service'
 import { CampaignTrackerController } from './campaignTracker/campaignTracker.controller'
 import { CampaignTrackerTasksService } from './campaignTracker/services/campaignTrackerTasks.service'
 import { CampaignTrackerDispatchService } from './campaignTracker/services/campaignTrackerDispatch.service'
+import { CampaignPlanSendRemindersService } from './campaignTracker/services/campaignPlanSendReminders.service'
 import { CampaignTcrComplianceController } from './tcrCompliance/campaignTcrCompliance.controller'
 import { CampaignTcrComplianceService } from './tcrCompliance/services/campaignTcrCompliance.service'
 import { CvPreSubmissionValidationService } from './tcrCompliance/services/cvPreSubmissionValidation.service'
@@ -41,6 +48,9 @@ import { WeeklyTasksDigestService } from './tasks/services/weeklyTasksDigest.ser
 import { WeeklyTasksDigestHandlerService } from './tasks/services/weeklyTasksDigestHandler.service'
 import { CampaignUpdateHistoryController } from './updateHistory/campaignUpdateHistory.controller'
 import { CampaignUpdateHistoryService } from './updateHistory/campaignUpdateHistory.service'
+import { CampaignVoterContactsController } from './voterContacts/campaignVoterContacts.controller'
+import { CampaignVoterContactsService } from './voterContacts/services/campaignVoterContacts.service'
+import { ContactInteractionModule } from '@/contactInteraction/contactInteraction.module'
 import { PublicCampaignsController } from './controllers/public-campaigns.controller'
 import { EligibilityController } from './controllers/eligibility.controller'
 import { PublicCampaignsService } from './services/public-campaigns.service'
@@ -53,6 +63,7 @@ import { PublicCampaignsService } from './services/public-campaigns.service'
     ClerkModule,
     CrmModule,
     ElectionsModule,
+    ContactInteractionModule,
     OrganizationsModule,
     forwardRef(() => ContactsModule),
     ScheduledMessagingModule,
@@ -69,11 +80,13 @@ import { PublicCampaignsService } from './services/public-campaigns.service'
     AgentExperimentsModule,
     ElectedOfficeModule,
     LlmModule,
+    forwardRef(() => PaymentsModule),
   ],
   controllers: [
     CampaignsController,
     CampaignPositionsController,
     CampaignUpdateHistoryController,
+    CampaignVoterContactsController,
     CampaignTasksController,
     CampaignTrackerController,
     CampaignTcrComplianceController,
@@ -86,10 +99,12 @@ import { PublicCampaignsService } from './services/public-campaigns.service'
     CampaignPlanVersionsService,
     CampaignPositionsService,
     CampaignUpdateHistoryService,
+    CampaignVoterContactsService,
     CrmCampaignsService,
     CampaignTasksService,
     CampaignTrackerTasksService,
     CampaignTrackerDispatchService,
+    CampaignPlanSendRemindersService,
     CampaignTcrComplianceService,
     CvPreSubmissionValidationService,
     ComplianceStateService,
@@ -99,6 +114,8 @@ import { PublicCampaignsService } from './services/public-campaigns.service'
     WeeklyTasksDigestHandlerService,
     PublicCampaignsService,
     EligibilityService,
+    CampaignPlanPurchaseService,
+    PlanExpiryService,
   ],
   exports: [
     CampaignsService,
@@ -116,6 +133,23 @@ import { PublicCampaignsService } from './services/public-campaigns.service'
     CvStatusPollService,
     EligibilityService,
     ComplianceStateService,
+    CampaignPlanPurchaseService,
   ],
 })
-export class CampaignsModule {}
+export class CampaignsModule {
+  constructor(
+    @Inject(forwardRef(() => PurchaseService))
+    purchaseService: WrapperType<PurchaseService>,
+    campaignPlanPurchase: CampaignPlanPurchaseService,
+  ) {
+    purchaseService.registerPurchaseHandler(
+      PurchaseType.PLAN,
+      campaignPlanPurchase,
+    )
+    purchaseService.registerCheckoutSessionPostPurchaseHandler(
+      PurchaseType.PLAN,
+      (sessionId, metadata) =>
+        campaignPlanPurchase.handlePlanPostPurchase(sessionId, metadata),
+    )
+  }
+}

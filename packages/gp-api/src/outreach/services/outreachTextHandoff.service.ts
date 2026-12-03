@@ -48,13 +48,16 @@ export class OutreachTextHandoffService extends createPrismaBase(
   }
 
   /**
-   * Flags to a person every agent row with no replies well past its reply
-   * window, and counts the rows that need one. Returns the outreach ids flagged.
+   * Flags to a person every agent or api row with no replies well past its
+   * reply window, and counts the rows that need one. Returns the outreach ids
+   * flagged.
    */
   async markOverdue(now: Date): Promise<number[]> {
     const due = await this.model.findMany({
       where: {
-        handler: OutreachHandoffHandler.agent,
+        handler: {
+          in: [OutreachHandoffHandler.agent, OutreachHandoffHandler.api],
+        },
         status: OutreachHandoffStatus.queued,
         needsHumanAt: null,
         sendAt: { lte: subHours(now, OVERDUE_AFTER_SEND_HOURS) },
@@ -84,12 +87,26 @@ export class OutreachTextHandoffService extends createPrismaBase(
       }
     }
 
+    if (moved.length > 0) {
+      this.logger.info(
+        { outreachIds: moved },
+        'Text hand-offs flagged as overdue',
+      )
+    }
+
     recordManagedPanelHandoffAlarm(
       'needs_human',
       await this.model.count({
         where: {
           status: OutreachHandoffStatus.queued,
           needsHumanAt: { not: null },
+          // The alarm ends with the wave: once the wave job closes it without
+          // replies there is nothing left to upload, and counting it forever
+          // would page with no way to clear it.
+          OR: [
+            { outreach: { managedPanelWave: { is: null } } },
+            { outreach: { managedPanelWave: { is: { closedAt: null } } } },
+          ],
         },
       }),
     )
