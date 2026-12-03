@@ -109,8 +109,9 @@ fire or write metadata for anything; it proposes events in the shape those steps
      `processes/analytics-standards.md`, no colon and no
      `Click X`. Never put Win or Serve in the name; Win and Serve share one event and the
      product travels as a property, and only where the feature itself decides it (web
-     events already carry `activeProduct`). Anything both products fire uses the
-     `Outreach -` namespace; do not add to `Voter Outreach -`.
+     events already carry `activeProduct`). An outreach event both products fire is
+     `Outreach - {Channel} {Thing}`; do not add to `Voter Outreach -`. Other shared
+     events keep their own area.
    - Property keys are camelCase. Reuse the property name existing charts already filter
      on for the same concept, and use one name for one concept across the table.
    - Something the user is or has is a user property, not an event.
