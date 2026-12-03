@@ -1,0 +1,4 @@
+event: Campaign Plan - Campaign Tracker Viewed
+intent: changed
+reason: Exercise the key-metric approval and notification paths on a disposable PR that will never merge.
+date: '2026-12-03'
