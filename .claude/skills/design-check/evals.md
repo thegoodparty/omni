@@ -6,9 +6,9 @@ then compare. A match is the same verdict and every **must find** caught, with
 no finding the **not a finding** list rules out. Run it before a PR that
 changes this skill, and say the score in the PR body.
 
-Last run 2026-12-03: 23 of 23 verdicts.
+Last run 2026-12-03 (the 63-line SKILL.md): 23 of 23 verdicts.
 
-## Does not follow the system (12)
+## Does not follow the system (13)
 
 | PR   | Must find                                                                                                                                                                                                                                                                                              | Not a finding                                                              |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
@@ -24,8 +24,9 @@ Last run 2026-12-03: 23 of 23 verdicts.
 | 3478 | `TokenField className="min-h-[200px]"` (`min-h-50`)                                                                                                                                                                                                                                                    | mic restyle and swatches moved from the deleted `EmailBlockCard`           |
 | 3458 | `IconButton size-6 text-muted-foreground`, shrunk to sit inline as an info trigger: propose a new smallest IconButton size for inline info icons (`ghostMuted` alone draws it larger); inherited link Button in `VoterFileStep` (`size="inline"`); `ToggleGroupItem` pill constant (`FilterPillGroup`) |                                                                            |
 | 3249 | hand-rolled pulsing placeholder (`Skeleton`)                                                                                                                                                                                                                                                           |                                                                            |
+| 3292 | `xl:grid-cols-[41fr_31fr]` adds a breakpoint other than `lg:` (keep `lg:grid-cols-2`)                                                                                                                                                                                                                  | the `fr` ratio itself                                                      |
 
-## Follows the system (11)
+## Follows the system (10)
 
 | PR   | Why it is clean, or the trap in it                                                      |
 | ---- | --------------------------------------------------------------------------------------- |
@@ -39,4 +40,3 @@ Last run 2026-12-03: 23 of 23 verdicts.
 | 4028 | no new UI off the system                                                                |
 | 4202 | copy only                                                                               |
 | 4234 | logic only                                                                              |
-| 3292 | copy and a grid `fr` ratio                                                              |
