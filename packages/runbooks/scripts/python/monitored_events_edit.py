@@ -11,6 +11,7 @@ metric declares (an OKR leg): that watch belongs to the semantic layer.
     uv run monitored_events_edit.py dismiss --event "<event>" --reason "<why>" --date <run_date> [--metric <m>]
     uv run monitored_events_edit.py keep --event "<event>" --reason "<why>" --date <run_date>
     uv run monitored_events_edit.py remove-event --event "<event>"
+    uv run monitored_events_edit.py clear-intent --event "<event>" --intent <kind> --date <row date>
 
 Exit 0 on a write or an already-present skip, 2 on a refusal.
 """
@@ -137,12 +138,16 @@ def keep(path: Path, *, event: str, reason: str, date: str) -> str:
     return f"kept {event!r}"
 
 
-def _row_event(line: str) -> str | None:
+def _row(line: str) -> Mapping:
     try:
         row = yaml.safe_load(line.strip()[2:])
     except yaml.YAMLError:
-        return None  # a row continued on the next line; counted as no match, so refused
-    return row.get("event") if isinstance(row, Mapping) else None
+        return {}  # a row continued on the next line; counted as no match, so refused
+    return row if isinstance(row, Mapping) else {}
+
+
+def _row_event(line: str) -> str | None:
+    return _row(line).get("event")
 
 
 def remove_event(path: Path, event: str, okr_events: set[str] | None = None) -> str:
@@ -165,6 +170,30 @@ def remove_event(path: Path, event: str, okr_events: set[str] | None = None) -> 
     return f"removed {event!r} from events:"
 
 
+def clear_intent(path: Path, *, event: str, intent: str, date: str) -> str:
+    """Delete the one intents: row triage has synced to Govern (DATA-2884)."""
+    text = path.read_text()
+    doc = _load(text)
+
+    def match(r: Mapping) -> bool:
+        return (r.get("event") == event and r.get("intent") == intent
+                and str(r.get("date")) == date)
+
+    if not any(match(r) for r in _rows(doc, "intents")):
+        return f"skipped: no {intent} intents: row for {event!r} dated {date}"
+    lines = text.splitlines()
+    span = _section_span(lines, "intents")
+    assert span is not None
+    start, end = span
+    hits = [i for i in range(start + 1, end) if lines[i].startswith("  - ") and match(_row(lines[i]))]
+    if len(hits) != 1:
+        raise Refused(f"expected one single-line {intent} row for {event!r} dated {date}, "
+                      f"found {len(hits)}; edit by hand")
+    del lines[hits[0]]
+    _write_checked(path, doc, "\n".join(lines) + "\n", "intents", -1)
+    return f"cleared the {intent} intents: row for {event!r}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--file", type=Path, default=aeh.WATCHLIST)
@@ -183,6 +212,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--date", required=True)
     p = sub.add_parser("remove-event")
     p.add_argument("--event", required=True)
+    p = sub.add_parser("clear-intent")
+    p.add_argument("--event", required=True)
+    p.add_argument("--intent", required=True)
+    p.add_argument("--date", required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "add-event":
@@ -192,6 +225,8 @@ def main(argv: list[str] | None = None) -> int:
                               reason=args.reason, date=args.date)
         elif args.command == "keep":
             message = keep(args.file, event=args.event, reason=args.reason, date=args.date)
+        elif args.command == "clear-intent":
+            message = clear_intent(args.file, event=args.event, intent=args.intent, date=args.date)
         else:
             message = remove_event(args.file, args.event)
     except Refused as exc:

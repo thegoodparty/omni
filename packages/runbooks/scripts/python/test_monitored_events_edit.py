@@ -175,3 +175,17 @@ def test_the_committed_registry_round_trips_through_every_command(tmp_path):
     assert {k: v for k, v in after.items() if k not in ("dismissed", "kept")} == {
         k: v for k, v in before.items() if k not in ("dismissed", "kept")
     }
+
+
+def test_clear_intent_deletes_only_the_named_row(path):
+    path.write_text(FIXTURE
+                    + '  - {event: "A", intent: added, reason: "r", date: "2026-11-01"}\n'
+                    + '  - {event: "A", intent: retire_activity, reason: "r", date: "2026-12-01"}\n'
+                    + '  - {event: "B", intent: added, reason: "r", date: "2026-11-01"}\n')
+    assert me.main(["--file", str(path), "clear-intent", "--event", "A",
+                    "--intent", "added", "--date", "2026-11-01"]) == 0
+    assert [(r["event"], r["intent"]) for r in _doc(path)["intents"]] == [
+        ("A", "retire_activity"), ("B", "added")]
+    assert "# intents banner" in path.read_text()
+    assert me.clear_intent(path, event="A", intent="added",
+                           date="2026-11-01").startswith("skipped")
