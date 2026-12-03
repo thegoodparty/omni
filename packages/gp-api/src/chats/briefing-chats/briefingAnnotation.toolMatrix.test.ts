@@ -1,8 +1,7 @@
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { Annotation } from '../../generated/prisma'
 import type { LlmTool } from '@/llm/services/llm.service'
-import { buildDistrictInsightsTool } from '@/llm/tools/districtInsights.tool'
-import type { DatabricksProvider } from '@/llm/tools/queryDatabricks.tool'
+import type { PeopleDataService } from '@/peopleDb/services/peopleData.service'
 import { BriefingSchema } from './types/briefing.schema'
 import { HENDERSONVILLE_FIXTURE } from './evals/fixtures/hendersonvilleBriefing.fixture'
 import { BriefingAnnotationHandler } from './briefingAnnotation.handler'
@@ -11,7 +10,6 @@ import type {
   BriefingContextService,
 } from './services/briefingContext.service'
 import type { BriefingNotesService } from './services/briefingNotes.service'
-import type { DistrictResolverService } from './services/districtResolver.service'
 import { extractHighlight } from './services/extractHighlight'
 import {
   buildSystemPrompt,
@@ -30,10 +28,13 @@ import {
 
 const USER_ID = 42
 const ORG_SLUG = 'org-hendersonville'
-const FILTERS = [
-  { column: 'state_postal_code', value: 'NC' },
-  { column: 'City', value: 'Hendersonville' },
-]
+const SCOPE = {
+  mode: 'serve',
+  base: 'voters',
+  state: 'NC',
+  districtType: 'City',
+  districtName: 'Hendersonville',
+} as const
 
 const JSON_ARTIFACT = JSON.stringify(
   BriefingSchema.parse({
@@ -89,14 +90,7 @@ const ARTIFACTS: Array<[string, string, Annotation]> = [
   ],
 ]
 
-// none: neither dep wired; the other four wire one or both.
-const DISTRICT = [
-  'none',
-  'no-provider',
-  'no-resolver',
-  'resolves-null',
-  'resolves',
-] as const
+const DISTRICT = ['none', 'resolves-null', 'resolves'] as const
 type District = (typeof DISTRICT)[number]
 
 // The pre-registry service's registration order and gates.
@@ -108,15 +102,16 @@ const expectedTools = (
   'get_artifacts',
   ...(key ? ['web_search'] : []),
   ...(district === 'resolves'
-    ? ['district_insights', 'list_district_topics']
+    ? [
+        'query_people_data',
+        'describe_people_data',
+        'get_district_issue_signals',
+      ]
     : []),
   ...(notes > 0 ? ['get_my_notes'] : []),
 ]
 
-const VOTERS_TABLE = 'serve_agent_voters'
-const IN_DISTRICT_SQL =
-  `SELECT COUNT(*) AS n FROM ${VOTERS_TABLE} ` +
-  "WHERE state_postal_code = 'NC' AND City = 'Hendersonville'"
+const IN_DISTRICT_SQL = 'SELECT FirstName FROM people_data LIMIT 1'
 const CALL = { toolCallId: 'matrix', messages: [] }
 
 type Executable = {
@@ -129,16 +124,13 @@ const executable = (tool: LlmTool | undefined): Executable => {
   return tool as unknown as Executable
 }
 
-// The configuration each registered tool carries, beyond its name: the
-// web_search budget, the voter-table allowlist and district filters behind
-// district_insights, and the notes loader behind get_my_notes.
 const assertToolConfig = async (
   tools: Record<string, LlmTool>,
   deps: {
     key: boolean
     district: District
     notes: number
-    databricks: DatabricksProvider | undefined
+    query: ReturnType<typeof vi.fn>
     notesService: BriefingNotesService
     briefingId: string
     artifactContent: string
@@ -156,56 +148,10 @@ const assertToolConfig = async (
   }
 
   if (deps.district === 'resolves') {
-    const insights = executable(tools.district_insights)
-    expect(insights.description).toBe(
-      buildDistrictInsightsTool({
-        provider: deps.databricks!,
-        allowedTables: new Set([VOTERS_TABLE]),
-        allowedDimensions: new Set(),
-        forbiddenColumns: new Set(),
-        mandatoryFilters: FILTERS,
-        peopleDataset: { base: 'voters' },
-      }).description,
-    )
-    const query = vi.mocked(deps.databricks!.query)
-    query.mockClear()
-    await insights.execute({ sql: IN_DISTRICT_SQL, rationale: 'r' }, CALL)
-    expect(query).toHaveBeenCalledTimes(1)
-    // Another table, and the right table without the district's filters,
-    // never reach the warehouse.
-    await expect(
-      insights.execute(
-        {
-          sql: IN_DISTRICT_SQL.replace(VOTERS_TABLE, 'other_voters'),
-          rationale: 'r',
-        },
-        CALL,
-      ),
-    ).rejects.toThrow()
-    await expect(
-      insights.execute(
-        {
-          sql: `SELECT COUNT(*) AS n FROM ${VOTERS_TABLE} WHERE state_postal_code = 'NC'`,
-          rationale: 'r',
-        },
-        CALL,
-      ),
-    ).rejects.toThrow()
-    // A row per voter never reaches it either.
-    await expect(
-      insights.execute(
-        {
-          sql: IN_DISTRICT_SQL.replace(
-            'COUNT(*) AS n',
-            'voter_key, COUNT(*) AS n',
-          ).concat(' GROUP BY voter_key'),
-          rationale: 'r',
-        },
-        CALL,
-      ),
-    ).rejects.toThrow(/voter_key/)
-    expect(query).toHaveBeenCalledTimes(1)
-    expect(executable(tools.list_district_topics)).toBeDefined()
+    const people = executable(tools.query_people_data)
+    await people.execute({ sql: IN_DISTRICT_SQL }, CALL)
+    expect(deps.query).toHaveBeenCalledWith(SCOPE, IN_DISTRICT_SQL)
+    expect(executable(tools.describe_people_data)).toBeDefined()
   }
 
   if (deps.notes > 0) {
@@ -279,37 +225,21 @@ describe('briefing chat prompt and tool matrix', () => {
         ),
         loadNotesForChat: vi.fn(() => Promise.resolve([])),
       } as unknown as BriefingNotesService
-      const databricks =
-        district === 'none' || district === 'no-provider'
-          ? undefined
-          : ({
-              query: vi.fn(() => Promise.resolve({ columns: [], rows: [] })),
-            } as unknown as DatabricksProvider)
-      const resolveByOrgSlug = vi.fn((slug: string) =>
+      const query = vi.fn().mockResolvedValue({ ok: true })
+      const scope = vi.fn((slug: string) =>
         Promise.resolve(
-          district === 'resolves-null' || slug !== ORG_SLUG
-            ? null
-            : {
-                state: 'NC',
-                l2DistrictType: 'City',
-                l2DistrictName: 'Hendersonville',
-                level: null,
-              },
+          district === 'resolves' && slug === ORG_SLUG ? SCOPE : null,
         ),
       )
-      const resolver =
-        district === 'none' || district === 'no-resolver'
+      const peopleData =
+        district === 'none'
           ? undefined
-          : ({
-              resolveByOrgSlug,
-              toMandatoryFilters: vi.fn(() => FILTERS),
-            } as unknown as DistrictResolverService)
+          : ({ query, scope } as never as PeopleDataService)
 
       const handler = new BriefingAnnotationHandler(
         briefingContext,
         notesService,
-        databricks,
-        resolver,
+        peopleData,
       )
 
       const tools = expectedTools(key, district, notes)
@@ -347,7 +277,7 @@ describe('briefing chat prompt and tool matrix', () => {
         key,
         district,
         notes,
-        databricks,
+        query,
         notesService,
         briefingId: briefing.id,
         artifactContent,
@@ -355,10 +285,10 @@ describe('briefing chat prompt and tool matrix', () => {
       expect(handler.models).toEqual(['claude-sonnet-4-6', 'claude-opus-4-7'])
       expect(handler.traceName).toBe('briefing-chat-stream')
       // District scoping is keyed on the briefing's own org, not the user.
-      if (databricks && resolver) {
-        expect(resolveByOrgSlug).toHaveBeenCalledWith(ORG_SLUG)
+      if (peopleData) {
+        expect(scope).toHaveBeenCalledWith(ORG_SLUG, 'serve')
       } else {
-        expect(resolveByOrgSlug).not.toHaveBeenCalled()
+        expect(scope).not.toHaveBeenCalled()
       }
     },
   )

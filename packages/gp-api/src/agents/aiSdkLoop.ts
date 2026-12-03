@@ -18,6 +18,7 @@ import {
   stepRows,
 } from './agentMessages'
 import { isRecord } from '@/llm/tools/util/isRecord.util'
+import { isPrivatePeopleTool } from '@/llm/tools/peopleDataReceipt'
 import { instrumentTool, ToolRefusalError, withToolSpan } from './agentRunSpans'
 import type { AgentTool, ToolContext } from './tools/tool'
 
@@ -230,6 +231,9 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
     await args.saveRows([nudgeRow(FINISH_NUDGE)])
     messages.push({ role: 'user', content: FINISH_NUDGE })
   }
+  const hasPrivatePeopleTools = Object.keys(args.tools).some(
+    isPrivatePeopleTool,
+  )
   const warehouseTools = Object.entries(args.tools)
     .filter(([, agentTool]) => agentTool.readsWarehouse === true)
     .map(([name]) => name)
@@ -331,7 +335,9 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
       },
       prepareStep: ({ messages: stepMessages }) => {
         callsThisStep = new Map()
-        return { messages: withCacheBreakpoint(stepMessages) }
+        return hasPrivatePeopleTools
+          ? { messages: stepMessages }
+          : { messages: withCacheBreakpoint(stepMessages) }
       },
       stopWhen: [
         ({ steps }) =>
@@ -343,7 +349,9 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         ({ steps }) => steps.at(-1)?.finishReason === 'length',
       ],
       onError: ({ error }) => {
-        streamError = error
+        streamError = hasPrivatePeopleTools
+          ? new Error('Model generation failed')
+          : error
       },
       onStepFinish: async (step) => {
         const fresh = step.response.messages.slice(seen)

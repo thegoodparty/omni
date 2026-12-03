@@ -4,6 +4,11 @@ import { FeaturesService } from '@/features/services/features.service'
 import { PositionsService } from '@/electionDb/positions/positions.service'
 import { Organization } from '@/generated/prisma'
 import { PrismaService } from '@/prisma/prisma.service'
+import {
+  type PeopleDataScope,
+  validPeopleDataScope,
+} from '../query/peopleDataQuery'
+import { ElectionDistrictService } from './electionDistrict.service'
 
 export type PeopleDataset = {
   base: 'voters' | 'constituents'
@@ -19,7 +24,60 @@ export class PeopleDatasetService {
     private readonly features: FeaturesService,
     private readonly positions: PositionsService,
     private readonly prisma: PrismaService,
+    private readonly districts: ElectionDistrictService,
   ) {}
+
+  resolveAgentScope = async (
+    organizationSlug: string,
+    mode?: PeopleDataScope['mode'],
+  ): Promise<PeopleDataScope | null> => {
+    const organization = await this.prisma.organization.findUnique({
+      where: { slug: organizationSlug },
+      include: {
+        campaign: { select: { isPro: true } },
+        electedOffice: { select: { winSource: true } },
+      },
+    })
+    if (!organization) return null
+    const product = organization.slug.startsWith('eo-') ? 'serve' : 'win'
+    if (mode && mode !== product) return null
+    if (product === 'serve') {
+      if (
+        !organization.electedOffice ||
+        organization.electedOffice.winSource === 'pending'
+      )
+        return null
+    } else if (!organization.campaign?.isPro) {
+      return null
+    }
+    const districtId =
+      organization.overrideDistrictId ??
+      (organization.positionId
+        ? (
+            await this.positions.getPositionById({
+              id: organization.positionId,
+              includeDistrict: true,
+            })
+          )?.district?.id
+        : null)
+    if (!districtId) return null
+    const district = await this.districts.findDistrictById(districtId)
+    const [base, includeOverlay] = await Promise.all([
+      this.resolveBase(organization),
+      product === 'serve' && this.shouldJoinOverlay(organization),
+    ])
+    const scope = {
+      mode: product,
+      base,
+      state: district.state,
+      districtType: district.type,
+      districtName: district.name,
+      ...(includeOverlay && {
+        overlay: { organizationSlug: organization.slug, districtId },
+      }),
+    } satisfies PeopleDataScope
+    return validPeopleDataScope(scope) ? scope : null
+  }
 
   // Checked against the org owner, not the acting user, so team members,
   // queue jobs and chats acting for one org always land on the same people.
@@ -29,26 +87,11 @@ export class PeopleDatasetService {
       'slug' | 'ownerId' | 'overrideDistrictId' | 'positionId'
     >,
   ): Promise<PeopleDataset> => {
-    const isServe = organization.slug.startsWith('eo-')
-    const [consumerData, importContacts] = await Promise.all([
-      isServe &&
-        this.features.isFeatureEnabled({
-          user: organization.ownerId,
-          feature: SERVE_CONSUMER_DATA_FLAG,
-        }),
-      this.features.isFeatureEnabled({
-        user: organization.ownerId,
-        feature: SERVE_IMPORT_CONTACTS_FLAG,
-      }),
+    const [base, includeOverlay] = await Promise.all([
+      this.resolveBase(organization),
+      this.shouldJoinOverlay(organization),
     ])
-    const base = consumerData ? 'constituents' : 'voters'
-    if (!importContacts) return { base }
-    // The overlay view reads Postgres through federation, and Databricks
-    // caches no federated read, so the join makes every read run in full
-    // even when it adds nobody. Join only an org the view has a row for: the
-    // view's own condition, read live so an upload shows on the next read,
-    // and answered by the (organizationSlug, personId) index.
-    if (!(await this.hasImportedContacts(organization.slug))) return { base }
+    if (!includeOverlay) return { base }
     // The same district ContactsService.resolveDistrictInfoFromOrg resolves,
     // read here because ContactsService depends on this service.
     const position =
@@ -65,6 +108,30 @@ export class PeopleDatasetService {
         organization.overrideDistrictId ?? position?.district?.id,
     }
   }
+
+  private resolveBase = async (
+    organization: Pick<Organization, 'slug' | 'ownerId'>,
+  ): Promise<PeopleDataset['base']> =>
+    organization.slug.startsWith('eo-') &&
+    (await this.features.isFeatureEnabled({
+      user: organization.ownerId,
+      feature: SERVE_CONSUMER_DATA_FLAG,
+    }))
+      ? 'constituents'
+      : 'voters'
+
+  // The overlay view reads Postgres through federation, and Databricks
+  // caches no federated read, so the join makes every read run in full
+  // even when it adds nobody. Join only an org the view has a row for: the
+  // view's own condition, read live so an upload shows on the next read,
+  // and answered by the (organizationSlug, personId) index.
+  private shouldJoinOverlay = async (
+    organization: Pick<Organization, 'slug' | 'ownerId'>,
+  ): Promise<boolean> =>
+    (await this.features.isFeatureEnabled({
+      user: organization.ownerId,
+      feature: SERVE_IMPORT_CONTACTS_FLAG,
+    })) && (await this.hasImportedContacts(organization.slug))
 
   private hasImportedContacts = async (slug: string): Promise<boolean> =>
     (await this.prisma.contactUploadMatch.findFirst({

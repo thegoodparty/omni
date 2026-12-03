@@ -9,9 +9,7 @@ import {
   it,
   vi,
 } from 'vitest'
-import type { DatabricksProvider } from '@/llm/tools/queryDatabricks.tool'
-import type { LlmTool } from '@/llm/services/llm.service'
-import type { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
+import type { PeopleDataService } from '@/peopleDb/services/peopleData.service'
 import {
   BriefingAnnotationHandler,
   BriefingChatContext,
@@ -22,7 +20,6 @@ import {
   BriefingContextService,
 } from './services/briefingContext.service'
 import type { BriefingNotesService } from './services/briefingNotes.service'
-import type { DistrictResolverService } from './services/districtResolver.service'
 import {
   buildSystemPrompt,
   GUARDRAIL_DECLINE,
@@ -34,11 +31,6 @@ import { HENDERSONVILLE_FIXTURE } from './evals/fixtures/hendersonvilleBriefing.
 const USER_ID = 42
 const CONVERSATION_ID = 'conv-hville-1'
 const ORG_SLUG = 'org-hendersonville'
-
-const HENDERSONVILLE_FILTERS = [
-  { column: 'state_postal_code', value: 'NC' },
-  { column: 'City', value: 'Hendersonville' },
-]
 
 const loadedContext = (): BriefingContextResult =>
   ({
@@ -65,8 +57,6 @@ const fixtureContext = (): BriefingChatContext => ({
   today: HENDERSONVILLE_FIXTURE.today,
   highlight: HENDERSONVILLE_FIXTURE.highlight,
   notesCount: HENDERSONVILLE_FIXTURE.notesCount,
-  districtFilters: HENDERSONVILLE_FILTERS,
-  peopleDataset: { base: 'voters' },
 })
 
 class FakeBriefingContext {
@@ -87,24 +77,6 @@ class FakeBriefingNotes {
   }
 }
 
-const fakeDatabricks = (): DatabricksProvider =>
-  ({
-    query: vi.fn(() => Promise.resolve({ columns: [], rows: [] })),
-  }) as unknown as DatabricksProvider
-
-const fakeResolver = () =>
-  ({
-    resolveByOrgSlug: vi.fn(() =>
-      Promise.resolve({
-        state: 'NC',
-        l2DistrictType: 'City',
-        l2DistrictName: 'Hendersonville',
-        level: null,
-      }),
-    ),
-    toMandatoryFilters: vi.fn(() => HENDERSONVILLE_FILTERS),
-  }) as unknown as DistrictResolverService
-
 describe('BriefingAnnotationHandler', () => {
   let briefingContext: FakeBriefingContext
   let notes: FakeBriefingNotes
@@ -121,17 +93,11 @@ describe('BriefingAnnotationHandler', () => {
     notes = new FakeBriefingNotes()
   })
 
-  const buildHandler = (
-    databricks?: DatabricksProvider,
-    districtResolver?: DistrictResolverService,
-    peopleDatasets?: PeopleDatasetService,
-  ): BriefingAnnotationHandler =>
+  const buildHandler = (peopleData?: PeopleDataService) =>
     new BriefingAnnotationHandler(
       briefingContext.asService(),
       notes.asService(),
-      databricks,
-      districtResolver,
-      peopleDatasets,
+      peopleData,
     )
 
   it('declares the sensitive briefing scope on an Anthropic-only chain', () => {
@@ -226,14 +192,16 @@ describe('BriefingAnnotationHandler', () => {
   })
 
   it('renders a prompt byte-identical to the pure builder on the fixture', () => {
-    const handler = buildHandler(fakeDatabricks())
+    const handler = buildHandler()
     const ctx = fixtureContext()
+    const toolNames = ['get_artifacts', 'web_search']
 
-    expect(Object.keys(handler.buildTools(ctx))).toEqual(
-      HENDERSONVILLE_FIXTURE.availableToolNames,
-    )
+    expect(Object.keys(handler.buildTools(ctx))).toEqual(toolNames)
     expect(handler.buildSystemPrompt(ctx)).toBe(
-      buildSystemPrompt(HENDERSONVILLE_FIXTURE),
+      buildSystemPrompt({
+        ...HENDERSONVILLE_FIXTURE,
+        availableToolNames: toolNames,
+      }),
     )
   })
 
@@ -253,7 +221,7 @@ describe('BriefingAnnotationHandler', () => {
     // The Hendersonville artifact is markdown, not briefing JSON.
     expect(ctx.parsed).toBeNull()
     expect(ctx.notesCount).toBe(0)
-    expect(ctx.districtFilters).toBeNull()
+    expect(ctx.peopleScope).toBeUndefined()
   })
 
   it('rejects an annotation with no conversation', async () => {
@@ -270,102 +238,25 @@ describe('BriefingAnnotationHandler', () => {
     ).rejects.toBeInstanceOf(NotFoundException)
   })
 
-  it('resolves district filters only with a warehouse provider', async () => {
-    const resolver = fakeResolver()
-    const withProvider = await buildHandler(
-      fakeDatabricks(),
-      resolver,
-    ).loadContext(CONVERSATION_ID, USER_ID)
-    expect(resolver.resolveByOrgSlug).toHaveBeenCalledWith(ORG_SLUG)
-    expect(withProvider.districtFilters).toEqual(HENDERSONVILLE_FILTERS)
-    expect(
-      Object.keys(buildHandler(fakeDatabricks()).buildTools(withProvider)),
-    ).toEqual([
-      'get_artifacts',
-      'web_search',
-      'district_insights',
-      'list_district_topics',
-    ])
-
-    const resolverOnly = fakeResolver()
-    const withoutProvider = await buildHandler(
-      undefined,
-      resolverOnly,
-    ).loadContext(CONVERSATION_ID, USER_ID)
-    expect(resolverOnly.resolveByOrgSlug).not.toHaveBeenCalled()
-    expect(withoutProvider.districtFilters).toBeNull()
-  })
-
-  describe('people dataset', () => {
-    const descriptionOf = (tool: LlmTool | undefined): string => {
-      if (!tool || !('description' in tool)) {
-        throw new Error('expected a tool with a description')
-      }
-      return tool.description
-    }
-
-    const datasets = (dataset: 'voters' | 'constituents') => {
-      const resolve = vi.fn(() => Promise.resolve({ base: dataset }))
-      return {
-        resolve,
-        service: { resolve } as unknown as PeopleDatasetService,
-      }
-    }
-
-    it("reads serve_agent_constituents when the briefing's org resolves to constituents", async () => {
-      const { resolve, service } = datasets('constituents')
-      const handler = buildHandler(fakeDatabricks(), fakeResolver(), service)
-      const ctx = await handler.loadContext(CONVERSATION_ID, USER_ID)
-
-      expect(resolve).toHaveBeenCalledWith({
-        slug: ORG_SLUG,
-        ownerId: 9,
-        overrideDistrictId: null,
-        positionId: null,
+  it('binds the people tools to the briefing organization', async () => {
+    const scope = vi
+      .fn()
+      .mockResolvedValueOnce({
+        mode: 'serve',
+        base: 'constituents',
+        state: 'NC',
+        districtType: 'City',
+        districtName: 'EXAMPLE',
       })
-      expect(ctx.peopleDataset).toEqual({ base: 'constituents' })
-      const tools = handler.buildTools(ctx)
-      expect(descriptionOf(tools.district_insights)).toContain(
-        'Table: serve_agent_constituents',
-      )
-      if (!tools.district_insights || !('execute' in tools.district_insights)) {
-        throw new Error('expected district_insights')
-      }
-      await expect(
-        tools.district_insights.execute({
-          sql:
-            'SELECT COUNT(*) AS n FROM serve_agent_voters ' +
-            "WHERE state_postal_code = 'NC' AND City = 'Hendersonville'",
-          rationale: 'r',
-        }),
-      ).rejects.toThrow(/table not in allowlist: serve_agent_voters/)
-    })
-
-    it('reads serve_agent_voters when the org resolves to voters', async () => {
-      const handler = buildHandler(
-        fakeDatabricks(),
-        fakeResolver(),
-        datasets('voters').service,
-      )
-      const ctx = await handler.loadContext(CONVERSATION_ID, USER_ID)
-
-      expect(ctx.peopleDataset).toEqual({ base: 'voters' })
-      expect(
-        descriptionOf(handler.buildTools(ctx).district_insights),
-      ).toContain('Table: serve_agent_voters')
-    })
-
-    it('skips the flag lookup when district_insights cannot register', async () => {
-      const { resolve, service } = datasets('constituents')
-      const ctx = await buildHandler(
-        undefined,
-        fakeResolver(),
-        service,
-      ).loadContext(CONVERSATION_ID, USER_ID)
-
-      expect(resolve).not.toHaveBeenCalled()
-      expect(ctx.peopleDataset).toEqual({ base: 'voters' })
-    })
+      .mockResolvedValueOnce(null)
+    const handler = buildHandler({ scope } as never)
+    const ctx = await handler.loadContext(CONVERSATION_ID, USER_ID)
+    expect(scope).toHaveBeenCalledWith(ORG_SLUG, 'serve')
+    expect(handler.buildTools(ctx)).toHaveProperty('query_people_data')
+    expect(handler.buildTools(ctx)).toHaveProperty('describe_people_data')
+    expect(handler.buildTools(ctx)).not.toHaveProperty('district_insights')
+    const denied = await handler.loadContext(CONVERSATION_ID, USER_ID)
+    expect(handler.buildTools(denied)).not.toHaveProperty('query_people_data')
   })
 
   describe('today', () => {

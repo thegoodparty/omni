@@ -219,50 +219,70 @@ export class PeopleDbxStatementClient {
   // the fact only protects the caller's context.
   async query(
     statement: DbxStatement,
-    options: { signal?: AbortSignal; rowLimit?: number } = {},
+    options: { signal?: AbortSignal; rowLimit?: number; agentRead?: true } = {},
   ): Promise<PeopleDbxRows> {
     const config = this.config()
-    return this.statementSpan(config, 'INLINE', async (span) => {
-      const startedAt = Date.now()
-      const first = await this.post(
-        config,
-        statement,
-        {
-          statement: statement.sql,
-          catalog: PEOPLE_DBX_CATALOG,
-          schema: PEOPLE_DBX_SCHEMA,
-          format: 'JSON_ARRAY',
-          disposition: 'INLINE',
-          wait_timeout: '30s',
-          on_wait_timeout: 'CONTINUE',
-        },
-        options.rowLimit,
-      )
-      recordStatementId(first.statement_id)
-      this.markStatementId(span, first.statement_id)
-      const settled = await this.awaitCompletion(
-        config,
-        first,
-        startedAt,
-        options.signal,
-      )
-      const columns =
-        settled.manifest?.schema?.columns.map((column) => column.name) ?? []
-      const rows = [...(settled.result?.data_array ?? [])]
-      let next = settled.result?.next_chunk_internal_link ?? null
-      let chunks = 0
-      while (next) {
-        const chunk = await this.fetchJson(config, next, chunkResponseSchema)
-        rows.push(...(chunk.data_array ?? []))
-        next = chunk.next_chunk_internal_link ?? null
-        chunks++
-      }
-      span.setAttributes({
-        'databricks.row_count': rows.length,
-        'databricks.extra_chunk_count': chunks,
-      })
-      return { columns, rows }
-    })
+    const signal = options.agentRead
+      ? AbortSignal.any([
+          AbortSignal.timeout(30_000),
+          ...[options.signal, requestAbortSignal.getStore()].filter(
+            (value) => value !== undefined,
+          ),
+        ])
+      : options.signal
+    return this.statementSpan(
+      config,
+      'INLINE',
+      async (span) => {
+        const startedAt = Date.now()
+        const first = await this.post(
+          config,
+          statement,
+          {
+            statement: statement.sql,
+            catalog: PEOPLE_DBX_CATALOG,
+            schema: PEOPLE_DBX_SCHEMA,
+            format: 'JSON_ARRAY',
+            disposition: 'INLINE',
+            wait_timeout: options.agentRead ? '20s' : '30s',
+            on_wait_timeout: options.agentRead ? 'CANCEL' : 'CONTINUE',
+          },
+          options.rowLimit,
+          options.agentRead ? signal : undefined,
+        )
+        recordStatementId(first.statement_id)
+        this.markStatementId(span, first.statement_id)
+        const settled = await this.awaitCompletion(
+          config,
+          first,
+          startedAt,
+          signal,
+          options.agentRead,
+        )
+        const columns =
+          settled.manifest?.schema?.columns.map((column) => column.name) ?? []
+        const rows = [...(settled.result?.data_array ?? [])]
+        let next = settled.result?.next_chunk_internal_link ?? null
+        let chunks = 0
+        while (next) {
+          const chunk = await this.fetchJson(
+            config,
+            next,
+            chunkResponseSchema,
+            options.agentRead ? signal : undefined,
+          )
+          rows.push(...(chunk.data_array ?? []))
+          next = chunk.next_chunk_internal_link ?? null
+          chunks++
+        }
+        span.setAttributes({
+          'databricks.row_count': rows.length,
+          'databricks.extra_chunk_count': chunks,
+        })
+        return { columns, rows }
+      },
+      options.agentRead,
+    )
   }
 
   // Kicks off a CSV export and returns as soon as the chunk PLAN is ready.
@@ -347,6 +367,7 @@ export class PeopleDbxStatementClient {
     config: PeopleDbxConfig,
     disposition: 'INLINE' | 'EXTERNAL_LINKS',
     op: (span: Span) => Promise<T>,
+    redactErrors?: true,
   ): Promise<T> {
     return tracer.startActiveSpan(
       'databricks.statement',
@@ -365,6 +386,10 @@ export class PeopleDbxStatementClient {
           span.setStatus({ code: SpanStatusCode.OK })
           return result
         } catch (err) {
+          if (redactErrors) {
+            span.setStatus({ code: SpanStatusCode.ERROR })
+            throw new Error('People data statement failed')
+          }
           span.recordException(err instanceof Error ? err : String(err))
           span.setStatus({
             code: SpanStatusCode.ERROR,
@@ -387,6 +412,7 @@ export class PeopleDbxStatementClient {
     initial: StatementResponse,
     startedAt: number,
     signal?: AbortSignal,
+    agentRead?: true,
   ): Promise<StatementResponse> {
     let current = initial
     while (current.status.state !== SUCCEEDED) {
@@ -397,12 +423,12 @@ export class PeopleDbxStatementClient {
         )
       }
       if (signal?.aborted || requestAbortSignal.getStore()?.aborted) {
-        this.cancel(config, current.statement_id)
+        this.cancel(config, current.statement_id, agentRead)
         throw new PeopleDbxClientAbortedError()
       }
       const elapsed = Date.now() - startedAt
       if (elapsed > STATEMENT_TIMEOUT_MS) {
-        this.cancel(config, current.statement_id)
+        this.cancel(config, current.statement_id, agentRead)
         throw new PeopleDbxTimeoutError(elapsed)
       }
       await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
@@ -413,21 +439,30 @@ export class PeopleDbxStatementClient {
         config,
         `/api/2.0/sql/statements/${current.statement_id}`,
         statementResponseSchema,
+        agentRead ? signal : undefined,
       )
     }
+    signal?.throwIfAborted()
     return current
   }
 
   // Fire-and-forget: an abandoned statement keeps the warehouse busy, but a
   // failed cancel must not replace the timeout the caller needs to see.
-  private cancel(config: PeopleDbxConfig, statementId?: string): void {
+  private cancel(
+    config: PeopleDbxConfig,
+    statementId?: string,
+    redactErrors?: true,
+  ): void {
     if (!statementId) return
     this.request(
       config,
       `/api/2.0/sql/statements/${statementId}/cancel`,
       'POST',
     ).catch((err: unknown) => {
-      this.logger.warn({ err, statementId }, 'Failed to cancel dbx statement')
+      this.logger.warn(
+        redactErrors ? { statementId } : { err, statementId },
+        'Failed to cancel dbx statement',
+      )
     })
   }
 
@@ -436,6 +471,7 @@ export class PeopleDbxStatementClient {
     statement: DbxStatement,
     body: Record<string, string>,
     rowLimit?: number,
+    signal?: AbortSignal,
   ): Promise<StatementResponse> {
     const bytes = Buffer.byteLength(body.statement ?? '', 'utf8')
     if (bytes > MAX_STATEMENT_BYTES) {
@@ -451,6 +487,7 @@ export class PeopleDbxStatementClient {
       body,
       statement.params,
       rowLimit,
+      signal,
     )
     return statementResponseSchema.parse(await response.json())
   }
@@ -459,8 +496,17 @@ export class PeopleDbxStatementClient {
     config: PeopleDbxConfig,
     path: string,
     schema: T,
+    signal?: AbortSignal,
   ): Promise<z.infer<T>> {
-    const response = await this.request(config, path, 'GET')
+    const response = await this.request(
+      config,
+      path,
+      'GET',
+      undefined,
+      undefined,
+      undefined,
+      signal,
+    )
     return schema.parse(await response.json())
   }
 
@@ -471,10 +517,13 @@ export class PeopleDbxStatementClient {
     body?: Record<string, string>,
     params?: DbxParam[],
     rowLimit?: number,
+    signal?: AbortSignal,
   ): Promise<Response> {
+    signal?.throwIfAborted()
     const token = await this.accessToken(config)
     const response = await fetch(`https://${config.hostname}${path}`, {
       method,
+      signal,
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
@@ -527,6 +576,7 @@ export class PeopleDbxStatementClient {
     ).toString('base64')
     const response = await fetch(`https://${config.hostname}/oidc/v1/token`, {
       method: 'POST',
+      signal: AbortSignal.timeout(8_000),
       headers: {
         Authorization: `Basic ${credential}`,
         'Content-Type': 'application/x-www-form-urlencoded',

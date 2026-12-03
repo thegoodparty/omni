@@ -1,4 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common'
+import { isPrivatePeopleTool } from '../tools/peopleDataReceipt'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import {
   generateObject as realGenerateObject,
@@ -588,6 +589,9 @@ export class LlmService {
       : undefined
     const toolSet = built?.toolSet
     const providerToolNames = built?.providerToolNames
+    const hasPrivatePeopleTools = Object.keys(tools ?? {}).some(
+      isPrivatePeopleTool,
+    )
     const modelMessages = toModelMessages(messages)
 
     const prepareStep: PrepareStepFunction = ({
@@ -628,9 +632,11 @@ export class LlmService {
             // prompt at a tenth of the price. Only here: a one-shot call
             // never repeats its prompt, so it would pay the write premium on
             // every request and never read it back.
-            providerOptions: {
-              anthropic: { cacheControl: { type: 'ephemeral' } },
-            },
+            ...(!hasPrivatePeopleTools && {
+              providerOptions: {
+                anthropic: { cacheControl: { type: 'ephemeral' } },
+              },
+            }),
             experimental_telemetry: llmTelemetry(
               'llm.stream-chat-completion',
               agentTrace,
@@ -640,14 +646,15 @@ export class LlmService {
             // stream) — log them so a mid-generation provider failure is not
             // silently lost.
             onError: (event) => {
+              const error = hasPrivatePeopleTools
+                ? new Error('Model generation failed')
+                : event.error
               this.logger.error(
-                { err: event.error, userId, model: currentModel },
+                { err: error, userId, model: currentModel },
                 'streamText error during generation',
               )
               onStreamError?.(
-                event.error instanceof Error
-                  ? event.error
-                  : new Error(String(event.error)),
+                error instanceof Error ? error : new Error(String(error)),
               )
             },
             ...(abortSignal && { abortSignal }),
@@ -813,25 +820,33 @@ export class LlmService {
         inputSchema: t.inputSchema,
         execute: async (input, { toolCallId }) => {
           hooks.onToolCallStart?.({ name, input, toolCallId })
+          const privateTool = isPrivatePeopleTool(name)
           let result: unknown
           try {
             result = await t.execute(input)
           } catch (err) {
+            const error = privateTool
+              ? new Error('People data tool failed')
+              : err
             this.logger.error(
               {
-                err,
+                err: error,
                 toolName: name,
-                inputPreview: safePreview(toPreviewInput(input)),
+                ...(!privateTool && {
+                  inputPreview: safePreview(toPreviewInput(input)),
+                }),
               },
               'LLM tool execution failed',
             )
-            hooks.onToolCallError?.({ name, input, toolCallId, error: err })
-            throw err
+            hooks.onToolCallError?.({ name, input, toolCallId, error })
+            throw error
           }
           this.logger.info(
             {
               toolName: name,
-              inputPreview: safePreview(toPreviewInput(input)),
+              ...(!privateTool && {
+                inputPreview: safePreview(toPreviewInput(input)),
+              }),
             },
             'LLM tool executed',
           )

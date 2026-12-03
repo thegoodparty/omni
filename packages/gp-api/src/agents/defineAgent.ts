@@ -18,6 +18,7 @@ export type AgentDefinition<
   // Checked when the model calls submitOutput. The input and output schemas
   // are the run's manifest, and their hash is its shapeHash (manifest.ts).
   output: O
+  historyVersion?: string
   model: string
   // The system prompt.
   prompt: string

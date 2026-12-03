@@ -4,111 +4,36 @@ import {
   dataSourceRoutingRules,
 } from './dataSourceRouting'
 
-describe('DATA_SOURCE_ROUTING_RULES', () => {
-  // Win and Serve mandate opposite audience nouns for this data ("voters" vs
-  // "constituents"); shared rule text has to use neither.
-  it('uses neither product audience noun', () => {
-    expect(DATA_SOURCE_ROUTING_RULES).not.toMatch(/\bconstituents\b/i)
-    expect(DATA_SOURCE_ROUTING_RULES).not.toMatch(/\bvoters\b/i)
+describe('dataSourceRoutingRules', () => {
+  it('separates the scoped fields, CRM counts and modeled district topics', () => {
+    expect(DATA_SOURCE_ROUTING_RULES).toContain('describe_people_data')
+    expect(DATA_SOURCE_ROUTING_RULES).toContain('count_contacts')
+    expect(DATA_SOURCE_ROUTING_RULES).toContain('get_district_issue_signals')
+    expect(DATA_SOURCE_ROUTING_RULES).not.toContain('query_constituent_data')
   })
 
-  it('is the voters dataset text', () => {
-    expect(DATA_SOURCE_ROUTING_RULES).toBe(
-      dataSourceRoutingRules({ base: 'voters' }),
-    )
-    expect(DATA_SOURCE_ROUTING_RULES).not.toMatch(/not registered to vote/i)
-  })
-})
-
-describe('dataSourceRoutingRules on the constituents dataset', () => {
-  const rules = dataSourceRoutingRules({ base: 'constituents' })
-
-  it('stops calling the mart a voter file', () => {
-    expect(rules).not.toMatch(/voter-file/i)
-    expect(rules).toMatch(/district constituent mart/i)
+  it('names the broader Serve base without describing personal opinions', () => {
+    const rules = dataSourceRoutingRules({ base: 'constituents' })
+    expect(rules).toContain('whether or not they are registered to vote')
+    expect(rules).toContain('not an opinion poll')
+    expect(rules).not.toMatch(/\bconstituents\b|\bvoters\b/i)
   })
 
-  it('tells the model which base a total counts', () => {
-    expect(rules).toMatch(/not registered to vote/i)
-  })
-
-  it('still uses neither product audience noun', () => {
-    expect(rules).not.toMatch(/\bconstituents\b/i)
-    expect(rules).not.toMatch(/\bvoters\b/i)
-  })
-})
-
-describe('dataSourceRoutingRules with the imported-contact overlay', () => {
-  const withOverlay = dataSourceRoutingRules({
-    base: 'constituents',
-    overlayOrgSlug: 'eo-office',
-  })
-
-  it('routes uploaded-list and email questions to the constituent query', () => {
-    expect(withOverlay).toMatch(/uploaded lists, imported contacts/)
-    expect(withOverlay).toContain(
-      'call query_constituent_data with on_uploaded_list = true',
-    )
-    expect(withOverlay).toContain('has_email = true')
-  })
-
-  it('says imported people are already in contact counts and saved lists', () => {
-    expect(withOverlay).toMatch(
-      /everyone an upload matched or added counts in contact counts, saved lists/,
-    )
-    expect(withOverlay).toMatch(/never answer these from saved lists/)
-  })
-
-  it('works on the voters base too', () => {
+  it('routes Serve upload questions to the fixed aggregate', () => {
     const rules = dataSourceRoutingRules({
-      base: 'voters',
+      base: 'constituents',
       overlayOrgSlug: 'eo-office',
     })
-    expect(rules).toContain('on_uploaded_list = true')
-    expect(rules).toContain('voter-file mart')
+    expect(rules).toContain('get_uploaded_contact_counts')
+    expect(rules).toContain('uploaded email addresses')
   })
 
-  it('stays out of the rules for an org without the overlay', () => {
-    expect(dataSourceRoutingRules({ base: 'constituents' })).not.toMatch(
-      /on_uploaded_list|has_email/,
-    )
-    expect(DATA_SOURCE_ROUTING_RULES).not.toMatch(/on_uploaded_list|has_email/)
-  })
-
-  it('still uses neither product audience noun', () => {
-    expect(withOverlay).not.toMatch(/\bconstituents\b/i)
-    expect(withOverlay).not.toMatch(/\bvoters\b/i)
-  })
-})
-
-describe('dataSourceRoutingRules for a Win campaign with imported contacts', () => {
-  const rules = dataSourceRoutingRules({
-    base: 'voters',
-    overlayOrgSlug: 'campaign-springfield',
-    overlayDistrictId: 'district-1',
-  })
-
-  it('names people only an import added new contacts added, never voters', () => {
-    expect(rules).toContain(
-      'A person an upload added who is not in the voter file is a new contact added, never a voter',
-    )
-    expect(rules).toContain(
-      'give voters and new contacts added as two separate numbers',
-    )
-  })
-
-  it('points the CRM catalog at the source dimension and the mart at new_contact', () => {
-    expect(rules).toContain(
-      'count_contacts returns newContactsCount beside count, so voters are count minus newContactsCount',
-    )
-    expect(rules).toContain('source ["voterFile"] for voters')
-    expect(rules).toContain('["imported"] for new contacts added')
-    expect(rules).toContain('new_contact = true marks a new contact added')
-    expect(rules).toContain('add new_contact = false to any total')
-  })
-
-  it('drops the Serve rule that only the mart can single them out', () => {
-    expect(rules).not.toMatch(/never answer these from saved lists/)
-    expect(rules).not.toMatch(/\bconstituents?\b/i)
+  it('separates new contacts and voter count for Win', () => {
+    const rules = dataSourceRoutingRules({
+      base: 'voters',
+      overlayOrgSlug: 'campaign',
+    })
+    expect(rules).toContain('newContactsCount')
+    expect(rules).toContain('subtract it from count for the voter count')
   })
 })

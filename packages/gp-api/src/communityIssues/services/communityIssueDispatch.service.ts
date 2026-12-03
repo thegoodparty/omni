@@ -492,21 +492,7 @@ export class CommunityIssueDispatchService extends createPrismaBase(
         districtDescriptor: ctx.districtDescriptor,
         today: new Date().toISOString().slice(0, 10),
       }
-      // As in buildDispatchParams: only top_community_issues takes the L2
-      // pair, and only as a pair.
-      await this.agents.run(
-        experimentType,
-        experimentType === 'top_community_issues'
-          ? {
-              ...input,
-              ...(ctx.l2DistrictType &&
-                ctx.l2DistrictName && {
-                  l2DistrictType: ctx.l2DistrictType,
-                  l2DistrictName: ctx.l2DistrictName,
-                }),
-            }
-          : input,
-      )
+      await this.agents.run(experimentType, input)
       return
     }
     await this.experimentRuns.dispatchRun({

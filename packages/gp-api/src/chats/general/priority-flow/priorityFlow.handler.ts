@@ -17,11 +17,8 @@ import {
 } from '@goodparty_org/contracts'
 import { ChatScope } from '../../../generated/prisma'
 import type { LlmStreamTool, LlmTool } from '@/llm/services/llm.service'
-import type { DatabricksProvider } from '@/llm/tools/queryDatabricks.tool'
-import {
-  buildDescribeConstituentDataTool,
-  buildQueryConstituentDataTool,
-} from '@/llm/tools/queryConstituentData.tool'
+import { PeopleDataService } from '@/peopleDb/services/peopleData.service'
+import { chatPeopleTools } from '@/llm/tools/peopleData.tools'
 import { PriorityStatusService } from '@/priorities/services/priorityStatus.service'
 import { PriorityResultsService } from '@/priorities/services/priorityResults.service'
 import { ContactsService } from '@/contacts/services/contacts.service'
@@ -38,14 +35,6 @@ import {
 } from '../types/chatScopeHandler'
 import { GeneralChatStoreService } from '../services/generalChatStore.prisma'
 import { professionalAdviceDisclaimer } from '../services/professionalAdviceCheck'
-import {
-  buildConstituentDataScope,
-  ConstituentTablesByDataset,
-} from '../chief-of-staff/services/constituentDataScope'
-import {
-  CONSTITUENT_DATA_PROVIDER,
-  CONSTITUENT_TABLES_CONFIG,
-} from '../chief-of-staff/chiefOfStaff.handler'
 import {
   COMMUNITY_ISSUE_READ_PORT,
   CommunityIssueReadPort,
@@ -159,11 +148,8 @@ export class PriorityFlowHandler implements ChatScopeHandler<PriorityFlowContext
     private readonly contextService: PriorityFlowContextService,
     private readonly outreach: PriorityFlowOutreachService,
     private readonly priorityStatus: PriorityStatusService,
-    @Inject(CONSTITUENT_TABLES_CONFIG)
-    private readonly constituentTables: ConstituentTablesByDataset,
     @Optional()
-    @Inject(CONSTITUENT_DATA_PROVIDER)
-    private readonly constituentProvider?: DatabricksProvider,
+    private readonly peopleData?: PeopleDataService,
     @Optional()
     private readonly districtResolver?: DistrictResolverService,
     @Optional()
@@ -341,9 +327,14 @@ export class PriorityFlowHandler implements ChatScopeHandler<PriorityFlowContext
       ctx.priorityId,
       resolveSendWindowTimeZone(resolved?.state),
     )
+    const peopleScope = await this.peopleData?.scope(
+      ctx.organizationSlug,
+      'serve',
+    )
     if (!resolved) {
       return {
         ...ctx,
+        peopleScope,
         anchorSummaries,
         peopleDataset,
         outreachFeedbackEnabled,
@@ -368,12 +359,7 @@ export class PriorityFlowHandler implements ChatScopeHandler<PriorityFlowContext
       officeTitle: ctx.officeTitle || resolved.positionName || null,
       jurisdiction: `${resolved.l2DistrictName}, ${resolved.state}`,
       state: resolved.state,
-      districtFilters: this.districtResolver
-        ? this.districtResolver.toMandatoryFilters(resolved)
-        : null,
-      constituentToolEnabled:
-        !!this.constituentProvider &&
-        this.constituentTables[peopleDataset.base].length > 0,
+      peopleScope,
       peopleDataset,
     }
   }
@@ -654,25 +640,8 @@ export class PriorityFlowHandler implements ChatScopeHandler<PriorityFlowContext
       tools.web_search = { kind: 'native_web_search', maxUses: 5 }
     }
 
-    if (
-      this.constituentProvider &&
-      ctx.districtFilters &&
-      ctx.constituentToolEnabled
-    ) {
-      const scope = buildConstituentDataScope(
-        ctx.districtFilters,
-        this.constituentTables[ctx.peopleDataset.base],
-        ctx.peopleDataset,
-      )
-      if (scope.allowedTables.size > 0) {
-        tools.query_constituent_data = buildQueryConstituentDataTool({
-          provider: this.constituentProvider,
-          scope,
-        })
-        tools.describe_constituent_data = buildDescribeConstituentDataTool({
-          scope,
-        })
-      }
+    if (this.peopleData && ctx.peopleScope) {
+      Object.assign(tools, chatPeopleTools(this.peopleData, ctx.peopleScope))
     }
 
     if (this.communityIssueRead) {

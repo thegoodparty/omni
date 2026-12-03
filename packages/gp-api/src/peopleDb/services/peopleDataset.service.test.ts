@@ -3,6 +3,7 @@ import { SERVE_IMPORT_CONTACTS_FLAG } from '@goodparty_org/contracts'
 import type { FeaturesService } from '@/features/services/features.service'
 import type { PositionsService } from '@/electionDb/positions/positions.service'
 import type { PrismaService } from '@/prisma/prisma.service'
+import type { ElectionDistrictService } from './electionDistrict.service'
 import {
   PeopleDatasetService,
   SERVE_CONSUMER_DATA_FLAG,
@@ -25,12 +26,32 @@ const setup = (flags: string[], { hasUploads = true } = {}) => {
   const findFirst = vi.fn(() =>
     Promise.resolve(hasUploads ? { id: 'match-1' } : null),
   )
+  const findUnique = vi.fn()
+  const findDistrictById = vi.fn(() =>
+    Promise.resolve({
+      id: 'district-1',
+      state: 'MO',
+      type: 'City_Ward',
+      name: 'EXAMPLE WARD',
+    }),
+  )
   const service = new PeopleDatasetService(
     { isFeatureEnabled } as unknown as FeaturesService,
     { getPositionById } as unknown as PositionsService,
-    { contactUploadMatch: { findFirst } } as unknown as PrismaService,
+    {
+      contactUploadMatch: { findFirst },
+      organization: { findUnique },
+    } as unknown as PrismaService,
+    { findDistrictById } as unknown as ElectionDistrictService,
   )
-  return { service, isFeatureEnabled, getPositionById, findFirst }
+  return {
+    service,
+    isFeatureEnabled,
+    getPositionById,
+    findFirst,
+    findUnique,
+    findDistrictById,
+  }
 }
 
 describe('PeopleDatasetService.resolve', () => {
@@ -126,5 +147,58 @@ describe('PeopleDatasetService.resolve', () => {
       overlayDistrictId: 'override-1',
     })
     expect(getPositionById).not.toHaveBeenCalled()
+  })
+})
+
+describe('PeopleDatasetService.resolveAgentScope', () => {
+  it('uses the office override district and its owner flag', async () => {
+    const { service, findUnique, findDistrictById, isFeatureEnabled } = setup([
+      SERVE_CONSUMER_DATA_FLAG,
+    ])
+    findUnique.mockResolvedValue({
+      ...ORG,
+      overrideDistrictId: 'override-1',
+      electedOffice: { winSource: null },
+    })
+    await expect(service.resolveAgentScope(ORG.slug, 'serve')).resolves.toEqual(
+      {
+        mode: 'serve',
+        base: 'constituents',
+        state: 'MO',
+        districtType: 'City_Ward',
+        districtName: 'EXAMPLE WARD',
+      },
+    )
+    expect(findDistrictById).toHaveBeenCalledWith('override-1')
+    expect(isFeatureEnabled).toHaveBeenCalledWith({
+      user: ORG.ownerId,
+      feature: SERVE_CONSUMER_DATA_FLAG,
+    })
+  })
+
+  it.each([
+    ['non-Pro Win', { ...ORG, slug: 'win', campaign: { isPro: false } }, 'win'],
+    ['wrong product', { ...ORG, electedOffice: { winSource: null } }, 'win'],
+    [
+      'dormant Serve',
+      { ...ORG, electedOffice: { winSource: 'pending' } },
+      'serve',
+    ],
+    [
+      'no district',
+      {
+        ...ORG,
+        positionId: null,
+        electedOffice: { winSource: null },
+      },
+      'serve',
+    ],
+  ] as const)('fails closed: %s', async (_, organization, product) => {
+    const { service, findUnique, findDistrictById } = setup([])
+    findUnique.mockResolvedValue(organization)
+    await expect(
+      service.resolveAgentScope(organization.slug, product),
+    ).resolves.toBeNull()
+    expect(findDistrictById).not.toHaveBeenCalled()
   })
 })

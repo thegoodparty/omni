@@ -73,8 +73,6 @@ const baseCtx = (): PriorityFlowContext => ({
   sourceCommunityIssueId: null,
   status: emptyPriorityStatus(),
   anchorSummaries: [],
-  districtFilters: null,
-  constituentToolEnabled: false,
   peopleDataset: { base: 'voters' },
 })
 
@@ -122,7 +120,6 @@ describe('PriorityFlowHandler', () => {
       context,
       outreach,
       priorityStatus,
-      { voters: [], constituents: [] },
       undefined,
       districtResolver as never,
     )
@@ -327,7 +324,6 @@ describe('PriorityFlowHandler', () => {
       context,
       outreach,
       priorityStatus,
-      { voters: [], constituents: [] },
       undefined,
       undefined,
       { list: vi.fn(), getDetail: vi.fn() },
@@ -352,7 +348,6 @@ describe('PriorityFlowHandler', () => {
       context,
       outreach,
       priorityStatus,
-      { voters: [], constituents: [] },
       undefined,
       undefined,
       undefined,
@@ -364,43 +359,27 @@ describe('PriorityFlowHandler', () => {
       {} as never,
     )
 
-  it('reads the constituent table its org resolves to, once per turn', async () => {
-    const resolve = vi.fn(() =>
-      Promise.resolve({ base: 'constituents' as const }),
-    )
+  it('registers only the scoped people tools for its organization', async () => {
+    const scope = vi.fn().mockResolvedValue({
+      mode: 'serve',
+      base: 'constituents',
+      state: 'MI',
+      districtType: 'City',
+      districtName: 'EXAMPLE',
+    })
     const handler = new PriorityFlowHandler(
       store,
       context,
       outreach,
       priorityStatus,
-      {
-        voters: [{ table: 'serve_agent_voters', dimensions: ['Voters_Age'] }],
-        constituents: [
-          { table: 'serve_agent_constituents', dimensions: ['Voters_Age'] },
-        ],
-      },
-      { query: vi.fn() },
-      {
-        resolveByOrgSlug: vi.fn(() =>
-          Promise.resolve({ state: 'MI', l2DistrictName: 'Lansing' }),
-        ),
-        toMandatoryFilters: vi.fn(() => [
-          { column: 'state_postal_code', value: 'MI' },
-        ]),
-      } as never,
-      undefined,
-      undefined,
-      undefined,
-      { resolve } as never,
+      { scope } as never,
     )
     const ctx = await handler.loadContext('c1', 7)
-    const tool = handler.buildTools(ctx).query_constituent_data
-
-    expect(resolve).toHaveBeenCalledTimes(1)
-    expect(ctx.peopleDataset).toEqual({ base: 'constituents' })
-    expect(tool && 'description' in tool && tool.description).toContain(
-      'FROM serve_agent_constituents',
-    )
+    const tools = handler.buildTools(ctx)
+    expect(scope).toHaveBeenCalledWith(ctx.organizationSlug, 'serve')
+    expect(tools).toHaveProperty('query_people_data')
+    expect(tools).toHaveProperty('describe_people_data')
+    expect(tools).not.toHaveProperty('query_constituent_data')
   })
 
   it("prints a side's set-up day in the office's zone, not the raw instant", () => {
@@ -580,7 +559,6 @@ describe('PriorityFlowHandler', () => {
         context,
         outreach,
         priorityStatus,
-        { voters: [], constituents: [] },
         undefined,
         undefined,
         undefined,
@@ -1113,7 +1091,6 @@ describe('PriorityFlowHandler', () => {
         context,
         outreach,
         priorityStatus,
-        { voters: [], constituents: [] },
         undefined,
         undefined,
         undefined,
@@ -1304,7 +1281,6 @@ describe('PriorityFlowHandler', () => {
             context,
             outreach,
             priorityStatus,
-            { voters: [], constituents: [] },
             undefined,
             undefined,
             undefined,
@@ -1407,7 +1383,6 @@ describe('PriorityFlowHandler', () => {
             context,
             outreach,
             priorityStatus,
-            { voters: [], constituents: [] },
             undefined,
             undefined,
             undefined,
@@ -1444,7 +1419,6 @@ describe('PriorityFlowHandler', () => {
           context,
           outreach,
           priorityStatus,
-          { voters: [], constituents: [] },
           undefined,
           undefined,
           undefined,
@@ -1481,7 +1455,6 @@ describe('PriorityFlowHandler', () => {
             context,
             outreach,
             priorityStatus,
-            { voters: [], constituents: [] },
             undefined,
             undefined,
             undefined,
@@ -1565,7 +1538,6 @@ describe('PriorityFlowHandler', () => {
           context,
           outreach,
           priorityStatus,
-          { voters: [], constituents: [] },
           undefined,
           undefined,
           undefined,
@@ -1654,7 +1626,6 @@ describe('PriorityFlowHandler', () => {
           context,
           outreach,
           priorityStatus,
-          { voters: [], constituents: [] },
           undefined,
           undefined,
           undefined,
@@ -1913,7 +1884,6 @@ describe('PriorityFlowHandler', () => {
         context,
         outreach,
         priorityStatus,
-        { voters: [], constituents: [] },
         undefined,
         undefined,
         undefined,
@@ -2082,7 +2052,6 @@ describe('PriorityFlowHandler', () => {
         context,
         outreach,
         priorityStatus,
-        { voters: [], constituents: [] },
         undefined,
         undefined,
         undefined,

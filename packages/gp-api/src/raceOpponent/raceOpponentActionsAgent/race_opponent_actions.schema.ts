@@ -3,9 +3,7 @@ import { RaceOpponentThreatTierSchema } from '@goodparty_org/contracts'
 import { CandidatePlatformSchema } from '../raceOpponentSummaryAgent/race_opponent_summary.schema'
 import { RaceContextSchema } from '../raceOpponentCollectionAgent/race_opponent_collection.schema'
 
-// The manifest's input_schema, in gp-api's names, plus the run's owner. The
-// district params are the same flat, all-or-nothing trio the dispatcher builds
-// from DistrictResolverService: present together, or absent together.
+// The district trio is accepted for saved inputs, not used for people reads.
 export const RaceOpponentActionsInputSchema = z.strictObject({
   organizationSlug: z.string().min(1),
   opponents: z
@@ -61,11 +59,21 @@ const ActionCardSchema = z.strictObject({
   haystaq: HaystaqSchema,
 })
 
-export const RaceOpponentActionsOutputSchema = z.strictObject({
-  generated_at: z.string().min(1),
-  haystaq_status: z.enum(['district_scoped', 'no_coverage', 'no_district']),
-  actions: z.array(ActionCardSchema).max(5),
-})
+export const RaceOpponentActionsOutputSchema = z
+  .strictObject({
+    generated_at: z.string().min(1),
+    haystaq_status: z.enum(['district_scoped', 'no_coverage', 'no_district']),
+    actions: z.array(ActionCardSchema).max(5),
+  })
+  .refine(
+    (value) =>
+      (value.haystaq_status === 'district_scoped') ===
+      value.actions.some((card) => card.haystaq !== null),
+    {
+      message:
+        'Include district numbers only when haystaq_status is district_scoped.',
+    },
+  )
 export type RaceOpponentActionsOutput = z.infer<
   typeof RaceOpponentActionsOutputSchema
 >

@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
+import { hasPrivatePeopleToolParts } from '@/llm/tools/peopleDataReceipt'
 import type { ModelMessage } from 'ai'
 import { z } from 'zod'
 import {
@@ -314,8 +315,13 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       where: { agentRunId: run.id },
       orderBy: { index: 'asc' },
     })
-    const messages: ModelMessage[] = toModelMessages(rows)
-    const savedSteps = rows.filter(
+    // The receipt does not stand in for the result or authorize new claims.
+    // Start the model again from its input within the same job retry budget.
+    const replayRows = rows.some((row) => hasPrivatePeopleToolParts(row.parts))
+      ? rows.slice(0, 1)
+      : rows
+    const messages: ModelMessage[] = toModelMessages(replayRows)
+    const savedSteps = replayRows.filter(
       (row) => row.role === AgentMessageRole.assistant,
     ).length
 

@@ -10,8 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AgentModels } from '@/agents/agentModels'
 import { AGENTS } from '@/agents/agents.registry'
-import { orgDatabricksScope } from '@/agents/tools/queryDatabricks'
-import type { ToolContext } from '@/agents/tools/tool'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import {
   AgentRunStatus,
@@ -23,17 +21,12 @@ import {
 } from '@/generated/prisma'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { PeopleDbxStatementClient } from '@/peopleDb/databricks/peopleDbxStatement.client'
-import { peopleTable } from '@/peopleDb/databricks/databricksVoterSql.util'
 import { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
 import { useTestService } from '@/test-service'
 // Imported after useTestService: analytics.service sits on a circular import
 // chain and must not be the first app-graph module evaluated.
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
-import {
-  topCommunityIssuesDatabricksScope,
-  topCommunityIssuesDatabricksTables,
-} from './topCommunityIssues.agent'
 import { TopCommunityIssuesInputSchema } from './topCommunityIssues.schema'
 
 const service = useTestService({ jobs: true })
@@ -46,15 +39,6 @@ const SERVE_CONTEXT = {
   l2DistrictType: 'City_Ward',
   l2DistrictName: 'FAYETTEVILLE CITY WARD 2',
 }
-
-const VOTERS_TABLE = peopleTable({ base: 'voters' })
-const CONSTITUENTS_TABLE = peopleTable({ base: 'constituents' })
-
-// The mart the model's lean query must name, read off the tool description it
-// is given: the run's own input no longer carries a table, so this is the
-// only place the resolved mart is visible before a query runs.
-const leanSql = (table: string) =>
-  `SELECT COUNT(*) AS n, AVG(hs_violent_crime_worried) AS avg_hs_violent_crime_worried, COUNT(hs_violent_crime_worried) AS cov_hs_violent_crime_worried FROM ${table} WHERE Residence_Addresses_State = 'NC' AND City_Ward = 'FAYETTEVILLE CITY WARD 2' AND Active = 'A'`
 
 let orgSlug: string
 let officeId: string
@@ -102,17 +86,14 @@ const toolCall = (toolName: string, input: unknown) => ({
   input: JSON.stringify(input),
 })
 
-// Read the feed, run the lean query, submit with the feed's issue carried
-// and the other one left out. The lean query names the mart the run resolves,
-// since the input no longer carries one.
-const scriptedModel = (mart: string) => {
+const scriptedModel = () => {
   const prompts: string[] = []
   const reply = (options: LanguageModelV3CallOptions) => {
     prompts.push(JSON.stringify(options.prompt))
     const step = options.prompt.filter((m) => m.role === 'assistant').length
     if (step === 0)
       return toolCall('getCommunityIssues', { list: 'top_community' })
-    if (step === 1) return toolCall('queryDatabricks', { sql: leanSql(mart) })
+    if (step === 1) return toolCall('get_district_issue_signals', {})
     return toolCall('submitOutput', {
       output: output([
         issue('Stormwater flooding on Murchison Road', 1, carriedId),
@@ -167,27 +148,6 @@ const topRow = (title: string, rank: number) =>
     },
   })
 
-const toolContext = (runId: string): ToolContext => ({
-  runId,
-  stepKey: 'step-0',
-  organizationSlug: orgSlug,
-  signal: new AbortController().signal,
-  get: (type) => service.app.get(type, { strict: false }),
-})
-
-// The mart this org's runs resolve, the same way the tool resolves it. The
-// fixture org resolves through PeopleDatasetService like any other, so it is
-// the constituents mart when its owner carries the consumer-data flag — never
-// assume voters.
-const orgMart = async (slug = orgSlug) =>
-  peopleTable(
-    await service.app.get(PeopleDatasetService).resolve(
-      await service.prisma.organization.findFirstOrThrow({
-        where: { slug },
-      }),
-    ),
-  )
-
 const seedRun = (input: Prisma.InputJsonObject, organizationSlug = orgSlug) =>
   service.prisma.agentRun.create({
     data: {
@@ -225,6 +185,15 @@ beforeEach(async () => {
     vi
       .spyOn(service.app.get(OrganizationsService), 'resolveServeContext')
       .mockResolvedValue(SERVE_CONTEXT),
+    vi
+      .spyOn(service.app.get(PeopleDatasetService), 'resolveAgentScope')
+      .mockResolvedValue({
+        mode: 'serve',
+        base: 'voters',
+        state: SERVE_CONTEXT.state,
+        districtType: SERVE_CONTEXT.l2DistrictType,
+        districtName: SERVE_CONTEXT.l2DistrictName,
+      }),
   )
 })
 
@@ -256,10 +225,17 @@ describe('top_community_issues on gp-api agents', () => {
       .mockResolvedValue(undefined)
     const query = vi
       .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
-      .mockResolvedValue({
-        columns: ['n', 'avg_hs_violent_crime_worried'],
-        rows: [['31000', '58.2']],
-      })
+      .mockImplementation(async ({ sql }) => ({
+        columns: [],
+        rows: [
+          [
+            '31000',
+            ...Array.from({
+              length: (sql.match(/AVG\(/g) ?? []).length,
+            }).flatMap(() => ['58.2', '30000', '19000', '9000']),
+          ],
+        ],
+      }))
     const track = vi
       .spyOn(service.app.get(AnalyticsService), 'track')
       .mockResolvedValue({ event: 'stub', userId: 'stub' })
@@ -273,7 +249,7 @@ describe('top_community_issues on gp-api agents', () => {
         body: Buffer.from(''),
       }),
     )
-    const prompts = scriptedModel(await orgMart())
+    const prompts = scriptedModel()
 
     const res = await service.client.post<{ dispatched: number }>(
       `${BASE}/self-dispatch`,
@@ -294,13 +270,11 @@ describe('top_community_issues on gp-api agents', () => {
       state: 'NC',
       office: 'City Council Member',
       districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
-      l2DistrictType: 'City_Ward',
-      l2DistrictName: 'FAYETTEVILLE CITY WARD 2',
     })
+    expect(run.input).not.toHaveProperty('l2DistrictType')
     expect(prompts[1]).toContain(carriedId)
-    expect(query.mock.calls.map((call) => call[0].sql)).toEqual([
-      leanSql(await orgMart()),
-    ])
+    expect(query).toHaveBeenCalledTimes(1)
+    expect(query.mock.calls[0]?.[0].sql).toContain('AVG(')
 
     const rows = await service.prisma.communityIssue.findMany({
       where: {
@@ -370,34 +344,55 @@ describe('top_community_issues on gp-api agents', () => {
     expect(track).toHaveBeenCalledTimes(1)
   })
 
-  it('refuses an output the run read no data for, and takes one a query backs', async () => {
+  it('only accepts modeled claims after a successful fixed aggregate', async () => {
     vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
     const track = vi
       .spyOn(service.app.get(AnalyticsService), 'track')
       .mockResolvedValue({ event: 'stub', userId: 'stub' })
+    let signalReads = 0
     const query = vi
       .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
-      .mockResolvedValue({ columns: ['n'], rows: [['31000']] })
-    // This test writes its own SQL, so it pins the mart the run resolves to
-    // instead of reading it back from the input.
-    spies.push(
-      track,
-      query,
-      vi
-        .spyOn(service.app.get(PeopleDatasetService), 'resolve')
-        .mockResolvedValue({ base: 'voters' }),
-    )
-    // Submit with no query run first, then run it, then the same submit. The
-    // first is the fabricated list the PMF Engine's broker refuses to publish.
+      .mockImplementation(async ({ sql, params }) => {
+        if (sql.includes('information_schema'))
+          return {
+            columns: [],
+            rows: params.slice(2).map(({ value }) => [value, 'STRING', null]),
+          }
+        if (!sql.includes('COUNT_IF(')) {
+          return { columns: ['FirstName'], rows: [['Example']] }
+        }
+        signalReads++
+        return {
+          columns: [],
+          rows:
+            signalReads === 1
+              ? []
+              : [
+                  [
+                    '31000',
+                    ...Array.from({
+                      length: (sql.match(/AVG\(/g) ?? []).length,
+                    }).flatMap(() => ['58.2', '30000', '19000', '9000']),
+                  ],
+                ],
+        }
+      })
+    spies.push(track, query)
+    const claim = () =>
+      toolCall('submitOutput', {
+        output: output([issue('Stormwater flooding on Murchison Road', 1)]),
+      })
     const replies = [
-      toolCall('getCommunityIssues', { list: 'top_community' }),
-      toolCall('submitOutput', {
-        output: output([issue('Stormwater flooding on Murchison Road', 1)]),
+      toolCall('describe_people_data', {}),
+      claim(),
+      toolCall('query_people_data', {
+        sql: 'SELECT FirstName FROM people_data',
       }),
-      toolCall('queryDatabricks', { sql: leanSql(VOTERS_TABLE) }),
-      toolCall('submitOutput', {
-        output: output([issue('Stormwater flooding on Murchison Road', 1)]),
-      }),
+      claim(),
+      toolCall('get_district_issue_signals', {}),
+      claim(),
+      toolCall('get_district_issue_signals', {}),
+      claim(),
     ]
     const prompts: string[] = []
     spies.push(
@@ -448,9 +443,12 @@ describe('top_community_issues on gp-api agents', () => {
       where: { organizationSlug: orgSlug, agentName: 'top_community_issues' },
     })
     expect(run.status).toBe(AgentRunStatus.completed)
-    // The refusal reached the model, which is what sent it to the query.
-    expect(prompts[2]).toContain('No warehouse query succeeded')
-    expect(query).toHaveBeenCalledTimes(1)
+    expect(prompts).toHaveLength(8)
+    for (const refusal of [2, 4, 6]) {
+      expect(prompts[refusal]).toContain('No warehouse query succeeded')
+      expect(prompts[refusal]).toContain('Run get_district_issue_signals')
+    }
+    expect(query).toHaveBeenCalledTimes(4)
     expect(
       await service.prisma.communityIssue.count({
         where: { organizationSlug: orgSlug, lastRefreshedRunId: run.id },
@@ -485,6 +483,7 @@ describe('top_community_issues on gp-api agents', () => {
                     input: JSON.stringify({
                       output: {
                         ...output([]),
+                        sources_used: [],
                         data_quality: 'insufficient_signal',
                         data_quality_reason: 'No such office in this state.',
                       },
@@ -616,150 +615,5 @@ describe('top_community_issues on gp-api agents', () => {
         where: { organizationSlug: orgSlug },
       }),
     ).toBe(0)
-  })
-})
-
-describe('topCommunityIssuesDatabricksScope', () => {
-  it('matches orgDatabricksScope for a run the dispatcher started', async () => {
-    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
-    spies.push(
-      vi
-        .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
-        .mockResolvedValue({ columns: [], rows: [] }),
-    )
-    scriptedModel(await orgMart())
-
-    await service.client.post(
-      `${BASE}/self-dispatch`,
-      { type: 'top_community_issues' },
-      { headers: { 'x-organization-slug': orgSlug } },
-    )
-    await service.jobs.settle()
-    const run = await service.prisma.agentRun.findFirstOrThrow({
-      where: { organizationSlug: orgSlug, agentName: 'top_community_issues' },
-    })
-
-    const fromRun = await topCommunityIssuesDatabricksScope(toolContext(run.id))
-    expect(fromRun).toEqual({
-      state: 'NC',
-      district: { column: 'City_Ward', value: 'FAYETTEVILLE CITY WARD 2' },
-    })
-    expect(fromRun).toEqual(await orgDatabricksScope(toolContext(run.id)))
-  })
-
-  // The table the tool may read is the org's own people mart, resolved at
-  // query time by PeopleDatasetService — the same choice every other people
-  // read makes. A Win org reads voters; a Serve org whose owner carries the
-  // consumer-data flag reads constituents. Each case pins a literal table, and
-  // pins the resolve that produces it, so a tool that always returned voters
-  // fails the constituents case.
-  it.each([
-    ['voters', 'voters', VOTERS_TABLE],
-    ['constituents', 'constituents', CONSTITUENTS_TABLE],
-  ] as const)(
-    "resolves the org's %s mart, and accepts only it",
-    async (_name, base, expected) => {
-      spies.push(
-        vi
-          .spyOn(service.app.get(PeopleDatasetService), 'resolve')
-          .mockResolvedValue({ base }),
-      )
-      const run = await seedRun({
-        organizationSlug: orgSlug,
-        state: 'NC',
-        office: 'City Council Member',
-        districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
-        today: '2026-11-18',
-      })
-
-      expect(TopCommunityIssuesInputSchema.parse(run.input)).not.toHaveProperty(
-        'peopleTable',
-      )
-      await expect(
-        topCommunityIssuesDatabricksTables(toolContext(run.id)),
-      ).resolves.toEqual([expected])
-    },
-  )
-
-  it('names no table for an org that no longer exists', async () => {
-    const run = await seedRun({ organizationSlug: orgSlug, state: 'NC' })
-
-    await expect(
-      topCommunityIssuesDatabricksTables({
-        ...toolContext(run.id),
-        organizationSlug: 'an-org-that-is-gone',
-      }),
-    ).resolves.toEqual([])
-  })
-
-  it('scopes to the state when the run has no L2 pair', async () => {
-    const run = await seedRun({
-      organizationSlug: orgSlug,
-      state: 'TX',
-      office: 'County Commissioner',
-      districtDescriptor: 'Kenedy County Commissioner, Precinct 2, TX',
-      today: '2026-11-18',
-    })
-
-    expect(
-      await topCommunityIssuesDatabricksScope(toolContext(run.id)),
-    ).toEqual({ state: 'TX', district: null })
-  })
-
-  it.each([
-    [
-      'half an L2 pair',
-      {
-        state: 'NC',
-        office: 'City Council Member',
-        districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
-        l2DistrictType: 'City_Ward',
-        today: '2026-11-18',
-      },
-    ],
-    [
-      'no state',
-      {
-        office: 'City Council Member',
-        districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
-        today: '2026-11-18',
-      },
-    ],
-    [
-      'an empty state',
-      {
-        state: '',
-        office: 'City Council Member',
-        districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
-        today: '2026-11-18',
-      },
-    ],
-  ])('refuses every query for a run with %s', async (_name, input) => {
-    const run = await seedRun({ organizationSlug: orgSlug, ...input })
-
-    expect(await topCommunityIssuesDatabricksScope(toolContext(run.id))).toBe(
-      null,
-    )
-  })
-
-  it("refuses a run id that is not the calling organization's", async () => {
-    const otherSlug = `eo-top-other-${uuidv7()}`
-    await service.prisma.organization.create({
-      data: { slug: otherSlug, ownerId: service.user.id },
-    })
-    const run = await seedRun(
-      {
-        organizationSlug: otherSlug,
-        state: 'NC',
-        office: 'City Council Member',
-        districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
-        today: '2026-11-18',
-      },
-      otherSlug,
-    )
-
-    expect(await topCommunityIssuesDatabricksScope(toolContext(run.id))).toBe(
-      null,
-    )
   })
 })

@@ -135,19 +135,4 @@ describe('DistrictResolverService', () => {
       })
     })
   })
-
-  describe('toMandatoryFilters', () => {
-    it('returns filters with state_postal_code and l2 district columns', () => {
-      const filters = resolver.toMandatoryFilters({
-        state: 'CA',
-        l2DistrictType: 'City',
-        l2DistrictName: 'Oakland',
-        level: null,
-      })
-      expect(filters).toEqual([
-        { column: 'state_postal_code', value: 'CA' },
-        { column: 'City', value: 'Oakland' },
-      ])
-    })
-  })
 })

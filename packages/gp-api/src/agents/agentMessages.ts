@@ -7,6 +7,7 @@ import {
   userModelMessageSchema,
 } from 'ai'
 import { AgentMessageRole } from '@/generated/prisma'
+import { peopleToolReceiptPart } from '@/llm/tools/peopleDataReceipt'
 
 // One step's token usage, as the AI SDK reports it.
 export type StepUsage = {
@@ -30,8 +31,11 @@ export type AgentMessageRow = {
 
 type StepMessage = AssistantModelMessage | ToolModelMessage
 
-const hasContent = (message: StepMessage): boolean =>
-  Array.isArray(message.content) && message.content.length > 0
+const hasContent = (
+  message: StepMessage,
+): message is StepMessage & {
+  content: Exclude<StepMessage['content'], string>
+} => Array.isArray(message.content) && message.content.length > 0
 
 // One row per message the step added: the assistant message (its text and tool
 // calls) and, when tools ran, the tool message holding their results. The
@@ -50,11 +54,14 @@ export const stepRows = (
       message.role === 'assistant'
         ? {
             role: AgentMessageRole.assistant,
-            parts: message.content,
+            parts: message.content.map(peopleToolReceiptPart),
             model,
             ...usage,
           }
-        : { role: AgentMessageRole.tool, parts: message.content },
+        : {
+            role: AgentMessageRole.tool,
+            parts: message.content.map(peopleToolReceiptPart),
+          },
     )
 
 const textRow = (text: string): AgentMessageRow => ({

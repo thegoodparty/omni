@@ -1,3 +1,4 @@
+import { PEOPLE_DATA_PROMPT_RULES } from '@/llm/tools/peopleData.tools'
 import { differenceInCalendarDays, format, isValid, parseISO } from 'date-fns'
 import {
   SAMPLE_TARGET_REPLIES,
@@ -5,7 +6,7 @@ import {
   SOCIAL_PURPOSE_VALUES,
 } from '@goodparty_org/contracts'
 import type { Organization } from '../../../generated/prisma'
-import type { MandatoryFilter } from '@/llm/tools/constituentSql.validator'
+import type { PeopleDataScope } from '@/peopleDb/query/peopleDataQuery'
 import type { PeopleDataset } from '@/peopleDb/services/peopleDataset.service'
 import type { StrategicLandscapeResult } from '@/campaignStrategy/schemas/strategicLandscape.schema'
 import type { PublicProfileAddress } from '@/personProfiles/services/public-profile-address.service'
@@ -129,11 +130,7 @@ export interface CampaignManagerContext {
   filingPeriodStart: string | null
   filingPeriodEnd: string | null
   topTasks: { title: string; date: Date }[]
-  // Server-bound district filters for the constituent-data tool (null when the
-  // campaign's district can't be resolved). constituentToolEnabled folds this
-  // in along with the provider + table allowlist being configured.
-  districtFilters: MandatoryFilter[] | null
-  constituentToolEnabled: boolean
+  peopleScope?: PeopleDataScope | null
   // The org's people dataset (PeopleDatasetService): always voters for a
   // campaign, with the imported-contact overlay when serve-import-contacts is
   // on. Undefined when it was not resolved, which reads as plain voters.
@@ -754,22 +751,12 @@ const partyWord = (state: string | null | undefined): string => {
   return source && source !== 'registration' ? 'Party' : 'Party registration'
 }
 
-// Advertised only when the constituent-data tool is actually registered, so the
-// prompt never promises a tool the model can't call.
 const dataBlock = (ctx: CampaignManagerContext): string | null =>
-  ctx.constituentToolEnabled
-    ? 'You can look up aggregate, anonymized voter data for this ' +
-      'district with query_constituent_data and describe_constituent_data. ' +
-      'Call describe first to see valid dimensions. Results are aggregate ' +
-      'counts only; never claim to identify or contact an individual voter. ' +
-      `${partyWord(ctx.districtState)} and modeled partisanship breakdowns ` +
-      'ARE allowed ' +
-      'for this campaign — being nonpartisan means you favor no party, not ' +
-      'that party data is off-limits. Describe the people in these rows as ' +
-      'voters, never as constituents. If a result reports suppressed rows, ' +
-      'include this line, once, in these exact words: "' +
-      SMALL_COUNT_LINE +
-      '" Never guess at the groups left out.'
+  ctx.peopleScope
+    ? PEOPLE_DATA_PROMPT_RULES +
+      ' These records are voters, not imported contacts or constituents. Use ' +
+      partyWord(ctx.districtState) +
+      ' accurately when describing party.'
     : null
 
 // Only for a campaign whose people reads join its imported contacts. The
@@ -916,7 +903,6 @@ const outreachSamplingBlock = (
     : null
 
 const SEARCH_LINE = guardrailLine('search_provenance', 'campaign_assistant')
-const SMALL_COUNT_LINE = guardrailLine('small_count', 'campaign_assistant')
 const ELECTION_RULE_LINE = guardrailLine(
   'election_rule_verify',
   'campaign_assistant',

@@ -45,8 +45,6 @@ const ctx = (
       date: new Date('2026-07-08T00:00:00Z'),
     },
   ],
-  districtFilters: null,
-  constituentToolEnabled: false,
   organization: null,
   crmToolsEnabled: false,
   savedFilterToolsEnabled: false,
@@ -718,47 +716,24 @@ describe('buildCampaignManagerSystemPrompt', () => {
     expect(prompt).toContain('has not been generated yet')
   })
 
-  it('advertises the constituent-data tool only when it is enabled', () => {
-    const off = buildCampaignManagerSystemPrompt(ctx())
-    expect(off).not.toContain('query_constituent_data')
-
+  it('advertises the scoped tools only when authorized', () => {
+    expect(buildCampaignManagerSystemPrompt(ctx())).not.toContain(
+      'query_people_data',
+    )
     const on = buildCampaignManagerSystemPrompt(
-      ctx({ constituentToolEnabled: true }),
+      ctx({
+        peopleScope: {
+          mode: 'win',
+          base: 'voters',
+          state: 'CA',
+          districtType: 'City',
+          districtName: 'EXAMPLE',
+        },
+      }),
     )
-    expect(on).toContain('query_constituent_data')
-    expect(on).toContain('describe_constituent_data')
-  })
-
-  // Party is a registration only where the state reports one
-  // (peopleDb/partySource.ts); the tool description says how L2 assigned it
-  // elsewhere, so the prompt only has to stop calling it one.
-  it('calls party a registration only where the state registers by party', () => {
-    const registered = buildCampaignManagerSystemPrompt(
-      ctx({ constituentToolEnabled: true, districtState: 'CA' }),
-    )
-    expect(registered).toContain(
-      'Party registration and modeled partisanship breakdowns ARE allowed',
-    )
-    const modeled = buildCampaignManagerSystemPrompt(
-      ctx({ constituentToolEnabled: true, districtState: 'MN' }),
-    )
-    expect(modeled).toContain(
-      'Party and modeled partisanship breakdowns ARE allowed',
-    )
-    expect(modeled).not.toContain('Party registration and modeled')
-    const primary = buildCampaignManagerSystemPrompt(
-      ctx({ constituentToolEnabled: true, districtState: 'IL' }),
-    )
-    expect(primary).toContain(
-      'Party and modeled partisanship breakdowns ARE allowed',
-    )
-    // The record's state keeps the clock; only the district's decides party.
-    const unknown = buildCampaignManagerSystemPrompt(
-      ctx({ constituentToolEnabled: true, state: 'MN', districtState: null }),
-    )
-    expect(unknown).toContain(
-      'Party registration and modeled partisanship breakdowns ARE allowed',
-    )
+    expect(on).toContain('query_people_data')
+    expect(on).toContain('describe_people_data')
+    expect(on).toContain('Do not copy any nonpublic people data')
   })
 
   it('advertises the CRM contact tools only when they are registered', () => {
@@ -1385,16 +1360,6 @@ describe('guardrail lines on the Campaign Manager', () => {
     expect(prompt).toContain(
       guardrailLine('election_rule_verify', 'campaign_assistant'),
     )
-  })
-
-  it('asks for the small-count line only where the data tool is registered', () => {
-    const line = guardrailLine('small_count', 'campaign_assistant')
-    expect(
-      buildCampaignManagerSystemPrompt(ctx({ constituentToolEnabled: true })),
-    ).toContain(line)
-    expect(
-      buildCampaignManagerSystemPrompt(ctx({ constituentToolEnabled: false })),
-    ).not.toContain(line)
   })
 
   it('asks for the search line in exact words when search is on', () => {

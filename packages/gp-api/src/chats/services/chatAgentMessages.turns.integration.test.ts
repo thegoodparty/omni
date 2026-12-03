@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto'
 import { HttpStatus } from '@nestjs/common'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentMessageRole,
   ChatMessageSegmentKind,
@@ -11,6 +11,8 @@ import {
 } from '../../generated/prisma'
 import { CHAT_INTERRUPTED_BEFORE_OUTPUT_MARKER } from '@/chats/services/chatStream.service'
 import { LlmService } from '@/llm/services/llm.service'
+import { PeopleDbxStatementClient } from '@/peopleDb/databricks/peopleDbxStatement.client'
+import { PeopleDataService } from '@/peopleDb/services/peopleData.service'
 import { useTestService } from '@/test-service'
 
 const service = useTestService()
@@ -156,7 +158,13 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
       `/v1/chats/${conversationId}?scope=${COS}`,
       headers,
     )
-    return { conversationId, rows, history: history.data, prompts }
+    return {
+      conversationId,
+      rows,
+      history: history.data,
+      prompts,
+      sse: sent.data,
+    }
   }
 
   const partTypes = (parts: unknown): string[] =>
@@ -204,6 +212,75 @@ describe('chat turns stored on AgentMessage from the real model loop', () => {
       [ChatMessageSegmentKind.tool, 'issues-1'],
       [ChatMessageSegmentKind.text, undefined],
     ])
+  })
+
+  it('keeps people SQL and rows in model context, not SSE or AgentMessage', async ({
+    onTestFinished,
+  }) => {
+    const literal = 'SYNTHETIC_PRIVATE_SQL_LITERAL'
+    const row = 'SYNTHETIC_UNDISPLAYED_PERSON'
+    const answer = 'I found the requested constituent.'
+    const scope = vi
+      .spyOn(service.app.get(PeopleDataService), 'scope')
+      .mockResolvedValue({
+        mode: 'serve',
+        base: 'voters',
+        state: 'NC',
+        districtType: 'City',
+        districtName: 'Test City',
+      })
+    const query = vi
+      .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
+      .mockResolvedValue({ columns: ['FirstName'], rows: [[row]] })
+    onTestFinished(() => {
+      scope.mockRestore()
+      query.mockRestore()
+    })
+    const { rows, history, prompts, sse } = await send(
+      [
+        {
+          calls: [
+            {
+              id: 'private-read',
+              name: 'query_people_data',
+              input: {
+                sql: `SELECT FirstName FROM people_data WHERE LastName = '${literal}'`,
+              },
+            },
+          ],
+        },
+        { text: answer },
+      ],
+      'Check the district records.',
+    )
+    expect(query).toHaveBeenCalledOnce()
+    expect(JSON.stringify(prompts[1])).toContain(row)
+    const parts = rows.flatMap((message) => message.parts)
+    expect(parts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'tool-call',
+          toolCallId: 'private-read',
+          input: { retained: false },
+        }),
+        expect.objectContaining({
+          type: 'tool-result',
+          toolCallId: 'private-read',
+          output: { type: 'json', value: { retained: false } },
+        }),
+      ]),
+    )
+    expect(String(sse)).toContain('"type":"tool_result"')
+    expect(String(sse)).toContain('"retained":false')
+    for (const boundary of [
+      String(sse),
+      JSON.stringify(rows),
+      JSON.stringify(history),
+    ]) {
+      expect(boundary).not.toContain(literal)
+      expect(boundary).not.toContain(row)
+      expect(boundary).toContain(answer)
+    }
   })
 
   it('stores a web search whose result arrives in the next step', async () => {

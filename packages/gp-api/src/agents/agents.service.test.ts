@@ -88,7 +88,13 @@ const toolCall = (
 
 // Which step the model is on comes from the assistant messages already in the
 // prompt: two lookUp calls, then the output.
-const scriptedModel = (script: { failStepOnce?: number } = {}) => {
+const scriptedModel = (
+  script: {
+    failStepOnce?: number
+    tool?: { name: string; input: Record<string, string> }
+    prompts?: string[]
+  } = {},
+) => {
   const calls: number[] = []
   let failOnce = script.failStepOnce
   const respond = (
@@ -96,12 +102,13 @@ const scriptedModel = (script: { failStepOnce?: number } = {}) => {
   ): LanguageModelV3GenerateResult => {
     const step = options.prompt.filter((m) => m.role === 'assistant').length
     calls.push(step)
+    script.prompts?.push(JSON.stringify(options.prompt))
     if (step === failOnce) {
       failOnce = undefined
       throw new Error('the worker died mid-run')
     }
     return step < 2
-      ? toolCall('lookUp', {})
+      ? toolCall(script.tool?.name ?? 'lookUp', script.tool?.input ?? {})
       : toolCall('submitOutput', { output: { summary: 'all about it' } })
   }
   const model = new MockLanguageModelV3({
@@ -349,6 +356,62 @@ describe('AgentsService', () => {
     expect(lookUps).toEqual(['0:lookUp:0', '1:lookUp:0'])
     expect(await rows(runId)).toHaveLength(7)
     expect(artifacts).toHaveLength(1)
+  })
+
+  it('starts a fresh model attempt after a private tool receipt', async () => {
+    const literal = 'SYNTHETIC_JOB_SQL_LITERAL'
+    const previousScope = 'SYNTHETIC_ROW_FROM_FIRST_ATTEMPT'
+    const currentScope = 'SYNTHETIC_ROW_FROM_RETRY'
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, rows: [[previousScope]] })
+      .mockResolvedValue({ ok: true, rows: [[currentScope]] })
+    const prompts: string[] = []
+    const name = 'query_people_data'
+    AGENTS.privatePeopleTest = {
+      ...testAgent,
+      tools: {
+        [name]: {
+          description: 'Read a synthetic row.',
+          input: z.object({ sql: z.string() }),
+          execute: query,
+        },
+      },
+    }
+    try {
+      const calls = scriptedModel({
+        failStepOnce: 1,
+        tool: { name, input: { sql: `SELECT '${literal}'` } },
+        prompts,
+      })
+      const { runId } = await service.app
+        .get(AgentsService)
+        .run('privatePeopleTest', await seedOrg('agents-private-retry'))
+      await service.jobs.settle()
+      expect(calls).toEqual([0, 1, 0, 1, 2])
+      expect(query).toHaveBeenCalledTimes(3)
+      expect(prompts[1]).toContain(previousScope)
+      expect(prompts.slice(2).join(' ')).not.toContain(previousScope)
+      expect(prompts.slice(2).join(' ')).toContain(currentScope)
+      const persisted = await service.prisma.agentMessage.findMany({
+        where: { agentRunId: runId },
+      })
+      const transcript = JSON.stringify(persisted)
+      expect(transcript).toContain('"retained":false')
+      expect(transcript).toContain('all about it')
+      for (const privateValue of [literal, previousScope, currentScope]) {
+        expect(transcript).not.toContain(privateValue)
+      }
+      expect(artifacts).toEqual([
+        {
+          runId,
+          topic: 'zoning',
+          artifact: { summary: 'all about it' },
+        },
+      ])
+    } finally {
+      delete AGENTS.privatePeopleTest
+    }
   })
 
   it('resumes a run whose saved messages end on an assistant reply with a nudge, not a prefill', async () => {

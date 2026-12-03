@@ -164,42 +164,17 @@ accepted.
 
 - `topCommunityIssues.prompt.ts` is the experiment's `instruction.md` with the
   runtime swapped (input message, `getCommunityIssues`, `webSearch`,
-  `fetchPage`, `checkLink`, `queryDatabricks`, `submitOutput`). Like
+  `fetchPage`, `checkLink`, `get_district_issue_signals`, `submitOutput`). Like
   trending's copy it requires a `fetchPage` for every cited source and takes
   `article_date` off the page, and it carries trending's office-exists gate.
-- `queryDatabricks` reads the org's own people mart (50,000 rows max),
-  `mart_gp_api.gp_api_voters` or `gp_api_constituents`: gp-api's Databricks
-  principal reads `mart_gp_api` only, and which of the two a run may read is
-  `PeopleDatasetService`'s choice for its org, exactly as for every other people
-  read. `topCommunityIssuesDatabricksTables` resolves it when the query runs,
-  from the run's own organization, and the tool accepts no other table, so no
-  field in a run's input decides what it may read. The model writes the state
-  and L2 district clauses itself, and the tool proves them against
-  `topCommunityIssuesDatabricksScope`: the run's stored `AgentRun.input`, read
-  by run id. That scope decides which predicates are legal, and its district is
-  optional: when the input carries no L2 pair, `City_Ward` and every other
-  district column are outside the dimension allowlist, so a query naming one is
-  refused before it reaches the warehouse. `districtDescriptor` is prose for
-  `webSearch` and never names a column, which the prompt states outright —
-  judge runs in dev on 2026-11-21 turned 8 of 13 `queryDatabricks` calls into
-  `rejected` because the model built a district clause out of that descriptor
-  (and out of Step 4's own sample SQL) on cases whose input had no pair.
-  `topCommunityIssues.prompt.test.ts` holds every SQL example in the prompt to
-  the guard. The dispatcher builds that input from `resolveServeContext`, so in
-  production it equals
-  `orgDatabricksScope`; a judge run, where every case shares the fixture org,
-  is scoped to the case's own district. No state, or half an L2 pair, refuses
-  every query. This is narrower than the PMF Engine's broker scope in practice
-  only where an office has an L2 district: the broker injected
-  `Residence_Addresses_State` plus `Residence_Addresses_City` from the run
-  params, and `top_community_issues`' manifest declares no `city` input
-  (`additionalProperties: false`), so the broker's city clause was never
-  active for this agent. The district column the office's `l2DistrictType`
-  names is narrower than a city, and is the scope the instruction already
-  asked the broker for in its own WHERE.
-- The input carries `l2DistrictType` and `l2DistrictName` only as a pair, as
-  `buildDispatchParams` does for the PMF Engine. Signup's `HIGH` priority is
-  not carried over.
+- The fixed `get_district_issue_signals` read covers the run organization's
+  authorized district. It returns covered aggregate topic metrics, not raw
+  scores or model-written SQL. Missing scope does not fall back to the state;
+  the run can report `insufficient_signal`. The shared people tools use the
+  same organization policy, but neither metadata nor ordinary reads can back
+modeled claims. `districtDescriptor` is only prose for web
+  research, never a warehouse scope override.
+- Signup's `HIGH` priority is not carried over.
 - `onArtifact` is the same `ingestAgentArtifact` path: the upsert with
   archive-by-omission, carried `existing_issue_id`s (so a priority made from
   an issue stays on it), task cards on a refresh, and the Segment events below,

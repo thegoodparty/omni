@@ -29,8 +29,6 @@ export const NOT_YET_FILED_FIXTURE: CampaignManagerContext = {
   filingPeriodStart: '2026-09-01',
   filingPeriodEnd: '2026-09-15',
   topTasks: [],
-  districtFilters: null,
-  constituentToolEnabled: false,
   organization: null,
   crmToolsEnabled: false,
   savedFilterToolsEnabled: false,

@@ -8,10 +8,9 @@ import {
 import { ChiefOfStaffContextService } from './services/chiefOfStaffContext.service'
 import { ChiefOfStaffBriefingsService } from './services/chiefOfStaffBriefings.service'
 import { PrioritiesToolPort } from './services/prioritiesPort'
-import { DistrictResolverService } from '@/chats/briefing-chats/services/districtResolver.service'
 import { DATA_SOURCE_ROUTING_RULES } from '@/llm/tools/dataSourceRouting'
 import type { LlmTool } from '@/llm/services/llm.service'
-import { InMemoryDatabricksProvider } from '@/llm/tools/queryDatabricks.tool'
+import type { PeopleDataService } from '@/peopleDb/services/peopleData.service'
 import type { CommunityIssueReadPort } from './services/communityIssueRead.port'
 import type { Organization } from '../../../generated/prisma'
 import type { ContactsService } from '@/contacts/services/contacts.service'
@@ -58,17 +57,6 @@ const buildBriefings = (): ChiefOfStaffBriefingsService =>
     })),
   }) as unknown as ChiefOfStaffBriefingsService
 
-const TEST_TABLES = {
-  voters: [
-    { table: 'constituent_aggregates', dimensions: ['age_band', 'gender'] },
-  ],
-  constituents: [
-    { table: 'constituent_aggregates_all', dimensions: ['age_band', 'gender'] },
-  ],
-}
-
-const NO_TABLES = { voters: [], constituents: [] }
-
 describe('ChiefOfStaffHandler', () => {
   let context: ChiefOfStaffContextService
   let port: PrioritiesToolPort
@@ -109,28 +97,8 @@ describe('ChiefOfStaffHandler', () => {
     } as unknown as ChiefOfStaffContextService
   })
 
-  const buildResolver = (): DistrictResolverService =>
-    ({
-      resolveByOrgSlug: vi.fn(() =>
-        Promise.resolve({
-          state: 'NC',
-          l2DistrictType: 'city',
-          l2DistrictName: 'Hendersonville',
-        }),
-      ),
-      toMandatoryFilters: vi.fn(() => [
-        { column: 'state_postal_code', value: 'NC' },
-        { column: 'city', value: 'Hendersonville' },
-      ]),
-    }) as unknown as DistrictResolverService
-
   it('is a sensitive, Anthropic-only scope', () => {
-    const handler = new ChiefOfStaffHandler(
-      context,
-      buildBriefings(),
-      port,
-      NO_TABLES,
-    )
+    const handler = new ChiefOfStaffHandler(context, buildBriefings(), port)
     expect(handler.scope).toBe(ChatScope.chief_of_staff)
     expect(handler.isSensitive).toBe(true)
     expect(handler.models).toEqual([...CHIEF_OF_STAFF_MODELS])
@@ -138,12 +106,7 @@ describe('ChiefOfStaffHandler', () => {
   })
 
   it('builds the safe v1 tool set (priorities + briefing reads)', async () => {
-    const handler = new ChiefOfStaffHandler(
-      context,
-      buildBriefings(),
-      port,
-      NO_TABLES,
-    )
+    const handler = new ChiefOfStaffHandler(context, buildBriefings(), port)
     const ctx = await handler.loadContext('c1', USER_ID)
     const tools = handler.buildTools(ctx)
     // web_search is always present now (Anthropic native, gated at the LLM
@@ -160,92 +123,43 @@ describe('ChiefOfStaffHandler', () => {
   })
 
   it('includes web_search (Anthropic native, no provider needed)', async () => {
-    const handler = new ChiefOfStaffHandler(
-      context,
-      buildBriefings(),
-      port,
-      NO_TABLES,
-    )
+    const handler = new ChiefOfStaffHandler(context, buildBriefings(), port)
     const ctx = await handler.loadContext('c1', USER_ID)
     expect(Object.keys(handler.buildTools(ctx))).toContain('web_search')
   })
 
   it('builds a system prompt grounded in the context', async () => {
-    const handler = new ChiefOfStaffHandler(
-      context,
-      buildBriefings(),
-      port,
-      NO_TABLES,
-    )
+    const handler = new ChiefOfStaffHandler(context, buildBriefings(), port)
     const ctx = await handler.loadContext('c1', USER_ID)
     const prompt = handler.buildSystemPrompt(ctx)
     expect(prompt).toContain('Council Member')
   })
 
-  it('registers constituent-data tools when provider + filters + table are present', async () => {
-    const handler = new ChiefOfStaffHandler(
-      context,
-      buildBriefings(),
-      port,
-      TEST_TABLES,
-      new InMemoryDatabricksProvider(new Map()),
-      buildResolver(),
+  it('registers people tools only for the authorized organization', async () => {
+    const scope = vi
+      .fn()
+      .mockResolvedValueOnce({
+        mode: 'serve',
+        base: 'voters',
+        state: 'NC',
+        districtType: 'City',
+        districtName: 'EXAMPLE',
+      })
+      .mockResolvedValueOnce(null)
+    const handler = new ChiefOfStaffHandler(context, buildBriefings(), port, {
+      scope,
+    } as never as PeopleDataService)
+    const authorized = await handler.loadContext('c1', USER_ID)
+    expect(handler.buildTools(authorized)).toHaveProperty('query_people_data')
+    expect(handler.buildTools(authorized)).toHaveProperty(
+      'describe_people_data',
     )
-    const ctx = await handler.loadContext('c1', USER_ID)
-    expect(ctx.constituentToolEnabled).toBe(true)
-    const tools = handler.buildTools(ctx)
-    expect(Object.keys(tools)).toContain('query_constituent_data')
-    expect(Object.keys(tools)).toContain('describe_constituent_data')
-  })
-
-  it('omits constituent-data tools without a scoped provider', async () => {
-    const handler = new ChiefOfStaffHandler(
-      context,
-      buildBriefings(),
-      port,
-      TEST_TABLES,
-      undefined,
-      buildResolver(),
-    )
-    const ctx = await handler.loadContext('c1', USER_ID)
-    expect(Object.keys(handler.buildTools(ctx))).not.toContain(
+    expect(handler.buildTools(authorized)).not.toHaveProperty(
       'query_constituent_data',
     )
-  })
-
-  it('omits constituent-data tools when no table is configured', async () => {
-    const handler = new ChiefOfStaffHandler(
-      context,
-      buildBriefings(),
-      port,
-      NO_TABLES,
-      new InMemoryDatabricksProvider(new Map()),
-      buildResolver(),
-    )
-    const ctx = await handler.loadContext('c1', USER_ID)
-    expect(Object.keys(handler.buildTools(ctx))).not.toContain(
-      'query_constituent_data',
-    )
-  })
-
-  it('omits constituent-data tools when the district does not resolve', async () => {
-    const resolver = {
-      resolveByOrgSlug: vi.fn(() => Promise.resolve(null)),
-      toMandatoryFilters: vi.fn(),
-    } as unknown as DistrictResolverService
-    const handler = new ChiefOfStaffHandler(
-      context,
-      buildBriefings(),
-      port,
-      TEST_TABLES,
-      new InMemoryDatabricksProvider(new Map()),
-      resolver,
-    )
-    const ctx = await handler.loadContext('c1', USER_ID)
-    expect(ctx.districtFilters).toBeNull()
-    expect(Object.keys(handler.buildTools(ctx))).not.toContain(
-      'query_constituent_data',
-    )
+    expect(scope).toHaveBeenCalledWith(authorized.organizationSlug, 'serve')
+    const denied = await handler.loadContext('c1', USER_ID)
+    expect(handler.buildTools(denied)).not.toHaveProperty('query_people_data')
   })
 
   describe('anchor + community issues tool', () => {
@@ -287,7 +201,6 @@ describe('ChiefOfStaffHandler', () => {
         contextWithAnchor,
         buildBriefings(),
         port,
-        NO_TABLES,
       )
       const ctx = await handler.loadContext('c1', USER_ID)
       const prompt = handler.buildSystemPrompt(ctx)
@@ -330,7 +243,6 @@ describe('ChiefOfStaffHandler', () => {
         contextWithAnchor,
         buildBriefings(),
         port,
-        NO_TABLES,
       )
       const ctx = await handler.loadContext('c1', USER_ID)
       const prompt = handler.buildSystemPrompt(ctx)
@@ -346,7 +258,6 @@ describe('ChiefOfStaffHandler', () => {
         context,
         buildBriefings(),
         port,
-        NO_TABLES,
         undefined,
         undefined,
         communityPort,
@@ -358,12 +269,7 @@ describe('ChiefOfStaffHandler', () => {
     })
 
     it('omits read_community_issues tool when port is absent', async () => {
-      const handler = new ChiefOfStaffHandler(
-        context,
-        buildBriefings(),
-        port,
-        NO_TABLES,
-      )
+      const handler = new ChiefOfStaffHandler(context, buildBriefings(), port)
       const ctx = await handler.loadContext('c1', USER_ID)
       expect(Object.keys(handler.buildTools(ctx))).not.toContain(
         'read_community_issues',
@@ -393,7 +299,6 @@ describe('ChiefOfStaffHandler', () => {
         context,
         buildBriefings(),
         port,
-        NO_TABLES,
         undefined,
         undefined,
         undefined,
@@ -441,7 +346,6 @@ describe('ChiefOfStaffHandler', () => {
         context,
         buildBriefings(),
         port,
-        NO_TABLES,
         undefined,
         undefined,
         undefined,
@@ -487,7 +391,6 @@ describe('ChiefOfStaffHandler', () => {
         context,
         buildBriefings(),
         port,
-        NO_TABLES,
         undefined,
         undefined,
         undefined,
@@ -677,7 +580,6 @@ describe('ChiefOfStaffHandler', () => {
         context,
         buildBriefings(),
         port,
-        NO_TABLES,
         undefined,
         undefined,
         undefined,
@@ -754,7 +656,6 @@ describe('ChiefOfStaffHandler', () => {
         context,
         buildBriefings(),
         port,
-        NO_TABLES,
         undefined,
         undefined,
         undefined,
@@ -799,7 +700,7 @@ describe('ChiefOfStaffHandler', () => {
           context,
           buildBriefings(),
           port,
-          NO_TABLES,
+
           undefined,
           undefined,
           undefined,
@@ -840,7 +741,6 @@ describe('ChiefOfStaffHandler', () => {
         context,
         buildBriefings(),
         port,
-        NO_TABLES,
         undefined,
         undefined,
         undefined,
@@ -895,7 +795,6 @@ describe('ChiefOfStaffHandler', () => {
         context,
         buildBriefings(),
         port,
-        NO_TABLES,
         undefined,
         undefined,
         undefined,
@@ -943,7 +842,6 @@ describe('ChiefOfStaffHandler', () => {
         buildCtx(),
         buildBriefings(),
         port,
-        NO_TABLES,
       )
       const ctx = await handler.loadContext('c1', USER_ID)
       expect(Object.keys(handler.buildTools(ctx))).toContain('compose_handoff')
@@ -989,7 +887,7 @@ describe('ChiefOfStaffHandler', () => {
       ],
     })
     const handler = () =>
-      new ChiefOfStaffHandler(context, buildBriefings(), port, NO_TABLES)
+      new ChiefOfStaffHandler(context, buildBriefings(), port)
     // The CoS eval failure that shipped with no caution: a statute citation,
     // a colleague's criminal exposure, and a complaint-filing path.
     const legalAnswer =

@@ -1,12 +1,7 @@
 import { z } from 'zod'
 import { TrendingIssuesOutputSchema } from '../trendingIssuesAgent/trendingIssues.schema'
 
-// The top_community_issues manifest's input_schema, in gp-api's names, plus
-// the run's date (~12-month freshness rule). The L2 pair is the office's
-// voter-file district; queryDatabricks scopes every query to it, read from
-// this stored input (topCommunityIssuesDatabricksScope). The people mart is
-// not here: which one a run reads is the org's own choice, resolved when the
-// tool runs (topCommunityIssuesDatabricksTables).
+// The L2 pair is accepted for saved inputs; the tools only use server scope.
 export const TopCommunityIssuesInputSchema = z.object({
   organizationSlug: z.string().min(1),
   state: z.string().regex(/^[A-Z]{2}$/),
@@ -25,6 +20,11 @@ export type TopCommunityIssuesInput = z.infer<
 // issue shape is trending_issues' byte for byte; only the list differs.
 export const TopCommunityIssuesOutputSchema = TrendingIssuesOutputSchema.extend(
   { list: z.literal('top_community') },
+).refine(
+  (value) =>
+    value.data_quality !== 'insufficient_signal' ||
+    !value.sources_used?.includes('internal_voter_data'),
+  { message: 'Do not cite modeled data when reporting insufficient signal.' },
 )
 export type TopCommunityIssuesOutput = z.infer<
   typeof TopCommunityIssuesOutputSchema
