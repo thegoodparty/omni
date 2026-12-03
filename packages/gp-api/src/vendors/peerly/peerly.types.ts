@@ -388,12 +388,9 @@ export interface PeerlyApiErrorContext {
   recoveryInfo?: PeerlyRecoveryInfo
   // Nobody is waiting on this call: a background sweep that logs the failure,
   // skips the record and re-reads it on its next pass. The caller's judgement
-  // is the ONE decision behind both surfaces, with one exception: the 10DLC
-  // Slack notice is not sent and the `Peerly API ERROR` line is written at
-  // `warn` rather than the `error` that `win-peerly-warnings` pages on, unless
-  // the failure is also a classified rejection (`expectedRejection`) — a
-  // brand the vendor refused for a reason support must act on keeps its Slack
-  // post, because nothing re-reads that record.
+  // is the ONE decision behind both surfaces — the 10DLC Slack notice is not
+  // sent, and the `Peerly API ERROR` line is written at `warn`, not the
+  // `error` that `win-peerly-warnings` pages on.
   //
   // A sweep that demotes its reads with this must report its pass totals
   // through `PeerlyIdentityService.reportBackgroundReadPassFailures`, or a

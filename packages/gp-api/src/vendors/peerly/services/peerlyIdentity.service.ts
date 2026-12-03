@@ -483,7 +483,6 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   async approve10DLCBrand(
     { committeeName, peerlyIdentityId, campaignId }: TcrCompliance,
     campaignVerifyToken: string,
-    options?: { backgroundRead?: boolean },
   ): Promise<BrandApprovalResult | undefined> {
     // Approving with an empty token finalizes the brand WITHOUT a Campaign
     // Verify token, which strands it in Peerly's MNO review queue (they must
@@ -527,7 +526,6 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
       return await this.handleApiError(error, {
         campaign,
         ...(peerlyIdentityId ? { peerlyIdentityId } : {}),
-        backgroundRead: options?.backgroundRead,
         ...taxExemptBrandRejectionContext(error),
       })
     }
@@ -548,7 +546,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   ): Promise<BrandApprovalResult | undefined> {
     const { peerlyIdentityId, campaignId } = tcrCompliance
     if (!peerlyIdentityId) {
-      return this.approve10DLCBrand(tcrCompliance, campaignVerifyToken, options)
+      return this.approve10DLCBrand(tcrCompliance, campaignVerifyToken)
     }
     const campaign = await this.campaignsService.findFirstOrThrow({
       where: { id: campaignId },
@@ -559,7 +557,10 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
       // waiting on it, so a failure is theirs to see (a 502) and stays at
       // `error` — only the Slack duplicate is suppressed. The usecase sweep
       // passes `backgroundRead`, the flag that also drops the log level and the
-      // Slack post: nobody is waiting, and the next pass re-reads the record.
+      // Slack post: nobody is waiting, and a probe failure leaves the record
+      // `submitted`, so the next pass re-reads it. The writes BELOW it are not
+      // background: a brand approval that fails strands the record in `error`
+      // with no retry, so that one keeps the error line and the Slack post.
       const profile = await this.getIdentityProfile(
         peerlyIdentityId,
         campaign,
@@ -581,15 +582,13 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
         peerlyIdentityId,
         campaignVerifyToken,
         campaign,
-        options,
       )
     }
     const brand = await this.approve10DLCBrand(
       tcrCompliance,
       campaignVerifyToken,
-      options,
     )
-    await this.finalizeBrand(peerlyIdentityId, campaign, options)
+    await this.finalizeBrand(peerlyIdentityId, campaign)
     return brand
   }
 
@@ -600,7 +599,6 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
     peerlyIdentityId: string,
     campaignVerifyToken: string,
     campaign: Campaign,
-    options?: { backgroundRead?: boolean },
   ): Promise<void> {
     try {
       const response =
@@ -617,7 +615,6 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
       await this.handleApiError(error, {
         campaign,
         peerlyIdentityId,
-        backgroundRead: options?.backgroundRead,
         ...taxExemptBrandRejectionContext(error),
       })
     }
@@ -632,7 +629,6 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   private async finalizeBrand(
     peerlyIdentityId: string,
     campaign: Campaign,
-    options?: { backgroundRead?: boolean },
   ): Promise<void> {
     try {
       await this.peerlyHttpService.get<string>(
@@ -644,7 +640,6 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
       await this.handleApiError(error, {
         campaign,
         peerlyIdentityId,
-        backgroundRead: options?.backgroundRead,
       }).catch(() => undefined)
     }
   }
@@ -1167,17 +1162,10 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
     error: unknown,
     context: PeerlyApiErrorContext,
   ): Promise<never> {
-    // A classified rejection (`expectedRejection`) keeps its Slack post even
-    // from a background pass: it is not a transient fault, and the post is how
-    // support learns the brand needs a vendor-side fix. The sweep's brand
-    // writes reach it (tax-exempt rejection), and after one the record moves to
-    // `error` and leaves the sweep set, so this posts at most once — no storm.
-    // The level still follows `backgroundRead`: a warn, never the error line
-    // win-peerly-warnings pages on.
     if (
       context.campaign &&
       !context.suppressSlackAlert &&
-      (!context.backgroundRead || context.expectedRejection)
+      !context.backgroundRead
     ) {
       const user = await this.usersService.findByCampaign(context.campaign)
       if (user) {
