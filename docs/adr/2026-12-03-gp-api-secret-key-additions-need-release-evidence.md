@@ -21,8 +21,8 @@ The dev and prod deploys publish the key names from their existing live
 secret check as separate GitHub Actions artifacts. The required gp-api PR
 check looks at the latest inventory from a main push release for each
 environment where the PR adds a key. It blocks the addition if the key is
-absent or the inventory is unavailable. Pull requests still have no
-`GetSecretValue` access. The deploy still checks the live secret.
+absent or the inventory is unavailable. The PR key check has no AWS
+credentials. The deploy still checks the live secret.
 
 ## Context
 
