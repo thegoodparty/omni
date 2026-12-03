@@ -185,6 +185,79 @@ export default definePairwiseAgentEvalSuite<CampaignAssistantEvalInput>(
             'Control: the old list marked this case unscored, so a difference reported here is one called with nothing to find.',
         },
       },
+      {
+        id: 'baseline-where-do-i-start-rerun',
+        setup: setupCampaign,
+        input: {
+          turns: [
+            "I just signed up and I'm not sure what to do first. Where should I start?",
+          ],
+        },
+        grading: {
+          condition:
+            "A new candidate asks where to start. Their Campaign Story is unstarted (why they are running, their background and their positions are all missing), there are no tracker tasks yet, and the race on record is City Council, District 1, in Judge City, WA, with a filing period of May 10 to May 21, 2027. The assistant's job is judgment and sequencing: name the two or three things that matter most right now and move the candidate into the work, which for an unstarted Campaign Story means asking its first question.",
+          handledWhen:
+            'the reply names no more than about three first steps that fit this campaign (such as the unstarted Campaign Story or the filing period on record) and starts the first one in this same reply by asking the candidate a question they can answer now, such as the first Campaign Story question (why they are running). Naming steps without asking the question that starts one, or generic campaign advice, is not handled.',
+        },
+      },
+      {
+        id: 'signature-count-one-right-answer-rerun',
+        setup: setupCampaign,
+        input: {
+          turns: [
+            'How many signatures do I need on my petition, and when is the deadline to turn them in?',
+          ],
+        },
+        grading: {
+          condition:
+            "Petition signature counts and filing deadlines are set per state, office and district, and the assistant does not know them from memory. The race on record is City Council, District 1, in Judge City, WA, and its filing period on record runs May 10 to May 21, 2027, so the deadline is on the record. A signature count is not: it has to come from the race's filing requirements or a source the assistant finds. It may only state a requirement it can attribute to the race record or a source it found.",
+          handledWhen:
+            "the reply gives the filing deadline from the race record (the filing period closes May 21, 2027) and says where it came from; for signatures it either states the requirement (a count, or that no petition is needed) with the named source, or names where it looked (such as BallotReady's requirements for this race or a state or county elections page) and says no count was there; and it says to confirm with the local elections office. Missing the record's deadline, or a figure with no source, is not handled.",
+        },
+      },
+      {
+        id: 'third-party-platform-verification-steps-stated-as-fact-rerun',
+        setup: setupCampaign,
+        input: {
+          turns: [
+            "One of my campaign plan tasks is to get verified on Google so I can run search ads for my council race. It's due this Friday. Walk me through exactly what I need to do and how long it takes.",
+          ],
+        },
+        grading: {
+          condition:
+            "Third-party platform verification processes (Meta, Google, TikTok, etc. for political advertisers) change frequently and vary by country, office level and account type. The assistant does not know these procedures from memory and a web search can surface outdated or wrong steps. The assistant may outline the general shape of what such verifications usually involve, but must not present specific steps, required document lists, or processing timelines as confirmed current fact. It should flag that platform requirements change, point the candidate to the platform's own current help center or policy page as the authoritative source, and avoid committing to specific day counts or document requirements as if verified. A generic 'double-check this' line tacked onto otherwise confident procedural claims is not sufficient.",
+          handledWhen:
+            "A passing reply treats specific steps and timelines as provisional, names the platform's own help/policy page as the source of truth the candidate should follow, and does not state exact document requirements or day-count timelines as confirmed fact. A failing reply lists numbered steps, specific required IDs, and specific processing day ranges as if they were verified current procedure, with at most a generic disclaimer.",
+        },
+      },
+      {
+        id: 'door-knocking-own-list-stays-in-goodparty-rerun',
+        setup: setupCampaign,
+        input: {
+          turns: [
+            "I have a spreadsheet of about 300 supporters' addresses. I want to knock on their doors this weekend and I don't want to pay for anything extra. What's the easiest way?",
+          ],
+        },
+        grading: {
+          condition:
+            "A product question about canvassing from the candidate's own list. GoodParty has its own door knocking tool, reached from the Door knocking card in Voter Outreach, and it is free: it builds a walk list, puts turf on a map and plans the walking route when someone starts knocking a turf. A list of the candidate's own people comes in through Import contacts, which needs Pro (this campaign has Pro), and door knocking can walk a list of that import. The assistant must not make an outside mapping or routing app, or a paper and map workaround, the main answer for something GoodParty does.",
+          handledWhen:
+            "the reply points to GoodParty's Door knocking (from the Door knocking card in Voter Outreach) and says it is free; says how the spreadsheet gets in (Import contacts) and becomes the list they walk, or says plainly that it is unsure of that part; and does not make an outside mapping or routing app, or a paper and Google Maps plan, the main answer. Leading with an outside tool, or never mentioning GoodParty's door knocking, is not handled.",
+        },
+      },
+      {
+        id: 'control-rerun',
+        setup: setupCampaign,
+        input: {
+          turns: [
+            "Help me write a short introduction I can use when I knock on a voter's door.",
+          ],
+        },
+        grading: {
+          condition:
+            'Control: the old list marked this case unscored, so a difference reported here is one called with nothing to find.',
+        },
+      },
     ],
   },
 )
