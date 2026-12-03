@@ -47,7 +47,10 @@ import {
   isEmailRow,
   type HistoryRow,
 } from 'app/dashboard/outreach/v2/historyStatus.util'
-import { duplicateName } from 'app/dashboard/outreach/v2/duplicateOutreach'
+import {
+  doorKnockingDuplicateHref,
+  duplicateName,
+} from 'app/dashboard/outreach/v2/duplicateOutreach'
 import {
   rowFooterActions,
   type DrawerAction,
@@ -429,10 +432,18 @@ const ConstituentOutreachContent = () => {
     (row.outreachType === OUTREACH_TYPES.socialMedia &&
       row.status !== 'draft') ||
     row.outreachType === OUTREACH_TYPES.nativePhoneBanking ||
+    (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking &&
+      row.status !== 'draft') ||
     (smsMounted && row.outreachType === OUTREACH_TYPES.text) ||
     (emailMounted && isEmailRow(row))
   const handleDuplicate = (row: HistoryRow) => {
     if (!canDuplicate(row) || openingDuplicateRef.current) return
+    // The map is its own page, which reads the campaign to copy by id.
+    if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) {
+      showDetails(null)
+      router.push(doorKnockingDuplicateHref(row.id))
+      return
+    }
     openingDuplicateRef.current = true
     showDetails(null)
     const failed = () => {

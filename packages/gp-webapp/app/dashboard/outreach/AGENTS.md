@@ -46,7 +46,11 @@ on texts while `serve-sms-outreach` mounts the text flow, and on emails while
 `GET /v1/outreach/serve/email/:id`). A social post duplicates on both
 hubs through `SocialFlow`'s `duplicateOf`: the post's purpose, message and
 platforms and a "Duplicate -" name, opening on compose, never its row or
-draft. A social draft offers none: it has no post yet, only draft state. Door knocking doesn't offer it yet. The row menu also
+draft. A social draft offers none: it has no post yet, only draft state. A door knocking campaign duplicates on its own page on both hubs:
+`/dashboard/door-knocking?create=1&source=duplicate&duplicate=<id>` reads the
+anchor's detail and opens `CreateListFlow` with `duplicateOf` (a "Duplicate -"
+name and its talking points) and its list preselected, on the who step. Its
+turfs are never copied; a door knocking draft offers none. The row menu also
 archives a Done or Canceled row (and restores an archived one) through `PATCH
 /v1/outreach/:id/archive`; door knocking keeps archive in its drawer, since a
 campaign archives through its own routes.
