@@ -604,6 +604,32 @@ describe('PollFlow', () => {
       expect(planned.getDate()).toBe(4)
     })
 
+    it('asks again for a saved day that is now too soon to send', async () => {
+      openDraftingFlow({
+        resumeDraft: draftRow({
+          draftState: {
+            channel: 'poll',
+            step: 'schedule',
+            topic: 'public_safety',
+            tone: 'Neutral',
+            drafted: true,
+            question: 'Do you feel safe walking at night?',
+            audience: { kind: 'sample', size: 2767 },
+            scheduledLocalDate: '2026-09-03',
+          },
+        }),
+      })
+      await screen.findByRole('button', { name: /Exit/ })
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(draftUpdates).toHaveLength(1))
+      expect(draftUpdates[0]?.plannedSendAt).toBeUndefined()
+      expect(
+        (draftUpdates[0]?.draftState as Record<string, unknown>)
+          .scheduledLocalDate,
+      ).toBeUndefined()
+    })
+
     it('names a write-my-own draft with the day it was started', async () => {
       openDraftingFlow()
       await pickTopic('Write my own')

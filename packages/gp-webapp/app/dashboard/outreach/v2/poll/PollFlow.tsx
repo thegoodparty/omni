@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { format, isBefore, parse, startOfDay } from 'date-fns'
+import { format, parse, startOfDay } from 'date-fns'
+import { getDisabledState } from 'app/dashboard/polls/components/PollScheduledDateSelector'
 import {
   PRICE_PER_TEXT,
   recommendedSampleSize,
@@ -107,12 +108,12 @@ interface PollFlowProps {
   onDraftSaved?: () => Promise<void> | void
 }
 
-// A saved send day already behind the official asks for a new one. The day
+// A saved send day the picker no longer allows asks for a new one. The day
 // comes back at midnight; a poll always sends at Serve's fixed hour.
 const resumedDate = (localDate: string | undefined): Date | undefined => {
   if (!localDate) return undefined
   const day = parse(localDate, 'yyyy-MM-dd', new Date())
-  return isBefore(day, startOfDay(new Date()))
+  return getDisabledState(day, startOfDay(new Date())).disabled
     ? undefined
     : serveSmsScheduledAt(day)
 }
