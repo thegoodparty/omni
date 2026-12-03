@@ -25,4 +25,39 @@ describe('pollQuestionFromMessage', () => {
       'Is the park clean?',
     )
   })
+
+  it('keeps abbreviations in an office it no longer matches', () => {
+    expect(
+      pollQuestionFromMessage(
+        composePollMessage(
+          'Is the park clean?',
+          'Jane Doe',
+          'U.S. Representative',
+        ),
+        'Jane Doe',
+        'Governor',
+      ),
+    ).toBe('Is the park clean?')
+    expect(
+      pollQuestionFromMessage(
+        composePollMessage(
+          'Is the park clean?',
+          'Jane Doe',
+          'Mayor of St. Louis',
+        ),
+        'Jane Doe',
+        'Governor',
+      ),
+    ).toBe('Is the park clean?')
+  })
+
+  it('matches a poll sent before the office loaded', () => {
+    expect(
+      pollQuestionFromMessage(
+        composePollMessage('Should Main St. be repaved?', 'Jane Doe', ''),
+        'Jane Doe',
+        'Mayor',
+      ),
+    ).toBe('Should Main St. be repaved?')
+  })
 })

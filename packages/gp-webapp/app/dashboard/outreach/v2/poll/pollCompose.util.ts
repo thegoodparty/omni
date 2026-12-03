@@ -12,9 +12,13 @@ export const pollIntro = (name: string, office: string): string =>
 
 export const pollFooter = OPT_OUT_LINE
 
+// Words whose period does not end the intro: "St.", "Jr.", "U.S.".
+const ABBREVIATION = /(?:^|[\s,])(?:[A-Za-z]{1,2}|[A-Za-z]+\.[A-Za-z.]*)$/
+
 // A sent poll keeps only its composed text, so a copy cuts the question back
 // out. The intro is matched as this official writes it now; one sent under
-// another name or office drops its first sentence instead.
+// another name or office ends at the first period after "this is" that
+// closes a word rather than an abbreviation.
 export const pollQuestionFromMessage = (
   message: string,
   name: string,
@@ -23,9 +27,17 @@ export const pollQuestionFromMessage = (
   const body = message.endsWith(` ${pollFooter}`)
     ? message.slice(0, -pollFooter.length - 1)
     : message
-  const intro = `${pollIntro(name, office)} `
-  if (body.startsWith(intro)) return body.slice(intro.length).trim()
-  return body.replace(/^Hi .+?, this is .+?\.\s+/, '').trim()
+  for (const intro of [pollIntro(name, office), pollIntro(name, '')]) {
+    if (body.startsWith(`${intro} `)) return body.slice(intro.length).trim()
+  }
+  const sender = body.match(/^Hi .+?, this is /)
+  if (!sender) return body.trim()
+  for (const stop of body.matchAll(/\.\s+/g)) {
+    if (stop.index < sender[0].length) continue
+    if (ABBREVIATION.test(body.slice(sender[0].length, stop.index))) continue
+    return body.slice(stop.index + stop[0].length).trim()
+  }
+  return body.trim()
 }
 
 export const composePollMessage = (
