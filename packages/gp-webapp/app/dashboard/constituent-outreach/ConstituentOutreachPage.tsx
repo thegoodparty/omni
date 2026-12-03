@@ -60,6 +60,7 @@ import { getOutreachHistoryCopy } from 'app/dashboard/outreach/v2/outreachHistor
 import { useServeSmsFlag } from '@shared/experiments/serveSmsFlag'
 import { useServeSelfServePollsFlag } from '@shared/experiments/serveSelfServePollsFlag'
 import { useServeEmailOutreachFlag } from '@shared/experiments/serveEmailOutreachFlag'
+import { useEmailPhotoLetterEditorFlag } from '@shared/experiments/emailPhotoLetterEditorFlag'
 import { EmailFlow } from 'app/dashboard/outreach/v2/email/EmailFlow'
 import { editsInFlow } from 'app/dashboard/outreach/v2/email/emailFlow.util'
 import { SERVE_EMAIL_SURFACE } from 'app/dashboard/outreach/v2/email/emailSurface'
@@ -160,12 +161,33 @@ const ConstituentOutreachContent = () => {
   const { ready: emailFlagReady, enabled: emailFlagEnabled } =
     useServeEmailOutreachFlag()
   const emailMounted = emailFlagReady && emailFlagEnabled
+  // A letter draft reopens only where the letter editor is on.
+  const emailLetterFlag = useEmailPhotoLetterEditorFlag(true, false)
   // A saved email draft reopens in its own EmailFlow, keyed by id, since the
   // flow reads its draft once on mount.
   const [emailDraft, setEmailDraft] = useState<EmailDraft | null>(null)
   // A send copied into a new draft, read once by its own EmailFlow.
   const [emailCopy, setEmailCopy] = useState<EmailDraft | null>(null)
   const { errorSnackbar } = useSnackbar()
+  // A draft read before the letter flag resolves waits for it: deciding on
+  // `enabled` alone would refuse a letter draft the editor can open.
+  const [pendingEmailDraft, setPendingEmailDraft] = useState<EmailDraft | null>(
+    null,
+  )
+  useEffect(() => {
+    if (!pendingEmailDraft || !emailLetterFlag.ready) return
+    setPendingEmailDraft(null)
+    if (editsInFlow(pendingEmailDraft, emailLetterFlag.enabled)) {
+      setEmailDraft(pendingEmailDraft)
+      return
+    }
+    errorSnackbar("This draft can't be opened here yet.")
+  }, [
+    pendingEmailDraft,
+    emailLetterFlag.ready,
+    emailLetterFlag.enabled,
+    errorSnackbar,
+  ])
   // An email draft reopens in its own flow. A row that stopped being a
   // draft since the list loaded just refreshes the list. Not gated on the
   // flag: a draft only exists if the office was let in, and its Schedule
@@ -259,12 +281,8 @@ const ConstituentOutreachContent = () => {
       const { data } = await clientRequest('GET /v1/outreach/serve/email/:id', {
         id: String(row.id),
       })
-      if (data.status === 'draft' && editsInFlow(data)) {
-        setEmailDraft(data)
-        return
-      }
       if (data.status === 'draft') {
-        errorSnackbar("This draft can't be opened here yet.")
+        setPendingEmailDraft(data)
         return
       }
       void refetchOutreaches()
@@ -482,7 +500,7 @@ const ConstituentOutreachContent = () => {
         id: String(row.id),
       }).then(({ data }) => {
         openingDuplicateRef.current = false
-        if (!editsInFlow(data)) {
+        if (!editsInFlow(data, emailLetterFlag.enabled)) {
           errorSnackbar("This email can't be copied here yet.")
           return
         }

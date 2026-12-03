@@ -3,7 +3,7 @@
 // Kept in one small module so the guard imports no scheduled analytics tooling.
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { load } from 'js-yaml'
@@ -31,6 +31,9 @@ export class GuardError extends Error {}
 export type Tree = {
   paths: () => Set<string>
   readMany: (paths: Iterable<string>) => Map<string, string>
+  /** Paths this tree holds as a symbolic link. A symlink is still listed by `paths()`, so
+   * every reader behaves as before; the guard refuses to treat a link as a record. */
+  links: () => Set<string>
   /** What `analytics-event-diff.ts` diffs. A fixture tree names a revision pair some
    * other caller set up; only a git tree knows its own. */
   ref: string
@@ -41,12 +44,15 @@ export const dictTree = (
   files: Record<string, string>,
   ref = '',
   cwd = REPO_ROOT,
+  links: Iterable<string> = [],
 ): Tree => {
+  const linked = new Set(links)
   const known = new Map(Object.entries(files))
   return {
     ref,
     cwd,
     paths: () => new Set(known.keys()),
+    links: () => new Set(linked),
     readMany: (wanted) => {
       const out = new Map<string, string>()
       for (const path of wanted) {
@@ -68,6 +74,7 @@ export class GitTree implements Tree {
   private readonly repo: string
   readonly ref: string
   private readonly known: Set<string>
+  private readonly linked: Set<string>
 
   get cwd() {
     return this.repo
@@ -76,16 +83,29 @@ export class GitTree implements Tree {
   constructor(repo: string, ref: string) {
     this.repo = repo
     this.ref = ref
-    this.known = new Set(
-      git(repo, ['ls-tree', '-r', '--name-only', ref])
-        .toString()
-        .split('\n')
-        .filter(Boolean),
-    )
+    const entries = git(repo, ['ls-tree', '-r', '-z', ref])
+      .toString()
+      .split('\0')
+      .filter(Boolean)
+    this.known = new Set<string>()
+    this.linked = new Set<string>()
+    for (const entry of entries) {
+      const [header, path] = [
+        entry.slice(0, entry.indexOf('\t')),
+        entry.slice(entry.indexOf('\t') + 1),
+      ]
+      if (!path) continue
+      if (header.startsWith('120000 ')) this.linked.add(path)
+      this.known.add(path)
+    }
   }
 
   paths() {
     return this.known
+  }
+
+  links() {
+    return new Set(this.linked)
   }
 
   readMany(wanted: Iterable<string>) {
@@ -115,6 +135,7 @@ export class GitTree implements Tree {
 export class WorkTree implements Tree {
   private readonly root: string
   private readonly known: Set<string>
+  private readonly linked: Set<string>
 
   readonly ref = 'HEAD'
   readonly cwd: string
@@ -127,15 +148,30 @@ export class WorkTree implements Tree {
       '--cached',
       '--others',
       '--exclude-standard',
+      '--stage',
     ])
       .toString()
       .split('\n')
       .filter(Boolean)
-    this.known = new Set(listed.filter((path) => existsSync(join(root, path))))
+    this.known = new Set<string>()
+    this.linked = new Set<string>()
+    for (const line of listed) {
+      const path = line.slice(line.indexOf('\t') + 1)
+      if (!path || !existsSync(join(root, path))) continue
+      this.known.add(path)
+      // lstat, not the index mode: an untracked link is not in the index yet.
+      if (lstatSync(join(root, path)).isSymbolicLink()) this.linked.add(path)
+    }
   }
 
   paths() {
     return this.known
+  }
+
+  links() {
+    return new Set(
+      [...this.linked].filter((path) => existsSync(join(this.root, path))),
+    )
   }
 
   readMany(wanted: Iterable<string>) {

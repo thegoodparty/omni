@@ -1,0 +1,44 @@
+# Events that reach Amplitude from somewhere other than omni.
+#
+# The provenance walk only reads omni, so these events have no code record and their
+# cards would say "we cannot tell whether this is still in the code". Naming the source
+# here lets the card say where the code actually is. It changes the card's wording only:
+# the event's status stays code_unknown and health checks treat it the same.
+#
+# kind: repo     another GoodParty repo (label is the repo name)
+#       vendor   a tool that sends the event itself
+#       outside  not found in any GoodParty repo
+#
+# An event matches by exact name in `events`, or by a `prefixes` entry.
+
+sources:
+  - label: gp-marketing
+    kind: repo
+    prefixes:
+      - "Voter Guide - "
+    events:
+      - Sign Up Clicked
+      - Click to Call CTA Viewed
+      - Click to Call CTA Clicked
+      - Click to Call Phone Submitted
+      - Experiment Viewed
+
+  - label: Amplitude Experiment
+    kind: vendor
+    events:
+      - "[Experiment] Assignment"
+      - "[Experiment] Exposure"
+      - "[Experiment] Impression"
+
+  - label: outside our code
+    kind: outside
+    events:
+      - Demo Request Viewed
+      - Demo Request Step Completed
+      - Demo Request Qualified
+      - Demo Request Submitted
+      - Demo Request Tour Redirected
+      - Newsletter Form Submitted
+      - Daily Ad Metrics
+      - Person Profile Claim CTA Submitted
+      - "AI Visibility: Brand Report Completed"

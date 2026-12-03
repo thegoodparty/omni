@@ -1,6 +1,6 @@
 ---
 title: A new eval case must tie ten times before it joins a suite
-status: active
+status: superseded
 decided_by: [dealvz]
 date: 2026-12-02
 code: ['#4207']
@@ -9,7 +9,7 @@ scope:
   - .github/workflows/judge-case-stability.yml
   - .github/scripts/judge-added-cases.ts
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-03-a-possible-regression-does-not-make-a-new-case-flaky.md
 ---
 
 # A new eval case must tie ten times before it joins a suite
