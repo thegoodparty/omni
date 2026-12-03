@@ -70,9 +70,21 @@ export type LedgerSnapshot = {
   count: (event: string) => number
   importers: (target: string) => string[]
   hasKey: (name: string) => boolean
+  /** The file whose presence switches the ledger to one-record files. Read off the base
+   * tree, so a PR cannot switch the source under itself. */
+  hasMarker: boolean
+  intentFiles: Map<string, string>
+  intentLinks: Set<string>
 }
 
 export type Renames = Map<string, string>
+
+/** Which ledger a change is judged against. */
+export type Era = 'legacy' | 'files'
+
+/** The trusted base branch, which decides whether the ledger is files yet. It is read from
+ * the base branch's tip by CI, never from the PR, and carries only what the switch needs. */
+export type LedgerPolicy = { hasMarker: boolean }
 
 export const APP = 'packages/gp-webapp/app/'
 const ROUTE_FILE_STEMS = new Set([
@@ -102,8 +114,281 @@ export const rowsOf = (watchlist: Watchlist, key: string): Row[] =>
       !!row && typeof row === 'object' && !Array.isArray(row),
   )
 
-export const intentRows = (snap: LedgerSnapshot) =>
-  rowsOf(snap.watchlist, 'intents')
+export const INTENT_DIR = 'docs/analytics-intents'
+export const INTENT_MARKER = `${INTENT_DIR}/README.md`
+
+const RECORD_NAME =
+  /^(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.yaml$/
+const RECORD_KEYS = new Set([
+  'event',
+  'intent',
+  'reason',
+  'date',
+  'metric',
+  'metrics',
+  'successor',
+  'route',
+  'to',
+])
+
+/** Anything that claims to be a record: one YAML file in the ledger directory. A nested
+ * path or a `.yml` extension is still read so it is reported, never silently skipped. */
+export const inIntentDir = (path: string) =>
+  path.startsWith(`${INTENT_DIR}/`) && /\.ya?ml$/.test(path)
+
+export const recordName = (path: string) => path.slice(INTENT_DIR.length + 1)
+
+export const recordSlug = (event: string) =>
+  event
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+
+/** A ready-to-paste name for a record about this event, stamped now in UTC so the date in
+ * the name and the date in the record are the same day. */
+export const recordPath = (event: string): { path: string; date: string } => {
+  const now = new Date().toISOString()
+  const date = now.slice(0, 10)
+  const stamp = now.slice(11, 19).replace(/:/g, '')
+  return {
+    path: `${INTENT_DIR}/${date}-${stamp}-${recordSlug(event)}.yaml`,
+    date,
+  }
+}
+
+export type RecordParse = { rows: Row[]; problems: string[] }
+
+const recordType = (value: unknown) =>
+  Array.isArray(value) ? 'list' : typeName(value)
+
+/** A record file holds exactly one row. `metrics:` is how one file covers a finding that
+ * names several metrics, and it expands to one row per metric; `metric:` is the single
+ * case. Anything else about the file (name, timestamp, unknown keys) is a problem, and a
+ * file with a problem registers no rows at all. */
+export const parseRecord = (path: string, source: string): RecordParse => {
+  const name = recordName(path)
+  const problems: string[] = []
+  const match = RECORD_NAME.exec(name)
+  if (!match) {
+    problems.push(
+      `record file name ${repr(name)} must be YYYY-MM-DD-HHMMSS-event-slug.yaml ` +
+        'in docs/analytics-intents/, with a UTC date, a UTC time, and the event in ' +
+        'lower-kebab',
+    )
+  } else if (
+    !isoDate(match[1]) ||
+    Number(match[2]) > 23 ||
+    Number(match[3]) > 59 ||
+    Number(match[4]) > 59
+  ) {
+    problems.push(
+      `record file name ${repr(name)} does not start with a real UTC timestamp`,
+    )
+  }
+  let document: unknown
+  try {
+    const documents = loadAll(source)
+    if (documents.length !== 1) {
+      throw new Error(`expected one YAML document, found ${documents.length}`)
+    }
+    document = documents[0]
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    problems.push(
+      `record file ${repr(name)} does not parse: ${message.replace(/\n/g, ' ')}`,
+    )
+    return { rows: [], problems }
+  }
+  if (!document || typeof document !== 'object' || Array.isArray(document)) {
+    problems.push(
+      `record file ${repr(name)} holds a ${recordType(document)}, not one record mapping`,
+    )
+    return { rows: [], problems }
+  }
+  const row = document as Row
+  for (const key of Object.keys(row)) {
+    if (!RECORD_KEYS.has(key)) {
+      problems.push(
+        `record file ${repr(name)} has an unknown key ${repr(key)}; one record holds ` +
+          `${repr([...RECORD_KEYS])}`,
+      )
+    } else if (key !== 'metrics' && typeof row[key] !== 'string') {
+      problems.push(`record file ${repr(name)} must have text in ${key}:`)
+    }
+  }
+  const metrics = row.metrics
+  let list: string[] = []
+  if (metrics !== undefined) {
+    if (row.metric !== undefined) {
+      problems.push(
+        `record file ${repr(name)} has both metric: and metrics:; keep one of them`,
+      )
+    } else if (!Array.isArray(metrics) || !metrics.length) {
+      problems.push(
+        `record file ${repr(name)} has metrics: ${repr(metrics)}; ` +
+          'use a non-empty list of metric names',
+      )
+    } else if (
+      metrics.some((value) => typeof value !== 'string' || !value.trim())
+    ) {
+      problems.push(
+        `record file ${repr(name)} has metrics: ${repr(metrics)}; ` +
+          'every entry must be a metric name',
+      )
+    } else if (new Set(metrics).size !== metrics.length) {
+      problems.push(
+        `record file ${repr(name)} lists a metric twice in metrics: ${repr(metrics)}`,
+      )
+    } else {
+      list = metrics as string[]
+    }
+  }
+  const rowDate = text(row.date)
+  if (match && isoDate(rowDate) && rowDate !== match[1]) {
+    problems.push(
+      `record file ${repr(name)} has date ${repr(rowDate)}, which does not match ` +
+        `the date in its name (${match[1]})`,
+    )
+  }
+  const record = { ...row }
+  delete record.metrics
+  const rows = list.length
+    ? list.map((metric) => ({ ...record, metric }))
+    : [record]
+  problems.push(...new Set(rows.flatMap(intentProblems)))
+  return { rows: problems.length ? [] : rows, problems }
+}
+
+/** The base decides which ledger a change is judged against. With the marker there, a
+ * record file is the only current intent and the rows still in monitored_events.yaml are
+ * frozen history. Without it, the base predates records, so fixtures, historical replays
+ * and the PR that introduces the marker all keep the row behavior they had. A PR cannot
+ * switch back either: deleting the marker is a block of its own.
+ *
+ * The marker can reach the base branch after a PR's merge base was cut. The policy is the
+ * trusted tip of that branch, so a branch that is merely behind main is still judged by
+ * the ledger main has, and cannot clear a block with rows main no longer accepts. */
+export const intentEra = (
+  base: LedgerSnapshot,
+  policy: LedgerPolicy = base,
+): Era => (base.hasMarker || policy.hasMarker ? 'files' : 'legacy')
+
+export const readRecords = (snap: LedgerSnapshot) => {
+  const rows: Row[] = []
+  const problems = new Map<string, string[]>()
+  for (const path of [...snap.intentFiles.keys()].sort()) {
+    const parsed = parseRecord(path, snap.intentFiles.get(path)!)
+    if (parsed.problems.length) problems.set(path, parsed.problems)
+    rows.push(...parsed.rows)
+  }
+  return { rows, problems }
+}
+
+export const intentRows = (snap: LedgerSnapshot, era: Era = 'legacy') =>
+  era === 'files' ? readRecords(snap).rows : rowsOf(snap.watchlist, 'intents')
+
+export const addedIntentRows = (
+  base: LedgerSnapshot,
+  head: LedgerSnapshot,
+  policy: LedgerPolicy = base,
+) => {
+  if (intentEra(base, policy) === 'files') {
+    return [...head.intentFiles.entries()].flatMap(([path, text]) => {
+      const before = base.intentFiles.get(path)
+      if (
+        before === text ||
+        (before !== undefined && !parseRecord(path, before).problems.length)
+      )
+        return []
+      return parseRecord(path, text).rows
+    })
+  }
+  const onBase = new Set(intentRows(base).map(rowKey))
+  return intentRows(head).filter((row) => !onBase.has(rowKey(row)))
+}
+
+/** The record files are append-only after they are registered: the guard's whole answer to
+ * "an old record cannot clear a new change" rests on a file that already existed keeping
+ * the content it had. A deletion, an edit or a rename is therefore a block, and so is
+ * removing the marker that switches the ledger on. Editing a record that was already
+ * broken on the base is allowed: it never registered, so it decided nothing. */
+export const intentFileFindings = (
+  base: LedgerSnapshot,
+  head: LedgerSnapshot,
+  policy: LedgerPolicy = base,
+): Finding[] => {
+  const out: Finding[] = []
+  if (base.hasMarker && !head.hasMarker) {
+    out.push(
+      finding(
+        'intent_ledger_removed',
+        'block',
+        INTENT_MARKER,
+        `${INTENT_MARKER} was deleted, which would switch the intent ledger back to the ` +
+          'frozen rows in monitored_events.yaml.',
+        `Restore ${INTENT_MARKER}. The ledger switch is a one-way door.`,
+      ),
+    )
+  }
+  if (intentEra(base, policy) === 'files') {
+    const historical = new Set(
+      intentRows(base).map((row) => JSON.stringify(row)),
+    )
+    if (intentRows(head).some((row) => !historical.has(JSON.stringify(row)))) {
+      out.push(
+        finding(
+          'legacy_intent_edit',
+          'block',
+          'legacy intents',
+          'The PR added or edited a row in the historical intents list.',
+          'Restore the old row and add a new dated file under docs/analytics-intents/.',
+        ),
+      )
+    }
+  }
+  for (const path of [...base.intentFiles.keys()].sort()) {
+    const before = base.intentFiles.get(path)!
+    if (parseRecord(path, before).problems.length) continue
+    const after = head.intentFiles.get(path)
+    if (after === undefined) {
+      out.push(
+        finding(
+          'intent_file_removed',
+          'block',
+          recordName(path),
+          `${path} was deleted or renamed. A registered intent record is the decision ` +
+            'the change it landed with was judged on.',
+          'Restore the file unchanged. A new decision is a new record file, never an ' +
+            'edit of an old one.',
+        ),
+      )
+    } else if (after !== before) {
+      out.push(
+        finding(
+          'intent_file_edited',
+          'block',
+          recordName(path),
+          `${path} was edited. A record is the decision recorded when it landed, so ` +
+            'rewording it would let an old record answer a new change.',
+          'Restore the file unchanged and add a new record file for the new decision.',
+        ),
+      )
+    }
+  }
+  for (const path of [...head.intentLinks].sort()) {
+    out.push(
+      finding(
+        'intent_file_symlink',
+        'block',
+        recordName(path),
+        `${path} is a symbolic link. Only a real file is a registered record.`,
+        'Commit the record as a regular file under docs/analytics-intents/.',
+      ),
+    )
+  }
+  return out
+}
+
 export const relabelRows = (snap: LedgerSnapshot) =>
   rowsOf(snap.watchlist, 'relabels')
 
@@ -287,9 +572,10 @@ export const applyIntents = (
   head: LedgerSnapshot,
   renames: Renames = new Map(),
   documentedEvents: ReadonlySet<string> = new Set(),
+  policy: LedgerPolicy = base,
 ): Applied => {
-  const onBase = new Set(intentRows(base).map(rowKey))
-  const added = intentRows(head).filter((row) => !onBase.has(rowKey(row)))
+  const era = intentEra(base, policy)
+  const added = addedIntentRows(base, head, policy)
   const remaining: Finding[] = []
   const cleared: Finding[] = []
   const usable: Row[] = []
@@ -316,7 +602,9 @@ export const applyIntents = (
             'block',
             text(row.event),
             problem,
-            'Fix the row in monitored_events.yaml intents:.',
+            era === 'files'
+              ? 'Fix the record file under docs/analytics-intents/.'
+              : 'Fix the row in monitored_events.yaml intents:.',
           ),
         ),
       )
@@ -389,7 +677,9 @@ export const applyIntents = (
         text(row.event),
         'This intent row was added in this change but matches no guard finding, so it ' +
           'clears nothing.',
-        'Delete the row, or make its event and metric match the block it was meant to clear.',
+        era === 'files'
+          ? 'Delete the file, or make its event and metric match the block it was meant to clear.'
+          : 'Delete the row, or make its event and metric match the block it was meant to clear.',
       ),
     )
   })

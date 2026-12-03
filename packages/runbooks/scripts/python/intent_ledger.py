@@ -1,10 +1,4 @@
-"""Read the `intents:` ledger in monitored_events.yaml for scheduled governance (DATA-2884).
-
-The TypeScript guard (scripts/analytics-governance/) requires a row for every event change
-and validates the rows a PR adds; this module only reads what merged. The ledger is an
-inbox: triage writes each row's status into Amplitude Govern through event-metadata, then
-deletes it, so a row older than INBOX_STALE_DAYS has not been synced.
-"""
+"""Read legacy and dated event intent records for scheduled governance (DATA-2884)."""
 
 from __future__ import annotations
 
@@ -15,6 +9,7 @@ from pathlib import Path
 import yaml
 
 WATCHLIST = Path(__file__).resolve().parent / "monitored_events.yaml"
+INTENT_DIR = WATCHLIST.parents[4] / "docs" / "analytics-intents"
 
 # The kinds that say the old activity stopped on purpose. moved and relocated say it still
 # fires elsewhere, so a drop on them is still a drop; added and changed say nothing about
@@ -30,14 +25,26 @@ def _as_date(value: object) -> date | None:
         return None
 
 
-def load_rows(path: Path = WATCHLIST) -> list[dict]:
+def load_rows(path: Path = WATCHLIST, *, intent_dir: Path | None = None) -> list[dict]:
     doc = yaml.safe_load(path.read_text()) or {}
-    rows = doc.get("intents") if isinstance(doc, Mapping) else None
-    return [dict(r) for r in rows or [] if isinstance(r, Mapping) and r.get("event")]
+    if not isinstance(doc, Mapping):
+        return []
+    rows = [dict(r) for r in doc.get("intents") or [] if isinstance(r, Mapping) and r.get("event")]
+    synced = {
+        row.get("file") for row in doc.get("synced_intent_files") or []
+        if isinstance(row, Mapping)
+    }
+    for file in sorted((INTENT_DIR if intent_dir is None else intent_dir).glob("*.yaml")):
+        if file.is_symlink() or not file.is_file():
+            continue
+        record = yaml.safe_load(file.read_text())
+        if isinstance(record, Mapping) and record.get("event"):
+            rows.append({**record, "intent_file": file.name, "synced": file.name in synced})
+    return rows
 
 
 def latest_by_event(rows: Iterable[Mapping]) -> dict[str, dict]:
-    """Each event's newest row; on a date tie the later line wins, as it was appended later."""
+    """Each event's newest intent; dated files are read in timestamp order."""
     out: dict[str, dict] = {}
     for row in rows:
         event = str(row["event"])
@@ -45,7 +52,7 @@ def latest_by_event(rows: Iterable[Mapping]) -> dict[str, dict]:
         row_date, current_date = _as_date(row.get("date")), _as_date((current or {}).get("date"))
         if current is None or (row_date or date.min) >= (current_date or date.min):
             out[event] = dict(row)
-    return out
+    return {event: row for event, row in out.items() if not row.get("synced")}
 
 
 def intended_retirement(row: Mapping | None, gpmeta: Mapping | None) -> dict | None:
@@ -78,12 +85,13 @@ def intended_retirement(row: Mapping | None, gpmeta: Mapping | None) -> dict | N
 
 
 def inbox(rows: Iterable[Mapping], today: date) -> dict:
-    """Rows waiting for triage to sync them to Govern and delete them."""
-    rows = list(rows)
+    """Records waiting for triage to sync them to Govern."""
+    rows = [r for r in rows if not r.get("synced")]
     stale = sorted(
-        (str(r["event"]), str(r.get("intent") or ""), str(r.get("date") or ""))
+        (str(r["event"]), str(r.get("intent") or ""), str(r.get("date") or ""), r.get("intent_file", ""))
         for r in rows
         if (d := _as_date(r.get("date"))) is not None and (today - d).days > INBOX_STALE_DAYS
     )
     return {"waiting": len(rows), "stale": [
-        {"event": e, "intent": k, "date": d} for e, k, d in stale]}
+        {"event": event, "intent": intent, "date": day, **({"intent_file": file} if file else {})}
+        for event, intent, day, file in stale]}

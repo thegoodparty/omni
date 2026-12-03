@@ -465,7 +465,9 @@ locks, and a retry on top of a half-applied run is not idempotent (see
 ### Analytics guard
 
 `Analytics Intent` runs the deterministic TypeScript guard from `main`. It reads the
-PR's Git objects without checking out or running PR code. Missing documentation and
+PR's Git objects without checking out or running PR code. It requires a new
+human-confirmed [intent file](analytics-intents/README.md) for each detected event change
+and retains the existing OKR and dead-listing protections. Missing documentation and
 evaluation errors are failures. The guard puts the result in its job summary and may
 also comment on the PR.
 
