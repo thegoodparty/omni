@@ -190,6 +190,10 @@ def superseded(
             return "no", None
         if tip == sha or github.read(f"compare/{sha}...{tip}")["status"] != "ahead":
             return "no", tip
+    except (ReadError, KeyError, TypeError):
+        return "no", None
+
+    try:
         # A docs-only push or a missed push event might never start a train.
         if verdict(github.workflow_runs(tip, "release.yml")) not in (
             "running",
@@ -199,8 +203,9 @@ def superseded(
         states = [
             verdict(github.workflow_runs(tip, workflow)) for workflow in workflows
         ]
-    except (ReadError, KeyError, TypeError):
-        return "no", None
+    except ReadError as error:
+        print(f"Could not read the newer train or its checks on {tip}: {error}.")
+        return "wait", tip
     if "red" in states:
         return "no", tip
     return ("yes" if all(state == "green" for state in states) else "wait"), tip

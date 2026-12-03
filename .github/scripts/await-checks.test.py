@@ -68,6 +68,10 @@ class AwaitChecksTest(unittest.TestCase):
         self.enterContext(redirect_stdout(self.logs))
 
     def request(self, argv, **kwargs):
+        if argv[:2] == ["gh", "run"]:
+            self.assertEqual(argv[2:], ["cancel", str(RELEASE_ID), "-R", REPO])
+            self.requests.append("cancel")
+            return subprocess.CompletedProcess(argv, 0)
         self.assertEqual(argv[:2], ["gh", "api"])
         endpoint = argv[2].removeprefix(f"repos/{REPO}/")
         self.requests.append(endpoint)
@@ -251,6 +255,52 @@ class AwaitChecksTest(unittest.TestCase):
             {"workflow_runs": [run(41, workflow, head_sha=TIP)]}
         ]
         self.assertEqual(gate.superseded(self.github, SHA, [workflow]), ("yes", TIP))
+
+    def test_retries_unreadable_newer_check_before_cancelling(self):
+        workflow = ABSENT[0]
+        self.fixtures[workflow_runs(workflow)] = [
+            {"workflow_runs": [run(1, workflow, conclusion="failure")]},
+        ]
+        self.fixtures["commits/main"] = {"sha": TIP}
+        self.fixtures[f"compare/{SHA}...{TIP}"] = {"status": "ahead"}
+        newer_train = workflow_runs("release.yml", TIP)
+        newer_check = workflow_runs(workflow, TIP)
+        self.fixtures[newer_train] = "gh: Bad Gateway (HTTP 502)"
+        self.fixtures[newer_check] = "gh: Service Unavailable (HTTP 503)"
+
+        def recover(seconds):
+            if self.fixtures[newer_train] == "gh: Bad Gateway (HTTP 502)":
+                self.assertEqual(seconds, 30)
+                self.fixtures[newer_train] = [
+                    {
+                        "workflow_runs": [
+                            run(
+                                40,
+                                "release.yml",
+                                head_sha=TIP,
+                                status="queued",
+                                conclusion=None,
+                            ),
+                        ]
+                    }
+                ]
+            elif self.fixtures[newer_check] == "gh: Service Unavailable (HTTP 503)":
+                self.assertEqual(seconds, 30)
+                self.fixtures[newer_check] = [
+                    {"workflow_runs": [run(41, workflow, head_sha=TIP)]}
+                ]
+            else:
+                self.assertEqual(seconds, 120)
+
+        with patch.object(gate.time, "sleep", side_effect=recover) as sleep:
+            self.assertEqual(
+                gate.wait_for_checks(self.github, SHA, "push", RELEASE_ID), 1
+            )
+        self.assertEqual(sleep.call_count, 3)
+        self.assertEqual(self.requests.count("cancel"), 1)
+        self.assertNotIn("Dev checks failed", self.logs.getvalue())
+        self.assertIn("HTTP 502", self.logs.getvalue())
+        self.assertIn("HTTP 503", self.logs.getvalue())
 
 
 if __name__ == "__main__":
