@@ -8,7 +8,7 @@ import {
   it,
   vi,
 } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { format } from 'date-fns'
 import { http, HttpResponse } from 'msw'
@@ -555,6 +555,48 @@ describe('EmailFlow', () => {
     unmount()
 
     await waitFor(() => expect(saves).toHaveLength(2))
+  })
+
+  it('saves one at a time, so a save on leaving never lands after a later one', async () => {
+    const saves = mockApi()
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    render(<EmailFlow open onClose={onClose} />)
+
+    await pickAudience(user)
+    await writeLetter(user)
+    await user.click(screen.getByRole('button', { name: /^Continue/ }))
+    await screen.findByRole('heading', {
+      level: 3,
+      name: 'How should it look?',
+    })
+    await waitFor(() => expect(saves).toHaveLength(1))
+    let release: (() => void) | null = null
+    api.mock('POST /v1/outreach/email', async ({ body }) => {
+      saves.push(body)
+      await new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return { status: 200, data: { ...draft } }
+    })
+    await user.click(screen.getByRole('radio', { name: 'Long update' }))
+    const visibility = vi
+      .spyOn(document, 'visibilityState', 'get')
+      .mockReturnValue('hidden')
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    visibility.mockRestore()
+    await waitFor(() => expect(saves).toHaveLength(2))
+    await user.click(screen.getByRole('radio', { name: 'Short' }))
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(saves).toHaveLength(2)
+    act(() => release?.())
+    await waitFor(() => expect(saves).toHaveLength(3))
+    act(() => release?.())
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
   })
 
   it('closes a saved, unchanged draft without asking', async () => {

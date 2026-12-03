@@ -354,10 +354,21 @@ export const EmailFlow = ({
     })
   }
 
+  // One write at a time: a save on leaving the page can still be in flight
+  // when Continue saves, and the older one must not land last.
+  const saveQueue = useRef<Promise<boolean>>(Promise.resolve(true))
   // `list` is for a list just picked, before the selection has rendered.
-  const save = async (
+  const save = (
     date: string | undefined,
     list: number | null = listId,
+  ): Promise<boolean> => {
+    const next = saveQueue.current.then(() => write(date, list))
+    saveQueue.current = next
+    return next
+  }
+  const write = async (
+    date: string | undefined,
+    list: number | null,
   ): Promise<boolean> => {
     setBusy(true)
     setError(null)
@@ -543,7 +554,8 @@ export const EmailFlow = ({
     write: {
       label: backToReview ? 'Back to review' : 'Continue',
       onClick: () => void next(),
-      ...(letter ? { loading: busy, disabled: writeDrafting } : {}),
+      loading: busy,
+      ...(letter ? { disabled: writeDrafting } : {}),
     },
     look: {
       label: 'Continue',
