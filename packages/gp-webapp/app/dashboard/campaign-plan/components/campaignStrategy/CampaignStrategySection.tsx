@@ -125,7 +125,7 @@ const CampaignStrategySection = ({
       phase.groups.flatMap((group) => group.tasks),
     )
     trackEvent(EVENTS.Dashboard.CampaignPlan.CampaignTrackerViewed, {
-      approvalRolloutTest: true,
+      approvalRolloutTest: false,
       taskCount: rendered.length,
       tasksCompleted: rendered.filter((task) => task.completed).length,
       activePhase:
