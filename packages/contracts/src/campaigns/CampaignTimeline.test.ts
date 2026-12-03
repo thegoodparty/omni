@@ -95,6 +95,44 @@ describe('trackerTimelineStart', () => {
     ).toEqual(new Date('2026-01-05'))
   })
 
+  // A candidate's own date moving the start dragged ~20 other tasks with it
+  // (QA on #4154): the start stays where the plan put it.
+  it('ignores a date the candidate picked', () => {
+    const rows = [
+      { title: 'Get your EIN', date: '2026-01-05', isDefaultTask: true },
+      { title: 'Design materials', date: '2026-01-05', isDefaultTask: true },
+    ]
+    expect(
+      trackerTimelineStart([
+        {
+          ...rows[0]!,
+          date: '2026-01-02',
+          rescheduledAt: '2026-01-01T00:00:00.000Z',
+        },
+        rows[1]!,
+      ]),
+    ).toEqual(new Date('2026-01-05'))
+    expect(
+      trackerTimelineStart([
+        rows[0]!,
+        { ...rows[1]!, date: '2026-01-02', skipReason: 'later' },
+      ]),
+    ).toEqual(new Date('2026-01-05'))
+  })
+
+  it('falls back to every default row when all were moved', () => {
+    expect(
+      trackerTimelineStart([
+        {
+          title: 'Get your EIN',
+          date: '2026-01-02',
+          isDefaultTask: true,
+          rescheduledAt: '2026-01-01T00:00:00.000Z',
+        },
+      ]),
+    ).toEqual(new Date('2026-01-02'))
+  })
+
   it('has no start without default rows', () => {
     expect(
       trackerTimelineStart([

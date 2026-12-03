@@ -13,6 +13,7 @@ import {
   ContactStatusField,
   ManagedCivicPanelStatus,
   OutreachFunding,
+  OutreachHandoffHandler,
   OutreachHandoffStatus,
   OutreachStatus,
   OutreachType,
@@ -39,6 +40,9 @@ import type { JobRun, ScheduleData } from '@/jobs/jobs.registry'
 import { ManagedWaveFundingService } from '@/managedWaveFunding/managedWaveFunding.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import {
+  agentSendSlotOn,
+  managedStartDate,
+  managedStartIsLater,
   nextAgentSendSlot,
   nextManagedSendDate,
   OutreachServeSmsCreateService,
@@ -49,6 +53,7 @@ import { isUniqueConstraintError } from '@/prisma/util/prismaErrors.util'
 import { SERVE_CITIZEN_PANELS_FLAG } from '@/shared/util/serveCitizenPanelsFlag.util'
 import { SERVE_PANEL_WAVE_AGENT_FLAG } from '@/shared/util/servePanelWaveAgentFlag.util'
 import { resolveSendWindowTimeZone } from '@/shared/util/sendWindowTimeZone.util'
+import { isInternalUser } from '@/users/util/users.util'
 import { SlackService } from '@/vendors/slack/services/slack.service'
 import {
   CIVIC_PANEL_MILESTONES,
@@ -96,6 +101,16 @@ const MILESTONE_ROW: Record<ContractMilestone, CivicPanelMilestone> = {
   full: CivicPanelMilestone.full,
 }
 
+const AGENT_VARIANT_ROUTES: Record<
+  string,
+  { handler: AgentPlan['handler']; mode: AgentPlan['mode'] } | undefined
+> = {
+  shadow: { handler: 'agent', mode: 'shadow' },
+  auto: { handler: 'agent', mode: 'auto' },
+  api_shadow: { handler: 'api', mode: 'shadow' },
+  api_auto: { handler: 'api', mode: 'auto' },
+}
+
 const SEND_SELECT = {
   status: true,
   fundedBy: true,
@@ -110,30 +125,30 @@ type Enrollment = {
   inviteMessage: string
   goalMembers: number
   approvedByUserId: number | null
+  firstSendDate: string | null
 }
+
+// A wave's send date when it goes out by hand: the official's chosen first
+// day while it is still ahead, else the two-day lead.
+const manualSendDate = (enrollment: Enrollment, now: Date): string =>
+  managedStartDate(enrollment.firstSendDate, now) ?? nextManagedSendDate(now)
 
 // How an agent-handled wave goes out: the next 11am local slot, weekends
 // allowed. Resolved once per send step from the approving official's flag.
 type AgentPlan = {
+  handler: 'agent' | 'api'
   mode: 'shadow' | 'auto'
   timeZone: string
   sendAt: Date
   scheduledLocalDate: string
 }
 
-const isAwaitingAgent = (
-  outreach: {
-    status: OutreachStatus | null
-    textHandoff: { status: OutreachHandoffStatus } | null
-  } | null,
+// A wave nobody can date yet has no hand-off row, so this is delivery not
+// having made the send's hand-off: its replies arriving would be the close.
+const isAwaitingDelivery = (
+  outreach: { status: OutreachStatus | null } | null,
 ): boolean => {
   if (outreach === null) return false
-  // An agent wave has no reply window: its replies arriving is the close.
-  if (outreach.textHandoff !== null) {
-    return (
-      outreach.textHandoff.status !== OutreachHandoffStatus.replies_submitted
-    )
-  }
   return (
     outreach.status === OutreachStatus.pending ||
     outreach.status === OutreachStatus.in_progress
@@ -186,8 +201,12 @@ export class ManagedPanelWaveJobService extends createPrismaBase(
     ) {
       return
     }
+    // A test org's panel is Test mode's made-up one: never drawn or texted.
     const panels = await this.model.findMany({
-      where: { status: { not: ManagedCivicPanelStatus.stopped } },
+      where: {
+        status: { not: ManagedCivicPanelStatus.stopped },
+        organization: { testModeCreatedAt: null },
+      },
       select: { id: true },
     })
     await this.jobs.sendMany(
@@ -302,6 +321,7 @@ export class ManagedPanelWaveJobService extends createPrismaBase(
         inviteMessage: true,
         goalMembers: true,
         approvedByUserId: true,
+        firstSendDate: true,
       },
     })
     if (enrollment?.status !== ManagedCivicPanelStatus.building) return 'held'
@@ -329,37 +349,43 @@ export class ManagedPanelWaveJobService extends createPrismaBase(
         stallAlertedAt: true,
         voterFileFilterId: true,
         outreach: {
-          select: { status: true, textHandoff: { select: { status: true } } },
+          select: {
+            status: true,
+            textHandoff: { select: { status: true, sendAt: true } },
+          },
         },
       },
     })
     if (open && open.sentAt === null) return this.send(enrollment, open.id, now)
     if (open) {
-      if (open.replyWindowEndsAt !== null && open.replyWindowEndsAt > now) {
-        return 'waiting'
-      }
-      // An agent wave has no window until the agent reports its real send. A
-      // manual wave always gets one when it is marked sent, so a null window
-      // is the agent's: its hand-off row exists, or delivery has not made it
-      // yet.
-      if (open.replyWindowEndsAt === null && isAwaitingAgent(open.outreach)) {
+      // An agent wave's window is its hand-off's planned send until the swarm
+      // reports the real one with its export, so a wave the agent never sent,
+      // or gave up on, still reaches the stall alert and the backstop instead
+      // of holding the panel open for good.
+      const windowEndsAt =
+        open.replyWindowEndsAt ??
+        (open.outreach?.textHandoff
+          ? addHours(open.outreach.textHandoff.sendAt, MANAGED_WAVE_REPLY_HOURS)
+          : null)
+      if (windowEndsAt !== null && windowEndsAt > now) return 'waiting'
+      // A window nobody can date yet is delivery not having made the hand-off,
+      // or an agent wave not claimed: the agent's report is still the only end.
+      if (windowEndsAt === null && isAwaitingDelivery(open.outreach)) {
         return 'waiting'
       }
       const awaitingUpload =
-        open.replyWindowEndsAt !== null &&
-        open.outreach?.textHandoff === null &&
+        windowEndsAt !== null &&
+        open.outreach?.textHandoff?.status !==
+          OutreachHandoffStatus.replies_submitted &&
         open.repliesUploadedAt === null
       if (
         awaitingUpload &&
-        open.replyWindowEndsAt !== null &&
-        addDays(open.replyWindowEndsAt, MANAGED_WAVE_UPLOAD_WAIT_DAYS) > now
+        addDays(windowEndsAt, MANAGED_WAVE_UPLOAD_WAIT_DAYS) > now
       ) {
-        if (
-          addDays(open.replyWindowEndsAt, MANAGED_WAVE_STALL_ALERT_DAYS) <= now
-        ) {
+        if (addDays(windowEndsAt, MANAGED_WAVE_STALL_ALERT_DAYS) <= now) {
           await this.alertStalled(
             enrollment.organizationSlug,
-            { ...open, replyWindowEndsAt: open.replyWindowEndsAt },
+            { ...open, replyWindowEndsAt: windowEndsAt },
             now,
           )
         }
@@ -383,6 +409,7 @@ export class ManagedPanelWaveJobService extends createPrismaBase(
       await this.close(enrollment.organizationSlug, open, now)
     }
 
+    if (managedStartIsLater(enrollment.firstSendDate, now)) return 'waiting'
     const members = await this.memberIds(enrollment.organizationSlug)
     if (members.length >= enrollment.goalMembers) {
       return this.finish(enrollment.id, ManagedCivicPanelStatus.ready, now)
@@ -435,23 +462,30 @@ export class ManagedPanelWaveJobService extends createPrismaBase(
     // post never loses its "agent is handling this" note while the row exists.
     const row = await this.client.outreachTextHandoff.findFirst({
       where: { outreach: { managedPanelWaveId: waveId } },
-      select: { mode: true, sendAt: true, timeZone: true },
+      select: { handler: true, mode: true, sendAt: true, timeZone: true },
     })
     const agentHandled = row !== null || (!handedOff && agent !== null)
     if (!handedOff) {
       if (outreach.status === OutreachStatus.pending_payment) {
         await this.refreshDraft(enrollment, waveId, now, agent)
       }
+      // handler is only sent for api: the previous release's strict
+      // outreachTextSend schema rejects the key, and a rolling deploy can hand
+      // a newly queued agent send to an old worker.
       const claim = await this.funding.claimFree(
         waveId,
         row
           ? {
+              ...(row.handler === OutreachHandoffHandler.api
+                ? { handler: 'api' as const }
+                : {}),
               mode: row.mode === 'auto' ? 'auto' : 'shadow',
               sendAt: row.sendAt,
               timeZone: row.timeZone,
             }
           : agent
             ? {
+                ...(agent.handler === 'api' ? { handler: 'api' as const } : {}),
                 mode: agent.mode,
                 sendAt: agent.sendAt,
                 timeZone: agent.timeZone,
@@ -469,7 +503,7 @@ export class ManagedPanelWaveJobService extends createPrismaBase(
     const sendDate =
       sent.scheduledLocalDate ??
       agent?.scheduledLocalDate ??
-      nextManagedSendDate(now)
+      manualSendDate(enrollment, now)
     const { count } = await this.client.managedPanelWave.updateMany({
       where: { id: waveId, sentAt: null },
       data: {
@@ -514,7 +548,9 @@ export class ManagedPanelWaveJobService extends createPrismaBase(
   }
 
   // Null unless the approving official's `serve-panel-wave-agent` flag
-  // assigns shadow or auto; any other variant, or none, is off.
+  // assigns shadow, auto, api_shadow or api_auto; any other variant, or none,
+  // is off. The variant alone decides the handler. api_auto only sends for
+  // real in prod, and a GoodParty-owned org never takes the api path.
   private async agentPlan(
     enrollment: Enrollment,
     now: Date,
@@ -524,9 +560,48 @@ export class ManagedPanelWaveJobService extends createPrismaBase(
       user: enrollment.approvedByUserId,
       feature: SERVE_PANEL_WAVE_AGENT_FLAG,
     })
-    if (variant !== 'shadow' && variant !== 'auto') return null
+    const route = AGENT_VARIANT_ROUTES[variant ?? '']
+    if (!route) return null
+    // Nothing advances an api row until the Scale to Win sweep ships, so an
+    // api variant assigned before then would strand the wave unclosed.
+    if (
+      route.handler === 'api' &&
+      process.env.S2W_PANEL_WAVE_API_ENABLED !== 'true'
+    ) {
+      return null
+    }
+    if (
+      route.handler === 'api' &&
+      (await this.isInternalOwner(enrollment.organizationSlug))
+    ) {
+      return null
+    }
     const timeZone = await this.sendTimeZone(enrollment.organizationSlug)
-    return { mode: variant, timeZone, ...nextAgentSendSlot(now, timeZone) }
+    const start = managedStartDate(enrollment.firstSendDate, now)
+    const mode =
+      route.handler === 'api' &&
+      route.mode === 'auto' &&
+      process.env.OTEL_SERVICE_ENVIRONMENT !== 'prod'
+        ? 'shadow'
+        : route.mode
+    return {
+      handler: route.handler,
+      mode,
+      timeZone,
+      ...(start
+        ? agentSendSlotOn(start, now, timeZone)
+        : nextAgentSendSlot(now, timeZone)),
+    }
+  }
+
+  private async isInternalOwner(organizationSlug: string): Promise<boolean> {
+    const organization = await this.client.organization.findUnique({
+      where: { slug: organizationSlug },
+      select: { owner: { select: { email: true } } },
+    })
+    return organization
+      ? isInternalUser({ email: organization.owner.email })
+      : false
   }
 
   private async sendTimeZone(organizationSlug: string): Promise<string> {
@@ -546,7 +621,7 @@ export class ManagedPanelWaveJobService extends createPrismaBase(
   ): Promise<WaveSend | null> {
     assertManagedPanelInvite(enrollment.inviteMessage)
     const scheduledLocalDate =
-      agent?.scheduledLocalDate ?? nextManagedSendDate(now)
+      agent?.scheduledLocalDate ?? manualSendDate(enrollment, now)
     const wave = await this.client.managedPanelWave.findUniqueOrThrow({
       where: { id: waveId },
       select: {
@@ -609,7 +684,7 @@ export class ManagedPanelWaveJobService extends createPrismaBase(
   ): Promise<void> {
     assertManagedPanelInvite(enrollment.inviteMessage)
     const scheduledLocalDate =
-      agent?.scheduledLocalDate ?? nextManagedSendDate(now)
+      agent?.scheduledLocalDate ?? manualSendDate(enrollment, now)
     await this.client.outreach.updateMany({
       where: {
         managedPanelWaveId: waveId,

@@ -13,10 +13,16 @@ export const dynamic = 'force-dynamic'
 export default async function Page({
   searchParams,
 }: {
-  searchParams: Promise<{ draft?: string | string[] }>
+  searchParams: Promise<{
+    draft?: string | string[]
+    duplicate?: string | string[]
+  }>
 }): Promise<React.JSX.Element> {
   await candidateAccess()
-  const { draft } = await searchParams
+  const { draft, duplicate } = await searchParams
   const draftId = parsePositiveListId(Array.isArray(draft) ? draft[0] : draft)
-  return <EmailFlowPage draftId={draftId} />
+  const duplicateId = parsePositiveListId(
+    Array.isArray(duplicate) ? duplicate[0] : duplicate,
+  )
+  return <EmailFlowPage draftId={draftId} duplicateId={duplicateId} />
 }

@@ -262,7 +262,7 @@ describe('BallotRaces', () => {
 
     await waitFor(() => {
       expect(mockErrorSnackbar).toHaveBeenCalledWith(
-        'Could not load race details. Please try again.',
+        'Could not load office details. Please try again.',
       )
     })
 

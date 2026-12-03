@@ -147,7 +147,7 @@ export const keyed = { voter: 'Someone you represent' }`,
       ).toEqual(['campaign', 'campaign', 'campaign', 'campaign'])
     })
 
-    it('allows the outreach-campaign sense', () => {
+    it('still lets the older outreach-campaign sense through', () => {
       expect(
         words(
           SERVE_FILE,

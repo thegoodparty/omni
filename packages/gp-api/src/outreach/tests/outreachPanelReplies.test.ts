@@ -273,6 +273,61 @@ describe('panelRepliesUploaded', () => {
     })
   })
 
+  describe('for a wave the Scale to Win sweep built', () => {
+    beforeEach(() => seed(OutreachHandoffHandler.api))
+
+    it('closes a wave whose send the sweep recorded without moving its window', async () => {
+      const recorded = new Date('2026-11-04T23:55:00Z')
+      await service.prisma.managedPanelWave.update({
+        where: { id: waveId },
+        data: { replyWindowEndsAt: recorded },
+      })
+      getFile.mockResolvedValue(exportCsv())
+
+      expect(await receive(uploaded(`agent-replies/${outreachId}.csv`))).toBe(
+        true,
+      )
+
+      expect(await replyCount()).toBe(1)
+      expect((await wave()).replyWindowEndsAt).toEqual(recorded)
+      const row = await handoff()
+      expect(row.status).toBe(OutreachHandoffStatus.replies_submitted)
+      expect(row.repliesSubmittedAt).not.toBeNull()
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(waveSentEvents()).toHaveLength(0)
+    })
+
+    it('dates the window and records Wave Sent as api when the sweep never saw the send', async () => {
+      await service.prisma.outreachTextHandoff.update({
+        where: { outreachId },
+        data: {
+          loadedCount: 2,
+          loadSkips: {
+            nInvalid: 1,
+            nDuplicates: 0,
+            nOptOuts: 2,
+            nNotSubscribed: 0,
+            nLandlines: 0,
+            nFilteredOut: 0,
+          },
+        },
+      })
+      getFile.mockResolvedValue(exportCsv())
+
+      await receive(uploaded(`agent-replies/${outreachId}.csv`))
+
+      expect((await wave()).replyWindowEndsAt).toEqual(
+        new Date('2026-11-06T23:50:00Z'),
+      )
+      await vi.waitFor(() => expect(waveSentEvents()).toHaveLength(1))
+      expect(waveSentEvents()[0]?.[2]).toMatchObject({
+        handoff: 'api',
+        loadedCount: 2,
+        removedCount: 3,
+      })
+    })
+  })
+
   it('acks an outreach the agent does not handle without writing', async () => {
     await seed(OutreachHandoffHandler.manual)
     getFile.mockResolvedValue(exportCsv())

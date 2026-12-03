@@ -29,6 +29,7 @@ export const CampaignTrackerTaskResponseSchema = z.object({
   skipReason: TrackerTaskSkipReasonSchema.nullable(),
   skippedAt: zCoerceDate().nullable(),
   snoozedUntil: zCoerceDate().nullable(),
+  rescheduledAt: zCoerceDate().nullable(),
   campaignId: z.number().int(),
   updateHistoryId: z.number().int().nullable(),
 })

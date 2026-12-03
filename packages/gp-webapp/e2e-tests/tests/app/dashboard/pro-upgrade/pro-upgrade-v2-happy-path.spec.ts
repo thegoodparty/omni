@@ -1,18 +1,16 @@
 import { addDays, addYears, format } from 'date-fns'
-import { expect, test } from 'src/fixtures/test'
+import { expect, type Page, test } from 'src/fixtures/test'
 import {
   blockSlowScripts,
   NavigationHelper,
 } from 'src/helpers/navigation.helper'
 import { authenticateTestUser } from 'tests/utils/api-registration'
-import { eventually } from 'tests/utils/eventually'
 import { waitForDashboardReady } from 'src/helpers/dashboard'
-import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
 import { uniqueEin } from 'src/helpers/pro-upgrade.helper'
 import { deliverStripeEvent } from 'src/helpers/vendor-mocks.helper'
-import { withGatewayRetry } from 'tests/utils/headless-user'
+import { withGatewayRetry } from '@goodparty_org/test-users'
 
-// Purchase-only (outreach-pro-gating-v2) happy path: a filed candidate walks
+// Pro upgrade happy path: a filed candidate walks
 // guidance → status → EIN → the filing-details form (campaign verification's
 // own form, asked before payment) → an embedded Stripe subscription → the
 // success screen's submitted confirmation. The filing record must exist
@@ -20,30 +18,18 @@ import { withGatewayRetry } from 'tests/utils/headless-user'
 // the mechanism that replaced the post-payment campaign-verification handoff
 // candidates never came back for.
 //
-// The `checkout.session.completed` event is delivered in-process via
-// deliverStripeEvent (the real paymentEventsService handler), so no inbound
-// webhook from Stripe is needed. Side effects match
-// pro-upgrade-happy-path.spec.ts (test-mode subscription left in place; the
-// @test.goodparty.org user is swept by gp-api's deleteTestUsers).
+// The preview spec delivers the paid invoice in-process; the dev spec waits
+// for Stripe itself. Both leave a test-mode subscription in place; the
+// @test.goodparty.org user is swept by gp-api's deleteTestUsers.
 
 type CampaignProState = { isPro?: boolean }
 type TcrComplianceMine = { status?: string | null }
-
-// The purchase-only step set only renders while outreach-pro-gating-v2 is on —
-// pinned so the suite reads the same whatever the flag's live rollout is.
-test.beforeEach(async ({ page }) => {
-  await setFlagOverrides(page, { 'outreach-pro-gating-v2': 'on' })
-})
 
 test.beforeEach(async ({ page }) => {
   await blockSlowScripts(page)
 })
 
-test('filed candidate submits filing details before payment and lands on the submitted confirmation', async ({
-  page,
-}) => {
-  // deliverStripeEvent delivers the webhook in-process, so the isPro flip is
-  // near-instant.
+const verifyProCheckout = async (page: Page, inbound: boolean) => {
   test.setTimeout(8 * 60 * 1000)
 
   // Isolated: mutates account-level state (campaign → Pro).
@@ -52,13 +38,13 @@ test('filed candidate submits filing details before payment and lands on the sub
   // Move the election out of the 19-day texting cutoff so the "About 1 to 2
   // weeks" PIN-timing row (GuidanceStep.tsx:143-146 filters it when
   // smsCompliance='closed') renders regardless of the live Cheyenne election
-  // day. Same guard applied to pro-upgrade-v2-entry/resume in e7bd8a6c; the
+  // day. Same guard as pro-upgrade-v2-entry/resume; the
   // closed path stays covered by pro-upgrade-v2-cutoff.spec.ts.
   await client.put('/v1/campaigns/mine', {
     details: { electionDate: format(addDays(new Date(), 90), 'yyyy-MM-dd') },
   })
 
-  // 1. Entry — purchase-only always opens on the guidance overview.
+  // 1. Entry — the wizard always opens on the guidance overview.
   await page.goto('/dashboard/pro-upgrade')
   await NavigationHelper.dismissOverlays(page)
   await page.waitForURL(/\/dashboard\/pro-upgrade\/guidance/, {
@@ -73,7 +59,7 @@ test('filed candidate submits filing details before payment and lands on the sub
   await expect(page.getByText('About 1 to 2 weeks')).toBeVisible()
   await page.getByRole('button', { name: 'Continue' }).click()
 
-  // 2. Filing status — the purchase-only cards are a selection confirmed by
+  // 2. Filing status — the cards are a selection confirmed by
   // Continue (held until one is picked).
   await page.waitForURL(/\/dashboard\/pro-upgrade\/status/)
   await page
@@ -229,17 +215,17 @@ test('filed candidate submits filing details before payment and lands on the sub
   await completeButton.scrollIntoViewIfNeeded()
   await completeButton.click()
 
-  // Deliver checkout.session.completed in-process: the real handler flips
-  // isPro and runs the deferred compliance kickoff, no Stripe inbound needed.
-  // On dev Stripe's own webhook can land at the same moment, and the handler
-  // is idempotent, so a transient write conflict (503) is safe to retry.
+  // Previews have no target registered in Stripe. The dev smoke test makes
+  // no fixture call, so only an actual webhook can activate its subscription.
   await page.waitForURL(/\/dashboard\/pro-upgrade\/success/, {
     timeout: 60_000,
   })
   expect(sessionId).toBeTruthy()
-  await withGatewayRetry('POST stripe/events', () =>
-    deliverStripeEvent(client, sessionId!),
-  )
+  if (!inbound) {
+    await withGatewayRetry('POST stripe/events', () =>
+      deliverStripeEvent(client, sessionId!),
+    )
+  }
 
   // 6. Success — the submitted confirmation, never the Start-verification
   // handoff: the filing is already on record.
@@ -257,19 +243,11 @@ test('filed candidate submits filing details before payment and lands on the sub
 
   // THE mechanism under test, half two: the webhook flips isPro server-side
   // and carries the deferred compliance kickoff with it.
-  await eventually(
-    {
-      that: 'the campaign isPro flips server-side via deliverStripeEvent',
-      minTimeout: 500,
-      maxTimeout: 2_000,
-      retries: 5,
-    },
-    async () => {
-      const res = await client.get<CampaignProState>('/v1/campaigns/mine')
-      expect(res.status).toBe(200)
-      expect(res.data.isPro).toBe(true)
-    },
-  )
+  await expect(async () => {
+    const res = await client.get<CampaignProState>('/v1/campaigns/mine')
+    expect(res.status).toBe(200)
+    expect(res.data.isPro).toBe(true)
+  }).toPass({ timeout: 60_000, intervals: [500, 1_000, 2_000, 5_000] })
 
   // The single centered Done exits to the dashboard once Pro lands.
   const doneButton = page.getByRole('button', { name: 'Done' })
@@ -290,4 +268,19 @@ test('filed candidate submits filing details before payment and lands on the sub
   await expect(
     page.getByText('Verify your campaign to send texts.'),
   ).toHaveCount(0)
+}
+
+test('filed candidate submits filing details before payment and lands on the submitted confirmation', async ({
+  page,
+}) => verifyProCheckout(page, false))
+
+test('real Stripe paid invoice grants Pro after checkout @dev-only', async ({
+  page,
+  baseURL,
+}) => {
+  test.skip(
+    !baseURL || new URL(baseURL).hostname !== 'dev.goodparty.org',
+    'Requires the Stripe test-mode webhook for dev',
+  )
+  await verifyProCheckout(page, true)
 })

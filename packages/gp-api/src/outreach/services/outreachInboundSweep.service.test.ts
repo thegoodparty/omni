@@ -21,14 +21,17 @@ import {
   PeerlyReportDateWindow,
   PeerlyReportRequestOptions,
 } from '@/vendors/peerly/services/peerlyJobResults.service'
+import { PeerlyP2pJobService } from '@/vendors/peerly/services/peerlyP2pJob.service'
 import {
   Campaign,
   OutreachType,
   PollIndividualMessageSender,
 } from '../../generated/prisma'
 import {
+  DELIVERY_STATS_INTERVAL_HOURS,
   INBOUND_SWEEP_AGED_HOUR_INTERVAL,
   INBOUND_SWEEP_FRESH_WINDOW_DAYS,
+  OPT_OUT_FINAL_READ_DAYS,
   OPT_OUT_RECONCILE_BUDGET_MS,
   OPT_OUT_RECONCILE_CONCURRENCY,
   OPT_OUT_RECONCILE_INTERVAL_HOURS,
@@ -52,6 +55,22 @@ const fetchQuestionResponseRows =
       window: PeerlyReportDateWindow,
       request?: PeerlyReportRequestOptions,
     ) => Promise<PeerlyQuestionResponsesCsvRow[]>
+  >()
+
+const DETAILED_STATS = {
+  sentTotal: 3,
+  receivedTotal: 1,
+  delivered: 2,
+  deliveryFailed: 1,
+  deliveryUnconfirmed: 0,
+  totalCost: 0.1,
+}
+const getJobDetailedStats =
+  vi.fn<
+    (
+      jobId: string,
+      range: { startDate: string; endDate: string },
+    ) => Promise<typeof DETAILED_STATS>
   >()
 
 const JOB_ID = 'peerly-job-1'
@@ -234,6 +253,11 @@ beforeEach(async () => {
   vi.spyOn(resultsService, 'fetchQuestionResponseRows').mockImplementation(
     fetchQuestionResponseRows,
   )
+  getJobDetailedStats.mockReset().mockResolvedValue(DETAILED_STATS)
+  vi.spyOn(
+    service.app.get(PeerlyP2pJobService),
+    'getJobDetailedStats',
+  ).mockImplementation(getJobDetailedStats)
 
   sweepService = service.app.get(OutreachInboundSweepService)
 
@@ -291,6 +315,84 @@ describe('outreachInboundSweep', () => {
       expect(row.optedOutAt).toBeNull()
       expect(row.sourceEventId).toBeNull()
     }
+  })
+
+  it("copies the job's delivery receipts at most every few hours", async () => {
+    const outreach = await createSweepableOutreach()
+    // Each read gets a job id of its own, so the console's per-job stats
+    // cache can never be what holds a second read back: only the readAt
+    // interval can.
+    const pointAt = (projectId: string) =>
+      service.prisma.outreach.update({
+        where: { id: outreach.id },
+        data: { projectId },
+      })
+    await pointAt('peerly-job-receipts-1')
+
+    await service.jobs.runSchedule('outreachInboundSweep')
+
+    expect(getJobDetailedStats).toHaveBeenCalledTimes(1)
+    expect(getJobDetailedStats).toHaveBeenCalledWith(
+      'peerly-job-receipts-1',
+      expect.objectContaining({ startDate: expect.any(String) }),
+    )
+    const findDelivery = () =>
+      service.prisma.outreachSmsDelivery.findUnique({
+        where: { outreachId: outreach.id },
+      })
+    expect(await findDelivery()).toMatchObject({
+      delivered: 2,
+      failed: 1,
+      unconfirmed: 0,
+    })
+
+    await pointAt('peerly-job-receipts-2')
+    await service.jobs.runSchedule('outreachInboundSweep')
+    expect(getJobDetailedStats).toHaveBeenCalledTimes(1)
+
+    await service.prisma.outreachSmsDelivery.update({
+      where: { outreachId: outreach.id },
+      data: {
+        readAt: subHours(new Date(), DELIVERY_STATS_INTERVAL_HOURS + 1),
+      },
+    })
+    getJobDetailedStats.mockResolvedValue({
+      ...DETAILED_STATS,
+      delivered: 5,
+      deliveryFailed: 4,
+      deliveryUnconfirmed: 1,
+    })
+    await pointAt('peerly-job-receipts-3')
+    await service.jobs.runSchedule('outreachInboundSweep')
+
+    expect(getJobDetailedStats).toHaveBeenCalledTimes(2)
+    expect(await findDelivery()).toMatchObject({
+      delivered: 5,
+      failed: 4,
+      unconfirmed: 1,
+    })
+  })
+
+  it('keeps the replies when the stats read fails', async () => {
+    const outreach = await createSweepableOutreach()
+    // Its own job id: the stats read is the console's, cached per job for
+    // the app's life, so a job an earlier test read would answer from there.
+    await service.prisma.outreach.update({
+      where: { id: outreach.id },
+      data: { projectId: 'peerly-job-stats-down' },
+    })
+    getJobDetailedStats.mockRejectedValue(new Error('peerly down'))
+    fetchInboundCdrRows.mockResolvedValue([replyRow('13035550101')])
+
+    await service.jobs.runSchedule('outreachInboundSweep')
+
+    const person1 = await findInteraction(outreach.id, 'person-1')
+    expect(person1.respondedAt).not.toBeNull()
+    expect(
+      await service.prisma.outreachSmsDelivery.findUnique({
+        where: { outreachId: outreach.id },
+      }),
+    ).toBeNull()
   })
 
   it('records an opt-out for a revocation phrase with no stop keyword on its own', async () => {
@@ -860,6 +962,26 @@ describe('outreachOptOutReconcile', () => {
     }
   })
 
+  it('applies only a flag that plainly means yes, and pages on one it does not know', async () => {
+    const outreach = await createSweepableOutreach()
+    fetchQuestionResponseRows.mockResolvedValue([
+      optOutRow('3035550101', 'True'),
+      optOutRow('3035550102', 'None'),
+    ])
+
+    const { deadLetters } = await service.jobs.runSchedule(
+      'outreachOptOutReconcile',
+      { allowDeadLetters: true },
+    )
+
+    expect(deadLetters).toHaveLength(1)
+    expect(fetchQuestionResponseRows).toHaveBeenCalledTimes(1)
+    const person1 = await findInteraction(outreach.id, 'person-1')
+    expect(person1.optedOutAt).not.toBeNull()
+    const person2 = await findInteraction(outreach.id, 'person-2')
+    expect(person2.optedOutAt).toBeNull()
+  })
+
   it('skips a flag already recorded from the reply text', async () => {
     const outreach = await createSweepableOutreach()
     // person-2 already replied, so the STOP reply cannot claim the row's one
@@ -1042,7 +1164,7 @@ describe('OutreachInboundSweepService.reconcileOptOutFlags — interval, window 
     expect(fetchQuestionResponseRows).toHaveBeenCalledTimes(2)
   })
 
-  it('stamps a failed job and one with no captured list, so neither is retried before the interval', async () => {
+  it('stamps a failed job and one with no captured list, and pages for neither alone', async () => {
     const failing = await createJob('job-failing', 1111)
     await setOutreachDate(failing.id, subHours(NOW, 1))
     const uncaptured = await createSweepableOutreach({
@@ -1056,7 +1178,9 @@ describe('OutreachInboundSweepService.reconcileOptOutFlags — interval, window 
     )
     const logSpy = loggerInfoSpy()
 
-    await service.jobs.runSchedule('outreachOptOutReconcile')
+    await expect(
+      service.jobs.runSchedule('outreachOptOutReconcile'),
+    ).resolves.toEqual({ deadLetters: [] })
 
     expect(calledJobIds()).toEqual(['job-failing'])
     expect(logSpy).toHaveBeenLastCalledWith(
@@ -1074,6 +1198,82 @@ describe('OutreachInboundSweepService.reconcileOptOutFlags — interval, window 
     vi.setSystemTime(addHours(NOW, 1))
     await service.jobs.runSchedule('outreachOptOutReconcile')
     expect(fetchQuestionResponseRows).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not page when reads fail beside one that succeeds', async () => {
+    for (const [index, projectId] of ['job-a', 'job-b', 'job-ok'].entries()) {
+      const outreach = await createJob(projectId, 1111 + index)
+      await setOutreachDate(outreach.id, subHours(NOW, index + 1))
+    }
+    fetchQuestionResponseRows.mockImplementation((jobId) =>
+      jobId === 'job-ok'
+        ? Promise.resolve([])
+        : Promise.reject(
+            new BadGatewayException('Failed to fetch Peerly report link'),
+          ),
+    )
+    const logSpy = loggerInfoSpy()
+
+    await expect(
+      service.jobs.runSchedule('outreachOptOutReconcile'),
+    ).resolves.toEqual({ deadLetters: [] })
+
+    expect(logSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ jobsFailed: 2, jobsPolled: 1 }),
+      expect.any(String),
+    )
+  })
+
+  it('pages, without re-reading, when every read in a pass fails', async () => {
+    for (const [index, projectId] of ['job-a', 'job-b'].entries()) {
+      const outreach = await createJob(projectId, 1111 + index)
+      await setOutreachDate(outreach.id, subHours(NOW, index + 1))
+    }
+    fetchQuestionResponseRows.mockRejectedValue(
+      new BadGatewayException('Failed to fetch Peerly report link'),
+    )
+
+    const { deadLetters } = await service.jobs.runSchedule(
+      'outreachOptOutReconcile',
+      { allowDeadLetters: true },
+    )
+
+    expect(deadLetters).toHaveLength(1)
+    expect(calledJobIds().sort()).toEqual(['job-a', 'job-b'])
+  })
+
+  it('reads a send again on each final day, and not in between', async () => {
+    const SEND = subDays(NOW, 5)
+    const between = await createJob('job-between', 1111)
+    await setOutreachDate(between.id, SEND)
+    await setOutreachUpdatedAt(between.id, SEND)
+    const pastSweep = await createJob('job-past-sweep', 2222)
+    await setOutreachDate(pastSweep.id, subDays(NOW, 15))
+    await setOutreachUpdatedAt(pastSweep.id, subDays(NOW, 15))
+    const logSpy = loggerInfoSpy()
+
+    await service.jobs.runSchedule('outreachOptOutReconcile')
+    expect(fetchQuestionResponseRows).not.toHaveBeenCalled()
+    expect(logSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ jobsDue: 0, jobsAwaitingFinalRead: 1 }),
+      expect.any(String),
+    )
+
+    for (const [index, days] of OPT_OUT_FINAL_READ_DAYS.entries()) {
+      const finalDay = addHours(addDays(SEND, days), 1)
+      vi.setSystemTime(finalDay)
+      await service.jobs.runSchedule('outreachOptOutReconcile')
+      expect(fetchQuestionResponseRows).toHaveBeenCalledTimes(index + 1)
+      expect(logSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ finalReadsDue: 1 }),
+        expect.any(String),
+      )
+
+      vi.setSystemTime(addHours(finalDay, OPT_OUT_RECONCILE_INTERVAL_HOURS))
+      await service.jobs.runSchedule('outreachOptOutReconcile')
+      expect(fetchQuestionResponseRows).toHaveBeenCalledTimes(index + 1)
+    }
+    expect(new Set(calledJobIds())).toEqual(new Set(['job-between']))
   })
 
   it('reads only sends inside the window, counting a recent update as inside', async () => {
