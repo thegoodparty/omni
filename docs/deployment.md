@@ -482,11 +482,17 @@ The TypeScript evaluator and the list of active key-metric events come from the 
 branch. Only a changed protected event needs a designated Product or Analytics reviewer
 to approve the current head. The PR author cannot satisfy this check.
 
-`ANALYTICS_APPROVERS` is the comma-separated list of designated GitHub logins. The
-workflow is advisory: do not require an Actions result that a PR can rewrite. Before making
-`Analytics Approval` required, publish its result from a trusted service that the PR cannot
-change. Verify that designated approval clears the check and that dismissal or a new commit
-makes it fail again. Keep ordinary PRs free of additional human approval.
+`ANALYTICS_APPROVERS` is the comma-separated list of designated GitHub logins. Analytics
+Guard stays required; Analytics Approval is advisory until verified on a live PR.
+Both currently run base-branch code, but a PR can edit their Actions workflow. Normal PR
+review covers workflow changes; code-owner review is not required.
+
+The separate `Analytics Approval Prototype` check runs only for PR #4237. Its
+`pull_request_target` workflow is read from `main` and fetches the PR's Git objects
+without checking out or running PR code. A completed review-triggered run of the advisory
+workflow only requests a rerun; the prototype reads the actual reviews from GitHub.
+Verify that the prototype check appears on the test PR, clears after designated approval,
+and fails on dismissal or a new commit before replacing the advisory check.
 
 ### Dependency caching
 

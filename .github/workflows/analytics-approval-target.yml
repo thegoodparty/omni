@@ -1,0 +1,71 @@
+name: Analytics approval prototype
+
+run-name: 'Analytics approval prototype #${{ github.event.pull_request.number }} ${{ github.event.pull_request.head.sha }}'
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+  workflow_run:
+    workflows: [Analytics approval]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  approval:
+    name: Analytics Approval Prototype
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.number == 4237
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      ANALYTICS_APPROVERS: ${{ vars.ANALYTICS_APPROVERS }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Run the Main Branch Evaluator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          npm ci --workspaces=false --ignore-scripts --no-audit
+          npm exec --no -- tsx scripts/analytics-governance/check-analytics-approval.ts
+
+  refresh:
+    name: Refresh Analytics Approval Prototype
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request_review' &&
+      github.event.workflow_run.head_branch == 'analytics-approval-rollout-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Rerun the Main Branch Check for the Current Commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/4237" --jq 'select(.state == "open") | .head.sha')
+          [ "$current" = "$REVIEW_SHA" ] || exit 0
+          run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/analytics-approval-target.yml/runs" \
+            -f event=pull_request_target -F per_page=100 \
+            --jq '[.workflow_runs[] | select(.display_title == "Analytics approval prototype #4237 '"$current"'") | .id] | first // empty')
+          test -n "$run"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/rerun"
