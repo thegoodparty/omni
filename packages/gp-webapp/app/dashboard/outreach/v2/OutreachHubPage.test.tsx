@@ -43,20 +43,30 @@ interface SocialFlowStubProps {
   open: boolean
   prefill?: { draftText: string; purpose?: string | null }
   resumeDraft?: OutreachDetail | null
+  duplicateOf?: OutreachDetail | null
   savesDrafts?: boolean
+  source?: string
 }
 vi.mock('./social/SocialFlow', () => ({
   SocialFlow: ({
     open,
     prefill,
     resumeDraft,
+    duplicateOf,
     savesDrafts,
+    source,
   }: SocialFlowStubProps) =>
     open ? (
-      <div data-testid="social-flow" data-saves={String(savesDrafts)}>
-        {resumeDraft
-          ? `resuming ${resumeDraft.id}`
-          : (prefill?.draftText ?? 'fresh')}
+      <div
+        data-testid="social-flow"
+        data-saves={String(savesDrafts)}
+        data-source={source}
+      >
+        {duplicateOf
+          ? `duplicating ${duplicateOf.id}`
+          : resumeDraft
+            ? `resuming ${resumeDraft.id}`
+            : (prefill?.draftText ?? 'fresh')}
       </div>
     ) : null,
 }))
@@ -867,6 +877,45 @@ describe('OutreachHubPage — duplicating and archiving from a row', () => {
     expect(
       await screen.findByRole('menuitem', { name: 'Move to archive' }),
     ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('opens the social flow on a copy of a post, sourced as a duplicate', async () => {
+    const donePost: HistoryRow = {
+      ...doneText,
+      id: 71,
+      outreachType: 'socialMedia',
+      name: 'Introduction posts',
+    }
+    api.mock('GET /v1/outreach', { status: 200, data: [donePost] })
+    mockFetchOutreachDetail.mockResolvedValue({ id: 71, name: donePost.name })
+    renderHub([donePost])
+
+    await openRowMenu('Introduction posts')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Duplicate' }),
+    )
+
+    const flow = await screen.findByTestId('social-flow')
+    expect(flow).toHaveTextContent('duplicating 71')
+    expect(flow).toHaveAttribute('data-source', 'duplicate')
+  })
+
+  it('offers no Duplicate on a social draft, which has no post to copy', async () => {
+    const draftPost: HistoryRow = {
+      ...doneText,
+      id: 72,
+      outreachType: 'socialMedia',
+      name: 'Draft posts',
+      status: 'draft',
+    }
+    api.mock('GET /v1/outreach', { status: 200, data: [draftPost] })
+    renderHub([draftPost])
+
+    await openRowMenu('Draft posts')
+    expect(await screen.findAllByRole('menuitem')).not.toHaveLength(0)
     expect(
       screen.queryByRole('menuitem', { name: 'Duplicate' }),
     ).not.toBeInTheDocument()

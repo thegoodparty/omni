@@ -414,6 +414,9 @@ const ConstituentOutreachContent = () => {
   const [duplicateText, setDuplicateText] = useState<OutreachDetail | null>(
     null,
   )
+  const [duplicateSocial, setDuplicateSocial] = useState<OutreachDetail | null>(
+    null,
+  )
   const [duplicatePhoneBanking, setDuplicatePhoneBanking] = useState<{
     name: string
     script: string
@@ -423,6 +426,8 @@ const ConstituentOutreachContent = () => {
   // would open the flow twice.
   const openingDuplicateRef = useRef(false)
   const canDuplicate = (row: HistoryRow) =>
+    (row.outreachType === OUTREACH_TYPES.socialMedia &&
+      row.status !== 'draft') ||
     row.outreachType === OUTREACH_TYPES.nativePhoneBanking ||
     (smsMounted && row.outreachType === OUTREACH_TYPES.text) ||
     (emailMounted && isEmailRow(row))
@@ -449,6 +454,12 @@ const ConstituentOutreachContent = () => {
     }
     fetchServeOutreachDetail(row.id).then((detail) => {
       seedOutreachDetail(detail)
+      if (row.outreachType === OUTREACH_TYPES.socialMedia) {
+        openingDuplicateRef.current = false
+        setDuplicateSocial(detail)
+        setSocialFlowOpen(true)
+        return
+      }
       if (row.outreachType === OUTREACH_TYPES.text) {
         openingDuplicateRef.current = false
         // A Serve text keeps its composed send on `message`; `script` is
@@ -563,14 +574,22 @@ const ConstituentOutreachContent = () => {
           setSocialFlowOpen(false)
           setSocialPrefill(null)
           setSocialResumeDraft(null)
+          setDuplicateSocial(null)
         }}
         onSaved={handleSocialSaved}
         savesDrafts
         resumeDraft={socialResumeDraft}
+        duplicateOf={duplicateSocial}
         onDraftSaved={refetchOutreaches}
         surface={SERVE_SOCIAL_SURFACE}
         prefill={socialPrefill ?? undefined}
-        source={socialResumeDraft ? 'draft' : 'outreach_page'}
+        source={
+          duplicateSocial
+            ? 'duplicate'
+            : socialResumeDraft
+              ? 'draft'
+              : 'outreach_page'
+        }
       />
       <PhoneBankingFlow
         open={phoneBankingFlowOpen}

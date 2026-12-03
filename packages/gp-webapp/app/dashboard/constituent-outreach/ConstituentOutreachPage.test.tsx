@@ -1186,6 +1186,58 @@ describe('ConstituentOutreachPage — the row menu', () => {
     )
   })
 
+  it('duplicates a social post into the social flow with its message', async () => {
+    api.mock('GET /v1/outreach/serve/:id', {
+      status: 200,
+      data: {
+        ...savedDetail,
+        social: {
+          purpose: 'introduce_myself',
+          draftMessage: 'Town hall on Thursday at 6pm.',
+          assets: [assetFor('facebook')],
+        },
+      },
+    })
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 77,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'socialMedia',
+          name: 'Introduction posts',
+          status: 'completed',
+        })}
+      />,
+    )
+
+    await openRowMenu('Introduction posts')
+    await user.click(await screen.findByRole('menuitem', { name: 'Duplicate' }))
+
+    await waitFor(() =>
+      expect(draftText()).toBe('Town hall on Thursday at 6pm.'),
+    )
+  })
+
+  it('offers no Duplicate on a social draft, which has no post to copy', async () => {
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 78,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'socialMedia',
+          name: 'Draft posts',
+          status: 'draft',
+        })}
+      />,
+    )
+
+    await openRowMenu('Draft posts')
+    expect(await screen.findAllByRole('menuitem')).not.toHaveLength(0)
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('offers no Duplicate on a text while texting is off', async () => {
     render(
       <ConstituentOutreachPage
