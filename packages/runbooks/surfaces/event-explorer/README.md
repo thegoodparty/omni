@@ -138,6 +138,16 @@ also keeps events tagged Shared, since those belong to both.
   session and page events, backend jobs, failure signals, navigation clicks) sit in no
   stage, but stay searchable and in the full table.
 
+## Events whose code is not in omni
+
+The provenance walk only reads omni, so an event fired from another repo has no code
+record and its card would read "Unknown". `scripts/python/code_sources.yaml` names where
+those events come from instead: another repo (the voter guide and other gp-marketing
+events), a vendor that sends its own events (Amplitude Experiment), or outside our code
+(found in no GoodParty repo). The card then says so. It is wording only: the status stays
+`code_unknown`. Add an event there when its source is confirmed; an unlisted event keeps
+the plain "Unknown" card.
+
 ## Search
 
 People search in sentences and in their own spelling, so the index is not literal:
