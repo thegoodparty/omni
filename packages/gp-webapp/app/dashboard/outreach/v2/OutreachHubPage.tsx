@@ -60,7 +60,7 @@ import {
   isEmailRow,
   type HistoryRow,
 } from './historyStatus.util'
-import { duplicateName } from './duplicateOutreach'
+import { doorKnockingDuplicateHref, duplicateName } from './duplicateOutreach'
 import {
   rowFooterActions,
   type DrawerAction,
@@ -168,6 +168,9 @@ const OutreachHubContent = ({
   // A sent or scheduled outreach the candidate is copying: the flow for its
   // channel opens on a new campaign seeded from it. Cleared on close.
   const [duplicateText, setDuplicateText] = useState<OutreachDetail | null>(
+    null,
+  )
+  const [duplicateSocial, setDuplicateSocial] = useState<OutreachDetail | null>(
     null,
   )
   const [duplicateRobocall, setDuplicateRobocall] =
@@ -352,7 +355,10 @@ const OutreachHubContent = ({
   const canDuplicate = (row: HistoryRow) =>
     isEmailRow(row)
       ? emailReady && emailEnabled
-      : duplicateChannel(row) !== null
+      : ((row.outreachType === OUTREACH_TYPES.socialMedia ||
+          row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) &&
+          row.status !== 'draft') ||
+        duplicateChannel(row) !== null
   const handleDuplicate = (row: HistoryRow) => {
     // Email's flow is its own page, which reads the send to copy by id.
     if (isEmailRow(row)) {
@@ -360,6 +366,32 @@ const OutreachHubContent = ({
       setDetailsRow(null)
       setDrawerAction(null)
       router.push(emailDuplicateHref(row.id))
+      return
+    }
+    if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) {
+      if (!canDuplicate(row)) return
+      setDetailsRow(null)
+      setDrawerAction(null)
+      router.push(doorKnockingDuplicateHref(row.id))
+      return
+    }
+    if (row.outreachType === OUTREACH_TYPES.socialMedia) {
+      if (openingChannelRef.current) return
+      openingChannelRef.current = true
+      setDetailsRow(null)
+      setDrawerAction(null)
+      fetchOutreachDetail(row.id).then(
+        (detail) => {
+          openingChannelRef.current = false
+          seedOutreachDetail(detail)
+          setDuplicateSocial(detail)
+          setSocialFlowOpen(true)
+        },
+        () => {
+          openingChannelRef.current = false
+          errorSnackbar("Couldn't duplicate this outreach. Please try again.")
+        },
+      )
       return
     }
     const channel = duplicateChannel(row)
@@ -675,14 +707,22 @@ const OutreachHubContent = ({
           setSocialFlowOpen(false)
           setComposeSeeds(null)
           setSocialResumeDraft(null)
+          setDuplicateSocial(null)
         }}
         onSaved={handleSocialSaved}
         savesDrafts={!keepsOneDraft}
         resumeDraft={socialResumeDraft}
+        duplicateOf={duplicateSocial}
         onDraftSaved={refetchOutreaches}
         prefill={composeSeeds?.socialPrefill}
         tracker={composeSeeds?.tracker}
-        source={socialResumeDraft ? 'draft' : composeFlowSource}
+        source={
+          duplicateSocial
+            ? 'duplicate'
+            : socialResumeDraft
+              ? 'draft'
+              : composeFlowSource
+        }
       />
       <RobocallFlow
         open={robocallFlowOpen}

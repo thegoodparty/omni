@@ -22,6 +22,7 @@ const CREATE_SOURCES: OutreachFlowSource[] = [
   'voter_data',
   'campaign_plan',
   'campaign_manager',
+  'duplicate',
 ]
 
 // The agent surfaces that open this page's create flow. Allowlisted for the
@@ -62,6 +63,7 @@ interface PageParams {
     area?: string
     launchSource?: string
     draftId?: string
+    duplicate?: string
   }>
 }
 
@@ -90,6 +92,7 @@ export default async function Page({
       area,
       launchSource,
       draftId,
+      duplicate,
     },
     campaign,
   ] = await Promise.all([searchParams, fetchUserCampaign()])
@@ -164,6 +167,9 @@ export default async function Page({
     // A saved draft's row in outreach history ("Finish outreach"). The page
     // reads the draft and opens the create flow where it was left.
     resumeDraftId: parsePositiveListId(draftId),
+    // A campaign's Duplicate in outreach history: its list and talking
+    // points, never its turfs.
+    duplicateOutreachId: parsePositiveListId(duplicate),
   }
 
   return <NativeDoorKnockingPage {...childProps} />

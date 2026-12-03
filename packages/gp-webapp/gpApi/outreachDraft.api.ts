@@ -10,16 +10,17 @@ import { apiRoutes } from './routes'
 import { clientRequest, type Response as TypedResponse } from './typed-request'
 
 /**
- * Save an outreach as a draft (POST /outreach/drafts). Multipart always: a
- * texting draft carries its image on the same request, and the server reads
- * every field as a string.
+ * Save an outreach as a draft (POST /outreach/drafts, or the Serve route for
+ * an elected official's text). Multipart always: a texting draft carries its
+ * image on the same request, and the server reads every field as a string.
  */
 export const createOutreachDraft = async (
   payload: CreateOutreachDraftRequest,
   image: File | null = null,
+  isServe = false,
 ): Promise<ApiResponse<OutreachDetail | null>> =>
   clientFetch<OutreachDetail | null>(
-    apiRoutes.outreach.drafts,
+    isServe ? apiRoutes.outreach.serveDrafts : apiRoutes.outreach.drafts,
     packageFormData({ ...payload }, image),
   )
 
@@ -45,10 +46,16 @@ export const updateOutreachDraft = async (
   payload: UpdateOutreachDraftRequest,
   image: File | null = null,
 ): Promise<TypedResponse<OutreachDetail>> =>
-  clientRequest(
-    'PUT /v1/outreach/drafts/:id',
-    { id: String(id), ...payload },
-    payload.outreachType === 'p2p'
-      ? { body: packageFormData({ ...payload }, image) }
-      : undefined,
-  )
+  payload.outreachType === 'text'
+    ? clientRequest(
+        'PUT /v1/outreach/serve/drafts/:id',
+        { id: String(id), ...payload },
+        { body: packageFormData({ ...payload }, image) },
+      )
+    : clientRequest(
+        'PUT /v1/outreach/drafts/:id',
+        { id: String(id), ...payload },
+        payload.outreachType === 'p2p'
+          ? { body: packageFormData({ ...payload }, image) }
+          : undefined,
+      )

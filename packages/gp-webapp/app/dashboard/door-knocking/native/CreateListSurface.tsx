@@ -358,6 +358,8 @@ export interface CreateListSurfaceProps {
   initialQuestion?: string
   // The talking points a civic panel short group's walk opens on.
   initialTalkingPoints?: string
+  // A campaign copied from its history row. Threaded straight through.
+  duplicateOf?: { name: string; talkingPoints: string }
   // The agent surface that opened the flow. Threaded straight through.
   launchSource?: OutreachLaunchSource
   // A paid campaign's flow saves as a draft, and the draft it reopens.
@@ -410,6 +412,7 @@ export default function CreateListSurface({
   initialPurpose,
   initialQuestion,
   initialTalkingPoints,
+  duplicateOf,
   launchSource,
   savesDrafts,
   resumeDraft,
@@ -630,6 +633,7 @@ export default function CreateListSurface({
       {...(initialPurpose && { initialPurpose })}
       {...(initialQuestion && { initialQuestion })}
       {...(initialTalkingPoints && { initialTalkingPoints })}
+      {...(duplicateOf && { duplicateOf })}
       onSelectedListChange={handleSelectedListChange}
       siblingTurfs={siblingTurfs}
       campaignOutreachId={campaignOutreachId}

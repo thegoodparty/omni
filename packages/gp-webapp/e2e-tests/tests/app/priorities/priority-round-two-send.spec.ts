@@ -216,7 +216,11 @@ test.describe('priority round 2 text', () => {
     let roundTwoId: number | null = null
     await page.route(/\/api\/v1\/outreach\/serve\/sms$/, async (route) => {
       if (route.request().method() !== 'POST') return route.continue()
-      const body = route.request().postDataJSON() as Record<string, unknown>
+      // The plain flow saved a draft and names it, but a priority's text
+      // never comes from a draft, and the create refuses one beside a round 2.
+      const { sourceDraftOutreachId: _draft, ...body } = route
+        .request()
+        .postDataJSON() as Record<string, unknown>
       const response = await route.fetch({
         postData: JSON.stringify({
           ...body,

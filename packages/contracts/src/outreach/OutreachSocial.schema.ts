@@ -11,6 +11,7 @@ import {
   type SocialAssetPlatform,
 } from '../generated/enums'
 import { zCoerceDate } from '../shared/Date.schema'
+import { PollDraftStateSchema } from './ServePoll.schema'
 import { ProposalLinkSchema } from '../chats/ChatCard.schema'
 import { PhoneBankingOutreachDetailSchema } from '../phoneBanking/PhoneBankingList.schema'
 import {
@@ -320,6 +321,7 @@ export const OutreachDraftStateSchema = z.discriminatedUnion('channel', [
   SocialDraftStateSchema,
   PhoneBankingDraftStateSchema,
   DoorKnockingDraftStateSchema,
+  PollDraftStateSchema,
 ])
 export type OutreachDraftState = z.infer<typeof OutreachDraftStateSchema>
 

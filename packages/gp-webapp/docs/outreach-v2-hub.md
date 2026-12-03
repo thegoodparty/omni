@@ -132,6 +132,28 @@ A draft is named after its purpose. A "Write my own" (or door knocking's
 name it carries the generic one plus the day it was started ("Social post,
 Dec 2"), the day taken from the draft's `createdAt` once it is reopened.
 
+**An elected official's text saves the same way a paid Win text does**
+(`SmsFlow` autosaves on Serve too, as `outreachType: 'text'`, multipart to
+`/v1/outreach/serve/drafts`): from the message on and on Exit, except the
+managed civic panel invite and any text opened from a card (a proposal link,
+a report back, a priority's two rounds). Its pill reads Draft, its drawer CTA
+"Schedule text", it deletes through the Serve drafts route, and
+`ConstituentOutreachPage` reopens it into the Serve `SmsFlow` on the schedule
+step. The send (`useServeSmsSend`) waits for the draft's last save and a
+reopened draft's image, always uploads the image again, and names the draft
+as `sourceDraftOutreachId`; gp-api deletes it once the send is paid.
+
+**An elected official's poll saves the same way** (`PollFlow`'s
+`savesDrafts`, always on from `ConstituentOutreachPage`): `outreachType:
+'poll'` with `draftState.channel: 'poll'` on `/v1/outreach/serve/drafts`. It
+first saves leaving the question step, again leaving the schedule step, and
+on Exit with "Draft saved". The draft is named "<Topic> poll", or "Poll, Dec
+2" for "Write my own". Its pill reads Draft and its drawer CTA "Schedule
+poll"; it reopens on the step it was left at, selecting its saved list (or on
+the audience step when that list is gone), and a send day already past is
+cleared. Review waits for the last save, then creates the poll with
+`sourceDraftOutreachId`, which gp-api deletes once the poll is paid.
+
 **Door knocking drafts** (`nativeDoorKnocking`, `draftState.channel:
 'doorKnocking'`) save the same way from `CreateListFlow` (`savesDrafts`: Win
 Pro or Team, every Serve office; never a chat card's walk, a civic panel walk
@@ -149,7 +171,9 @@ it. Finish outreach links to `/dashboard/door-knocking?draftId=<id>`
 (`v2/doorKnockingDraft.ts`, from the hub and the Serve page alike); the page
 reads the draft, puts back the pills and turfs, and opens the flow on its
 step. Create outreach sends `sourceDraftOutreachId` on the anchor turf's
-create, which deletes the draft in that transaction.
+create, which deletes the draft in that transaction. An audience carried in
+from Voter Data is not the candidate's work: until they move a step or press
+anything on one, Exit keeps no draft and asks nothing.
 
 **A `draft` row opens the details drawer like every other row, and the
 drawer is where it is finished or discarded** (design: the drawer's `verify`

@@ -434,6 +434,22 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
       )
     }
 
+    // Only this office's saved text is linked. The purchase deletes it once
+    // the send is paid for, so an abandoned checkout keeps it.
+    const sourceDraft =
+      input.sourceDraftOutreachId === undefined
+        ? null
+        : await this.model.findFirst({
+            where: {
+              id: input.sourceDraftOutreachId,
+              organizationSlug,
+              campaignId: null,
+              outreachType: OutreachType.text,
+              status: OutreachStatus.draft,
+            },
+            select: { id: true },
+          })
+
     const data = {
       // Serve scope: org only, never a campaign. The Outreach CHECK
       // enforces exactly one scoping path.
@@ -457,6 +473,7 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
       scheduledLocalDate: input.scheduledLocalDate,
       voterFileFilterId: input.voterFileFilterId,
       reportBackForOutreachId: input.reportBackForOutreachId ?? null,
+      sourceDraftOutreachId: sourceDraft?.id ?? null,
       // Server-derived, and the only number the purchase handler prices
       // from.
       textCount: recipientCount,
@@ -488,6 +505,7 @@ export class OutreachServeSmsCreateService extends createPrismaBase(
           data: {
             ...data,
             proposalKey: null,
+            sourceDraftOutreachId: null,
             roundOneOutreachId: created.id,
             scheduledLocalDate: followUp.scheduledLocalDate,
             textCount: followUp.recipientCount,

@@ -73,6 +73,7 @@ export class OutreachDraftController {
     body: CreateOutreachDraftRequest,
     @ReqFile() image?: FileUpload,
   ): Promise<OutreachDetail> {
+    refuseServeOnlyType(body)
     // Cap + list ownership BEFORE the upload: a rejected create must not leave
     // an orphaned object in the bucket.
     await this.drafts.preflight(campaign, body)
@@ -150,6 +151,7 @@ export class OutreachDraftController {
     body: UpdateOutreachDraftRequest,
     @ReqFile() image?: FileUpload,
   ): Promise<OutreachDetail> {
+    refuseServeOnlyType(body)
     if (isFlowDraftType(body.outreachType)) {
       return this.drafts.updateFlowDraft(
         { kind: 'win', campaign },
@@ -233,5 +235,16 @@ export class OutreachDraftController {
     @Param('id', ParseIntPipe) id: number,
   ): Promise<void> {
     await this.drafts.deleteDraft(campaign, id)
+  }
+}
+
+// A campaign's text is `p2p`; `text` and `poll` are an elected official's,
+// saved on the Serve route.
+const refuseServeOnlyType = (body: CreateOutreachDraftRequest): void => {
+  if (body.outreachType === 'text') {
+    throw new BadRequestException('Texting drafts here are p2p')
+  }
+  if (body.outreachType === 'poll') {
+    throw new BadRequestException('Poll drafts are saved on the Serve route')
   }
 }

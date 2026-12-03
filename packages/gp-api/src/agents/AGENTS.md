@@ -32,9 +32,11 @@ Agents live with their product: `trending_issues` is
 `src/meetings/meetingScheduleAgent/`, `campaign_tracker_tasks` is
 `src/campaigns/campaignTracker/campaignTrackerTasksAgent/`,
 `compliance_setup` is `src/campaigns/tcrCompliance/complianceSetupAgent/`,
-`opposition_research` is `src/campaignStrategy/oppositionResearch/`, and
+`find_existing_ordinances` is `src/ordinances/findExistingOrdinancesAgent/`,
+`opposition_research` is `src/campaignStrategy/oppositionResearch/`,
 `opportunities_and_challenges` is
-`src/campaignStrategy/opportunitiesAndChallengesAgent/`.
+`src/campaignStrategy/opportunitiesAndChallengesAgent/`, and `self_research` is
+`src/raceOpponent/selfResearchAgent/`.
 
 ## Adding an agent
 
@@ -336,6 +338,36 @@ d.Residence_Addresses_State = 'IL'`), so a SELECT that reads the table may
    [Writing agent evals](../../../../docs/agent-evals.md).
 6. Delete its `qa/` manifest under `packages/runbooks/experiments/`. QA
    checkers are not migrated.
+7. If the agent's product row is the only place a run's outcome is read, the
+   product's own read path settles it from the run table: `onArtifact` marks the
+   row `completed`, and only a definition that declares `onFailure` flips it on a
+   failed run — one that does not, or whose hook does not touch the row, leaves it
+   `queued` forever and nothing would ever retry it. `self_research`'s
+   `reconciledSelfRow` is that read path (`selfResearch.service.ts`), for an agent
+   whose row its `onArtifact` owns but no `onFailure` does. Settle it from
+   the run the row is *bound to*, not from the `runsOnGpApi` switch: the switch
+   picks the engine for the next run, so checking it would strand every row
+   bound during a rollback. Read that id in both run tables for the same reason,
+   and read `superseded` in each engine's own vocabulary: the PMF Engine's sweep
+   writes it on a predecessor whose successor shares the run id (still live),
+   while `supersede` here starts a successor under a new id nothing links. Follow
+   it to that successor and rebind the row, and have the successor's `onArtifact`
+   adopt the row too, or a paid replacement's findings are dropped.
+   Settle only on the status the writing engine sets AFTER its persist: an
+   `AgentRun` is `completed` after `onArtifact` returns, but a PMF
+   `ExperimentRun` is `COMPLETED` before its consumer persists, so a read that
+   settled on that would open the product's gate on a pass with no findings.
+8. **Bind the run and the product row in one transaction on this engine.**
+   `run()` creates the `AgentRun` and queues its job on the `tx` it is given, so
+   a dispatch and a separate bind leave a window in which a worker persists an
+   artifact for a row that does not name its run yet — and a persist that then
+   falls back to the organization picks the wrong row. `selfResearch.service.ts`'s
+   `dispatchRun` is the pattern.
+9. An agent whose manifest fans out to researcher subagents has no equivalent
+   here: a run is one long conversation
+   ([`docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md`](../../../../docs/adr/2026-11-14-background-agent-is-one-conversation-no-stages.md)),
+   so the prompt works the categories in sequence. `self_research`'s six
+   categories are that rewrite.
 
 ## How a run works
 

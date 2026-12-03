@@ -5,6 +5,7 @@ Joins, all in one pass:
   - accepted rows of event_anchors.json (where_it_fires / url, where Govern has none)
   - monitored_events.yaml behaviors + derived coverage (the questions layer)
   - area rollup derived from the event display-name prefix
+  - journey stage per event, from journey_stages.yaml
   - optional 9-week series per event from Databricks (--series)
 
 Runs in the analytics-governance workflow, which commits the result, and by hand:
@@ -23,6 +24,8 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from pathlib import Path
 
+import yaml
+
 PY = Path(__file__).resolve().parent
 sys.path.insert(0, str(PY))
 
@@ -30,9 +33,11 @@ import analytics_event_health as aeh          # noqa: E402
 import behavior_coverage as bcov              # noqa: E402
 import behavior_registry as brg               # noqa: E402
 import event_state_assembler as esa           # noqa: E402
+import journey_stages                         # noqa: E402
 import sem_anchors                            # noqa: E402
 
 ANCHORS = PY / "instrumentation_data" / "event_anchors.json"
+CODE_SOURCES = PY / "code_sources.yaml"
 
 PROVENANCE_COLS = (
     "instrumented_pr", "instrumented_date", "instrumented_author_email",
@@ -151,9 +156,24 @@ def okr_legs(sem: dict) -> dict[str, list[dict]]:
     return dict(out)
 
 
+def load_code_sources(path: Path = CODE_SOURCES) -> list[dict]:
+    return yaml.safe_load(Path(path).read_text())["sources"]
+
+
+def code_source(event_type: str, sources: list[dict]) -> dict | None:
+    """Where an event's code lives when it is not omni, from code_sources.yaml."""
+    for s in sources:
+        if event_type in (s.get("events") or []) or any(
+                event_type.startswith(p) for p in s.get("prefixes") or []):
+            return {"label": s["label"], "kind": s["kind"]}
+    return None
+
+
 def build_events(rows: list[dict], anchors: dict, series: dict,
-                 okr: dict[str, list[dict]] | None = None) -> list[dict]:
+                 okr: dict[str, list[dict]] | None = None,
+                 sources: list[dict] | None = None) -> list[dict]:
     okr = okr or {}
+    sources = load_code_sources() if sources is None else sources
     out = []
     for r in rows:
         name = r["event"]
@@ -189,6 +209,7 @@ def build_events(rows: list[dict], anchors: dict, series: dict,
             "questions": [q for q in r["questions"].split("; ") if q],
             "used_by": USED_BY.get(name, []),
             "provenance": {c: r[c] for c in PROVENANCE_COLS},
+            "code_source": code_source(r["event_type"], sources),
         })
     return out
 
@@ -206,6 +227,7 @@ def build_questions(by_type: dict[str, dict]) -> list[dict]:
             "also_answers": [str(a) for a in (b.get("answers") or [])],
             "coverage": st["coverage"],
             "product": b.get("product", ""),
+            "stages": list(b.get("stages") or []),
             "asked_by": b.get("asked_by", ""),
             "headline": b.get("headline", ""),
             "caveats": b.get("caveats", ""),
@@ -288,6 +310,9 @@ def main() -> int:
     by_type = {e["event_type"]: {"status": e["status"]} for e in events}
     questions = build_questions(by_type)
     areas = build_areas(events)
+    staged, stage_defs = journey_stages.assign(events)
+    for e in events:
+        e["stages"] = staged[e["event_type"]]
 
     doc = {
         "refreshed_at": meta.get("refreshed_at", ""),
@@ -297,6 +322,7 @@ def main() -> int:
         "events": events,
         "questions": questions,
         "areas": areas,
+        "stages": stage_defs,
         "okr_labels": sem_anchors.load_metric_labels(),
     }
     Path(args.out).write_text(json.dumps(doc, indent=1))
