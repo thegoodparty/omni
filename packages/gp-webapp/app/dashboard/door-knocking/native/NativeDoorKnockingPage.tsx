@@ -1,6 +1,7 @@
 'use client'
 
 import { duplicateName } from 'app/dashboard/outreach/v2/duplicateOutreach'
+import { useSnackbar } from 'helpers/useSnackbar'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
@@ -286,6 +287,7 @@ export default function NativeDoorKnockingPage({
     staleTime: Infinity,
     gcTime: 0,
   })
+  const { errorSnackbar } = useSnackbar()
   const duplicateSource =
     duplicateQuery.data?.outreachType === 'nativeDoorKnocking'
       ? duplicateQuery.data
@@ -1233,6 +1235,9 @@ export default function NativeDoorKnockingPage({
     if (resumeDraftId !== undefined && resumeQuery.isPending) return
     if (duplicateOutreachId !== undefined && duplicateQuery.isPending) return
     landingOpened.current = true
+    if (duplicateOutreachId !== undefined && !duplicateSource) {
+      errorSnackbar("Couldn't duplicate this outreach. Please try again.")
+    }
     const draft = resumeQuery.data
     if (
       savesDrafts &&
@@ -1255,6 +1260,8 @@ export default function NativeDoorKnockingPage({
     resumeQuery.isPending,
     duplicateOutreachId,
     duplicateQuery.isPending,
+    duplicateSource,
+    errorSnackbar,
   ])
 
   // Puts a saved draft back: the audience pills and turfs the page holds,
