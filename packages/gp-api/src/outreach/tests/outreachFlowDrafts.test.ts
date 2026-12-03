@@ -410,6 +410,17 @@ describe('Serve poll drafts', () => {
     })
   })
 
+  it('keeps the planned send day for the history row', async () => {
+    const plannedSendAt = '2026-12-15T19:00:00.000Z'
+    const res = await postServeDraft({ ...pollDraft(), plannedSendAt })
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const row = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: res.data.id },
+    })
+    expect(row.plannedSendAt?.toISOString()).toBe(plannedSendAt)
+  })
+
   it('keeps a question still being written', async () => {
     const res = await postServeDraft(pollDraft('Parks?'))
 

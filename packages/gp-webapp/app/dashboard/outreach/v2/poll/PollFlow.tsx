@@ -37,7 +37,10 @@ import { DRAFT_AUTOSAVE_COPY, useDraftAutosave } from '../gate/useDraftAutosave'
 import { shortOutreachDate } from '../outreachDate.util'
 import { OutreachAudienceStep } from '../audience/OutreachAudienceStep'
 import { useOutreachAudience } from '../audience/useOutreachAudience'
-import { ServeSmsScheduleStep } from '../sms/ServeSmsScheduleStep'
+import {
+  ServeSmsScheduleStep,
+  serveSmsScheduledAt,
+} from '../sms/ServeSmsScheduleStep'
 import { SmsReviewStep } from '../sms/SmsReviewStep'
 import { PollTopicStep } from './PollTopicStep'
 import { PollQuestionStep } from './PollQuestionStep'
@@ -104,11 +107,14 @@ interface PollFlowProps {
   onDraftSaved?: () => Promise<void> | void
 }
 
-// A saved send day already behind the official asks for a new one.
+// A saved send day already behind the official asks for a new one. The day
+// comes back at midnight; a poll always sends at Serve's fixed hour.
 const resumedDate = (localDate: string | undefined): Date | undefined => {
   if (!localDate) return undefined
   const day = parse(localDate, 'yyyy-MM-dd', new Date())
-  return isBefore(day, startOfDay(new Date())) ? undefined : day
+  return isBefore(day, startOfDay(new Date()))
+    ? undefined
+    : serveSmsScheduledAt(day)
 }
 
 const SampleCard = ({
@@ -363,8 +369,15 @@ export const PollFlow = ({
   // The step a reopened draft lands on: the one the official was on, or
   // moving to, when it was saved.
   const draftStepRef = useRef<PollDraftState['step']>('question')
+  // A draft starts once the official has seen the question step: the
+  // question drafted in the background while they pick an audience is not
+  // their work yet.
+  const [reachedQuestion, setReachedQuestion] = useState(false)
+  useEffect(() => {
+    if (open && stepId === 'question') setReachedQuestion(true)
+  }, [open, stepId])
   const draftState = (): PollDraftState | null =>
-    topic && pollAudience && question.trim().length > 0
+    reachedQuestion && topic && pollAudience && question.trim().length > 0
       ? {
           channel: 'poll',
           step: draftStepRef.current,
@@ -399,6 +412,8 @@ export const PollFlow = ({
     ...(state.audience.kind === 'list' && {
       voterFileFilterId: state.audience.voterFileFilterId,
     }),
+    // The history row's date, as a Serve text draft's is.
+    ...(scheduledAt && { plannedSendAt: serveSmsScheduledAt(scheduledAt) }),
   })
 
   const autosavesDraft = savesDrafts && !scheduled
@@ -496,6 +511,7 @@ export const PollFlow = ({
         ? resumeDraft.draftState
         : null
     draftStepRef.current = resumed?.step ?? 'question'
+    setReachedQuestion(resumed !== null)
     if (!resumed) return
     setTopic(resumed.topic)
     setTone(resumed.tone)

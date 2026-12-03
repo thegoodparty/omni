@@ -220,6 +220,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
     name: string
     script: string | null
     voterFileFilterId: number | null
+    plannedSendAt: Date | null
     plannedRecipientCount: number | null
     trackerTaskId: string | null
     draftState: Prisma.InputJsonValue | typeof Prisma.DbNull
@@ -238,6 +239,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
                 ? state.question.trim()
                 : null,
       voterFileFilterId: input.voterFileFilterId ?? null,
+      plannedSendAt: input.plannedSendAt ?? null,
       plannedRecipientCount: input.plannedRecipientCount ?? null,
       trackerTaskId:
         owner.kind === 'win' ? (input.trackerTaskId ?? null) : null,

@@ -577,6 +577,33 @@ describe('PollFlow', () => {
       expect(screen.queryByText('Discard changes?')).not.toBeInTheDocument()
     })
 
+    it('saves nothing on Exit before the question step', async () => {
+      const { onClose } = openDraftingFlow()
+      await pickTopic('Public safety')
+      await screen.findByRole('button', { name: /^Continue \(2,767\)$/ })
+      // The question drafts in the background while the audience shows.
+      await waitFor(() => expect(draftBodies).toHaveLength(1))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      expect(await screen.findByText('Discard changes?')).toBeInTheDocument()
+      expect(draftCreates).toHaveLength(0)
+      expect(onClose).not.toHaveBeenCalled()
+    })
+
+    it("keeps a reopened draft's send at the fixed hour", async () => {
+      openDraftingFlow({ resumeDraft: draftRow() })
+      await screen.findByRole('button', {
+        name: /^Friday, September 4(?!\d)/,
+      })
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(draftUpdates).toHaveLength(1))
+      const planned = new Date(draftUpdates[0]?.plannedSendAt as string)
+      expect(planned.getHours()).toBe(11)
+      expect(planned.getDate()).toBe(4)
+    })
+
     it('names a write-my-own draft with the day it was started', async () => {
       openDraftingFlow()
       await pickTopic('Write my own')
