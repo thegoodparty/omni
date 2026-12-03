@@ -754,6 +754,7 @@ sweeps apart.
 | `robocallDeferredCancelSweep`      | `1,16,31,46 * * * *`       | `robocallDeferredCancel`        |
 | `robocallHoldFailureReminderSweep` | `0 19 * * *`               | `robocallHoldFailureRemind`     |
 | `robocallHoldFailureCancelSweep`   | `11,26,41,56 * * * *`      | `robocallHoldFailureCancel`     |
+| `robocallAbandonedCheckoutSweep`   | `34 * * * *`               | `robocallReturnToDraft`         |
 | `robocallStrandedAuthorizedSweep`  | `6,21,36,51 * * * *`       | `robocallStrandedFail`          |
 | `robocallCallhubCleanupSweep`      | `0,10,20,30,40,50 * * * *` | `robocallOrphanedCampaignAbort` |
 | `robocallBacklogAlertSweep`        | `11,26,41,56 * * * *`      | none: one queue projection      |

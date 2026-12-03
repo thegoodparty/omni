@@ -284,7 +284,7 @@ const AddOpponentsForm = ({
 
         <p className="flex items-center justify-center gap-1.5 text-sm text-muted-foreground">
           <InfoIcon className="size-4 shrink-0" aria-hidden />
-          You can add more opponents later from your race page.
+          You can add more opponents later from Know Your Opponent.
         </p>
       </form>
     </Card>

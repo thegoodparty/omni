@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { DoorKnockingOutreachDetailSchema } from './DoorKnockingTurf.schema'
+import {
+  CreateDoorKnockingTurfSchema,
+  DoorKnockingOutreachDetailSchema,
+} from './DoorKnockingTurf.schema'
 import { OutreachDetailSchema } from '../outreach/OutreachSocial.schema'
 
 const block = {
@@ -81,5 +84,43 @@ describe('OutreachDetailSchema — doorKnocking block', () => {
   it('parses an envelope with no block at all', () => {
     const parsed = OutreachDetailSchema.parse(envelope)
     expect(parsed.doorKnocking).toBeUndefined()
+  })
+})
+
+describe('CreateDoorKnockingTurfSchema sourceDraftOutreachId', () => {
+  const turf = {
+    voterFileFilterId: 1,
+    name: 'Elm St',
+    color: '#22aa55',
+    geoPoly: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [-87.66, 41.89],
+          [-87.64, 41.89],
+          [-87.65, 41.91],
+          [-87.66, 41.89],
+        ],
+      ],
+    },
+  }
+
+  it('takes a source draft on a new campaign', () => {
+    expect(
+      CreateDoorKnockingTurfSchema.safeParse({
+        ...turf,
+        sourceDraftOutreachId: 7,
+      }).success,
+    ).toBe(true)
+  })
+
+  it('refuses a source draft on a turf joining a campaign', () => {
+    expect(
+      CreateDoorKnockingTurfSchema.safeParse({
+        ...turf,
+        campaignOutreachId: 3,
+        sourceDraftOutreachId: 7,
+      }).success,
+    ).toBe(false)
   })
 })

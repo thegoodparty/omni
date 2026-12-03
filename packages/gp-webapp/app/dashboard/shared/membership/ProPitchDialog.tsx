@@ -2,22 +2,27 @@
 
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import {
   Button,
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
   ProBadge,
+  TeamBadge,
 } from '@styleguide'
 import { Alert, AlertTitle } from '@styleguide/components/ui/alert'
 import {
   DoorOpenIcon,
+  GiftIcon,
   InfoIcon,
   MessageSquareIcon,
   ShieldCheckIcon,
   UsersIcon,
+  UsersRoundIcon,
 } from '@styleguide/components/ui/icons'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import {
@@ -25,12 +30,27 @@ import {
   formatSmsCutoffDate,
 } from 'app/dashboard/campaign-verification/verificationCopy'
 import { useSmsCompliance } from 'app/dashboard/shared/smsCutoff/useSmsCompliance'
+import { TEAM_SETTINGS_PATH } from 'app/dashboard/pro-upgrade/proUpgradePlanParams'
 import {
   proUpgradeHref,
   type ProUpgradeChannel,
   type ProUpgradeSource,
 } from 'app/dashboard/pro-upgrade/proUpgradeAttribution'
-import { MEMBERSHIP_COPY } from './membershipCopy'
+import { ProGateDialog } from 'app/dashboard/outreach/v2/gate/ProGateDialog'
+import { voterDataGateTitle } from 'app/dashboard/outreach/v2/gate/gateCopy'
+import { buildPlanPitch } from '../plan/planPitch'
+import { useContextualPlanPitch } from '../plan/usePlanPitch'
+import { SEE_ALL_PLANS_LABEL } from '../plan/planPitch'
+import { useSeeAllPlans } from '../plan/useSeeAllPlans'
+import { usePlan } from './deriveMembershipState'
+import {
+  MEMBERSHIP_COPY,
+  PLAN_PITCH_ROWS,
+  membershipInviteCopy,
+  membershipPlanCopy,
+  teamInvitePitchCopy,
+} from './membershipCopy'
+import { TeamInvitePitch } from './TeamInvitePitch'
 
 const TILE_ICONS = [UsersIcon, MessageSquareIcon, DoorOpenIcon, ShieldCheckIcon]
 
@@ -43,12 +63,31 @@ const TILE_TINTS = [
   'bg-brand-waxflower-200',
 ]
 
+const PLAN_ROW_ICONS = {
+  team: UsersRoundIcon,
+  voterData: UsersIcon,
+  outreach: MessageSquareIcon,
+  doors: DoorOpenIcon,
+  verification: ShieldCheckIcon,
+} as const
+
+const PLAN_ROW_TINTS = {
+  team: TILE_TINTS[0],
+  voterData: TILE_TINTS[0],
+  outreach: TILE_TINTS[1],
+  doors: TILE_TINTS[2],
+  verification: TILE_TINTS[3],
+} as const
+
 interface ProPitchDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   // Which wall opened the pitch, for its events and the wizard's Flow Started.
   source: ProUpgradeSource
   channel: ProUpgradeChannel
+  // Invite on a gated campaign: always the Team pitch, titled for inviting,
+  // and checkout returns to the team page.
+  invite?: boolean
 }
 
 // The membership surface's Pro pitch (design: renderProPitch): what Pro costs
@@ -59,10 +98,31 @@ export const ProPitchDialog = ({
   onOpenChange,
   source,
   channel,
+  invite = false,
 }: ProPitchDialogProps): React.JSX.Element => {
   const router = useRouter()
+  const { onLinkClick } = useSeeAllPlans()
   const { smsCompliance, smsCutoffDate } = useSmsCompliance()
   const smsClosed = smsCompliance === 'closed'
+  // The dialog pitches Pro, except the Invite pitch, which sells Team.
+  const flagPitch = useContextualPlanPitch()
+  const { plan, heldPlan, onSubscription } = usePlan()
+  const planPitch = invite
+    ? buildPlanPitch(flagPitch.ready, flagPitch.enabled, true)
+    : flagPitch
+  // Flag on, Invite is its own pitch: the Team pitch from Free, the Team
+  // cross-sell from Pro. Flag off keeps the legacy Team copy and tiles.
+  const invitePitch =
+    invite && planPitch.enabled ? teamInvitePitchCopy(heldPlan === 'pro') : null
+  const copy = invite
+    ? membershipInviteCopy(heldPlan === 'pro')
+    : planPitch.enabled
+      ? membershipPlanCopy(planPitch)
+      : {
+          pitchTitle: MEMBERSHIP_COPY.pitch.title,
+          pitchPill: MEMBERSHIP_COPY.pitch.pill,
+          pitchJoin: MEMBERSHIP_COPY.pitch.join,
+        }
   // Verification only exists to unlock texting, so once texting has closed
   // for the race the tile sells nothing Pro can still deliver.
   const tiles = MEMBERSHIP_COPY.pitch.tiles
@@ -73,21 +133,48 @@ export const ProPitchDialog = ({
     }))
     .filter(({ title }) => !smsClosed || title !== 'Campaign verification')
 
+  const planRows = (
+    [
+      ...(planPitch.plan === 'team' ? (['team'] as const) : []),
+      'voterData',
+      'outreach',
+      'doors',
+      'verification',
+    ] as const
+  ).filter((key) => !smsClosed || key !== 'verification')
+  // The price leads the pill in bold: "$399, one payment for ...".
+  const [, pillPrice = '', pillRest = copy.pitchPill] =
+    /^(\$\d+(?:\.\d{2})?)(.*)$/.exec(copy.pitchPill) ?? []
+
   useEffect(() => {
     if (open) {
-      trackEvent(EVENTS.ProUpgrade.Compliance.InterstitialViewed, { channel })
+      trackEvent(EVENTS.ProUpgrade.Compliance.InterstitialViewed, {
+        channel,
+        plan,
+      })
     }
-  }, [open, channel])
+  }, [open, channel, plan])
 
   const handleJoin = () => {
-    trackEvent(EVENTS.ProUpgrade.Compliance.InterstitialCompleted, { channel })
+    trackEvent(EVENTS.ProUpgrade.Compliance.InterstitialCompleted, {
+      channel,
+      plan,
+    })
     onOpenChange(false)
     router.push(
-      proUpgradeHref({
-        source,
-        channel,
-        cta: MEMBERSHIP_COPY.pitch.join,
-      }),
+      proUpgradeHref(
+        {
+          source,
+          channel,
+          cta: planPitch.enabled ? `Join ${planPitch.name}` : copy.pitchJoin,
+        },
+        invite
+          ? { plan: 'team', returnTo: TEAM_SETTINGS_PATH }
+          : // The wizard sells what the dialog showed, not its own default.
+            planPitch.enabled
+            ? { plan: planPitch.plan }
+            : undefined,
+      ),
     )
   }
 
@@ -102,6 +189,40 @@ export const ProPitchDialog = ({
     onOpenChange(next)
   }
 
+  // gp-api refuses a plan purchase on a monthly subscription, so Invite has
+  // nothing to sell them.
+  if (invite && onSubscription) {
+    return (
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Team isn&apos;t available yet</DialogTitle>
+            <DialogDescription>
+              You&apos;re on the monthly Pro plan. Team plans aren&apos;t
+              available on it yet.
+            </DialogDescription>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    )
+  }
+
+  // Voter data is walled like an outreach channel, so flag on it gets the
+  // same gate the outreach flows show, not the membership pitch.
+  if (channel === 'voter-data' && !invite && planPitch.enabled) {
+    return (
+      <ProGateDialog
+        open={open}
+        onOpenChange={handleOpenChange}
+        channel="voter-data"
+        title={voterDataGateTitle(planPitch.name)}
+        ctaLabel={copy.pitchJoin}
+        onJoin={handleJoin}
+        onSeeAllPlans={() => onOpenChange(false)}
+      />
+    )
+  }
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       {/* DialogContent's own `sm:max-w-lg` would cap the 640px the design
@@ -113,13 +234,26 @@ export const ProPitchDialog = ({
           {/* DialogHeader's own classes end in `sm:text-left`, so centering
               the wrapped lines needs the sm: breakpoint spelled out too. */}
           <DialogHeader className="items-center gap-3 text-center sm:text-center">
-            <ProBadge size="large" className="h-[30px] w-[66px]" />
+            {planPitch.enabled && planPitch.plan === 'team' ? (
+              <TeamBadge size="large" className="h-[30px] w-[85px]" />
+            ) : (
+              <ProBadge size="large" className="h-[30px] w-[66px]" />
+            )}
             <DialogTitle className="text-xl font-semibold tracking-tight sm:text-2xl">
-              {MEMBERSHIP_COPY.pitch.title}
+              {invitePitch?.title ?? copy.pitchTitle}
             </DialogTitle>
-            <span className="inline-flex h-8 items-center rounded-full bg-info-50 px-3.5 text-[15px] font-medium text-primary">
-              {MEMBERSHIP_COPY.pitch.pill}
-            </span>
+            {!invitePitch && (
+              <span className="rounded-xl bg-info-50 px-3.5 py-1.5 text-center text-[15px] font-medium text-primary sm:rounded-full">
+                {planPitch.enabled ? (
+                  <>
+                    <strong className="font-semibold">{pillPrice}</strong>
+                    {pillRest}
+                  </>
+                ) : (
+                  copy.pitchPill
+                )}
+              </span>
+            )}
           </DialogHeader>
           {smsClosed && (
             <Alert variant="info" icon={<InfoIcon />}>
@@ -130,27 +264,77 @@ export const ProPitchDialog = ({
               </AlertTitle>
             </Alert>
           )}
-          <div className="grid gap-5 rounded-xl border border-brand-blue-200 p-5 sm:grid-cols-2 sm:gap-6 sm:p-6">
-            {tiles.map(({ title, body, Icon, tint }) => (
-              <div key={title} className="flex flex-col gap-2">
-                <span
-                  className={`flex size-10 items-center justify-center rounded-full ${tint}`}
-                >
-                  <Icon className="size-5" aria-hidden />
-                </span>
-                <p className="font-semibold">{title}</p>
-                <p className="text-sm text-base-muted-foreground">{body}</p>
-              </div>
-            ))}
-          </div>
+          {invitePitch ? (
+            <TeamInvitePitch
+              copy={invitePitch}
+              showVerification={plan !== 'pro' && !smsClosed}
+            />
+          ) : planPitch.enabled ? (
+            <ul className="flex flex-col divide-y divide-brand-blue-200 rounded-xl border border-brand-blue-200">
+              {planRows.map((key) => {
+                const Icon = PLAN_ROW_ICONS[key]
+                const { title, body } = PLAN_PITCH_ROWS[key]
+                return (
+                  <li key={key} className="flex items-center gap-3 p-4">
+                    <span
+                      className={`flex size-10 shrink-0 items-center justify-center rounded-full ${PLAN_ROW_TINTS[key]}`}
+                    >
+                      <Icon className="size-5" aria-hidden />
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="font-semibold">{title}</span>
+                      <span className="text-sm text-base-muted-foreground">
+                        {body}
+                      </span>
+                    </span>
+                    {key === 'outreach' && (
+                      <span className="inline-flex shrink-0 items-center gap-1 text-sm font-medium">
+                        <GiftIcon className="size-4" aria-hidden />
+                        {planPitch.credit} credit
+                      </span>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          ) : (
+            <div className="grid gap-5 rounded-xl border border-brand-blue-200 p-5 sm:grid-cols-2 sm:gap-6 sm:p-6">
+              {tiles.map(({ title, body, Icon, tint }) => (
+                <div key={title} className="flex flex-col gap-2">
+                  <span
+                    className={`flex size-10 items-center justify-center rounded-full ${tint}`}
+                  >
+                    <Icon className="size-5" aria-hidden />
+                  </span>
+                  <p className="font-semibold">{title}</p>
+                  <p className="text-sm text-base-muted-foreground">{body}</p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-        <DialogFooter className="shrink-0 sm:justify-center">
+        <DialogFooter className="shrink-0 flex-col items-center sm:flex-col sm:justify-center">
           <Button
-            className="w-full sm:w-auto sm:min-w-[360px]"
+            size={planPitch.enabled ? 'large' : undefined}
+            className={
+              planPitch.enabled ? 'w-full' : 'w-full sm:w-auto sm:min-w-[360px]'
+            }
             onClick={handleJoin}
           >
-            {MEMBERSHIP_COPY.pitch.join}
+            {invitePitch?.join ?? copy.pitchJoin}
           </Button>
+          {planPitch.enabled && !invite && (
+            <Button variant="ghost" asChild className="w-full">
+              <Link
+                href={planPitch.allPlansHref}
+                onClick={onLinkClick(planPitch.allPlansHref, () =>
+                  onOpenChange(false),
+                )}
+              >
+                {SEE_ALL_PLANS_LABEL}
+              </Link>
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

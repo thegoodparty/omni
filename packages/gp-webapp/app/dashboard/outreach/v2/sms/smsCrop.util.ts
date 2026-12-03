@@ -23,12 +23,18 @@ export const clampCropToPhoneRatio = <T extends CropBox>(crop: T): T => {
   return crop
 }
 
+// Opens inset so the dimmed edge shows what the crop will cut.
+const DEFAULT_CROP_SCALE = 0.8
+
 export const defaultCrop = (width: number, height: number): CropBox => {
   const fitted = clampCropToPhoneRatio({ x: 0, y: 0, width, height })
+  const boxWidth = fitted.width * DEFAULT_CROP_SCALE
+  const boxHeight = fitted.height * DEFAULT_CROP_SCALE
   return {
-    ...fitted,
-    x: (width - fitted.width) / 2,
-    y: (height - fitted.height) / 2,
+    x: (width - boxWidth) / 2,
+    y: (height - boxHeight) / 2,
+    width: boxWidth,
+    height: boxHeight,
   }
 }
 
@@ -58,20 +64,20 @@ const toBlob = (canvas: HTMLCanvasElement, quality: number) =>
     canvas.toBlob(resolve, 'image/jpeg', quality),
   )
 
-// The crop is in the displayed image's pixels; the file is cut from the
-// natural pixels. The result is a JPEG redrawn until it fits the MMS cap, so
-// null only when even the smallest redraw is over it.
+// The crop is in the image's natural pixels. The result is a JPEG redrawn
+// until it fits the MMS cap, so null only when even the smallest redraw is
+// over it.
 export const cropImageFile = async (
   file: File,
   image: HTMLImageElement,
   crop: CropBox,
 ): Promise<File | null> => {
-  if (coversWholeImage(crop, image.width, image.height)) return file
-  const scaleX = image.naturalWidth / image.width
-  const scaleY = image.naturalHeight / image.height
+  if (coversWholeImage(crop, image.naturalWidth, image.naturalHeight)) {
+    return file
+  }
   const { width: sourceWidth, height: sourceHeight } = fitPixelsToPhoneRatio(
-    crop.width * scaleX,
-    crop.height * scaleY,
+    crop.width,
+    crop.height,
   )
   for (const scale of CROP_SCALES) {
     const canvas = document.createElement('canvas')
@@ -87,8 +93,8 @@ export const cropImageFile = async (
     ctx.fillRect(0, 0, canvas.width, canvas.height)
     ctx.drawImage(
       image,
-      crop.x * scaleX,
-      crop.y * scaleY,
+      crop.x,
+      crop.y,
       sourceWidth,
       sourceHeight,
       0,

@@ -44,7 +44,7 @@ interface FollowUpOutstandingSectionProps {
 const SERVE_FOLLOW_UP_COPY = {
   sectionTitle: 'Follow-ups outstanding',
   metricLabel: 'Asked for follow-up',
-  description: 'People who requested a follow-up during this outreach campaign',
+  description: 'People who asked for a follow-up during this outreach',
   callAction: 'Call them back',
   saveAction: 'Save as list',
   listNameSuffix: '— follow-ups',

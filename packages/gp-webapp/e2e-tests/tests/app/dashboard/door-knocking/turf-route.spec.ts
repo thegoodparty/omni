@@ -94,7 +94,7 @@ const createWinCampaignInUi = async (
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
 
   // Name.
-  await page.getByLabel('Campaign name').fill(campaignName)
+  await page.getByLabel('Name', { exact: true }).fill(campaignName)
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
 
   // Draw: open the map, start the first turf, and click the polygon's corners.
@@ -132,10 +132,10 @@ const createWinCampaignInUi = async (
 
   // Back on the draw step, which is where the one write happens.
   await page
-    .getByRole('button', { name: 'Create campaign', exact: true })
+    .getByRole('button', { name: 'Create outreach', exact: true })
     .click()
   await expect(
-    page.getByRole('heading', { name: 'Your campaign is ready' }),
+    page.getByRole('heading', { name: 'Your outreach is ready' }),
   ).toBeVisible({ timeout: 60_000 })
   return drawn
 }

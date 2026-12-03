@@ -12,7 +12,8 @@ import { Label } from './label'
  * RadioGroupItemLabel for each labeled option. Pre-select a default when most
  * people pick the same one.
  *
- * @summary Use for picking one of up to about five visible options. For more
+ * @summary Use for picking one of up to about five visible options, or one
+ * color from a row of swatches (RadioGroupItem variant="swatch"). For more
  * options, use Combobox; never a Select for two or three.
  */
 function RadioGroup({
@@ -28,10 +29,53 @@ function RadioGroup({
   )
 }
 
+type RadioGroupItemProps = React.ComponentProps<
+  typeof RadioGroupPrimitive.Item
+> &
+  (
+    | { variant?: 'default'; swatch?: never }
+    | {
+        // A color to pick, drawn as a 24px dot in a 44px target. Checked
+        // rings the dot in primary with a gap; give the item an aria-label
+        // naming the color.
+        variant: 'swatch'
+        swatch: string
+      }
+  )
+
+/**
+ * For a color pick, use variant="swatch" with the color as `swatch` and its
+ * name as aria-label, inside a RadioGroup laid out as a grid.
+ */
 function RadioGroupItem({
   className,
+  variant = 'default',
+  swatch,
+  children,
   ...props
-}: React.ComponentProps<typeof RadioGroupPrimitive.Item>) {
+}: RadioGroupItemProps) {
+  if (variant === 'swatch')
+    return (
+      <RadioGroupPrimitive.Item
+        data-slot="radio-group-item"
+        data-variant="swatch"
+        className={cn(
+          'group/swatch flex size-11 shrink-0 items-center justify-center rounded-full outline-none',
+          'focus-visible:ring-[3px] focus-visible:ring-components-input-focus',
+          'disabled:cursor-not-allowed disabled:opacity-50',
+          className,
+        )}
+        {...props}
+      >
+        <span
+          aria-hidden
+          className="size-6 rounded-full border border-border ring-offset-2 ring-offset-background transition-shadow group-data-[state=checked]/swatch:ring-2 group-data-[state=checked]/swatch:ring-primary"
+          // The color being picked is data, not a design token.
+          style={{ backgroundColor: swatch }}
+        />
+        {children}
+      </RadioGroupPrimitive.Item>
+    )
   return (
     <RadioGroupPrimitive.Item
       data-slot="radio-group-item"
@@ -45,7 +89,9 @@ function RadioGroupItem({
         className,
       )}
       {...props}
-    />
+    >
+      {children}
+    </RadioGroupPrimitive.Item>
   )
 }
 

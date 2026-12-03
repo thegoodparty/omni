@@ -1,4 +1,4 @@
-import { subDays } from 'date-fns'
+import { addDays, subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTestService } from '@/test-service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
@@ -19,13 +19,15 @@ beforeEach(async () => {
   })
 })
 
-const createDraft = (createdAt: Date) =>
+const createDraft = (createdAt: Date, plannedSendAt?: Date) =>
   service.prisma.outreach.create({
     data: {
       organizationSlug: ORG_SLUG,
       outreachType: OutreachType.p2p,
       status: OutreachStatus.draft,
       createdAt,
+      updatedAt: createdAt,
+      plannedSendAt,
     },
   })
 
@@ -54,6 +56,48 @@ describe('the outreachDraftExpiry schedule', () => {
     expect(
       await service.prisma.outreach.findUnique({ where: { id: fresh.id } }),
     ).not.toBeNull()
+  })
+
+  it('keeps an old draft the candidate edited inside the window', async () => {
+    const edited = await createDraft(
+      subDays(new Date(), DRAFT_RETENTION_DAYS + 30),
+    )
+    await service.prisma.outreach.update({
+      where: { id: edited.id },
+      data: { name: 'Edited last week' },
+    })
+
+    await service.jobs.runSchedule('outreachDraftExpiry')
+
+    expect(
+      await service.prisma.outreach.findUnique({ where: { id: edited.id } }),
+    ).not.toBeNull()
+  })
+
+  it('keeps an untouched draft planned for a day still to come', async () => {
+    const planned = await createDraft(
+      subDays(new Date(), DRAFT_RETENTION_DAYS + 30),
+      addDays(new Date(), 60),
+    )
+
+    await service.jobs.runSchedule('outreachDraftExpiry')
+
+    expect(
+      await service.prisma.outreach.findUnique({ where: { id: planned.id } }),
+    ).not.toBeNull()
+  })
+
+  it('deletes an untouched draft whose planned day has passed', async () => {
+    const lapsed = await createDraft(
+      subDays(new Date(), DRAFT_RETENTION_DAYS + 30),
+      subDays(new Date(), 10),
+    )
+
+    await service.jobs.runSchedule('outreachDraftExpiry')
+
+    expect(
+      await service.prisma.outreach.findUnique({ where: { id: lapsed.id } }),
+    ).toBeNull()
   })
 
   it('keeps a draft resumed while its job ran', async () => {

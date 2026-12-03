@@ -79,8 +79,8 @@ const fmtDateTime = (d: Date) =>
 // candidate who cannot send yet names the campaign and nothing else, since a
 // draft carries no date.
 export const NAME_ONLY_COPY = {
-  title: 'What do you want to call this campaign?',
-  body: 'You pick the send date once your campaign is approved to send.',
+  title: 'What do you want to call this text?',
+  body: "You pick the send date once you're approved to send texts.",
 }
 
 interface SmsScheduleStepProps {
@@ -141,7 +141,7 @@ export const SmsScheduleStep = ({
       )}
 
       <div className="space-y-2">
-        <Label htmlFor="sms-name">Campaign name</Label>
+        <Label htmlFor="sms-name">Name</Label>
         <Input
           id="sms-name"
           value={name}
@@ -150,7 +150,7 @@ export const SmsScheduleStep = ({
           maxLength={60}
         />
         <p className="text-sm text-muted-foreground">
-          Internal name to identify this campaign in your history.
+          Only you see this name, in your outreach history.
         </p>
       </div>
 
