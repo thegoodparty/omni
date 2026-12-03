@@ -78,8 +78,12 @@ else
   # quoted empty array as unbound under `set -u`, and even the `:-` fallback only
   # suppresses that error when unquoted. `limit` only ever holds bare words (no
   # spaces/globs), so skipping the quoting here is safe.
+  policy=()
+  if grep -q -e '--policy-base' "$GUARD"; then
+    policy=(--policy-base origin/main)
+  fi
   output="$(cd "$REPO_ROOT" && ${limit[@]:-} npx --no-install tsx "$GUARD" check \
-    --base "$base" --repo "$REPO_ROOT" --json "$json_out" 2>&1)"
+    --base "$base" ${policy[@]:-} --repo "$REPO_ROOT" --json "$json_out" 2>&1)"
   status=$?
 fi
 
