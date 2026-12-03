@@ -284,7 +284,7 @@ export const EVENTS = {
 
   Dashboard: {
     CampaignPlan: {
-      CampaignTrackerViewedApprovalTest: 'Campaign Plan - Campaign Tracker Viewed',
+      CampaignTrackerViewedApprovalRetest: 'Campaign Plan - Campaign Tracker Viewed',
       CampaignTrackerViewed: 'Campaign Plan - Campaign Tracker Viewed',
       // Completion only — an uncomplete is a correction, not an activation
       // signal, and an event named Completed must not fire on one.
