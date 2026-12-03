@@ -98,3 +98,68 @@ describe('CandidaciesService.getCandidacies', () => {
     expect(args.orderBy).toEqual({ id: 'asc' })
   })
 })
+
+describe('CandidaciesService.findFieldByRace', () => {
+  let service: CandidaciesService
+  let findFirst: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    findFirst = vi.fn().mockResolvedValue(null)
+    service = new CandidaciesService()
+    Object.defineProperty(service, '_electionDb', {
+      value: { instance: { race: { findFirst } } },
+    })
+  })
+
+  it('picks the general over the primary and runoff, selecting no contact columns', async () => {
+    await service.findFieldByRace({ brHashId: 'race-hash' })
+
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { brHashId: 'race-hash' },
+      orderBy: [
+        { isPrimary: { sort: 'asc', nulls: 'last' } },
+        { isRunoff: { sort: 'asc', nulls: 'last' } },
+      ],
+      select: {
+        Candidacies: {
+          select: {
+            gpCandidateId: true,
+            personId: true,
+            firstName: true,
+            lastName: true,
+            party: true,
+            isIncumbent: true,
+          },
+        },
+      },
+    })
+  })
+
+  it('looks a race up by its own id when given one', async () => {
+    await service.findFieldByRace({ id: 'race-uuid' })
+
+    expect(findFirst.mock.calls[0]?.[0].where).toEqual({ id: 'race-uuid' })
+  })
+
+  it('returns no candidacies when no race matches', async () => {
+    await expect(
+      service.findFieldByRace({ brHashId: 'missing' }),
+    ).resolves.toEqual([])
+  })
+
+  it('returns the race candidacies', async () => {
+    const candidacy = {
+      gpCandidateId: null,
+      personId: null,
+      firstName: 'Ray',
+      lastName: 'Delgado',
+      party: null,
+      isIncumbent: null,
+    }
+    findFirst.mockResolvedValue({ Candidacies: [candidacy] })
+
+    await expect(
+      service.findFieldByRace({ brHashId: 'race-hash' }),
+    ).resolves.toEqual([candidacy])
+  })
+})

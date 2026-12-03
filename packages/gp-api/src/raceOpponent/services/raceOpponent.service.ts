@@ -119,13 +119,18 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
   // The free preview's read: who else filed for the campaign's seat. Not Pro
   // gated, since it is public filing data and runs no research. The
   // candidate's own candidacy is matched by the person id gp-api stores on
-  // the user, or, until that is set, by name.
+  // the user, or, until that is set, by name. Onboarding stores either the
+  // race's own id (a UUID) or its BallotReady hash in details.raceId.
   async getField(campaign: CampaignWith<'user'>): Promise<RaceFieldResponse> {
     const details = CampaignDetailsSchema.safeParse(campaign.details)
     const raceId = details.success ? (details.data.raceId ?? '').trim() : ''
     if (raceId.length === 0) return { candidates: [] }
 
-    const rows = await this.candidacies.findFieldByBrHashId(raceId)
+    const rows = await this.candidacies.findFieldByRace(
+      z.guid().safeParse(raceId).success
+        ? { id: raceId }
+        : { brHashId: raceId },
+    )
     const user = campaign.user
     const personId = user?.personId ?? null
     const ownName = normalizeName(

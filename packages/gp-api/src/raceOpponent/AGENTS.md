@@ -52,7 +52,8 @@ change "opponent research", be explicit about which one.
 Every route is owner-scoped (`@UseCampaign`) and gated by **`assertAccess`**
 (Pro), except `GET field`: the free preview's list of who else filed for the
 seat. It reads the race's candidacies from the election database
-(`CandidaciesService.findFieldByBrHashId`, keyed by `details.raceId`) and
+(`CandidaciesService.findFieldByRace`, keyed by `details.raceId`, which
+holds either the race's own id or its BallotReady hash) and
 returns name, party and incumbency only (`RaceFieldResponseSchema`), never
 contact columns, and dispatches nothing. It leaves out the candidate's own
 candidacy by `User.personId` (matched to `gpCandidateId` or `personId`), and by

@@ -8,6 +8,7 @@ const SLUG = 'campaign-field'
 const ORG_SLUG_HEADER = 'X-Organization-Slug'
 const FIELD_PATH = '/v1/campaigns/mine/race-opponent/field'
 const RACE_HASH = 'race-hash-field'
+const RACE_UUID = 'a22a8f67-0573-d50c-3d7c-05656fd8e746'
 const OWN_PERSON_ID = '11111111-1111-4111-8111-111111111111'
 
 const seedCampaign = async (opts: { isPro: boolean; raceId?: string }) => {
@@ -46,7 +47,7 @@ const candidacy = (
 
 const stubField = (rows: ReturnType<typeof candidacy>[]) =>
   vi
-    .spyOn(service.app.get(CandidaciesService), 'findFieldByBrHashId')
+    .spyOn(service.app.get(CandidaciesService), 'findFieldByRace')
     .mockResolvedValue(rows)
 
 const getField = () =>
@@ -65,12 +66,24 @@ describe('GET /v1/campaigns/mine/race-opponent/field', () => {
     const result = await getField()
 
     expect(result.status).toBe(200)
-    expect(findField).toHaveBeenCalledWith(RACE_HASH)
+    expect(findField).toHaveBeenCalledWith({ brHashId: RACE_HASH })
     expect(result.data).toEqual({
       candidates: [
         { name: 'Marcus Webb', party: 'Nonpartisan', isIncumbent: true },
         { name: 'Priya Shah', party: 'Nonpartisan', isIncumbent: false },
       ],
+    })
+  })
+
+  it('looks the race up by its own id when the campaign stores one', async () => {
+    await seedCampaign({ isPro: false, raceId: RACE_UUID })
+    const findField = stubField([candidacy('Ray', 'Delgado')])
+
+    const result = await getField()
+
+    expect(findField).toHaveBeenCalledWith({ id: RACE_UUID })
+    expect(result.data).toEqual({
+      candidates: [{ name: 'Ray Delgado', party: null, isIncumbent: null }],
     })
   })
 
