@@ -276,6 +276,13 @@ test.describe('the warm welcome, yes to everything', () => {
     })
     expect.soft(offLadder, 'type sizes off the design’s ladder').toEqual({})
 
+    await analytics.expectEvent('Serve Onboarding - You Won Viewed', {
+      electedOfficeId: expect.any(String),
+    })
+    await analytics.expectEvent('Serve Onboarding - You Won Completed', {
+      hasPopulation: expect.any(Boolean),
+      hasVotes: expect.any(Boolean),
+    })
     await analytics.expectEvent('Serve Onboarding - First Meeting Completed', {
       meetingAnswer: 'confirmed',
     })
