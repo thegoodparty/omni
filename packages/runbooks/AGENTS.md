@@ -78,7 +78,7 @@ The pre-merge guard is `scripts/analytics-governance/governance-guard.ts` at the
 It requires a new human-confirmed [intent file](../../docs/analytics-intents/README.md)
 for each detected event change and checks OKR call sites and dead `EVENTS` keys.
 It runs in the local edit hook and in the
-required `Analytics Guard` check. Scheduled reporting is separate: `surface_drift.py` reads the
+required `Analytics Intent` check, from `main`'s copy. Scheduled reporting is separate: `surface_drift.py` reads the
 working tree through `scripts/python/repo_snapshot.py` and `event_reach.py`.
 
 To inspect event changes locally, run `npx tsx scripts/analytics-event-diff.ts <base> <head>`

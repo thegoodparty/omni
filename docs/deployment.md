@@ -363,8 +363,10 @@ The `main` ruleset requires every check below to pass before a PR can merge:
 - `Validate (gp-api)`, `Validate (gp-webapp)`, `Validate (gp-admin)`,
   `Validate (candidate-sites)`, `Validate (contracts)`, `Validate (styleguide)`,
   `Validate (gp-ai)`
-- `Dependency Review`, `Check AGENTS.md Symlinks`, `Analytics Guard`,
+- `Dependency Review`, `Check AGENTS.md Symlinks`,
   `Validate Manifests against Meta-Schema`
+- `Analytics Intent`, `Analytics Approval`, `Analytics Governance Tests`,
+  `Runbooks Tests`
 - `E2E` and `pr-reviewer` (delegate's verdict)
 
 Every required check needs a name no other job that runs on a PR uses, in title case. (`release.yml` also has an `E2E` job, but it runs only on pushes to `main`, so it never reports on a PR.) The ruleset matches a
@@ -468,12 +470,12 @@ locks, and a retry on top of a half-applied run is not idempotent (see
 PR's Git objects without checking out or running PR code. It requires a new
 human-confirmed [intent file](analytics-intents/README.md) for each detected event change
 and retains the existing OKR and dead-listing protections. Missing documentation and
-evaluation errors are failures. The guard puts the result in its job summary and may
-also comment on the PR.
+evaluation errors are failures. The guard puts the result in its job summary and
+comments on the PR when it has warnings or blocks. When the guard itself cannot run, the
+comment says so and cc's `ANALYTICS_GUARD_ALERT`.
 
-`Analytics Governance Tests` and `Runbooks Tests` still run in a read-only PR workflow.
-Keep the existing required `Analytics Guard` until `Analytics Intent` has reported on a
-live PR. When switching, require the two test jobs separately to preserve coverage.
+`Analytics Governance Tests` and `Runbooks Tests` run in the PR's own workflow
+(`analytics-guard.yml`), because they test the PR's code. Both are required checks.
 The scheduled Python monitoring workflow and its report builders are independent of
 these checks.
 

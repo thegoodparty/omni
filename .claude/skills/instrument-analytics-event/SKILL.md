@@ -245,7 +245,7 @@ Naming and governance are adopted from the Analytics Event Tracking Guide (produ
 
 ## The analytics guard
 
-The local hook runs `scripts/analytics-governance/governance-guard.ts` after edits to event code or a webapp `page.tsx`. The **Analytics Guard** runs for every PR.
+The local hook runs `scripts/analytics-governance/governance-guard.ts` after edits to event code or a webapp `page.tsx`. The required **Analytics Intent** check runs it on every PR, from `main`'s copy.
 
 **Record intent for each changed event.** Ask the human who requested the change what it does and why, including additions and property changes. Write their reason in a new dated YAML file in `docs/analytics-intents/` in the same PR. Use `added` or `changed` for additions or ordinary edits. For a rename, link the old event to the new one with `successor:` and record why the new event is added. Never invent intent. See `docs/analytics-intents/README.md` for the filename and fields.
 

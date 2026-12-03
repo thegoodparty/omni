@@ -852,7 +852,7 @@ dismissed:
   - {event: "Briefing Assistant - TOC Item Clicked", reason: "UI micro-interaction, not a funnel milestone", date: "2026-08-06"}
   - {event: "Briefing Assistant - List Viewed", reason: "step impression; the paired '* Completed' event carries the funnel signal", date: "2026-08-06"}
 
-# Intent rows (DATA-2432, widened in #4215). The Analytics Guard
+# Intent rows (DATA-2432, widened in #4215). The analytics guard
 # (scripts/analytics-governance/governance-guard.ts) blocks a PR that adds, edits, renames,
 # moves or removes an analytics event until a row added in that PR says what the change is
 # and why, in the words of the person who asked for it. The guard validates the rows and
