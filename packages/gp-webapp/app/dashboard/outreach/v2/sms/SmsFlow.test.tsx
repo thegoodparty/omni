@@ -3486,6 +3486,49 @@ describe('SmsFlow', () => {
       ).not.toHaveProperty('sourceDraftOutreachId')
     })
 
+    it('reopens a draft saved before its day on the preview', async () => {
+      gateRef.set(CLEARED_GATE)
+      winSmsPreviewRef.enabled = true
+      render(
+        <SmsFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          tcrCompliance={TCR_FIXTURE}
+          resumeDraft={draftDetail()}
+        />,
+      )
+
+      expect(
+        await screen.findByRole('heading', {
+          level: 3,
+          name: 'Does this look right?',
+        }),
+      ).toBeInTheDocument()
+    })
+
+    it('reopens a draft with a planned day on the schedule', async () => {
+      gateRef.set(CLEARED_GATE)
+      winSmsPreviewRef.enabled = true
+      render(
+        <SmsFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          tcrCompliance={TCR_FIXTURE}
+          resumeDraft={draftDetail({
+            plannedSendAt: new Date('2026-08-25T16:00:00Z'),
+          })}
+        />,
+      )
+
+      expect(
+        await screen.findByText('When do you want to send it?'),
+      ).toBeInTheDocument()
+    })
+
     it('exits a reopened draft from review without saving over the converted row', async () => {
       gateRef.set(CLEARED_GATE)
       planFlagRef.enabled = true
@@ -4315,6 +4358,43 @@ describe('SmsFlow', () => {
           outreachCampaignId: 77,
         }),
       )
+    })
+
+    it('saves no planned day from the message, so the draft reopens on the preview', async () => {
+      winSmsPreviewRef.enabled = true
+      mockDraft()
+      render(
+        <SmsFlow
+          source="outreach_page"
+          open
+          onClose={vi.fn()}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          tcrCompliance={TCR_FIXTURE}
+        />,
+      )
+      await user.click(screen.getByText('Introduce myself to voters'))
+      await user.click(await screen.findByText('Choose a voter list'))
+      await user.click(await screen.findByText('Likely voters'))
+      await user.click(
+        await screen.findByRole('button', { name: /Continue \(1,200\)/ }),
+      )
+      await screen.findByRole('textbox', { name: 'Message body' })
+      await attachImage('image/gif')
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled(),
+      )
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      await screen.findByRole('heading', {
+        level: 3,
+        name: 'Does this look right?',
+      })
+
+      await waitFor(() =>
+        expect(vi.mocked(createOutreachDraft)).toHaveBeenCalledTimes(1),
+      )
+      expect(
+        vi.mocked(createOutreachDraft).mock.calls[0]?.[0],
+      ).not.toHaveProperty('plannedSendAt')
     })
 
     it('saves the planned day before review, keeping the saved image', async () => {

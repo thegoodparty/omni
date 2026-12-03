@@ -86,7 +86,11 @@ recording is in. Every later save is `PUT /v1/outreach/drafts/:id`, a full
 replace; a text sends its image only when it changed. Exit with a draft saved
 saves once more and closes with a "Draft saved" toast, never "Discard
 changes?"; a save that fails keeps the flow open with "Couldn't save your
-draft. Try again." above the buttons. It runs only while the candidate can
+draft. Try again." above the buttons. Leaving the page (a hidden tab, a route
+change) saves a draft that exists once more, so the last edit is kept. A text
+carries its planned day only once the schedule step was reached, and a text
+reopened with no planned day opens on its preview (with the preview flag on)
+rather than the schedule. It runs only while the candidate can
 send (no gate requirement, so never in build mode), never on Serve, a chat
 card's keyed text or a payment-failed robocall resend. A text's send is its
 own row naming the draft (`sourceDraftOutreachId`), so the draft stays in

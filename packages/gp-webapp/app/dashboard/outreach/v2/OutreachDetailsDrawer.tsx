@@ -113,7 +113,12 @@ import {
   EditSmsMessageSheet,
   savedCommitteeOf,
 } from './sms/EditSmsMessageSheet'
-import { withSampleFirstName } from './sms/smsCompose.util'
+import {
+  SMS_GREETING_PREVIEW,
+  withSampleFirstName,
+} from './sms/smsCompose.util'
+import { SERVE_EMAIL_SURFACE, WIN_EMAIL_SURFACE } from './email/emailSurface'
+import { getContactsLabels } from 'app/dashboard/shared/contactsLabels'
 import { useCampaign } from '@shared/hooks/useCampaign'
 import { SmsRepliesSection } from './SmsRepliesSection'
 import { OutreachAssigneesSection } from './OutreachAssigneesSection'
@@ -460,6 +465,10 @@ export const OutreachDetailsDrawer = ({
   const [editOpen, setEditOpen] = useState(false)
   // The row is a snapshot the hub holds; a saved edit lands in the detail.
   const messageScript = detailQuery.data?.script ?? row?.script ?? null
+  // Serve's greeting is a merge tag the official never typed, so it reads
+  // as a sample name, as the review bubble shows it.
+  const servePreviewScript =
+    isServe && messageScript ? withSampleFirstName(messageScript) : null
   const isLockedForEdit = detailQuery.data?.isLockedForEdit === true
   const canEditMessage =
     isEditableWinSms &&
@@ -818,7 +827,17 @@ export const OutreachDetailsDrawer = ({
   // The canvas always shows an audience pill; our rows only have one when the
   // campaign was sent to a saved list (social has no audience at all, and
   // phone banking's "all voters" source saves no filter).
-  const audienceName = voterFileFilter?.name?.trim() || null
+  const savedListName = voterFileFilter?.name?.trim() || null
+  // Email saves "everyone" as the criteria-free whole-district list, so its
+  // name would read as every voter or constituent, not just those with email.
+  const audienceName =
+    row !== null &&
+    isEmailRow(row) &&
+    savedListName === getContactsLabels(!isServe).allContactsTitle &&
+    audienceLabels.length === 0
+      ? ((isServe ? SERVE_EMAIL_SURFACE : WIN_EMAIL_SURFACE).audience.picker
+          .universeLabel ?? savedListName)
+      : savedListName
   // A robocall's people figure is the landline count its purchase priced,
   // on the satellite; texting's is the spine's text counts.
   const sent =
@@ -1639,11 +1658,19 @@ export const OutreachDetailsDrawer = ({
                     {/* The stored script is already the fully composed send
                         (greeting + body + opt-out footer) — render it
                         verbatim, line breaks included. */}
-                    <Card className="rounded-lg p-3">
-                      <p className="text-sm whitespace-pre-wrap text-foreground">
-                        {messageScript}
-                      </p>
-                    </Card>
+                    <div className="space-y-3">
+                      <Card className="rounded-lg p-3">
+                        <p className="text-sm whitespace-pre-wrap text-foreground">
+                          {servePreviewScript ?? messageScript}
+                        </p>
+                      </Card>
+                      {servePreviewScript !== null &&
+                        servePreviewScript !== messageScript && (
+                          <p className="text-sm text-muted-foreground">
+                            {SMS_GREETING_PREVIEW.caption}
+                          </p>
+                        )}
+                    </div>
                   </DetailsSection>
                 }
               />

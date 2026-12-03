@@ -366,23 +366,26 @@ export const EmailFlow = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const unsaved = draftId === null || savedKey !== currentKey
+  // The send time as it stands, so a save before the schedule step's own
+  // keeps a date already picked.
+  const pickedDate = schedule.ok ? schedule.iso : undefined
 
   const next = async () => {
     if (step === 'goal') return goTo('audience')
-    // The draft needs its content, so the first save is on leaving the look
+    // The draft needs its content, so the first save is on leaving the write
     // step, with the list picked before it, unless an upload in the flow
     // saved it already.
     if (step === 'audience') return goTo('write')
     if (step === 'write') {
       setWriteAttempted(true)
       setWritePresses((n) => n + 1)
-      if (writeValid) goTo('look')
+      if (writeValid && (!unsaved || (await save(pickedDate)))) goTo('look')
       return
     }
     if (step === 'look') {
       setLookAttempted(true)
       if (!composeValid || lookBlocked) return
-      if (await save(undefined)) goTo('schedule')
+      if (!unsaved || (await save(pickedDate))) goTo('schedule')
       return
     }
     if (step === 'schedule') {
@@ -570,7 +573,12 @@ export const EmailFlow = ({
             compose={compose}
             draftId={draftId}
             sendLabel={sendLabel}
-            audienceName={audience.selectedList?.name ?? null}
+            audienceName={
+              audience.selectedListId !== null &&
+              audience.selectedListId === audience.universeListId
+                ? (surface.audience.picker.universeLabel ?? null)
+                : (audience.selectedList?.name ?? null)
+            }
             onFixBlock={fixBlock}
           />
         )}
@@ -595,16 +603,39 @@ export const EmailFlow = ({
       </div>
     )
 
-  // A saved draft waits in the history, so leaving says so instead of
-  // warning that it will be lost.
-  const close = () => {
+  // A saved draft waits in the history, so leaving saves what changed since
+  // and says so instead of warning that it will be lost. A save that fails
+  // keeps the flow open on its error.
+  const close = async () => {
     if (uploading) {
       if (importSteps.isSending) return
       importSteps.trackAbandoned()
     }
-    if (!paid && draftId !== null && !unsaved) toast('Draft saved')
+    if (!paid && draftId !== null) {
+      if (unsaved && !(await save(pickedDate))) return
+      toast('Draft saved')
+    }
     onClose()
   }
+
+  // Leaving the page skips Exit, so the last edit to a saved draft is saved
+  // here: on unmount and when the tab is hidden.
+  const flushRef = useRef<(() => void) | null>(null)
+  flushRef.current = () => {
+    if (!paid && !uploading && draftId !== null && unsaved && !busy) {
+      void save(pickedDate)
+    }
+  }
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') flushRef.current?.()
+    }
+    document.addEventListener('visibilitychange', onHidden)
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden)
+      flushRef.current?.()
+    }
+  }, [])
 
   return (
     <OutreachFlowShell
@@ -682,7 +713,7 @@ export const EmailFlow = ({
         ) : undefined
       }
       dirty={
-        (!paid && goalId !== null && unsaved) ||
+        (!paid && goalId !== null && draftId === null) ||
         (uploading && importSteps.dirty)
       }
     >
