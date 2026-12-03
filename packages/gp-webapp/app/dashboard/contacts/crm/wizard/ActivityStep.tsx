@@ -100,7 +100,7 @@ interface ActivityStepProps {
 
 // Step 2 of the activity branch (Lovable-locked in ENG-10725): stacked
 // inline condition groups — a "Previous activity" channel chip row, a
-// "Campaign" chip row that appears once a channel is chosen, and an
+// "Which outreach" chip row that appears once a channel is chosen, and an
 // outcome ("Activity") chip row hidden behind a "Filter on activity"
 // progressive reveal. Each condition keeps the same
 // channel + (any | specific completed outreach) + optional outcomes model
@@ -137,7 +137,7 @@ export default function ActivityStep({
   // Native phone-banking envelopes are written with outreachType
   // nativePhoneBanking (phoneBankingList.service.ts), but a phoneBanking
   // condition is the single CRM-facing channel for both — without this, the
-  // Campaign row would ship empty except "Any campaign" for every org.
+  // Campaign row would ship empty except "Any" for every org.
   const completedOutreachesForChannel = (channel: ActivityConditionChannel) =>
     outreaches.filter(
       (outreach) =>
@@ -301,7 +301,7 @@ export default function ActivityStep({
 
             {showCampaignPicker && channelMeta && (
               <div className="flex flex-col gap-2">
-                <h4 className={FILTER_GROUP_LABEL_CLASSNAME}>Campaign</h4>
+                <h4 className={FILTER_GROUP_LABEL_CLASSNAME}>Which outreach</h4>
                 <ToggleGroup
                   type="single"
                   value={
@@ -317,14 +317,14 @@ export default function ActivityStep({
                       condition.outreachType as ActivityConditionChannel,
                     )
                   }
-                  aria-label="Campaign"
+                  aria-label="Which outreach"
                   className="flex flex-wrap gap-2"
                 >
                   <ToggleGroupItem
                     value={ANY_CAMPAIGN_VALUE}
                     className={PILL_TOGGLE_ITEM_CLASSNAME}
                   >
-                    Any campaign
+                    Any
                   </ToggleGroupItem>
                   {completedOutreachesForChannel(
                     condition.outreachType as ActivityConditionChannel,

@@ -220,6 +220,7 @@ export const WhoStep = ({
           isError={precinctOptions.isError}
           onRetry={precinctOptions.refetch}
           labelClassName={GROUP_LABEL_CLASSNAME}
+          isServe={isServeOrg}
         />
 
         {!isServeOrg && (

@@ -1,4 +1,11 @@
-import { createContext, useContext, useState, ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from 'react'
 import type { OutreachRobocallDetail } from '@goodparty_org/contracts'
 
 type OutreachType =
@@ -58,6 +65,10 @@ export interface Outreach {
   title?: string | null
   billableTextCount?: number | null
   textCount?: number | null
+  // A saved draft's list size when it was saved; null on everything else.
+  plannedRecipientCount?: number | null
+  // A paid draft's planned send time; null on everything else.
+  plannedSendAt?: Date | string | null
   archivedAt?: Date | string | null
   // For a door-knocking sibling: the id of the anchor Outreach whose
   // campaign it belongs to. Null on an anchor and on every non-door-knocking
@@ -77,7 +88,9 @@ export interface Outreach {
   robocall?: OutreachRobocallDetail
 }
 
-type OutreachContextValue = [Outreach[], (outreaches: Outreach[]) => void]
+// The setter takes an updater too, so a write that lands after an await
+// applies to the list as it is then, not as it was when the press happened.
+type OutreachContextValue = [Outreach[], Dispatch<SetStateAction<Outreach[]>>]
 
 export const outreachContext = createContext<OutreachContextValue>([
   [],

@@ -19,6 +19,7 @@ import { VendorDriftProbeModule } from './vendors/vendorDriftProbe.module'
 import { PhoneBankingModule } from './phoneBanking/phoneBanking.module'
 import { EmailOutreachModule } from './emailOutreach/emailOutreach.module'
 import { PaymentHoldsModule } from './paymentHolds/paymentHolds.module'
+import { OutreachCreditsModule } from './outreachCredits/outreachCredits.module'
 import { ContactNoteModule } from '@/contactNote/contactNote.module'
 import { ConstituentFeedbackModule } from '@/constituentFeedback/constituentFeedback.module'
 import { ContactsModule } from '@/contacts/contacts.module'
@@ -38,6 +39,8 @@ import { VoterOutreachActivityModule } from '@/voterOutreachActivity/voterOutrea
 import { OnboardingModule } from '@/onboarding/onboarding.module'
 import { PaymentsModule } from '@/payments/payments.module'
 import { MeetingsModule } from '@/meetings/meetings.module'
+import { AgentRunRoutesModule } from '@/agents/agentRunRoutes.module'
+import { AgentsModule } from '@/agents/agents.module'
 import { DashboardCardsModule } from '@/dashboardCards/dashboardCards.module'
 import { AnnotationsModule } from '@/annotations/annotations.module'
 import { ArtifactFeedbackModule } from '@/artifactFeedback/artifactFeedback.module'
@@ -81,9 +84,9 @@ import { GeneralChatsModule } from '@/chats/general/general-chats.module'
 import { TestFixturesModule } from '@/testFixtures/testFixtures.module'
 import { TestModeModule } from '@/testMode/testMode.module'
 import { DevEnvModule } from '@/devEnv/devEnv.module'
-import { JudgeModule } from '@/judge/judge.module'
 import { VendorMocksModule } from '@/vendorMocks/vendorMocks.module'
 import { JobsModule } from '@/jobs/jobs.module'
+import { CaseScoutModule } from '@/caseScout/caseScout.module'
 import { AgentExperimentResultModule } from '@/queue/inbox/agentExperimentResult.module'
 
 @Module({
@@ -142,6 +145,7 @@ import { AgentExperimentResultModule } from '@/queue/inbox/agentExperimentResult
     WebsitesModule,
     CommunityIssuesModule,
     OrdinancesModule,
+    CaseScoutModule,
     PeerlyModule,
     ContactsModule,
     ContactEngagementModule,
@@ -155,11 +159,14 @@ import { AgentExperimentResultModule } from '@/queue/inbox/agentExperimentResult
     PhoneBankingModule,
     EmailOutreachModule,
     PaymentHoldsModule,
+    OutreachCreditsModule,
     PollsModule,
     PrioritiesModule,
     PersonProfilesModule,
     CampaignPlanSharesModule,
     MeetingsModule,
+    AgentsModule,
+    AgentRunRoutesModule,
     DashboardCardsModule,
     AnnotationsModule,
     ArtifactFeedbackModule,
@@ -173,7 +180,6 @@ import { AgentExperimentResultModule } from '@/queue/inbox/agentExperimentResult
     TestFixturesModule,
     TestModeModule,
     DevEnvModule,
-    JudgeModule,
     VendorMocksModule,
     // The agentExperimentResult job's handler. Loaded in tests too, unlike
     // the SQS consumer that forwards to it.

@@ -138,16 +138,16 @@ export const ScriptStep = ({
       <Intro channel="phoneBanking" title={intro.title} body={intro.body} />
 
       <div className="space-y-2">
-        <Label htmlFor="phone-banking-campaign-name">Campaign name</Label>
+        <Label htmlFor="phone-banking-campaign-name">Name</Label>
         <Input
           id="phone-banking-campaign-name"
           value={name}
           maxLength={PHONE_BANKING_NAME_MAX_LENGTH}
           onChange={(e) => onNameChange(e.target.value)}
-          placeholder="Name this campaign"
+          placeholder="Name this call list"
         />
         <p className="text-sm text-muted-foreground">
-          Internal name to identify this campaign in your history.
+          Only you see this name, in your outreach history.
         </p>
       </div>
 

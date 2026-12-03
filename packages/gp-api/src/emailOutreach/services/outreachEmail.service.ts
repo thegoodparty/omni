@@ -34,6 +34,7 @@ import {
 } from '../util/emailPricing.util'
 import { OutreachEmailAudienceService } from './outreachEmailAudience.service'
 import { assertEmailImageUrl } from './outreachEmailImage.service'
+import { OutreachEmailProfileService } from './outreachEmailProfile.service'
 import { OutreachEmailSenderService } from './outreachEmailSender.service'
 
 type DraftRow = OutreachEmail & {
@@ -73,6 +74,7 @@ export const NO_DELIVERIES: EmailDeliveryCounts = {
   complained: 0,
   opened: 0,
   clicked: 0,
+  optedOut: 0,
 }
 
 @Injectable()
@@ -83,6 +85,7 @@ export class OutreachEmailService extends createPrismaBase(
     private readonly senders: OutreachEmailSenderService,
     private readonly audiences: OutreachEmailAudienceService,
     private readonly drafts: OutreachDraftService,
+    private readonly profiles: OutreachEmailProfileService,
   ) {
     super()
   }
@@ -202,8 +205,11 @@ export class OutreachEmailService extends createPrismaBase(
           WHERE complained_at IS NOT NULL OR status = 'complained'
         )::int AS complained,
         COUNT(*) FILTER (WHERE first_opened_at IS NOT NULL)::int AS opened,
-        COUNT(*) FILTER (WHERE first_clicked_at IS NOT NULL)::int AS clicked
+        COUNT(*) FILTER (WHERE first_clicked_at IS NOT NULL)::int AS clicked,
+        MAX(outreach_email.unsubscribed_count)::int AS "optedOut"
       FROM outreach_email_recipient
+      JOIN outreach_email
+        ON outreach_email.id = outreach_email_recipient.outreach_email_id
       WHERE outreach_email_id = ANY(${outreachEmailIds})
       GROUP BY outreach_email_id
     `
@@ -254,7 +260,7 @@ export class OutreachEmailService extends createPrismaBase(
         voterFileFilterId,
       )
     }
-    const content = this.contentColumns(scope, input)
+    const content = await this.contentColumns(scope, input)
     const subject = 'content' in input ? input.content.subject : input.subject
 
     if (input.id === undefined) {
@@ -306,11 +312,14 @@ export class OutreachEmailService extends createPrismaBase(
   // A block draft keeps its blocks in `content` and leaves the fixed fields
   // empty; a fixed-field draft clears `content`, since a save is a full
   // replace.
-  private contentColumns(scope: EmailSendScope, input: EmailDraftSave) {
+  private async contentColumns(scope: EmailSendScope, input: EmailDraftSave) {
     if ('content' in input) {
       for (const block of input.content.blocks) {
         if (block.type === 'image' && block.url) {
           assertEmailImageUrl(scope, block.url)
+        }
+        if (block.type === 'signature' && block.imageUrl) {
+          assertEmailImageUrl(scope, block.imageUrl)
         }
       }
       return {
@@ -323,7 +332,10 @@ export class OutreachEmailService extends createPrismaBase(
         imageUrl: null,
         buttonLabel: null,
         buttonUrl: null,
-        content: input.content,
+        content: await this.profiles.withProfileUrl(
+          scope.organizationSlug,
+          input.content,
+        ),
         paidForBy: scope.paidForBy,
       }
     }

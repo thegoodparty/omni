@@ -23,6 +23,7 @@ export const POLL_RESULTS_REFRESH_MS = 15_000
 type PollStatus = OutreachDetail['status']
 
 export type PollPhase =
+  | 'draft'
   | 'review'
   | 'scheduled'
   | 'in_progress'
@@ -31,6 +32,8 @@ export type PollPhase =
 
 export const pollPhase = (status: PollStatus): PollPhase => {
   switch (status) {
+    case 'draft':
+      return 'draft'
     case 'in_progress':
       return 'in_progress'
     case 'completed':

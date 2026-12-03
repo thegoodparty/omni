@@ -206,11 +206,15 @@ export const resolveTrackerTaskDate = (
 // The day the timeline starts, read back from a campaign's default rows: the
 // date of its "do this first" work, which is always dated at the start.
 // Falls back to the earliest default date when none of those exist.
+// A date the candidate picked (a reschedule or a put-off) is hers, not the
+// plan's, so it doesn't count: moving one task must not move every other.
 export const trackerTimelineStart = (
   rows: {
     title: string
     date: string | Date
     isDefaultTask: boolean | null
+    rescheduledAt?: string | Date | null
+    skipReason?: string | null
   }[],
 ): Date | null => {
   const asapTitles = new Set(
@@ -219,7 +223,11 @@ export const trackerTimelineStart = (
         task.timing.kind === 'asap' || task.timing.kind === 'onboardingWeek',
     ).map((task) => task.title),
   )
-  const defaults = rows.filter((row) => row.isDefaultTask)
+  const allDefaults = rows.filter((row) => row.isDefaultTask)
+  const planDated = allDefaults.filter(
+    (row) => !row.rescheduledAt && row.skipReason !== 'later',
+  )
+  const defaults = planDated.length > 0 ? planDated : allDefaults
   const anchors = defaults.filter((row) => asapTitles.has(row.title))
   const times = (anchors.length > 0 ? anchors : defaults).map((row) =>
     new Date(row.date).getTime(),

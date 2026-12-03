@@ -2,13 +2,14 @@
 
 import { useRouter } from 'next/navigation'
 import FeatureFlagGuard from 'app/shared/experiments/FeatureFlagGuard'
+import { useEmailPhotoLetterEditorFlag } from 'app/shared/experiments/emailPhotoLetterEditorFlag'
 import { WIN_EMAIL_OUTREACH_FLAG_KEY } from 'app/shared/experiments/winEmailOutreachFlag'
 import { OutreachFlowShell } from '../OutreachFlowShell'
 import { ChannelBadge } from '../channelMeta'
 import { RESUME_COPY } from '../gate/gateCopy'
 import { EmailStatus } from './EmailStatus'
 import { useEmailSend } from './emailApi'
-import { emailDraftHref } from './emailFlow.util'
+import { editsInFlow, emailDraftHref } from './emailFlow.util'
 import { WIN_EMAIL_SURFACE } from './emailSurface'
 
 const OUTREACH_PATH = '/dashboard/outreach'
@@ -17,14 +18,24 @@ export const EmailStatusPage = ({ id }: { id: number }) => {
   const router = useRouter()
   const close = () => router.push(OUTREACH_PATH)
   const { data: send } = useEmailSend(false, id)
-  // A draft's way forward is back into the flow, where it was left.
+  const letterFlag = useEmailPhotoLetterEditorFlag(false, false)
+  const draft = send?.status === 'draft' ? send : null
+  // A draft's way forward is back into the flow, where it was left. A letter
+  // draft waits for the flag that says whether the flow can open it.
   const cta =
-    send?.status === 'draft'
+    draft && !letterFlag.ready && !editsInFlow(draft, false)
       ? {
           label: RESUME_COPY.email.cta,
-          onClick: () => router.push(emailDraftHref(id)),
+          onClick: () => undefined,
+          disabled: true,
+          loading: true,
         }
-      : { label: 'Done', onClick: close }
+      : draft && editsInFlow(draft, letterFlag.enabled)
+        ? {
+            label: RESUME_COPY.email.cta,
+            onClick: () => router.push(emailDraftHref(id)),
+          }
+        : { label: 'Done', onClick: close }
   return (
     <FeatureFlagGuard
       flagKey={WIN_EMAIL_OUTREACH_FLAG_KEY}

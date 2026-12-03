@@ -14,6 +14,7 @@ import { SlackService } from '@/vendors/slack/services/slack.service'
 import { SlackChannel } from '@/vendors/slack/slackService.types'
 import { EVENTS } from '@/vendors/segment/segment.types'
 import { checkResultsCsv } from '../util/outreachResultsCsv.util'
+import { S2wLoadSkipsSchema } from '../util/s2wCountCheck.util'
 import { OutreachTextIngestService } from './outreachTextIngest.service'
 
 const REPLIES_KEY = /^agent-replies\/([1-9]\d*)\.csv$/
@@ -21,6 +22,12 @@ const REPLIES_KEY = /^agent-replies\/([1-9]\d*)\.csv$/
 // The agent wave's reply window, counted from its real first send. The manual
 // path counts MANAGED_WAVE_REPLY_HOURS from 11am local on the scheduled date.
 const AGENT_REPLY_WINDOW_HOURS = 48
+
+// The hand-offs whose wave Scale to Win sends and whose replies come back as
+// an export: the swarm's (agent) and gp-api's own (api).
+const isExportHandler = (handler?: OutreachHandoffHandler): boolean =>
+  handler === OutreachHandoffHandler.agent ||
+  handler === OutreachHandoffHandler.api
 
 /**
  * An agent-handled wave's replies arriving: the swarm uploads the Scale to Win
@@ -62,7 +69,7 @@ export class OutreachPanelRepliesService extends createPrismaBase(
       where: { id: outreachId },
       select: { textHandoff: { select: { handler: true } } },
     })
-    if (outreach?.textHandoff?.handler !== OutreachHandoffHandler.agent) {
+    if (!isExportHandler(outreach?.textHandoff?.handler)) {
       this.logger.warn(
         { outreachId },
         'Panel replies upload for an outreach the agent does not handle',
@@ -122,10 +129,11 @@ export class OutreachPanelRepliesService extends createPrismaBase(
   }
 
   /**
-   * Dates an agent wave's reply window from its real first send and records
-   * Wave Sent, once: the `replyWindowEndsAt: null` CAS is the claim, so a
-   * redelivery, a repeat staff upload or the other reply path arriving later
-   * changes nothing. A no-op for an outreach that is not an agent wave.
+   * Dates an agent or api wave's reply window from its real first send and
+   * records Wave Sent, once: the `replyWindowEndsAt: null` CAS is the claim,
+   * so a redelivery, a repeat staff upload, the Scale to Win sweep's send
+   * watch or the other reply path arriving later changes nothing. A no-op
+   * for an outreach that is not such a wave.
    */
   async openAgentReplyWindow(
     outreachId: number,
@@ -135,7 +143,14 @@ export class OutreachPanelRepliesService extends createPrismaBase(
       where: { id: outreachId },
       select: {
         textCount: true,
-        textHandoff: { select: { handler: true, timeZone: true } },
+        textHandoff: {
+          select: {
+            handler: true,
+            timeZone: true,
+            loadedCount: true,
+            loadSkips: true,
+          },
+        },
         managedPanelWave: {
           select: {
             id: true,
@@ -148,7 +163,8 @@ export class OutreachPanelRepliesService extends createPrismaBase(
       },
     })
     const wave = outreach?.managedPanelWave
-    if (outreach?.textHandoff?.handler !== OutreachHandoffHandler.agent) return
+    const handoff = outreach?.textHandoff
+    if (!handoff || !isExportHandler(handoff.handler)) return
     const sentAt = firstOutboundAt ?? wave?.sentAt ?? null
     if (!wave || !sentAt) return
 
@@ -158,6 +174,9 @@ export class OutreachPanelRepliesService extends createPrismaBase(
     })
     if (count === 0) return
 
+    // Null until the sweep's count check wrote the skips: the column holds a
+    // re-upload marker before that, and nothing on a wave a person built.
+    const skips = S2wLoadSkipsSchema.safeParse(handoff.loadSkips)
     void trackForOffice(
       this.client,
       this.analytics,
@@ -168,13 +187,17 @@ export class OutreachPanelRepliesService extends createPrismaBase(
           {
             wave: wave.wave,
             texts: outreach.textCount ?? 0,
-            sendDate: formatInTimeZone(
-              sentAt,
-              outreach.textHandoff.timeZone,
-              'yyyy-MM-dd',
-            ),
+            sendDate: formatInTimeZone(sentAt, handoff.timeZone, 'yyyy-MM-dd'),
             steeredToward: wave.steeredToward,
-            handoff: 'agent',
+            handoff: handoff.handler,
+            ...(handoff.handler === OutreachHandoffHandler.api
+              ? {
+                  loadedCount: handoff.loadedCount,
+                  removedCount: skips.success
+                    ? Object.values(skips.data).reduce((sum, n) => sum + n, 0)
+                    : null,
+                }
+              : {}),
           },
         ],
       ],
