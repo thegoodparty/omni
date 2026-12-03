@@ -81,6 +81,18 @@ describe('isBuyerFacingFailure', () => {
     expect(isBuyerFacingFailure(error)).toBe(true)
   })
 
+  it('keeps a typed codeless Stripe error out of the buyer-facing branch', () => {
+    // A Payment Element load failure is a classic StripeError: no code, but a
+    // required `type`. Treated as the buyer's, a Payment Element that never
+    // renders would stop paging.
+    expect(
+      isBuyerFacingFailure({
+        type: 'api_connection_error',
+        message: 'Failed to load Stripe.js',
+      }),
+    ).toBe(false)
+  })
+
   it('keeps a coded integration failure out of the buyer-facing branch', () => {
     expect(
       isBuyerFacingFailure({

@@ -94,14 +94,18 @@ describe('reportClientMeasurement', () => {
       stripeError: { message: 'Your security code is incomplete.', code: null },
     })
 
-    expect(faro.api.pushMeasurement).toHaveBeenCalledWith({
-      type: 'checkout_payment_interrupted',
-      values: { count: 1 },
-      context: {
-        stripeError:
-          '{"message":"Your security code is incomplete.","code":null}',
+    expect(faro.api.pushMeasurement).toHaveBeenCalledWith(
+      {
+        type: 'checkout_payment_interrupted',
+        values: { count: 1 },
       },
-    })
+      {
+        context: {
+          stripeError:
+            '{"message":"Your security code is incomplete.","code":null}',
+        },
+      },
+    )
     expect(faro.api.pushError).not.toHaveBeenCalled()
   })
 })
