@@ -301,6 +301,19 @@ test.describe('the warm welcome, yes to everything', () => {
     await analytics.expectEvent('Serve Onboarding - Recap Completed', {
       electedOfficeId: expect.any(String),
     })
+    // One literal call each: the analytics guard reads the event names here.
+    const viewed = { electedOfficeId: expect.any(String) }
+    await analytics.expectEvent(
+      'Serve Onboarding - First Meeting Viewed',
+      viewed,
+    )
+    await analytics.expectEvent(
+      'Serve Onboarding - Meeting Briefing Viewed',
+      viewed,
+    )
+    await analytics.expectEvent('Serve Onboarding - Residents Viewed', viewed)
+    await analytics.expectEvent('Serve Onboarding - First Focus Viewed', viewed)
+    await analytics.expectEvent('Serve Onboarding - Recap Viewed', viewed)
 
     // Done finishes the office and nothing else: no pledge, and the welcome
     // never sets a term.
