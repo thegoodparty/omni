@@ -179,8 +179,9 @@ row, and a list audience also sets `voterFileFilterId`. `POST
 /outreach/serve/poll` takes `sourceDraftOutreachId` and links it only to the
 org's own `draft` poll row. The Serve purchase handler deletes that draft
 once the paid poll is held for review. The paid poll's own row keeps the
-question in `script` too, beside the composed `message`, so a Duplicate can
-reopen it without parsing the greeting back off.
+question in `script` too, beside the composed `message` (a staff edit in
+review writes both), so a Duplicate can reopen it without parsing the
+greeting back off.
 
 A robocall that reached checkout from a draft and was left unpaid goes back
 to being one (`OutreachRobocallReturnToDraftService`): `POST
