@@ -16,6 +16,7 @@ import {
   PEERLY_PROFILE_STATUS_WAITING_TO_FINALIZE,
 } from '../../../vendors/peerly/services/peerly.const'
 import { PeerlyIdentityService } from '../../../vendors/peerly/services/peerlyIdentity.service'
+import { isPeerlyApiError } from '../../../vendors/peerly/utils/isPeerlyApiError.util'
 import { CampaignTcrComplianceService } from './campaignTcrCompliance.service'
 import { VENDOR_CRONS_ENABLED } from 'src/shared/util/appEnvironment.util'
 import { sleep } from 'src/shared/util/sleep.util'
@@ -169,6 +170,7 @@ export class CvStatusPollService extends createPrismaBase(
         '[CV fresh poll] Fresh backlog exceeds per-scan cap',
       )
     }
+    let backgroundReadsFailed = 0
     for (const record of freshCandidates.slice(0, FRESH_SCAN_RECORD_CAP)) {
       if (opts.signal?.aborted) {
         throw new Error(
@@ -178,6 +180,9 @@ export class CvStatusPollService extends createPrismaBase(
       try {
         await this.pollCvRecord(record)
       } catch (err) {
+        if (isPeerlyApiError(err)) {
+          backgroundReadsFailed++
+        }
         this.logger.error(
           { err, tcrComplianceId: record.id, scanKey },
           '[CV fresh poll] CV poll failed for record',
@@ -185,13 +190,17 @@ export class CvStatusPollService extends createPrismaBase(
       }
       await sleep(spacingMs, opts.signal)
     }
+    const freshPolled = Math.min(freshCandidates.length, FRESH_SCAN_RECORD_CAP)
     this.logger.info(
-      {
-        scanKey,
-        freshPolled: Math.min(freshCandidates.length, FRESH_SCAN_RECORD_CAP),
-      },
+      { scanKey, freshPolled },
       '[CV fresh poll] Fresh scan complete',
     )
+    this.peerlyIdentityService.reportBackgroundReadPassFailures({
+      pass: 'CV fresh poll',
+      scanKey,
+      failed: backgroundReadsFailed,
+      polled: freshPolled,
+    })
   }
 
   // On `signal` (shutdown) the scan throws between records, so its job goes
@@ -236,6 +245,9 @@ export class CvStatusPollService extends createPrismaBase(
         '[CV status scan] In-flight backlog exceeds per-scan cap',
       )
     }
+    // Counted across the whole pass, both read kinds, so several records
+    // failing is still reported once (see reportBackgroundReadPassFailures).
+    let backgroundReadsFailed = 0
     for (const record of cvCandidates.slice(0, SCAN_RECORD_CAP)) {
       if (signal?.aborted) {
         throw new Error(
@@ -245,6 +257,9 @@ export class CvStatusPollService extends createPrismaBase(
       try {
         await this.pollCvRecord(record)
       } catch (err) {
+        if (isPeerlyApiError(err)) {
+          backgroundReadsFailed++
+        }
         this.logger.error(
           { err, tcrComplianceId: record.id, scanKey },
           '[CV status scan] CV poll failed for record',
@@ -280,6 +295,9 @@ export class CvStatusPollService extends createPrismaBase(
       try {
         await this.pollProfileStatus(record)
       } catch (err) {
+        if (isPeerlyApiError(err)) {
+          backgroundReadsFailed++
+        }
         this.logger.error(
           { err, tcrComplianceId: record.id, scanKey },
           '[CV status scan] Profile poll failed for record',
@@ -288,14 +306,20 @@ export class CvStatusPollService extends createPrismaBase(
       await sleep(PROFILE_READ_SPACING_MS, signal)
     }
 
+    const cvPolled = Math.min(cvCandidates.length, SCAN_RECORD_CAP)
+    const profilesPolled = Math.min(profileCandidates.length, SCAN_RECORD_CAP)
     this.logger.info(
-      {
-        scanKey,
-        cvPolled: Math.min(cvCandidates.length, SCAN_RECORD_CAP),
-        profilesPolled: Math.min(profileCandidates.length, SCAN_RECORD_CAP),
-      },
+      { scanKey, cvPolled, profilesPolled },
       '[CV status scan] Scan complete',
     )
+    // Per-record failures are `warn`s now, so this is the pass's only
+    // error-level line and the one that still pages when Peerly is down.
+    this.peerlyIdentityService.reportBackgroundReadPassFailures({
+      pass: 'CV status scan',
+      scanKey,
+      failed: backgroundReadsFailed,
+      polled: cvPolled + profilesPolled,
+    })
   }
 
   private async pollCvRecord(record: RecordWithCampaignUser) {
@@ -304,13 +328,16 @@ export class CvStatusPollService extends createPrismaBase(
       return
     }
 
-    // Suppress per-identity Slack alerts — a Peerly outage during the scan
-    // would otherwise page once per record; logs are the surface here.
+    // Nobody is waiting on this read: a failure is logged at `warn`, the
+    // record is skipped and the next pass re-reads it. `backgroundRead` is the
+    // one flag behind both halves of that judgement — Slack and the log level
+    // the alert counts. `runScan`/`runFreshScan` turn several failures in one
+    // pass back into a single error line, so a Peerly outage still pages.
     const details =
       await this.peerlyIdentityService.retrieveCampaignVerifyDetails(
         peerlyIdentityId,
         record.campaign,
-        { suppressSlackAlert: true },
+        { backgroundRead: true },
       )
 
     // The same observation drives PIN-delivery detection and late-rejection
@@ -382,7 +409,7 @@ export class CvStatusPollService extends createPrismaBase(
     // rather than preserving it, or case 3a would flag the record forever.
     const profileResponse = await this.peerlyIdentityService
       .getIdentityProfile(peerlyIdentityId, record.campaign, {
-        suppressSlackAlert: true,
+        backgroundRead: true,
       })
       .catch((err: Error) => {
         if (err instanceof NotFoundException) {

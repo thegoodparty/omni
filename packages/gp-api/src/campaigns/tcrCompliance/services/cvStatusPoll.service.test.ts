@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common'
+import { BadGatewayException, NotFoundException } from '@nestjs/common'
 import { Test, TestingModule } from '@nestjs/testing'
 import { subDays } from 'date-fns'
 import { PinoLogger } from 'nestjs-pino'
@@ -54,6 +54,7 @@ describe('CvStatusPollService', () => {
   let mockPeerly: {
     retrieveCampaignVerifyDetails: ReturnType<typeof vi.fn>
     getIdentityProfile: ReturnType<typeof vi.fn>
+    reportBackgroundReadPassFailures: ReturnType<typeof vi.fn>
   }
   let mockTcr: { applyCvDetection: ReturnType<typeof vi.fn> }
 
@@ -70,6 +71,7 @@ describe('CvStatusPollService', () => {
         .fn()
         .mockResolvedValue({ status: null, pinDelivery: null }),
       getIdentityProfile: vi.fn().mockResolvedValue(null),
+      reportBackgroundReadPassFailures: vi.fn(),
     }
     mockTcr = { applyCvDetection: vi.fn().mockResolvedValue(undefined) }
 
@@ -133,7 +135,7 @@ describe('CvStatusPollService', () => {
       expect(mockPeerly.retrieveCampaignVerifyDetails).toHaveBeenCalledWith(
         'ident-1',
         a.campaign,
-        { suppressSlackAlert: true },
+        { backgroundRead: true },
       )
     })
 
@@ -245,7 +247,7 @@ describe('CvStatusPollService', () => {
       expect(mockPeerly.getIdentityProfile).toHaveBeenCalledWith(
         'ident-1',
         record.campaign,
-        { suppressSlackAlert: true },
+        { backgroundRead: true },
       )
       expect(mockModel.update).toHaveBeenCalledWith({
         where: { id: 'tcr-a' },
@@ -573,6 +575,78 @@ describe('CvStatusPollService', () => {
           // Leaving `pending` (even via a 404 clear) resets the claim.
           profileStalledAlertedAt: null,
         },
+      })
+    })
+  })
+  describe('background-read failure reporting', () => {
+    const peerlyApiError = () =>
+      new BadGatewayException('Peerly API error: 400')
+
+    // The per-record lines are `warn`s now, so a Peerly outage is only still
+    // visible through this one pass total.
+    it('reports one total for a pass where several records failed', async () => {
+      const cvRecords = [scanRecord('tcr-a', 1), scanRecord('tcr-b', 2)]
+      const profileRecords = [
+        scanRecord('tcr-v', 9, {
+          peerlyCvStatus: PeerlyCvVerificationStatus.VERIFIED,
+        }),
+      ]
+      mockModel.findMany
+        .mockResolvedValueOnce(cvRecords)
+        .mockResolvedValueOnce(profileRecords)
+      mockPeerly.retrieveCampaignVerifyDetails.mockRejectedValue(
+        peerlyApiError(),
+      )
+      mockPeerly.getIdentityProfile.mockRejectedValue(peerlyApiError())
+
+      await service.runScan('slot')
+
+      expect(
+        mockPeerly.reportBackgroundReadPassFailures,
+      ).toHaveBeenCalledExactlyOnceWith({
+        pass: 'CV status scan',
+        scanKey: 'slot',
+        failed: 3,
+        polled: 3,
+      })
+    })
+
+    // A Segment or DB failure in the same loop is not evidence Peerly is
+    // down, so it must not inflate the outage count.
+    it('counts only Peerly API errors, not other failures in the pass', async () => {
+      mockModel.findMany.mockResolvedValueOnce([scanRecord('tcr-a', 1)])
+      mockPeerly.retrieveCampaignVerifyDetails.mockRejectedValueOnce(
+        new Error('segment down'),
+      )
+
+      await service.runScan('slot')
+
+      expect(mockPeerly.reportBackgroundReadPassFailures).toHaveBeenCalledWith({
+        pass: 'CV status scan',
+        scanKey: 'slot',
+        failed: 0,
+        polled: 1,
+      })
+    })
+
+    it('reports the fresh poll as its own pass', async () => {
+      mockModel.findMany.mockResolvedValueOnce([
+        scanRecord('tcr-a', 1),
+        scanRecord('tcr-b', 2),
+      ])
+      mockPeerly.retrieveCampaignVerifyDetails.mockRejectedValue(
+        peerlyApiError(),
+      )
+
+      await service.runFreshScan('slot')
+
+      expect(
+        mockPeerly.reportBackgroundReadPassFailures,
+      ).toHaveBeenCalledExactlyOnceWith({
+        pass: 'CV fresh poll',
+        scanKey: 'slot',
+        failed: 2,
+        polled: 2,
       })
     })
   })

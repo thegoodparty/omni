@@ -386,18 +386,27 @@ export interface PeerlyApiErrorContext {
   httpExceptionClass?: HttpExceptionConstructor
   customMessage?: string
   recoveryInfo?: PeerlyRecoveryInfo
-  // Background sweeps poll Peerly with no human waiting; a transient failure
-  // there should log + throw but not page the 10DLC Slack channel.
+  // Nobody is waiting on this call: a background sweep that logs the failure,
+  // skips the record and re-reads it on its next pass. The caller's judgement
+  // is the ONE decision behind both surfaces — the 10DLC Slack notice is not
+  // sent, and the `Peerly API ERROR` line is written at `warn`, not the
+  // `error` that `win-peerly-warnings` pages on.
+  //
+  // A sweep that demotes its reads with this must report its pass totals
+  // through `PeerlyIdentityService.reportBackgroundReadPassFailures`, or a
+  // real Peerly outage goes silent: several failed records in one pass are
+  // exactly the signal that still deserves a page.
+  backgroundRead?: boolean
+  // Suppress the 10DLC Slack notice but keep the failure at `error`. Only for
+  // a failure that is genuinely an incident but already surfaced to the person
+  // waiting on it, so the channel would be a duplicate.
   suppressSlackAlert?: boolean
   // This failure is an expected outcome of the flow rather than a fault: the
   // vendor declined the request on its own terms and whoever triggered it
   // already sees the refusal in the response. Logs the `Peerly API ERROR`
   // line at `warn` instead of `error`.
   //
-  // DISTINCT FROM suppressSlackAlert, which every background sweep sets on a
-  // genuinely transient failure it does not want to page for. That failure is
-  // still a fault and still belongs at `error`; this one is not a fault at
-  // all. Coupling the two would downgrade every swept transport error and
-  // blind `win-peerly-warnings` to the vendor actually being down.
+  // DISTINCT FROM backgroundRead, which is a genuine transient fault nobody
+  // is waiting on. This one is not a fault at all.
   expectedRejection?: boolean
 }

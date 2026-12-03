@@ -170,6 +170,41 @@ describe('PeerlyErrorHandlingService', () => {
       expect(logger.warn).not.toHaveBeenCalled()
     })
 
+    // ENG-11834: one vendor 400 on a background scan read paged a human,
+    // because the caller's "nobody is waiting" flag silenced Slack but not the
+    // level this rule counts. The same judgement now decides both.
+    it('logs a background read at warn, on every line it writes', async () => {
+      const { logger, asPino } = fakeLogger()
+
+      await expect(
+        service.handleApiError({
+          error: cvPinFailure(400),
+          context: { backgroundRead: true },
+          logger: asPino,
+        }),
+      ).rejects.toThrow(BadGatewayException)
+
+      expect(logger.warn).toHaveBeenCalledTimes(2)
+      expect(logger.error).not.toHaveBeenCalled()
+    })
+
+    // The sweep's pass counter is what pages on a real outage, so the demoted
+    // per-record line must not leak back up via the detail line.
+    it('keeps a background read a warn even for a 5xx', async () => {
+      const { logger, asPino } = fakeLogger()
+
+      await expect(
+        service.handleApiError({
+          error: cvPinFailure(503),
+          context: { backgroundRead: true },
+          logger: asPino,
+        }),
+      ).rejects.toThrow(BadGatewayException)
+
+      expect(logger.warn).toHaveBeenCalledTimes(2)
+      expect(logger.error).not.toHaveBeenCalled()
+    })
+
     // A content rejection is surfaced to the user as a 400 carrying Peerly's
     // own wording, so it is self-service, not an incident. Nothing has to be
     // passed for this one — the body is enough to recognize it.

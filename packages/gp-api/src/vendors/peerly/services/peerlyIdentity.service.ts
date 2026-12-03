@@ -102,6 +102,11 @@ import {
 // body's line count, so cut it here with a visible marker instead.
 const SLACK_RESPONSE_BODY_MAX_CHARS = 1500
 
+// One record failing a background read is a vendor hiccup (warn + retry next
+// pass). Several failing the same pass means Peerly is down, which is what
+// still pages; this is the count that makes it an incident.
+const BACKGROUND_READ_FAILURES_PER_PASS_TO_PAGE = 2
+
 // The Slack alert stays on: the 10DLC channel post is how support learns the
 // brand needs a vendor-side fix. Only the error-level log line is dropped.
 const taxExemptBrandRejectionContext = (
@@ -291,7 +296,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   async getIdentityProfile(
     peerlyIdentityId: string,
     campaign: Campaign,
-    options?: { suppressSlackAlert?: boolean },
+    options?: { suppressSlackAlert?: boolean; backgroundRead?: boolean },
   ): Promise<PeerlyIdentityProfileResponseBody | null> {
     this.logger.debug(
       `Fetching identity profile for identityId: ${peerlyIdentityId}`,
@@ -326,6 +331,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
         campaign,
         peerlyIdentityId,
         suppressSlackAlert: options?.suppressSlackAlert,
+        backgroundRead: options?.backgroundRead,
       })
     }
     return result
@@ -546,6 +552,10 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
     })
     let profileStatus: string | undefined
     try {
+      // The candidate is waiting on this PIN entry, so the failure below is
+      // theirs to see (a 502) and stays at `error` — only the Slack duplicate
+      // is suppressed. A background sweep would pass `backgroundRead` instead,
+      // which is the flag that also drops the log level.
       const profile = await this.getIdentityProfile(
         peerlyIdentityId,
         campaign,
@@ -929,7 +939,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   async retrieveCampaignVerifyStatus(
     peerlyIdentityId: string,
     campaign: Campaign,
-    options?: { suppressSlackAlert?: boolean },
+    options?: { suppressSlackAlert?: boolean; backgroundRead?: boolean },
   ) {
     try {
       this.logger.debug(
@@ -969,6 +979,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
         campaign,
         peerlyIdentityId,
         suppressSlackAlert: options?.suppressSlackAlert,
+        backgroundRead: options?.backgroundRead,
       })
     }
   }
@@ -980,7 +991,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
   async retrieveCampaignVerifyDetails(
     peerlyIdentityId: string,
     campaign: Campaign,
-    options?: { suppressSlackAlert?: boolean },
+    options?: { suppressSlackAlert?: boolean; backgroundRead?: boolean },
   ): Promise<{
     status: PeerlyCvVerificationStatus | null
     pinDelivery: DerivedPinDelivery | null
@@ -1012,6 +1023,7 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
         campaign,
         peerlyIdentityId,
         suppressSlackAlert: options?.suppressSlackAlert,
+        backgroundRead: options?.backgroundRead,
       })
     }
   }
@@ -1113,11 +1125,37 @@ export class PeerlyIdentityService extends PeerlyBaseConfig {
     }
   }
 
+  // A background sweep demotes each read nobody is waiting on
+  // (`backgroundRead`), so a single vendor hiccup stays a `warn`. That must not
+  // hide Peerly being down, so each sweep reports its pass totals here and,
+  // when several records failed, this writes ONE error-level line per pass —
+  // the line `win-peerly-warnings` counts. It lives on the Peerly service
+  // because the rule filters on this logger's context, not the sweep's.
+  reportBackgroundReadPassFailures(params: {
+    pass: string
+    scanKey?: string
+    failed: number
+    polled: number
+  }): void {
+    const { pass, scanKey, failed, polled } = params
+    if (failed < BACKGROUND_READ_FAILURES_PER_PASS_TO_PAGE) {
+      return
+    }
+    this.logger.error(
+      { pass, scanKey, failed, polled },
+      `Peerly API ERROR: ${failed} of ${polled} background reads failed in one ${pass} pass — Peerly may be down`,
+    )
+  }
+
   private async handleApiError(
     error: unknown,
     context: PeerlyApiErrorContext,
   ): Promise<never> {
-    if (context.campaign && !context.suppressSlackAlert) {
+    if (
+      context.campaign &&
+      !context.suppressSlackAlert &&
+      !context.backgroundRead
+    ) {
       const user = await this.usersService.findByCampaign(context.campaign)
       if (user) {
         await this.sendSlackErrorNotification(

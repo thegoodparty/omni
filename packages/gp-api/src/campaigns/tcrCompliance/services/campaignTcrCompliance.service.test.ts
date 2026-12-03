@@ -3694,6 +3694,7 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
     retrieveCampaignVerifyStatus: ReturnType<typeof vi.fn>
     createCampaignVerifyToken: ReturnType<typeof vi.fn>
     submitCampaignVerifyTokenToBrand: ReturnType<typeof vi.fn>
+    reportBackgroundReadPassFailures: ReturnType<typeof vi.fn>
   }
   let mockCampaigns: { findUnique: ReturnType<typeof vi.fn> }
   let mockModel: {
@@ -3747,6 +3748,7 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
       submitCampaignVerifyTokenToBrand: vi
         .fn()
         .mockResolvedValue({ brand: 'ok' }),
+      reportBackgroundReadPassFailures: vi.fn(),
     }
     mockCampaigns = { findUnique: vi.fn().mockResolvedValue(campaign) }
     mockModel = {
@@ -3938,6 +3940,42 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
     expect(mockModel.update).toHaveBeenCalledWith({
       where: { id: 'tcr-b' },
       data: { status: TcrComplianceStatus.pending },
+    })
+  })
+
+  // Each background read failure is a `warn` now, so the sweep's pass total is
+  // the only thing that can still page when Peerly is down.
+  it('reports the pass total after a Peerly failure on several records', async () => {
+    const a = { ...stuckRecord, id: 'tcr-a', campaignId: 1 }
+    const b = { ...stuckRecord, id: 'tcr-b', campaignId: 2 }
+    mockModel.findMany.mockResolvedValueOnce([a, b])
+    mockPeerly.getIdentityProfile.mockRejectedValue(
+      new BadGatewayException('Peerly API error: 400'),
+    )
+
+    await sweep(service)
+
+    expect(
+      mockPeerly.reportBackgroundReadPassFailures,
+    ).toHaveBeenCalledExactlyOnceWith({
+      pass: 'TCR usecase sweep',
+      failed: 2,
+      polled: 2,
+    })
+  })
+
+  it('does not count a non-Peerly failure as a Peerly outage', async () => {
+    mockModel.findMany.mockResolvedValueOnce([{ ...stuckRecord }])
+    mockPeerly.getIdentityProfile.mockRejectedValue(
+      new BadGatewayException('Something else: 400'),
+    )
+
+    await sweep(service)
+
+    expect(mockPeerly.reportBackgroundReadPassFailures).toHaveBeenCalledWith({
+      pass: 'TCR usecase sweep',
+      failed: 0,
+      polled: 1,
     })
   })
 })

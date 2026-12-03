@@ -92,6 +92,7 @@ import {
   PEERLY_NO_PAYMENT_METHOD_MESSAGE,
 } from '../../../vendors/peerly/utils/peerlyBillingError.util'
 import { PeerlyCvRejectionException } from '../../../vendors/peerly/utils/peerlyCvRejection.util'
+import { isPeerlyApiError } from '../../../vendors/peerly/utils/isPeerlyApiError.util'
 import { CampaignVerifyPinNotIssuedException } from '../utils/campaignVerifyPinNotIssued.util'
 import { CvPreSubmissionValidationException } from '../utils/cvPreSubmissionValidation.util'
 import { CvPreSubmissionValidationService } from './cvPreSubmissionValidation.service'
@@ -402,6 +403,10 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       },
     })
 
+    // Per-record Peerly failures are `warn`s (nobody is waiting on this
+    // sweep), so the pass counts them itself: several in one pass is a Peerly
+    // outage and still pages, once.
+    let backgroundReadsFailed = 0
     for (const record of candidates) {
       signal?.throwIfAborted()
       // Claimed in its own committed write before any Peerly call, so no
@@ -440,6 +445,9 @@ export class CampaignTcrComplianceService extends createPrismaBase(
           await this.submitUsecaseIfVerified(current)
         }
       } catch (err) {
+        if (isPeerlyApiError(err)) {
+          backgroundReadsFailed++
+        }
         this.logger.error(
           { err, tcrComplianceId: record.id },
           '[TCR Compliance] Failed to submit usecase for verified record',
@@ -451,6 +459,11 @@ export class CampaignTcrComplianceService extends createPrismaBase(
         })
       }
     }
+    this.peerlyIdentityService.reportBackgroundReadPassFailures({
+      pass: 'TCR usecase sweep',
+      failed: backgroundReadsFailed,
+      polled: candidates.length,
+    })
   }
 
   // The tcrComplianceStatusCheck job's worker (fanOutStatusChecks sends one
@@ -564,12 +577,13 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     let profileResponse: PeerlyIdentityProfileResponseBody | null
     try {
       // This is a background sweep with no human waiting, so a transient Peerly
-      // read failure must not page the 10DLC Slack channel (it logs + throws
-      // below, and the next sweep retries).
+      // read failure is a `warn`, not a page (it logs + throws below, and the
+      // next sweep retries). The sweep's pass counter turns several failures
+      // into the one error line a real outage still gets.
       profileResponse = await this.peerlyIdentityService.getIdentityProfile(
         peerlyIdentityId,
         campaign,
-        { suppressSlackAlert: true },
+        { backgroundRead: true },
       )
     } catch (err) {
       // A deleted/orphaned Peerly identity 404s here; skip rather than letting

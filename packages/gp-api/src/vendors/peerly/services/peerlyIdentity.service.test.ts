@@ -1483,6 +1483,62 @@ describe('PeerlyIdentityService', () => {
       expect(slackService.message).not.toHaveBeenCalled()
       expect(errorHandling.handleApiError).toHaveBeenCalled()
     })
+
+    // backgroundRead is the one flag behind both surfaces: no Slack notice AND
+    // a `warn` instead of the `error` win-peerly-warnings pages on.
+    it('passes backgroundRead through and silences the Slack alert', async () => {
+      const httpService = module.get(PeerlyHttpService)
+      const usersService = module.get(UsersService)
+      const slackService = module.get(SlackService)
+      const errorHandling = module.get(PeerlyErrorHandlingService)
+      usersService.findByCampaign = vi.fn().mockResolvedValue(baseUser)
+      httpService.get = vi.fn().mockRejectedValueOnce({
+        isAxiosError: true,
+        status: 400,
+        response: { data: { Error: 'transient Peerly error' } },
+      })
+
+      await service.getIdentityProfile('peerly-400', campaign, {
+        backgroundRead: true,
+      })
+
+      expect(slackService.message).not.toHaveBeenCalled()
+      expect(errorHandling.handleApiError).toHaveBeenCalledWith(
+        expect.objectContaining({
+          context: expect.objectContaining({ backgroundRead: true }),
+        }),
+      )
+    })
+  })
+
+  describe('reportBackgroundReadPassFailures', () => {
+    const logger = () => service['logger']
+
+    // The pass total is the only error-level line a background sweep writes
+    // now, so it has to keep the message and context the alert counts.
+    it('writes one error-level line when several reads failed in a pass', () => {
+      service.reportBackgroundReadPassFailures({
+        pass: 'CV status scan',
+        scanKey: 'slot',
+        failed: 3,
+        polled: 35,
+      })
+
+      expect(logger().error).toHaveBeenCalledExactlyOnceWith(
+        { pass: 'CV status scan', scanKey: 'slot', failed: 3, polled: 35 },
+        expect.stringContaining('Peerly API ERROR'),
+      )
+    })
+
+    it("stays silent for a single record's hiccup", () => {
+      service.reportBackgroundReadPassFailures({
+        pass: 'CV status scan',
+        failed: 1,
+        polled: 35,
+      })
+
+      expect(logger().error).not.toHaveBeenCalled()
+    })
   })
 
   describe('CampaignVerify PIN rejections', () => {
