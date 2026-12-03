@@ -18,10 +18,12 @@ from analytics_event_health import WATCHLIST, load_watchlist
 
 BEHAVIOR_FIELDS = frozenset({
     "id", "question", "question_ref", "answers", "product", "metric", "surfaces",
-    "superseded", "headline", "caveats", "asked_by", "review",
+    "superseded", "headline", "caveats", "asked_by", "review", "stages",
 })
 SURFACE_FIELDS = frozenset({"path", "label", "instrumented_by", "page_path"})
 PRODUCTS = frozenset({"win", "serve", "both"})
+# The user journey dashboard's stages. The explorer groups questions and events by them.
+STAGES = ("acquisition", "activation", "retention", "revenue", "referral", "results")
 
 
 def load_behaviors(path: Path = WATCHLIST) -> list[dict]:
@@ -110,6 +112,10 @@ def validate_behaviors(
 
         if b.get("product") not in PRODUCTS:
             errors.append(f"{bid}: product must be one of {sorted(PRODUCTS)}")
+
+        stages = b.get("stages")
+        if not isinstance(stages, list) or not stages or not set(stages) <= set(STAGES):
+            errors.append(f"{bid}: stages must be a non-empty list drawn from {list(STAGES)}")
 
         metric = b.get("metric")
         if metric is not None:

@@ -5,6 +5,7 @@ Joins, all in one pass:
   - accepted rows of event_anchors.json (where_it_fires / url, where Govern has none)
   - monitored_events.yaml behaviors + derived coverage (the questions layer)
   - area rollup derived from the event display-name prefix
+  - journey stage per event, from journey_stages.yaml
   - optional 9-week series per event from Databricks (--series)
 
 Runs in the analytics-governance workflow, which commits the result, and by hand:
@@ -30,6 +31,7 @@ import analytics_event_health as aeh          # noqa: E402
 import behavior_coverage as bcov              # noqa: E402
 import behavior_registry as brg               # noqa: E402
 import event_state_assembler as esa           # noqa: E402
+import journey_stages                         # noqa: E402
 import sem_anchors                            # noqa: E402
 
 ANCHORS = PY / "instrumentation_data" / "event_anchors.json"
@@ -206,6 +208,7 @@ def build_questions(by_type: dict[str, dict]) -> list[dict]:
             "also_answers": [str(a) for a in (b.get("answers") or [])],
             "coverage": st["coverage"],
             "product": b.get("product", ""),
+            "stages": list(b.get("stages") or []),
             "asked_by": b.get("asked_by", ""),
             "headline": b.get("headline", ""),
             "caveats": b.get("caveats", ""),
@@ -288,6 +291,9 @@ def main() -> int:
     by_type = {e["event_type"]: {"status": e["status"]} for e in events}
     questions = build_questions(by_type)
     areas = build_areas(events)
+    staged, stage_defs = journey_stages.assign(events)
+    for e in events:
+        e["stages"] = staged[e["event_type"]]
 
     doc = {
         "refreshed_at": meta.get("refreshed_at", ""),
@@ -297,6 +303,7 @@ def main() -> int:
         "events": events,
         "questions": questions,
         "areas": areas,
+        "stages": stage_defs,
         "okr_labels": sem_anchors.load_metric_labels(),
     }
     Path(args.out).write_text(json.dumps(doc, indent=1))

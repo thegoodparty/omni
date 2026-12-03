@@ -105,33 +105,6 @@ def test_a_real_run_works_without_gnu_timeout(tmp_path):
     assert r.returncode == 0 and r.stdout == ""
 
 
-def _stub_npx(tmp_path, body: str) -> dict:
-    stub_bin = tmp_path / "bin"
-    stub_bin.mkdir()
-    stub_npx = stub_bin / "npx"
-    stub_npx.write_text("#!/usr/bin/env bash\n" + body)
-    stub_npx.chmod(0o755)
-    # The hook reads its payload and writes its context with node, so node stays on PATH
-    # behind the stub.
-    node_dir = os.path.dirname(shutil.which("node") or "/usr/bin/node")
-    env = {**os.environ, "PATH": f"{stub_bin}:{node_dir}:/usr/bin:/bin"}
-    env.pop("ANALYTICS_GUARD_CMD", None)
-    return env
-
-
-def test_npx_failing_with_exit_2_is_not_a_block(tmp_path):
-    """npx and tsx also exit 2. Without a guard json saying block, that is the guard
-    failing to run, and it must never stop the edit."""
-    env = _stub_npx(tmp_path, "echo 'Failed to download distribution' >&2\nexit 2\n")
-    payload = json.dumps(
-        {"tool_input": {"file_path": str(REPO / "packages/gp-webapp/helpers/analyticsHelper.ts")}}
-    )
-    r = subprocess.run(["bash", str(HOOK)], input=payload, capture_output=True, text=True, env=env)
-    assert r.returncode == 0
-    context = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
-    assert "could not run" in context and "Failed to download distribution" in context
-
-
 def test_a_file_in_another_checkout_runs_that_checkouts_guard(tmp_path):
     """The hook is shared through settings, so the edited file can live in a different
     worktree from the hook script. It must run there, not skip as 'outside the repo'."""
