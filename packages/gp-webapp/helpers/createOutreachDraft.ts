@@ -3,11 +3,14 @@ import {
   OutreachDraftConflictSchema,
   type CreateOutreachDraftRequest,
   type OutreachDetail,
+  type UpdateOutreachDraftRequest,
 } from '@goodparty_org/contracts'
 import {
   createOutreachDraft as createOutreachDraftApi,
   createRobocallDraft as createRobocallDraftApi,
+  updateOutreachDraft as updateOutreachDraftApi,
 } from 'gpApi/outreachDraft.api'
+import { clientRequest } from 'gpApi/typed-request'
 
 export interface CreateOutreachDraftResult {
   draft: OutreachDetail | null
@@ -24,7 +27,12 @@ export const createOutreachDraft = async (
   image: File | null = null,
 ): Promise<CreateOutreachDraftResult> => {
   try {
-    const resp = await createOutreachDraftApi(payload, image)
+    // An elected official's text is `text`, saved on the Serve route.
+    const resp = await createOutreachDraftApi(
+      payload,
+      image,
+      payload.outreachType === 'text',
+    )
     if (resp.status === 409) {
       const conflict = OutreachDraftConflictSchema.safeParse(resp.data)
       return {
@@ -64,5 +72,72 @@ export const createRobocallDraft = async (
     }
     console.error('error creating robocall draft', e)
     return { draft: null, conflictId: null }
+  }
+}
+
+/**
+ * Save a draft again, both channels. Null on any failure: the flow keeps the
+ * candidate where they are and says the draft wasn't saved.
+ */
+export const updateOutreachDraft = async (
+  id: number,
+  payload: UpdateOutreachDraftRequest,
+  image: File | null = null,
+): Promise<OutreachDetail | null> => {
+  try {
+    const { data } = await updateOutreachDraftApi(id, payload, image)
+    return data ?? null
+  } catch (e) {
+    console.error('error updating outreach draft', e)
+    return null
+  }
+}
+
+/**
+ * A social or phone banking draft, Win or Serve. JSON on both: the flow's
+ * state rides in `draftState`, with no file. A free Win campaign's second
+ * draft of a type 409s, which reads the same way the texting one does.
+ */
+export const createFlowDraft = async (
+  isServe: boolean,
+  payload: CreateOutreachDraftRequest,
+): Promise<CreateOutreachDraftResult> => {
+  try {
+    const { data } = isServe
+      ? await clientRequest('POST /v1/outreach/serve/drafts', payload)
+      : await clientRequest('POST /v1/outreach/drafts', payload)
+    return { draft: data ?? null, conflictId: null }
+  } catch (e) {
+    if (e instanceof FetchError && e.status === 409) {
+      const conflict = OutreachDraftConflictSchema.safeParse(e.data)
+      return {
+        draft: null,
+        conflictId: conflict.success ? conflict.data.existingId : null,
+      }
+    }
+    console.error('error creating outreach draft', e)
+    return { draft: null, conflictId: null }
+  }
+}
+
+export const updateFlowDraft = async (
+  isServe: boolean,
+  id: number,
+  payload: UpdateOutreachDraftRequest,
+): Promise<boolean> => {
+  try {
+    await (isServe
+      ? clientRequest('PUT /v1/outreach/serve/drafts/:id', {
+          id: String(id),
+          ...payload,
+        })
+      : clientRequest('PUT /v1/outreach/drafts/:id', {
+          id: String(id),
+          ...payload,
+        }))
+    return true
+  } catch (e) {
+    console.error('error updating outreach draft', e)
+    return false
   }
 }

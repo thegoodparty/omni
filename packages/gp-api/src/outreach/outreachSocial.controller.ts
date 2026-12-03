@@ -241,7 +241,12 @@ export class OutreachSocialController {
     // Campaign-scoped cancel only ever matches a Win row (organizationSlug
     // is metadata here, not the scope path), so campaignId is always set.
     return {
-      outreach: { ...outreach, campaignId: outreach.campaignId! },
+      outreach: {
+        ...outreach,
+        campaignId: outreach.campaignId!,
+        // A canceled send is never a draft, so it has no flow to resume.
+        draftState: null,
+      },
       refunded,
     }
   }

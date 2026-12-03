@@ -12,6 +12,8 @@ export enum PurchaseType {
   // .service.ts and docs/features/serve-sms.md, "Layer 2: SMS (Serve)".
   SERVE_TEXT = 'SERVE_TEXT',
   POLL = 'POLL',
+  // A one-time Pro or Team plan for a campaign (CampaignPlanPurchaseService).
+  PLAN = 'PLAN',
 }
 
 export interface BasePurchaseMetadata {
@@ -59,6 +61,11 @@ export type CheckoutSessionPaymentFailedHandler<Metadata> = (
 export interface PurchaseHandler<Metadata> {
   validatePurchase(metadata: Metadata): Promise<void | Stripe.PaymentIntent>
   calculateAmount(metadata: Metadata): Promise<number>
-  getProductName?(metadata: Metadata): string
+  // Called after calculateAmount, with what it returned, so a handler can
+  // name what was bought ("1,240 text messages").
+  getProductName?(
+    metadata: Metadata,
+    amountInCents: number,
+  ): string | Promise<string>
   getProductDescription?(metadata: Metadata): string | undefined
 }

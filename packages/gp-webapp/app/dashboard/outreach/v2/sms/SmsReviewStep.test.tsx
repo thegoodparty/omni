@@ -101,6 +101,19 @@ vi.mock(
   },
 )
 
+const credit = vi.hoisted(() => ({ enabled: false, cents: 0 }))
+
+vi.mock('@shared/experiments/winPerCampaignPricingFlag', () => ({
+  useWinPerCampaignPricingFlag: () => ({
+    ready: true,
+    enabled: credit.enabled,
+  }),
+}))
+
+vi.mock('app/dashboard/shared/membership/deriveMembershipState', () => ({
+  usePlan: () => ({ creditCents: credit.cents }),
+}))
+
 vi.mock('@shared/hooks/useCampaign', () => ({
   useCampaign: () => [{ hasFreeTextsOffer: checkout.hasFreeTextsOffer }],
 }))
@@ -136,14 +149,16 @@ beforeEach(() => {
   checkout.amount = 1197.42
   checkout.isHold = false
   checkout.hasFreeTextsOffer = false
+  credit.enabled = false
+  credit.cents = 0
 })
 
 describe('SmsReviewStep totals', () => {
   it('shows the session amount until Stripe has priced the session', async () => {
     renderStep()
 
-    expect(await screen.findByText('$1197.42 due today')).toBeInTheDocument()
-    expect(screen.getByText('$1197.42')).toBeInTheDocument()
+    expect(await screen.findByText('$1,197.42 due today')).toBeInTheDocument()
+    expect(screen.getByText('$1,197.42')).toBeInTheDocument()
   })
 
   it('shows the discounted total in the summary and the due-today note once a promo applies', async () => {
@@ -153,7 +168,7 @@ describe('SmsReviewStep totals', () => {
 
     expect(await screen.findByText('$847.42 due today')).toBeInTheDocument()
     expect(screen.getByText('$847.42')).toBeInTheDocument()
-    expect(screen.queryByText('$1197.42')).not.toBeInTheDocument()
+    expect(screen.queryByText('$1,197.42')).not.toBeInTheDocument()
   })
 })
 
@@ -161,12 +176,12 @@ describe('SmsReviewStep pay-before-ready ceiling copy', () => {
   it('states the total as a ceiling when the price is an estimate (hold billing)', async () => {
     renderStep({ priceIsCeiling: true })
 
-    expect(await screen.findByText('Up to $1197.42')).toBeInTheDocument()
+    expect(await screen.findByText('Up to $1,197.42')).toBeInTheDocument()
     expect(
       screen.getByText(/Charged for your reachable list, up to this amount\./),
     ).toBeInTheDocument()
     // Not the flat-charge vocabulary.
-    expect(screen.queryByText('$1197.42 due today')).not.toBeInTheDocument()
+    expect(screen.queryByText('$1,197.42 due today')).not.toBeInTheDocument()
   })
 
   it('states the discounted ceiling once a promo applies to the hold', async () => {
@@ -176,7 +191,7 @@ describe('SmsReviewStep pay-before-ready ceiling copy', () => {
 
     expect(await screen.findByText('Up to $847.42')).toBeInTheDocument()
     expect(screen.getByText('$847.42')).toBeInTheDocument()
-    expect(screen.queryByText('Up to $1197.42')).not.toBeInTheDocument()
+    expect(screen.queryByText('Up to $1,197.42')).not.toBeInTheDocument()
   })
 
   it('completes through the paid path when a promo covers the whole hold', async () => {
@@ -199,19 +214,37 @@ describe('SmsReviewStep pay-before-ready ceiling copy', () => {
     expect(await screen.findByText('Up to $0.00')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Complete purchase' }))
 
-    await waitFor(() => expect(onComplete).toHaveBeenCalledWith(true))
+    await waitFor(() => expect(onComplete).toHaveBeenCalledWith(true, false))
     expect(completedSessionId).toBe('cs_test')
+  })
+
+  it('tells the flow the card was only authorized when the session is a hold', async () => {
+    live.dollars = 0
+    checkout.isHold = true
+    const onComplete = vi.fn()
+    mswServer.use(
+      http.post('/api/v1/payments/purchase/complete-checkout-session', () =>
+        HttpResponse.json({ alreadyProcessed: false }),
+      ),
+    )
+
+    renderStep({ priceIsCeiling: true, onComplete })
+
+    expect(await screen.findByText('Up to $0.00')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Complete purchase' }))
+
+    await waitFor(() => expect(onComplete).toHaveBeenCalledWith(true, true))
   })
 
   it('states a flat due-today charge when the price is exact (default)', async () => {
     renderStep()
 
-    expect(await screen.findByText('$1197.42 due today')).toBeInTheDocument()
-    expect(screen.queryByText('Up to $1197.42')).not.toBeInTheDocument()
+    expect(await screen.findByText('$1,197.42 due today')).toBeInTheDocument()
+    expect(screen.queryByText('Up to $1,197.42')).not.toBeInTheDocument()
   })
 })
 
-// 34,212 texts at $0.035 is $1197.42; the 5,000 free texts are $175.00.
+// 34,212 texts at $0.035 is $1,197.42; the 5,000 free texts are $175.00.
 describe('SmsReviewStep free texts', () => {
   it('takes the free texts off a hold, which prices the undiscounted count', async () => {
     checkout.hasFreeTextsOffer = true
@@ -219,12 +252,12 @@ describe('SmsReviewStep free texts', () => {
 
     renderStep()
 
-    expect(await screen.findByText('$1022.42 due today')).toBeInTheDocument()
-    expect(screen.getByText('$1022.42')).toBeInTheDocument()
+    expect(await screen.findByText('$1,022.42 due today')).toBeInTheDocument()
+    expect(screen.getByText('$1,022.42')).toBeInTheDocument()
     expect(screen.getByText('\u2212$175.00')).toBeInTheDocument()
-    expect(screen.queryByText('$1197.42')).not.toBeInTheDocument()
+    expect(screen.queryByText('$1,197.42')).not.toBeInTheDocument()
     expect(
-      screen.getByText('Your bank may show a temporary hold of $1197.42.'),
+      screen.getByText('Your bank may show a temporary hold of $1,197.42.'),
     ).toBeInTheDocument()
   })
 
@@ -234,7 +267,7 @@ describe('SmsReviewStep free texts', () => {
 
     renderStep({ priceIsCeiling: true })
 
-    expect(await screen.findByText('Up to $1022.42')).toBeInTheDocument()
+    expect(await screen.findByText('Up to $1,022.42')).toBeInTheDocument()
   })
 
   it('takes the free texts off the promo-discounted hold', async () => {
@@ -267,7 +300,7 @@ describe('SmsReviewStep free texts', () => {
 
     renderStep()
 
-    expect(await screen.findByText('$1022.42 due today')).toBeInTheDocument()
+    expect(await screen.findByText('$1,022.42 due today')).toBeInTheDocument()
     expect(screen.getByText('\u2212$175.00')).toBeInTheDocument()
     expect(screen.queryByText('$847.42')).not.toBeInTheDocument()
     expect(screen.queryByText(/temporary hold/)).not.toBeInTheDocument()
@@ -278,7 +311,7 @@ describe('SmsReviewStep free texts', () => {
 
     renderStep({ priceIsCeiling: true })
 
-    expect(await screen.findByText('Up to $1197.42')).toBeInTheDocument()
+    expect(await screen.findByText('Up to $1,197.42')).toBeInTheDocument()
     expect(screen.queryByText(/temporary hold/)).not.toBeInTheDocument()
   })
 
@@ -287,7 +320,7 @@ describe('SmsReviewStep free texts', () => {
 
     renderStep({ readOnlySummary: true })
 
-    expect(screen.getByText('$1022.42')).toBeInTheDocument()
+    expect(screen.getByText('$1,022.42')).toBeInTheDocument()
   })
 })
 
@@ -303,7 +336,7 @@ describe('SmsReviewStep card declines', () => {
     expect(
       screen.queryByText('Failed to initialize purchase'),
     ).not.toBeInTheDocument()
-    expect(screen.getByText('$1197.42')).toBeInTheDocument()
+    expect(screen.getByText('$1,197.42')).toBeInTheDocument()
   })
 
   it('clears the decline alert once a retry goes through', async () => {
@@ -372,5 +405,231 @@ describe('SmsReviewStep follow-up', () => {
     await screen.findByText('Send date')
     expect(screen.queryByText('Follow-up')).not.toBeInTheDocument()
     expect(screen.queryByText(FOLLOW_UP_NOTE)).not.toBeInTheDocument()
+  })
+})
+
+describe('SmsReviewStep message preview', () => {
+  it('shows the message on the phone, with a sample first name, on Win', async () => {
+    renderStep({ phonePreview: { senderName: 'Rivera for Council' } })
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Preview message' }),
+    )
+
+    const thread = screen.getByRole('region', { name: 'Message preview' })
+    expect(thread).toHaveTextContent(/Hi \w+, vote early\./)
+    expect(thread).not.toHaveTextContent('{first_name}')
+    expect(screen.getByText('Rivera for Council')).toBeInTheDocument()
+  })
+
+  it('keeps the plain bubble without a phone preview', async () => {
+    renderStep({ isServe: true, timeZone: undefined })
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Preview message' }),
+    )
+
+    expect(
+      screen.queryByRole('region', { name: 'Message preview' }),
+    ).not.toBeInTheDocument()
+  })
+})
+
+// 2,400 texts at $0.035 is $84.00.
+describe('SmsReviewStep outreach credit', () => {
+  beforeEach(() => {
+    credit.enabled = true
+  })
+
+  it('covers the whole send with one credit row and no footnote', async () => {
+    credit.cents = 17500
+    checkout.amount = 0
+
+    renderStep({ contactCount: 2400 })
+
+    expect(
+      await screen.findByRole('heading', { name: 'Review and pay' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Review your details and pay.')).toBeInTheDocument()
+    expect(screen.getByText('$84.00')).toBeInTheDocument()
+    expect(
+      screen.getByText('Outreach credit ($91.00 left after)'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('\u2212$84.00')).toBeInTheDocument()
+    expect(screen.getByText('$0.00')).toBeInTheDocument()
+    expect(screen.queryByText(/credit left after it sends/)).toBeNull()
+    expect(screen.queryByText(/From your/)).toBeNull()
+  })
+
+  it('keeps the credit row when nothing is left after', async () => {
+    credit.cents = 8400
+    checkout.amount = 0
+
+    renderStep({ contactCount: 2400 })
+
+    expect(
+      await screen.findByText('Outreach credit ($0.00 left after)'),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the schedule button in the body without a footer', async () => {
+    credit.cents = 17500
+    checkout.amount = 0
+
+    renderStep({ contactCount: 2400 })
+
+    expect(
+      await screen.findByRole('button', { name: 'Schedule outreach' }),
+    ).toBeInTheDocument()
+  })
+
+  it('hands a free send to the footer as Schedule outreach', async () => {
+    credit.cents = 17500
+    checkout.amount = 0
+    const onComplete = vi.fn().mockResolvedValue(undefined)
+    const onFooterCtaChange = vi.fn()
+    mswServer.use(
+      http.post('/api/v1/payments/purchase/complete-free-purchase', () =>
+        HttpResponse.json({}),
+      ),
+    )
+
+    renderStep({ contactCount: 2400, onComplete, onFooterCtaChange })
+
+    await waitFor(() =>
+      expect(onFooterCtaChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ label: 'Schedule outreach' }),
+      ),
+    )
+    expect(
+      screen.queryByRole('button', { name: 'Schedule outreach' }),
+    ).toBeNull()
+
+    onFooterCtaChange.mock.lastCall?.[0].onClick()
+    await waitFor(() => expect(onComplete).toHaveBeenCalledWith(false))
+  })
+
+  it('hands a paid send to the footer as Complete purchase, payment before preview, no due-today alert', async () => {
+    credit.cents = 2750
+    checkout.amount = 56.5
+    const onFooterCtaChange = vi.fn()
+
+    renderStep({ contactCount: 2400, onFooterCtaChange })
+
+    await waitFor(() =>
+      expect(onFooterCtaChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ label: 'Complete purchase' }),
+      ),
+    )
+    expect(
+      screen.getByText('Outreach credit ($0.00 left after)'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/due today/)).toBeNull()
+    expect(screen.queryByText(/One-time charge/)).toBeNull()
+    const payment = screen.getByTestId('checkout-payment')
+    const preview = screen.getByRole('button', { name: 'Preview message' })
+    expect(
+      payment.compareDocumentPosition(preview) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('submits the pay form from the footer button', async () => {
+    credit.cents = 2750
+    checkout.amount = 56.5
+    const onFooterCtaChange = vi.fn()
+    const form = document.createElement('form')
+    form.id = 'sms-review-pay-form'
+    const requestSubmit = vi.fn()
+    form.requestSubmit = requestSubmit
+    document.body.appendChild(form)
+
+    renderStep({ contactCount: 2400, onFooterCtaChange })
+
+    await waitFor(() =>
+      expect(onFooterCtaChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ label: 'Complete purchase' }),
+      ),
+    )
+    onFooterCtaChange.mock.lastCall?.[0].onClick()
+    expect(requestSubmit).toHaveBeenCalledTimes(1)
+    form.remove()
+  })
+
+  it('titles a free send the same way as a paid one', async () => {
+    credit.cents = 17500
+    checkout.amount = 0
+
+    renderStep({ contactCount: 2400 })
+
+    expect(
+      await screen.findByRole('heading', { name: 'Review and pay' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Review and send')).toBeNull()
+  })
+
+  it('charges the card for what the credit does not cover', async () => {
+    credit.cents = 4200
+    checkout.amount = 42
+
+    renderStep({ contactCount: 2400 })
+
+    expect(await screen.findByText('$42.00')).toBeInTheDocument()
+    expect(screen.getByText('\u2212$42.00')).toBeInTheDocument()
+    expect(screen.queryByText(/credit left after it sends/)).toBeNull()
+  })
+
+  it('takes the whole balance off a send that is bigger than it', async () => {
+    credit.cents = 17500
+    checkout.amount = 175
+
+    renderStep({ contactCount: 10000 })
+
+    expect(await screen.findByText('$350.00')).toBeInTheDocument()
+    expect(screen.getByText('\u2212$175.00')).toBeInTheDocument()
+    expect(screen.getByText('$175.00')).toBeInTheDocument()
+  })
+
+  it('states the hold only through the total, with no bank hold note', async () => {
+    credit.cents = 4200
+    checkout.amount = 84
+    checkout.isHold = true
+
+    renderStep({ contactCount: 2400 })
+
+    expect(await screen.findByText('$42.00')).toBeInTheDocument()
+    expect(screen.queryByText(/temporary hold/)).toBeNull()
+  })
+
+  it('shows no credit rows when the balance is empty', async () => {
+    checkout.amount = 84
+
+    renderStep({ contactCount: 2400 })
+
+    expect(await screen.findByText('Cost')).toBeInTheDocument()
+    expect(screen.queryByText(/outreach credit/i)).toBeNull()
+  })
+
+  it('leaves the free-texts campaign on its own rows', async () => {
+    credit.cents = 17500
+    checkout.hasFreeTextsOffer = true
+    checkout.amount = 1022.42
+
+    renderStep()
+
+    expect(await screen.findByText('$1,022.42 due today')).toBeInTheDocument()
+    expect(screen.queryByText(/Outreach credit \(/)).not.toBeInTheDocument()
+  })
+
+  it('shows no credit rows with the flag off', async () => {
+    credit.enabled = false
+    credit.cents = 17500
+    checkout.amount = 84
+
+    renderStep({ contactCount: 2400 })
+
+    expect(await screen.findByText('$84.00 due today')).toBeInTheDocument()
+    expect(screen.queryByText(/Outreach credit \(/)).not.toBeInTheDocument()
+    expect(screen.getByText('Review & pay')).toBeInTheDocument()
   })
 })

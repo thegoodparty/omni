@@ -1,10 +1,10 @@
 # Product design
 
 > **Draft, under review.** The root `AGENTS.md` points agents here when they
-> design a screen or flow, and the `ux-review-options` prototyping skill follows
-> this file directly instead of keeping its own rules, so a change here reaches
-> the next prototype. Sections 1 to 4 are agreed. Sections 5 to 13 are
-> proposed. Send feedback to Eugene. When this file, `product-copy.md`,
+> design a screen or flow, and the `gp-design` skill (the way in for design
+> work; `ux-review-options` for options) follows this file directly instead of keeping its own rules, so a change here reaches
+> the next prototype. The whole file is under review. Send feedback to
+> Eugene. When this file, `product-copy.md`,
 > `design-memory/learned.md` and a component's `@summary` disagree, this file
 > wins for structure and behavior and `product-copy.md` for words; flag the
 > other for a fix.
@@ -20,20 +20,41 @@ Where to look when a question isn't answered here: `design-sources.md`.
 
 # Part 1: UX
 
+## Before you design: a feature reaches the whole product
+
+Most changes are not a new flow or a new page. They are a new field, status,
+group or option that has to show up everywhere the user already works with that
+thing. A feature that lives only on its own screen is half built: the user
+finds it there and nowhere else.
+
+Before designing, trace the thing you're adding through every surface that
+touches the same data or the same job, and say for each one whether it changes
+and how. A new field on a contact record, for example, should reach the
+contact detail, list filters and saved lists, the outreach audience pickers,
+door knocking and phone banking (lists, walk and call sheets, printouts), the
+activity feed, the assistants, and the analytics event that records it.
+`design-feature-reach.md` walks through a full trace, civic panels in Serve.
+
+**Write the trace down.** One line per surface: what changes, or why nothing
+does. It goes in the brief `gp-design` writes (`ux-review-options` for
+options) and in the PR body, so a
+reviewer can see a surface was skipped on purpose rather than by omission.
+Some surfaces won't need a change; that's expected.
+
 ## 1. Who we design for
 
 Design for the standard personas in `design-memory/fixtures.md`, not a
-generic user, and use their names and data in every mockup and prototype.
+generic user, and use their names and data in every mockup and prototype. The
+details (office, voter file, priorities) live there, not here.
 
-- **Candidates (Win): Dana Ortiz.** Running for Maplewood City Council, Seat 3,
-  often for the first time, with little or no staff. Her voter file is 12,480
-  registered voters.
-- **Elected officials (Serve): Sarah Chen.** Maplewood City Council member,
-  part-time and relatively new, serving alongside another job. Not a policy
-  expert, short on time, and politically exposed.
-- **Their place: Maplewood, population 32,000.** Small and ordinary on purpose.
-  Data looks like what a town of 20,000 to 40,000 actually has: partial and a
-  little messy. If a design only works for a big city, it doesn't work.
+- **Candidates (Win): Dana Ortiz.** Often running for the first time, for a
+  local office, with little or no staff.
+- **Elected officials (Serve): Carla Reyes.** Part-time and relatively new,
+  serving alongside another job. Not a policy expert, short on time, and
+  politically exposed.
+- **Their place: Maplewood.** Small and ordinary on purpose. Data looks like
+  what a town of 20,000 to 40,000 actually has: partial and a little messy. If
+  a design only works for a big city, it doesn't work.
 - **Their team (Win only, for now).** The person who created the account is the
   owner, and they can invite two team roles:
   - **Campaign managers (team role)** run everything on the campaign except
@@ -63,45 +84,6 @@ What follows from that:
 - **They are not technical.** Nothing should require understanding how the
   system works.
 
-### A feature reaches the whole product
-
-Most changes are not a new flow or a new page. They are a new field, status,
-group or option that has to show up everywhere the user already works with that
-thing. A feature that lives only on its own screen is half built: the user
-finds it there and nowhere else.
-
-Before designing, trace the thing you're adding through every surface that
-touches the same data or the same job, and say for each one whether it changes
-and how. A new field on a contact record, for example, should reach the
-contact detail, list filters and saved lists, the outreach audience pickers,
-door knocking and phone banking (lists, walk and call sheets, printouts), the
-activity feed, the assistants, and the analytics event that records it.
-
-Civic panels in Serve is the reference. Besides its own page under Contacts,
-the panel reaches:
-
-- **Contacts:** a panel list card and member list in Lists, panel membership
-  and how they joined on the person record, panel events in the activity feed,
-  and the panel as a recommended filter.
-- **Outreach:** "Your civic panel" offered first in every audience picker
-  (text, poll, robocall, phone banking), with panel-specific purposes and
-  scripts.
-- **Door knocking and phone banking:** reaching the rest of a short group at
-  the door or by phone, panel questions when recording an outcome, and panel
-  context on walk and call sheets and their PDFs.
-- **Priorities:** the panel's standing and answers inside a priority, and the
-  priority flow that gets an official a panel.
-- **Home and the Chief of Staff:** cards for panel milestones and stalls, and
-  chat widgets that act on the panel.
-- **Messages that reach people:** the invite, confirmation text and ready
-  email.
-- **Plumbing the user never sees:** the feature flag, analytics events, and an
-  entry in the assistants' product map (`docs/product-knowledge.md`).
-
-Use the list as a checklist, not a quota. Some surfaces won't need a change;
-say so on purpose rather than by omission. The next two sections cover the
-cases that do add new screens: flows (§2) and pages, drawers and dialogs (§3).
-
 ## 2. Flows
 
 **A flow is an ordered set of decisions with something to commit at the end.**
@@ -123,7 +105,10 @@ Anything else is a single screen.
   something the user may have to go find, like an EIN or filing details. That
   kind of flow saves each step's answers on the server when the step is
   completed, so leaving and coming back loses nothing. Outreach drafts are a
-  separate, intentional pattern for free accounts.
+  separate, intentional pattern: a free account saves one draft per channel
+  to finish after upgrading, and a paid account's outreach saves as a draft
+  from the message on and on Exit, the way email does, so it can be built
+  ahead of time.
 - **Payment happens inside the step,** like a checkout: what they're buying, the
   total, and the pay button together. There's no separate review step.
 - **Every flow ends on a success view,** never a toast. It shows:
@@ -198,15 +183,15 @@ move it to a page.
 
 Then pick the lightest option that fits:
 
-| Use              | When                                                                         | Mobile (under 1024px)                            | Desktop                  |
-| ---------------- | ---------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------ |
-| **Page**         | A flow, or a place                                                           | Full page                                        | Full page                |
-| **Side sheet**   | A quick look at one item while the list behind it stays in view              | Full screen                                      | Slides in from the right |
-| **Drawer**       | Quick inputs, a few actions, or short information                            | Bottom drawer. Full height if it has text inputs | Becomes a dialog         |
-| **Alert dialog** | Confirming something the user did that can't be undone or loses unsaved work | Centered dialog                                  | Centered dialog          |
-| **Dialog**       | A short, focused input                                                       | Bottom drawer                                    | Centered dialog          |
-| **Popover**      | A small menu or hint tied to one element. Never a form                       | Bottom drawer                                    | Popover                  |
-| **Inline**       | Optional detail or a simple edit, shown in place                             | Inline                                           | Inline                   |
+| Use              | When                                                                         | Mobile (under 1024px)                                                | Desktop                  |
+| ---------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------ |
+| **Page**         | A flow, or a place                                                           | Full page                                                            | Full page                |
+| **Side sheet**   | A quick look at one item while the list behind it stays in view              | Full screen                                                          | Slides in from the right |
+| **Drawer**       | Quick inputs, a few actions, or short information                            | Bottom drawer. 92dvh if it scrolls or has several fields (temporary) | Becomes a dialog         |
+| **Alert dialog** | Confirming something the user did that can't be undone or loses unsaved work | Centered dialog                                                      | Centered dialog          |
+| **Dialog**       | A short, focused input                                                       | Bottom drawer. 92dvh if it scrolls or has several fields (temporary) | Centered dialog          |
+| **Popover**      | A small menu or hint tied to one element. Never a form                       | Bottom drawer                                                        | Popover                  |
+| **Inline**       | Optional detail or a simple edit, shown in place                             | Inline                                                               | Inline                   |
 
 - **An alert dialog is the styleguide `AlertDialog`,** like "Discard
   changes?" in the outreach flows: two buttons, stacked, the primary on
@@ -227,6 +212,14 @@ Then pick the lightest option that fits:
 - **Closing with unsaved typed input asks first.**
 - **Use one shared responsive component:** a drawer below 1024px and a dialog
   above.
+- **On a phone, a drawer whose content scrolls, or that holds several fields
+  or a multi-line field, opens at full height: 92dvh** (temporary, under
+  review). 92dvh is the height door knocking and phone banking already share;
+  the strip left at the top shows it's a layer over the page. A drawer with a
+  confirmation, a few options or one short field keeps its content height, and
+  the keyboard lifts the field. Scrolling inside a short bottom drawer fights
+  the swipe that closes it, and the keyboard covers its fields. The shared
+  component picks by content, not by the caller.
 
 **Known gap: that shared component doesn't exist yet.** Today there are
 competing versions, and none of them switches at 1024px:
@@ -257,9 +250,11 @@ features onto it as part of unrelated work.
   upgrade, not during onboarding. Known exception: sign-up asks for a phone
   number because sales uses it.
 - **Pre-select a sensible default** when most people pick the same thing.
-- **Show few options, search many.** Up to about five choices appear as visible
-  cards or toggles. More than that, use a searchable list. Never a dropdown for
-  two or three options.
+- **Show few options, search many.** The limit depends on the control, not the
+  product area. Toggles or chips in a row: at most four, so they fit one line
+  at 375px, the same limit as chat suggestions. A vertical list of tap rows:
+  up to about seven, like the outreach goal step. More than that, use a
+  searchable list. Never a dropdown for two or three options.
 - **A commitment is the user's own act.** Consent, a pledge or an agreement is
   an unchecked box they tick themselves, never pre-checked.
 - **Mark optional fields, not required ones.** Optional fields say "(optional)"
@@ -429,26 +424,33 @@ Stop at the first that fits:
    and wording, not the structure this file rules out.
 2. **A styleguide component, as it ships.** `packages/styleguide/COMPONENTS.md`
    says what job each one is for. Documented props and variants only, never a
-   className that changes how it looks. In a canvas or prototype, the
+   className that changes how it looks. A `gp-design` prototype renders the
+   styleguide components themselves; in a `ux-review-options` canvas, the
    styleguide is `.claude/skills/ux-review-options/assets/gp-ui.css`.
 3. **Propose a new component or variant,** only if it replaces hand-rolled or
-   modified UI in two or more places, or two or more flows need it. Until
-   the team approves it, build from the closest fit.
+   modified UI in two or more places, or two or more flows need it. The
+   designer decides it as below.
 
 If none fits yet, build from the closest one and list the gap. Never a
 stand-in of your own: no new components, no hand-rolled UI, no restyled
 components. CI counts restyled components (`check:design-system` in
 gp-webapp) and fails when the count rises. Only two things raise its
 baseline, in the same PR: copying a restyled solution under step 1, with a
-note naming the screen copied, or an exception the team granted, with a note
+note naming the screen copied, or an exception recorded in Part 4, with a note
 giving its end date.
 
-**Every component proposal, new or extending one, comes first in the design
-or PR description, and its author posts the link in #tmp-design-agent in
-Slack.** An agent that can't post asks its human to. Bryan, Olly and Eugene
-decide there, in the thread: use an existing component, add the new one, or
-allow a one-time exception with an end date. Nothing in it is built until
-they decide. Record the decision in the proposal's Part 4 entry. First check Part 4 (Components) of `product-design-gaps.md`, a list
+**The designer decides each proposal where the work happens, and the team
+hears about it; nothing waits for a vote.** The designer (or whoever runs the
+design check on the branch or PR) picks: use an existing component, add the
+new one, or allow a one-time exception with an end date. The decision goes
+into the proposal's Part 4 entry in the same PR, as `approved by <name>
+<date>`, `rejected: <why>` or `exception until <date>`. A PR that changes
+styleguide components or tokens, or `docs/product-design-gaps.md`, posts
+itself to #design-system-changes in Slack when it opens or is marked ready
+(`.github/workflows/design-system-proposal.yml`). That post is a notice, not a
+vote: silence keeps the decision, and an objection in the thread becomes a
+fast-follow PR that changes or removes the component and updates its Part 4
+status. First check Part 4 (Components) of `product-design-gaps.md`, a list
 of proposals, not rules, and read nothing else in that file. If the component
 is already there, add your places to its entry. If it was rejected, don't
 propose it. Otherwise add it there as a new entry with status `proposed`. The
@@ -592,8 +594,10 @@ change in the styleguide reaches every screen at once.
   `packages/styleguide/src/tailwind-theme.css`. CI counts hex classes.
 - **Neutral by default.** Content is `text-foreground`, secondary text is
   `text-muted-foreground` (on `bg-card` too), edges are `border-border`
-  (borders, not shadows: `design-memory/learned.md` #21). A quiet panel or
-  highlight is `bg-muted`. There is no yellow highlight.
+  (borders, not shadows: `design-memory/learned.md` #21). `muted` is the
+  one quiet gray: the page behind the cards, and a quiet panel or highlight.
+  The layout sets the page's `bg-muted` once; a Win page never sets its own.
+  There is no yellow highlight.
 - **Blue means "you can act here."** `primary` is for the one primary action
   (section 5), links, focus, and a checked control (checkbox, switch,
   radio). Never decoration.
@@ -633,7 +637,9 @@ change in the styleguide reaches every screen at once.
   Each channel has its own hue at the 200 step, so no two channels share a
   color; phone banking is red because every other hue is taken.
 - **Don't use the `secondary` variant** of `Button` or `Badge` (lavender)
-  in the product. A quieter button is `outline` or `ghost`.
+  in the product. A quieter button is `outline` or `ghost`; a quiet action in
+  blue or red (Regenerate, Remove) is `ghostPrimary` or `ghostDestructive`;
+  a quiet tool in muted text (Add photo, Improve with AI) is `ghostMuted`.
 - **Charts use the styleguide's `BarChart`, `BarList`, `DonutChart` or
   `PieChart`,** which color series from `data-chart-1` to `-7` in order.
   Never hand-color a chart.

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { ContactsService } from '@/contacts/services/contacts.service'
 import {
   BadRequestException,
@@ -250,7 +251,10 @@ export class PollsController {
       )
     }
 
-    const folderPath = `poll-text-images/${electedOffice.id}-${electedOffice.organizationSlug}`
+    // A random part per upload, because file names repeat (a reopened text's
+    // image is always profile-photo.jpeg) and a shared key would overwrite an
+    // image a scheduled send still points at.
+    const folderPath = `poll-text-images/${electedOffice.id}-${electedOffice.organizationSlug}/${randomUUID()}`
     const key = this.s3Service.buildKey(folderPath, dto.fileName)
     const signedUrl = await this.s3Service.getSignedUrlForUpload(
       ASSET_DOMAIN,

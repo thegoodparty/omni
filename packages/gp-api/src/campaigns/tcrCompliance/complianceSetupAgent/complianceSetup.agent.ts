@@ -1,0 +1,54 @@
+import { addMinutes } from 'date-fns'
+import { defineAgent } from '@/agents/defineAgent'
+import { SlackService } from '@/vendors/slack/services/slack.service'
+import { SlackChannel } from '@/vendors/slack/slackService.types'
+import {
+  COMPLIANCE_SETUP_MODEL,
+  COMPLIANCE_SETUP_PROMPT,
+} from './complianceSetup.prompt'
+import {
+  ComplianceSetupInputSchema,
+  ComplianceSetupOutputSchema,
+  MAX_COMPLIANCE_RESUMES,
+} from './complianceSetup.schema'
+import { complianceSetupTools } from './complianceSetup.tools'
+
+const RESUME_EXHAUSTED = 'Compliance setup exhausted its resumes'
+const WAIT_MINUTES = {
+  dns_propagation: 30,
+  vercel_verification: 15,
+  transient: 5,
+}
+
+export const complianceSetupAgent = defineAgent({
+  input: ComplianceSetupInputSchema,
+  output: ComplianceSetupOutputSchema,
+  model: COMPLIANCE_SETUP_MODEL,
+  prompt: COMPLIANCE_SETUP_PROMPT,
+  tools: complianceSetupTools,
+  onArtifact: () => Promise.resolve(),
+  completion: (artifact, input) => {
+    if (artifact.outcome === 'blocked') {
+      return { status: 'failed', error: artifact.reason }
+    }
+    if (artifact.outcome !== 'wait') return
+    if (input.resumeAttempts >= MAX_COMPLIANCE_RESUMES) {
+      return {
+        status: 'failed',
+        error: `${RESUME_EXHAUSTED}: ${artifact.reason}`,
+      }
+    }
+    return {
+      status: 'continue',
+      input: { ...input, resumeAttempts: input.resumeAttempts + 1 },
+      startAfter: addMinutes(new Date(), WAIT_MINUTES[artifact.reason]),
+    }
+  },
+  onFailure: async ({ runId, input, error }, { get }) => {
+    if (!error?.startsWith(`${RESUME_EXHAUSTED}:`)) return
+    await get(SlackService).errorMessage(
+      { message: `${error}; campaignId=${input.campaignId} runId=${runId}` },
+      SlackChannel.bot10DlcCompliance,
+    )
+  },
+})

@@ -6,7 +6,6 @@ import {
   ChatAttachmentSource,
   ChatAttachmentStatus,
   ChatConversation,
-  ChatMessage,
   ChatMessageRole,
   ChatMessageSegmentKind,
   ChatScope,
@@ -27,11 +26,14 @@ import {
   MAX_BUFFERED_CHUNKS,
   MAX_CHAT_HISTORY_MESSAGES,
 } from './chatStream.service'
-import type { ChatStoreService, PersistedSegment } from './chatStore.prisma'
+import type {
+  ChatMessageWithSegments,
+  ChatStoreService,
+  PersistedSegment,
+} from './chatStore.prisma'
 import { BraintrustService } from 'src/vendors/braintrust/braintrust.service'
 import type { ChatAttachmentsService } from './chatAttachments.service'
 import type { S3Service } from '@/vendors/aws/services/s3.service'
-import type { JudgeTurnTelemetryService } from '@/judge/services/judgeTurnTelemetry.service'
 
 const DEFAULT_SYS = 'sys'
 const SAMPLE_USER = 'q'
@@ -49,19 +51,25 @@ interface AppendArgs {
   conversationId: string
   role: ChatMessageRole
   content: string
-  clientMessageId?: string
+  id?: string
   segments?: PersistedSegment[]
+  inputTokens?: number
+  outputTokens?: number
+  agentMessages?: unknown
 }
 
 class FakeChatStore {
   private conversations = new Map<string, ChatConversation>()
-  private messagesByConversation = new Map<string, ChatMessage[]>()
+  private messagesByConversation = new Map<string, ChatMessageWithSegments[]>()
   private nextMessageId = 1
   public events: string[] = []
   public lastListRecentLimit: number | undefined
   public listRecentCalls = 0
   public deletedBeforeUserAppend = false
   public lastAppendedSegments: PersistedSegment[] | undefined
+  public userAppendIds: (string | undefined)[] = []
+  public replayedFor: string | undefined
+  public replyConversationId = ''
 
   seedConversation(seed: FakeConversationSeed): ChatConversation {
     const row: ChatConversation = {
@@ -85,16 +93,25 @@ class FakeChatStore {
     content: string
     createdAt?: Date
     segments?: PersistedSegment[]
-  }): ChatMessage {
-    const row: ChatMessage = {
+  }): ChatMessageWithSegments {
+    const row: ChatMessageWithSegments = {
       id: `seed-${this.nextMessageId++}`,
       conversationId: args.conversationId,
       role: args.role,
       content: args.content,
-      clientMessageId: null,
+      model: null,
+      inputTokens: null,
+      outputTokens: null,
       createdAt: args.createdAt ?? new Date(),
-      segments: args.segments ?? [],
-    } as unknown as ChatMessage
+      segments: (args.segments ?? []).map((s, ordinal) => ({
+        kind: s.kind,
+        text: s.text ?? null,
+        toolName: s.toolName ?? null,
+        toolCallId: s.toolCallId ?? null,
+        payload: s.payload ?? null,
+        ordinal,
+      })),
+    }
     const list = this.messagesByConversation.get(args.conversationId) ?? []
     list.push(row)
     this.messagesByConversation.set(args.conversationId, list)
@@ -113,7 +130,9 @@ class FakeChatStore {
     return Promise.resolve(row)
   }
 
-  listMessagesByConversation(conversationId: string): Promise<ChatMessage[]> {
+  listMessagesByConversation(
+    conversationId: string,
+  ): Promise<ChatMessageWithSegments[]> {
     const list = this.messagesByConversation.get(conversationId) ?? []
     return Promise.resolve([...list])
   }
@@ -121,7 +140,7 @@ class FakeChatStore {
   listRecentMessagesByConversation(
     conversationId: string,
     limit: number,
-  ): Promise<ChatMessage[]> {
+  ): Promise<ChatMessageWithSegments[]> {
     this.listRecentCalls += 1
     this.lastListRecentLimit = limit
     this.events.push('listRecentMessagesByConversation')
@@ -130,13 +149,29 @@ class FakeChatStore {
     return Promise.resolve([...sliced])
   }
 
+  replayedReplyTo({
+    userMessageId,
+  }: {
+    userMessageId: string
+  }): Promise<ChatMessageWithSegments | null> {
+    this.replayedFor = userMessageId
+    const list = this.messagesByConversation.get(this.replyConversationId) ?? []
+    const userIndex = list.findIndex((m) => m.id === userMessageId)
+    if (userIndex === -1) return Promise.resolve(null)
+    const reply = list
+      .slice(userIndex + 1)
+      .find((m) => m.role === ChatMessageRole.assistant)
+    return Promise.resolve(reply ?? null)
+  }
+
   appendUserMessageIfAlive(args: {
     conversationId: string
     ownerUserId: number
     content: string
-    clientMessageId?: string
-  }): Promise<ChatMessage | null> {
+    id?: string
+  }): Promise<{ message: ChatMessageWithSegments; replayed: boolean } | null> {
     this.events.push('appendUserMessageIfAlive')
+    this.userAppendIds.push(args.id)
     if (this.deletedBeforeUserAppend) {
       const row = this.conversations.get(args.conversationId)
       if (row) row.deletedAt = new Date()
@@ -145,37 +180,40 @@ class FakeChatStore {
     if (!row) return Promise.resolve(null)
     if (row.ownerUserId !== args.ownerUserId) return Promise.resolve(null)
     if (row.deletedAt !== null) return Promise.resolve(null)
+    // The id is the primary key, so a repeated send finds its own turn.
+    const list = this.messagesByConversation.get(args.conversationId) ?? []
+    const existing =
+      args.id === undefined ? undefined : list.find((m) => m.id === args.id)
+    if (existing) return Promise.resolve({ message: existing, replayed: true })
     return this.appendMessage({
       conversationId: args.conversationId,
       role: ChatMessageRole.user,
       content: args.content,
-      ...(args.clientMessageId !== undefined && {
-        clientMessageId: args.clientMessageId,
-      }),
-    })
+      ...(args.id !== undefined && { id: args.id }),
+    }).then((message) => ({ message, replayed: false }))
   }
 
-  appendMessage(args: AppendArgs): Promise<ChatMessage> {
+  appendMessage(args: AppendArgs): Promise<ChatMessageWithSegments> {
     this.events.push(`appendMessage:${args.role}`)
     if (args.segments !== undefined) this.lastAppendedSegments = args.segments
-    if (args.clientMessageId !== undefined) {
-      const list = this.messagesByConversation.get(args.conversationId) ?? []
-      const existing = list.find(
-        (m) =>
-          (m as unknown as { clientMessageId: string | null })
-            .clientMessageId === args.clientMessageId,
-      )
-      if (existing) return Promise.resolve(existing)
-    }
-    const row: ChatMessage = {
-      id: `msg-${this.nextMessageId++}`,
+    const row: ChatMessageWithSegments = {
+      id: args.id ?? `msg-${this.nextMessageId++}`,
       conversationId: args.conversationId,
       role: args.role,
       content: args.content,
-      clientMessageId: args.clientMessageId ?? null,
+      model: null,
+      inputTokens: null,
+      outputTokens: null,
       createdAt: new Date(),
-      segments: args.segments ?? [],
-    } as unknown as ChatMessage
+      segments: (args.segments ?? []).map((s, ordinal) => ({
+        kind: s.kind,
+        text: s.text ?? null,
+        toolName: s.toolName ?? null,
+        toolCallId: s.toolCallId ?? null,
+        payload: s.payload ?? null,
+        ordinal,
+      })),
+    }
     const list = this.messagesByConversation.get(args.conversationId) ?? []
     list.push(row)
     this.messagesByConversation.set(args.conversationId, list)
@@ -190,7 +228,7 @@ class FakeChatStore {
     return Promise.resolve()
   }
 
-  getPersistedMessages(conversationId: string): ChatMessage[] {
+  getPersistedMessages(conversationId: string): ChatMessageWithSegments[] {
     return [...(this.messagesByConversation.get(conversationId) ?? [])]
   }
 
@@ -384,11 +422,11 @@ const baseStreamArgs = (
     userMessage: string
     tools: Record<string, LlmStreamTool>
     signal: AbortSignal
-    clientMessageId: string
+    userMessageId: string
     maxSteps: number
     attachmentIds: string[]
     scope: ChatScope
-    judgeSweepId: string
+    agentName: string
   }> = {},
 ) => ({
   conversationId: overrides.conversationId ?? CONVERSATION_ID,
@@ -397,16 +435,16 @@ const baseStreamArgs = (
   tools: overrides.tools ?? {},
   userMessage: overrides.userMessage ?? SAMPLE_USER,
   ...(overrides.signal && { signal: overrides.signal }),
-  ...(overrides.clientMessageId !== undefined && {
-    clientMessageId: overrides.clientMessageId,
+  ...(overrides.userMessageId !== undefined && {
+    userMessageId: overrides.userMessageId,
   }),
   ...(overrides.maxSteps !== undefined && { maxSteps: overrides.maxSteps }),
   ...(overrides.attachmentIds !== undefined && {
     attachmentIds: overrides.attachmentIds,
   }),
   ...(overrides.scope !== undefined && { scope: overrides.scope }),
-  ...(overrides.judgeSweepId !== undefined && {
-    judgeSweepId: overrides.judgeSweepId,
+  ...(overrides.agentName !== undefined && {
+    agentName: overrides.agentName,
   }),
 })
 
@@ -549,6 +587,45 @@ describe('ChatStreamService', () => {
       expect(userIdx).toBeGreaterThanOrEqual(0)
       expect(llmIdx).toBeGreaterThanOrEqual(0)
       expect(userIdx).toBeLessThan(llmIdx)
+    })
+
+    it('groups the turn under its chat scope for Agent Observability', async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      llm.setScript([{ kind: 'text', delta: 'ok' }])
+
+      await collect(
+        service.stream(
+          baseStreamArgs({
+            userMessage: 'hello',
+            scope: ChatScope.chief_of_staff,
+          }),
+        ),
+      )
+
+      expect(firstOrThrow(llm.calls).options.agentTrace).toEqual({
+        conversationId: CONVERSATION_ID,
+        agentName: ChatScope.chief_of_staff,
+      })
+    })
+
+    it('files the turn under an explicit agent name over the scope', async () => {
+      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      llm.setScript([{ kind: 'text', delta: 'ok' }])
+
+      await collect(
+        service.stream(
+          baseStreamArgs({
+            userMessage: 'hello',
+            scope: ChatScope.chief_of_staff,
+            agentName: ChatScope.briefing_annotation,
+          }),
+        ),
+      )
+
+      expect(firstOrThrow(llm.calls).options.agentTrace).toEqual({
+        conversationId: CONVERSATION_ID,
+        agentName: ChatScope.briefing_annotation,
+      })
     })
 
     it('passes the persisted user message in history to llm', async () => {
@@ -1162,56 +1239,51 @@ describe('ChatStreamService', () => {
     })
   })
 
-  describe('idempotency via clientMessageId', () => {
-    it('forwards clientMessageId to appendMessage for the user row only', async () => {
+  describe('idempotency via the client-supplied message id', () => {
+    it('writes the user turn under the id the client sent', async () => {
       store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
       llm.setScript([{ kind: 'text', delta: 'ok' }])
-      const appendArgsSeen: AppendArgs[] = []
-      const origAppend = store.appendMessage.bind(store)
-      store.appendMessage = (args: AppendArgs) => {
-        appendArgsSeen.push(args)
-        return origAppend(args)
-      }
+      const userMessageId = '5f4a1f34-94a4-4f8a-9a3d-4a0e2b6c1d77'
 
-      await collect(
-        service.stream(baseStreamArgs({ clientMessageId: 'client-xyz' })),
-      )
+      await collect(service.stream(baseStreamArgs({ userMessageId })))
 
-      const userAppend = appendArgsSeen.find(
-        (a) => a.role === ChatMessageRole.user,
-      )
-      const assistantAppend = appendArgsSeen.find(
-        (a) => a.role === ChatMessageRole.assistant,
-      )
-      expect(userAppend?.clientMessageId).toBe('client-xyz')
-      expect(assistantAppend?.clientMessageId).toBeUndefined()
+      expect(store.userAppendIds).toEqual([userMessageId])
+      const userRow = store
+        .getPersistedMessages(CONVERSATION_ID)
+        .find((m) => m.role === ChatMessageRole.user)
+      expect(userRow?.id).toBe(userMessageId)
     })
 
-    it('does not double-persist user message when same clientMessageId is sent twice', async () => {
+    it('replays the stored reply instead of running the turn twice', async () => {
       store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
+      store.replyConversationId = CONVERSATION_ID
       llm.setScript([{ kind: 'text', delta: 'ok' }])
-      await collect(
-        service.stream(
-          baseStreamArgs({
-            userMessage: 'first-text',
-            clientMessageId: 'dupe-1',
-          }),
-        ),
+      const userMessageId = '5f4a1f34-94a4-4f8a-9a3d-4a0e2b6c1d77'
+
+      await collect(service.stream(baseStreamArgs({ userMessageId })))
+
+      // Second delivery of the same send: the reply is already stored, so the
+      // turn must not run again.
+      llm.setScript([{ kind: 'text', delta: 'a second answer' }])
+      const chunks = await collect(
+        service.stream(baseStreamArgs({ userMessageId })),
       )
 
-      llm.setScript([{ kind: 'text', delta: 'ok2' }])
-      await collect(
-        service.stream(
-          baseStreamArgs({
-            userMessage: 'first-text',
-            clientMessageId: 'dupe-1',
-          }),
-        ),
-      )
-
+      expect(chunks).toEqual([
+        { type: 'text', delta: 'ok' },
+        {
+          type: 'done',
+          assistantMessageId: expect.any(String) as unknown as string,
+        },
+      ])
+      expect(llm.calls).toHaveLength(1)
       const persisted = store.getPersistedMessages(CONVERSATION_ID)
-      const userRows = persisted.filter((m) => m.role === ChatMessageRole.user)
-      expect(userRows).toHaveLength(1)
+      expect(
+        persisted.filter((m) => m.role === ChatMessageRole.user),
+      ).toHaveLength(1)
+      expect(
+        persisted.filter((m) => m.role === ChatMessageRole.assistant),
+      ).toHaveLength(1)
     })
   })
 
@@ -2964,138 +3036,6 @@ describe('ChatStreamService', () => {
       } finally {
         vi.useRealTimers()
       }
-    })
-  })
-  describe('judge turn telemetry', () => {
-    const SWEEP_ID = 'chief-of-staff-case-1-abcd1234'
-    let telemetry: { recordTurn: ReturnType<typeof vi.fn> }
-    let judged: ChatStreamService
-
-    const buildService = () =>
-      new ChatStreamService(
-        store.asService(),
-        llm as unknown as LlmService,
-        createMockLogger(),
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        telemetry as unknown as JudgeTurnTelemetryService,
-      )
-
-    beforeEach(() => {
-      telemetry = { recordTurn: vi.fn().mockResolvedValue(undefined) }
-      judged = buildService()
-      store.seedConversation({ id: CONVERSATION_ID, ownerUserId: OWNER_ID })
-      llm.setScript([{ kind: 'text', delta: 'hello' }])
-    })
-
-    it('writes nothing for a conversation no judge owns', async () => {
-      await collect(judged.stream(baseStreamArgs()))
-
-      expect(telemetry.recordTurn).not.toHaveBeenCalled()
-    })
-
-    it('writes one row for a judge turn, naming the assistant row', async () => {
-      const chunks = await collect(
-        judged.stream(baseStreamArgs({ judgeSweepId: SWEEP_ID })),
-      )
-
-      const done = chunks.find((c) => c.type === 'done')
-      expect(telemetry.recordTurn).toHaveBeenCalledTimes(1)
-      expect(telemetry.recordTurn.mock.calls[0]![0]).toMatchObject({
-        sweepId: SWEEP_ID,
-        conversationId: CONVERSATION_ID,
-        assistantMessageId:
-          done?.type === 'done' ? done.assistantMessageId : undefined,
-      })
-    })
-
-    // The prompt the provider was handed, which is not args.systemPrompt: a
-    // leading assistant greeting is folded into the system message by
-    // toLlmMessages, and effectiveSystemPrompt only picks that up on a turn
-    // that also had an attachment. Hashing the handler's string would digest
-    // a prompt the model never saw.
-    it('records the system prompt as sent, greeting fold included', async () => {
-      store.seedMessage({
-        conversationId: CONVERSATION_ID,
-        role: ChatMessageRole.assistant,
-        content: 'I am your chief of staff.',
-      })
-
-      await collect(judged.stream(baseStreamArgs({ judgeSweepId: SWEEP_ID })))
-
-      const recorded = telemetry.recordTurn.mock.calls[0]![0] as {
-        systemPrompt: string
-      }
-      const sent = llm.calls[0]!.options.messages[0]!
-      expect(recorded.systemPrompt).toBe(sent.content)
-      expect(recorded.systemPrompt).toContain('I am your chief of staff.')
-      expect(recorded.systemPrompt).not.toBe(DEFAULT_SYS)
-    })
-
-    it('hands over the turn tool events for the tool columns', async () => {
-      llm.setScript([
-        {
-          kind: 'toolCall',
-          name: 'query_constituent_data',
-          input: { sql: 'SELECT 1' },
-          output: { rows: [] },
-        },
-        { kind: 'text', delta: 'done' },
-      ])
-
-      await collect(judged.stream(baseStreamArgs({ judgeSweepId: SWEEP_ID })))
-
-      expect(telemetry.recordTurn.mock.calls[0]![0]).toMatchObject({
-        toolEvents: [
-          expect.objectContaining({ name: 'query_constituent_data' }),
-        ],
-      })
-    })
-
-    // The index has to move between turns or the upsert overwrites, and the
-    // judge compares one arm's second turn against the other's first.
-    it('advances turnIndex as the conversation grows', async () => {
-      await collect(judged.stream(baseStreamArgs({ judgeSweepId: SWEEP_ID })))
-      await collect(judged.stream(baseStreamArgs({ judgeSweepId: SWEEP_ID })))
-
-      const [first, second] = telemetry.recordTurn.mock.calls.map(
-        (call) => (call[0] as { turnIndex: number }).turnIndex,
-      )
-      expect(second).toBeGreaterThan(first!)
-    })
-
-    it('writes nothing when the turn was interrupted', async () => {
-      const controller = new AbortController()
-      llm.setScript([
-        { kind: 'text', delta: 'partial' },
-        { kind: 'abortCheck' },
-      ])
-      const stream = judged.stream(
-        baseStreamArgs({
-          judgeSweepId: SWEEP_ID,
-          signal: controller.signal,
-        }),
-      )
-      const iterator = stream[Symbol.asyncIterator]()
-      await iterator.next()
-      controller.abort()
-      await iterator.return?.()
-
-      expect(telemetry.recordTurn).not.toHaveBeenCalled()
-    })
-
-    // A judge observation must never cost a user their turn.
-    it('a failed write does not fail the turn', async () => {
-      telemetry.recordTurn.mockRejectedValue(new Error('telemetry is down'))
-
-      const chunks = await collect(
-        judged.stream(baseStreamArgs({ judgeSweepId: SWEEP_ID })),
-      )
-
-      expect(chunks.some((c) => c.type === 'error')).toBe(false)
-      expect(chunks[chunks.length - 1]?.type).toBe('done')
     })
   })
 })

@@ -2,7 +2,6 @@ import { Injectable, Optional } from '@nestjs/common'
 import {
   ChatAttachmentSource,
   ChatAttachmentStatus,
-  ChatMessage,
   ChatMessageRole,
   ChatMessageSegmentKind,
   ChatScope,
@@ -27,13 +26,16 @@ import {
   PersistedSegment,
 } from './chatStore.prisma'
 import {
+  AgentMessageDraft,
+  turnToAgentMessages,
+} from './chatAgentMessages.util'
+import {
   ATTACHMENT_SCOPES,
   ChatAttachmentsService,
 } from './chatAttachments.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { sanitizeUntrustedContent } from '@/ai/util/sanitizePromptInput.util'
 import { AnalyticsService } from '@/analytics/analytics.service'
-import { JudgeTurnTelemetryService } from '@/judge/services/judgeTurnTelemetry.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
 
 export type ChatStreamErrorCode =
@@ -127,7 +129,9 @@ export interface StreamArgs {
   tools: Record<string, LlmTool>
   userMessage: string
   signal?: AbortSignal
-  clientMessageId?: string
+  // The user message's own id, when the client sent one. It becomes that
+  // row's id, so a retried send finds the turn already stored.
+  userMessageId?: string
   models?: string[]
   maxSteps?: number
   // Called once after a clean finish with the turn's resolved token usage and
@@ -138,6 +142,12 @@ export interface StreamArgs {
   // scopes, so the caller supplies a scope-specific name (e.g.
   // 'ordinance_flow-chat-stream'); falls back to a generic name if unset.
   traceName?: string
+  // The agent this turn is filed under in Grafana Agent Observability
+  // (gen_ai.agent.name). Falls back to the scope, then to 'chat'. Set it for a
+  // route that passes no scope but is still its own agent there: briefing chat
+  // cannot pass one, because scope also decides attachment injection and the
+  // citation analytics event.
+  agentName?: string
   // Optional post-generation hook. On a clean finish, given the full assembled
   // text and the turn's tool events, returns a line to append (a guardrail
   // backstop line) or null. Streamed as the final text chunk and included in
@@ -150,11 +160,6 @@ export interface StreamArgs {
   // ATTACHMENT_SCOPES, and the AttachedDocumentQueried analytics event needs
   // it to attribute a citation to the right product (Win vs Serve).
   scope?: ChatScope
-  // Set by the caller only for a Universal Judge conversation on a non-prod
-  // deploy (see judgeSweepIdFromOrgSlug). Undefined on every production turn,
-  // which is what keeps the telemetry write off the hot path: one comparison
-  // against undefined and nothing else.
-  judgeSweepId?: string
 }
 
 export const MAX_CHAT_HISTORY_MESSAGES = 40
@@ -281,8 +286,8 @@ const CARD_NOTE_PREFIX = '[Card you showed:'
 // draws, so its note is what tells the model it asked.
 const QUESTION_TOOLS = ['ask_clarify_question', 'ask_panel_weekly_time']
 
-const isCardTool = (toolName: string | null): boolean =>
-  toolName !== null &&
+const isCardTool = (toolName: string | null | undefined): boolean =>
+  typeof toolName === 'string' &&
   (toolName.startsWith('present_') || QUESTION_TOOLS.includes(toolName))
 
 const replayAssistantContent = (m: ChatMessageWithSegments): string =>
@@ -525,8 +530,6 @@ export class ChatStreamService {
     @Optional() private readonly chatAttachments?: ChatAttachmentsService,
     @Optional() private readonly s3?: S3Service,
     @Optional() private readonly analytics?: AnalyticsService,
-    @Optional()
-    private readonly judgeTelemetry?: JudgeTurnTelemetryService,
   ) {
     this.logger.setContext(ChatStreamService.name)
   }
@@ -632,17 +635,32 @@ export class ChatStreamService {
   private async *run(
     args: StreamArgs,
   ): AsyncGenerator<ChatStreamChunk, void, void> {
-    const userMessage = await this.store.appendUserMessageIfAlive({
+    const appended = await this.store.appendUserMessageIfAlive({
       conversationId: args.conversationId,
       ownerUserId: args.ownerUserId,
       content: args.userMessage,
-      ...(args.clientMessageId !== undefined && {
-        clientMessageId: args.clientMessageId,
-      }),
+      ...(args.userMessageId !== undefined && { id: args.userMessageId }),
     })
-    if (!userMessage) {
+    if (!appended) {
       yield buildErrorChunk('conversation_not_found')
       return
+    }
+    if (appended.replayed) {
+      // The same send arrived twice. Its turn already ran, so replay the reply
+      // it produced rather than paying for and storing a second one. A retry
+      // that arrived before the turn finished has no reply yet, and finishes
+      // the turn instead, and so does a retry of a turn that was interrupted
+      // before any output.
+      const reply = await this.store.replayedReplyTo({
+        userMessageId: appended.message.id,
+        conversationId: args.conversationId,
+        ownerUserId: args.ownerUserId,
+      })
+      if (reply && reply.content !== CHAT_INTERRUPTED_BEFORE_OUTPUT_MARKER) {
+        yield { type: 'text', delta: reply.content }
+        yield { type: 'done', assistantMessageId: reply.id }
+        return
+      }
     }
 
     const history = await this.store.listRecentMessagesByConversation(
@@ -802,12 +820,26 @@ export class ChatStreamService {
       if (persisted || persisting) return
       persisting = true
       try {
+        const text = textBuffer.join('')
+        const toPersist = assistantRowToPersist(text, segments, cleanFinish)
+        const agentMessages =
+          cleanFinish && toPersist
+            ? await this.turnAgentMessages(
+                args.conversationId,
+                result,
+                text,
+                segments,
+                toPersist.segments,
+              )
+            : undefined
         const row =
           (await this.persistAssistantText(
             args.conversationId,
-            textBuffer.join(''),
+            text,
             segments,
             cleanFinish,
+            agentMessages,
+            !cleanFinish,
           )) ??
           // Only an interrupted turn falls back to the sentinel. A clean finish
           // that produced no content was not interrupted — persist nothing
@@ -845,6 +877,10 @@ export class ChatStreamService {
         ...(args.models && { models: args.models }),
         ...(args.maxSteps && { maxSteps: args.maxSteps }),
         ...(args.signal && { abortSignal: args.signal }),
+        agentTrace: {
+          conversationId: args.conversationId,
+          agentName: args.agentName ?? args.scope ?? 'chat',
+        },
         onStreamError: (err) => {
           streamError = err
         },
@@ -1064,6 +1100,8 @@ export class ChatStreamService {
             model: result.model,
             inputTokens: usage.inputTokens,
             outputTokens: usage.outputTokens,
+            cacheReadTokens: usage.cacheReadTokens,
+            cacheWriteTokens: usage.cacheWriteTokens,
           })
         } catch (usageErr) {
           this.logger.error(
@@ -1071,52 +1109,6 @@ export class ChatStreamService {
             'failed to write assistant message usage',
           )
         }
-      }
-      // One row per assistant turn, for judge conversations only. Here and
-      // not in LlmService because every value is in scope together only at
-      // this point: the tool events, the prompt the provider was actually
-      // handed, the conversation, and the assistant row this turn wrote.
-      //
-      // Fire-and-forget with a swallowed rejection, like the AnalyticsService
-      // call above: a judge observation must never cost a user their turn.
-      if (
-        cleanFinish &&
-        args.judgeSweepId !== undefined &&
-        this.judgeTelemetry
-      ) {
-        // The system message as sent, NOT `effectiveSystemPrompt`. That
-        // variable is only reassigned in the attached-documents branch, so on
-        // a turn with no attachments it still holds the handler's raw prompt
-        // and is missing the leading-greeting fold and the card-note line
-        // that toLlmMessages adds. Hashing it would digest a prompt the model
-        // never saw.
-        const system = effectiveMessages[0]
-        const sentSystemPrompt =
-          system?.role === 'system' && typeof system.content === 'string'
-            ? system.content
-            : args.systemPrompt
-        void this.judgeTelemetry
-          .recordTurn({
-            sweepId: args.judgeSweepId,
-            conversationId: args.conversationId,
-            // Derived from the conversation rather than counted: `history` is
-            // this turn's replay, already fetched, and it grows by the user
-            // row this turn appended. A retry that reuses clientMessageId
-            // dedups that row, so it lands on the same index and the upsert
-            // overwrites instead of filing a second opinion.
-            turnIndex: history.length,
-            ...(persistedId !== undefined && {
-              assistantMessageId: persistedId,
-            }),
-            systemPrompt: sentSystemPrompt,
-            toolEvents,
-          })
-          .catch((err: unknown) => {
-            this.logger.error(
-              { err, conversationId: args.conversationId },
-              'failed to write judge turn telemetry',
-            )
-          })
       }
       // Meter usage only on a clean finish; a partial/aborted turn's usage is
       // unreliable. Guarded so metering never breaks the turn.
@@ -1193,18 +1185,63 @@ export class ChatStreamService {
     }
   }
 
+  // The turn's model messages as AgentMessage rows, so its tool results are
+  // kept. Undefined when they are unavailable or would not read back as the
+  // reply the user saw; the store then writes the reply the way the backfill
+  // does.
+  private async turnAgentMessages(
+    conversationId: string,
+    result: LlmStreamResult,
+    content: string,
+    segments: PersistedSegment[],
+    persistedSegments?: PersistedSegment[],
+  ): Promise<AgentMessageDraft[] | undefined> {
+    if (!result.responseMessages || !result.stepUsages) return undefined
+    try {
+      const [responseMessages, stepUsages] = await Promise.all([
+        result.responseMessages,
+        result.stepUsages,
+      ])
+      const drafts = turnToAgentMessages({
+        content,
+        segments,
+        ...(persistedSegments && { persistedSegments }),
+        responseMessages,
+        stepUsages,
+        model: result.model,
+      })
+      if (!drafts) {
+        this.logger.warn(
+          { conversationId },
+          'turn model messages do not match the streamed reply; storing the reply without tool results',
+        )
+      }
+      return drafts ?? undefined
+    } catch (err) {
+      this.logger.warn(
+        { err, conversationId },
+        'turn model messages unavailable; storing the reply without tool results',
+      )
+      return undefined
+    }
+  }
+
   private async persistAssistantText(
     conversationId: string,
     text: string,
     segments?: PersistedSegment[],
     allowToolOnly = false,
-  ): Promise<ChatMessage | null> {
+    agentMessages?: AgentMessageDraft[],
+    interrupted = false,
+  ): Promise<ChatMessageWithSegments | null> {
     const row = assistantRowToPersist(text, segments, allowToolOnly)
     if (!row) return null
     return this.store.appendMessage({
       conversationId,
       role: ChatMessageRole.assistant,
       ...row,
+      ...(agentMessages && { agentMessages }),
+      ...(interrupted && { interrupted }),
     })
   }
 }

@@ -261,6 +261,42 @@ describe('serve phone banking routes', () => {
       )
       expect(persons.map((p) => p.personId)).toEqual([second.id])
     })
+
+    it('removes the draft the list was finished from', async () => {
+      const draft = await service.client.post(
+        '/v1/outreach/serve/drafts',
+        {
+          outreachType: OutreachType.nativePhoneBanking,
+          name: 'Constituent calls',
+          draftState: {
+            channel: 'phoneBanking',
+            step: 'sheets',
+            purpose: 'introduce_myself',
+            tone: 'warm',
+            script: 'Hi, this is a call from the office.',
+            ownWords: true,
+            instructions: '',
+            sheetCount: 1,
+          },
+        },
+        eoHeaders(),
+      )
+      expect(draft.status).toBe(201)
+      mockPeoplePage([fakePerson({ cellPhone: '3075660004' })])
+
+      const res = await service.client.post(
+        '/v1/phone-banking/serve/lists',
+        buildBody({ sourceDraftOutreachId: draft.data.id }),
+        eoHeaders(),
+      )
+
+      expect(res.status).toBe(201)
+      const rows = await service.prisma.outreach.findMany({
+        where: { organizationSlug: eoSlug },
+      })
+      expect(rows.map((row) => row.status)).not.toContain(OutreachStatus.draft)
+      expect(rows).toHaveLength(1)
+    })
   })
 
   // A chat card's proposal hands the official into this flow carrying its
