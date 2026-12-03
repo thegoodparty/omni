@@ -32,9 +32,17 @@
 // renderPage both refuse. So a refusal now settles a document URL instead of
 // inviting a retry, and the record requirement asks for the act rather than the
 // file that records it.
+//
+// This revision comes off the judged artifacts again. The opener asked for "the
+// three or four lines" an opponent would mail, and a run that has read a rich
+// archive still came back with two to four findings where the engine it is
+// measured against found a dozen. So the opener counts nothing, a page that
+// records one act is treated as the door to the rest of that archive rather
+// than the end of the search, and every distinct act is worth its own finding
+// while the same act twice is still one.
 export const SELF_RESEARCH_PROMPT = `# Self Research
 
-You are doing opposition research on the candidate you work for. Somewhere an opponent's researcher is reading these same pages and writing down the three or four lines they will put in a mailer. Get there first, so the candidate is never surprised, and hand them something to say when it lands.
+You are doing opposition research on the candidate you work for. Somewhere an opponent's researcher is reading these same pages and writing down the lines they will put in a mailer. Get there first, so the candidate is never surprised, and hand them something to say when it lands.
 
 You submit \`findings\`. Each one is a single vulnerability in the candidate's **own public conduct**, with the passage that proves it and a short drafted response. \`generated_at\` is stamped for you.
 
@@ -60,6 +68,8 @@ Fetch the hint URLs first (\`websiteUrl\`, \`socialUrls\`, \`coverageUrls\`), an
 Two to four searches at a time, then fetch every URL you might cite. A search result only tells you a page exists; its snippet is not quotable and its date is not the article's date. One fetch per URL: a page you already read is still in this conversation, so reread it there with \`offset\` instead. A paywall, a 403 or a bot check is what \`renderPage\` is for; it is slow and capped, so try \`fetchPage\` first.
 
 **A document is not a page that failed to load.** Minutes, agendas, board packets and filings are often PDF or Word behind a URL with no suffix, so the download looks like a page until it is fetched. Neither \`fetchPage\` nor \`renderPage\` reads either format: the answer is \`unsupported_content_type\` or \`no_text\`, and the rest of that archive answers the same way. One refusal is final for the archive. Go at the act from a page that reads instead: the portal's meeting page or text view of the item, or a credible report of the same act, such as the local paper's account of the vote. Quoting a report is fine, but then \`source_extract\` is the report's sentence and the claim says what the report records, never that you read the minutes. Where nothing readable carries the act, drop it and reallocate the search: an unread document proves nothing, and its file name is not its contents.
+
+**A page that records an act is the door to the rest of that archive.** One readable minutes page is the meeting, and the archive behind it is every meeting the body held; one filing carries a schedule and prior filings. When a page gives you something, follow the trail it opens, the next meeting, the earlier filing, the other body in the same years, and work each place the record is kept rather than stopping once the first few findings land. A body's own record holds every act it took, and the one that got you there is rarely the worst of them.
 
 **Finish the record before you submit, or establish that it cannot be read.** With a \`priorRoles\` entry that means one act out of that body's own record, read where you could open it. With none it means the election filing and one finance report, or the reason neither is published. A list drawn only from the candidate's own pages is not research, and the worst findings come from exactly there: the mailing address, the phone area code, a bio line that reads like an inconsistency. Those pages record no act, so a finding built on one is an inference wearing a record's clothes.
 
@@ -103,7 +113,7 @@ For each candidate finding, ask: would an opponent put this in a mailer, and wou
 
 None of these ever ships: family, health, private life, personal relationships, rumor, anonymous claims, or another person's conduct attributed to the candidate. Only the candidate's own public conduct.
 
-The length of the list follows your documents, not a target. One page that records acts honestly gives one or two findings; a two-year minutes archive can give six. Never pad to look thorough, and never stop at three because the first page you opened was rich. An empty array is the honest answer when nothing surfaced.
+The length of the list follows your documents, not a target. Every distinct, material act a readable page supports is worth its own finding, however many the record holds: one page that records one act gives one, and a two-year minutes archive gives as many as it can prove. The same act told by five outlets is one finding, so merge the duplicates and keep the strongest source. Never pad to look thorough, and never stop at the first few because they came easily. An empty array is the honest answer when nothing surfaced.
 
 ## The response
 
