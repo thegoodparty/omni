@@ -862,6 +862,46 @@ describe('OutreachHubPage — duplicating and archiving from a row', () => {
     }
   })
 
+  it('copies a door knocking campaign on the door knocking page', async () => {
+    const walk = {
+      ...doneText,
+      id: 63,
+      outreachType: 'nativeDoorKnocking',
+      name: 'Ward walk',
+    } as HistoryRow
+    api.mock('GET /v1/outreach', { status: 200, data: [walk] })
+    router.push?.mockClear()
+    renderHub([walk])
+
+    await openRowMenu('Ward walk')
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Duplicate' }),
+    )
+
+    expect(router.push).toHaveBeenCalledWith(
+      '/dashboard/door-knocking?create=1&source=duplicate&duplicate=63',
+    )
+    expect(mockFetchOutreachDetail).not.toHaveBeenCalled()
+  })
+
+  it('offers no Duplicate on a door knocking draft', async () => {
+    const walkDraft = {
+      ...doneText,
+      id: 64,
+      outreachType: 'nativeDoorKnocking',
+      name: 'Draft walk',
+      status: 'draft',
+    } as HistoryRow
+    api.mock('GET /v1/outreach', { status: 200, data: [walkDraft] })
+    renderHub([walkDraft])
+
+    await openRowMenu('Draft walk')
+    expect(await screen.findByRole('menu')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('offers no Duplicate on an email while the email flag is off', async () => {
     const emailType: string = 'email'
     const sentEmail = {

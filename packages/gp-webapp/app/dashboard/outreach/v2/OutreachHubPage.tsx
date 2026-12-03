@@ -60,7 +60,7 @@ import {
   isEmailRow,
   type HistoryRow,
 } from './historyStatus.util'
-import { duplicateName } from './duplicateOutreach'
+import { doorKnockingDuplicateHref, duplicateName } from './duplicateOutreach'
 import {
   rowFooterActions,
   type DrawerAction,
@@ -355,7 +355,8 @@ const OutreachHubContent = ({
   const canDuplicate = (row: HistoryRow) =>
     isEmailRow(row)
       ? emailReady && emailEnabled
-      : (row.outreachType === OUTREACH_TYPES.socialMedia &&
+      : ((row.outreachType === OUTREACH_TYPES.socialMedia ||
+          row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) &&
           row.status !== 'draft') ||
         duplicateChannel(row) !== null
   const handleDuplicate = (row: HistoryRow) => {
@@ -365,6 +366,13 @@ const OutreachHubContent = ({
       setDetailsRow(null)
       setDrawerAction(null)
       router.push(emailDuplicateHref(row.id))
+      return
+    }
+    if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) {
+      if (!canDuplicate(row)) return
+      setDetailsRow(null)
+      setDrawerAction(null)
+      router.push(doorKnockingDuplicateHref(row.id))
       return
     }
     if (row.outreachType === OUTREACH_TYPES.socialMedia) {

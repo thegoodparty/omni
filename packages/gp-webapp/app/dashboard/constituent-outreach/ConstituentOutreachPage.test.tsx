@@ -1115,6 +1115,48 @@ describe('ConstituentOutreachPage — the row menu', () => {
     return [row]
   }
 
+  it('copies a door knocking campaign on the door knocking page', async () => {
+    router.push?.mockClear()
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 81,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'nativeDoorKnocking',
+          name: 'Ward walk',
+          status: 'completed',
+        })}
+      />,
+    )
+
+    await openRowMenu('Ward walk')
+    await user.click(await screen.findByRole('menuitem', { name: 'Duplicate' }))
+
+    expect(router.push).toHaveBeenCalledWith(
+      '/dashboard/door-knocking?create=1&source=duplicate&duplicate=81',
+    )
+  })
+
+  it('offers no Duplicate on a door knocking draft', async () => {
+    render(
+      <ConstituentOutreachPage
+        outreaches={rows({
+          id: 82,
+          createdAt: '2026-08-30T00:00:00Z',
+          outreachType: 'nativeDoorKnocking',
+          name: 'Draft walk',
+          status: 'draft',
+        })}
+      />,
+    )
+
+    await openRowMenu('Draft walk')
+    expect(await screen.findByRole('menu')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Duplicate' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('archives a done row', async () => {
     let archiveBody: unknown
     api.mock('PATCH /v1/outreach/:id/archive', ({ params, body }) => {

@@ -78,7 +78,7 @@ byte-identical when they're omitted):
   texts only while the SMS flow is mounted, and emails only while the email
   flow is: an email copy reads `GET /v1/outreach/serve/email/:id` and mounts
   its own `EmailFlow` with `duplicateOf`, refusing a `photo_letter` send with
-  a snackbar as the draft resume does. Robocall is not a Serve channel.
+  a snackbar as the draft resume does. Door knocking copies on its own page, as on Win. Robocall is not a Serve channel.
   Footer actions read `getHistoryStatusLabel(row, null, true)`, and a draft's
   way forward goes through `resumeDraftRow`, as the drawer's does.
 
