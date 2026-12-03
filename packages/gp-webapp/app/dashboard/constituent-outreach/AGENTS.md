@@ -79,8 +79,15 @@ byte-identical when they're omitted):
   flow is: an email copy reads `GET /v1/outreach/serve/email/:id` and mounts
   its own `EmailFlow` with `duplicateOf`, refusing with a snackbar, as the
   draft resume does, a `photo_letter` send while Serve's letter editor flag
-  is off. Door knocking copies on its own page, as on Win. Robocall is not a
-  Serve channel.
+  is off. Door knocking copies on its own page, as on Win. A sent poll (while
+  `serve-self-serve-polls` mounts `PollFlow`) copies through `PollFlow`'s
+  `duplicateOf`: its text, image and list, opening on the audience step under
+  the `custom` topic. The question comes from the row's `script`; a poll sent
+  before gp-api stored it there has its question cut out of `message`
+  (`pollQuestionFromMessage`) only when the intro matches the official's
+  current name and office, and opens empty otherwise. There
+  is no "Duplicate -" name: gp-api names a poll from its topic. A poll draft
+  offers none. Robocall is not a Serve channel.
   Footer actions read `getHistoryStatusLabel(row, null, true)`, and a draft's
   way forward goes through `resumeDraftRow`, as the drawer's does.
 
