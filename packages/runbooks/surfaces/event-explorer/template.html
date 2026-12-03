@@ -940,7 +940,12 @@
       ['shared', 'Shared'],
       ['unknown', 'Product unknown'],
     ]
-    var PRODUCT_LABEL = { win: 'Win', serve: 'Serve', shared: 'Shared' }
+    var PRODUCT_LABEL = {
+      win: 'Win',
+      serve: 'Serve',
+      shared: 'Shared',
+      both: 'Win and Serve',
+    }
     var STATUS_GROUPS = [
       ['working', 'Working', ['active']],
       [
@@ -1445,7 +1450,7 @@
     function productOk(p) {
       if (!state.products.length || state.products.indexOf(p) >= 0) return true
       return (
-        p === 'shared' &&
+        (p === 'shared' || p === 'both') &&
         (state.products.indexOf('win') >= 0 ||
           state.products.indexOf('serve') >= 0)
       )
@@ -2219,7 +2224,13 @@
           })[0]
         : null
 
-      if (searching && res.total === 0) {
+      var visibleQs = res.questions.filter(function (h) {
+        return productOk(h.it.product)
+      })
+      if (
+        searching &&
+        res.total - res.questions.length + visibleQs.length === 0
+      ) {
         out +=
           '<div class="empty"><b>Nothing matches &ldquo;' +
           esc(state.q) +
@@ -2238,16 +2249,13 @@
           esc(state.q) +
           '&rdquo;. These are the closest matches.</div>'
       }
-      if (searching && res.questions.length) {
+      if (searching && visibleQs.length) {
         out += section(
           'sq',
           'Questions',
-          res.questions.length,
+          visibleQs.length,
           '',
-          res.questions
-            .filter(function (h) {
-              return productOk(h.it.product)
-            })
+          visibleQs
             .slice(0, 4)
             .map(function (h) {
               return questionCard(h.it)
