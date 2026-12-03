@@ -1,6 +1,14 @@
 import { useState } from 'react'
 import { EMAIL_THEMES } from '@goodparty_org/contracts'
-import { Button, Input, Label, Separator } from '@styleguide'
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  Input,
+  Label,
+  Separator,
+} from '@styleguide'
+import { CircleAlertIcon } from '@styleguide/components/ui/icons'
 import { Intro } from '../social/Intro'
 import { EmailPreview } from './EmailPreview'
 import {
@@ -58,6 +66,7 @@ export const EmailReviewStep = ({
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<string | null>(null)
   const [testError, setTestError] = useState<string | null>(null)
+  const [previewError, setPreviewError] = useState<string | null>(null)
 
   const sendTest = async () => {
     if (draftId === null) return
@@ -114,7 +123,9 @@ export const EmailReviewStep = ({
   // Always mounted, so each new result is announced.
   const letterTestStatus = (
     <div role="status" aria-live="polite" className="space-y-2">
-      {testResult && <p className="text-xs text-foreground/70">{testResult}</p>}
+      {testResult && (
+        <p className="text-xs text-muted-foreground">{testResult}</p>
+      )}
       {testError && (
         <p className="text-xs text-destructive">
           Couldn&apos;t send the test. Try again.
@@ -326,6 +337,17 @@ export const EmailReviewStep = ({
             >
               {testButton('Send a test to myself')}
               {letterTestStatus}
+              {previewError && (
+                <Alert
+                  variant="destructive"
+                  icon={<CircleAlertIcon />}
+                  className="text-left"
+                >
+                  <AlertDescription>
+                    {`Preview could not update. ${previewError}`}
+                  </AlertDescription>
+                </Alert>
+              )}
             </div>
             {/* The subject row the editor draws at the top of the sheet,
                 read-only. It continues gp-api's card, which starts 24px
@@ -337,7 +359,7 @@ export const EmailReviewStep = ({
                 className="flex items-start gap-2 px-5 py-4 @min-[621px]:px-12"
                 data-testid="email-review-subject"
               >
-                <span className="shrink-0 py-1 text-sm leading-6 text-foreground/70">
+                <span className="shrink-0 py-1 text-sm leading-6 text-muted-foreground">
                   Subject
                 </span>
                 <p className="min-w-0 flex-1 py-1 text-sm leading-6 font-semibold text-foreground">
@@ -358,6 +380,7 @@ export const EmailReviewStep = ({
                 serve={surface.isServe}
                 content={toContent(compose)}
                 bare
+                onErrorChange={setPreviewError}
               />
             </div>
           </div>

@@ -351,7 +351,7 @@ describe('EmailStatus', () => {
     render(<EmailStatus surface={WIN_EMAIL_SURFACE} id={11} />)
 
     const results = await screen.findByTestId('email-results')
-    expect(results).toHaveTextContent('Sent200')
+    expect(results).toHaveTextContent('Based on 200 emails sent')
     expect(results).toHaveTextContent('Delivered19095%')
     expect(results).toHaveTextContent('Opened (approximate)8040%')
     expect(results).toHaveTextContent('Clicked126% CTR')

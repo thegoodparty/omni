@@ -19,11 +19,19 @@ export const LETTER_RADIUS = 16
 // container alone spaces the parts; no part carries an outer margin. The
 // template color tints only the button and the profile link.
 export const PhotoLetterLayout = ({ colors, blocks }: LayoutProps) => {
+  const button = blocks.find((block) => block.type === 'button')
+  const photoHref =
+    button?.type === 'button' && button.url !== '#' ? button.url : undefined
   const parts = blocks.flatMap((block): ReactElement[] => {
     switch (block.type) {
       case 'image':
         return [
-          <EmailColumnImage key="image" url={block.url} alt={block.alt} />,
+          <EmailColumnImage
+            key="image"
+            url={block.url}
+            alt={block.alt}
+            href={photoHref}
+          />,
         ]
       case 'heading':
         return [

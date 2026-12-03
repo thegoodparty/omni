@@ -3183,6 +3183,47 @@ next free C-ID and status `proposed`.
 - **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
 - **Owner:** design
 
+### C-52 Pressable surface
+
+- **Solves:** the photo letter editor makes the email's photo, button and
+  signature image open their edit dialog on a click, with a hand-built
+  `div role="button"` (`PartButton`), since Button and IconButton bring their
+  own shape and padding.
+- **Job:** a bare press target around any content: keyboard focus, the focus
+  ring, Enter and Space, no look of its own.
+- **Replaces today:** `outreach/v2/email/EmailLetterWriteStep.tsx` `PartButton`.
+- **Exists in DS?** No.
+- **Priority:** low · **Status:** exception until 2027-03-01 (Eugene,
+  2026-12-03): keep `PartButton` as is until then · ClickUp: —
+- **Owner:** design
+
+### C-53 Field that shows its border on hover
+
+- **Solves:** the photo letter's headline and texts are edited on the email
+  itself: no border on desktop until hover, a border on a phone. The frame is
+  drawn by hand around a seamless field (`InlineEdit`).
+- **Job:** a Textarea and TokenField variant that sits on a surface and shows
+  its border only on hover and focus (always on a phone).
+- **Replaces today:** `outreach/v2/email/EmailLetterWriteStep.tsx` `InlineEdit`.
+- **Exists in DS?** No.
+- **Priority:** low · **Status:** exception until 2027-03-01 (Eugene,
+  2026-12-03): keep `InlineEdit` as is until then · ClickUp: —
+- **Owner:** design
+
+### C-54 One-line TokenField
+
+- **Solves:** the photo letter's messages start one line tall and grow as
+  they are typed, so TokenField's 64px minimum is shrunk by hand
+  (`className="min-h-7"`).
+- **Job:** a TokenField (and Textarea) minimum of one line, through `rows` or
+  its `textStyle`.
+- **Replaces today:** `outreach/v2/email/EmailLetterWriteStep.tsx`, the
+  message fields.
+- **Exists in DS?** No.
+- **Priority:** low · **Status:** exception until 2027-03-01 (Eugene,
+  2026-12-03): keep `min-h-7` until then · ClickUp: —
+- **Owner:** design
+
 ## Existing DS components to adopt
 
 These exist in the styleguide but aren't used where they should be. Adopt
