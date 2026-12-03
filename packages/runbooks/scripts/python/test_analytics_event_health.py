@@ -2946,6 +2946,28 @@ def test_a_retirement_row_never_hides_an_okr_latch(tmp_path):
     assert result["retired_on_purpose"] == []
 
 
+def test_dated_retirement_leaves_the_inbox_after_govern_sync(tmp_path, monkeypatch):
+    intent_dir = tmp_path / "analytics-intents"
+    intent_dir.mkdir()
+    monkeypatch.setattr(eh, "INTENT_DIR", intent_dir)
+    record = "2026-05-01-120000-polls-sent.yaml"
+    (intent_dir / record).write_text(
+        f'event: "{_QUIET}"\nintent: retire_activity\nreason: "Polls moved."\ndate: "2026-05-01"\n'
+    )
+    result, _ = _quiet_monitor(tmp_path, "events: []\n")
+    assert result["flagged"] == []
+    assert result["retired_on_purpose"][0]["source"] == "ledger"
+    assert result["intent_inbox"] == {"waiting": 1, "stale": [
+        {"event": _QUIET, "intent": "retire_activity", "date": "2026-05-01", "intent_file": record}]}
+
+    govern = "<!-- gp-meta -->\npurpose\nnot in use: 2026-06-12 (retired, #1790)\n<!-- /gp-meta -->"
+    result, _ = _quiet_monitor(
+        tmp_path, f'synced_intent_files:\n  - {{file: "{record}"}}\n', desc=govern)
+    assert result["retired_on_purpose"][0]["source"] == "govern"
+    assert result["intent_inbox"] == {"waiting": 0, "stale": []}
+    assert (intent_dir / record).is_file()
+
+
 def test_rows_older_than_the_inbox_window_are_listed_as_not_synced(tmp_path):
     old = '{event: "Polls - Poll Sent", intent: added, reason: "r", date: "2026-05-01"}'
     fresh = '{event: "Other - Event", intent: added, reason: "r", date: "2026-06-20"}'

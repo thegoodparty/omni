@@ -85,11 +85,11 @@ survives (DATA-2046) · 3 anomaly drop on an active elevated event · 4
 anomaly drop on any active/system event · 5 intent divergence · 6 dormant elevated · 7
 instrumented-never-observed, past its 30-day grace · 8 dormant (collapsed to a single tail line in the digest).
 
-A recorded retirement (a `retire_activity` or `successor` row, or Govern `not in use`)
+A recorded retirement (a pending `retire_activity` or `successor` intent, or Govern `not in use`)
 unflags ranks 2, 3, 4, 6, 7 and 8: the event went quiet on purpose. It is listed under
 "Retired on purpose" in the digest instead. Ranks 0, 1 and 5 stay flagged, because a
 latched OKR leg, firing after retirement and a Govern divergence are problems a stated
-intent does not explain. `intents:` rows older than 30 days are listed as "Intent rows not
+intent does not explain. Pending dated records and legacy `intents:` rows older than 30 days are listed as "Intent rows not
 synced" until triage writes them to Govern and deletes them.
 
 ## Stage 1 — run the monitor

@@ -17,7 +17,9 @@ scope:
 
 ## Decision
 
-The guard requires a new dated YAML file for each detected event change, including additions and changed call arguments. Each file records one event modification and the reason supplied by the human who requested it. An old record cannot authorize a new change. The previous shared ledger remains historical input for downstream readers. Existing OKR and dead-listing rules still apply.
+The guard requires a new dated YAML file for each detected event change, including additions and changed call arguments. Each file records one event modification and the reason supplied by the human who requested it. An old record cannot authorize a new change. Existing OKR and dead-listing rules still apply.
+
+The monitor reads dated files and historical `intents:` rows. Amplitude Govern remains the system of record for event status. Triage clears a synced legacy row, but marks a dated file synced by filename without editing or deleting the record. The newest synced decision defers to Govern rather than reviving an older pending intent. This applies the inbox decision in `2026-12-02-analytics-intent-ledger-is-an-inbox.md` to immutable files.
 
 `2026-12-03-require-analytics-approval-only-for-key-metrics.md` still governs approval.
 This record changes only where event intent is recorded.

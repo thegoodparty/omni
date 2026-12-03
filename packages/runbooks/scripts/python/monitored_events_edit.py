@@ -12,6 +12,7 @@ metric declares (an OKR leg): that watch belongs to the semantic layer.
     uv run monitored_events_edit.py keep --event "<event>" --reason "<why>" --date <run_date>
     uv run monitored_events_edit.py remove-event --event "<event>"
     uv run monitored_events_edit.py clear-intent --event "<event>" --intent <kind> --date <row date>
+    uv run monitored_events_edit.py mark-intent-synced --record <filename>
 
 Exit 0 on a write or an already-present skip, 2 on a refusal.
 """
@@ -29,6 +30,7 @@ import yaml
 
 import analytics_event_health as aeh
 import behavior_registry as br
+import intent_ledger as il
 import sem_anchors
 
 _TOP_LEVEL_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):")
@@ -194,6 +196,18 @@ def clear_intent(path: Path, *, event: str, intent: str, date: str) -> str:
     return f"cleared the {intent} intents: row for {event!r}"
 
 
+def mark_intent_synced(path: Path, record: str) -> str:
+    if not any(row.get("intent_file") == record for row in il.load_rows(path)):
+        raise Refused(f"no dated intent record named {record!r}")
+    text = path.read_text()
+    doc = _load(text)
+    if any(row.get("file") == record for row in _rows(doc, "synced_intent_files")):
+        return f"skipped: {record!r} is already synced"
+    updated = _insert_row(text, "synced_intent_files", f"  - {{file: {_quote(record)}}}")
+    _write_checked(path, doc, updated, "synced_intent_files", 1)
+    return f"marked {record!r} synced"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--file", type=Path, default=aeh.WATCHLIST)
@@ -216,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--event", required=True)
     p.add_argument("--intent", required=True)
     p.add_argument("--date", required=True)
+    p = sub.add_parser("mark-intent-synced")
+    p.add_argument("--record", required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "add-event":
@@ -227,6 +243,8 @@ def main(argv: list[str] | None = None) -> int:
             message = keep(args.file, event=args.event, reason=args.reason, date=args.date)
         elif args.command == "clear-intent":
             message = clear_intent(args.file, event=args.event, intent=args.intent, date=args.date)
+        elif args.command == "mark-intent-synced":
+            message = mark_intent_synced(args.file, args.record)
         else:
             message = remove_event(args.file, args.event)
     except Refused as exc:

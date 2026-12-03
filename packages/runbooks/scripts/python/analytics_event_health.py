@@ -56,7 +56,7 @@ CATALOG_TABLE = f"{CATALOG}.mart_analytics.amplitude_event_catalog"
 STREAM_TABLE = f"{CATALOG}.mart_analytics.amplitude_events"
 HERE = Path(__file__).resolve().parent
 DATA_DIR = HERE / "instrumentation_data"
-INTENT_DIR = HERE.parents[3] / "docs" / "analytics-intents"
+INTENT_DIR = il.INTENT_DIR
 
 # Code axis (provenance): the authoritative, kept-current CSV produced by
 # amplitude_event_provenance_backfill.py, in this package's instrumentation_data/.
@@ -1431,7 +1431,7 @@ def run_monitor(
         run_query, list(qualified_legs.values()))
     code = load_code_axis(csv_path)
     watched_families, watchlist_events, dismissed_events = load_monitored_events(watchlist_path)
-    intent_rows = il.load_rows(watchlist_path)
+    intent_rows = il.load_rows(watchlist_path, intent_dir=INTENT_DIR)
     result = reconcile(
         catalog, weekly, code, today, watchlist_events, watched_families,
         dismissed_events=dismissed_events, okr_by_event=watched_by_key,

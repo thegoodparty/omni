@@ -1,20 +1,16 @@
 # Queue F: recorded intents
 
-The `intents:` block of `monitored_events.yaml` is an inbox. Every PR that changes an
-analytics event adds a row there (the Analytics Guard requires it), saying what the change
-is and why, in the requester's words. Triage moves each row's meaning into Amplitude Govern,
-which is the system of record, then deletes the row. Until then the monitor reads the row
-directly: a quiet event with a `retire_activity` or `successor` row is listed under
-"Retired on purpose" instead of being flagged. After the sync, Govern's `not in use`
-status carries the same fact.
+The inbox contains dated YAML intent records and older `intents:` rows in `monitored_events.yaml`.
+Triage writes their meaning into Amplitude Govern, the system of record, and clears them from
+its queue. A quiet event with an unsynced `retire_activity` or `successor` decision is listed
+under "Retired on purpose"; after sync, Govern's `not in use` status carries the same fact.
 
-Rows: read the block itself (`uv run python -c "import intent_ledger as il; print(*il.load_rows(), sep='\n')"`).
-The report's `intent_inbox.stale` lists rows past 30 days; the digest shows them as
-"Intent rows not synced". Empty block: say so and move on. Past about 10 rows, offer the
-batch path below.
+List pending records with `uv run python -c "import intent_ledger as il; print(*(r for r in il.load_rows() if not r.get('synced')), sep='\n')"`.
+The report's `intent_inbox.stale` lists records past 30 days. If there are more than ten,
+offer the batch path below.
 
-To find the PR behind a row (Govern's status line cites it):
-`git log -S'"<event>", intent: <kind>' --format='%h %s' -- monitored_events.yaml | tail -1`.
+To find the PR behind a dated record, use `git log --diff-filter=A --format='%h %s' -- <record path>`.
+For a legacy row, use `git log -S'"<event>", intent: <kind>' --format='%h %s' -- monitored_events.yaml | tail -1`.
 
 | Row | What you do, then clear it |
 | --- | --- |
@@ -25,11 +21,14 @@ To find the PR behind a row (Govern's status line cites it):
 | `relocated` | `event-metadata` Mode: EXISTING to update `fires_on` to the row's `route:`. If the label no longer fits, Queue D raises it separately. |
 | `not_a_change` | The guard flagged something that was not a change. Check the PR; if the guard was wrong, tell the reviewer it is a guard bug for engineering (`scripts/analytics-governance/`). |
 
-Clear each row with
+After syncing or confirming that there is nothing to sync, run
+`uv run monitored_events_edit.py mark-intent-synced --record <filename>` for a dated file.
+Do not edit or delete it. For a legacy row, use
 `uv run monitored_events_edit.py clear-intent --event "<event>" --intent <kind> --date <row date>`.
 
-- **A row with `metric:` is Queue C's first.** Do the `anchored_on` work there; clear the row
-  only once Queue C reports `intent_row_resolved` for it.
+- **Metric decisions go to Queue C first.** For dated records with `metric:` or `metrics:`,
+  check for an outstanding follow-up for that filename before marking it synced. For a legacy
+  metric row, wait until Queue C reports `intent_row_resolved`.
 - **Never invent a reason.** The Govern status quotes the row's `reason`. If it is too thin to
   write, ask the reviewer, who can ask the PR author.
 - **Batch:** list the rows grouped by kind, take one confirmation per kind, then write and

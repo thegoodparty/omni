@@ -5,8 +5,29 @@ import pytest
 import yaml
 
 import analytics_event_health as aeh
+import intent_ledger as il
 import monitored_events_edit as me
 import sem_anchors as sa
+
+
+def test_marks_a_dated_intent_synced_without_changing_the_record(tmp_path, monkeypatch):
+    records = tmp_path / "records"
+    records.mkdir()
+    monkeypatch.setattr(il, "INTENT_DIR", records)
+    filename = "2026-12-03-101500-settings-saved.yaml"
+    original = "event: Settings Saved\nintent: changed\nreason: Keep a record.\ndate: '2026-12-03'\n"
+    (records / filename).write_text(original)
+    watchlist = tmp_path / "watchlist.yaml"
+    watchlist.write_text(FIXTURE)
+    args = ["--file", str(watchlist), "mark-intent-synced", "--record", filename]
+    assert me.main(args) == 0
+    changed = watchlist.read_text()
+    assert yaml.safe_load(changed)["synced_intent_files"] == [{"file": filename}]
+    assert (records / filename).read_text() == original
+    assert me.main(args) == 0
+    assert watchlist.read_text() == changed
+    assert me.main([*args[:-1], "missing.yaml"]) == 2
+
 
 FIXTURE = """\
 # header banner that a YAML dumper would strip
