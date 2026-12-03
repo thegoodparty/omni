@@ -38,6 +38,8 @@ import {
   type CensusCompositionSource,
 } from './censusComposition'
 import { PriorityReadService } from './priorityRead.service'
+import { PersonsService } from '@/electionDb/persons/persons.service'
+import { fixtureCells, fixturePoints } from '@/testMode/util/fixtureCensus.util'
 import { PRIORITY_UNSENT_STATUSES } from '../util/priorityRespondents.util'
 import {
   answerGroups,
@@ -56,6 +58,24 @@ const CHANNEL_BY_TYPE: Partial<Record<OutreachType, PriorityResultsChannel>> = {
 }
 
 // ~100m. Enough to see which blocks answered, not enough to find a house.
+// A test org's theme people are Test mode's made-up people: each theme's
+// spread across the read's own group shares instead of looked up.
+const fixtureThemeCells = (
+  read: PriorityGroupRead,
+  themes: ThemePeople[],
+): Array<{ values: Record<string, string | null>; themes: number[] }> => {
+  const marginals: Record<string, Record<string, number>> = {}
+  for (const { dimension, value, share } of read.result.groups) {
+    ;(marginals[dimension] ??= {})[value] = share
+  }
+  return themes.flatMap(({ people }, index) =>
+    fixtureCells(marginals, people).map(({ values, count }) => ({
+      values,
+      themes: themes.map((_, other) => (other === index ? count : 0)),
+    })),
+  )
+}
+
 const roundCoordinate = (value: number): number =>
   Math.round(value * 1000) / 1000
 
@@ -80,6 +100,7 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
   constructor(
     private readonly moduleRef: ModuleRef,
     private readonly priorityReads: PriorityReadService,
+    private readonly persons: PersonsService,
     @Inject(CENSUS_COMPOSITION_SOURCE)
     private readonly census: CensusCompositionSource,
   ) {
@@ -131,8 +152,9 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
     const organization = await this.client.organization.findUniqueOrThrow({
       where: { slug: organizationSlug },
     })
-    const contacts = this.resolveContacts()
-    const { points } = await contacts.pointsForPeople(ids, organization)
+    const points = organization.testModeCreatedAt
+      ? await this.fixturePoints(organization, ids.length)
+      : (await this.resolveContacts().pointsForPeople(ids, organization)).points
     const read =
       (await this.priorityReads.readsFor(organizationSlug, [priorityId])).get(
         priorityId,
@@ -535,10 +557,12 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       .resolveEligibleDistrict(organization)
       .catch(() => null)
     if (!district) return bare
-    const cells = await this.census.themeCells({
-      ...district,
-      themes: themes.map(({ personIds }) => personIds),
-    })
+    const cells = organization.testModeCreatedAt
+      ? fixtureThemeCells(read, themes)
+      : await this.census.themeCells({
+          ...district,
+          themes: themes.map(({ personIds }) => personIds),
+        })
     if (cells === null) return bare
     return bare.map((theme, index) => {
       const voices = themeVoices(
@@ -550,6 +574,23 @@ export class PriorityResultsService extends createPrismaBase(MODELS.Priority) {
       )
       return voices ? { ...theme, voices } : theme
     })
+  }
+
+  // A test org's respondents are Test mode's made-up people, who have no
+  // address: points drawn from the district's density centroids instead.
+  private async fixturePoints(
+    organization: Organization,
+    respondents: number,
+  ): Promise<Array<{ lat: number; lng: number }>> {
+    if (respondents === 0) return []
+    const district = await this.resolveContacts()
+      .resolveEligibleDistrict(organization)
+      .catch(() => null)
+    if (!district) return []
+    return fixturePoints(
+      await this.persons.getDistrictVoterDensityCells(district.districtId),
+      respondents,
+    )
   }
 
   // Resolved lazily: importing ContactsModule here closes the module cycle

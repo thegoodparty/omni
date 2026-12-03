@@ -87,6 +87,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # The release train's dev and prod gp-api deploy verification. A wrong
+      # verdict either blocks a good deploy or passes a stale one, and neither
+      # branch can be exercised in CI against real ECS, so both are fixture-tested
+      # with a fake `aws` (ENG-11609).
+      - name: Check the deploy verification script
+        run: bash packages/gp-api/deploy/scripts/verify-deployed.self-test.sh
+
       - uses: ./.github/actions/setup-node-workspace
         with:
           app: gp-api
@@ -124,6 +131,22 @@ jobs:
             --to-schema-datamodel ./prisma/schema \
             --shadow-database-url "postgresql://prisma:prisma@localhost:5432/shadow" \
             --exit-code
+
+      # Guards for the Databricks CDC publication (deploy/AGENTS.md, "Postgres
+      # objects"): every table in public has a primary key, the publication is
+      # a schema publication on public, no column named like a secret slips
+      # in unreviewed, and databricks_federation cannot read the known secret
+      # columns. The SQL file runs after the migrations, so it
+      # deploys them to a scratch database first.
+      - name: Check Databricks CDC publication
+        working-directory: ${{ env.WORKSPACE }}
+        env:
+          DATABASE_URL: postgresql://prisma:prisma@localhost:5432/cdc_guard
+        run: |
+          PGPASSWORD=prisma psql -h localhost -U prisma -d shadow \
+            -c 'CREATE DATABASE cdc_guard'
+          npx prisma migrate deploy
+          npm run check:databricks-lakeflow
 
       # election-db migrations run fatally at boot (docker-entrypoint.sh), so a
       # schema that has drifted from its migrations would block every gp-api

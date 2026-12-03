@@ -51,15 +51,19 @@ charged through the other.
   `proUpgradeCarryContext` and re-appends them to every step URL, so a reload
   or a Stripe redirect return keeps them. `returnTo` is an exact-path
   allowlist (`proUpgradePlanParams.ts`); anything else is dropped.
-- **Pro to Team.** A Pro holder with `plan=team` derives to `payment` alone
+- **Pro to Team.** "Pro holder" means `usePlan().heldPlan === 'pro'`, the plan
+  columns gp-api prices on; a legacy $10/month subscriber (plan free, `isPro`)
+  is not one. `usePlan().onSubscription` mirrors gp-api's `onLiveSubscription`; when it is true the
+  wizard routes `plan=team` visits away and no surface offers Team. A Pro holder with `plan=team` derives to `payment` alone
   (no stepper, one line item for the difference). `from=pro` rides the
   success return URL so the success step knows only the difference was paid.
 - **Copy and navigation (Nov 23 boards).** Guidance's Payment row reads
-  "...for $299, one payment for your whole race."; Back off it goes to the page
+  "...for $299, one payment for your whole campaign."; Back off it goes to the page
   that carried the candidate in (`back=<path>` on the entry URL, set by
   `planCheckoutHref`'s third argument from the plans page,
-  exact-path allowlist like `returnTo`; history cannot say, since every step
-  move is a push) instead of always `/dashboard`, which stays the fallback. Checkout's verification notice is
+  exact-path allowlist like `returnTo`, which also keeps a plans page's own
+  `backTo` so Plans, checkout, Back, Back reaches where the candidate started;
+  history cannot say, since every step move is a push) instead of always `/dashboard`, which stays the fallback. Checkout's verification notice is
   an info `Alert` (clock icon, `paymentVerificationTitle` / `Detail`), the
   closing-week warning stays; the footnote carries a lock icon and "no
   subscription". "Unlocked now" lists the outreach credit as a row, the PIN
@@ -145,7 +149,7 @@ incomplete).
 | Filing details             | `filing-details`          | `FilingDetailsStep`      | Committee name, filing link, PIN contact methods. **Submits to the agentic endpoint** (see below). Renders campaign verification's `ElectionFilingForm` (`variant="verification"`, the four headings from `verificationCopy.ts`, `persistDraft` (the same per-campaign `localStorage` draft campaign verification keeps, so either surface resumes what the other left; a draft is never a submission, so nothing branches on it), the candidate profile inline when incomplete, a `submitLabel` of Continue so the step reads like the rest of the wizard) and advances to payment only from its `onSubmitted`. A record already on file that `createAgentic` would return unchanged (`filingComplete`: submitted / pending / approved) shows the "Your details are saved" notice (`DETAILS_SAVED_*`; verification starts at payment) with Back / Continue instead of the form; an `error` / `rejected` one gets the form, since `createAgentic` replaces those. That check is latched once, so the form's own submit refetching the record does not swap the notice in before it advances.                                                                                                                                                                                                                                                                                                           |
 | Payment                    | `payment`                 | `PaymentStep`            | Embedded Stripe Custom Checkout (`ui_mode: 'custom'`) + order summary. No redirect.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Success                    | `success`                 | `SuccessStep`            | Stripe `return_url` landing. Polls until `isPro` flips (see seam below). Shows "Welcome to Pro" + an "Unlocked now" card. When `channel === 'sms'` or there is no channel it reads the TCR record (the entry does not read it, so the step reads it itself, behind a spinner): with a filing on record (`filingComplete`) it shows campaign verification's submitted copy and PIN notice (informational, never a PIN box) and a single centered CTA, "Done" on the standalone page (→ `exit()`, the dashboard) and "Continue" in an outreach flow (→ `complete()`, back to the gate); with none, which is an already-Pro candidate the entry short-circuited here, it keeps the "Still to do: verification" row and the "Start verification" CTA (→ `complete()`, campaign verification on the standalone page). The other channels get a "Still to do: {next step}" row and a Continue CTA. Once the SMS window has closed, a texting or standalone launch skips the TCR read and gets the closed banner and "Go to dashboard" instead (see the cutoff section). Every variant holds the CTA until Pro lands. Below the card, `ProReceiptCard` (design: receiptCard) reads `GET /v1/payments/purchase/pro-receipt` once `isPro` is true and draws the collapsed "Your receipt" row (date, plan line, card, charge, Download receipt); it draws nothing until Stripe answers, never a made-up receipt. |
-| Interstitial (milestone 2) | none — `initialStep` only | `InterstitialStep`       | "Join Pro to send this campaign" pause screen for a candidate gated out of an outreach channel mid-draft. Reads `channel` off the wizard context and renders a Pro badge, the title and `ProPitchPanel` — the same channel value card + (for `sms`) collapsible verification card the gate explainer shows. "Join Pro" → `goToNextStep` (always lands on `GUIDANCE`); "Maybe later" → `exit`. Copy is `PRO_COPY` / `PITCH_PANEL_COPY` / `INTERSTITIAL_COPY` from `app/dashboard/outreach/v2/gate/gateCopy.ts`, shared with the outreach gate surfaces (`GateBanner` / `GateExplainerModal` / `OutreachGate`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Interstitial (milestone 2) | none — `initialStep` only | `InterstitialStep`       | Pause screen for a candidate gated out of an outreach channel mid-draft. Reads `channel` off the wizard context and renders a Pro badge, the channel's title (`EXPLAINER_COPY.titleFree`, e.g. "Join Pro to send this robocall") and `ProPitchPanel` — the same channel value card + (for `sms`) collapsible verification card the gate explainer shows. "Join Pro" → `goToNextStep` (always lands on `GUIDANCE`); "Maybe later" → `exit`. Copy is `PRO_COPY` / `PITCH_PANEL_COPY` / `INTERSTITIAL_COPY` from `app/dashboard/outreach/v2/gate/gateCopy.ts`, shared with the outreach gate surfaces (`GateBanner` / `GateExplainerModal` / `OutreachGate`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 **`filing-instructions` is intentionally NOT in `PRO_UPGRADE_STEP_ORDER`**: it is an
 off-order branch reached only by explicit nav from `status`, never derived by the
@@ -366,8 +370,9 @@ this, and neither does the server-side `Account - Pro Subscription Confirmed`.
 
 ## Gotchas
 
-- **Webhook-latency seam (the recurring bug class).** `isPro` flips only via the async
-  `checkout.session.completed` webhook. The SSR-seeded `CAMPAIGN_QUERY_KEY` has a 5-min
+- **Webhook-latency seam (the recurring bug class).** `isPro` flips asynchronously
+  when gp-api processes `invoice.paid` for the subscription. The SSR-seeded
+  `CAMPAIGN_QUERY_KEY` has a 5-min
   `staleTime`, so a just-paid candidate reads stale `isPro=false`. `SuccessStep`
   therefore **polls** the shared campaign query (refetch on mount, then every 2s until
   `isPro` flips, capped ~30s) so the banner/derivation pick up the flip without a manual
@@ -462,10 +467,9 @@ the closed banner and no PIN row on guidance, still walks status, EIN and
 filing details, and payment shows no verification line). The `v2` in the names
 is historical.
 
-Only the happy path is `@dev-only`, for the inbound Stripe
-`checkout.session.completed` webhook a preview cannot receive. Everything
-else stops before payment (a pre-payment filing submit creates the record
-but defers the compliance agent), so it runs on every PR preview.
+The happy path runs on PR previews by delivering the real paid test invoice
+in-process. Its additional `@dev-only` variant does not inject the event: it
+requires Stripe to deliver `invoice.paid` to dev's endpoint and activate Pro.
 
 Traps learned fixing the permanently-red main gate (PR #1009):
 

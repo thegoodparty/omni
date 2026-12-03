@@ -34,6 +34,7 @@ import {
   buildDraftingPrompt,
   draftCandidate,
   DraftingError,
+  type Drafter,
 } from '../util/drafting.util'
 import {
   gateDraft,
@@ -157,12 +158,16 @@ export class CaseScoutDraftService {
     const scoringErrors: string[] = []
     const spendCapped = new Set<string>()
     const spend: Spend = { score: 0, draft: 0, gate: 0 }
+    const measured: Spend = { score: 0, draft: 0, gate: 0 }
+    let scoresMeasured = true
     const candidates: Candidate[] = []
 
     for (const session of manifest.sessions) {
       if (!COVERED_SCOPES.has(session.scope)) continue
       const score = scores.get(session.sessionId)
       spend.score += score?.costUsd ?? 0
+      measured.score += score?.measuredCostUsd ?? 0
+      if (score && score.measuredCostUsd === undefined) scoresMeasured = false
       if (!score) {
         scoringErrors.push(`session ${session.sessionId}: no score`)
       } else if (score.status === ScoreStatus.spendCapped) {
@@ -198,8 +203,16 @@ export class CaseScoutDraftService {
     const working: LedgerEntry[] = [...history]
     const caseLists = new Map<string, CaseListInfo>()
     const spendCap = spendCapUsd()
+    const drafter: Drafter = {
+      draftCase: (system, transcript, signal) =>
+        this.model.draftCase(system, transcript, signal, (costUsd) => {
+          measured.draft += costUsd
+        }),
+    }
     const secondRead: SecondReadCall = (text, source) =>
-      this.model.secondRead(text, source, job.signal)
+      this.model.secondRead(text, source, job.signal, (costUsd) => {
+        measured.gate += costUsd
+      })
 
     const drafts: BundleDraft[] = []
     const needsSetup: Bundle['needsSetup'] = []
@@ -282,7 +295,7 @@ export class CaseScoutDraftService {
       let result: DraftResponse
       try {
         result = await draftCandidate(
-          this.model,
+          drafter,
           session,
           buildDraftingPrompt({
             agentId,
@@ -492,6 +505,9 @@ export class CaseScoutDraftService {
           heldForDate: outcomes(DraftOutcome.heldForDate),
         },
         spendUsd: { ...spend, total: totalOf(spend) },
+        measuredSpendUsd: scoresMeasured
+          ? { ...measured, total: totalOf(measured) }
+          : undefined,
         spendCapHit: totalOf(spend) > spendCap,
         model: SCORING_MODEL,
         errors: [...scoringErrors, ...errors],

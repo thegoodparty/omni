@@ -378,6 +378,7 @@ export class OutreachPollAdminService extends createPrismaBase(
       where: awaitingReviewWhere(outreachId),
       data: {
         message,
+        script: input.question,
         adminEditedAt: new Date(),
         adminEditedBy: input.editedBy,
       },
@@ -447,9 +448,10 @@ export class OutreachPollAdminService extends createPrismaBase(
     return new Map(entries)
   }
 
-  // The question is not stored on its own; it is the middle of the composed
-  // message. Composing around a marker gives the exact prefix and suffix the
-  // composer would write, so the two cannot drift apart.
+  // Read from the composed message, which is what sends: a poll created
+  // before `script` held the question has nothing else. Composing around a
+  // marker gives the exact prefix and suffix the composer would write, so the
+  // two cannot drift apart.
   private questionOf(row: PollRow, office: string | null | undefined) {
     if (!row.message || !row.organization || office == null) return null
     const marker = '\u0000'

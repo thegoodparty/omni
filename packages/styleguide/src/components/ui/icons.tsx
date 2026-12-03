@@ -70,6 +70,7 @@ export {
   GripVertical as GripVerticalIcon,
   Image as ImageIcon,
   Info as InfoIcon,
+  Italic as ItalicIcon,
   LayoutDashboard as LayoutDashboardIcon,
   NotebookPen as NotebookPenIcon,
   Link2 as Link2Icon,

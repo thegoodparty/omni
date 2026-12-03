@@ -62,7 +62,7 @@ export function P2PUpgradeModal({
     ? {
         title: 'Text voters. Win your race.',
         image: '/images/messaging.png',
-        imageAlt: 'Text messaging campaign illustration',
+        imageAlt: 'Text messaging illustration',
         items: [
           textsItem,
           <>Target the right voters</>,

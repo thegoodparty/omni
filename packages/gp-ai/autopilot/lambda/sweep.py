@@ -112,8 +112,8 @@ DEAD_LETTER_ALERT_TTL_SECONDS = 30 * 24 * 60 * 60
 RED_PR_CLAIM_STAGE = "red-pr-resume"
 RED_PR_CLAIM_TTL_SECONDS = 30 * 24 * 60 * 60
 
-# The delegate reviewer's GitHub login, as scripts/delegate-review-wait.sh
-# reads it. Its CHANGES_REQUESTED review on a PR's head commit counts as red.
+# The delegate reviewer's GitHub login, as scripts/pr-ready-wait.sh reads it.
+# Its CHANGES_REQUESTED review on a PR's head commit counts as red.
 DELEGATE_REVIEWER_LOGIN = "delegate-reviewer[bot]"
 # Check-run conclusions that mean "this check will not pass as-is". Pending
 # (no conclusion yet), success, neutral and skipped are never red.

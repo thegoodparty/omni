@@ -562,7 +562,20 @@ and needs no real key), and the evaluation/residents contracts in
 
 `DoorKnockingCreateService.create(organization, scope, input)` behind
 `POST turfs` / `POST serve/turfs`. It is the only write the create flow
-persists — everything before the last step of that flow is client state.
+makes to door knocking's own tables — everything before the last step of that
+flow is client state, or, for a paid campaign, a saved draft.
+
+**A saved draft is an `Outreach` row and nothing else.** A paid campaign's
+flow saves on each step (`POST/PUT /outreach/drafts`, `/outreach/serve/drafts`)
+as a `nativeDoorKnocking` envelope with `status: draft`, the flow and its drawn
+turfs in `draftState`, and no `doorKnockingTurfId`: no turf, no stops, no
+route, no list. The envelope CHECK allows that for drafts only
+(`docs/adr/2026-12-03-door-knocking-draft-envelope-has-no-turf.md`). Every
+read here keys on the turf, so a draft never reaches the rail, a campaign read
+or a lifecycle write, and `campaignAnchorWhere` refuses one as an anchor. The
+anchor turf's create carries `sourceDraftOutreachId` when the campaign was
+finished from a draft, and deletes that draft (same type, same scope, still
+`draft`) inside this transaction.
 
 **Whether it spends anything depends on the body.** `mode` and `loop` are
 optional: sent, the route is bought inside this same transaction (steps 5-7

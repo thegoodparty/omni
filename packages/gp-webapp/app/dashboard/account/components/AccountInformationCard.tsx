@@ -26,6 +26,8 @@ import {
   buildPlanPitch,
   formatPlanCents,
 } from 'app/dashboard/shared/plan/planPitch'
+import { plansHrefWithBackTo } from 'app/dashboard/pro-upgrade/proUpgradePlanParams'
+import { useSeeAllPlans } from 'app/dashboard/shared/plan/useSeeAllPlans'
 import { formatPlanEndDate } from 'app/dashboard/shared/plan/formatPlanEndDate'
 import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import { AccountSettingsButton } from 'app/dashboard/profile/components/AccountSettingsButton'
@@ -65,8 +67,9 @@ export const AccountInformationCard = ({
 }: AccountInformationCardProps): React.JSX.Element => {
   const userType = isElectedOffice ? 'Elected official' : 'Candidate'
   const { enabled: planPricingEnabled } = useWinPerCampaignPricingFlag()
-  const { plan, planEndsAt } = usePlan()
+  const { plan, heldPlan, onSubscription, planEndsAt } = usePlan()
   const [teamPitchOpen, setTeamPitchOpen] = useState(false)
+  const { onLinkClick } = useSeeAllPlans()
   const [campaign] = useCampaign()
   const role = useOrganizationRole()
   const paidPlan = buildPlanPitch(true, planPricingEnabled, plan === 'team')
@@ -78,7 +81,8 @@ export const AccountInformationCard = ({
     !isElectedOffice &&
     campaign?.planPricingModel === 'one_time'
   const freePlan = planPricingEnabled && !isPro && !isElectedOffice
-  const canUpgradeToTeam = oneTimePlan && plan === 'pro' && role === 'owner'
+  const canUpgradeToTeam =
+    oneTimePlan && !onSubscription && heldPlan === 'pro' && role === 'owner'
   const planLabel = oneTimePlan
     ? `GoodParty.org ${paidPlan.name} Plan`
     : isPro
@@ -196,22 +200,21 @@ export const AccountInformationCard = ({
               Campaign plan, your campaign agent, your story and public profile.
             </p>
           </div>
-          <div className="flex flex-col gap-2">
-            <p className="m-0 text-sm text-foreground">
-              Pro and Team add voter data, texts and robocalls, door knocking
-              and phone banking. From {formatPlanCents(PLAN_PRICING.proCents)},
-              one payment for your whole campaign.
-            </p>
-            <div>
-              <Badge variant="soft">
-                {formatPlanCents(PLAN_PRICING.includedCreditCents)} outreach
-                credit
-              </Badge>
-            </div>
-          </div>
+          <p className="m-0 text-sm text-foreground">
+            Pro and Team add voter data, texts and robocalls, door knocking and
+            phone banking. From {formatPlanCents(PLAN_PRICING.proCents)}, one
+            payment for your whole campaign, with{' '}
+            {formatPlanCents(PLAN_PRICING.includedCreditCents)} in outreach
+            credit.
+          </p>
           <div className="flex justify-end">
             <Button asChild>
-              <Link href="/dashboard/plans">See plans</Link>
+              <Link
+                href={plansHrefWithBackTo('/dashboard/account')}
+                onClick={onLinkClick(plansHrefWithBackTo('/dashboard/account'))}
+              >
+                See plans
+              </Link>
             </Button>
           </div>
           <Separator />

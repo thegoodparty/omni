@@ -78,7 +78,7 @@ const reachActivityConditionsStepWithSelection = async (
 ): Promise<void> => {
   await user.click(
     screen.getByRole('radio', {
-      name: /build a list from previous campaign activity/i,
+      name: /build a list from past outreach/i,
     }),
   )
   await user.click(screen.getByRole('button', { name: 'Continue' }))

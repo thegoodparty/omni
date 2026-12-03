@@ -14,6 +14,8 @@ import { PeerlyAccountService } from './peerly/services/peerlyAccount.service'
 import { PeerlyIdentityService } from './peerly/services/peerlyIdentity.service'
 import { ScaleToWinCampaignSchema } from './scaleToWin/schemas/scaleToWinCampaign.schema'
 import { ScaleToWinCampaignService } from './scaleToWin/services/scaleToWinCampaign.service'
+import { ScaleToWinKeyService } from './scaleToWin/services/scaleToWinKey.service'
+import { SlackChannel } from './slack/slackService.types'
 import * as vendorSchemaMetrics from './shared/vendorSchema.metrics'
 import { SlackService } from './slack/services/slack.service'
 import { VendorDriftProbeService } from './vendorDriftProbe.service'
@@ -65,6 +67,7 @@ describe('VendorDriftProbeService', () => {
   let vercel: { checkDomainPrice: ReturnType<typeof vi.fn> }
   let route53: { listPrices: ReturnType<typeof vi.fn> }
   let scaleToWinCampaigns: { get: ReturnType<typeof vi.fn> }
+  let scaleToWinKey: { hasKeys: boolean; testKey: ReturnType<typeof vi.fn> }
   let logger: PinoLogger
   let recordVendorSchemaMismatch: ReturnType<typeof vi.spyOn>
 
@@ -116,6 +119,13 @@ describe('VendorDriftProbeService', () => {
     scaleToWinCampaigns = {
       get: vi.fn().mockResolvedValue({ id: 'template-campaign' }),
     }
+    scaleToWinKey = {
+      hasKeys: true,
+      testKey: vi.fn().mockResolvedValue({
+        id: 'key-1',
+        scopes: ['campaigns:read', 'campaigns:write', 'campaigns:send'],
+      }),
+    }
 
     const module = await Test.createTestingModule({
       providers: [
@@ -130,6 +140,7 @@ describe('VendorDriftProbeService', () => {
         { provide: VercelService, useValue: vercel },
         { provide: AwsRoute53Service, useValue: route53 },
         { provide: ScaleToWinCampaignService, useValue: scaleToWinCampaigns },
+        { provide: ScaleToWinKeyService, useValue: scaleToWinKey },
       ],
     }).compile()
     service = module.get(VendorDriftProbeService)
@@ -154,6 +165,7 @@ describe('VendorDriftProbeService', () => {
     expect(geoapify.fetchRoutingBodyForProbe).toHaveBeenCalledTimes(1)
     expect(vercel.checkDomainPrice).toHaveBeenCalledTimes(1)
     expect(route53.listPrices).toHaveBeenCalledTimes(1)
+    expect(scaleToWinKey.testKey).toHaveBeenCalledTimes(1)
     expect(scaleToWinCampaigns.get).toHaveBeenCalledWith('template-campaign')
   }
 
@@ -244,27 +256,103 @@ describe('VendorDriftProbeService', () => {
 
     expect(scaleToWinCampaigns.get).not.toHaveBeenCalled()
     expect(
-      results.find((result) => result.vendor === 'scaleToWin'),
+      results.find(
+        (result) =>
+          result.endpoint === '/subaccounts/:subaccountId/campaigns/:id',
+      ),
     ).toMatchObject({
       status: 'skipped',
       detail: 'DRIFT_PROBE_S2W_CAMPAIGN_ID is not set',
     })
+    expect(
+      results.find((result) => result.endpoint === '/test-key'),
+    ).toMatchObject({ status: 'pass' })
+  })
+
+  it('skips both Scale to Win probes when its keys are not set', async () => {
+    scaleToWinKey.hasKeys = false
+
+    const results = await service.runProbes()
+
+    expect(scaleToWinKey.testKey).not.toHaveBeenCalled()
+    expect(scaleToWinCampaigns.get).not.toHaveBeenCalled()
+    expect(results.filter((result) => result.vendor === 'scaleToWin')).toEqual([
+      expect.objectContaining({ endpoint: '/test-key', status: 'skipped' }),
+      expect.objectContaining({
+        endpoint: '/subaccounts/:subaccountId/campaigns/:id',
+        status: 'skipped',
+      }),
+    ])
+  })
+
+  it('fails the key probe naming a scope the key lacks', async () => {
+    scaleToWinKey.testKey.mockResolvedValue({
+      id: 'key-1',
+      scopes: ['campaigns:read', 'campaigns:write'],
+    })
+
+    const results = await service.runProbes()
+
+    expect(results.find((result) => result.endpoint === '/test-key')).toEqual({
+      vendor: 'scaleToWin',
+      endpoint: '/test-key',
+      status: 'call_failed',
+      detail: 'missing scopes: campaigns:send',
+    })
+  })
+
+  it('probes only Scale to Win when it alone is live', async () => {
+    appEnvOverrides.VENDOR_MODE = 'mock'
+    appEnvOverrides.LIVE_VENDORS = new Set(['scaleToWin'])
+
+    const results = await service.runProbes()
+
+    expect(results.map((result) => result.endpoint)).toEqual([
+      '/test-key',
+      '/subaccounts/:subaccountId/campaigns/:id',
+    ])
+    expect(peerlyIdentity.fetchIdentitiesBodyForProbe).not.toHaveBeenCalled()
+    expect(geoapify.fetchRoutingBodyForProbe).not.toHaveBeenCalled()
+  })
+
+  it('posts a dev failure to the dev channel', async () => {
+    vi.stubEnv('OTEL_SERVICE_ENVIRONMENT', 'dev')
+    appEnvOverrides.VENDOR_MODE = 'mock'
+    appEnvOverrides.LIVE_VENDORS = new Set(['scaleToWin'])
+    scaleToWinKey.testKey.mockRejectedValue(new BadGatewayException())
+
+    await service.runNightlyProbe()
+
+    expect(slack.message).toHaveBeenCalledWith(
+      expect.anything(),
+      SlackChannel.botDev,
+    )
   })
 
   it('reports Scale to Win campaign drift as a schema mismatch', async () => {
     const { error } = ScaleToWinCampaignSchema.safeParse({
       id: 'template-campaign',
+      name: 'Template',
       status: 'SOMETHING_NEW',
       scriptVariants: [],
       textingHoursTimezone: null,
       textingHoursStart: null,
       textingHoursEnd: null,
+      startedAt: null,
+      contactCount: null,
+      sendingPhoneNumber: null,
+      adminUrl: 'https://app.scaletowin.com/campaigns/template',
     })
     scaleToWinCampaigns.get.mockRejectedValue(error)
 
     const results = await service.runProbes()
 
-    expect(results.find((result) => result.vendor === 'scaleToWin')).toEqual({
+    expect(
+      results.find(
+        (result) =>
+          result.endpoint === '/subaccounts/:subaccountId/campaigns/:id',
+      ),
+    ).toEqual({
       vendor: 'scaleToWin',
       endpoint: '/subaccounts/:subaccountId/campaigns/:id',
       status: 'schema_mismatch',

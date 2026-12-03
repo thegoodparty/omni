@@ -86,6 +86,7 @@ describe('Scale to Win mock', () => {
       status: 'DRAFT',
       sendingPhoneNumber: '+16122388359',
       textingHoursTimezone: null,
+      adminUrl: expect.stringContaining(id),
     })
   })
 
@@ -139,7 +140,10 @@ describe('Scale to Win mock', () => {
 
     const res = await service.client.get(`${CAMPAIGNS}/${id}/contacts`, AUTH)
 
-    expect(res.data).toEqual({ status: 'DONE', error: null, result: counts })
+    expect(res.data).toEqual({
+      status: 'DONE',
+      result: { importType: 'CAMPAIGN_CONTACT_UPLOAD', ...counts },
+    })
   })
 
   it('records the load request without the CSV body', async () => {
@@ -178,7 +182,7 @@ describe('Scale to Win mock', () => {
     )
     expect(start.status).toBe(HttpStatus.OK)
     const job = await service.client.get(`${CAMPAIGNS}/${id}/start`, AUTH)
-    expect(job.data).toEqual({ status: 'DONE', error: null })
+    expect(job.data).toEqual({ status: 'DONE' })
 
     const send = await service.client.post(
       `${CAMPAIGNS}/${id}/send-full`,
@@ -266,5 +270,37 @@ describe('Scale to Win mock', () => {
     appEnvOverrides.VENDOR_MODE = 'live'
     const res = await service.client.get(`${CAMPAIGNS}/any`, AUTH)
     expect(res.status).toBe(HttpStatus.NOT_FOUND)
+  })
+
+  it('returns 404 when Scale to Win alone is live', async () => {
+    appEnvOverrides.LIVE_VENDORS = new Set(['scaleToWin'])
+    const res = await service.client.get(`${CAMPAIGNS}/any`, AUTH)
+    expect(res.status).toBe(HttpStatus.NOT_FOUND)
+  })
+
+  it('previews one undelivered message per script variant', async () => {
+    const id = await copyCampaign()
+
+    const res = await service.client.post(
+      `${CAMPAIGNS}/${id}/preview-messages`,
+      {
+        phoneNumber: '+15555550100',
+        sampleContactData: { first_name: 'Preview' },
+      },
+      AUTH,
+    )
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data).toMatchObject({
+      messages: [
+        {
+          contactPhoneNumber: '+15555550100',
+          text: 'Hi {{first_name}}',
+          status: null,
+          providerErrorCode: null,
+        },
+      ],
+      errors: [],
+    })
   })
 })

@@ -488,6 +488,41 @@ def test_a_metric_less_not_a_change_row_is_not_a_queue_c_finding(tmp_path):
     assert aa.intent_findings(wl, {"win_activated_users": [sa.Leg("Outreach - Campaign Completed")]}) == []
 
 
+def test_a_dated_follow_up_dismissal_applies_only_to_its_record(tmp_path):
+    watchlist = tmp_path / "monitored_events.yaml"
+    first = "2026-12-03-101500-event.yaml"
+    second = "2026-12-03-101501-event.yaml"
+    watchlist.write_text(
+        f'dismissed:\n  - {{intent_file: "{first}", metric: m, event: E, reason: "Keeping the leg."}}\n'
+    )
+    records = tmp_path / "records"
+    records.mkdir()
+    (records / first).write_text('event: E\nmetric: m\nintent: retire_activity\nreason: Old decision\n')
+    (records / second).write_text('event: E\nmetric: m\nintent: retire_activity\nreason: New decision\n')
+
+    [finding] = aa.intent_findings(watchlist, {"m": [sa.Leg("E")]}, intent_dir=records)
+    assert finding["evidence"]["intent_file"] == second
+    assert aa.load_dismissals(watchlist) == []
+
+
+def test_a_relocated_record_stops_once_the_metric_does_not_use_the_old_path(tmp_path):
+    watchlist = tmp_path / "monitored_events.yaml"
+    watchlist.write_text("intents: []\n")
+    records = tmp_path / "records"
+    records.mkdir()
+    (records / "2026-12-03-101500-event.yaml").write_text(
+        'event: E\nmetric: m\nintent: relocated\nroute: /new\nreason: Move the page\n'
+    )
+    (records / "2026-12-03-101501-event.yaml").write_text(
+        'event: E\nmetric: m\nintent: not_a_change\nreason: No metric change\n'
+    )
+
+    [finding] = aa.intent_findings(watchlist, {"m": [sa.Leg("E", path="/old")]}, intent_dir=records)
+    assert finding["evidence"]["intent"] == "relocated"
+    for leg in (sa.Leg("E"), sa.Leg("E", path="/new")):
+        assert aa.intent_findings(watchlist, {"m": [leg]}, intent_dir=records) == []
+
+
 def test_a_bare_intents_key_loads_as_no_rows(tmp_path):
     wl = tmp_path / "w.yaml"
     wl.write_text("intents:\n")

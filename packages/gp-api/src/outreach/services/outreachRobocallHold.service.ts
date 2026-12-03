@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common'
+import { outreachPaymentDescription } from 'src/payments/util/outreachPaymentDescription.util'
 import { addDays, addHours, isAfter } from 'date-fns'
 import { RobocallAuthorizeResponse } from '@goodparty_org/contracts'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
@@ -424,6 +425,10 @@ export class OutreachRobocallHoldService extends createPrismaBase(
           campaignId: String(campaign.id),
           userId: String(user.id),
         },
+        description: outreachPaymentDescription(
+          'call',
+          authorizedBillableCount,
+        ),
       })
     } catch (err) {
       if (err instanceof StripeHoldDeclinedError) {

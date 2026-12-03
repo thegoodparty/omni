@@ -17,10 +17,10 @@ import {
 
 interface PlanCardsProps {
   currentPlan: PlanKey
+  // What gp-api prices Team against; differs from currentPlan for a legacy subscriber.
+  heldPlan: PlanKey
   onSubscription?: boolean
   highlighted: PlanKey
-  // The plan the page recommends; null for a campaign that is not on Free.
-  recommended: PlanKey | null
   offerFor: (plan: PlanKey) => { href: string | null } | null
 }
 
@@ -30,27 +30,20 @@ interface PlanCardsProps {
 // what differs from the highlighted plan.
 export const PlanCards = ({
   currentPlan,
+  heldPlan,
   onSubscription,
   highlighted,
-  recommended,
   offerFor,
 }: PlanCardsProps): React.JSX.Element => {
   const rank = (plan: PlanKey): number =>
     plan === highlighted ? 0 : plan === 'free' ? 2 : 1
-  const columns = [...planColumnsFor(currentPlan, onSubscription)].sort(
+  const columns = [...planColumnsFor(heldPlan, onSubscription)].sort(
     (a, b) => rank(a.plan) - rank(b.plan),
   )
   const highlightedName =
     PLAN_COLUMNS.find((c) => c.plan === highlighted)?.name ?? ''
-  const recommendedName =
-    PLAN_COLUMNS.find((c) => c.plan === recommended)?.name ?? ''
   return (
     <div className="flex flex-col gap-4">
-      {recommended && (
-        <p className="text-sm text-muted-foreground">
-          {PLANS_COPY.recommend(recommendedName)}
-        </p>
-      )}
       {columns.map((column) => (
         <div
           key={column.plan}
@@ -84,9 +77,17 @@ export const PlanCards = ({
                       className="mt-0.5 size-4 shrink-0 text-primary"
                       aria-hidden
                     />
-                    <span className="inline-flex flex-wrap items-center gap-2">
+                    <span className="flex flex-col items-start gap-0.5">
                       {feature.title}
-                      {feature.offer && <PlanOffer offer={feature.offer} />}
+                      <span className="text-xs text-muted-foreground">
+                        {feature.caption}
+                      </span>
+                      {/* Own line, so the badge never wraps into the title. */}
+                      {feature.offer && (
+                        <span className="mt-1">
+                          <PlanOffer offer={feature.offer} />
+                        </span>
+                      )}
                     </span>
                   </li>
                 ))}
@@ -149,7 +150,12 @@ const DifferenceList = ({
                 aria-hidden
               />
             )}
-            {feature.title}
+            <span className="flex flex-col gap-0.5">
+              {feature.title}
+              <span className="text-xs text-muted-foreground">
+                {feature.caption}
+              </span>
+            </span>
           </li>
         ))}
       </ul>

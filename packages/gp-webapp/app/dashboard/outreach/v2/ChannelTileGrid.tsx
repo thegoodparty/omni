@@ -73,7 +73,7 @@ const tilePrice = (type: OutreachType, planPricing: boolean): string => {
       : TILE_PRICES.free
 }
 
-const SMS_TILE_CLOSED_COPY = 'Not available for this race'
+const SMS_TILE_CLOSED_COPY = 'Not available for this campaign'
 
 // Hub tile order: social first (unlocked for everyone), then the Pro-locked
 // channels. Pricing sub-copy comes from OUTREACH_OPTIONS until phase 2 moves
@@ -216,12 +216,10 @@ export const ChannelTileGrid = ({
       <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div>
           <h2 className="text-lg font-semibold text-foreground">
-            {planPricing ? 'Send outreach' : 'Create a campaign'}
+            Send outreach
           </h2>
           <p className="text-sm text-muted-foreground">
-            {planPricing
-              ? 'Pick a channel to draft and send.'
-              : 'Pick a channel to draft and send a new campaign.'}
+            Pick a channel to draft and send.
           </p>
         </div>
         <OutreachCreditBalance />

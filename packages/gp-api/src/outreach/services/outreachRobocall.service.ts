@@ -335,6 +335,7 @@ export class OutreachRobocallService extends createPrismaBase(
             settleState: isHoldFailed
               ? RobocallSettleState.hold_failed
               : RobocallSettleState.pending_payment,
+            ...(isHoldFailed ? {} : { convertedFromDraftAt: new Date() }),
           },
         })
         if (claimed.count === 0) {

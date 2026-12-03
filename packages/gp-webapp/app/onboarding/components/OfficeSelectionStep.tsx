@@ -374,7 +374,7 @@ export const OfficeSelectionStep = ({
 
   const hydrateRace = async (race: Race): Promise<Race | null> => {
     if (!race.brPositionId || !race.election?.electionDay || !submittedZip) {
-      errorSnackbar('Could not load this race. Please try a different one.')
+      errorSnackbar('Could not load this office. Please try a different one.')
       return null
     }
     try {
@@ -393,7 +393,7 @@ export const OfficeSelectionStep = ({
       // `id: race.id` override no longer breaks the picker.
       return data
     } catch {
-      errorSnackbar('Could not load race details. Please try again.')
+      errorSnackbar('Could not load office details. Please try again.')
       return null
     }
   }

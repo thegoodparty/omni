@@ -7,7 +7,7 @@ import { CAMPAIGN_TASK_CATALOG } from '@goodparty_org/contracts'
 export const HOME_HEADLINES = {
   ballot: [
     'Get your name on the ballot',
-    'Every race starts here',
+    'Every campaign starts here',
     'Make it official',
     'First stop, the ballot',
   ],
@@ -123,7 +123,7 @@ export const HOME_HEADLINES = {
     'Enjoy the breather',
   ],
   // The day after election day, over the "Did you win?" card.
-  electionResult: ['You ran a great race'],
+  electionResult: ['You ran a great campaign'],
   // An AI-written task that names no channel the plan knows.
   other: [
     'Here’s your next move',

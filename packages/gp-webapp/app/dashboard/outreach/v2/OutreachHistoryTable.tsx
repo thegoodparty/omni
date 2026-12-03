@@ -1,11 +1,17 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import {
   Badge,
   Button,
   Card,
   CheckboxLabel,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
   Pagination,
   PaginationContent,
   PaginationItem,
@@ -21,10 +27,21 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
   cn,
 } from '@styleguide'
 import {
   ArchiveIcon,
+  ArrowRightIcon,
+  CircleCheckIcon,
+  CircleSlashIcon,
+  CopyIcon,
+  PencilIcon,
+  PhoneIcon,
+  Trash2Icon,
+  MoreHorizontalIcon,
   SlidersHorizontalIcon,
 } from '@styleguide/components/ui/icons'
 import { shortOutreachDate } from './outreachDate.util'
@@ -48,8 +65,11 @@ import {
 } from './useOutreachDetail'
 import { useSmsResults } from './useOutreachResults'
 import { getOutreachHistoryCopy } from './outreachHistoryCopy'
+import { OUTREACH_RESULTS_COPY } from './outreachResultsCopy'
+import { campaignResultsQueryOptions } from 'app/dashboard/door-knocking/native/turfQueries'
 import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import { useEmailSend } from './email/emailApi'
+import type { RowFooterAction } from './listDetails/rowFooterActions'
 
 const PAGE_SIZE = 10
 
@@ -71,12 +91,108 @@ interface OutreachHistoryTableProps {
   detailFetcher?: OutreachDetailFetcher
   // The candidate's membership state, read once by the hub — threaded down
   // only so a draft row's status can name the next step (draftLabelFor).
-  // Omitted callers (constituent-outreach: no draft rows exist there) get
-  // the same null default getHistoryStatusLabel already carries.
+  // Omitted callers (constituent-outreach, whose drafts have nothing to
+  // clear) get the same null default getHistoryStatusLabel already carries.
   membership?: MembershipState | null
   // Serve names this "outreach", never "campaign" or "supporters": the
   // strings live in `outreachHistoryCopy.ts`, keyed by this flag.
   isServe?: boolean
+  // The row's More actions menu. A caller with none passed gets no menu
+  // column, and a row with no action it can take gets no menu button.
+  rowActions?: OutreachRowActions
+}
+
+export interface OutreachRowActions {
+  // The row's drawer footer actions, offered here too (rowFooterActions.ts).
+  footerActions: (row: HistoryRow) => RowFooterAction[]
+  onFooterAction: (row: HistoryRow, action: RowFooterAction) => void
+  canDuplicate: (row: HistoryRow) => boolean
+  onDuplicate: (row: HistoryRow) => void
+  canArchive: (row: HistoryRow) => boolean
+  onArchive: (row: HistoryRow) => void
+}
+
+const FOOTER_ACTION_ICONS: Record<RowFooterAction['kind'], ReactNode> = {
+  resume: <ArrowRightIcon />,
+  continueCalling: <PhoneIcon />,
+  editMessage: <PencilIcon />,
+  cancelSend: <CircleSlashIcon />,
+  markDone: <CircleCheckIcon />,
+  deleteDraft: <Trash2Icon />,
+  deleteList: <Trash2Icon />,
+}
+
+// The same More actions menu the voter list cards ship (ListCard.tsx). The
+// row itself opens the drawer, so presses here stop at the menu.
+const RowActionsMenu = ({
+  row,
+  actions,
+}: {
+  row: HistoryRow
+  actions: OutreachRowActions
+}) => {
+  const duplicate = actions.canDuplicate(row)
+  const archive = actions.canArchive(row)
+  const footer = actions.footerActions(row)
+  if (!duplicate && !archive && footer.length === 0) return null
+  // The row's way forward leads, as it does in the drawer's footer, and a
+  // destructive act comes last.
+  const footerItem = (action: RowFooterAction) => (
+    <DropdownMenuItem
+      key={action.kind}
+      variant={
+        'destructive' in action && action.destructive
+          ? 'destructive'
+          : undefined
+      }
+      onClick={() => actions.onFooterAction(row, action)}
+    >
+      {FOOTER_ACTION_ICONS[action.kind]}
+      {action.label}
+    </DropdownMenuItem>
+  )
+  const isDestructive = (action: RowFooterAction) =>
+    'destructive' in action && Boolean(action.destructive)
+  return (
+    <span
+      className="inline-flex"
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <DropdownMenu>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>
+              <IconButton
+                variant="ghost"
+                size="small"
+                aria-label={`More actions for ${row.name || row.title || 'this outreach'}`}
+              >
+                <MoreHorizontalIcon className="size-4" />
+              </IconButton>
+            </DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent>More actions</TooltipContent>
+        </Tooltip>
+        <DropdownMenuContent align="end">
+          {footer.filter((a) => !isDestructive(a)).map(footerItem)}
+          {duplicate && (
+            <DropdownMenuItem onClick={() => actions.onDuplicate(row)}>
+              <CopyIcon />
+              Duplicate
+            </DropdownMenuItem>
+          )}
+          {archive && (
+            <DropdownMenuItem onClick={() => actions.onArchive(row)}>
+              <ArchiveIcon />
+              {row.archivedAt ? 'Restore from archive' : 'Move to archive'}
+            </DropdownMenuItem>
+          )}
+          {footer.filter(isDestructive).map(footerItem)}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>
+  )
 }
 
 // Social rows carry no send counts on the list payload — the platform count
@@ -189,8 +305,8 @@ const DoorKnockingPeopleMetric = ({
 }
 
 // An email's counts live on its own send, so like door knocking they come
-// off a per-row fetch. Nothing has been delivered before the send starts.
-const EmailDeliveredMetric = ({
+// off a per-row fetch. Nothing has been clicked before the send starts.
+const EmailClickedMetric = ({
   id,
   isServe,
 }: {
@@ -198,33 +314,26 @@ const EmailDeliveredMetric = ({
   isServe: boolean
 }) => {
   const { data } = useEmailSend(isServe, id)
-  const delivered = data?.deliveryCounts?.delivered
-  if (delivered === undefined) {
+  const counts = data?.deliveryCounts
+  if (!counts) {
     return <span className="text-muted-foreground">—</span>
   }
-  return <>{delivered.toLocaleString()} delivered</>
+  return <>{OUTREACH_RESULTS_COPY.clickedCount(counts.clicked, counts.sent)}</>
 }
 
-// "Logged", not "responses": a knock is logged whether or not anyone answered,
-// and the drawer already says "N of M people logged" off this same number.
-const DoorKnockingLoggedMetric = ({
-  id,
-  detailFetcher,
-}: {
-  id: number
-  detailFetcher: OutreachDetailFetcher
-}) => {
-  const { data } = useOutreachDetail(id, true, detailFetcher)
-  const count = data?.doorKnocking?.loggedCount
-  if (count === undefined) {
+// Doors answered across every turf in the campaign, off the same results the
+// drawer's Statistics card reads, so a multi-turf row has a number too.
+const DoorKnockingAnsweredMetric = ({ anchorId }: { anchorId: number }) => {
+  const { data } = useQuery(campaignResultsQueryOptions(anchorId))
+  if (!data) {
     return <span className="text-muted-foreground">—</span>
   }
-  return <>{count.toLocaleString()} logged</>
+  return <>{OUTREACH_RESULTS_COPY.answeredCount(data.byOutcome.answered)}</>
 }
 
 // A robocall's count lives on its satellite, not the spine's text counts,
 // so like phone banking it comes off the detail fetch. A draft has not been
-// priced yet and reads as empty until it is.
+// priced, so RowMetric reads its saved list count instead.
 const RobocallPeopleMetric = ({
   row,
   compact,
@@ -271,6 +380,8 @@ const RobocallPeopleMetric = ({
 // "1 turf".
 const TurfBadge = ({ row }: { row: HistoryRow }) => {
   if (row.outreachType !== OUTREACH_TYPES.nativeDoorKnocking) return null
+  // A saved draft's turfs are not bought yet, so it counts none.
+  if (row.status === 'draft') return null
   const count = row.turfCount ?? 1
   return (
     <Badge shape="pill" variant="soft" className="shrink-0">
@@ -291,6 +402,17 @@ const RowMetric = ({
   detailFetcher: OutreachDetailFetcher
 }) => {
   const emptyValue = useEmptyValue()
+  // A saved post has no platforms yet, a saved call list has called no one
+  // and a saved door knocking campaign has no turfs, so none reads its
+  // detail for a figure it cannot have.
+  const flowDraft =
+    row.status === 'draft' &&
+    (row.outreachType === OUTREACH_TYPES.socialMedia ||
+      row.outreachType === OUTREACH_TYPES.nativePhoneBanking ||
+      row.outreachType === OUTREACH_TYPES.nativeDoorKnocking)
+  if (flowDraft) {
+    return <span className="text-muted-foreground">—</span>
+  }
   if (row.outreachType === OUTREACH_TYPES.socialMedia) {
     return <SocialPlatformsMetric id={row.id} detailFetcher={detailFetcher} />
   }
@@ -316,7 +438,7 @@ const RowMetric = ({
       />
     )
   }
-  if (row.outreachType === OUTREACH_TYPES.robocall) {
+  if (row.outreachType === OUTREACH_TYPES.robocall && row.status !== 'draft') {
     return (
       <RobocallPeopleMetric
         row={row}
@@ -325,7 +447,12 @@ const RowMetric = ({
       />
     )
   }
-  const sent = row.textCount ?? row.billableTextCount
+  // A draft has no send counts yet; it shows how many people its list reached
+  // when it was saved.
+  const sent =
+    row.status === 'draft'
+      ? row.plannedRecipientCount
+      : (row.textCount ?? row.billableTextCount)
   if (typeof sent === 'number') {
     if (compact) {
       return (
@@ -351,26 +478,22 @@ const RowMetric = ({
 // missing-results placeholder. Social keeps it permanently (engagements are
 // cut from v1 by the social channel spec). nativePhoneBanking's results
 // (supporter count) are already computed on the detail, so it fills the slot.
-// A completed SMS row on the SERVE surface fills it too — see below.
+// A completed SMS row fills it on both surfaces — see below.
 
-// The design's collapsed SMS row: "{responses} responses · {unsub} unsub",
-// off the same three numbers the Statistics card reads.
-//
-// Serve-only, and that is a scope line rather than a design one. Win's
-// Results column is still the placeholder described above, and filling it
-// would add a results fetch per completed text row to a surface that has not
-// asked for one. Give this the Win fetcher the day Win's column should fill.
-const ServeSmsResponsesMetric = ({ id }: { id: number }) => {
-  const { data } = useSmsResults(id, true, 'serve')
+// A completed SMS row: "{responded} responded", off the same numbers the
+// Statistics card reads, from each surface's own results read.
+const SmsRespondedMetric = ({
+  id,
+  isServe,
+}: {
+  id: number
+  isServe: boolean
+}) => {
+  const { data } = useSmsResults(id, true, isServe ? 'serve' : 'win')
   if (!data) {
     return <span className="text-muted-foreground">—</span>
   }
-  return (
-    <>
-      {data.responded.toLocaleString()} responses ·{' '}
-      {data.optedOut.toLocaleString()} unsub
-    </>
-  )
+  return <>{OUTREACH_RESULTS_COPY.respondedCount(data.responded)}</>
 }
 
 // Which result metric a row shows, by channel and by surface.
@@ -384,14 +507,16 @@ const RowResults = ({
   isServe?: boolean
 }) => {
   if (
-    isServe &&
     row.status === 'completed' &&
     (row.outreachType === OUTREACH_TYPES.text ||
       row.outreachType === OUTREACH_TYPES.p2p)
   ) {
-    return <ServeSmsResponsesMetric id={row.id} />
+    return <SmsRespondedMetric id={row.id} isServe={Boolean(isServe)} />
   }
-  if (row.outreachType === OUTREACH_TYPES.nativePhoneBanking) {
+  if (
+    row.outreachType === OUTREACH_TYPES.nativePhoneBanking &&
+    row.status !== 'draft'
+  ) {
     return (
       <PhoneBankingResultsMetric
         id={row.id}
@@ -400,18 +525,16 @@ const RowResults = ({
       />
     )
   }
-  if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) {
-    // Anchor-only, exactly as above — and the dash is already this
-    // function's answer for a row with nothing to report.
-    if ((row.turfCount ?? 1) > 1) {
-      return <span className="text-muted-foreground">—</span>
-    }
+  if (
+    row.outreachType === OUTREACH_TYPES.nativeDoorKnocking &&
+    row.status !== 'draft'
+  ) {
     return (
-      <DoorKnockingLoggedMetric id={row.id} detailFetcher={detailFetcher} />
+      <DoorKnockingAnsweredMetric anchorId={row.campaignOutreachId ?? row.id} />
     )
   }
   if (isEmailRow(row) && row.status !== 'draft') {
-    return <EmailDeliveredMetric id={row.id} isServe={Boolean(isServe)} />
+    return <EmailClickedMetric id={row.id} isServe={Boolean(isServe)} />
   }
   return <span className="text-muted-foreground">—</span>
 }
@@ -461,15 +584,15 @@ const BASE_STATUS_FILTERS = [
   'Canceled',
 ] as const
 
-// The six names a saved draft's status can take (historyStatus.util.ts's
-// DRAFT_LABELS). They are offered only when the caller passes a membership,
+// The names a saved draft's status takes while something is still in the way
+// (historyStatus.util.ts's DRAFT_LABELS); one with nothing left reads Draft,
+// already above. They are offered only when the caller passes a membership,
 // since the label names the next step membership says is still open.
 const DRAFT_STATUS_FILTERS = [
   'Pro needed',
   'Verification needed',
   'Verification in review',
   'PIN needed',
-  'Ready to schedule',
   'Texting closed',
 ] as const
 
@@ -480,14 +603,15 @@ type StatusFilterKey =
 // Representative timestamp for newest-first sorting: the row's own date,
 // falling back to createdAt (social rows never set the spine date).
 const rowTime = (row: HistoryRow): number => {
-  const raw = row.date ?? row.createdAt
+  const raw = row.plannedSendAt ?? row.date ?? row.createdAt
   if (!raw) return 0
   const time = new Date(raw).getTime()
   return Number.isNaN(time) ? 0 : time
 }
 
+// A paid draft shows the day it is planned for; its status says it is a draft.
 const rowDisplayDate = (row: HistoryRow): string | null => {
-  const raw = row.date ?? row.createdAt
+  const raw = row.plannedSendAt ?? row.date ?? row.createdAt
   return raw ? shortOutreachDate(raw) : null
 }
 
@@ -498,9 +622,9 @@ export const OutreachHistoryTable = ({
   detailFetcher = fetchOutreachDetail,
   membership = null,
   isServe = false,
+  rowActions,
 }: OutreachHistoryTableProps) => {
   const { smsCutoffDate } = useSmsCompliance()
-  const { enabled: planPricing } = useWinPerCampaignPricingFlag(false)
   const emptyValue = useEmptyValue()
   const textingClosedReason = SMS_CUTOFF_COPY.closedReason(
     smsCutoffDate ? formatSmsCutoffDate(smsCutoffDate) : null,
@@ -586,6 +710,22 @@ export const OutreachHistoryTable = ({
     setPage(1)
   }, [showArchive, channelFilter, statusFilter])
 
+  // Restoring the last archived row empties the archive, so the view goes
+  // back to the active rows rather than leaving an empty archive up. Opening
+  // an archive that was already empty stays put.
+  const archivedRowCount = rows.filter((row) => row.archivedAt).length
+  const prevArchivedRowCount = useRef(archivedRowCount)
+  useEffect(() => {
+    if (
+      showArchive &&
+      archivedRowCount === 0 &&
+      prevArchivedRowCount.current > 0
+    ) {
+      setShowArchive(false)
+    }
+    prevArchivedRowCount.current = archivedRowCount
+  }, [archivedRowCount, showArchive])
+
   const toggleChannel = (key: ChannelFilterKey, on: boolean) =>
     setChannelFilter((prev) => {
       const next = new Set(prev)
@@ -609,7 +749,7 @@ export const OutreachHistoryTable = ({
 
   const activeRowCount = rows.filter((row) => !row.archivedAt).length
 
-  const copy = getOutreachHistoryCopy(isServe, planPricing)
+  const copy = getOutreachHistoryCopy(isServe)
   const emptyMessage =
     visible.length === 0 && activeFilterCount > 0
       ? copy.emptyFiltered
@@ -717,13 +857,18 @@ export const OutreachHistoryTable = ({
               <TableHead className="text-right whitespace-nowrap">
                 Status
               </TableHead>
+              {rowActions && (
+                <TableHead className="w-0">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              )}
             </TableRow>
           </TableHeader>
           <TableBody>
             {visible.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={6}
+                  colSpan={rowActions ? 7 : 6}
                   className="!h-24 text-center text-sm text-muted-foreground"
                 >
                   {emptyMessage}
@@ -785,6 +930,11 @@ export const OutreachHistoryTable = ({
                         textingClosedReason={textingClosedReason}
                       />
                     </TableCell>
+                    {rowActions && (
+                      <TableCell className="!pl-0 text-right">
+                        <RowActionsMenu row={row} actions={rowActions} />
+                      </TableCell>
+                    )}
                   </TableRow>
                 )
               })
@@ -825,10 +975,15 @@ export const OutreachHistoryTable = ({
                     <span>{rowDisplayDate(row) ?? emptyValue}</span>
                     <ChannelBadge type={row.outreachType} />
                   </div>
-                  <HistoryStatusText
-                    label={displayStatusLabel(row)}
-                    textingClosedReason={textingClosedReason}
-                  />
+                  <div className="flex items-center gap-1">
+                    <HistoryStatusText
+                      label={displayStatusLabel(row)}
+                      textingClosedReason={textingClosedReason}
+                    />
+                    {rowActions && (
+                      <RowActionsMenu row={row} actions={rowActions} />
+                    )}
+                  </div>
                 </div>
                 <span className="flex items-center gap-2 text-base font-medium text-foreground">
                   <span className="min-w-0 truncate">

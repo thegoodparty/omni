@@ -4,7 +4,11 @@
 // `secretsmanager:GetSecretValue`. `infra-cli.ts` checks the live secret
 // against this list on every dev and prod deploy. Previews use the dev list
 // minus the Grafana Cloud token, so a preview sends nothing to Grafana: each
-// PR stack otherwise exports its own copy of every series.
+// PR stack otherwise exports its own copy of every series. They also leave out
+// the case scout's Delegate webhook URL and signing secret: a preview runs any
+// open pull request's code and never sends, so it must not hold the key that
+// signs a handoff. The Scale to Win keys are dev only: they belong to the
+// S2W sandbox account, and a preview runs any open pull request's code.
 const SHARED = [
   'AGENT_MCP_TOKEN_SECRET',
   'AI_CAMPAIGN_MANAGER_BASE',
@@ -17,6 +21,8 @@ const SHARED = [
   'BRAVE_API_KEY',
   'CALLHUB_API_KEY',
   'CAMPAIGN_PLAN_VERSION',
+  'CASE_SCOUT_DELEGATE_WEBHOOK_SECRET',
+  'CASE_SCOUT_DELEGATE_WEBHOOK_URL',
   'CLERK_PUBLISHABLE_KEY',
   'CLERK_SECRET_KEY',
   'CONTENTFUL_ACCESS_TOKEN',
@@ -99,18 +105,30 @@ const SHARED = [
   'WIN_DATABRICKS_SERVER_HOSTNAME',
 ] as const
 
+const NOT_ON_PREVIEW: readonly string[] = [
+  'CASE_SCOUT_DELEGATE_WEBHOOK_SECRET',
+  'CASE_SCOUT_DELEGATE_WEBHOOK_URL',
+  'OTEL_EXPORTER_OTLP_HEADERS',
+  'S2W_API_KEY_ID',
+  'S2W_API_KEY_SECRET',
+  'S2W_SUBACCOUNT_ID',
+]
+
 const DEV = [
   ...SHARED,
   'CLERK_WEBHOOK_SECRET',
   'PEERLY_TEST_ENVIRONMENT',
   'ROBOCALL_TEST_OVERRIDE_NUMBER',
+  'S2W_API_KEY_ID',
+  'S2W_API_KEY_SECRET',
+  'S2W_SUBACCOUNT_ID',
 ]
 
 export const GP_API_SECRET_KEYS: Record<
   'preview' | 'dev' | 'prod',
   readonly string[]
 > = {
-  preview: DEV.filter((key) => key !== 'OTEL_EXPORTER_OTLP_HEADERS'),
+  preview: DEV.filter((key) => !NOT_ON_PREVIEW.includes(key)),
   dev: DEV,
   prod: [
     ...SHARED,
@@ -118,9 +136,6 @@ export const GP_API_SECRET_KEYS: Record<
     'ENABLE_DOMAIN_SETUP',
     'HUBSPOT_TOKEN',
     'ORDINANCE_QUALITY_LOOP_ENABLED',
-    'S2W_API_KEY_ID',
-    'S2W_API_KEY_SECRET',
-    'S2W_SUBACCOUNT_ID',
     'SLACK_PEERLY_CONTACT_MEMBER_ID',
     'SLACK_SHARED_PEERLY_10DLC_CHANNEL_ID',
     'SLACK_SHARED_PEERLY_10DLC_CHANNEL_TOKEN',
