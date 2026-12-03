@@ -35,7 +35,7 @@ jobs:
       - name: Check for Analytics Governance Changes
         id: changes
         run: |
-          if ! git diff --quiet HEAD^1 HEAD -- 'scripts/analytics-event-diff*' scripts/analytics-governance packages/runbooks/scripts/python/monitored_events.yaml packages/runbooks/scripts/python/instrumentation_data/sem package.json package-lock.json .nvmrc .claude/hooks/analytics-guard-check.sh .github/workflows/analytics-guard.yml .github/workflows/analytics-approval.yml; then
+          if ! git diff --quiet HEAD^1 HEAD -- 'scripts/analytics-event-diff*' scripts/analytics-governance docs/analytics-intents/README.md packages/runbooks/scripts/python/monitored_events.yaml packages/runbooks/scripts/python/instrumentation_data/sem package.json package-lock.json .nvmrc .claude/hooks/analytics-guard-check.sh .github/workflows/analytics-guard.yml .github/workflows/analytics-approval.yml; then
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6

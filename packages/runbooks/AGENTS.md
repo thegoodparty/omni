@@ -75,8 +75,9 @@ placeholder unfilled.
 Business questions live in the `behaviors:` block of `scripts/python/monitored_events.yaml`, edited by hand, each with the user journey `stages:` it belongs to. The explorer groups them, and every live event, by those stages; the event half of the mapping is the rules file `scripts/python/journey_stages.yaml`. Each behavior's instrument is watched by the health monitor.
 
 The pre-merge guard is `scripts/analytics-governance/governance-guard.ts` at the repo root.
-It requires a new human-confirmed intent for each detected event change and checks
-OKR call sites and dead `EVENTS` keys. It runs in the local edit hook and in the
+It requires a new human-confirmed [intent file](../../docs/analytics-intents/README.md)
+for each detected event change and checks OKR call sites and dead `EVENTS` keys.
+It runs in the local edit hook and in the
 required `Analytics Guard` check. Scheduled reporting is separate: `surface_drift.py` reads the
 working tree through `scripts/python/repo_snapshot.py` and `event_reach.py`.
 

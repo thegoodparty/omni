@@ -465,8 +465,8 @@ locks, and a retry on top of a half-applied run is not idempotent (see
 ### Analytics guard
 
 `.github/workflows/analytics-guard.yml` runs the deterministic TypeScript guard for
-all PRs. It requires a new human-confirmed `intents:` entry for each detected event
-change and retains the existing OKR and dead-listing protections. It checks the PR's
+all PRs. It requires a new human-confirmed [intent file](analytics-intents/README.md) for
+each detected event change and retains the existing OKR and dead-listing protections. It checks the PR's
 Git objects using the base branch's guard. A guard error fails the check; a comment
 failure does not. The job summary always includes the result.
 
