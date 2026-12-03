@@ -117,10 +117,12 @@ runtime it declares: `db`, `user` (scope `profile`), and `comments` (composer on
 
 ## Journey stages
 
-The questions and events are grouped by the user journey dashboard's stages:
-acquisition, activation, retention, revenue, referral, results. Picking a stage shows its
-questions and narrows the events table to it, headline events first. The Win and Serve
-filter applies on top.
+Events are grouped by the user journey dashboard's stages: acquisition, activation,
+retention, revenue, referral, results. Picking a stage shows its intro, its headline
+events and the product areas inside it, and narrows the events table to it, headline
+events first; picking one of those areas narrows further. Questions are not listed under
+a stage; they are reached by search. The product filter applies on top, and Win or Serve
+also keeps events tagged Shared, since those belong to both.
 
 - **A question's stage is declared on it**, as `stages:` in `monitored_events.yaml`. The
   registry rejects a question without one.
