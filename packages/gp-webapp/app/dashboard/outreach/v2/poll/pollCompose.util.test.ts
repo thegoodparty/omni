@@ -51,6 +51,20 @@ describe('pollQuestionFromMessage', () => {
     ).toBe('Is the park clean?')
   })
 
+  it('ends an intro it no longer matches at a state code', () => {
+    expect(
+      pollQuestionFromMessage(
+        composePollMessage(
+          'Is the park clean?',
+          'Jane Doe',
+          'Mayor of Washington, DC',
+        ),
+        'Jane Doe',
+        'Governor',
+      ),
+    ).toBe('Is the park clean?')
+  })
+
   it('matches a poll sent before the office loaded', () => {
     expect(
       pollQuestionFromMessage(

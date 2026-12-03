@@ -12,8 +12,11 @@ export const pollIntro = (name: string, office: string): string =>
 
 export const pollFooter = OPT_OUT_LINE
 
-// Words whose period does not end the intro: "St.", "Jr.", "U.S.".
-const ABBREVIATION = /(?:^|[\s,])(?:[A-Za-z]{1,2}|[A-Za-z]+\.[A-Za-z.]*)$/
+// Words whose period does not end the intro: titles and place words such as
+// "St.", "Jr." or "Rep.", and dotted initials such as "U.S.". A bare state
+// code such as "DC" does end it.
+const ABBREVIATION =
+  /(?:^|[\s,])(?:St|Ste|Mt|Ft|Dr|Jr|Sr|Mr|Mrs|Ms|No|Rep|Sen|Gov|Hon|Lt|Co|Twp|Ave|[A-Za-z]\.[A-Za-z.]*)$/
 
 // A sent poll keeps only its composed text, so a copy cuts the question back
 // out. The intro is matched as this official writes it now; one sent under
@@ -37,7 +40,8 @@ export const pollQuestionFromMessage = (
     if (ABBREVIATION.test(body.slice(sender[0].length, stop.index))) continue
     return body.slice(stop.index + stop[0].length).trim()
   }
-  return body.trim()
+  // Better an empty question than one that sends a second greeting.
+  return ''
 }
 
 export const composePollMessage = (
