@@ -158,11 +158,6 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
   // the PMF Engine's. onArtifact can run twice for one run, so a row already
   // completed is done.
   //
-  // The self_research agent's onArtifact (src/agents). Its run is an AgentRun,
-  // not an ExperimentRun, but the artifact, the validation and the replace are
-  // the PMF Engine's. onArtifact can run twice for one run, so a row already
-  // completed is done.
-  //
   // The row belongs to the run it names, and to that run's successor. An org has
   // one campaign (`Campaign.organizationSlug` is unique) and so one self pass, so
   // the row is found through the org; whether this run is entitled to write it is
@@ -247,7 +242,7 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
       }),
       this.client.agentRun.findUnique({
         where: { id: run.runId },
-        select: { createdAt: true, agentName: true, organizationSlug: true },
+        select: { agentName: true, organizationSlug: true },
       }),
     ])
     return (

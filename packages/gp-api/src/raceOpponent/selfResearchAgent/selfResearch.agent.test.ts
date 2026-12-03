@@ -376,8 +376,73 @@ describe('self_research on gp-api agents', () => {
     expect(status.data.research.runId).toBe(replacement.id)
   })
 
-  // A superseded run with no successor is dead: nothing is working this pass, so
-  // the candidate can retry rather than waiting on a run that will never finish.
+  // Two shape changes in a row leave two superseded predecessors and one live
+  // run. The read has to land on the live one, not stop at the first successor.
+  it('follows a chain of supersedes to the live run', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
+    await seedCampaign()
+    stubRaceContext()
+    spies.push(vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'))
+    const first = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'self_research',
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.superseded,
+        manifest: {},
+        shapeHash: 'shape-1',
+        input: {},
+      },
+    })
+    const second = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'self_research',
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.superseded,
+        manifest: {},
+        shapeHash: 'shape-2',
+        input: {},
+      },
+    })
+    const live = await service.prisma.agentRun.create({
+      data: {
+        agentName: 'self_research',
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.running,
+        manifest: {},
+        shapeHash: 'shape-3',
+        input: {},
+      },
+    })
+    const campaign = await service.prisma.campaign.findFirstOrThrow({
+      where: { organizationSlug: orgSlug },
+    })
+    const row = await service.prisma.raceOpponentResearch.create({
+      data: {
+        campaignId: campaign.id,
+        kind: 'self',
+        status: RaceOpponentResearchStatus.running,
+        runId: first.id,
+      },
+    })
+
+    const status = await service.client.get(STATUS_PATH, {
+      headers: { [ORG_SLUG_HEADER]: orgSlug },
+    })
+
+    expect(status.data.status).toBe(RaceOpponentResearchStatus.running)
+    expect(status.data.research.runId).toBe(live.id)
+    expect(
+      (
+        await service.prisma.raceOpponentResearch.findFirstOrThrow({
+          where: { id: row.id },
+        })
+      ).runId,
+    ).toBe(live.id)
+    expect(second.id).not.toBe(live.id)
+  })
+
+  // No successor means nothing is working this pass, so the candidate can retry
+  // rather than waiting on a run that will never finish.
   it('settles a superseded gp-api run as failed when nothing superseded it', async () => {
     vi.stubEnv('AGENTS_ON_GP_API', 'self_research')
     await seedCampaign()
