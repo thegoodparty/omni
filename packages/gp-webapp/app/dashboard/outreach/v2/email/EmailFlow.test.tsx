@@ -424,6 +424,47 @@ describe('EmailFlow', () => {
     ).toBeInTheDocument()
   })
 
+  it('keeps a saved send time when Exit leaves the picker without one', async () => {
+    const saves = mockApi()
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    render(<EmailFlow open onClose={onClose} />)
+
+    await pickAudience(user)
+    await writeAndLook(user)
+    await screen.findByRole('heading', {
+      level: 3,
+      name: 'When should it go out?',
+    })
+    const tomorrow = new Date()
+    tomorrow.setDate(tomorrow.getDate() + 1)
+    await user.click(screen.getByLabelText('Send date'))
+    if (tomorrow.getMonth() !== new Date().getMonth()) {
+      await user.click(screen.getByRole('button', { name: /next month/i }))
+    }
+    await user.click(
+      screen.getByRole('button', { name: format(tomorrow, 'PPPP') }),
+    )
+    const timeTrigger = screen.getByRole('combobox', { name: 'Send time' })
+    await user.click(timeTrigger)
+    await user.click(screen.getByRole('option', { name: '9:00 AM' }))
+    await user.click(screen.getByRole('button', { name: /^Continue/ }))
+    await screen.findByRole('heading', { level: 3, name: 'Ready to send?' })
+    const saved = saves.at(-1)
+    expect(saved).toHaveProperty('date')
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await user.click(await screen.findByRole('combobox', { name: 'Send time' }))
+    await user.click(screen.getByRole('option', { name: 'Custom time…' }))
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(saves.at(-1)).toHaveProperty(
+      'date',
+      (saved as { date: string }).date,
+    )
+  })
+
   it('keeps the email across Back and Next between write and look', async () => {
     mockApi()
     const user = userEvent.setup()

@@ -278,6 +278,11 @@ export const EmailFlow = ({
   // What the last successful save sent, so Exit can tell a saved draft from
   // one with edits made since.
   const [savedKey, setSavedKey] = useState<string | null>(null)
+  const [savedDate, setSavedDate] = useState<string | undefined>(() =>
+    draft?.date && new Date(draft.date) > new Date()
+      ? new Date(draft.date).toISOString()
+      : undefined,
+  )
   const [error, setError] = useState<string | null>(null)
 
   const goalText =
@@ -378,6 +383,7 @@ export const EmailFlow = ({
         toDraftSave(goalText, compose, draftId, date, list),
       )
       setDraftId(draft.id)
+      setSavedDate(date)
       setProfileUrl(signatureProfileUrl(draft.content))
       if (!createdTracked.current) {
         createdTracked.current = true
@@ -414,14 +420,12 @@ export const EmailFlow = ({
           timeZoneName: 'short',
         })
 
+  // The send time as it stands, so a save before the schedule step's own
+  // keeps a date already picked. While the picker holds no valid time it is
+  // the one last saved, since every save replaces the whole draft.
+  const pickedDate = schedule.ok ? schedule.iso : savedDate
   const currentKey = JSON.stringify(
-    toDraftSave(
-      goalText,
-      compose,
-      null,
-      schedule.ok ? schedule.iso : 'unscheduled',
-      keyListId,
-    ),
+    toDraftSave(goalText, compose, null, pickedDate, keyListId),
   )
   // A reopened draft starts out saved as loaded.
   useEffect(() => {
@@ -429,14 +433,11 @@ export const EmailFlow = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const unsaved = draftId === null || savedKey !== currentKey
-  // The send time as it stands, so a save before the schedule step's own
-  // keeps a date already picked.
-  const pickedDate = schedule.ok ? schedule.iso : undefined
 
   // Back to Review from a step it linked to: saved with the send time
   // already picked, so the draft Review reads is whole.
   const saveAndReview = async (list: number | null) => {
-    if (await save(schedule.ok ? schedule.iso : undefined, list)) {
+    if (await save(pickedDate, list)) {
       goTo('review')
     }
   }
