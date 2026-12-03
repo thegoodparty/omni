@@ -2825,3 +2825,97 @@ def test_digest_renders_labels_section():
 def test_catalog_sql_reads_label_columns():
     assert "govern_product" in eh.CATALOG_SQL
     assert "product_label_conflict" in eh.CATALOG_SQL
+
+
+# --- recorded intents (DATA-2884) -------------------------------------------
+
+_QUIET = "Polls - Poll Sent"
+
+
+def _intent_watchlist(*rows):
+    return "events: []\nintents:\n" + "".join(f"  - {r}\n" for r in rows)
+
+
+def _quiet_monitor(tmp_path, watchlist, desc="Poll sent."):
+    catalog = [_cat(_QUIET, "win_polls", desc, cnt30=0)]
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": _QUIET, "call_site_count": 2}], watchlist=watchlist)
+    return eh.run_monitor(_fake_query(catalog, []), today=TODAY, csv_path=csv_path,
+                          watchlist_path=wl_path, state_path=state_path, anchors={})
+
+
+def test_a_quiet_event_with_a_retirement_row_is_not_flagged(tmp_path):
+    flagged, _ = _quiet_monitor(tmp_path, "events: []\n")
+    assert [r["event_type"] for r in flagged["flagged"]] == [_QUIET]
+
+    retire = ('{event: "Polls - Poll Sent", intent: retire_activity, '
+              'reason: "polls moved into Outreach", date: "2026-06-10"}')
+    result, _ = _quiet_monitor(tmp_path, _intent_watchlist(retire))
+
+    assert result["flagged"] == []
+    assert result["retired_on_purpose"] == [{
+        "event_type": _QUIET, "source": "ledger", "kind": "retire_activity",
+        "reason": "polls moved into Outreach", "date": "2026-06-10", "successor": None}]
+    digest = eh.render_digest_section(result, {"new": [], "resolved": [], "still_open": [],
+                                               "escalated": []})
+    assert "### Retired on purpose" in digest
+    assert "| Polls - Poll Sent | retire_activity | polls moved into Outreach | " \
+           "2026-06-10 (intent row) |" in digest
+
+
+def test_a_successor_row_names_the_new_event(tmp_path):
+    row = ('{event: "Polls - Poll Sent", intent: successor, successor: "Outreach - Poll Sent", '
+           'reason: "one outreach event", date: "2026-06-10"}')
+    result, _ = _quiet_monitor(tmp_path, _intent_watchlist(row))
+    assert result["flagged"] == []
+    digest = eh.render_digest_section(result, {"new": [], "resolved": [], "still_open": [],
+                                               "escalated": []})
+    assert "| successor → Outreach - Poll Sent |" in digest
+
+
+def test_moved_and_added_rows_do_not_explain_a_quiet_event(tmp_path):
+    for row in ('{event: "Polls - Poll Sent", intent: moved, to: "a.tsx", reason: "r", '
+                'date: "2026-06-10"}',
+                '{event: "Polls - Poll Sent", intent: added, reason: "r", date: "2026-06-10"}'):
+        result, _ = _quiet_monitor(tmp_path, _intent_watchlist(row))
+        assert [r["event_type"] for r in result["flagged"]] == [_QUIET], row
+
+
+def test_the_newest_row_wins(tmp_path):
+    retire = ('{event: "Polls - Poll Sent", intent: retire_activity, reason: "off", '
+              'date: "2026-05-01"}')
+    readded = '{event: "Polls - Poll Sent", intent: added, reason: "back", date: "2026-06-01"}'
+    result, _ = _quiet_monitor(tmp_path, _intent_watchlist(retire, readded))
+    assert [r["event_type"] for r in result["flagged"]] == [_QUIET]
+
+
+def test_govern_not_in_use_keeps_the_retirement_after_the_row_is_synced(tmp_path):
+    desc = "<!-- gp-meta -->\npurpose\nnot in use: 2026-06-12 (retired, #1790)\n<!-- /gp-meta -->"
+    result, _ = _quiet_monitor(tmp_path, "events: []\n", desc=desc)
+    assert result["flagged"] == []
+    assert result["retired_on_purpose"][0]["source"] == "govern"
+
+
+def test_a_retirement_row_never_hides_an_okr_latch(tmp_path):
+    catalog = [_cat(_TRACKER, "win_dashboard", "Tracker.", cnt30=8)]
+    row = (f'{{event: "{_TRACKER}", intent: retire_activity, reason: "r", '
+           'date: "2026-06-10"}')
+    csv_path, wl_path, state_path = _monitor_env(
+        tmp_path, [{"event_type": _TRACKER, "call_site_count": 3}],
+        latches={_TRACKER: _latch()}, watchlist=_intent_watchlist(row))
+    result, _ = eh.run_monitor(
+        _fake_query(catalog, _weeks_before(_TRACKER, [2, 2, 2, 2, 2])), today=TODAY,
+        csv_path=csv_path, watchlist_path=wl_path, state_path=state_path,
+        anchors={_METRIC: [sa.Leg(_TRACKER, None, None)]})
+    assert [(r["event_type"], r["rank"]) for r in result["flagged"]] == [(_TRACKER, 0)]
+
+
+def test_rows_older_than_the_inbox_window_are_listed_as_not_synced(tmp_path):
+    old = '{event: "Polls - Poll Sent", intent: added, reason: "r", date: "2026-05-01"}'
+    fresh = '{event: "Other - Event", intent: added, reason: "r", date: "2026-06-20"}'
+    result, _ = _quiet_monitor(tmp_path, _intent_watchlist(old, fresh))
+    assert result["intent_inbox"] == {
+        "waiting": 2, "stale": [{"event": _QUIET, "intent": "added", "date": "2026-05-01"}]}
+    digest = eh.render_digest_section(result, {"new": [], "resolved": [], "still_open": [],
+                                               "escalated": []})
+    assert "1 of 2 row(s) in `intents:` are over 30 days old" in digest

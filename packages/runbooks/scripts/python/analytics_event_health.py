@@ -44,6 +44,7 @@ from typing import Any
 
 import yaml
 
+import intent_ledger as il
 import sem_anchors
 
 # --- locations ---------------------------------------------------------------
@@ -436,8 +437,20 @@ def divergence(
     return None
 
 
+# Ranks that only say an event went quiet or lost its call sites. A recorded retirement
+# explains those; a latch (0), firing after retirement (1) and a Govern divergence (5) it
+# does not, so they stay flagged.
+QUIET_RANKS = frozenset({2, 3, 4, 6, 7, 8})
+
+
 def rank_record(record: Mapping[str, Any]) -> int:
     """Digest severity rank (0 = highest). 99 = not flagged."""
+    rank = base_rank(record)
+    return 99 if rank in QUIET_RANKS and record.get("intended") else rank
+
+
+def base_rank(record: Mapping[str, Any]) -> int:
+    """The rank before a recorded retirement is taken into account."""
     status, elevated, anomaly = record["status"], record["elevated"], record["anomaly"]
     div = record["divergence"] or ""
     # DATA-2421: a latched break on an OKR-anchored instrument outranks every other
@@ -681,9 +694,12 @@ def reconcile(
     watched_rows: Iterable[str] = (),
     kept_events: Iterable[str] = (),
     okr_events: Iterable[str] | None = None,
+    intents: Mapping[str, Mapping] | None = None,
 ) -> dict:
     """Reconcile the three axes into per-event records, status counts, a ranked flag list,
-    and the watchlist proposal and removal queues."""
+    and the watchlist proposal and removal queues. ``intents`` is each event's newest
+    ledger row (``intent_ledger.latest_by_event``)."""
+    intents = intents or {}
     current_monday = today - timedelta(days=today.weekday())
     series = weekly_series(weekly_rows, current_monday)
     watchlist_events = set(watchlist_events)
@@ -739,6 +755,7 @@ def reconcile(
                 "divergence": divergence(gpmeta, status, firing_recent, last_seen),
                 "gpmeta": gpmeta,
                 "has_description": has_description(description),
+                "intended": il.intended_retirement(intents.get(event_type), gpmeta),
             }
         )
 
@@ -768,6 +785,7 @@ def reconcile(
                     "divergence": None,
                     "gpmeta": None,
                     "has_description": None,  # not an Amplitude catalog event; no Govern desc
+                    "intended": il.intended_retirement(intents.get(event_type), None),
                     "instrumented_date": instrumented,
                     # No date means no grace: an undated row is a never-built declaration,
                     # and waiting on it would hide it for good. An elevated event gets none
@@ -845,6 +863,11 @@ def reconcile(
         "never_observed_in_grace": sorted(
             r["event_type"] for r in records
             if r["status"] == "instrumented_never_observed" and r.get("in_grace")
+        ),
+        "retired_on_purpose": sorted(
+            ({"event_type": r["event_type"], **r["intended"]} for r in records
+             if r["rank"] == 99 and r.get("intended") and base_rank(r) in QUIET_RANKS),
+            key=lambda x: (x["source"] != "ledger", x["event_type"]),
         ),
     }
 
@@ -1106,6 +1129,44 @@ def render_digest_section(result: Mapping[str, Any], changes: Mapping[str, list[
         ]
         if len(removals) > PROPOSAL_CAP:
             lines.append(f"({len(removals) - PROPOSAL_CAP} more — see the JSON report.)")
+
+    intended = result.get("retired_on_purpose") or []
+    if intended:
+        lines += [
+            "",
+            "### Retired on purpose",
+            "",
+            f"{len(intended)} quiet event(s) not flagged, because an intent row or Govern "
+            "says they stopped on purpose:",
+            "",
+            "| event | intended | reason | recorded |",
+            "|---|---|---|---|",
+            *[
+                f"| {r['event_type']} | {r['kind']}"
+                f"{' → ' + r['successor'] if r.get('successor') else ''} | {r['reason']} | "
+                f"{r['date']} ({'intent row' if r['source'] == 'ledger' else 'Govern'}) |"
+                for r in intended[:PROPOSAL_CAP]
+            ],
+        ]
+        if len(intended) > PROPOSAL_CAP:
+            lines.append(f"({len(intended) - PROPOSAL_CAP} more; see the JSON report.)")
+
+    inbox = result.get("intent_inbox") or {}
+    stale = inbox.get("stale") or []
+    if stale:
+        lines += [
+            "",
+            "### Intent rows not synced",
+            "",
+            f"{len(stale)} of {inbox.get('waiting', len(stale))} row(s) in `intents:` are over "
+            f"{il.INBOX_STALE_DAYS} days old. Sync each to Govern and delete it in triage:",
+            "",
+            "| event | intent | date |",
+            "|---|---|---|",
+            *[f"| {r['event']} | {r['intent']} | {r['date']} |" for r in stale[:PROPOSAL_CAP]],
+        ]
+        if len(stale) > PROPOSAL_CAP:
+            lines.append(f"({len(stale) - PROPOSAL_CAP} more; see the JSON report.)")
     lines.append("")
     return "\n".join(lines)
 
@@ -1284,6 +1345,7 @@ def _latched_leg_record(
         "has_description": None,
         "watchlist_status": "—",
         "latched": True,
+        "intended": None,
     }
     record["rank"] = rank_record(record)
     return record
@@ -1353,6 +1415,7 @@ def run_monitor(
         run_query, list(qualified_legs.values()))
     code = load_code_axis(csv_path)
     watched_families, watchlist_events, dismissed_events = load_monitored_events(watchlist_path)
+    intent_rows = il.load_rows(watchlist_path)
     result = reconcile(
         catalog, weekly, code, today, watchlist_events, watched_families,
         dismissed_events=dismissed_events, okr_by_event=watched_by_key,
@@ -1361,7 +1424,9 @@ def run_monitor(
         watched_rows=load_watchlist(watchlist_path)[1],
         kept_events=load_watchlist_kept(watchlist_path),
         okr_events={leg.event for leg in watched_legs},
+        intents=il.latest_by_event(intent_rows),
     )
+    result["intent_inbox"] = il.inbox(intent_rows, today)
     # A read problem leaves the metrics it covers unmarked, and a partial read leaves
     # only the failed file's. Say so on any of them, or a red OKR item quietly reads
     # yellow the week the token expires or one sem file breaks.

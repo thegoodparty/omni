@@ -117,10 +117,7 @@ Rows a PR wrote to clear an analytics guard block.
   as a historical leg). Delete that `intents:` row in this PR.
 - `not_a_change`: a possible guard false positive. Check the PR; if the guard was wrong,
   file the fix.
-- An `intents:` row with no `metric:` reports a dead listing the guard got wrong. Queue C
-  never shows it; whenever this PR touches the yaml, look for them, file the guard fix,
-  then delete the row.
-- A `moved` row is a refactor the guard already checked. Delete it on sight.
+- Rows with no `metric:`, and `moved` rows, are Queue F's (`queue-f-intents.md`).
 
 Queue C writes two repos: the omni edit and the gp-data-platform PR are separate PRs, and
 the omni PR body links the other. A finding disappears when the declaration changes, never

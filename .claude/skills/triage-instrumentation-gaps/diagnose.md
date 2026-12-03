@@ -12,6 +12,13 @@ The report's `flagged` + `records` arrays are the input (each record carries
 `instrumented_pr`, `divergence`). Per flagged item, in order — each step narrows
 what the next one has to explain:
 
+0. **Read the recorded intent first.** Look up the event in `intents:` in
+   `monitored_events.yaml` (Queue F) and its Govern status. A `retire_activity` or
+   `successor` row, or a Govern `not in use`, already keeps a quiet event off the list,
+   so a flagged event that has one is flagged for something else: a latch, firing after
+   retirement, or a divergence. A `moved` or `relocated` row names where it fires now; an
+   `added` or `changed` row dated near the cliff names the PR to read in step 3. Only
+   reconstruct from git what no row says.
 1. **Sibling-cliff comparison** (localizes the break). From `records`, print every
    event sharing the flagged event's name prefix (and family) with `last_seen_date`
    and 30d count. Events dying on the SAME date share one cause at their common
