@@ -114,7 +114,8 @@ Rows a PR wrote to clear an analytics guard block.
 - `declared_leg_changed_by_pr`: draft the `anchored_on` change the headline names, as any
   case 2.
 - `intent_row_resolved`: the upstream change landed (or the metric now keeps the event only
-  as a historical leg). Delete that `intents:` row in this PR.
+  as a historical leg). Hand the row to Queue F (`queue-f-intents.md`), which syncs it to
+  Govern and then clears it with `clear-intent`; do not delete it by hand.
 - `not_a_change`: a possible guard false positive. Check the PR; if the guard was wrong,
   file the fix.
 - Rows with no `metric:`, and `moved` rows, are Queue F's (`queue-f-intents.md`).
