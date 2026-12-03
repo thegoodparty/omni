@@ -3,9 +3,9 @@ import { OutreachDraftStateSchema } from './OutreachSocial.schema'
 
 // A candidate who cannot send a text or robocall yet keeps the work instead of
 // losing it at the pay step, and a paid one keeps any of these to finish
-// later. Social, phone banking and door knocking drafts carry their flow in
-// `draftState`. `text` is an elected official's text, saved on the Serve
-// route only.
+// later. Social, phone banking, door knocking and poll drafts carry their
+// flow in `draftState`. `text` and `poll` are an elected official's, saved on
+// the Serve route only.
 export const OUTREACH_DRAFT_TYPES = [
   'p2p',
   'text',
@@ -13,6 +13,7 @@ export const OUTREACH_DRAFT_TYPES = [
   'socialMedia',
   'nativePhoneBanking',
   'nativeDoorKnocking',
+  'poll',
 ] as const
 
 // A text or robocall draft is the send's own columns; the others are flows.
@@ -23,6 +24,7 @@ const FLOW_DRAFT_CHANNEL = {
   socialMedia: 'social',
   nativePhoneBanking: 'phoneBanking',
   nativeDoorKnocking: 'doorKnocking',
+  poll: 'poll',
 } as const
 
 // Multipart carries every field as a string (a p2p draft sends its image on

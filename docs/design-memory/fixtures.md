@@ -47,6 +47,15 @@ order:
    priority 4).
 6. Stormwater utility fee update, public hearing.
 
+**Her saved drafts,** for an outreach history with drafts in it. Each name is
+the one the product gives that draft, so use it as written:
+
+- "Public safety poll": a poll on her community's second-ranked issue.
+- "Poll, Dec 2": a poll she wrote herself. A draft with no purpose to name
+  carries the day it was started.
+- "Issue update posts": a social post sharing an issue update.
+- "Social post, Dec 2": a social post she wrote herself.
+
 Maplewood is deliberately small and ordinary. If a design only works for a big
 city, it does not work.
 
@@ -88,6 +97,10 @@ Marcus Webb (the incumbent), Priya Shah and Ray Delgado (challengers). Where a
 design ranks them, Marcus is the main threat, Priya is one to watch closely and
 Ray is low priority. Where a design needs an opponent who is not one of these,
 like a sample brief on a locked page, call them "Example candidate".
+
+**Her saved drafts:** "Introduction posts" (a social post) and "Social post,
+Dec 2" (a social post she wrote herself, named with the day it was
+started).
 
 Jared stays her candidate success contact, the same as for Serve.
 

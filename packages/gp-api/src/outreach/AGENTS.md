@@ -171,6 +171,15 @@ handler deletes that draft once the send is enqueued, or on a redelivery
 that finds it already claimed
 (`docs/adr/2026-12-02-serve-text-draft-is-columns-with-a-server-uploaded-image.md`).
 
+An elected official's poll (`poll`) is a flow draft on the same Serve route,
+behind `serve-self-serve-polls` (404 off), and refused on the Win route. Its
+`draftState.channel: 'poll'` holds the topic, tone, question, uploaded image
+URL, audience and send day; `script` mirrors the question for the history
+row, and a list audience also sets `voterFileFilterId`. `POST
+/outreach/serve/poll` takes `sourceDraftOutreachId` and links it only to the
+org's own `draft` poll row. The Serve purchase handler deletes that draft
+once the paid poll is held for review.
+
 A robocall that reached checkout from a draft and was left unpaid goes back
 to being one (`OutreachRobocallReturnToDraftService`): `POST
 /outreach/robocall/:outreachId/return-to-draft` when the candidate leaves the

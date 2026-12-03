@@ -261,6 +261,50 @@ describe('POST /v1/outreach/serve/poll', () => {
     expect(res.status).toBe(HttpStatus.BAD_REQUEST)
   })
 
+  it("links the office's own saved poll draft", async () => {
+    const draft = await service.prisma.outreach.create({
+      data: {
+        campaignId: null,
+        organizationSlug: orgSlug,
+        outreachType: 'poll',
+        status: 'draft',
+        name: 'Housing poll',
+      },
+    })
+
+    const res = await postCreate(
+      createBody({ sourceDraftOutreachId: draft.id }),
+    )
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const row = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: res.data.outreachId },
+    })
+    expect(row.sourceDraftOutreachId).toBe(draft.id)
+  })
+
+  it('links nothing for a draft that is not a poll', async () => {
+    const draft = await service.prisma.outreach.create({
+      data: {
+        campaignId: null,
+        organizationSlug: orgSlug,
+        outreachType: 'socialMedia',
+        status: 'draft',
+        name: 'Town hall post',
+      },
+    })
+
+    const res = await postCreate(
+      createBody({ sourceDraftOutreachId: draft.id }),
+    )
+
+    expect(res.status).toBe(HttpStatus.CREATED)
+    const row = await service.prisma.outreach.findUniqueOrThrow({
+      where: { id: res.data.outreachId },
+    })
+    expect(row.sourceDraftOutreachId).toBeNull()
+  })
+
   it('returns 400 and writes nothing under 25 eligible recipients', async () => {
     getDistrictStats.mockResolvedValue({ totalConstituentsWithCellPhone: 24 })
     const res = await postCreate(createBody())

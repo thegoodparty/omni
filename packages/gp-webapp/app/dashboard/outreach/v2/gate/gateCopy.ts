@@ -184,9 +184,9 @@ export const withPlanPriceBullet = (
   ],
 })
 
-// A channel a saved draft resumes into. Email and social have no gate of
-// their own, but their drafts take the same way back.
-export type ResumeChannel = GateChannel | 'email' | 'social'
+// A channel a saved draft resumes into. Email, social and polls have no gate
+// of their own, but their drafts take the same way back.
+export type ResumeChannel = GateChannel | 'email' | 'social' | 'poll'
 
 // Post-upgrade resume copy (design: sgNextNoun / sgNextLine / proResumeCta).
 export const RESUME_COPY: Record<
@@ -222,6 +222,11 @@ export const RESUME_COPY: Record<
     nextNoun: 'finish your post',
     nextLine: 'Pick where to share it, then copy your posts.',
     cta: 'Finish post',
+  },
+  poll: {
+    nextNoun: 'schedule your poll',
+    nextLine: 'Pick a date, then review and pay.',
+    cta: 'Schedule poll',
   },
 }
 

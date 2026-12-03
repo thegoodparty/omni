@@ -47,19 +47,22 @@ const DRAFT_OUTREACH_TYPES: Record<
   socialMedia: OutreachType.socialMedia,
   nativePhoneBanking: OutreachType.nativePhoneBanking,
   nativeDoorKnocking: OutreachType.nativeDoorKnocking,
+  poll: OutreachType.poll,
 }
 
 export type FlowDraftType =
   | 'socialMedia'
   | 'nativePhoneBanking'
   | 'nativeDoorKnocking'
+  | 'poll'
 
 export const isFlowDraftType = (
   outreachType: CreateOutreachDraftRequest['outreachType'],
 ): outreachType is FlowDraftType =>
   outreachType === 'socialMedia' ||
   outreachType === 'nativePhoneBanking' ||
-  outreachType === 'nativeDoorKnocking'
+  outreachType === 'nativeDoorKnocking' ||
+  outreachType === 'poll'
 
 // Who a social, phone banking or door knocking draft belongs to. A Win draft is the
 // campaign's; a Serve draft is the elected official's org, pinned to
@@ -231,7 +234,9 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
             ? state.message
             : state?.channel === 'doorKnocking' && state.talkingPoints
               ? state.talkingPoints
-              : null,
+              : state?.channel === 'poll' && state.question.trim()
+                ? state.question.trim()
+                : null,
       voterFileFilterId: input.voterFileFilterId ?? null,
       plannedRecipientCount: input.plannedRecipientCount ?? null,
       trackerTaskId:
@@ -691,6 +696,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
   async deleteServeSourceDraft(
     organizationSlug: string,
     id: number,
+    outreachType: OutreachType,
   ): Promise<void> {
     try {
       const row = await this.model.findFirst({
@@ -698,7 +704,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
           id,
           organizationSlug,
           campaignId: null,
-          outreachType: OutreachType.text,
+          outreachType,
           status: OutreachStatus.draft,
         },
         include: { robocall: true, email: { select: { imageUrl: true } } },
@@ -707,7 +713,7 @@ export class OutreachDraftService extends createPrismaBase(MODELS.Outreach) {
     } catch (error) {
       this.logger.error(
         { error: serializeError(error), outreachId: id },
-        'paid Serve text left its source draft behind',
+        'paid Serve send left its source draft behind',
       )
     }
   }

@@ -213,6 +213,7 @@ const DRAFT_DELETE_NOUN: Record<ResumeChannel, string> = {
   door: 'outreach',
   'phone-bank': 'call list',
   social: 'post',
+  poll: 'poll',
 }
 
 interface OutreachDetailsDrawerProps {
@@ -407,7 +408,8 @@ export const OutreachDetailsDrawer = ({
             (channel === 'sms' ||
               channel === 'social' ||
               channel === 'phone-bank' ||
-              channel === 'door')
+              channel === 'door' ||
+              channel === 'poll')
           ? clientRequest('DELETE /v1/outreach/serve/drafts/:id', {
               id: String(rowId),
             })
@@ -1172,10 +1174,10 @@ export const OutreachDetailsDrawer = ({
           // footer's archive shelf must not stand in for it. Delete is the
           // draft's way off the list.
           row &&
-          (isPoll
-            ? pollFooter
-            : row.status === 'draft'
-              ? draftFooter
+          (row.status === 'draft'
+            ? draftFooter
+            : isPoll
+              ? pollFooter
               : (smsFooter ?? (
                   <ListDetailsFooter
                     mode={footerMode}
@@ -1606,11 +1608,12 @@ export const OutreachDetailsDrawer = ({
               </DetailsSection>
             )}
 
-            {isPoll && row.message && (
+            {/* A poll draft has no composed message yet, only its question. */}
+            {isPoll && (row.message || row.script) && (
               <DetailsSection title="Message">
                 <Card className="rounded-lg p-3">
                   <p className="text-sm whitespace-pre-wrap text-foreground">
-                    {row.message}
+                    {row.message || row.script}
                   </p>
                 </Card>
               </DetailsSection>
