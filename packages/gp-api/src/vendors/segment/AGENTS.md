@@ -9,5 +9,5 @@ to Segment, which forwards them to Amplitude and HubSpot.
   or renaming one breaks an email sequence or a compliance status silently. See
   `HUBSPOT_INTEGRATION.md`.
 - **The Analytics Intent check covers this file.** It blocks a PR that removes an event's last
-  call site but leaves its key, or removes a call site of an event an OKR counts without an
-  `intents:` row. Use the `instrument-analytics-event` skill.
+  call site but leaves its key, or changes an event without a new intent file in
+  `docs/analytics-intents/`. Use the `instrument-analytics-event` skill.

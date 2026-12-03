@@ -54,8 +54,9 @@ metadata writes (stage 4) are the agent's and the event-metadata skill's jobs.
 The three axes:
 
 1. **Declared intent** — the `gp-meta` block parsed from the Govern description
-   (`in use` / `not in use`, `supersession`), and the `intents:` rows in
-   `monitored_events.yaml` that PRs record at merge (`intent_ledger.py`). An event's newest
+   (`in use` / `not in use`, `supersession`), and the intent records PRs add at merge:
+   dated files in `docs/analytics-intents/`, plus legacy `intents:` rows in
+   `monitored_events.yaml` (`intent_ledger.py` reads both). An event's newest
    row wins over Govern, which it is newer than until triage syncs it (Queue F). Where
    neither says anything, fall back to code x firing.
 2. **Code** — the provenance CSV: `retired_date` empty means the instrumentation is still in code.
