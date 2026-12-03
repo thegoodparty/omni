@@ -29,12 +29,14 @@ send one. The office's managed civic panel is how it hears from people:
 ready, the agent presents the card to ask it; building or paused, it
 records the check deferred until it is ready; none, it sets one up in the
 thread with the Chief of Staff's civic panel tools and defers the check to
-the ready week. The round one text, sized by `size_round_one`, is built
-only when the official asks, or when the civic panel is exhausted. No
+the ready week. Exhausted with at least 30 members, it is asked like a ready
+one, with the line that it is short of its goal. The round one text, sized
+by `size_round_one`, is built only when the official asks, or when an
+exhausted civic panel has fewer than 30 members. No
 priority text asks anyone to join a civic panel (only the managed civic
 panel's invite waves do), and every one ends with the question, then how
 to reply, with the opt-out added under it
-(`docs/adr/2026-11-04-civic-panel-is-how-a-priority-hears-from-people.md`).
+(`docs/adr/2026-11-23-a-short-civic-panel-can-be-asked.md`).
 
 ## Answer coding
 
@@ -82,7 +84,8 @@ invisible, so it is not flag-gated.
   confirmed (`constituentFeedback.service.ts`). The backstop is the
   `priorityAnswerCodingSweep` pg-boss schedule (`6,16,...,56` past the
   hour), which sends one `priorityAnswerCode` job per priority send created
-  in the last 30 days, grouped by the send. No deploy allowlist: it calls
+  in the last 30 days, grouped by the send, leaving out test orgs (Test
+  mode's answers come coded). No deploy allowlist: it calls
   the model only for replies on its own database.
 
 ## The read
@@ -111,6 +114,13 @@ read is `notYetRepresentative` and `needed` is at least the floor
 one has fewer than `MIN_VOICES_PER_GROUP` (3) or the total is under the
 floor, else `representative`; `gettingClose` stays in the contract's enum
 but is never produced.
+`shortCivicPanel` is set on a read that is not good when the office's
+managed civic panel is exhausted with at least `PANEL_MIN_MEMBERS_FOR_BALANCE`
+members and every send that went out (not social) used a list that can only
+hold civic panel members (`isCivicPanelOnlyList` on its `voterFileFilter`).
+The results page then shows what it heard under a warning, and the priority
+flow's `read_outreach_feedback` hands the agent the words, instead of
+holding them back.
 `answerGroups` gives the results page each major group but tracts, its
 share of the district against its share of the coded answers, unweighted.
 `groupReadStatus` names in `underrepresented` the first two major groups
@@ -145,7 +155,13 @@ old. Bump `READ_VERSION` with any change to the frame or how a read is
 built. The stored JSON keeps its groups under `result`, as the model's
 reads did, so a row stored before counts replaced the model (its groups
 also carry `mean`, `low` and `high`) reads correctly until its refresh
-rewrites it. A district the warehouse could not read is retried, then
+rewrites it. A test org (`testModeCreatedAt`) reads the frame with no answers and
+spreads its made-up respondents across the frame's shares, since the
+warehouse has never heard of them; the results page draws their themes'
+signal from the read's own shares and their map points from the district's
+election-db density centroids
+(`docs/adr/2026-11-30-test-mode-people-spread-across-the-real-census.md`).
+A district the warehouse could not read is retried, then
 stored as no read, which a view an hour later tries again
 (`docs/adr/2026-11-12-priority-read-computed-in-the-background.md`).
 

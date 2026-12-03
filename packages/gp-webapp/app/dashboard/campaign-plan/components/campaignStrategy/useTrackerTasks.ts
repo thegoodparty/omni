@@ -9,6 +9,7 @@ import {
 import { clientRequest } from 'gpApi/typed-request'
 import type { CampaignTrackerTask } from 'gpApi/api-endpoints'
 import { CAMPAIGN_QUERY_KEY } from '@shared/hooks/CampaignProvider'
+import { VOTER_CONTACTS_QUERY_KEY } from 'app/dashboard/campaign-manager/LikelyVotersMeter'
 import {
   trackerTaskPutOffDate,
   type TrackerTaskSkipReason,
@@ -183,6 +184,7 @@ export function useToggleTrackerTaskComplete() {
       // refetch then.
       if ((type && quantity) || !completed) {
         queryClient.invalidateQueries({ queryKey: CAMPAIGN_QUERY_KEY })
+        queryClient.invalidateQueries({ queryKey: VOTER_CONTACTS_QUERY_KEY })
       }
     },
   })
@@ -227,6 +229,57 @@ export function useSetTrackerTaskAside() {
                   ...(reason === 'later'
                     ? { date: trackerTaskPutOffDate(now).toISOString() }
                     : {}),
+                }
+              : row,
+          ),
+      )
+      return { previous }
+    },
+    onError: (_error, _variables, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(TRACKER_TASKS_QUERY_KEY, context.previous)
+      }
+    },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: TRACKER_TASKS_QUERY_KEY }),
+  })
+}
+
+// Moves a task to the day the candidate picked. The new date shows at once,
+// like a put-off, and the old one comes back if the save fails. A put-off it
+// replaces is cleared, as gp-api clears it.
+export function useRescheduleTrackerTask() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      id,
+      date,
+      source,
+    }: {
+      id: string
+      date: string
+      source: 'campaign_plan' | 'campaign_manager'
+    }) =>
+      clientRequest('PUT /v1/campaigns/tracker-tasks/reschedule/:id', {
+        id,
+        date,
+        source,
+      }),
+    onMutate: async ({ id, date }) => {
+      await queryClient.cancelQueries({ queryKey: TRACKER_TASKS_QUERY_KEY })
+      const previous = queryClient.getQueryData<CampaignTrackerTask[]>(
+        TRACKER_TASKS_QUERY_KEY,
+      )
+      queryClient.setQueryData<CampaignTrackerTask[]>(
+        TRACKER_TASKS_QUERY_KEY,
+        (rows) =>
+          rows?.map((row) =>
+            row.id === id
+              ? {
+                  ...row,
+                  date: `${date}T00:00:00.000Z`,
+                  rescheduledAt: new Date().toISOString(),
+                  ...(row.skipReason === 'later' ? { skipReason: null } : {}),
                 }
               : row,
           ),

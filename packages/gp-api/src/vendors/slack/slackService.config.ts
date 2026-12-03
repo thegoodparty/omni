@@ -21,10 +21,6 @@ export const SLACK_CHANNEL_IDS = {
     channelId: process.env.SLACK_BOT_10DLC_COMPLIANCE_CHANNEL_ID,
     channelToken: process.env.SLACK_BOT_10DLC_COMPLIANCE_CHANNEL_TOKEN,
   },
-  [SlackChannel.botDeletions]: {
-    channelId: process.env.SLACK_BOT_DELETIONS_CHANNEL_ID,
-    channelToken: process.env.SLACK_BOT_DELETIONS_CHANNEL_TOKEN,
-  },
   [SlackChannel.botTevynApi]: {
     channelId: process.env.SLACK_BOT_TEVYN_API_CHANNEL_ID,
     channelToken: process.env.SLACK_BOT_TEVYN_API_CHANNEL_TOKEN,
@@ -39,5 +35,10 @@ export const SLACK_CHANNEL_IDS = {
     // var must hold the real channel ID (C…), and the goodparty app must be
     // a member of the channel for chat.postMessage to land.
     apiChannelId: process.env.SLACK_SHARED_PEERLY_10DLC_CHANNEL_ID,
+  },
+  [SlackChannel.productChatsDigest]: {
+    // Private, so it posts through the Web API, and the goodparty app must be
+    // a member. Not a secret: the case scout's prod note goes here.
+    apiChannelId: 'C0C626B0ZJN',
   },
 }

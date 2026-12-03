@@ -46,7 +46,7 @@ export const wizardBuildButton = (page: Page): Locator =>
   page.getByRole('button', { name: /build your list/i })
 
 // A chip row on the wizard's ACTIVITY branch (ENG-10757). ActivityStep mixes
-// single-type ToggleGroups (channel "Previous activity", "Campaign") with a
+// single-type ToggleGroups (channel "Previous activity", "Which outreach") with a
 // multiple-type one ("Activity" outcomes), and Radix gives the two different
 // accessible roles (radio items vs toolbar buttons) — so these anchor on the
 // aria-label and the element tag instead of a role. With stacked conditions

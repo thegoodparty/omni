@@ -7,8 +7,8 @@ import type {
   CivicPanelSummary,
   ManagedCivicPanel,
 } from '@goodparty_org/contracts'
-import { Button } from '@styleguide'
-import { ArrowLeftIcon } from '@styleguide/components/ui/icons'
+import { Alert, AlertDescription, AlertTitle, Button } from '@styleguide'
+import { ArrowLeftIcon, InfoIcon } from '@styleguide/components/ui/icons'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { PANEL_STATUS_PROPERTY } from 'app/dashboard/priorities/[priorityId]/readStatusProperty'
 import {
@@ -25,7 +25,11 @@ import {
 import { CitizensPanelStats } from './CitizensPanelStats'
 import { CivicPanelChatDock, useCivicPanelChat } from './CivicPanelChatDock'
 import { CivicPanelHero } from './CivicPanelHero'
-import { CivicPanelFirstJoin, CivicPanelNext } from './CivicPanelNext'
+import {
+  CivicPanelFirstJoin,
+  CivicPanelMakeup,
+  CivicPanelNext,
+} from './CivicPanelNext'
 import { ManagedPanelControls } from './ManagedPanelControls'
 import { buildBloom, buildSeats } from './panelCharts'
 
@@ -119,6 +123,18 @@ export const CitizensPanelView = ({
               place={place}
               joinedBy={summary.joinedBy}
             />
+            {stage === 'exhausted' ? (
+              <Alert
+                variant="info"
+                icon={<InfoIcon className="size-4" />}
+                data-testid="civic-panel-short-of-goal"
+              >
+                <AlertTitle>{COPY.shortOfGoal.title}</AlertTitle>
+                <AlertDescription>
+                  {COPY.shortOfGoal.line(place)}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             {summary.members === 0 ? (
               <CivicPanelFirstJoin
                 firstInvites={firstInvites ? longDay(firstInvites) : null}
@@ -132,6 +148,8 @@ export const CitizensPanelView = ({
                 exhausted={stage === 'exhausted'}
                 place={place}
               />
+            ) : stage === 'ready' && composition ? (
+              <CivicPanelMakeup composition={composition} />
             ) : null}
           </div>
 
@@ -141,7 +159,9 @@ export const CitizensPanelView = ({
             className="flex w-full flex-col gap-4 lg:w-[320px] lg:shrink-0"
             data-testid="civic-panel-aside"
           >
-            {active ? <ManagedPanelControls panel={active} /> : null}
+            {active && stage !== 'ready' ? (
+              <ManagedPanelControls panel={active} />
+            ) : null}
             <CitizensPanelStats summary={summary} />
             {summary.members > 0 ? (
               <Button asChild variant="outline" className="self-start">

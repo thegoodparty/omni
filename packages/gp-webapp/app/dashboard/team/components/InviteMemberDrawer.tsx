@@ -26,7 +26,12 @@ import {
 } from '@styleguide/components/ui/icons'
 import { clientRequest } from 'gpApi/typed-request'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
-import { ROLE_DESCRIPTIONS, toInviteErrorMessage } from '../team.util'
+import {
+  ROLE_DESCRIPTIONS,
+  isTeamPlanRequired,
+  toInviteErrorMessage,
+} from '../team.util'
+import { useRoleLabel } from '../useRoleLabel'
 
 type InviteRole = 'campaignAdmin' | 'volunteer'
 
@@ -36,17 +41,14 @@ type InviteRole = 'campaignAdmin' | 'volunteer'
 // way everywhere it's pickable in this feature.
 const ROLE_OPTIONS: {
   role: InviteRole
-  label: string
   icon: React.ReactNode
 }[] = [
   {
     role: 'campaignAdmin',
-    label: 'Campaign Manager',
     icon: <ShieldCheckIcon className="size-5" />,
   },
   {
     role: 'volunteer',
-    label: 'Volunteer',
     icon: <UserRoundIcon className="size-5" />,
   },
 ]
@@ -58,6 +60,8 @@ interface InviteMemberDrawerProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onInvited: (response: InviteMemberResponse) => void
+  // The API turned the invite away because the campaign is not on Team.
+  onTeamPlanRequired: () => void
 }
 
 // The team page's Invite (design correction, ENG-11058): a two-step bottom
@@ -70,7 +74,9 @@ const InviteMemberDrawer = ({
   open,
   onOpenChange,
   onInvited,
+  onTeamPlanRequired,
 }: InviteMemberDrawerProps): React.JSX.Element => {
+  const getRoleLabel = useRoleLabel()
   const [step, setStep] = useState<1 | 2>(1)
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
@@ -104,6 +110,11 @@ const InviteMemberDrawer = ({
       onInvited(response)
     },
     onError: (error: unknown) => {
+      if (isTeamPlanRequired(error)) {
+        onOpenChange(false)
+        onTeamPlanRequired()
+        return
+      }
       setErrorMessage(toInviteErrorMessage(error))
       // A 400 is InviteTeamMemberDto's own validation failing (e.g. an
       // invalid phone via PhoneSchema) — that field lives on step 1, so
@@ -228,7 +239,7 @@ const InviteMemberDrawer = ({
                   </span>
                   <span className="flex flex-col gap-1">
                     <span className="font-medium text-foreground">
-                      {option.label}
+                      {getRoleLabel(option.role)}
                     </span>
                     <span className="text-sm font-normal text-muted-foreground">
                       {ROLE_DESCRIPTIONS[option.role]}

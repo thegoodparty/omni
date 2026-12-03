@@ -1,6 +1,6 @@
 """event_reach (DATA-2531). Pure, fixture-driven; no git, no network."""
 
-import governance_guard as gg
+import repo_snapshot as rs
 
 import event_reach as er
 
@@ -149,14 +149,14 @@ A = "packages/gp-webapp/app/"
 
 
 def _snap(files):
-    base = {gg.WEB_REGISTRY: WEB_REG, gg.API_REGISTRY: "export const EVENTS = {\n  X: {\n    Y: 'Account - Y',\n  },\n}\n",
-            gg.WATCHLIST: "events: []\n", gg.PROVENANCE: "event_type\n", gg.PRODUCT_MAP: PM}
+    base = {rs.WEB_REGISTRY: WEB_REG, rs.API_REGISTRY: "export const EVENTS = {\n  X: {\n    Y: 'Account - Y',\n  },\n}\n",
+            rs.WATCHLIST: "events: []\n", rs.PRODUCT_MAP: PM}
     base.update(files)
-    return gg.build_snapshot(gg.DictTree(base))
+    return rs.build_snapshot(rs.DictTree(base))
 
 
 def _reach(files, event):
-    return er.ReachIndex(_snap(files), gg._resolve).reach(event)
+    return er.ReachIndex(_snap(files), rs.resolve).reach(event)
 
 
 ONBOARDING_REDIRECT = {
@@ -217,5 +217,5 @@ def test_no_webapp_call_site_returns_none():
 
 
 def test_reach_all_covers_every_web_event_with_a_call_site():
-    idx = er.ReachIndex(_snap(ONBOARDING_REDIRECT), gg._resolve)
+    idx = er.ReachIndex(_snap(ONBOARDING_REDIRECT), rs.resolve)
     assert set(idx.reach_all()) == {"Onboarding - Candidate Office Searched"}

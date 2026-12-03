@@ -363,6 +363,7 @@ export default function VoterFileStep({
         isLoading={precinctOptions.isLoading}
         isError={precinctOptions.isError}
         onRetry={precinctOptions.refetch}
+        isServe={isElectedOfficial}
       />
 
       {!isElectedOfficial &&

@@ -86,7 +86,7 @@ export class OutreachController {
     if (requiresImage) {
       if (!image) {
         throw new BadRequestException(
-          `Image is required for ${outreachType} outreach campaigns`,
+          `Image is required for ${outreachType} outreach`,
         )
       }
       if (

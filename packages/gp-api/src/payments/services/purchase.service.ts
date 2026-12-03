@@ -207,7 +207,7 @@ export class PurchaseService {
     }
 
     const productName = handler.getProductName
-      ? handler.getProductName(dto.metadata)
+      ? await handler.getProductName(mergedMetadata, amount)
       : this.getDefaultProductName(dto.type)
     const productDescription = handler.getProductDescription
       ? handler.getProductDescription(dto.metadata)
@@ -258,11 +258,7 @@ export class PurchaseService {
     }
 
     const session = await this.stripeService.createCustomCheckoutSession(
-      {
-        id: user.id,
-        email: user.email,
-        customerId: user.metaData?.customerId,
-      },
+      user,
       checkoutPayload,
     )
     // The webapp's review step reads this to know the amount is the
@@ -569,6 +565,8 @@ export class PurchaseService {
         return PaymentType.OUTREACH_PURCHASE
       case PurchaseType.POLL:
         return PaymentType.POLL
+      case PurchaseType.PLAN:
+        return PaymentType.PLAN
       default:
         throw new Error(`No payment type mapping for: ${purchaseType}`)
     }
