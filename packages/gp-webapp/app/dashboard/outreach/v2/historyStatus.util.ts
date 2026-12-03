@@ -238,9 +238,14 @@ export const getHistoryStatusLabel = (
   isServe = false,
 ): string | null => {
   if (row.status === 'draft') {
-    // Serve passes no membership: an office's email or text draft has no Pro
-    // or verification step, only its send.
-    if (isServe && (isEmailRow(row) || row.outreachType === 'text')) {
+    // Serve passes no membership: an office's email, text or poll draft has
+    // no Pro or verification step, only its send.
+    if (
+      isServe &&
+      (isEmailRow(row) ||
+        row.outreachType === 'text' ||
+        row.outreachType === 'poll')
+    ) {
       return DRAFT_LABELS.ready
     }
     return draftLabelFor(row, membership)

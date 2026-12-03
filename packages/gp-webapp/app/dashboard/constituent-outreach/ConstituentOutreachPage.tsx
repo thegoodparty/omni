@@ -170,8 +170,8 @@ const ConstituentOutreachContent = () => {
   // draft since the list loaded just refreshes the list. Not gated on the
   // flag: a draft only exists if the office was let in, and its Schedule
   // email button must not do nothing.
-  // Text, social and phone banking drafts reopen in their flows, which save
-  // them again as the official goes.
+  // Text, social, phone banking and poll drafts reopen in their flows, which
+  // save them again as the official goes.
   const [smsResumeDraft, setSmsResumeDraft] = useState<OutreachDetail | null>(
     null,
   )
@@ -179,6 +179,9 @@ const ConstituentOutreachContent = () => {
     useState<OutreachDetail | null>(null)
   const [phoneBankingResumeDraft, setPhoneBankingResumeDraft] =
     useState<OutreachDetail | null>(null)
+  const [pollResumeDraft, setPollResumeDraft] = useState<OutreachDetail | null>(
+    null,
+  )
   const resumeFlowDraft = async (row: HistoryRow) => {
     try {
       const detail = await fetchServeOutreachDetail(row.id)
@@ -189,6 +192,7 @@ const ConstituentOutreachContent = () => {
       seedOutreachDetail(detail)
       const text = detail.outreachType === 'text'
       const social = detail.outreachType === 'socialMedia'
+      const poll = detail.outreachType === 'poll'
       trackEvent(EVENTS.Outreach.Draft.Resumed, {
         ...outreachEventProps({
           channel: outreachChannel(detail.outreachType),
@@ -196,7 +200,13 @@ const ConstituentOutreachContent = () => {
           outreachCampaignId: detail.id,
           ...(detail.name ? { campaignName: detail.name } : {}),
         }),
-        channel: text ? 'sms' : social ? 'social' : 'phone-bank',
+        channel: text
+          ? 'sms'
+          : social
+            ? 'social'
+            : poll
+              ? 'poll'
+              : 'phone-bank',
         source: 'row',
       })
       if (text) {
@@ -207,6 +217,11 @@ const ConstituentOutreachContent = () => {
       if (social) {
         setSocialResumeDraft(detail)
         setSocialFlowOpen(true)
+        return
+      }
+      if (poll) {
+        setPollResumeDraft(detail)
+        setPollFlowOpen(true)
         return
       }
       setPhoneBankingResumeDraft(detail)
@@ -226,6 +241,11 @@ const ConstituentOutreachContent = () => {
     // A text draft only exists if the office was let into texting.
     if (row.outreachType === 'text') {
       if (smsMounted) await resumeFlowDraft(row)
+      return
+    }
+    // Likewise a poll draft and the polls flag.
+    if (row.outreachType === 'poll') {
+      if (pollsMounted) await resumeFlowDraft(row)
       return
     }
     // Door knocking's map page reads the draft and reopens it.
@@ -693,8 +713,15 @@ const ConstituentOutreachContent = () => {
       {pollsMounted && (
         <PollFlow
           open={pollFlowOpen}
-          onClose={() => setPollFlowOpen(false)}
+          onClose={() => {
+            setPollFlowOpen(false)
+            setPollResumeDraft(null)
+          }}
           onScheduled={refetchOutreaches}
+          savesDrafts
+          resumeDraft={pollResumeDraft}
+          onDraftSaved={refetchOutreaches}
+          source={pollResumeDraft ? 'draft' : 'outreach_page'}
         />
       )}
       <OutreachHistoryTable

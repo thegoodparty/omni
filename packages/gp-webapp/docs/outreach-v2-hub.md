@@ -143,6 +143,17 @@ step. The send (`useServeSmsSend`) waits for the draft's last save and a
 reopened draft's image, always uploads the image again, and names the draft
 as `sourceDraftOutreachId`; gp-api deletes it once the send is paid.
 
+**An elected official's poll saves the same way** (`PollFlow`'s
+`savesDrafts`, always on from `ConstituentOutreachPage`): `outreachType:
+'poll'` with `draftState.channel: 'poll'` on `/v1/outreach/serve/drafts`. It
+first saves leaving the question step, again leaving the schedule step, and
+on Exit with "Draft saved". The draft is named "<Topic> poll", or "Poll, Dec
+2" for "Write my own". Its pill reads Draft and its drawer CTA "Schedule
+poll"; it reopens on the step it was left at, selecting its saved list (or on
+the audience step when that list is gone), and a send day already past is
+cleared. Review waits for the last save, then creates the poll with
+`sourceDraftOutreachId`, which gp-api deletes once the poll is paid.
+
 **Door knocking drafts** (`nativeDoorKnocking`, `draftState.channel:
 'doorKnocking'`) save the same way from `CreateListFlow` (`savesDrafts`: Win
 Pro or Team, every Serve office; never a chat card's walk, a civic panel walk
