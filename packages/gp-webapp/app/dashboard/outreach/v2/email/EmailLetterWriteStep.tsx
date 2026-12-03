@@ -1335,7 +1335,9 @@ export const EmailLetterWriteStep = ({
               size="small"
               disabled={aiBusy}
               onClick={() => {
-                void runDraft(aiError.mode)
+                void runDraft(
+                  aiError.mode === 'auto' ? 'regenerate' : aiError.mode,
+                )
               }}
             >
               Try again

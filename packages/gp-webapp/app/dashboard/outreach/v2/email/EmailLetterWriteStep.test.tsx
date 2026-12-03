@@ -289,6 +289,24 @@ describe('EmailLetterWriteStep', () => {
     ).toBeInTheDocument()
   })
 
+  it('retries a failed first draft over what was typed since', async () => {
+    const user = userEvent.setup()
+    api.mock('POST /v1/outreach/email/draft', {
+      status: 502,
+      data: { message: 'nope' },
+    })
+    render(<Harness ownWords={false} />)
+    await screen.findByText(
+      "We couldn't draft your email. Try again, or write your own below.",
+    )
+    await user.type(screen.getByRole('textbox', { name: 'Subject' }), 'Hi')
+
+    api.mock('POST /v1/outreach/email/draft', { status: 200, data: AI_DRAFT })
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+
+    await waitFor(() => expect(latest.subject).toBe('Meet your neighbor'))
+  })
+
   it('saves a button from its dialog, needing both its words and a link, then removes it', async () => {
     const user = userEvent.setup()
     render(<Harness />)
