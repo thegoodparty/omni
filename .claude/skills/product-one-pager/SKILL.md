@@ -66,7 +66,7 @@ Always map fields **by name to ID at runtime**. IDs can change. The IDs below ar
 
 ## Step 3 — Anchor to a top-level metric
 
-Before filling Hypothesis or How we measure success, pin the feature to one of our three top-level metrics. Work backwards from it rather than inventing a bespoke success framing per feature:
+Before filling Hypothesis or How we measure success, pin the feature to one of the pirate (AARRR) metrics we measure, today Acquisition, Activation or Retention. That one metric is how the whole feature's success is judged. Work backwards from it rather than inventing a bespoke success framing per feature:
 
 - **Acquisition**: a new candidate or EO signs up and starts using the product.
 - **Activation**: the user comes back a second time, typically pulled back by an alert or trigger: a meeting briefing, a new community issue, weekly TODOs for their governance plan, etc.
@@ -86,7 +86,7 @@ Reproduce the template's markdown structure exactly, filling each section from t
 6. **Who it's for**: primary user/segment and when in their journey it matters (Carla for Serve, Dana Ortiz for Win).
 7. **Scope**: In scope by Phase 1/2/3 (map the brief's build sequence), plus Out of scope. Write each item as the capability being built and stop there. Do not commit a scope item to a platform, a device, or a specific UI affordance unless the user has decided it, even when the brief mentions one. Only write a phase that is actually committed. Do not pad the scope to three phases because the template has three. One phase is a complete answer, and later work that is real but not agreed belongs in Out of scope with a reason. Before writing a new status, chip, filter, feed entry, screen or page into scope, check whether something already in the product can carry it, and name what it lands in. Invent a new surface only when nothing existing fits, and say why. Check the same way before claiming a scope item needs building at all.
 8. **What it changes**: replaces/retires, pairs/overlaps, deprecations. When the feature moves or retires a route, or retires or renames a tracked event, add a "Links and tracking other teams depend on" subsection: a table of old route to new home, a rule that every old URL lands on the same thing (redirects keep IDs and UTM parameters), and a rule that marketing signs off on the change list before it ships. Add a Phase 1 scope line that makes this a gate on every phase, and end How we measure success with a line that none of the new events ship until marketing has reviewed the change list.
-9. **How we measure success**: state the top-level metric from Step 3 first, then the primary metric and leading/lagging indicators, framed as how they roll up to it. Follow with the events table, shaped by Step 4a. Name the full object, not the bare action: qualify the noun with the feature when the product area covers more than one feature (`Outreach - Phone Banking Call List Created`, not `Outreach - Call List Created`), and with the record it acts on when the action alone is ambiguous (`Voter Data - Contact Note Added`, not `Voter Data - Note Added`).
+9. **How we measure success**: this section measures the success of the whole feature, and that is always the top-level metric from Step 3. Open with it, by name, as the feature's measure of success. Everything after it supports that one metric: the primary metric and leading/lagging indicators, each framed as how it rolls up to it, then the events table, shaped by Step 4a, then the intent line and, where What it changes calls for it, the marketing-review line. Never close on a feature-specific measure of success that stands apart from the top-level metric. Name the full object, not the bare action: qualify the noun with the feature when the product area covers more than one feature (`Outreach - Phone Banking Call List Created`, not `Outreach - Call List Created`), and with the record it acts on when the action alone is ambiguous (`Voter Data - Contact Note Added`, not `Voter Data - Note Added`).
 10. **What not to claim**: compliance/legal cautions and framing to avoid. Carry over the brief's consent constraints (anything `[Internal only]` is not cleared for external use).
 
 Leave a field blank rather than fabricating. Honor GoodParty voice: plain US English, no em dashes, no emoji, sentence case.
@@ -100,7 +100,7 @@ writing the events table, and apply them as design rules. The one-pager does not
 fire or write metadata for anything; it proposes events in the shape those steps will accept.
 
 1. **`instrument-analytics-event`** (`.claude/skills/instrument-analytics-event/SKILL.md`),
-   steps 1 to 3. Apply all of them, in particular:
+   steps 1 to 3, plus the property conventions in steps 4 and 5. Apply all of them, in particular:
    - Every event names the dashboard question it answers. No question, no event.
    - A choice the user makes is a property on the `Created` or `Completed` event the flow
      already fires, never a new event per option. Prefer a property over a second event.
@@ -201,7 +201,7 @@ Return the ClickUp task URL, the local file path, and the pushed commit, plus a 
 12. **Titles are problems, not feature labels.** The card name and the body title both state the
     problem in the user's own terms (Step 6). The feature name still lives in the At a glance
     table's "Feature name (external)" row, which is the right place for it.
-13. **Root every hypothesis and success metric to a top-level metric.** Every feature's Hypothesis and How we measure success sections must name which of Acquisition, Activation, or Retention (see Step 3) the outcome serves, and work backwards from it. Don't leave the top-level metric implicit or invent a bespoke outcome that doesn't roll up to one of the three.
+13. **Root every hypothesis and success metric to a top-level metric.** Every feature's Hypothesis and How we measure success sections must name which pirate metric (Acquisition, Activation or Retention, see Step 3) the outcome serves, and work backwards from it. How we measure success opens with that metric as the measure of the whole feature. Don't leave the top-level metric implicit or invent a bespoke outcome that doesn't roll up to it.
 14. **Shape events with the analytics skills.** Every proposed event follows
     `instrument-analytics-event`, `event-metadata` and `triage-instrumentation-gaps` as
     Step 4a describes, so the build can take the table as written.
