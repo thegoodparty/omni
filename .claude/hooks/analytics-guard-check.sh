@@ -2,7 +2,7 @@
 # Runs the analytics governance guard (DATA-2432) while an agent edits code that sends
 # analytics events or a webapp page, so a broken OKR instrument or a dead event listing is
 # fixed before a diff exists, and a new page that fires nothing is pointed out while it is
-# being written. Same checker as the Analytics guard CI job.
+# being written. Same checker as the Analytics Intent CI check.
 #
 # Blocks (exit 2, report fed back to the agent) only on a real finding. A guard that
 # cannot run says so as context and never fails the edit: CI is the backstop.
@@ -61,7 +61,7 @@ else
   [ -f "$GUARD" ] || exit 0
   base="$(git -C "$REPO_ROOT" merge-base origin/main HEAD 2>/dev/null)"
   if [ -z "$base" ]; then
-    emit_context "The analytics guard could not run (no merge base with origin/main). The Analytics guard CI check will run on the PR."
+    emit_context "The analytics guard could not run (no merge base with origin/main). The Analytics Intent check will run on the PR."
     exit 0
   fi
   # `timeout` is GNU coreutils, not stock on macOS (only on PATH via a manual gnubin
@@ -109,7 +109,7 @@ $output"
     exit 0
     ;;
   *)
-    emit_context "The analytics guard could not run on this edit, so nothing was checked. The Analytics guard CI check will run on the PR.
+    emit_context "The analytics guard could not run on this edit, so nothing was checked. The Analytics Intent check will run on the PR.
 $output"
     exit 0
     ;;
