@@ -47,7 +47,10 @@ import {
   isEmailRow,
   type HistoryRow,
 } from 'app/dashboard/outreach/v2/historyStatus.util'
-import { duplicateName } from 'app/dashboard/outreach/v2/duplicateOutreach'
+import {
+  doorKnockingDuplicateHref,
+  duplicateName,
+} from 'app/dashboard/outreach/v2/duplicateOutreach'
 import {
   rowFooterActions,
   type DrawerAction,
@@ -57,6 +60,7 @@ import { getOutreachHistoryCopy } from 'app/dashboard/outreach/v2/outreachHistor
 import { useServeSmsFlag } from '@shared/experiments/serveSmsFlag'
 import { useServeSelfServePollsFlag } from '@shared/experiments/serveSelfServePollsFlag'
 import { useServeEmailOutreachFlag } from '@shared/experiments/serveEmailOutreachFlag'
+import { useEmailPhotoLetterEditorFlag } from '@shared/experiments/emailPhotoLetterEditorFlag'
 import { EmailFlow } from 'app/dashboard/outreach/v2/email/EmailFlow'
 import { editsInFlow } from 'app/dashboard/outreach/v2/email/emailFlow.util'
 import { SERVE_EMAIL_SURFACE } from 'app/dashboard/outreach/v2/email/emailSurface'
@@ -157,20 +161,49 @@ const ConstituentOutreachContent = () => {
   const { ready: emailFlagReady, enabled: emailFlagEnabled } =
     useServeEmailOutreachFlag()
   const emailMounted = emailFlagReady && emailFlagEnabled
+  // A letter draft reopens only where the letter editor is on.
+  const emailLetterFlag = useEmailPhotoLetterEditorFlag(true, false)
   // A saved email draft reopens in its own EmailFlow, keyed by id, since the
   // flow reads its draft once on mount.
   const [emailDraft, setEmailDraft] = useState<EmailDraft | null>(null)
+  // A send copied into a new draft, read once by its own EmailFlow.
+  const [emailCopy, setEmailCopy] = useState<EmailDraft | null>(null)
   const { errorSnackbar } = useSnackbar()
+  // A draft read before the letter flag resolves waits for it: deciding on
+  // `enabled` alone would refuse a letter draft the editor can open.
+  const [pendingEmailDraft, setPendingEmailDraft] = useState<EmailDraft | null>(
+    null,
+  )
+  useEffect(() => {
+    if (!pendingEmailDraft || !emailLetterFlag.ready) return
+    setPendingEmailDraft(null)
+    if (editsInFlow(pendingEmailDraft, emailLetterFlag.enabled)) {
+      setEmailDraft(pendingEmailDraft)
+      return
+    }
+    errorSnackbar("This draft can't be opened here yet.")
+  }, [
+    pendingEmailDraft,
+    emailLetterFlag.ready,
+    emailLetterFlag.enabled,
+    errorSnackbar,
+  ])
   // An email draft reopens in its own flow. A row that stopped being a
   // draft since the list loaded just refreshes the list. Not gated on the
   // flag: a draft only exists if the office was let in, and its Schedule
   // email button must not do nothing.
-  // Social and phone banking drafts reopen in their flows, which save them
-  // again as the official goes.
+  // Text, social, phone banking and poll drafts reopen in their flows, which
+  // save them again as the official goes.
+  const [smsResumeDraft, setSmsResumeDraft] = useState<OutreachDetail | null>(
+    null,
+  )
   const [socialResumeDraft, setSocialResumeDraft] =
     useState<OutreachDetail | null>(null)
   const [phoneBankingResumeDraft, setPhoneBankingResumeDraft] =
     useState<OutreachDetail | null>(null)
+  const [pollResumeDraft, setPollResumeDraft] = useState<OutreachDetail | null>(
+    null,
+  )
   const resumeFlowDraft = async (row: HistoryRow) => {
     try {
       const detail = await fetchServeOutreachDetail(row.id)
@@ -179,7 +212,9 @@ const ConstituentOutreachContent = () => {
         return
       }
       seedOutreachDetail(detail)
+      const text = detail.outreachType === 'text'
       const social = detail.outreachType === 'socialMedia'
+      const poll = detail.outreachType === 'poll'
       trackEvent(EVENTS.Outreach.Draft.Resumed, {
         ...outreachEventProps({
           channel: outreachChannel(detail.outreachType),
@@ -187,12 +222,28 @@ const ConstituentOutreachContent = () => {
           outreachCampaignId: detail.id,
           ...(detail.name ? { campaignName: detail.name } : {}),
         }),
-        channel: social ? 'social' : 'phone-bank',
+        channel: text
+          ? 'sms'
+          : social
+            ? 'social'
+            : poll
+              ? 'poll'
+              : 'phone-bank',
         source: 'row',
       })
+      if (text) {
+        setSmsResumeDraft(detail)
+        setSmsFlowOpen(true)
+        return
+      }
       if (social) {
         setSocialResumeDraft(detail)
         setSocialFlowOpen(true)
+        return
+      }
+      if (poll) {
+        setPollResumeDraft(detail)
+        setPollFlowOpen(true)
         return
       }
       setPhoneBankingResumeDraft(detail)
@@ -209,6 +260,16 @@ const ConstituentOutreachContent = () => {
       await resumeFlowDraft(row)
       return
     }
+    // A text draft only exists if the office was let into texting.
+    if (row.outreachType === 'text') {
+      if (smsMounted) await resumeFlowDraft(row)
+      return
+    }
+    // Likewise a poll draft and the polls flag.
+    if (row.outreachType === 'poll') {
+      if (pollsMounted) await resumeFlowDraft(row)
+      return
+    }
     // Door knocking's map page reads the draft and reopens it.
     if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) {
       trackDoorKnockingDraftResumed(row, true)
@@ -220,12 +281,8 @@ const ConstituentOutreachContent = () => {
       const { data } = await clientRequest('GET /v1/outreach/serve/email/:id', {
         id: String(row.id),
       })
-      if (data.status === 'draft' && editsInFlow(data)) {
-        setEmailDraft(data)
-        return
-      }
       if (data.status === 'draft') {
-        errorSnackbar("This draft can't be opened here yet.")
+        setPendingEmailDraft(data)
         return
       }
       void refetchOutreaches()
@@ -398,6 +455,15 @@ const ConstituentOutreachContent = () => {
   const [duplicateText, setDuplicateText] = useState<OutreachDetail | null>(
     null,
   )
+  const [duplicateSocial, setDuplicateSocial] = useState<OutreachDetail | null>(
+    null,
+  )
+  const [duplicatePoll, setDuplicatePoll] = useState<{
+    message: string
+    question?: string
+    imageUrl?: string
+    listId?: number
+  } | null>(null)
   const [duplicatePhoneBanking, setDuplicatePhoneBanking] = useState<{
     name: string
     script: string
@@ -407,18 +473,60 @@ const ConstituentOutreachContent = () => {
   // would open the flow twice.
   const openingDuplicateRef = useRef(false)
   const canDuplicate = (row: HistoryRow) =>
+    (row.outreachType === OUTREACH_TYPES.socialMedia &&
+      row.status !== 'draft') ||
     row.outreachType === OUTREACH_TYPES.nativePhoneBanking ||
-    (smsMounted && row.outreachType === OUTREACH_TYPES.text)
+    (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking &&
+      row.status !== 'draft') ||
+    (smsMounted && row.outreachType === OUTREACH_TYPES.text) ||
+    (pollsMounted && row.outreachType === 'poll' && row.status !== 'draft') ||
+    (emailMounted && isEmailRow(row))
   const handleDuplicate = (row: HistoryRow) => {
     if (!canDuplicate(row) || openingDuplicateRef.current) return
+    // The map is its own page, which reads the campaign to copy by id.
+    if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) {
+      showDetails(null)
+      router.push(doorKnockingDuplicateHref(row.id))
+      return
+    }
     openingDuplicateRef.current = true
     showDetails(null)
     const failed = () => {
       openingDuplicateRef.current = false
       errorSnackbar("Couldn't duplicate this outreach. Please try again.")
     }
+    if (isEmailRow(row)) {
+      clientRequest('GET /v1/outreach/serve/email/:id', {
+        id: String(row.id),
+      }).then(({ data }) => {
+        openingDuplicateRef.current = false
+        if (!editsInFlow(data, emailLetterFlag.enabled)) {
+          errorSnackbar("This email can't be copied here yet.")
+          return
+        }
+        setEmailCopy(data)
+      }, failed)
+      return
+    }
     fetchServeOutreachDetail(row.id).then((detail) => {
       seedOutreachDetail(detail)
+      if (row.outreachType === OUTREACH_TYPES.socialMedia) {
+        openingDuplicateRef.current = false
+        setDuplicateSocial(detail)
+        setSocialFlowOpen(true)
+        return
+      }
+      if (row.outreachType === 'poll') {
+        openingDuplicateRef.current = false
+        setDuplicatePoll({
+          message: detail.message ?? '',
+          question: detail.script ?? undefined,
+          imageUrl: detail.imageUrl ?? undefined,
+          listId: detail.voterFileFilterId ?? undefined,
+        })
+        setPollFlowOpen(true)
+        return
+      }
       if (row.outreachType === OUTREACH_TYPES.text) {
         openingDuplicateRef.current = false
         // A Serve text keeps its composed send on `message`; `script` is
@@ -533,14 +641,22 @@ const ConstituentOutreachContent = () => {
           setSocialFlowOpen(false)
           setSocialPrefill(null)
           setSocialResumeDraft(null)
+          setDuplicateSocial(null)
         }}
         onSaved={handleSocialSaved}
         savesDrafts
         resumeDraft={socialResumeDraft}
+        duplicateOf={duplicateSocial}
         onDraftSaved={refetchOutreaches}
         surface={SERVE_SOCIAL_SURFACE}
         prefill={socialPrefill ?? undefined}
-        source={socialResumeDraft ? 'draft' : 'outreach_page'}
+        source={
+          duplicateSocial
+            ? 'duplicate'
+            : socialResumeDraft
+              ? 'draft'
+              : 'outreach_page'
+        }
       />
       <PhoneBankingFlow
         open={phoneBankingFlowOpen}
@@ -579,12 +695,21 @@ const ConstituentOutreachContent = () => {
           open={smsFlowOpen}
           onClose={() => {
             setSmsFlowOpen(false)
+            setSmsResumeDraft(null)
             setDuplicateText(null)
           }}
           onScheduled={refetchOutreaches}
+          resumeDraft={smsResumeDraft}
+          onDraftSaved={refetchOutreaches}
           surface={SERVE_SMS_SURFACE}
           duplicateOf={duplicateText}
-          source={duplicateText ? 'duplicate' : 'outreach_page'}
+          source={
+            smsResumeDraft
+              ? 'draft'
+              : duplicateText
+                ? 'duplicate'
+                : 'outreach_page'
+          }
         />
       )}
       {emailMounted && (
@@ -595,6 +720,18 @@ const ConstituentOutreachContent = () => {
             void refetchOutreaches()
           }}
           surface={SERVE_EMAIL_SURFACE}
+        />
+      )}
+      {emailCopy && (
+        <EmailFlow
+          key={`copy-${emailCopy.id}`}
+          open
+          onClose={() => {
+            setEmailCopy(null)
+            void refetchOutreaches()
+          }}
+          surface={SERVE_EMAIL_SURFACE}
+          duplicateOf={emailCopy}
         />
       )}
       {emailDraft && (
@@ -612,8 +749,23 @@ const ConstituentOutreachContent = () => {
       {pollsMounted && (
         <PollFlow
           open={pollFlowOpen}
-          onClose={() => setPollFlowOpen(false)}
+          onClose={() => {
+            setPollFlowOpen(false)
+            setPollResumeDraft(null)
+            setDuplicatePoll(null)
+          }}
           onScheduled={refetchOutreaches}
+          savesDrafts
+          resumeDraft={pollResumeDraft}
+          duplicateOf={duplicatePoll}
+          onDraftSaved={refetchOutreaches}
+          source={
+            pollResumeDraft
+              ? 'draft'
+              : duplicatePoll
+                ? 'duplicate'
+                : 'outreach_page'
+          }
         />
       )}
       <OutreachHistoryTable

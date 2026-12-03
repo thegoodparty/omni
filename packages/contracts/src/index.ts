@@ -1284,6 +1284,7 @@ export {
   EMAIL_CLASSIC_THEMES,
   EMAIL_LAYOUTS,
   EMAIL_LETTER_THEMES,
+  EMAIL_POSTAL_ADDRESS,
   EMAIL_THEMES,
   EmailLayoutKeySchema,
   EmailThemeKeySchema,

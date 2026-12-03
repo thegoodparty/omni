@@ -555,6 +555,26 @@
     color: var(--ink-3);
     margin-top: 8px;
   }
+  .stagepanel {
+    margin-top: 14px;
+  }
+  .stagepanel .lbl {
+    margin: 0 0 8px;
+  }
+  .qnote {
+    margin-top: 10px;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+  .qnote summary {
+    cursor: pointer;
+  }
+  .qnote p {
+    margin: 6px 0 0;
+  }
+  .stagepanel .surfaces {
+    margin: 0 0 12px;
+  }
   .qintro {
     font-size: 13px;
     color: var(--ink-2);
@@ -815,6 +835,7 @@
     var EVENTS = DATA.events,
       QUESTIONS = DATA.questions,
       AREAS = DATA.areas,
+      STAGES = DATA.stages || [],
       WEEKS = DATA.series_weeks || []
     // The shared card reads the catalog as {event_type: card}.
     DATA.event_cards = {}
@@ -1260,6 +1281,7 @@
       statuses: [],
       okrs: [],
       question: null,
+      stage: null,
       open: {},
       sections: {},
       dd: null,
@@ -1403,6 +1425,95 @@
       )
     }
 
+    // Shared events belong to both products, so picking Win or Serve keeps them.
+    function productOk(p) {
+      if (!state.products.length || state.products.indexOf(p) >= 0) return true
+      return (
+        p === 'shared' &&
+        (state.products.indexOf('win') >= 0 ||
+          state.products.indexOf('serve') >= 0)
+      )
+    }
+
+    function stageOf(key) {
+      return STAGES.filter(function (s) {
+        return s.key === key
+      })[0]
+    }
+    function stageEvents(key) {
+      return EVENTS.filter(function (e) {
+        return (e.stages || []).indexOf(key) >= 0 && productOk(e._p)
+      })
+    }
+    function stageAreas(key) {
+      var by = {}
+      stageEvents(key).forEach(function (e) {
+        var a = (by[e.area] = by[e.area] || {
+          name: e.area,
+          total: 0,
+          counts: {},
+        })
+        a.total++
+        a.counts[e.status] = (a.counts[e.status] || 0) + 1
+      })
+      return Object.keys(by)
+        .map(function (k) {
+          return by[k]
+        })
+        .sort(function (x, y) {
+          return y.total - x.total || (x.name < y.name ? -1 : 1)
+        })
+    }
+    function stageCard(s) {
+      var n = stageEvents(s.key).length,
+        na = stageAreas(s.key).length
+      return (
+        '<button class="areacard" aria-pressed="' +
+        (state.stage === s.key) +
+        '" data-stage="' +
+        esc(s.key) +
+        '">' +
+        '<span class="top"><span class="nm">' +
+        esc(s.label) +
+        '</span><span class="tot">' +
+        n +
+        '</span></span>' +
+        '<span class="dots">' +
+        (na ? na + (na === 1 ? ' area' : ' areas') : 'nothing here yet') +
+        '</span></button>'
+      )
+    }
+    function stagePanel(s) {
+      var areas = stageAreas(s.key)
+      var heads = (s.headline || [])
+        .map(function (n) {
+          return (
+            '<div class="surf"><span class="mark m-live">★</span><span>' +
+            esc(n) +
+            '</span></div>'
+          )
+        })
+        .join('')
+      return (
+        '<div class="stagepanel"><p class="qintro">' +
+        esc(s.intro) +
+        '</p>' +
+        (heads
+          ? '<div class="surfaces"><div class="lbl">Headline events, listed first below</div>' +
+            heads +
+            '</div>'
+          : '') +
+        (areas.length
+          ? '<div class="lbl">Product areas in ' +
+            esc(s.label) +
+            '</div><div class="areagrid">' +
+            areas.map(areaCard).join('') +
+            '</div>'
+          : '') +
+        '</div>'
+      )
+    }
+
     function questionCard(q) {
       var cov = COVERAGE[q.coverage] || COVERAGE.uncovered,
         sel = state.question === q.id
@@ -1455,7 +1566,13 @@
             esc(q.answer_label || 'this') +
             ' \u2197</a>'
           : '') +
-        (q.caveats ? caveatBlock(q) : '') +
+        (q.caveats
+          ? '<details class="qnote"><summary>How to count this</summary>' +
+            (q.headline ? '<p>' + esc(q.headline) + '</p>' : '') +
+            '<p>' +
+            esc(q.caveats) +
+            '</p></details>'
+          : '') +
         (surfaces
           ? '<div class="surfaces"><div class="lbl">Where this happens</div>' +
             surfaces +
@@ -1877,8 +1994,9 @@
     function narrow(list) {
       return list.filter(function (e) {
         if (state.area && e.area !== state.area) return false
-        if (state.products.length && state.products.indexOf(e._p) < 0)
+        if (state.stage && (e.stages || []).indexOf(state.stage) < 0)
           return false
+        if (!productOk(e._p)) return false
         if (state.origins.length && state.origins.indexOf(e._fires) < 0)
           return false
         if (
@@ -1994,7 +2112,9 @@
           return f.building
         }).length
         fresh.innerHTML =
-          surf.length - listed - pending +
+          surf.length -
+          listed -
+          pending +
           ' flows and pages drawn · ' +
           listed +
           ' areas with events only · ' +
@@ -2020,6 +2140,10 @@
       var counts = {}
       EVENTS.forEach(function (e) {
         counts[e._p] = (counts[e._p] || 0) + 1
+        if (e._p === 'shared') {
+          counts.win = (counts.win || 0) + 1
+          counts.serve = (counts.serve || 0) + 1
+        }
       })
       var prow = document.getElementById('prodrow')
       prow.innerHTML =
@@ -2116,25 +2240,18 @@
           // On the map the tree is the answer, so the cards start folded above it.
           !MAP,
         )
-        var qs = state.products.length
-          ? QUESTIONS.filter(function (q) {
-              return state.products.indexOf(q.product) >= 0
-            })
-          : QUESTIONS
-        var broken = qs.filter(function (q) {
-          return q.coverage !== 'covered'
-        }).length
+        // The journey dashboard's stages. Picking one shows its questions here and narrows
+        // the events below to it, headline events first.
+        var activeS = state.stage ? stageOf(state.stage) : null
         out += section(
-          'questions',
-          'By business question',
-          qs.length,
-          '<span class="badge b-mute">' +
-            broken +
-            ' not fully answerable</span>',
-          '<p class="qintro">What people have asked to be able to answer. Each one shows what we can measure ' +
-            'today and what is missing.</p>' +
-            qs.map(questionCard).join(''),
-          false,
+          'stages',
+          'By journey stage',
+          STAGES.length,
+          '',
+          '<div class="areagrid">' +
+            STAGES.map(stageCard).join('') +
+            '</div>' +
+            (activeS ? stagePanel(activeS) : ''),
         )
       }
 
@@ -2172,6 +2289,24 @@
             })
           : EVENTS
       var shown = narrow(base)
+      var stageNow = state.stage ? stageOf(state.stage) : null
+      if (stageNow && !state.sortKey) {
+        var heads = stageNow.headline || []
+        shown = shown
+          .map(function (e, i) {
+            return [e, i]
+          })
+          .sort(function (a, b) {
+            var ha = heads.indexOf(a[0].display_name),
+              hb = heads.indexOf(b[0].display_name)
+            ha = ha < 0 ? 1e6 : ha
+            hb = hb < 0 ? 1e6 : hb
+            return ha - hb || a[1] - b[1]
+          })
+          .map(function (p) {
+            return p[0]
+          })
+      }
 
       var areaOpts =
         '<select class="pill" id="areasel"><option value="">All areas</option>' +
@@ -2268,6 +2403,9 @@
         (activeQ
           ? '<button class="linkbtn" id="clearq2">clear question</button>'
           : '') +
+        (stageNow
+          ? '<button class="linkbtn" id="clears">clear stage</button>'
+          : '') +
         '</span>'
 
       if (MAP) {
@@ -2329,9 +2467,11 @@
           'events',
           activeQ
             ? 'Events answering this question'
-            : searching
-              ? 'Events'
-              : 'All events',
+            : stageNow
+              ? 'Events in ' + stageNow.label
+              : searching
+                ? 'Events'
+                : 'All events',
           shown.length,
           aside,
           eventTable(shown),
@@ -2360,6 +2500,7 @@
         state.statuses.length ||
         state.okrs.length ||
         state.question ||
+        state.stage ||
         state.addedAfter ||
         state.minVolume
       )
@@ -2401,7 +2542,7 @@
         return // let <details> toggle itself; no re-render, so the menu stays put
       }
       var t = ev.target.closest(
-        '[data-sec],[data-area],[data-prod],[data-fires],[data-status],[data-okr],[data-qsel],[data-ev],[data-clear],[data-sort],#clearf,#clearq,#clearq2',
+        '[data-sec],[data-area],[data-stage],[data-prod],[data-fires],[data-status],[data-okr],[data-qsel],[data-ev],[data-clear],[data-sort],#clearf,#clearq,#clearq2,#clears',
       )
       if (!t) return
       ev.preventDefault()
@@ -2415,14 +2556,18 @@
         state.statuses = []
         state.okrs = []
         state.question = null
+        state.stage = null
         state.addedAfter = ''
         state.minVolume = ''
       } else if (t.id === 'clearq2') state.question = null
+      else if (t.id === 'clears') state.stage = null
       else if (t.dataset.sec) {
         var k = t.dataset.sec
         state.sections[k] = t.getAttribute('aria-expanded') !== 'true'
       } else if (t.dataset.area)
         state.area = state.area === t.dataset.area ? null : t.dataset.area
+      else if (t.dataset.stage)
+        state.stage = state.stage === t.dataset.stage ? null : t.dataset.stage
       else if (t.dataset.prod) toggleIn(state.products, t.dataset.prod)
       else if (t.dataset.fires) toggleIn(state.origins, t.dataset.fires)
       else if (t.dataset.status) toggleIn(state.statuses, t.dataset.status)

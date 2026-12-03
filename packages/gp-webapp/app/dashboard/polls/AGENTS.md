@@ -6,7 +6,7 @@ Custom polling. Campaigns commission AI-assisted polls of their district, pay (S
 
 | File | Role |
 |------|------|
-| `page.tsx` | Polls list — `PollsPage` + `PollsTable` |
+| `page.tsx` | Polls list — `PollsPage` + `PollsTable`. An unpaid poll draft (`status: 'draft'`) is left off; it resumes from the Serve outreach history |
 | `create/` | Multi-step poll creation flow |
 | `results/[outreachId]/` | Results page for a self-serve poll (an outreach row, not a legacy `Poll`). The UI lives in `outreach/v2/poll/results/`; Gather more feedback in `outreach/v2/poll/gather/`. Polls-list rows for outreach polls link here |
 | `[id]/` | Poll detail + extension flows (`expand/`, `expand-payment/`, `expand-payment-success/`, `expand-review/`, `issue/`) |

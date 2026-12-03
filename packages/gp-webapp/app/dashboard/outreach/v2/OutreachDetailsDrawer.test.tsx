@@ -1175,6 +1175,31 @@ describe('OutreachDetailsDrawer — assignees (ENG-11056 / ENG-11059)', () => {
     expect(await screen.findByText('4 platforms')).toBeInTheDocument()
   })
 
+  it("names a Serve post's purpose in Serve's words", async () => {
+    render(
+      <OutreachDetailsDrawer
+        row={{ ...inProgressRow, outreachType: 'socialMedia', status: 'paid' }}
+        onOpenChange={vi.fn()}
+        isServe
+        detailFetcher={async () => ({
+          ...baseDetail,
+          outreachType: 'socialMedia',
+          status: 'paid',
+          social: {
+            purpose: 'community_input',
+            draftMessage: 'What should we fix first?',
+            assets: [],
+          },
+        })}
+      />,
+    )
+
+    expect(
+      await screen.findByText('Ask for community input'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Social post')).not.toBeInTheDocument()
+  })
+
   // Team accounts are a Win feature — the roles being assigned are campaign
   // roles — so an elected official is offered no assignment at all rather
   // than one labelled in Win's vocabulary.

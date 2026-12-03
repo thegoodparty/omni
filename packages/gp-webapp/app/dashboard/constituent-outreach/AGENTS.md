@@ -73,8 +73,21 @@ byte-identical when they're omitted):
   `PATCH /v1/outreach/:id/archive` is already `organizationSlug`-scoped.
 - **The row menu is Win's** (`rowActions` + the drawer's `initialAction`
   and `onDuplicate`, `outreach/AGENTS.md` § Duplicate and the row menu),
-  wired here with Serve's detail route. Duplicate covers phone banking, and
-  texts only while the SMS flow is mounted; robocall is not a Serve channel.
+  wired here with Serve's detail route. Duplicate covers social posts,
+  phone banking,
+  texts only while the SMS flow is mounted, and emails only while the email
+  flow is: an email copy reads `GET /v1/outreach/serve/email/:id` and mounts
+  its own `EmailFlow` with `duplicateOf`, refusing with a snackbar, as the
+  draft resume does, a `photo_letter` send while Serve's letter editor flag
+  is off. Door knocking copies on its own page, as on Win. A sent poll (while
+  `serve-self-serve-polls` mounts `PollFlow`) copies through `PollFlow`'s
+  `duplicateOf`: its text, image and list, opening on the audience step under
+  the `custom` topic. The question comes from the row's `script`; a poll sent
+  before gp-api stored it there has its question cut out of `message`
+  (`pollQuestionFromMessage`) only when the intro matches the official's
+  current name and office, and opens empty otherwise. There
+  is no "Duplicate -" name: gp-api names a poll from its topic. A poll draft
+  offers none. Robocall is not a Serve channel.
   Footer actions read `getHistoryStatusLabel(row, null, true)`, and a draft's
   way forward goes through `resumeDraftRow`, as the drawer's does.
 

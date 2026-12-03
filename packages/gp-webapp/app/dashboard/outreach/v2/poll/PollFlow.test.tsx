@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, screen, waitFor } from '@testing-library/react'
 import type { Editor } from '@tiptap/react'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
 import { api, mswServer } from 'helpers/test-utils/api-mocking'
+import type { OutreachDetail } from '@goodparty_org/contracts'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
+import { composePollMessage } from './pollCompose.util'
 import { PollFlow } from './PollFlow'
 
 // No test here is about hover, and the pointer move user-event makes before
@@ -374,6 +376,41 @@ describe('PollFlow', () => {
     })
   })
 
+  it('copies a sent poll onto its list with its question, drafting nothing', async () => {
+    render(
+      <PollFlow
+        open
+        onClose={vi.fn()}
+        onScheduled={vi.fn().mockResolvedValue(undefined)}
+        source="duplicate"
+        duplicateOf={{
+          message: composePollMessage(
+            'Should Main St. be repaved?',
+            'Jane Q. Doe',
+            'Mayor of Washington, D.C.',
+          ),
+          question: 'Should Main St. be repaved?',
+          listId: 41,
+        }}
+      />,
+    )
+
+    await user.click(
+      await screen.findByRole('button', { name: /^Continue \(1,200\)$/ }),
+    )
+    await screen.findByRole('textbox', { name: 'Poll question' })
+    expect(questionText()).toBe('Should Main St. be repaved?')
+    await throughQuestion()
+
+    await waitFor(() => expect(createBodies).toHaveLength(1))
+    expect(createBodies[0]).toMatchObject({
+      topic: 'custom',
+      question: 'Should Main St. be repaved?',
+      audience: { kind: 'list', voterFileFilterId: 41 },
+    })
+    expect(draftBodies).toHaveLength(0)
+  })
+
   it('writes a fresh poll after the flow is closed and reopened', async () => {
     const onScheduled = vi.fn().mockResolvedValue(undefined)
     const { rerender } = render(
@@ -452,6 +489,297 @@ describe('PollFlow', () => {
 
     await waitFor(() => expect(createBodies).toHaveLength(2))
     expect(maxInFlight).toBe(1)
+  })
+
+  describe('drafts', () => {
+    const draftRow = (
+      overrides: Partial<OutreachDetail> = {},
+    ): OutreachDetail =>
+      ({
+        id: 55,
+        createdAt: new Date('2026-08-28T00:00:00Z'),
+        updatedAt: new Date('2026-08-28T00:00:00Z'),
+        campaignId: null,
+        outreachType: 'poll',
+        projectId: null,
+        name: 'Public safety poll',
+        status: 'draft',
+        error: null,
+        audienceRequest: null,
+        script: 'Do you feel safe walking at night?',
+        message: null,
+        date: null,
+        imageUrl: null,
+        voterFileFilterId: null,
+        doorKnockingRouteId: null,
+        phoneListId: null,
+        identityId: null,
+        didState: null,
+        didNpaSubset: [],
+        title: null,
+        textCount: null,
+        billableTextCount: null,
+        campaignPlanDueDate: null,
+        organizationSlug: 'eo-jane-doe',
+        archivedAt: null,
+        draftState: {
+          channel: 'poll',
+          step: 'schedule',
+          topic: 'public_safety',
+          tone: 'Neutral',
+          drafted: true,
+          question: 'Do you feel safe walking at night?',
+          audience: { kind: 'sample', size: 2767 },
+          scheduledLocalDate: '2026-09-04',
+        },
+        ...overrides,
+      }) as OutreachDetail
+
+    const draftCreates: Record<string, unknown>[] = []
+    const draftUpdates: Record<string, unknown>[] = []
+    beforeEach(() => {
+      draftCreates.length = 0
+      draftUpdates.length = 0
+      api.mock('POST /v1/outreach/serve/drafts', ({ body }) => {
+        draftCreates.push(body as unknown as Record<string, unknown>)
+        return { status: 200, data: draftRow() }
+      })
+      api.mock('PUT /v1/outreach/serve/drafts/:id', ({ body }) => {
+        draftUpdates.push(body as unknown as Record<string, unknown>)
+        return { status: 200, data: draftRow() }
+      })
+    })
+
+    const openDraftingFlow = (
+      props: Partial<Parameters<typeof PollFlow>[0]> = {},
+    ) => {
+      const onClose = vi.fn()
+      const onDraftSaved = vi.fn()
+      render(
+        <PollFlow
+          open
+          onClose={onClose}
+          onScheduled={vi.fn().mockResolvedValue(undefined)}
+          onDraftSaved={onDraftSaved}
+          savesDrafts
+          {...props}
+        />,
+      )
+      return { onClose, onDraftSaved }
+    }
+
+    it('saves from the question step on and links the draft to the poll', async () => {
+      openDraftingFlow()
+      await pickTopic('Public safety')
+      await user.click(
+        await screen.findByRole('button', { name: /^Continue \(2,767\)$/ }),
+      )
+      expect(draftCreates).toHaveLength(0)
+      await throughQuestion()
+
+      await waitFor(() => expect(createBodies).toHaveLength(1))
+      expect(draftCreates[0]).toMatchObject({
+        outreachType: 'poll',
+        name: 'Public safety poll',
+        draftState: {
+          channel: 'poll',
+          step: 'schedule',
+          topic: 'public_safety',
+          question: 'How safe do you feel in your neighborhood?',
+          audience: { kind: 'sample', size: 2767 },
+        },
+      })
+      expect(draftUpdates[0]).toMatchObject({
+        draftState: { scheduledLocalDate: '2026-09-04' },
+      })
+      expect(createBodies[0]).toMatchObject({ sourceDraftOutreachId: 55 })
+    })
+
+    it('keeps the draft on Exit', async () => {
+      const { onClose, onDraftSaved } = openDraftingFlow()
+      await pickTopic('Public safety')
+      await user.click(
+        await screen.findByRole('button', { name: /^Continue \(2,767\)$/ }),
+      )
+      await screen.findByRole('textbox', { name: 'Poll question' })
+      await waitFor(() => expect(questionText()).not.toBe(''))
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled())
+      expect(draftCreates[0]).toMatchObject({
+        draftState: { step: 'question' },
+      })
+      expect(onDraftSaved).toHaveBeenCalled()
+      expect(screen.queryByText('Discard changes?')).not.toBeInTheDocument()
+    })
+
+    it('saves nothing on Exit before the question step', async () => {
+      const { onClose } = openDraftingFlow()
+      await pickTopic('Public safety')
+      await screen.findByRole('button', { name: /^Continue \(2,767\)$/ })
+      // The question drafts in the background while the audience shows.
+      await waitFor(() => expect(draftBodies).toHaveLength(1))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      expect(await screen.findByText('Discard changes?')).toBeInTheDocument()
+      expect(draftCreates).toHaveLength(0)
+      expect(onClose).not.toHaveBeenCalled()
+    })
+
+    it("keeps a reopened draft's send at the fixed hour", async () => {
+      openDraftingFlow({ resumeDraft: draftRow() })
+      await screen.findByRole('button', {
+        name: /^Friday, September 4(?!\d)/,
+      })
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(draftUpdates).toHaveLength(1))
+      const planned = new Date(draftUpdates[0]?.plannedSendAt as string)
+      expect(planned.getHours()).toBe(11)
+      expect(planned.getDate()).toBe(4)
+    })
+
+    it('asks again for a saved day that is now too soon to send', async () => {
+      openDraftingFlow({
+        resumeDraft: draftRow({
+          draftState: {
+            channel: 'poll',
+            step: 'schedule',
+            topic: 'public_safety',
+            tone: 'Neutral',
+            drafted: true,
+            question: 'Do you feel safe walking at night?',
+            audience: { kind: 'sample', size: 2767 },
+            scheduledLocalDate: '2026-09-03',
+          },
+        }),
+      })
+      await screen.findByRole('button', { name: /Exit/ })
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(draftUpdates).toHaveLength(1))
+      expect(draftUpdates[0]?.plannedSendAt).toBeUndefined()
+      expect(
+        (draftUpdates[0]?.draftState as Record<string, unknown>)
+          .scheduledLocalDate,
+      ).toBeUndefined()
+    })
+
+    it('names a write-my-own draft with the day it was started', async () => {
+      openDraftingFlow()
+      await pickTopic('Write my own')
+      await user.click(
+        await screen.findByRole('button', { name: /^Continue \(2,767\)$/ }),
+      )
+      await screen.findByRole('textbox', { name: 'Poll question' })
+      typeQuestion('Should the city add more bike lanes downtown?')
+      await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+      await waitFor(() => expect(draftCreates).toHaveLength(1))
+      expect(draftCreates[0]).toMatchObject({ name: 'Poll, Sep 1' })
+    })
+
+    it('reopens a draft where it was left and finishes it', async () => {
+      openDraftingFlow({ resumeDraft: draftRow() })
+
+      expect(
+        await screen.findByRole('button', {
+          name: /^Friday, September 4(?!\d)/,
+        }),
+      ).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      await waitFor(() => expect(createBodies).toHaveLength(1))
+      expect(createBodies[0]).toMatchObject({
+        topic: 'public_safety',
+        question: 'Do you feel safe walking at night?',
+        audience: { kind: 'sample', size: 2767 },
+        scheduledLocalDate: '2026-09-04',
+        sourceDraftOutreachId: 55,
+      })
+      expect(draftCreates).toHaveLength(0)
+    })
+
+    it('waits for a reopened list draft to find its list before review', async () => {
+      let releaseLists: () => void = () => undefined
+      const listsReady = new Promise<void>((resolve) => {
+        releaseLists = resolve
+      })
+      mswServer.use(
+        http.get('*/v1/voters/voter-file/filters', async () => {
+          await listsReady
+          await delay(10)
+          return HttpResponse.json([{ id: 41, name: 'Northside residents' }])
+        }),
+      )
+      openDraftingFlow({
+        resumeDraft: draftRow({
+          voterFileFilterId: 41,
+          draftState: {
+            channel: 'poll',
+            step: 'schedule',
+            topic: 'housing',
+            tone: 'Neutral',
+            drafted: false,
+            question: 'Is housing affordable where you live?',
+            audience: { kind: 'list', voterFileFilterId: 41 },
+            scheduledLocalDate: '2026-09-04',
+          },
+        }),
+      })
+
+      await screen.findByRole('button', {
+        name: /^Friday, September 4(?!\d)/,
+      })
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+      releaseLists()
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Continue' }),
+        ).not.toBeDisabled(),
+      )
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      await waitFor(() => expect(createBodies).toHaveLength(1))
+      expect(createBodies[0]).toMatchObject({
+        audience: { kind: 'list', voterFileFilterId: 41 },
+        sourceDraftOutreachId: 55,
+      })
+    })
+
+    it("selects a reopened draft's saved list", async () => {
+      openDraftingFlow({
+        resumeDraft: draftRow({
+          voterFileFilterId: 41,
+          draftState: {
+            channel: 'poll',
+            step: 'question',
+            topic: 'housing',
+            tone: 'Neutral',
+            drafted: false,
+            question: 'Is housing affordable where you live?',
+            audience: { kind: 'list', voterFileFilterId: 41 },
+          },
+        }),
+      })
+
+      await screen.findByRole('textbox', { name: 'Poll question' })
+      expect(questionText()).toBe('Is housing affordable where you live?')
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      await user.click(
+        await screen.findByRole('button', {
+          name: /^Friday, September 4(?!\d)/,
+        }),
+      )
+      await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+      await waitFor(() => expect(createBodies).toHaveLength(1))
+      expect(createBodies[0]).toMatchObject({
+        audience: { kind: 'list', voterFileFilterId: 41 },
+      })
+      expect(draftUpdates.at(-1)).toMatchObject({ voterFileFilterId: 41 })
+    })
   })
 
   describe('analytics', () => {

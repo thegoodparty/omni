@@ -9,7 +9,7 @@ export const SCORING_MODEL = 'claude-opus-4-7'
 // The judge seeds every campaign_assistant case with this race, so drafts name
 // it on purpose. The second read sees no fixture note and read it as a real
 // town until told. caseScout.prompts.test.ts pins it to the seed's note.
-export const TEST_ACCOUNT_TOWN = 'Judge City, WA'
+export const TEST_ACCOUNT_TOWN = 'Cheyenne, WY'
 
 type ScoutedAssistant = {
   name: string
