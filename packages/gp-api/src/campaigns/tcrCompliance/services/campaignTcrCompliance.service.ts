@@ -445,12 +445,15 @@ export class CampaignTcrComplianceService extends createPrismaBase(
             where: { id: record.id },
           })
           if (current?.status === TcrComplianceStatus.submitted) {
-            await this.submitUsecaseIfVerified(current)
+            await this.submitUsecaseIfVerified(current, () =>
+              failedRecordIds.add(record.id),
+            )
           }
         } catch (err) {
-          if (isPeerlyApiError(err)) {
-            failedRecordIds.add(record.id)
-          }
+          // Counting happens where the demoted call fails, not here: an
+          // /approve or /finalize failure already pages on its own at the
+          // error level it keeps, and adding it here would write a second,
+          // false "Peerly may be down" line for a data 400.
           this.logger.error(
             { err, tcrComplianceId: record.id },
             '[TCR Compliance] Failed to submit usecase for verified record',
@@ -562,7 +565,15 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     }
   }
 
-  private async submitUsecaseIfVerified(tcrCompliance: TcrCompliance) {
+  // `onBackgroundReadFailure` counts this record's failure for the sweep: only
+  // the two calls demoted with `backgroundRead` (the probe and the mint) report
+  // through it, because those are the ones that leave no other trace. The
+  // writes after them keep the error level and the Slack post, so they need no
+  // pass counter on top of that.
+  private async submitUsecaseIfVerified(
+    tcrCompliance: TcrCompliance,
+    onBackgroundReadFailure?: () => void,
+  ) {
     const { peerlyIdentityId } = tcrCompliance
     if (!peerlyIdentityId) {
       return
@@ -597,6 +608,9 @@ export class CampaignTcrComplianceService extends createPrismaBase(
       if (err instanceof NotFoundException) {
         return
       }
+      if (isPeerlyApiError(err)) {
+        onBackgroundReadFailure?.()
+      }
       throw err
     }
     if (profileResponse?.profile?.status !== PEERLY_PROFILE_STATUS_PENDING) {
@@ -606,12 +620,20 @@ export class CampaignTcrComplianceService extends createPrismaBase(
     // One record's create_cv_token failure is this background pass's failure,
     // not an incident: `backgroundRead` keeps it at `warn` (no Slack post) and
     // the pass total below is what still pages when Peerly is down.
-    const campaignVerifyToken =
-      await this.peerlyIdentityService.createCampaignVerifyToken(
-        peerlyIdentityId,
-        campaign,
-        { backgroundRead: true },
-      )
+    let campaignVerifyToken: string | undefined
+    try {
+      campaignVerifyToken =
+        await this.peerlyIdentityService.createCampaignVerifyToken(
+          peerlyIdentityId,
+          campaign,
+          { backgroundRead: true },
+        )
+    } catch (err) {
+      if (isPeerlyApiError(err)) {
+        onBackgroundReadFailure?.()
+      }
+      throw err
+    }
     if (!campaignVerifyToken) {
       return
     }

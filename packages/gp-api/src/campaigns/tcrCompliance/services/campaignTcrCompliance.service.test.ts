@@ -3972,6 +3972,27 @@ describe('CampaignTcrComplianceService - runUnsubmittedUsecaseSweep', () => {
     })
   })
 
+  // The counter adds up the failures that were demoted to `warn`. A write that
+  // keeps the error level (the brand /approve after the mint) already pages and
+  // posts on its own, so counting it here would add a second, false
+  // "Peerly may be down" line for two bad-data 400s in one pass.
+  it('does not count an approve failure as a background-read failure', async () => {
+    mockModel.findMany.mockResolvedValueOnce([{ ...stuckRecord }])
+    mockPeerly.submitCampaignVerifyTokenToBrand.mockRejectedValueOnce(
+      new PeerlyApiException('Peerly API error: 400'),
+    )
+
+    await sweep(service)
+
+    expect(
+      mockPeerly.reportBackgroundReadPassFailures,
+    ).toHaveBeenCalledExactlyOnceWith({
+      pass: 'TCR usecase sweep',
+      failed: 0,
+      polled: 1,
+    })
+  })
+
   // Each background read failure is a `warn` now, so the sweep's pass total is
   // the only thing that can still page when Peerly is down.
   it('reports the pass total after a Peerly failure on several records', async () => {
