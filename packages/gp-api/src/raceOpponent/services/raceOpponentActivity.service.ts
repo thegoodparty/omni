@@ -171,6 +171,7 @@ export class RaceOpponentActivityService extends createPrismaBase(
       latestChainRun(this.client, OPPONENT_RESEARCH, organizationSlug),
       latestChainRun(this.client, OPPONENT_RESEARCH, organizationSlug, {
         onlyCompleted: true,
+        newestBy: 'updatedAt',
       }),
     ])
 

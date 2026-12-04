@@ -112,16 +112,29 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
         runId: run.runId,
         kind,
         ...(kind === RaceOpponentFindingKind.opponent && {
-          status: { in: ACTIVE_OPPONENT_RESEARCH_STATUSES },
+          status: {
+            in: [
+              ...ACTIVE_OPPONENT_RESEARCH_STATUSES,
+              RaceOpponentResearchStatus.completed,
+            ],
+          },
         }),
       },
       select: {
         id: true,
         campaignId: true,
+        status: true,
         campaign: { select: { userId: true } },
       },
     })
     if (!research) return
+    if (
+      kind === RaceOpponentFindingKind.opponent &&
+      research.status === RaceOpponentResearchStatus.completed
+    ) {
+      await this.generateContrasts(research.campaignId)
+      return
+    }
 
     if (!run.artifactBucket || !run.artifactKey) {
       await this.safeMarkResearchFailed(run.runId, kind)
@@ -239,12 +252,21 @@ export class RaceOpponentResearchPersistService extends createPrismaBase(
       where: {
         runId,
         kind: RaceOpponentFindingKind.opponent,
-        status: { in: ACTIVE_OPPONENT_RESEARCH_STATUSES },
+        status: {
+          in: [
+            ...ACTIVE_OPPONENT_RESEARCH_STATUSES,
+            RaceOpponentResearchStatus.completed,
+          ],
+        },
         campaign: { organizationSlug },
       },
-      select: { id: true, campaignId: true },
+      select: { id: true, campaignId: true, status: true },
     })
     if (!research) return
+    if (research.status === RaceOpponentResearchStatus.completed) {
+      await this.generateContrasts(research.campaignId)
+      return
+    }
 
     const reachable = await this.dropUnreachable(artifact.findings)
     if (await this.replaceFindings(research.id, reachable, runId)) {

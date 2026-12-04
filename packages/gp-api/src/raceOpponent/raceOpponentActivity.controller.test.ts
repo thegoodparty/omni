@@ -396,6 +396,16 @@ describe('GET /opponents/activity', () => {
     await seedSelfComplete(campaign.id)
     await seedOpponentResearch(campaign.id)
     const completedAt = new Date('2026-03-01T00:00:00Z')
+    const newerStart = new Date('2026-02-28T00:00:00Z')
+    await service.prisma.experimentRun.create({
+      data: {
+        experimentType: 'opponent_research',
+        organizationSlug: SLUG,
+        status: ExperimentRunStatus.COMPLETED,
+        createdAt: newerStart,
+        updatedAt: newerStart,
+      },
+    })
     await service.prisma.agentRun.create({
       data: {
         agentName: 'opponent_research',
@@ -404,7 +414,7 @@ describe('GET /opponents/activity', () => {
         manifest: {},
         shapeHash: 'shape',
         input: { organizationSlug: SLUG },
-        createdAt: completedAt,
+        createdAt: new Date('2026-02-27T00:00:00Z'),
         updatedAt: completedAt,
       },
     })

@@ -79,9 +79,13 @@ export const latestChainRun = async (
   prisma: PrismaClient,
   link: ChainLink | typeof OPPONENT_RESEARCH,
   organizationSlug: string,
-  options: { onlyCompleted?: boolean } = {},
+  options: {
+    onlyCompleted?: boolean
+    newestBy?: 'createdAt' | 'updatedAt'
+  } = {},
 ): Promise<ChainRun | null> => {
   const completedOnly = options.onlyCompleted === true
+  const newestBy = options.newestBy ?? 'createdAt'
 
   const [agentRun, experimentRun] = await Promise.all([
     prisma.agentRun.findFirst({
@@ -90,7 +94,7 @@ export const latestChainRun = async (
         agentName: link,
         ...(completedOnly && { status: AgentRunStatus.completed }),
       },
-      orderBy: { createdAt: Prisma.SortOrder.desc },
+      orderBy: { [newestBy]: Prisma.SortOrder.desc },
       select: { id: true, status: true, createdAt: true, updatedAt: true },
     }),
     prisma.experimentRun.findFirst({
@@ -99,7 +103,7 @@ export const latestChainRun = async (
         experimentType: link,
         ...(completedOnly && { status: ExperimentRunStatus.COMPLETED }),
       },
-      orderBy: { createdAt: Prisma.SortOrder.desc },
+      orderBy: { [newestBy]: Prisma.SortOrder.desc },
       select: { runId: true, status: true, createdAt: true, updatedAt: true },
     }),
   ])
@@ -126,7 +130,7 @@ export const latestChainRun = async (
   // retry pair, and either answer is the same cycle.
   if (!fromAgent) return fromExperiment
   if (!fromExperiment) return fromAgent
-  return isAfter(fromAgent.createdAt, fromExperiment.createdAt)
+  return isAfter(fromAgent[newestBy], fromExperiment[newestBy])
     ? fromAgent
     : fromExperiment
 }
