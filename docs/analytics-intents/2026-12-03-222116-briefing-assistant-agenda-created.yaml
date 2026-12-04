@@ -1,0 +1,4 @@
+event: Briefing Assistant - Agenda Created
+intent: changed
+reason: Adds textReminder. It is true on the one briefing-ready event after an official asked in the Serve warm welcome for a text when their first Meeting Briefing is ready, so HubSpot can send that text.
+date: '2026-12-03'

@@ -1098,20 +1098,31 @@ export const SmsFlow = ({
   // Null between opens, so a reopened draft's landing step is never read as
   // a step the candidate just left.
   const previousStepRef = useRef<StepId | null>(null)
+  // The send day goes on the draft only once the schedule step has been
+  // seen: the calendar's default is not a day anyone picked, and a draft with
+  // no day reopens on the step before it.
+  const scheduleReachedRef = useRef(false)
   const { save: saveAutosave } = autosave
   useEffect(() => {
     if (!open) {
       previousStepRef.current = null
+      scheduleReachedRef.current = false
       return
     }
     const previous = previousStepRef.current
     previousStepRef.current = stepId
+    if (previous === null) {
+      scheduleReachedRef.current = Boolean(resumeDraft?.plannedSendAt)
+    }
+    if (stepId === 'schedule' || stepId === 'review') {
+      scheduleReachedRef.current = true
+    }
     if (previous === null || !autosavesDraft || previous === stepId) return
     const leftMessage =
       (previous === 'compose' || previous === 'preview') &&
       (stepId === 'preview' || stepId === 'schedule')
     if (leftMessage) void saveAutosave()
-  }, [open, stepId, autosavesDraft, saveAutosave])
+  }, [open, stepId, autosavesDraft, saveAutosave, resumeDraft])
 
   const { enabled: previewFlagOn } = useWinSmsPreviewEditFlag(
     surface === WIN_SMS_SURFACE,
@@ -1280,7 +1291,9 @@ export const SmsFlow = ({
     }
     setStepId(
       resumeDraft
-        ? 'schedule'
+        ? resumeDraft.plannedSendAt || !showPreviewStep
+          ? 'schedule'
+          : 'preview'
         : duplicateOf
           ? 'audience'
           : landing === 'purpose'
@@ -2164,7 +2177,9 @@ export const SmsFlow = ({
     ...(tracker && !surface.isServe
       ? { trackerTaskId: tracker.trackerTaskId }
       : {}),
-    ...(scheduledAt ? { plannedSendAt: scheduledAt } : {}),
+    ...(scheduledAt && scheduleReachedRef.current
+      ? { plannedSendAt: scheduledAt }
+      : {}),
   })
 
   // A paid candidate's saves after the first. The image goes only when it

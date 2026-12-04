@@ -14,6 +14,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   CIVIC_PANEL_JOIN_LINE,
   CIVIC_PANEL_LEAVE_LINE,
+  MANAGED_PANEL_FIRST_SEND_MAX_DAYS,
   SMS_COMPOSED_MAX_LENGTH,
   type ManagedCivicPanelResponse,
 } from '@goodparty_org/contracts'
@@ -357,6 +358,21 @@ describe('POST /v1/contacts/civic-panel/managed', () => {
     expect(res.data.panel).toMatchObject({ status: 'building', inviteMessage })
   })
 
+  it('approves an invite whose own words also ask for a JOIN reply', async () => {
+    const slug = await seedOrg()
+    const inviteMessage = [
+      'Hi {{first_name}}, this is Anna Whitlock, your Northampton Council Member-elect.',
+      'I’d like to hear from residents who want a voice in our community. So, I’m inviting a select group of neighbors to share their views. I’ll text you about once a month to ask what you think. If you’d like to be part of this civic panel, please reply with JOIN.',
+      'This is a nonpartisan panel. Your replies come straight to me, and I won’t share them publicly without asking you first.',
+      `${CIVIC_PANEL_JOIN_LINE}\nReply STOP to opt out.`,
+    ].join('\n\n')
+
+    const res = await approve(slug, { inviteMessage, consentVersion: CONSENT })
+
+    expect(res.status).toBe(HttpStatus.OK)
+    expect(res.data.panel?.inviteMessage).toBe(inviteMessage)
+  })
+
   it('400s an invite with the citizens’ panel wording of the JOIN line', async () => {
     const slug = await seedOrg()
 
@@ -458,7 +474,10 @@ describe('POST /v1/contacts/civic-panel/managed', () => {
     it('400s today, a weekend day, or more than 30 days out', async () => {
       const today = format(pacificDay(0), DAY)
       const weekend = format(nextSaturday(pacificDay(0)), DAY)
-      const tooFar = format(pacificDay(31), DAY)
+      const tooFar = format(
+        pacificDay(MANAGED_PANEL_FIRST_SEND_MAX_DAYS + 1),
+        DAY,
+      )
 
       for (const firstSendDate of [today, weekend, tooFar, '2026-02-30']) {
         const slug = await seedOrg()

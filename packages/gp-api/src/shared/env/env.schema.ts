@@ -319,6 +319,9 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   // The staff phone a built panel wave's preview text goes to. Not secret.
   // Unset skips the preview.
   S2W_PREVIEW_PHONE: { tier: 'optional' },
+  // Every panel wave's sending number, ahead of sendingNumbers.config.ts.
+  // Dev only: the S2W sandbox owns none of the prod numbers. Not secret.
+  S2W_SENDING_NUMBER: { tier: 'optional' },
 
   ENABLE_DOMAIN_PURCHASE: { tier: 'optional', default: 'false' },
 
@@ -379,6 +382,15 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
     tier: 'optional',
     default: 'win_agent_contact_overlay',
   },
+  // Resident comments for the Serve welcome's map, as catalog.schema.table.
+  // A sandbox table until the data team publishes it; the read answers
+  // empty while the people identity cannot select from it.
+  RESIDENT_VOICES_TABLE: {
+    tier: 'optional',
+    default: 'goodparty_data_catalog.sandbox.pro_district_resident_voices',
+  },
+  // How long that read may take before the welcome goes on without the map.
+  RESIDENT_VOICES_TIMEOUT_MS: { tier: 'optional', default: '4000' },
 
   CAMPAIGN_TRACKER_AUTOMATION_ENABLED: { tier: 'optional' },
   MEETINGS_AUTOMATION_ENABLED: { tier: 'optional' },

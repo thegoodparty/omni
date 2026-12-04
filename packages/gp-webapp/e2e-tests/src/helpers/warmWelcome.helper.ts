@@ -1,0 +1,511 @@
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import {
+  type Locator,
+  type Page,
+  type TestInfo,
+  expect,
+} from '@playwright/test'
+import type { AxiosInstance } from 'axios'
+import { addDays, format } from 'date-fns'
+import { withGatewayRetry } from '@goodparty_org/test-users'
+import { setFlagOverrides } from 'src/helpers/campaignStory.helper'
+import { setupProCampaignUser, winRaceAsPro } from 'src/helpers/organizations'
+
+// Helpers for the Serve warm welcome (app/serve/onboarding/warmWelcome), the
+// onboarding a Pro candidate sees right after "I won".
+//
+// A preview finds no meeting schedule, serves the Civic Panel flag only to
+// staff-shaped users and has no resident comments, so a winner made the plain
+// way sees two of the six screens. setupWelcomeWinner fills in the rest:
+// typed campaign issues for the Priorities cards, a seeded meeting for First
+// meeting and Meeting Briefing, and a staff-shaped email for the Civic Panel.
+
+export type WelcomeScreen =
+  | 'you-won'
+  | 'first-meeting'
+  | 'calendar'
+  | 'meeting-briefing'
+  | 'civic-panel-ask'
+  | 'invite'
+  | 'invite-day'
+  | 'civic-panel-set'
+  | 'priorities'
+  | 'priorities-picked'
+  | 'recap'
+
+// The flag the welcome sits behind. Mirrors SERVE_WARM_WELCOME_FLAG_KEY in
+// app/shared/experiments/serveWarmWelcomeFlag.ts.
+export const WELCOME_FLAG_KEY = 'serve-warm-welcome'
+
+// What the candidate ran on. Three typed issues give the Priorities screen
+// its three cards without the live community issues search.
+const TYPED_ISSUES = [
+  { title: 'Fix the flooding on Maple', position: 'Clear the storm drains.' },
+  { title: 'Safer school crossings', position: 'Add crossing guards.' },
+  { title: 'Open the budget books', position: 'Publish spending monthly.' },
+]
+
+export interface WelcomeOffice {
+  id: string
+  campaignId: number | null
+  onboardingCompletedAt: string | null
+  onboardingStep: string | null
+  pledgedAt: string | null
+  termStartDate: string | null
+  termEndDate: string | null
+  briefingTextReminderAt?: string | null
+}
+
+export interface WelcomeMeeting {
+  meetingDate: string
+  meetingTime: string
+  source?: 'schedule' | 'official'
+}
+
+export interface WelcomeWinner {
+  client: AxiosInstance
+  office: WelcomeOffice
+  // The seeded first meeting's day, on the runner's UTC clock.
+  meetingDay: Date
+  // When the welcome first opened and asked gp-api to start the search that
+  // finds issues and rates the cards (the runner's clock, in ms).
+  openedAt: number
+}
+
+// "Wednesday, December 16", as the welcome writes a day.
+export const longDay = (day: Date): string => format(day, 'EEEE, MMMM d')
+// "December 16"
+export const monthDay = (day: Date): string => format(day, 'MMMM d')
+export const isoDay = (day: Date): string => format(day, 'yyyy-MM-dd')
+
+const today = (): Date => {
+  const now = new Date()
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate())
+}
+
+// A meeting far enough out that the day before it is still ahead, and never
+// on the 1st, so that day before is in the same month and the date sentence
+// can reach it from its Day menu alone.
+const seededMeetingDay = (): Date => {
+  const day = addDays(today(), 16)
+  return day.getDate() === 1 ? addDays(day, 1) : day
+}
+
+export const winOffice = async (
+  client: AxiosInstance,
+): Promise<WelcomeOffice> => {
+  const { data } = await withGatewayRetry('GET /v1/elected-office/mine', () =>
+    client.get<WelcomeOffice[]>('/v1/elected-office/mine'),
+  )
+  const office = data.find((each) => each.campaignId !== null)
+  if (!office) throw new Error('The win created no elected office')
+  return office
+}
+
+export const listMeetings = async (
+  client: AxiosInstance,
+): Promise<WelcomeMeeting[]> => {
+  const { data } = await client.get<{ meetings: WelcomeMeeting[] }>(
+    '/v1/meetings',
+  )
+  return data.meetings
+}
+
+// A Pro candidate who has just pressed "I won" and sits on the welcome's
+// first screen, with everything the six screens need. `staff` gives the
+// winner a staff-shaped email, the only kind of test user gp-api serves the
+// Civic Panel to on dev and previews.
+export const setupWelcomeWinner = async (
+  page: Page,
+  { staff }: { staff: boolean },
+): Promise<WelcomeWinner> => {
+  // Before sign-in, so the first server render already has the flag on.
+  await setFlagOverrides(page, { [WELCOME_FLAG_KEY]: 'on' })
+  const { client } = await setupProCampaignUser(
+    page,
+    undefined,
+    staff
+      ? { email: `qa-${randomUUID()}+clerk_test@goodparty.org` }
+      : undefined,
+  )
+  await withGatewayRetry('PUT /v1/campaigns/mine', () =>
+    client.put('/v1/campaigns/mine', {
+      details: { customIssues: TYPED_ISSUES },
+    }),
+  )
+
+  let searchAskedAt: number | null = null
+  page.on('request', (request) => {
+    if (
+      searchAskedAt === null &&
+      request.method() === 'POST' &&
+      request.url().includes('/v1/community-issues/onboarding')
+    ) {
+      searchAskedAt = Date.now()
+    }
+  })
+  await winRaceAsPro(page)
+  await expect(wonHeading(page)).toBeVisible({ timeout: 30_000 })
+  const openedAt = searchAskedAt ?? Date.now()
+
+  const office = await winOffice(client)
+  client.defaults.headers['x-organization-slug'] = `eo-${office.id}`
+
+  // Seeded after the win, since the office is what the meeting belongs to.
+  // The welcome reads its first meeting from GET /v1/meetings, which lists a
+  // briefing row like any scheduled meeting.
+  const meetingDay = seededMeetingDay()
+  await withGatewayRetry('POST /v1/meetings/briefings/seed', () =>
+    client.post('/v1/meetings/briefings/seed', {
+      meetingDate: isoDay(meetingDay),
+      items: [
+        {
+          title: 'Downtown rezoning ordinance',
+          summary: 'Staff recommends approving the mixed-use overlay.',
+        },
+      ],
+    }),
+  )
+  await page.reload()
+  await expect(wonHeading(page)).toBeVisible({ timeout: 30_000 })
+
+  return { client, office, meetingDay, openedAt }
+}
+
+export const wonHeading = (page: Page): Locator =>
+  page.getByRole('heading', { level: 1, name: /You won!/ })
+
+export const heading = (page: Page, name: string | RegExp): Locator =>
+  page.getByRole('heading', { level: 1, name })
+
+// The footer's buttons for the screen on show. A screen's buttons arrive
+// last, after its words, so a press waits for them to finish arriving.
+const dock = (page: Page): Locator => page.locator('.ww .foot .acts:not(.gone)')
+
+export const dockButton = (page: Page, name: string): Locator =>
+  dock(page).getByRole('button', { name, exact: true })
+
+export const pressDock = async (page: Page, name: string): Promise<void> => {
+  const button = dockButton(page, name)
+  await expect(button).toBeVisible({ timeout: 30_000 })
+  await expect(dock(page)).toHaveCSS('opacity', '1', { timeout: 30_000 })
+  await button.click()
+}
+
+// Something in the stage that rises in: wait for it to land, then press it.
+export const pressWhenIn = async (target: Locator): Promise<void> => {
+  await expect(target).toBeVisible({ timeout: 30_000 })
+  await expect(target).toHaveCSS('opacity', '1', { timeout: 30_000 })
+  await target.click()
+}
+
+export const goBack = async (page: Page): Promise<void> => {
+  await page
+    .locator('.ww .foot')
+    .getByRole('button', { name: 'Back', exact: true })
+    .click()
+}
+
+// Each forward move saves its step id behind the move. A test that is about
+// to leave waits for that save, or it would come back a screen early.
+export const untilCheckpoint = async (
+  page: Page,
+  step: string,
+  move: () => Promise<void>,
+): Promise<void> => {
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'PUT' &&
+      /\/v1\/elected-office\/[^/]+$/.test(new URL(response.url()).pathname) &&
+      (response.request().postData() ?? '').includes(
+        `"onboardingStep":"${step}"`,
+      ) &&
+      response.ok(),
+    { timeout: 30_000 },
+  )
+  await move()
+  await saved
+}
+
+// Uncaught errors on the welcome's own screens. Console lines are not
+// counted: a blocked script or a Civic Panel read that answers 404 logs one
+// and breaks nothing.
+const ALLOWED_PAGE_ERRORS: RegExp[] = [
+  // Chromium reports this when a ResizeObserver callback resizes what it
+  // observes; the browser carries on and nothing is lost.
+  /ResizeObserver loop/,
+]
+
+export const watchPageErrors = (page: Page): { errors: string[] } => {
+  const seen = { errors: [] as string[] }
+  page.on('pageerror', (error) => {
+    if (ALLOWED_PAGE_ERRORS.some((allowed) => allowed.test(error.message))) {
+      return
+    }
+    const { pathname } = new URL(page.url())
+    if (!pathname.startsWith('/serve/onboarding')) return
+    seen.errors.push(`${pathname}: ${error.message}`)
+  })
+  return seen
+}
+
+// Pictures of the welcome go to their own folder, which CI uploads as a
+// GitHub artifact. They are kept out of the Playwright report on purpose: the
+// report is published to an address anyone with the link can open.
+const PICTURES_DIR = resolve(__dirname, '../../warm-welcome-pictures')
+
+export const takePicture = async (
+  page: Page,
+  set: string,
+  name: string,
+): Promise<void> => {
+  const folder = resolve(PICTURES_DIR, set)
+  mkdirSync(folder, { recursive: true })
+  // Map tiles and web fonts land a moment after the words do.
+  await page.waitForTimeout(600)
+  await page.screenshot({ path: resolve(folder, `${name}.png`) })
+}
+
+// The Priorities cards get their two facts from a live search that starts
+// when the welcome opens. This reads gp-api every two seconds, beside the
+// test, and notes when every card was rated and when the search ended. It
+// only reads, so it changes nothing the welcome does.
+export interface RatingReading {
+  // Since the welcome opened: when all the cards had both facts, and when
+  // gp-api first said the search was over. Null while neither has happened.
+  ratedAfterMs: number | null
+  searchOverAfterMs: number | null
+  cards: number
+  ratedCards: number
+  reads: number
+  failedReads: number
+  watchedForMs: number
+}
+
+export interface RatingWatch {
+  reading: RatingReading
+  // Settles when every card is rated, the search has ended without that, or
+  // the limit is reached.
+  settled: Promise<RatingReading>
+  stop: () => void
+}
+
+const RATING_READ_EVERY_MS = 2000
+
+export const watchRating = (
+  client: AxiosInstance,
+  openedAt: number,
+  limitMs: number,
+): RatingWatch => {
+  const reading: RatingReading = {
+    ratedAfterMs: null,
+    searchOverAfterMs: null,
+    cards: 0,
+    ratedCards: 0,
+    reads: 0,
+    failedReads: 0,
+    watchedForMs: 0,
+  }
+  let stopped = false
+  let overInARow = 0
+  const settled = (async (): Promise<RatingReading> => {
+    while (!stopped && Date.now() - openedAt < limitMs) {
+      const { status, data } = await client
+        .get<{
+          searchPending: boolean
+          options: {
+            residentInterest: string | null
+            firstWin: string | null
+          }[]
+        }>('/v1/priorities/onboarding/focus', { validateStatus: () => true })
+        .catch(() => ({
+          status: 0,
+          data: { searchPending: true, options: [] },
+        }))
+      reading.reads += 1
+      if (status === 200) {
+        const rated = data.options.filter(
+          (option) =>
+            option.residentInterest !== null && option.firstWin !== null,
+        ).length
+        reading.cards = data.options.length
+        reading.ratedCards = rated
+        const after = Date.now() - openedAt
+        if (!data.searchPending) {
+          overInARow += 1
+          reading.searchOverAfterMs ??= after
+        } else {
+          overInARow = 0
+          reading.searchOverAfterMs = null
+        }
+        if (data.options.length > 0 && rated === data.options.length) {
+          reading.ratedAfterMs = after
+          break
+        }
+        // Over, three reads running, and still unrated: it is not coming.
+        if (overInARow >= 3) break
+      } else {
+        reading.failedReads += 1
+      }
+      await new Promise((resolve) => setTimeout(resolve, RATING_READ_EVERY_MS))
+    }
+    reading.watchedForMs = Date.now() - openedAt
+    return reading
+  })()
+  return {
+    reading,
+    settled,
+    stop: () => {
+      stopped = true
+    },
+  }
+}
+
+// A timing a welcome test measured, kept three ways: on the test in the
+// report, in the shard's log, and as a file beside the welcome's pictures.
+export const recordTiming = (
+  testInfo: TestInfo,
+  name: string,
+  timing: Record<string, string | number | boolean | null>,
+): void => {
+  const line = JSON.stringify({ name, retry: testInfo.retry, ...timing })
+  testInfo.annotations.push({ type: 'welcome-timing', description: line })
+  console.log(`welcome-timing ${line}`)
+  const folder = resolve(PICTURES_DIR, 'timings')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(resolve(folder, `${name}-try-${testInfo.retry + 1}.json`), line)
+}
+
+// The design's type ladder (warmWelcome.css, the --t-* sizes) at each width.
+const LADDER = {
+  desktop: [11, 12, 14, 15, 16, 17, 22, 28, 44, 55, 68, 132],
+  phone: [11, 12, 14, 16, 20, 28, 36, 76],
+}
+
+export interface OffLadderText {
+  size: number
+  text: string
+  selector: string
+}
+
+// Every size of text on the screen that is not on the ladder. Two things are
+// sized from their neighbor and left out: the small "th" and "pm" that hang
+// off a date word (.sfx, .ap), and the name handwritten on the briefing
+// folder, which is scaled to fit its tag.
+export const offLadderText = (
+  page: Page,
+  width: keyof typeof LADDER,
+): Promise<OffLadderText[]> =>
+  page.evaluate((ladder) => {
+    const root = document.querySelector('.ww')
+    if (!root) return []
+    const found = new Map<string, OffLadderText>()
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = (node.textContent ?? '').trim()
+      const element = node.parentElement
+      if (!text || !element) continue
+      if (element.closest('.sfx, .ap, .sticker, .maplibregl-map')) continue
+      const style = getComputedStyle(element)
+      const box = element.getBoundingClientRect()
+      if (
+        style.visibility === 'hidden' ||
+        style.display === 'none' ||
+        box.width === 0 ||
+        box.height === 0
+      ) {
+        continue
+      }
+      const size = Math.round(parseFloat(style.fontSize) * 10) / 10
+      if (ladder.includes(size)) continue
+      const selector = `${element.tagName.toLowerCase()}${
+        element.className && typeof element.className === 'string'
+          ? `.${element.className.trim().split(/\s+/).join('.')}`
+          : ''
+      }`
+      found.set(`${size}:${selector}`, {
+        size,
+        text: text.slice(0, 40),
+        selector,
+      })
+    }
+    return [...found.values()]
+  }, LADDER[width])
+
+// One Priorities card as it is on screen. A card has its two facts or it has
+// none: the welcome never shows a rating that does not exist, and the search
+// that rates the cards is live on a preview, so either is honest.
+export interface CardShape {
+  height: number
+  // How many labels and values the card shows: 2 and 2, or 0 and 0.
+  labels: number
+  values: number
+  // Where each label and each value starts, from the card's own left edge.
+  labelLefts: number[]
+  valueLefts: number[]
+  // How many lines each label and value takes.
+  lines: number[]
+}
+
+export const cardShapes = (page: Page): Promise<CardShape[]> =>
+  page.evaluate(() => {
+    const round = (value: number): number => Math.round(value * 2) / 2
+    const lineCount = (element: Element): number => {
+      const style = getComputedStyle(element)
+      const lineHeight =
+        parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.3
+      return Math.round(element.getBoundingClientRect().height / lineHeight)
+    }
+    return [...document.querySelectorAll('.ww .picks .pk')].map((card) => {
+      const left = card.getBoundingClientRect().left
+      const labels = [...card.querySelectorAll('.facts .k')]
+      const values = [...card.querySelectorAll('.facts b')]
+      const fromLeft = (element: Element): number =>
+        round(element.getBoundingClientRect().left - left)
+      return {
+        height: round(card.getBoundingClientRect().height),
+        labels: labels.length,
+        values: values.length,
+        labelLefts: labels.map(fromLeft),
+        valueLefts: values.map(fromLeft),
+        lines: [...labels, ...values].map(lineCount),
+      }
+    })
+  })
+
+export interface Fit {
+  // The page is wider than the screen, so it scrolls sideways.
+  scrollsSideways: boolean
+  // Footer buttons that are not wholly on screen, by name.
+  cutOffButtons: string[]
+}
+
+export const fitOnScreen = (page: Page): Promise<Fit> =>
+  page.evaluate(() => {
+    const width = window.innerWidth
+    const height = window.innerHeight
+    const buttons = [
+      ...document.querySelectorAll<HTMLElement>(
+        '.ww .foot .acts:not(.gone) button, .ww .foot .back',
+      ),
+    ]
+    return {
+      scrollsSideways:
+        document.documentElement.scrollWidth > width ||
+        document.body.scrollWidth > width,
+      cutOffButtons: buttons
+        .filter((button) => {
+          const box = button.getBoundingClientRect()
+          if (box.width === 0 || box.height === 0) return false
+          return (
+            box.left < 0 ||
+            box.top < 0 ||
+            box.right > width + 0.5 ||
+            box.bottom > height + 0.5
+          )
+        })
+        .map((button) => (button.textContent ?? '').trim() || 'Back'),
+    }
+  })

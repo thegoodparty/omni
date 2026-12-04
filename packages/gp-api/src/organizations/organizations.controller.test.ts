@@ -264,6 +264,228 @@ describe('GET /v1/organizations', () => {
     })
   })
 
+  it('names a test campaign after its race instead of "Campaign"', async () => {
+    const electionsService = service.app.get(ElectionsService)
+    vi.spyOn(electionsService, 'getPositionById').mockResolvedValue({
+      id: 'pos-test-mayor',
+      brPositionId: 'br-pos-test-mayor',
+      brDatabaseId: 'br-db-test-mayor',
+      state: 'CA',
+      name: 'Mayor',
+    })
+
+    await service.prisma.organization.create({
+      data: {
+        slug: 'campaign-701',
+        ownerId: service.user.id,
+        positionId: 'br-pos-test-mayor',
+        testModeCreatedAt: new Date(),
+      },
+    })
+    await service.prisma.campaign.create({
+      data: {
+        userId: service.user.id,
+        slug: 'test-mode-mayor',
+        details: { electionDate: '2027-11-03' },
+        organizationSlug: 'campaign-701',
+      },
+    })
+
+    const result = await service.client.get('/v1/organizations')
+
+    expect(result).toMatchObject({
+      status: 200,
+      data: {
+        organizations: [{ slug: 'campaign-701', name: 'Test: 2027 Mayor' }],
+      },
+    })
+  })
+
+  it('prefers a test campaign custom position name over the resolved position', async () => {
+    const electionsService = service.app.get(ElectionsService)
+    vi.spyOn(electionsService, 'getPositionById').mockResolvedValue({
+      id: 'pos-test-council',
+      brPositionId: 'br-pos-test-council',
+      brDatabaseId: 'br-db-test-council',
+      state: 'NY',
+      name: 'City Council',
+    })
+
+    await service.prisma.organization.create({
+      data: {
+        slug: 'campaign-702',
+        ownerId: service.user.id,
+        positionId: 'br-pos-test-council',
+        customPositionName: 'Town Supervisor',
+        testModeCreatedAt: new Date(),
+      },
+    })
+    await service.prisma.campaign.create({
+      data: {
+        userId: service.user.id,
+        slug: 'test-mode-council',
+        details: { electionDate: '2027-11-03' },
+        organizationSlug: 'campaign-702',
+      },
+    })
+
+    const result = await service.client.get('/v1/organizations')
+
+    expect(result).toMatchObject({
+      status: 200,
+      data: {
+        organizations: [
+          { slug: 'campaign-702', name: 'Test: 2027 Town Supervisor' },
+        ],
+      },
+    })
+  })
+
+  it('falls back to "Test: <year> Campaign" for a test campaign with no office', async () => {
+    await service.prisma.organization.create({
+      data: {
+        slug: 'campaign-703',
+        ownerId: service.user.id,
+        testModeCreatedAt: new Date(),
+      },
+    })
+    await service.prisma.campaign.create({
+      data: {
+        userId: service.user.id,
+        slug: 'test-mode-no-office',
+        details: { electionDate: '2027-11-03' },
+        organizationSlug: 'campaign-703',
+      },
+    })
+
+    const result = await service.client.get('/v1/organizations')
+
+    expect(result).toMatchObject({
+      status: 200,
+      data: {
+        organizations: [{ slug: 'campaign-703', name: 'Test: 2027 Campaign' }],
+      },
+    })
+  })
+
+  it('numbers colliding test campaigns oldest-first, leaving the oldest unsuffixed', async () => {
+    const electionsService = service.app.get(ElectionsService)
+    vi.spyOn(electionsService, 'getPositionById').mockResolvedValue({
+      id: 'pos-test-dup',
+      brPositionId: 'br-pos-test-dup',
+      brDatabaseId: 'br-db-test-dup',
+      state: 'CA',
+      name: 'Mayor',
+    })
+
+    // Created in reverse slug order: the counter follows the campaign id
+    // (creation order), not the order the rows come back in.
+    for (const slug of ['campaign-705', 'campaign-704', 'campaign-706']) {
+      await service.prisma.organization.create({
+        data: {
+          slug,
+          ownerId: service.user.id,
+          positionId: 'br-pos-test-dup',
+          testModeCreatedAt: new Date(),
+        },
+      })
+      await service.prisma.campaign.create({
+        data: {
+          userId: service.user.id,
+          slug: `test-mode-dup-${slug}`,
+          details: { electionDate: '2027-11-03' },
+          organizationSlug: slug,
+        },
+      })
+    }
+
+    const result = await service.client.get('/v1/organizations')
+
+    expect(result.status).toBe(200)
+    const names = Object.fromEntries(
+      result.data.organizations.map((org: { slug: string; name: string }) => [
+        org.slug,
+        org.name,
+      ]),
+    )
+    expect(names).toEqual({
+      'campaign-704': 'Test: 2027 Mayor',
+      'campaign-705': 'Test: 2027 Mayor #2',
+      'campaign-706': 'Test: 2027 Mayor #3',
+    })
+  })
+
+  it('leaves a non-test campaign name alone and never numbers it', async () => {
+    const electionsService = service.app.get(ElectionsService)
+    vi.spyOn(electionsService, 'getPositionById').mockResolvedValue({
+      id: 'pos-real-mayor',
+      brPositionId: 'br-pos-real-mayor',
+      brDatabaseId: 'br-db-real-mayor',
+      state: 'CA',
+      name: 'Mayor',
+    })
+
+    await service.prisma.organization.create({
+      data: {
+        slug: 'campaign-707',
+        ownerId: service.user.id,
+        positionId: 'br-pos-real-mayor',
+      },
+    })
+    await service.prisma.campaign.create({
+      data: {
+        userId: service.user.id,
+        slug: 'real-mayor',
+        details: { electionDate: '2026-11-03' },
+        organizationSlug: 'campaign-707',
+      },
+    })
+
+    const result = await service.client.get('/v1/organizations')
+
+    expect(result).toMatchObject({
+      status: 200,
+      data: {
+        organizations: [{ slug: 'campaign-707', name: '2026 Campaign' }],
+      },
+    })
+  })
+
+  it('prefixes a test elected office name but does not add a year', async () => {
+    const electionsService = service.app.get(ElectionsService)
+    vi.spyOn(electionsService, 'getPositionById').mockResolvedValue({
+      id: 'pos-test-eo',
+      brPositionId: 'br-pos-test-eo',
+      brDatabaseId: 'br-db-test-eo',
+      state: 'FL',
+      name: 'School Board',
+    })
+
+    await service.prisma.organization.create({
+      data: {
+        slug: 'eo-test-456',
+        ownerId: service.user.id,
+        positionId: 'br-pos-test-eo',
+        testModeCreatedAt: new Date(),
+      },
+    })
+
+    const result = await service.client.get('/v1/organizations')
+
+    expect(result).toMatchObject({
+      status: 200,
+      data: {
+        organizations: [
+          {
+            slug: 'eo-test-456',
+            name: 'Test: School Board',
+            electedOfficeId: 'test-456',
+          },
+        ],
+      },
+    })
+  })
+
   it('returns positionName from position when no customPositionName', async () => {
     const electionsService = service.app.get(ElectionsService)
     vi.spyOn(electionsService, 'getPositionById').mockResolvedValue({

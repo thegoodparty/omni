@@ -53,9 +53,11 @@ the person comments on the canvas itself: a summary frame that opens with how
 to review (comment on any frame; tag Claude to have it acted on at once, or
 leave plain comments and say "check the comments" in chat), then every finding
 and the question for each, one frame per finding (its `finding-<nn>-<id>.png`
-from `compare.mjs`), one per page screenshot. Give the link. Ask the person to
-pick for each, or for a group: **swap**, **new**, or **keep** (with a reason),
-in chat or as comments. A comment sent to Claude (Send to Claude or @claude)
+from `compare.mjs`), one per page screenshot. In chat, give the link and one
+line per finding (number, where, what, proposed fix), and mark the ones whose
+decision needs a look at the canvas; the rest can be decided from the line. Ask
+the person to pick for each, or for a group: **swap**, **new**, or **keep**
+(with a reason), in chat (`1 swap, 2 keep`) or as comments. A comment sent to Claude (Send to Claude or @claude)
 reaches the session at once; plain ones are read when the person says to look
 at the comments (`ArtifactComments`). Act on each and update the canvas. Reply
 on and resolve the ones sent to Claude; report the plain ones in chat, since

@@ -1,0 +1,4 @@
+event: Serve Onboarding - You Won Viewed
+intent: added
+reason: Added with the Serve warm welcome, the new onboarding a candidate sees right after they win. Fires when its You won step is shown.
+date: '2026-12-03'

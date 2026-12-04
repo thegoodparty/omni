@@ -35,6 +35,47 @@ const setup = (
 }
 
 describe('useDraftAutosave', () => {
+  it('saves a draft that exists when the page is left', async () => {
+    const { result, unmount, updateMock } = setup(() =>
+      Promise.resolve({ draft: detail(55), conflictId: null }),
+    )
+    await act(async () => {
+      await result.current.save()
+    })
+
+    unmount()
+    await act(() => Promise.resolve())
+    expect(updateMock).toHaveBeenCalledWith(55)
+  })
+
+  it('saves it again when the tab is hidden', async () => {
+    const { result, updateMock } = setup(() =>
+      Promise.resolve({ draft: detail(55), conflictId: null }),
+    )
+    await act(async () => {
+      await result.current.save()
+    })
+
+    const visibility = vi
+      .spyOn(document, 'visibilityState', 'get')
+      .mockReturnValue('hidden')
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    visibility.mockRestore()
+    expect(updateMock).toHaveBeenCalledWith(55)
+  })
+
+  it('creates nothing on leaving before the first save', async () => {
+    const { unmount, createMock } = setup(() =>
+      Promise.resolve({ draft: detail(55), conflictId: null }),
+    )
+
+    unmount()
+    await act(() => Promise.resolve())
+    expect(createMock).not.toHaveBeenCalled()
+  })
+
   it('counts an update with nothing to save yet as saved', async () => {
     const { result } = setup(
       () => Promise.resolve({ draft: detail(55), conflictId: null }),
