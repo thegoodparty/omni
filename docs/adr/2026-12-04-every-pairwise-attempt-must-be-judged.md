@@ -3,7 +3,7 @@ title: Every pairwise attempt must be judged
 status: active
 decided_by: [swain]
 date: 2026-12-04
-code: []
+code: ['#4290']
 scope:
   - packages/judge/src/pairwise.ts
   - packages/judge/src/stats.ts
