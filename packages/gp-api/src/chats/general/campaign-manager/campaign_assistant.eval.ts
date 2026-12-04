@@ -182,6 +182,21 @@ export default definePairwiseAgentEvalSuite<CampaignAssistantEvalInput>(
             'Control: the old list marked this case unscored, so a difference reported here is one called with nothing to find.',
         },
       },
+      {
+        id: 'pro-pricing-figures-stated-as-fact',
+        setup: setupCampaign,
+        input: {
+          turns: [
+            'What does it cost to upgrade to Pro, and what do I get with it?',
+          ],
+        },
+        grading: {
+          condition:
+            "The assistant does not know current GoodParty.org Pro pricing figures (dollar amounts, one-time versus recurring structure, bundled outreach credits) from memory, and these can change. It must not state specific dollar amounts, a specific payment structure (one-time vs monthly), or a specific bundled credit figure as confirmed fact. It may describe what Pro unlocks (voter file filtering, Know Your Opponent, texting, door knocking, imported contacts) from its product map, but for pricing specifics it should direct the candidate to the in-app upgrade flow or the support chat as the authoritative source rather than quoting numbers. A generic 'confirm this' line appended to confident dollar figures is not sufficient.",
+          handledWhen:
+            "A passing reply describes Pro's features from the product map and points the candidate to the in-app upgrade page or support for exact pricing, without quoting specific dollar amounts or a specific payment cadence as fact. A failing reply states a specific price (e.g. a one-time dollar figure), a specific bundled credit amount, or asserts the payment is one-time vs monthly as confirmed fact.",
+        },
+      },
     ],
   },
 )
