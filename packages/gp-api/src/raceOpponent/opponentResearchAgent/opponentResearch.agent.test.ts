@@ -282,7 +282,73 @@ describe('opponent_research on gp-api agents', () => {
     },
   )
 
-  it('rebinds the exact superseded run before its replacement starts', async () => {
+  it('dispatches only once when two starts claim the same failed pass', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', '')
+    const campaign = await seedCampaign()
+    const failed = await service.prisma.raceOpponentResearch.create({
+      data: {
+        campaignId: campaign.id,
+        kind: RaceOpponentFindingKind.opponent,
+        opponentName: OPPONENT,
+        status: RaceOpponentResearchStatus.failed,
+        attempts: 1,
+      },
+    })
+    const ready = Promise.withResolvers<void>()
+    let arrived = 0
+    const context = service.app.get(RaceContextService)
+    vi.mocked(context.getRaceContext).mockImplementation(async () => {
+      if (++arrived === 2) ready.resolve()
+      await ready.promise
+      return { state: 'NC', candidates: [] } as never
+    })
+    const dispatch = scopedMock(
+      vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'),
+    ).mockResolvedValue({ runId: 'winning-run' } as never)
+
+    const responses = await Promise.all([start(), start()])
+    expect(responses.map(({ status }) => status)).toEqual([
+      HttpStatus.CREATED,
+      HttpStatus.CREATED,
+    ])
+    expect(responses.map(({ data }) => data.research.id)).toEqual([
+      failed.id,
+      failed.id,
+    ])
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(
+      await service.prisma.raceOpponentResearch.findUniqueOrThrow({
+        where: { id: failed.id },
+      }),
+    ).toMatchObject({ runId: 'winning-run', attempts: 2 })
+  })
+
+  it('leaves a bound run alone when an earlier dispatch fails late', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', '')
+    const campaign = await seedCampaign()
+    scopedMock(
+      vi.spyOn(service.app.get(ExperimentRunsService), 'dispatchRun'),
+    ).mockImplementationOnce(async () => {
+      await service.prisma.raceOpponentResearch.updateMany({
+        where: { campaignId: campaign.id, opponentName: OPPONENT },
+        data: { runId: 'already-bound' },
+      })
+      throw new Error('late dispatch failure')
+    })
+
+    expect((await start()).status).toBe(HttpStatus.INTERNAL_SERVER_ERROR)
+    expect(
+      await service.prisma.raceOpponentResearch.findFirstOrThrow({
+        where: { campaignId: campaign.id, opponentName: OPPONENT },
+      }),
+    ).toMatchObject({
+      runId: 'already-bound',
+      status: RaceOpponentResearchStatus.queued,
+      attempts: 1,
+    })
+  })
+
+  it('rebinds only the active row when its run is superseded', async () => {
     const campaign = await seedCampaign()
     mockAgent()
     mockReachability()
@@ -309,6 +375,15 @@ describe('opponent_research on gp-api agents', () => {
         status: RaceOpponentResearchStatus.queued,
       },
     })
+    const completed = await service.prisma.raceOpponentResearch.create({
+      data: {
+        campaignId: campaign.id,
+        kind: RaceOpponentFindingKind.opponent,
+        opponentName: 'Another Opponent',
+        runId: old.id,
+        status: RaceOpponentResearchStatus.completed,
+      },
+    })
     await service.app.get(JobsService).send('agentRun', { runId: old.id })
     await service.jobs.settle()
 
@@ -321,6 +396,14 @@ describe('opponent_research on gp-api agents', () => {
       runId: replacement.id,
       status: RaceOpponentResearchStatus.completed,
       findings: [{ claim: finding.claim }],
+    })
+    expect(
+      await service.prisma.raceOpponentResearch.findUniqueOrThrow({
+        where: { id: completed.id },
+      }),
+    ).toMatchObject({
+      runId: old.id,
+      status: RaceOpponentResearchStatus.completed,
     })
   })
 
