@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
 import type { ToolContext } from '@/agents/tools/tool'
 import { readCodePdf, releaseCodePdfCache } from './readCodePdf.tool'
-import { MAX_CACHED_RUNS } from '@/agents/tools/pdfDocument.util'
 import { MAX_CONCURRENT_PARSES } from '@/agents/tools/pdfText.util'
 
 const ctx = (runId: string): ToolContext => ({
@@ -168,25 +167,30 @@ describe('readCodePdf', () => {
     expect(peakFetches).toBeLessThanOrEqual(MAX_CONCURRENT_PARSES)
   })
 
-  it('keeps only a bounded number of runs\u2019 documents', async () => {
+  it('pages through nine interleaved runs under budget without refetching', async () => {
     pdfReply(await makePdf(['Chapter 1 General Provisions']))
-    // Every run's documents are held until evicted, so reading across more runs
-    // than the cache holds has to drop the oldest rather than keep growing.
-    for (let index = 0; index < MAX_CACHED_RUNS + 4; index++) {
-      await readCodePdf.execute(
-        { url: `https://town.example/code-${index}.pdf` },
-        ctx(`run-${index}`),
-      )
-    }
-    // The first runs have been evicted, so reading one of them again is a fresh
-    // fetch rather than the cached one.
-    const before = get.mock.calls.length
-    await readCodePdf.execute(
-      { url: 'https://town.example/code-0.pdf' },
-      ctx('run-0'),
+    const runIds = Array.from(
+      { length: 9 },
+      (_, index) => `interleaved-${index}`,
     )
+    const url = 'https://town.example/code.pdf'
+    try {
+      for (const runId of runIds) {
+        await expect(
+          readCodePdf.execute({ url }, ctx(runId)),
+        ).resolves.toMatchObject({ ok: true })
+      }
+      expect(get).toHaveBeenCalledTimes(runIds.length)
 
-    expect(get.mock.calls.length).toBe(before + 1)
+      for (const runId of runIds) {
+        await expect(
+          readCodePdf.execute({ url, offset: 1 }, ctx(runId)),
+        ).resolves.toMatchObject({ ok: true, offset: 1 })
+      }
+      expect(get).toHaveBeenCalledTimes(runIds.length)
+    } finally {
+      runIds.forEach(releaseCodePdfCache)
+    }
   })
 
   it('asks the shared web client for the raised PDF cap', async () => {

@@ -23,16 +23,16 @@ A read is **sized before it takes its slot**: at or under
 slots `2026-12-02-a-pdf-read-is-throttled-per-process.md` set, and above it —
 an official may upload a 75 MB agenda packet — it takes all three and holds a
 one-at-a-time lane, so a large read runs alone instead of waiting on a slot
-another large read holds. One limiter, one worker source, one per-run document
-cache for the process; a second curl of any of them would be a second memory
-bound nothing counts.
+another large read holds. Both tools share the limiter, worker, and cache.
+The cache retains up to 150 MB of parsed text and entry overhead per process,
+not the downloaded bytes or the worker's parse memory. It evicts the least
+recently used document when it needs room. Entries are still scoped to a run,
+so one run cannot read another's cached text.
 
-The second reader is `meeting_briefing`'s `readAgenda`. It takes no url and no
-bucket or key: it resolves its document from
-`UserAgendaUpload.agentRunId === ctx.runId`, re-reads that row on every call,
-and requires the row's office to be the run's own org. No model input can name
-another office's object, and a run whose row was re-pointed at a newer run reads
-nothing rather than the newer run's file.
+The second reader is `meeting_briefing`'s `readAgenda`. It takes no URL, bucket,
+or key. It resolves the upload from the run's stored submission id (or the
+linked run id for older rows) and checks the office and meeting date on every
+call before it reads a cached document.
 
 ## Context
 

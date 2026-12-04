@@ -10,7 +10,7 @@ import {
 import type { ToolContext } from './tool'
 
 // One PDF read, for every agent that reads a document: the fetch, the parse on
-// its own thread (pdfText.util), the process-wide slot, and the per-run cache.
+// its own thread (pdfText.util), the process-wide slot, and the run-keyed cache.
 // Two agents read documents now — `readCodePdf` a code published on the
 // public web, `readAgenda` the packet an official uploaded — and a second copy
 // of any of this would be a second parse limit for one process's memory,
@@ -23,16 +23,14 @@ const MAX_PDF_TEXT_CHARS = 1_000_000
 
 const PAGE_MARKER = /-- \d+ of \d+ --/g
 
-// How many runs' documents the process keeps at once. The cache exists so a
-// second read of the same document is a slice rather than a re-fetch; it must
-// not become a store that outlives the runs using it. A failed attempt with
-// retries left releases nothing (the agent engine calls `onFailure` only on the
-// last attempt), and pg-boss may hand the retry to another task, so an entry
-// can otherwise sit here for the process's life. Bounded by count and idle age,
-// it is collected either way.
+// A failed attempt with retries left releases nothing (`onFailure` runs only
+// on the last attempt), and pg-boss may retry on a different task.
 const CACHE_IDLE_MS = 15 * 60 * 1000
 
-export const MAX_CACHED_RUNS = 8
+// This bounds accounted data retained by the completed cache, not process
+// RSS. Downloads and worker memory are separately limited by the parse slots.
+const MAX_PDF_CACHE_BYTES = 150_000_000
+const CACHE_ENTRY_OVERHEAD_BYTES = 256
 
 // Where a document comes from. `maxBytes` is the caller's cap: a publisher's
 // code and an official's packet reach different sizes, and the cap is a product
@@ -139,7 +137,14 @@ const readInSlot = async (
   if (!parsed.ok) return { ok: false, reason: `pdf_${parsed.reason}` }
   return {
     ok: true,
-    text: parsed.value.text.slice(0, MAX_PDF_TEXT_CHARS),
+    // A sliced string can keep the entire parser output alive in V8.
+    text:
+      parsed.value.text.length <= MAX_PDF_TEXT_CHARS
+        ? parsed.value.text
+        : Buffer.from(
+            parsed.value.text.slice(0, MAX_PDF_TEXT_CHARS),
+            'utf16le',
+          ).toString('utf16le'),
     pages: parsed.value.pages,
     pagesParsed: parsed.value.pagesParsed,
     finalUrl: fetched.finalUrl,
@@ -160,71 +165,91 @@ const readSized = async (
   )
 }
 
-// The parsed document of each source this run has read, so paging through one
-// costs neither a second read nor a second parse. This is process state, so a
-// run gives its entry back when it ends (`releasePdfCache`) or a task that
-// served thousands of runs would hold every document it ever read.
-//
-// The map is created on first use and kept, and an in-flight read is registered
-// before it awaits: a prompt may ask for several candidates in parallel, and a
-// read that only inserted after its own fetch would let its siblings each start
-// a fresh map and re-read a document another had already begun.
-type RunDocuments = {
-  documents: Map<string, Promise<PdfReadResult>>
+type CompletedDocument = {
+  result: Extract<PdfReadResult, { ok: true }>
+  bytes: number
   lastUsed: number
 }
 
-const documentsByRun = new Map<string, RunDocuments>()
+const runKeyPrefix = (runId: string) => `${JSON.stringify(runId)}:`
 
-export const releasePdfCache = (runId: string): void => {
-  documentsByRun.delete(runId)
+export const createPdfDocumentCache = (
+  maxCacheBytes: number,
+  load: typeof readSized,
+) => {
+  const completed = new Map<string, CompletedDocument>()
+  // Pending reads share a promise, but cannot evict completed text or be
+  // evicted by byte pressure and start a duplicate fetch.
+  const pending = new Map<string, Promise<PdfReadResult>>()
+  let cachedBytes = 0
+
+  const evict = (key: string, entry: CompletedDocument): void => {
+    completed.delete(key)
+    cachedBytes -= entry.bytes
+  }
+
+  const releasePdfCache = (runId: string): void => {
+    const prefix = runKeyPrefix(runId)
+    for (const [key, entry] of completed) {
+      if (key.startsWith(prefix)) evict(key, entry)
+    }
+    for (const key of pending.keys()) {
+      if (key.startsWith(prefix)) pending.delete(key)
+    }
+  }
+
+  const readPdfDocument = async (
+    ctx: ToolContext,
+    source: PdfSource,
+  ): Promise<PdfReadResult> => {
+    const now = performance.now()
+    for (const [key, entry] of completed) {
+      if (now - entry.lastUsed <= CACHE_IDLE_MS) break
+      evict(key, entry)
+    }
+
+    const key = `${runKeyPrefix(ctx.runId)}${pdfSourceKey(source)}`
+    const cached = completed.get(key)
+    if (cached) {
+      cached.lastUsed = now
+      completed.delete(key)
+      completed.set(key, cached)
+      return cached.result
+    }
+    const inFlight = pending.get(key)
+    if (inFlight) return inFlight
+
+    const started: Promise<PdfReadResult> = load(source, ctx)
+      .then((result) => {
+        if (!result.ok || pending.get(key) !== started) return result
+        const bytes =
+          2 *
+            (key.length + result.text.length + (result.finalUrl?.length ?? 0)) +
+          CACHE_ENTRY_OVERHEAD_BYTES
+        if (bytes > maxCacheBytes) return result
+
+        for (const [oldKey, entry] of completed) {
+          if (cachedBytes + bytes <= maxCacheBytes) break
+          evict(oldKey, entry)
+        }
+        completed.set(key, { result, bytes, lastUsed: performance.now() })
+        cachedBytes += bytes
+        return result
+      })
+      .finally(() => {
+        if (pending.get(key) === started) pending.delete(key)
+      })
+    pending.set(key, started)
+    return started
+  }
+
+  return { readPdfDocument, releasePdfCache }
 }
 
-// Oldest first, so the least recently used entry is the one dropped. Called on
-// every read, so the bound holds without a timer and a run that ends its cache
-// is reclaimed by the next run's first read.
-const evictStale = (now: number): void => {
-  for (const [runId, entry] of documentsByRun) {
-    if (now - entry.lastUsed > CACHE_IDLE_MS) documentsByRun.delete(runId)
-  }
-  while (documentsByRun.size > MAX_CACHED_RUNS) {
-    const oldest = [...documentsByRun.entries()].sort(
-      (a, b) => a[1].lastUsed - b[1].lastUsed,
-    )[0]
-    if (!oldest) break
-    documentsByRun.delete(oldest[0])
-  }
-}
-
-export const readPdfDocument = async (
-  ctx: ToolContext,
-  source: PdfSource,
-): Promise<PdfReadResult> => {
-  const now = Date.now()
-  evictStale(now)
-  const entry = documentsByRun.get(ctx.runId) ?? {
-    documents: new Map<string, Promise<PdfReadResult>>(),
-    lastUsed: now,
-  }
-  entry.lastUsed = now
-  documentsByRun.set(ctx.runId, entry)
-
-  const key = pdfSourceKey(source)
-  const started = entry.documents.get(key) ?? readSized(source, ctx)
-  entry.documents.set(key, started)
-
-  const evictRead = () => {
-    if (entry.documents.get(key) === started) entry.documents.delete(key)
-  }
-  const held = await started.catch((error: Error) => {
-    evictRead()
-    throw error
-  })
-  // A failure is not cached against the source: the next read of it is a fresh
-  // attempt, as a transient 429 or a busy parse has to be.
-  if (!held.ok) evictRead()
-  return held
-}
+export const { readPdfDocument, releasePdfCache } = createPdfDocumentCache(
+  MAX_PDF_CACHE_BYTES,
+  readSized,
+)
 
 export type PdfPageResult =
   | { ok: false; reason: 'no_text' }

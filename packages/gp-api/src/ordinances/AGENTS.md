@@ -110,14 +110,10 @@ to S3 (`docs/adr/2026-12-02-ordinance-agent-runs-on-gp-api.md`).
   fitting the task's budget. Revisit with
   [ADR-2026-11-19](../../../../docs/adr/2026-11-19-the-agent-run-cap-is-the-cap-per-task.md)
   if code PDFs start arriving far larger or a task still OOMs.
-- **The per-run document cache is bounded, not just released.** A second read of
-  the same URL or object must be a slice rather than a re-fetch, so parsed
-  documents are kept per run (in `pdfDocument.util`, keyed by url or
-  bucket/key). But the engine calls `onFailure` only on a run's last attempt, so
-  an attempt that failed with retries left releases nothing, and pg-boss may hand
-  the retry to another task — leaving that entry for the process's life. So the
-  store is capped at `MAX_CACHED_RUNS` entries and drops anything idle past 15
-  minutes, evicting on each read rather than on a timer.
+- **PDF reads share one 150 MB cache per process.** Paging through a document
+  again in the same run slices its parsed text instead of fetching it. The
+  cache evicts the least recently used text at the byte limit and drops entries
+  idle for 15 minutes. A retry on another task can fetch the document again.
 - **The guards did not move.** The advisory lock, the same-run replay no-op, the
   older-run-wins guard (across both engines' links), never-regress and the
   `verifiedAt` clamp live in `persistRecord`, reached from either engine.

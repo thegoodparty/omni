@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
-  MAX_CACHED_RUNS,
+  createPdfDocumentCache,
   pdfPage,
-  releasePdfCache,
   type PdfDocument,
+  type PdfReadResult,
 } from './pdfDocument.util'
+import type { ToolContext } from './tool'
 
 const base: PdfDocument = {
   text: 'Line one\n-- 1 of 2 --\nLine two',
@@ -52,11 +53,128 @@ describe('pdfPage', () => {
 
     expect(page).toEqual({ ok: false, reason: 'no_text' })
   })
+})
 
-  it('gives a run\u2019s documents back on request', () => {
-    // The cache is process state, so the one thing a caller must be able to do
-    // is release it; `readCodePdf` and `readAgenda` both export this.
-    expect(() => releasePdfCache('run-that-never-read')).not.toThrow()
-    expect(MAX_CACHED_RUNS).toBeGreaterThan(0)
+const ctx = (runId: string): ToolContext => ({
+  runId,
+  stepKey: '0',
+  organizationSlug: 'eo-test',
+  signal: new AbortController().signal,
+  get: () => {
+    throw new Error('unexpected provider')
+  },
+})
+
+const source = {
+  kind: 'object',
+  bucket: 'test',
+  key: 'agenda.pdf',
+  maxBytes: 50 * 1024 * 1024,
+} as const
+
+const parsed = { ok: true, ...document({ text: 'a'.repeat(200) }) } as const
+
+describe('PDF document cache', () => {
+  it('evicts the least recently used completed text only when it exceeds the byte budget', async () => {
+    const load = vi.fn().mockResolvedValue(parsed)
+    const { readPdfDocument } = createPdfDocumentCache(1_500, load)
+    const read = (runId: string) => readPdfDocument(ctx(runId), source)
+
+    await read('run-a')
+    await read('run-b')
+    await read('run-a')
+    expect(load).toHaveBeenCalledTimes(2)
+
+    const third = Promise.withResolvers<PdfReadResult>()
+    load.mockReturnValueOnce(third.promise)
+    const pending = read('run-c')
+    await read('run-b')
+    await read('run-a')
+    expect(load).toHaveBeenCalledTimes(3)
+    const duplicate = read('run-c')
+    third.resolve(parsed)
+    await expect(Promise.all([pending, duplicate])).resolves.toEqual([
+      parsed,
+      parsed,
+    ])
+
+    await read('run-c')
+    await read('run-a')
+    expect(load).toHaveBeenCalledTimes(3)
+    await read('run-b')
+    expect(load).toHaveBeenCalledTimes(4)
+  })
+
+  it('returns an oversized document without retaining it or evicting smaller entries', async () => {
+    const oversized = { ...parsed, text: 'a'.repeat(400) }
+    const load = vi
+      .fn()
+      .mockResolvedValue(oversized)
+      .mockResolvedValueOnce(parsed)
+    const { readPdfDocument } = createPdfDocumentCache(1_000, load)
+    const read = (runId: string) => readPdfDocument(ctx(runId), source)
+
+    await read('run-a')
+    await expect(read('run-b')).resolves.toEqual(oversized)
+    await read('run-a')
+    await expect(read('run-b')).resolves.toEqual(oversized)
+    expect(load).toHaveBeenCalledTimes(3)
+  })
+
+  it('releases only the named run and does not repopulate it from a pending read', async () => {
+    const first = Promise.withResolvers<PdfReadResult>()
+    const load = vi
+      .fn()
+      .mockResolvedValue(parsed)
+      .mockReturnValueOnce(first.promise)
+    const { readPdfDocument, releasePdfCache } = createPdfDocumentCache(
+      1_500,
+      load,
+    )
+    const read = (runId: string) => readPdfDocument(ctx(runId), source)
+
+    const pending = read('run-a')
+    await read('run-ab')
+    releasePdfCache('run-a')
+    first.resolve(parsed)
+    await pending
+
+    await read('run-ab')
+    expect(load).toHaveBeenCalledTimes(2)
+    await read('run-a')
+    expect(load).toHaveBeenCalledTimes(3)
+    releasePdfCache('run-a')
+    await read('run-a')
+    expect(load).toHaveBeenCalledTimes(4)
+  })
+
+  it('expires idle documents but keeps those read more recently', async () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0)
+    try {
+      const load = vi.fn().mockResolvedValue(parsed)
+      const { readPdfDocument } = createPdfDocumentCache(1_500, load)
+      const read = (runId: string) => readPdfDocument(ctx(runId), source)
+
+      await read('run-a')
+      await read('run-b')
+      now.mockReturnValue(10 * 60 * 1000)
+      await read('run-b')
+      now.mockReturnValue(16 * 60 * 1000)
+      await read('run-a')
+      await read('run-b')
+      expect(load).toHaveBeenCalledTimes(3)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('retries a rejected read', async () => {
+    const error = new Error('read failed')
+    const load = vi.fn().mockRejectedValueOnce(error).mockResolvedValue(parsed)
+    const { readPdfDocument } = createPdfDocumentCache(1_500, load)
+
+    await expect(readPdfDocument(ctx('run-a'), source)).rejects.toBe(error)
+    await expect(readPdfDocument(ctx('run-a'), source)).resolves.toEqual(parsed)
+    expect(load).toHaveBeenCalledTimes(2)
   })
 })

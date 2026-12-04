@@ -124,8 +124,8 @@ values, never throws, so one bad URL does not end a run.
 Reading a **document** is `pdfDocument.util`'s job, and every
 agent that reads one goes through it: the fetch (the public web through
 `AgentWebService`, or an S3 object), the parse on a `worker_threads` thread, the
-process's one slot, and the per-run cache. A second copy of any of those would
-be a second memory bound nothing counts. Two tools sit on it today —
+process-wide parse limit, and the shared 150 MB parsed-text cache. Cache entries
+are scoped to the run. Two tools sit on it today:
 `readCodePdf` in `find_existing_ordinances` for a code published as a PDF, and
 `readAgenda` in `meeting_briefing` for the packet an official uploaded — and a
 read is sized before it takes its slot, so a 75 MB packet runs alone while
