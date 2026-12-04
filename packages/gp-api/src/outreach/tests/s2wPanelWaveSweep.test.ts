@@ -649,6 +649,18 @@ describe('s2wPanelWaveSweep build, load and check', () => {
     expect(slackMessage).toHaveBeenCalledTimes(1)
   })
 
+  it('copies from S2W_SENDING_NUMBER when it is set', async () => {
+    vi.stubEnv('S2W_SENDING_NUMBER', '+16175550148')
+    const row = await wave()
+
+    await sweep()
+
+    const created = await reload(row.id)
+    expect(created.sendingPhoneNumber).toBe('+16175550148')
+    const copied = await campaigns.get(campaignIdOf(created))
+    expect(copied.sendingPhoneNumber).toBe('+16175550148')
+  })
+
   it('stops a zone with no template before copying anything', async () => {
     const row = await wave({ timeZone: 'US/Hawaii' })
 

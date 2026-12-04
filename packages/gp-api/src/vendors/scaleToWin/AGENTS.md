@@ -62,6 +62,9 @@ a pg-boss retry. Any other status stops the row for a person with reason
 - **Sending numbers are hand-maintained.** The S2W API cannot list a
   subaccount's numbers, so `sendingNumbers.config.ts` is copied from the S2W
   dashboard. A number added or released there must be changed here by hand.
+  Those are the prod subaccount's numbers. Dev sets `S2W_SENDING_NUMBER` to
+  the sandbox's one number (`deploy/index.ts`), which every wave then copies
+  from instead.
 - **Template campaign ids are the sandbox's.** `templates.config.ts` holds the
   S2W sandbox's seven `{Serve-Civic Panel} TEMPLATE <zone>` drafts. Prod needs
   its own once the main account is API-enabled; until then prod does not
