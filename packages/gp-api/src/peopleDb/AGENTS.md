@@ -117,21 +117,6 @@ people table FULL OUTER JOIN the org's rows of
   `coalesce(ContactIsNew, false)`, both or neither emit nothing. Without the
   overlay `imported` alone is `FALSE` (nobody, not an error) and
   `voterFile` alone emits nothing.
-- The Serve agents' `query_constituent_data` gets the same join over
-  `mart_serve_agents.<SERVE_AGENT_CONTACT_OVERLAY_VIEW>`, built in
-  `constituentDataScope.ts` and swapped in only after the SQL validator
-  accepts the model's query; it adds the `on_uploaded_list` and `has_email`
-  dimensions. The Win Campaign Manager does the same over
-  `mart_win_agents.<WIN_AGENT_CONTACT_OVERLAY_VIEW>` joined to
-  `win_agent_voters` (`buildWinConstituentDataScope`), on its own
-  `sp_win_agent` credential, whenever its org's dataset carries the overlay.
-  Both build the join with `buildContactOverlayTable`; Win's also projects
-  `new_contact` (the view's `is_new`). With the overlay,
-  `dataSourceRoutingRules`
-  (`llm/tools/dataSourceRouting.ts`) sends Serve's uploaded-list,
-  imported-contact and email questions there, since the CRM catalog has no
-  such dimension; for Win it says new contacts added are never voters and
-  points at the CRM `source` dimension and the mart's `new_contact`.
 - Turning the flag off returns the org to the plain table at once. That is
   the kill switch for a federation outage, since every read for a flagged org
   depends on it.
@@ -507,6 +492,50 @@ slice decides where a large district's doors are.
 Related arithmetic worth knowing: `residentsCap = targetPersonIds.length * 10`,
 applied as `LIMIT residentsCap + 1`. The cap bounds the _result_, never the
 scan. It exists to reject rather than truncate, not to make the query cheap.
+
+## Agent reads
+
+Chat and background use `query/peopleDataQuery.ts` through `PeopleDataService`.
+`PeopleDatasetService.resolveAgentScope` checks the authorized org, the product
+(active Serve office or Pro Win campaign), the owner’s consumer-data flag and
+the override or position district. No district means no read; a statewide
+office is eligible only with an explicit matching State district mapping.
+
+Serve joins the live organization contact overlay when the owner flag is on
+and the organization has matched uploads. `people_data` exposes only its fixed
+product-visible projection, with bound district and state
+predicates inside the server relation. The model’s SELECT cannot add tables or
+functions; predicates use the same visible fields and bound literals. A row
+read does not require `COUNT(*)`. A read fetches up to 500 rows plus one to
+check the row limit. It returns a prefix of whole rows within 8 KiB of
+serialized UTF-8 JSON, including columns and flags. `truncated` is true if
+any rows were omitted by either limit. The warehouse cancels at 20 seconds;
+the agent read has a 30-second deadline.
+
+Warehouse failures return generic unavailability and emit one
+`people-db agent statement failed` error log and an errored Databricks span.
+Unexpected statement construction failures and result shape violations
+outside the client emit one `people-db agent read failed` error log and
+increment `people_data.agent_read_failure.count` by operation and category.
+Diagnostics never include SQL, parameters, warehouse error bodies or causes,
+or result contents. A caller abort propagates without a statement failure log.
+If the separate best-effort cancellation fails, it emits one
+`people-db agent statement cleanup failed` warning with no vendor details and
+never changes the original timeout or abort. Missing scope, valid empty
+results, suppressed aggregates and rejected model SQL are not operational
+failures.
+
+`describe_people_data` reads column metadata for the same projection from the
+selected mart; it never samples records. `get_district_issue_signals` is a fixed
+aggregate over modeled score columns, with coverage floors and no row-level
+scores or model-selected dimensions. For Serve with the overlay,
+`get_uploaded_contact_counts` counts uploaded contacts and uploaded email
+addresses without making those fields queryable.
+
+Chat SSE and stored chat messages use receipts for private people tool
+payloads. Background runs store calls and results as ordinary messages for
+retry replay and staff-only admin run detail. Agent logs and telemetry omit
+private tool payloads. See [the decision](../../../../docs/adr/2026-12-03-agents-share-scoped-people-data-tools.md).
 
 ## Testing
 

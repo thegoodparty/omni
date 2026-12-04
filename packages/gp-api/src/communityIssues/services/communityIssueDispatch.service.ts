@@ -62,6 +62,8 @@ type ResolvedDispatchContext = {
   state: string
   positionName: string
   districtDescriptor: string
+  districtId?: string
+  positionId?: string | null
   l2DistrictType?: string
   l2DistrictName?: string
   lastVisitedMs?: number
@@ -504,22 +506,14 @@ export class CommunityIssueDispatchService extends createPrismaBase(
         office: ctx.positionName,
         districtDescriptor: ctx.districtDescriptor,
         today: new Date().toISOString().slice(0, 10),
+        ...(experimentType === 'top_community_issues' && {
+          districtBinding: {
+            districtId: ctx.districtId ?? null,
+            positionId: ctx.positionId ?? null,
+          },
+        }),
       }
-      // As in buildDispatchParams: only top_community_issues takes the L2
-      // pair, and only as a pair.
-      await this.agents.run(
-        experimentType,
-        experimentType === 'top_community_issues'
-          ? {
-              ...input,
-              ...(ctx.l2DistrictType &&
-                ctx.l2DistrictName && {
-                  l2DistrictType: ctx.l2DistrictType,
-                  l2DistrictName: ctx.l2DistrictName,
-                }),
-            }
-          : input,
-      )
+      await this.agents.run(experimentType, input)
       return
     }
     await this.experimentRuns.dispatchRun({
@@ -694,6 +688,8 @@ export class CommunityIssueDispatchService extends createPrismaBase(
       state: serveCtx.state,
       positionName: serveCtx.positionName,
       districtDescriptor,
+      districtId: serveCtx.districtId,
+      positionId: organization?.positionId,
       l2DistrictType: serveCtx.l2DistrictType,
       l2DistrictName: serveCtx.l2DistrictName,
       lastVisitedMs: eo.user.metaData?.lastVisited,

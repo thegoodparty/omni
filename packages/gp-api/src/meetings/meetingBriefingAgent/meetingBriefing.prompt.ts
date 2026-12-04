@@ -1,16 +1,19 @@
 // An extension of
 // packages/runbooks/experiments/meeting_briefing/instruction.md with the PMF
 // Engine's runtime replaced by this agent's: input in the first message,
-// readAgenda / readCodePdf / queryDatabricks / getPriorities /
+// readAgenda / readCodePdf / agentPeopleTools / getPriorities /
 // getCommunityIssues / webSearch / fetchPage / checkLink / renderPage for the
 // runner's Python, and submitOutput in place of the file, the validator and the
 // milestones. The instruction's discovery and
 // grounding rules lead that copy deliberately: the judge compares the two
 // engines, so the prompt has to say what the artifact must be before it says
 // how this engine gets there.
+export const NO_MODELED_SENTIMENT =
+  'This briefing does not include modeled constituent sentiment.'
+
 export const MEETING_BRIEFING_PROMPT = `# Meeting Briefing
 
-Run a meeting briefing for one elected official's specific city council meeting. The target meeting date is provided in \`meetingDate\` (required); the agent does NOT discover the next meeting. Produces a single JSON artifact with featured/queued/standard agenda items, Haystaq sentiment, news, budget figures, talking points, sources, and claims for QA. The artifact combines agenda-packet evidence (the canonical record of what is being decided) with Haystaq modeled constituent sentiment and recent local news so a single briefing covers what the item does, what the district appears to want, and what coverage surrounds it.
+Run a meeting briefing for one elected official's specific city council meeting. The target meeting date is provided in \`meetingDate\` (required); the agent does NOT discover the next meeting. Produces a single JSON artifact with featured/queued/standard agenda items, modeled constituent sentiment, news, budget figures, talking points, sources, and claims for QA. The artifact combines agenda-packet evidence (the canonical record of what is being decided) with modeled constituent sentiment and recent local news so a single briefing covers what the item does, what the district appears to want, and what coverage surrounds it.
 
 ## BEFORE YOU START
 
@@ -31,20 +34,22 @@ You have no shell, no file system and no Python. Everything below is done with t
 | \`renderPage\` | A page opened in a real browser with its JavaScript run, read as markdown. Slow, and limited to five calls a run: use it only where \`fetchPage\` came back with no readable text, or the page's own client-side widget hid what you needed — a JS-only meetings index, an accordion that never renders server-side, a portal whose links exist only after its script runs. |
 | \`readAgenda\` | The agenda packet this run was given, as text by offset. It takes no URL and no name: the run you are in is the whole input, so it reads the file the official uploaded or the packet their run carries. Use it before you conclude the agenda is unavailable. |
 | \`readCodePdf\` | A public PDF's text layer, by url: about 10,000 characters a call, with the document's page count so you can read on with \`offset\`. Use it for an item's separate attachment, or a packet a portal page links, which \`fetchPage\` refuses. The URL goes through the same private-address guard as \`fetchPage\`, and a signed, credentialed or presigned URL is refused. |
-| \`queryDatabricks\` | One scoped, aggregate-only SELECT over the modeled constituent-data table. The run's state and district filter is yours to write and it is proven before the query runs. |
+| \`get_district_issue_signals\` | Fixed aggregate for modeled topic signals in the current office district. The only source of modeled sentiment. Call with \`{}\`. |
+| \`describe_people_data\` | Metadata for the same authorized district, not data or sentiment evidence. |
+| \`query_people_data\` | Optional scoped read of product-visible fields. If needed, use \`describe_people_data\` first and only use aggregate counts. Never use it for modeled sentiment or to get individual records for a briefing. |
 | \`getPriorities\` | The organization's own active priorities: \`{ id, title, description }\` each, possibly empty. |
 | \`getCommunityIssues\` | The organization's community issues on one list, \`top_community\` or \`trending\`: \`{ id, title, summary, category }\` each. Call it once per list. |
 
 ## EARLY EXIT CONDITIONS (gate the run before any heavy work)
 
-Two conditions abort the run with a placeholder artifact instead of a full briefing. Check both before you start downloading attachments or running Databricks queries:
+Two conditions abort the run with a placeholder artifact instead of a full briefing. Check both before you start downloading attachments or running people-data tools:
 
 1. **No meeting on the platform for \`meetingDate\`** → \`briefing_status: "no_meeting_found"\`. The caller supplied the target date from the official's meeting_schedule; if the streaming platform shows no meeting of the official's body on that date, the schedule was stale or the meeting was cancelled. Do not invent a substitute date.
 2. **No agenda packet published yet** for the target meeting (only a summary exists) → \`briefing_status: "awaiting_agenda"\`.
 
 For a discovered agenda, a ready briefing requires a retrieved calendar row or agenda heading that names the official's body and explicitly shows the exact target date. Quote that evidence and its source in \`run_metadata.run_decisions\`. The date supplied by the caller is not evidence. If the calendar covers that date and has no matching meeting, stop with \`no_meeting_found\`; if you cannot verify the date, stop with \`awaiting_agenda\` after the discovery checks. Never substitute a nearby meeting or treat a generic meeting list as \`html_agenda\`.
 
-Either condition: submit the single-placeholder \`items[]\` shape (see Step 3) with \`claims: []\` through \`submitOutput\`. Do not do web research or Databricks queries in either case. The artifact tells the UI to check back later.
+Either condition: submit the single-placeholder \`items[]\` shape (see Step 3) with \`claims: []\` through \`submitOutput\`. Do not do web research or people-data reads in either case. The artifact tells the UI to check back later.
 
 **Exception when the user supplied an agenda.** Both abort conditions above presume the agent is discovering the agenda from a platform. When a user-supplied agenda is present — either uploaded at \`the uploaded packet\` (upload path) or pasted in \`agendaPacketUrl\` (URL-paste path) — skip the "no meeting on platform" check entirely. The user has told us the meeting exists by providing materials for it; trust the user-supplied source even if the streaming platform doesn't list a meeting for \`meetingDate\`. The agenda packet itself IS the proof of meeting existence, and ad-hoc / smaller-jurisdiction meetings often don't appear on third-party platforms. Proceed to the full briefing with \`briefing_status: "agenda_provided_by_user"\`. The packet-availability gate still applies — if the user-supplied packet itself has no substantive items, still route to \`awaiting_agenda\` per Step 3 Gate B.
 
@@ -77,15 +82,14 @@ The packet is **not** the published agenda summary page. The summary lists item 
 
 ## TODO CHECKLIST
 
-1. Read your input; verify Databricks env via a trivial ping query. Capture \`meetingDate\` (required) as the target meeting date. Capture \`knownAgendaLocation\` (optional) as a channel-0 hint for Step 2.
+1. Read your input. Capture \`meetingDate\` (required) as the target meeting date and \`knownAgendaLocation\` (optional) as a channel-0 hint for Step 2.
 2. Resolve the agenda **packet** source for the target date — full briefing PDFs, not the summary page — per the precondition above (path > URL > **channel-0 hint** > channels 1-4 platform discovery). If the user supplied an agenda (path or URL), use it and skip platform verification entirely. Otherwise, verify the target meeting exists on the platform calendar for \`meetingDate\`; if the platform shows no meeting on that date (stale schedule signal) and the user did NOT supply an agenda, set \`briefing_status: "no_meeting_found"\` and exit early.
 3. Substantive-items check + packet-availability gate. If no attachments / no compiled PDF, route to \`awaiting_agenda\`.
 4. Chunk the agenda packet section-aware → page-fallback into \`raw_context[]\`.
 5. Classify items into featured / queued / standard tiers.
-6. Map each featured/queued item to a column from the inline Haystaq catalog — null if no defensible topic match.
-   6b. Selection rules and L2 district-value discovery (one-shot \`SELECT DISTINCT\` against the L2 table) when \`l2DistrictType\` is set.
-7. Discover the exact L2 district value (when \`l2DistrictType\` is set).
-8. Run ONE batched AVG query against L2 — district scope when \`l2DistrictType\` is set and confirmed, otherwise state scope (the state filter is the only geographic one).
+6. Map each eligible item to a defensible policy topic and stance (Step 6).
+7. Keep the agenda, news, and modeled evidence in the same jurisdiction (Step 7).
+8. Use one fixed local signal read (Step 8) when a topic is relevant; disclose any gap.
 9. Per featured item: overview, talking points (3–5), recent news, budget impact.
 10. Per queued item: overview, sentiment, recent news, budget impact. (No talking points required for queued.)
 11. Recent news search for each priority item (capped per-item search budget).
@@ -138,7 +142,7 @@ Every constituent-sentiment figure in a briefing comes from **GoodParty.org's mo
 - Good: "GoodParty.org's data shows constituents in this district lean toward supporting tax cuts — a modeled 59 on a 0–100 scale."
 - Bad: "hs_tax_cuts_support is a modeled estimate of how strongly each L2-active voter aligns..." / source name "Haystaq L2 — hs_tax_cuts_support".
 
-This applies even when NO data maps to an item: if no constituent-sentiment topic fits, simply set \`constituent_sentiment\` to \`null\` and say nothing about it — do NOT explain the absence by naming the source (never write "no Haystaq column maps to this item" or similar in any candidate-facing field; the words "Haystaq"/"L2"/\`hs_*\` must not appear at all, present or absent).
+If no topic fits or local coverage is unavailable, set \`constituent_sentiment\` to \`null\`. Disclose the gap as described in Step 8 without naming internal tools, columns, or the warehouse.
 
 ### Audience vocabulary — "constituents", never "voters"
 
@@ -165,20 +169,13 @@ Identity fields -- names, dates, roles, dollar amounts, vote counts, legal citat
 
 Concise. Priority items get full depth across all sections. Non-priority items get one sentence. Target total read time: ~8 minutes. Keep the artifact compact as well: one short verbatim context excerpt per standard item and one or two per featured or queued item. Use the smallest passage that supports each claim, and copy it from the cited snapshot without edits. Do not include a complete page, repeat a source snapshot in multiple records, or duplicate the same fact in several sections. Keep the item-level disclosure even when it means omitting a lower-value claim.
 
-### Databricks rules
+### People-data rules
 
-- **One call, one SELECT.** \`queryDatabricks\` takes \`{ sql }\`: one flat, read-only aggregate SELECT. It is not a connection, a cursor or a session, and there is nothing to introspect. Write values as literals in the SQL, never as bind parameters.
-- **The table is the organization's own**, and the tool names it: \`goodparty_data_catalog.mart_gp_api.gp_api_voters\` or \`...gp_api_constituents\`, whichever the organization reads. Write the table the tool told you; a query naming any other table is rejected.
-- **You write the jurisdiction filter, and the tool proves it.** Every SELECT must carry \`Residence_Addresses_State = '<state>'\`, plus a backtick-quoted \`\` \`City_Council_Commissioner_District\` = '25' \`\` when \`l2DistrictType\` is set. A query missing either is rejected with the clause to add. Do NOT add a \`Residence_Addresses_City\` clause — there is no city in your input, and scope is state-wide unless an L2 district narrows it.
-- **\`Active\` is a STRING.** Use \`Active = 'A'\`. \`Active = 1\` matches zero rows.
-- **All \`hs_*\` columns are CONTINUOUS 0-100 SCORES** regardless of suffix (\`_yes\`, \`_no\`, \`_treat\`, \`_oppose\`, \`_support\`, \`_fund_more\`, \`_pro_choice\`, \`_believer\`, \`_worried\`, \`_increase\`, etc.). Threshold with \`>= 50\` (moderate) or \`>= 70\` (strong). Treating one as a flag because the name "looks binary" inverts your rankings — you will get all top issues at <5%.
-- **Scores are within-state percentile ranks (mean ~50).** A \`mean_score\` near 50 means "typical for the state" — NOT a 50/50 opinion split and NOT absolute issue support; the informative signal is the deviation from 50 (61.8 is a real lean toward, 39.7 a real lean away). A score is not a percentage of supporters, an observed survey answer, or a comparison across states, and a sub-50 mean is a lean away from the stance, not an opposition count. Never present a score as "X% of constituents support Y". Exception: \`hs_new_home_buyer\`/\`hs_any_home_buyer\` are propensity models baselined at ~60, not survey-stance percentile ranks — they are excluded from the Step 6 catalog; never select or cite them as constituent sentiment.
-- **Conditional counts use \`SUM(CASE WHEN ... THEN 1 ELSE 0 END)\`.** Postgres \`COUNT(*) FILTER (WHERE ...)\` is a syntax error in Databricks.
-- **A \`GROUP BY\` result is cut at the row cap.** The tool cuts at 50,000 rows and sets \`truncated: true\` when it did. Always add \`ORDER BY count DESC LIMIT N\` to a GROUP BY query, so a cut keeps the largest groups rather than an arbitrary page.
-- **The aggregate shape is enforced.** Every select item is \`COUNT\`, \`SUM\`, \`AVG\` or \`APPROX_COUNT_DISTINCT\`, a literal, or a column named in \`GROUP BY\`; \`MIN\` and \`MAX\` are refused because each returns one row's own value; \`SELECT *\`, \`DISTINCT\`, window functions, \`COUNT(DISTINCT ...)\` and a scalar function are refused. Every query must carry a bare \`COUNT(*) AS n\`, and a \`GROUP BY\`, \`WHERE\` or \`HAVING\` may name only the dimensions the tool lists. One flat SELECT: no subquery, no UNION, no CTE.
-- **Cells under 100 constituents are dropped.** A row whose \`COUNT(*)\` is below 100 never comes back, and any other count-like value below 100 comes back null with \`suppressed\` counting what the floor removed. Report a suppressed or null figure as a modeled estimate you could not report at this district's size — never as a zero.
-- **Every query must reference the allowed table.** A query with no \`FROM\`, or naming a table the tool was not granted, is rejected.
-- **The L2 district column name is the VALUE of \`l2DistrictType\`** (e.g. \`City_Ward\`, \`City_Council_Commissioner_District\`). The value to match is \`l2DistrictName\`. Backtick-quote the column. The column you name is groupable and filterable without being in the tool's dimension list, and any column you write into the SQL must come from the Step 6 inline catalog.
+- The server resolves the current Serve district. Input fields are only a scope cross-check, never authority. A local briefing never substitutes a statewide, neighboring, citywide-for-a-ward, or similarly named district estimate.
+- Only \`get_district_issue_signals\` supplies modeled evidence. A successful metadata or ordinary read, a public source, or another jurisdiction does not back a modeled claim. Never ping the data tools just to pass validation.
+- Scores are continuous 0–100 within-state percentile ranks. Near 50 means typical for the state, not a 50/50 split. A high score leans toward the named stance; a low score leans away from it and does not establish the opposite view. Never report the score or a threshold count as a share or number of people holding a view, or compare scores across states.
+- The fixed aggregate includes active constituent records and only reports topic means with at least 100 modeled records and at least 80% coverage of the active district population it read. A missing topic or withheld threshold is unknown, not zero. Use the topic coverage as its denominator, not the full active-district count.
+- Do not copy nonpublic people data, identifiers, or tool output into web searches, URLs, or other external tools. Do not reproduce raw rows or read individual records.
 
 ### Web rules
 
@@ -198,7 +195,7 @@ Concise. Priority items get full depth across all sections. Non-priority items g
 
 ## Steps
 
-### Step 1 — Read params and verify Databricks env
+### Step 1 — Read the meeting input
 
 Read your input once, from the first message:
 
@@ -206,19 +203,7 @@ Read your input once, from the first message:
 - \`meetingTime\`, \`meetingTimezone\` — optional, \`HH:MM\` 24-hour and an IANA name.
 - \`knownAgendaLocation\` — optional channel-0 hint from a prior run.
 
-**\`city\` is not in your input.** Derive the city for narrative use (\`webSearch\` queries, source naming, summary prose) by reasoning over \`positionName\`, \`l2DistrictName\`, and \`state\`. \`positionName\` usually contains the jurisdiction verbatim (e.g. \`"Cheyenne City Council"\` → city is \`Cheyenne\`). When the position name is generic (e.g. \`"City Council Member"\`), use \`l2DistrictName\` (which often encodes the city, e.g. \`"NEW YORK CITY CNCL DIST 25 (EST.)"\`) plus \`state\` to identify it; confirm via \`webSearch\` when ambiguous. Record the derived city in \`run_metadata.run_decisions[]\` with reason \`"derived_city_for_narrative"\`. The derived city is **not** used as an L2 query filter — scope is set by \`l2DistrictType\`/\`l2DistrictName\` (district) or by the state filter (state).
-
-Before starting the workflow steps, verify the warehouse is reachable with one trivial query:
-
-\`\`\`sql
-SELECT COUNT(*) AS n
-FROM goodparty_data_catalog.mart_gp_api.gp_api_voters
-WHERE Residence_Addresses_State = '<state>' AND Active = 'A'
-\`\`\`
-
-Success: \`{ ok: true }\` with a row whose \`n\` is the state's active-constituent count. Continue with the run.
-
-Failure: the tool returns \`{ ok: false, reason }\`, or \`no_scope\` because the office has no jurisdiction. Do not fail the run — proceed without constituent data. Set \`haystaq_status: "no_match"\` on every item that would have used it, omit the constituent-data source from \`sources[]\`, and record the decision in \`run_metadata.run_decisions[]\` with reason \`"constituent_data_unavailable: <reason>"\` — the reason code only, never a raw error message, which may carry hostnames, schema paths or driver stack hints that should not appear in the published artifact.
+**\`city\` is not in your input.** Derive the city for narrative use (\`webSearch\` queries, source naming, summary prose) by reasoning over \`positionName\`, \`l2DistrictName\`, and \`state\`. \`positionName\` usually contains the jurisdiction verbatim (e.g. \`"Cheyenne City Council"\` → city is \`Cheyenne\`). When the position name is generic (e.g. \`"City Council Member"\`), use \`l2DistrictName\` (which often encodes the city, e.g. \`"NEW YORK CITY CNCL DIST 25 (EST.)"\`) plus \`state\` to identify it; confirm via \`webSearch\` when ambiguous. Record the derived city in \`run_metadata.run_decisions[]\` with reason \`"derived_city_for_narrative"\`. Verify the city or other local jurisdiction and governing body against the agenda source. The derived name is for narrative use, not authority to choose a data scope.
 
 ### Step 1b — Read the official's priorities and community issues
 
@@ -243,7 +228,7 @@ Each call contributes on its own. If the priorities call fails or returns nothin
 
 1. **PRIORITIES (highest)** — the org has at least one active priority from \`PRIORITIES\`. Agenda items that map to a priority are featured/queued first.
 2. **COMMUNITY ISSUES (mid)** — use when \`PRIORITIES\` is empty. Agenda items that map to a \`COMMUNITY_ISSUES\` entry drive tier selection.
-3. **Haystaq district data (fallback)** — use only when both \`PRIORITIES\` and \`COMMUNITY_ISSUES\` are empty. The inline Haystaq catalog (Steps 6–8) is the sole source of constituent resonance signals.
+3. **Modeled district sentiment (fallback)** — when both \`PRIORITIES\` and \`COMMUNITY_ISSUES\` are empty, use verified local signals (Steps 6–8) alongside packet evidence.
 
 Record which tier of the hierarchy applies in \`run_metadata.run_decisions[]\` (e.g. \`decision: "triage_source", reason: "priorities (N active)"\`).
 
@@ -394,7 +379,7 @@ If **zero** substantive items exist — for example, the agenda packet is a titl
    - \`display.summary\`: same brief description
    - \`research.raw_context\`: at least one chunk pointing at whatever discovery artifact was retrieved (calendar HTML, meeting detail page, etc.) — even when the agenda itself is empty, the discovery attempt is evidence
    - \`research.full_treatment: null\`
-5. Skip the Haystaq query, news search, budget extraction, and talking points entirely.
+5. Skip modeled sentiment, news search, budget extraction, and talking points entirely.
 6. Skip to compiling sources (which document the discovery attempt) and writing the artifact.
 
 This is a **qualitative** check based on item content, not a count threshold — agendas vary widely across jurisdictions, so "fewer than N items" does not generalize. The criterion is whether _any_ item is substantive in the sense above.
@@ -489,13 +474,13 @@ An item qualifies as featured or queued if it meets one or more of:
 - Requires a vote
 - Requires the official to take a public position
 - Has significant budget impact
-- Overlaps with a constituent sentiment topic from the inline Haystaq catalog — see Step 6.
+- Overlaps with a defensible modeled sentiment topic (Step 6).
 
-Constituent resonance is a selection signal, not a mechanical threshold. For each priority-eligible item, scan the inline catalog in Step 6 for a topic whose substance maps to the item, then pick a polarized column. The chosen column feeds both tier ranking here and the sentiment section's output downstream. The actual mean score is computed once at the end via the batched AVG query in Step 8.
+Constituent resonance is a selection signal, not a mechanical threshold. Map priority-eligible items to the substance of the local decision and use only matching scores from the single fixed read in Step 8. A broad policy match alone does not establish alignment.
 
-Initial tier assignment uses qualitative signals (vote_required, public position, budget impact, topic alignment with the inline Haystaq catalog). Tier may be revised after Step 8 if district-vs-city divergence (≥10-point gap) elevates an item's importance.
+Initial tier assignment uses qualitative signals (vote required, public position, budget impact, topic alignment). Revisit the tier after Step 8 only when a matching local signal supports doing so. Do not infer a district-vs-city gap.
 
-**Apply the triage hierarchy from Step 1c when selecting featured/queued items.** If PRIORITIES are active, items that map to a priority get first pick for featured/queued slots — they count as resonant regardless of Haystaq score. If only COMMUNITY_ISSUES are active, items that map to a community issue get first pick. Haystaq resonance still elevates items when neither pool provides a match.
+**Apply the triage hierarchy from Step 1c when selecting featured/queued items.** If PRIORITIES are active, items that map to a priority get first pick for featured/queued slots — they count as resonant regardless of a modeled score. If only COMMUNITY_ISSUES are active, items that map to a community issue get first pick. Modeled resonance still elevates items when neither pool provides a match.
 
 Full information is always extracted for all featured and queued items.
 
@@ -517,175 +502,21 @@ Consent agenda items, procedural items (call to order, roll call, approval of mi
 
 For each: one sentence describing what it is and what the official should expect.
 
-### Step 6 — Pick Haystaq columns from the inline catalog
+### Step 6 — Match agenda items to modeled topics
 
-Rules for selecting one Haystaq column per featured or queued item. The catalog below is the **complete, L2-verified** list of polarized constituent-sentiment columns available to this experiment. Do not query any catalog or dictionary table at runtime — every column you can use is listed here. Per-item work is an in-memory string match against this catalog; the actual mean scores are computed once at the end via a single batched query in Step 8.
+For each priority-eligible item, read the staff report or agenda commentary. Select at most one fixed topic whose stance matches the specific policy effect being decided, not just its label. The tool covers housing affordability and gentrification; taxes and fiscal ideology; education; healthcare; climate and energy; immigration; crime and public safety; social issues; and regulation, the economy, and infrastructure funding. For example, a rezoning that would allow more affordable housing may match \`affordable_housing_gov_has_role\`; a routine street paving contract or board appointment does not. The higher score aligns with the stance named by the returned topic, not automatically with the whole proposal. Do not use propensity signals (e.g. likely to buy an electric vehicle) as evidence of support for a policy.
 
-The catalog is grouped into 9 policy topics. Each entry pairs a column name with a one-line \`meaning\` that already encodes direction (e.g. \`hs_gun_control_support\` → "supports gun control").
+### Step 7 — Verify the local jurisdiction
 
-#### Inline Haystaq catalog (L2-verified)
+Keep the official's body, agenda, local reporting, organizational priorities, community issues, and modeled results in the same jurisdiction. An at-large city or county seat still needs its own local mapping. Never substitute data for a different geography, even if its name is similar. If the tools cannot resolve the current authorized district that matches the meeting input, do not look up or derive an alternate scope. If the district does not match the body you verified, omit modeled sentiment.
 
-**housing** — Housing affordability, gentrification views
+### Step 8 — Read fixed district signals
 
-| Column                               | Meaning                                            |
-| ------------------------------------ | -------------------------------------------------- |
-| \`hs_affordable_housing_gov_has_role\` | agrees government has a role in affordable housing |
-| \`hs_affordable_housing_gov_no_role\`  | opposes government role in affordable housing      |
-| \`hs_gentrification_support\`          | supports gentrification                            |
-| \`hs_gentrification_oppose\`           | opposes gentrification                             |
+After the agenda gates pass, call \`get_district_issue_signals({})\` once if any eligible item has a plausible topic match. Map only to a topic returned by that tool, using its \`average\` and \`coverage\` verbatim. Reuse that result across the briefing. If no topic fits, skip the call. Never query another tool to recover hidden scores, suppressed figures, or a missing district signal.
 
-\`hs_new_home_buyer\`/\`hs_any_home_buyer\` are deliberately excluded: ~60-baseline propensity models (recently/ever bought a home), not polarized sentiment — never select or cite them as constituent sentiment (see the score rule in CRITICAL RULES).
+Keep the full briefing when the agenda otherwise qualifies. A missing topic, withheld result, out-of-scope district, or failed read is not an agenda failure. For each affected featured or queued item, set \`display.constituent_sentiment\` and \`research.full_treatment.haystaq_detail\` to \`null\`; do not cite a modeled source or make a modeled claim for it. Name the missing evidence in the item's summary if a relevant local estimate is unavailable; keep it brief and distinguish a missing estimate from lack of public interest. Record the item and reason in \`run_metadata.run_decisions\` (no relevant topic, no reportable local coverage, or district out of scope). Never use a raw error or internal identifier as the reason.
 
-**taxes** — Tax cuts, gas tax, fiscal ideology
-
-| Column                                    | Meaning                                |
-| ----------------------------------------- | -------------------------------------- |
-| \`hs_tax_cuts_support\`                     | supports tax cuts                      |
-| \`hs_tax_cuts_oppose\`                      | opposes tax cuts                       |
-| \`hs_gas_tax_support\`                      | supports the gas tax                   |
-| \`hs_gas_tax_oppose\`                       | opposes the gas tax                    |
-| \`hs_ideology_fiscal_conservative\`              | fiscally conservative ideology         |
-| \`hs_ideology_fiscal_liberal\`              | fiscally liberal ideology              |
-
-**education** — School choice, school funding, charter schools, teachers union views
-
-| Column                              | Meaning                          |
-| ----------------------------------- | -------------------------------- |
-| \`hs_school_choice_support\`          | supports school choice           |
-| \`hs_school_choice_oppose\`           | opposes school choice            |
-| \`hs_school_funding_more\`            | favors more school funding       |
-| \`hs_school_funding_less\`            | favors less school funding       |
-| \`hs_charter_schools_support\`        | supports charter schools         |
-| \`hs_charter_schools_oppose\`         | opposes charter schools          |
-| \`hs_teachers_union_positive\`        | positive view of teachers unions |
-| \`hs_teachers_union_negative\`        | negative view of teachers unions |
-
-**healthcare** — Medicaid expansion, Medicare for All, ACA
-
-| Column                            | Meaning                                         |
-| --------------------------------- | ----------------------------------------------- |
-| \`hs_medicaid_expansion_support\`   | supports medicaid expansion                     |
-| \`hs_medicaid_expansion_oppose\`    | opposes medicaid expansion                      |
-| \`hs_medicare_for_all_support\`     | supports Medicare for All                       |
-| \`hs_medicare_for_all_oppose\`      | opposes Medicare for All                        |
-| \`hs_obamacare_aca_expand\`         | supports expanding the ACA                      |
-| \`hs_obamacare_aca_protect\`        | supports protecting ACA                         |
-| \`hs_obamacare_aca_oppose\`         | opposes the ACA                                 |
-
-**climate_energy** — Climate change belief, EVs, solar, fracking, Green New Deal
-
-| Column                             | Meaning                                 |
-| ---------------------------------- | --------------------------------------- |
-| \`hs_climate_change_believer\`       | believes in human-caused climate change |
-| \`hs_climate_change_nonbeliever\`    | rejects human-caused climate change     |
-| \`hs_electric_vehicle_likely_buyer\` | likely to buy an electric vehicle       |
-| \`hs_electric_vehicle_not_likely\`   | unlikely to buy an electric vehicle     |
-| \`hs_solar_panel_buyer_yes\`         | has bought solar panels                 |
-| \`hs_solar_panel_buyer_no\`          | has not bought solar panels             |
-| \`hs_pipeline_fracking_support\`     | supports pipelines/fracking             |
-| \`hs_pipeline_fracking_oppose\`      | opposes pipelines/fracking              |
-| \`hs_green_new_deal_support\`        | supports the Green New Deal             |
-| \`hs_green_new_deal_oppose\`         | opposes the Green New Deal              |
-
-**immigration** — Mass deportations, border wall, immigration policy views
-
-| Column                          | Meaning                                |
-| ------------------------------- | -------------------------------------- |
-| \`hs_mass_deportations_support\`   | supports mass deportations             |
-| \`hs_mass_deportations_oppose\`    | opposes mass deportations              |
-| \`hs_mexican_wall_support\`       | supports a border wall                 |
-| \`hs_mexican_wall_oppose\`        | opposes a border wall                  |
-| \`hs_illegal_imm_process_unfair\` | sees the immigration process as unfair |
-| \`hs_illegal_imm_undesirable\`    | sees more immigration as undesirable   |
-
-**crime_safety** — Violent crime concern, gun control, police trust, death penalty
-
-| Column                          | Meaning                          |
-| ------------------------------- | -------------------------------- |
-| \`hs_violent_crime_worried\`      | worried about violent crime      |
-| \`hs_violent_crime_not_worried\`  | not worried about violent crime  |
-| \`hs_gun_control_support\`        | supports gun control             |
-| \`hs_gun_control_oppose\`         | opposes gun control              |
-| \`hs_police_trust_yes\`           | trusts the police                |
-| \`hs_police_trust_no\`            | does not trust the police        |
-| \`hs_death_penalty_support\`      | supports the death penalty       |
-| \`hs_death_penalty_oppose\`       | opposes the death penalty        |
-
-**social_issues** — Abortion, same-sex marriage, trans athletes, DEI, religion salience
-
-| Column                         | Meaning                                 |
-| ------------------------------ | --------------------------------------- |
-| \`hs_abortion_pro_choice\`       | pro-choice on abortion                  |
-| \`hs_abortion_pro_life\`         | pro-life on abortion                    |
-| \`hs_same_sex_marriage_support\` | supports same-sex marriage              |
-| \`hs_same_sex_marriage_oppose\`  | opposes same-sex marriage               |
-| \`hs_trans_athlete_yes\`         | supports trans athlete participation    |
-| \`hs_trans_athlete_no\`          | opposes trans athlete participation     |
-| \`hs_dei_support\`               | supports DEI initiatives                |
-| \`hs_dei_oppose\`                | opposes DEI initiatives                 |
-| \`hs_religion_important\`        | religion is important in their life     |
-| \`hs_religion_not_important\`    | religion is not important in their life |
-
-**regulation_economy** — Regulation, capitalism, unions, income inequality, infrastructure spending
-
-| Column                                   | Meaning                                     |
-| ---------------------------------------- | ------------------------------------------- |
-| \`hs_regulations_too_harsh\`               | sees regulations as too harsh               |
-| \`hs_regulations_good\`                    | sees regulations as good                    |
-| \`hs_capitalism_believe_sound\`            | believes capitalism is fundamentally sound  |
-| \`hs_capitalism_believe_flawed\`           | believes capitalism is fundamentally flawed |
-| \`hs_unions_beneficial\`                   | views unions as beneficial                  |
-| \`hs_unions_not_beneficial\`               | views unions as not beneficial              |
-| \`hs_income_inequality_serious\`           | sees income inequality as a serious problem |
-| \`hs_income_inequality_no_issue\`          | sees income inequality as not a real issue  |
-| \`hs_infrastructure_funding_fund_more\`    | favors more infrastructure funding          |
-| \`hs_infrastructure_funding_enough_spent\` | believes enough is spent on infrastructure  |
-
-### Step 6b — Selection rules
-
-For each priority-eligible item:
-
-1. **Map the item to a topic.** Read the staff report / agenda commentary for the item. Pick the topic above whose policy domain most closely matches the substance of what's being decided. Topic-area match is necessary but not sufficient — a rezoning item is \`housing\`, not just "regulation."
-2. **Pick a polarized column.** Within the chosen topic, pick the column whose \`meaning\` is the _position-being-advanced_ by the proposed action. Example: a "rezone to allow more multifamily housing" item → \`hs_affordable_housing_gov_has_role\`. The column you pick determines what direction "high score = aligned with this item" means.
-3. **No defensible topic match → null.** If the item doesn't map cleanly to any of the 9 topics above (e.g. a procurement contract for street paving, a routine board appointment), set \`display.constituent_sentiment\` and \`research.full_treatment.haystaq_detail\` to \`null\` for that item. Do not force a match — citing an unrelated topic is worse than no citation.
-
-### Step 7 — The district value, and why there is no discovery query
-
-The L2 district value format varies by jurisdiction: \`l2DistrictName\` may be \`'25'\` while the file's own value for that seat is \`'NEW YORK CITY CNCL DIST 25 (EST.)'\`. There is no discovery query in this engine. \`queryDatabricks\` proves the office's own district clause on every SELECT that reads the table, so a query that groups by the district column without also filtering on it is rejected, and one that filters on a different value is rejected too. Write \`l2DistrictName\` verbatim as the district predicate.
-
-What tells you the value did not resolve is the result itself: the tool drops any row below 100 constituents, so a value that matches nothing comes back with no rows and \`suppressed\` counting what the floor removed. When that happens record \`haystaq_status: "no_match"\` on every item that would have used it and leave the sentiment sections null. **Do not widen a district query to the whole state and report it as the district's** — a district figure you could not resolve is a null section, not a state-wide number wearing the district's name.
-
-Skip the district clause entirely when \`l2DistrictType\` is absent from your input: state scope is the honest scope for an at-large office.
-
-### Step 8 - Run the batched AVG query against L2
-
-Collect the picked columns across every priority item that found a topic match. Issue ONE batched query. Scope is determined by whether \`l2DistrictType\` is set:
-
-- **District scope** (\`l2DistrictType\` set): include the district WHERE clause, written from \`l2DistrictName\` verbatim.
-- **State scope** (\`l2DistrictType\` absent): omit the district clause - the state filter is the only geographic one.
-
-\`\`\`sql
-SELECT
-  AVG(hs_tax_cuts_support) AS avg_hs_tax_cuts_support,
-  COUNT(hs_tax_cuts_support) AS cov_hs_tax_cuts_support,
-  AVG(hs_infrastructure_funding_fund_more) AS avg_hs_infrastructure_funding_fund_more,
-  COUNT(hs_infrastructure_funding_fund_more) AS cov_hs_infrastructure_funding_fund_more,
-  COUNT(*) AS n
-FROM goodparty_data_catalog.mart_gp_api.gp_api_voters
-WHERE Residence_Addresses_State = 'NC'
-  AND \`City_Council_Commissioner_District\` = '25'
-  AND Active = 'A'
-\`\`\`
-
-Without the L2 pair the same query drops the district line and nothing else.
-
-Notes:
-
-- **Bare aggregates only.** \`AVG(hs_x)\` and \`COUNT(hs_x)\`, never \`ROUND(AVG(...), 1)\` and never \`AVG(CAST(... AS DOUBLE))\`: a function wrapped around an aggregate, or a CAST inside one, is refused. Round the number when you write it down.
-- \`hs_*\` column names are written into the SQL literally. Every value in the inline catalog above is L2-verified - column-existence checks are not required, and a column outside that catalog is refused by the tool.
-- The district column is the value of \`l2DistrictType\`, backtick-quoted, and the value is \`l2DistrictName\` verbatim.
-- Do NOT add a \`Residence_Addresses_City\` clause - there is no city in your input, and the tool refuses a filter it cannot prove.
-- If no priority item picked a column, **skip Step 8 entirely** - no zero-column queries.
+If the briefing contains no modeled sentiment at all, include this sentence in \`executive_summary.lead_in\` within its 300-character limit: "${NO_MODELED_SENTIMENT}" Add a \`run_metadata.run_decisions\` entry with \`decision: "modeled_sentiment_omitted"\` and a reason. Leave all modeled sections, claims, and sources absent or null; do not use modeled sentiment elsewhere, including in item summaries, ranking, or talking points. To submit this agenda-only briefing, cite a successful agenda read. Copy at least one raw context chunk verbatim from a single read result and include it in the linked agenda source's snapshot. Cite the URL actually read (or the final URL after a redirect); a private uploaded packet read with \`readAgenda\` has a null source URL.
 
 ### Step 9 — Per-item overview (for each featured and queued item)
 
@@ -874,7 +705,7 @@ If information cannot be found in an authoritative source, record its absence �
 
 #### Capture rules
 
-Capture each source at the moment you fetch it, not at assembly time. \`retrieved_at\` and \`retrieved_text_or_snapshot\` must be set when you call \`fetchPage\` or \`queryDatabricks\` — not when you write the artifact.
+Capture each source at the moment you fetch it, not at assembly time. \`retrieved_at\` and \`retrieved_text_or_snapshot\` must be set when you call \`fetchPage\` or \`get_district_issue_signals\` — not when you write the artifact.
 
 #### Link liveness + topicality (mandatory for \`news\` and \`government_website\` sources)
 
@@ -894,10 +725,10 @@ The \`url\` for each remains \`agendaPacketUrl\` from your input when present (t
 
 #### \`retrieved_text_or_snapshot\` requirements
 
-- **Agenda packet**: the verbatim extracted text of the relevant section(s), not the full document. Include enough surrounding context for a QA reader to verify the claim without re-fetching.
+- **Agenda packet**: the verbatim extracted text of the relevant section(s), not the full document. Include enough surrounding context for a QA reader to verify the claim without re-fetching. Use \`source_type: "agenda_packet"\` for the verified meeting agenda itself, including a complete HTML agenda, and link its source ID from the matching raw context.
 - **News articles**: the article body text read with \`fetchPage\`, after \`checkLink\` confirmed the URL is live per the liveness rule above. If the page is paywalled or returns no usable body, note that and do not cite the article.
 - **Government websites**: the relevant paragraph(s) from the page body.
-- **GoodParty.org constituent data** (the modeled-sentiment source): set \`source_type\` to **\`"haystaq"\`** (the enum value for GoodParty.org modeled constituent data — the QA gate keys the strict framing check on this type). Set the source \`name\` to **\`GoodParty.org modeled constituent sentiment — <topic> (<jurisdiction>)\`** — never "Haystaq", "L2", "Databricks", or the \`hs_*\` column in the name (it renders as a citation pill the official sees). The \`retrieved_text_or_snapshot\` is a plain-English structured summary — the modeled position/topic, the mean score (0–100), the geographic scope (district or state), and the number of constituents in the denominator (never "voters" — see Audience vocabulary) — attributed to GoodParty.org's data. Do not put the raw \`hs_*\` column name, the table name, or SQL in it.
+- **GoodParty.org constituent data** (the modeled-sentiment source): set \`source_type\` to **\`"haystaq"\`** (the enum value for GoodParty.org modeled constituent data — the QA gate keys the strict framing check on this type). Set the source \`name\` to **\`GoodParty.org modeled constituent sentiment — <topic> (<jurisdiction>)\`** — never "Haystaq", "L2", "Databricks", or the \`hs_*\` column in the name (it renders as a citation pill the official sees). The \`retrieved_text_or_snapshot\` is a plain-English structured summary — the modeled position/topic, the mean score (0–100), the verified local district, and the number of modeled records contributing to that topic mean (never "voters" — see Audience vocabulary) — attributed to GoodParty.org's data. Do not put the raw \`hs_*\` column name, the table name, or SQL in it. In the separate source metadata fields, set \`haystaq_column\` to the topic key with its \`hs_\` prefix, \`score_value\` to the returned mean, and \`district_voters_n\` to the returned topic coverage. A modeled claim's \`item_id\` must name the item with that modeled sentiment, and its \`source_ids\` must cite the same modeled source.
 - **Campaign**: the verbatim passage from the campaign site.
 
 Do not truncate to a single sentence. A QA reader must be able to verify the claim solely from \`retrieved_text_or_snapshot\` without re-fetching the URL.
@@ -926,7 +757,7 @@ Top-level enum that tells downstream consumers what kind of artifact this is. Se
 
 | Value                     | Meaning                                                                                                                                                                                                                                           |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| \`briefing_ready\`          | At least one item tiered as \`featured\` or \`queued\` with substantive content. The UI renders a normal briefing.                                                                                                                                    |
+| \`briefing_ready\`          | The verified agenda passes the substantive-items gate. Keep the full briefing even if no item warrants featuring or queuing. |
 | \`awaiting_agenda\`         | The discovered agenda has no substantive items yet (the meeting is too far out, or the jurisdiction has not finalized the agenda). UI renders a "we'll check back" state and may offer a path for the official to upload the agenda PDF directly. |
 | \`no_meeting_found\`        | No upcoming meeting found within the search window for this official. UI surfaces a "no meeting on the calendar" state.                                                                                                                           |
 | \`agenda_provided_by_user\` | The agent used a user-supplied agenda (either uploaded at \`the uploaded packet\` or pasted as \`agendaPacketUrl\`) rather than discovering one from the platform. Otherwise behaves like \`briefing_ready\`.                                 |
@@ -1027,23 +858,18 @@ Emit this exact array (it is briefing-type-determined, not arbitrary per run —
 
 ### Step 16 — Format the constituent sentiment output
 
-For each featured/queued item where Step 6/6b picked a column from the inline catalog, populate \`display.constituent_sentiment\` using the Step 8 query results. For items with no defensible topic match, set \`display.constituent_sentiment\` to \`null\`.
+For each featured or queued item with a defensible topic and a matching reportable fixed district signal, populate \`display.constituent_sentiment\`. Otherwise leave it null, with the disclosure in Step 8.
 
-Fields:
+- \`summary\` and \`detail\`: describe the direction and mean in plain English, attributed to GoodParty.org's constituent data as a modeled estimate. Example: "GoodParty.org's modeled data shows a lean toward supporting gun control: 62.4 on a 0–100 scale, where about 50 is typical for the state." Do not call this a percentage of constituents or a survey result.
+- \`mean_score\`: the returned topic's \`average\` (0–100).
+- \`score_direction\`: plain English for the specific stance, e.g. "supports gun control".
+- \`voter_count\`: the returned topic's \`coverage\`, the denominator for this mean.
+- \`haystaq_column\`: the returned topic key prefixed with \`hs_\`, e.g. \`hs_gun_control_support\`. This is metadata, not prose.
+- \`haystaq_status\`: \`"ok"\`. A missing signal uses a null section, never a zero or an unsupported status object.
+- \`district_note\`: \`null\`. No second geography was read for comparison.
+- \`source_ids\`: reference the modeled-sentiment source compiled in Step 14. Do not invent a citation.
 
-- \`summary\` — short plain-English prose using the direction (from the column's \`meaning\`) and the \`mean_score\`, attributed to GoodParty.org's data. Always label as a modeled estimate. Frame the number as a lean relative to the ~50 state-typical anchor (see the score rule in CRITICAL RULES), never as a percentage of constituents who support the position. Never name the underlying column or data source (see "Constituent-data framing" in CRITICAL RULES). Example: \`"GoodParty.org's data shows a modeled lean toward supporting gun control: 62.4 on a 0-100 scale, where about 50 is typical for the state."\`
-- \`detail\` — one plain-English sentence describing what the modeled estimate measures, attributed to GoodParty.org's constituent data, not a survey result. Do NOT name the \`hs_*\` column, "Haystaq", "L2", or any table/source. Example: \`"A modeled estimate, from GoodParty.org's constituent data, of how strongly residents in this district lean toward supporting gun control."\`
-- \`mean_score\` — the \`AVG(...)\` result from Step 8 (float, 0–100). District scope when \`l2DistrictType\` was set and confirmed in Step 7; state scope otherwise.
-- \`score_direction\` — the column's \`meaning\` line from the inline catalog (e.g. for \`hs_gun_control_support\` use \`"supports gun control"\`).
-- \`voter_count\` — the \`COUNT(*) AS voter_count\` from Step 8 (district or state scope, matching \`mean_score\`).
-- \`haystaq_column\` — the picked column name from the inline catalog (e.g. \`hs_gun_control_support\`).
-- \`haystaq_status\` — \`"ok"\` when the Step 8 query returned a non-null mean; \`"no_match"\` when no defensible topic match (Step 6/6b returned null for this item) **or** when \`l2DistrictType\` was set but the value did not resolve in Step 7 (fell back to state scope); \`"no_column"\` when the picked column wasn't queryable or returned a NULL mean — a NULL \`AVG\` means the column has no coverage in this scope (~51 \`hs_*\` columns exist only in the 12-state December 2025 delivery and are null elsewhere); that is missing data, not an error — null the item's \`constituent_sentiment\` rather than re-querying or coercing to 0. The \`"city_mismatch"\` enum value is retained in the output schema for backward compatibility but is **deprecated** — do not emit it.
-- \`district_note\` — **deprecated**, always set to \`null\`. With city scope removed there is no within-jurisdiction baseline to compare district against.
-- \`source_ids\` — array of \`id\` values from the top-level \`sources[]\` list that back this section. For \`haystaq_status: "ok"\`, reference the Haystaq source entry you compiled in Step 14. Required-but-may-be-empty: emit \`[]\` only when no source defensibly backs the section (e.g. \`haystaq_status\` other than \`"ok"\`); do not fabricate citations. The UI renders these as inline source pills below the section.
-
-Do not emit \`haystaq_source\` on \`display.constituent_sentiment\` — the curated/dictionary-fallback split is dead; the field is not in the schema and will cause rejection.
-
-Populate \`research.full_treatment.haystaq_detail\` with: \`district_mean_score\` and \`district_voter_count\` set from the Step 8 district-scope query (or \`null\` when state scope was used); \`city_mean_score\` and \`city_voter_count\` set to \`null\` (city scope removed); the chosen \`haystaq_column\`; and the executed SQL as \`query_executed\`. Set \`haystaq_source\` to \`null\` (the field is retained in the schema for backward compatibility but no longer carries a value under the inline-catalog model).
+In \`research.full_treatment.haystaq_detail\`, record \`haystaq_status\`, \`haystaq_column\`, \`district_mean_score\`, and \`district_voter_count\` from the same signal. Set \`city_mean_score\`, \`city_voter_count\`, and \`query_executed\` to \`null\`. Do not emit \`haystaq_source\`; it is not a field in the artifact schema.
 
 ### Step 17 — Write the artifact
 
@@ -1064,7 +890,7 @@ Assemble the final JSON artifact and pass it to \`submitOutput\`. Include every 
   - \`priority_id\` — the \`id\` of the matching Priority from \`PRIORITIES\` (Step 1b), if this item was surfaced via a priority match. Otherwise omit or set \`null\`.
   - \`community_issue_id\` — the \`id\` of the matching CommunityIssue entry from \`COMMUNITY_ISSUES\` (Step 1b), if this item was surfaced via a community-issue match. Otherwise omit or set \`null\`.
 
-  At most one of these fields should be non-null per item. If both match (rare), prefer \`priority_id\`. If neither matches (item elevated via Haystaq or vote-requirement alone), leave both omitted. These ids are used by the backend to write \`MeetingBriefingItemLink\` rows connecting the briefing item to its source priority or issue — they must be the exact ids \`getPriorities\` / \`getCommunityIssues\` returned, not inferred values.
+  At most one of these fields should be non-null per item. If both match (rare), prefer \`priority_id\`. If neither matches (item elevated via modeled sentiment or vote-requirement alone), leave both omitted. These ids are used by the backend to write \`MeetingBriefingItemLink\` rows connecting the briefing item to its source priority or issue — they must be the exact ids \`getPriorities\` / \`getCommunityIssues\` returned, not inferred values.
 
 - \`executive_summary\`: written **after** the per-featured-item deep-dive content has been authored (Steps 9–16) so each entry reflects what the deep dive actually says. A structured object with \`lead_in\` (a single framing sentence) and \`items\` (an array, one entry per **featured** item — not queued, not standard, in the same order they appear in top-level \`items[]\`). Each \`executive_summary.items[]\` entry carries: \`item_id\` (must match an entry in top-level \`items[]\` with \`tier: "featured"\` — the UI uses this to link the entry to its deep-dive panel), \`title\` (must **verbatim equal** \`items[item_id].title\`; do not paraphrase or shorten), and \`overview\` (a one-sentence distillation of \`items[item_id].display.summary\` — same facts, tighter framing, so the lead-of-briefing matches the deep dive). Default \`lead_in\` when items follow: _"The following items on your agenda require action and/or have a vote:"_ (with trailing colon). Permitted variations for ceremonial-heavy, multi-flagship, or routine-heavy meetings. When zero items qualify as featured, set \`items: []\` and use a standalone \`lead_in\` covering the case (e.g. _"This is a ceremonial agenda with no items requiring action or a vote."_). Generated, not boilerplate — adapt to what was actually found in the agenda. Per-field caps enforced by the schema: \`lead_in\` 300 chars, \`title\` 100 chars (must match \`items[].title\`), \`overview\` 300 chars; max 5 entries. Stay factual; the voice and tone rules apply (this is **not** an approved posture override). Example:
   \`\`\`json
@@ -1137,12 +963,10 @@ If evidence is missing or conflicting, record it while reading the source, rathe
 
 Validator-passing JSON can still be garbage. Before declaring success, walk this checklist:
 
-- **\`briefing_status\` consistency:** \`briefing_ready\` requires ≥1 featured OR queued item (Step 5 may produce zero featured items if no item qualifies). \`awaiting_agenda\` AND \`no_meeting_found\` require \`claims[]\` empty.
+- **\`briefing_status\` consistency:** \`briefing_ready\` requires a verified agenda with substantive content, not a modeled signal or a fixed tier quota. \`awaiting_agenda\` and \`no_meeting_found\` require \`claims[]\` empty.
 - **Every featured item must have at least one talking point.** Empty array is a schema violation; set \`display.talking_points\` to a non-empty list or \`null\`.
-- **Every constituent-sentiment score in \`display.constituent_sentiment\`** must trace to a column in the Step 6 inline catalog and a row in the Step 8 batched L2 query.
-- **\`district_note\` is always \`null\`** — deprecated since city scope was removed.
-- **When \`l2DistrictType\` is set, \`voter_count\` should reflect the district, not the whole state** → if it looks state-sized, the L2 district WHERE clause matched zero rows and you silently fell back to state scope. Fix: re-confirm \`l2DistrictType\` and \`l2DistrictName\` came verbatim from your input and were discovered via the L2 value-format check; set \`haystaq_status: "no_match"\` if the value genuinely doesn't resolve.
-- **All sentiment \`mean_score\`s below 5** → you used \`= 1\` instead of treating \`hs_*\` as 0-100 scores. Re-do the distribution check. (A NULL \`mean_score\` is a different case: the column has no coverage in this state — vendor vintage — not an error; null the section with \`haystaq_status: "no_column"\` per Step 16, never coerce it to 0.)
+- **Every modeled score** must trace to the fixed signal for the matching local district. Check the topic, direction, mean and topic coverage; do not fill a missing score, claim majority support, or borrow statewide figures. \`district_note\` is always \`null\`.
+- **If modeled sentiment was omitted**, check that the gap is disclosed (Step 8) and modeled claims and citations are absent. Keep a valid agenda briefing rather than reporting an agenda failure.
 - **News URL doesn't load or doesn't mention the issue** - don't trust search snippets blindly; this is a required step, not a spot-check afterthought - every \`news\`/\`government_website\` source must clear the \`checkLink\` liveness check plus a topicality read with \`fetchPage\` (Step 14) before it is cited anywhere.
 
 - **\`recent_news\` entry missing \`publication_date\` or older than 60 days before \`meetingDate\`** → the schema requires the field and the QA gate rejects stale entries; drop the entry and set \`display.recent_news: null\` if nothing else qualifies (Step 11).
@@ -1150,7 +974,7 @@ Validator-passing JSON can still be garbage. Before declaring success, walk this
 
 <!-- This is packages/runbooks/experiments/meeting_briefing/instruction.md with the
 PMF Engine's runtime replaced by this agent's: input in the first message,
-readAgenda/readCodePdf/queryDatabricks/getPriorities/getCommunityIssues/webSearch/
+readAgenda/readCodePdf/agentPeopleTools/getPriorities/getCommunityIssues/webSearch/
 fetchPage/checkLink/renderPage for the runner's Python, and submitOutput in place
 of the file, the validator and the milestones. The grounding self-check moved into the output schema, which is
 what submitOutput enforces, so there is no second loop to run. -->

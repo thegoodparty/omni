@@ -12,7 +12,7 @@ conversation: no stages. Chat agents stay on `src/chats` for now.
 | `defineAgent.ts`                | `AgentDefinition` and `defineAgent`                                                                              |
 | `agents.service.ts`             | `AgentsService.run(name, input)` and the `agentRun` worker                                                       |
 | `aiSdkLoop.ts`                  | The loop: `streamText`, a row per step, `submitOutput`, nudges, budget                                           |
-| `manifest.ts`                   | The run's manifest (input and output schema) and its `shapeHash`                                                 |
+| `manifest.ts`                   | The run's manifest (agent schemas and tool contracts) and its `shapeHash`                                        |
 | `agentMessages.ts`              | `AgentMessage` rows ↔ the AI SDK's messages, both ways                                                           |
 | `agentRunSpans.ts`              | Grafana Agent Observability attributes and spans (`otel.ts` loads it)                                            |
 | `agentModels.ts`                | Model id to provider model; tests swap in a mock model here                                                      |
@@ -25,7 +25,7 @@ conversation: no stages. Chat agents stay on `src/chats` for now.
 | `tools/pdfText.util.ts`         | The off-thread PDF text parser and the memory bound every document read shares                                  |
 | `tools/agentBrowser.service.ts` | One AgentCore Browser session per render, stopped every time; one at a time and five a run                       |
 | `tools/agentWeb.service.ts`     | Plain HTTP behind the private-address guard, on every redirect hop                                               |
-| `tools/queryDatabricks.ts`      | `databricksTool({ tables, maxRows, dimensions, scope })`: one scoped, aggregate-only read off the manifest scope |
+| `tools/peopleData.ts` | Shared scoped people reads, metadata and deterministic district topic signals |
 | `agentRunRoutes.controller.ts`  | `POST /v1/agents/:name/runs`, `GET /v1/agents/runs/:runId` — the judge's door, dev and previews only            |
 
 Agents live with their product: `trending_issues` is
@@ -67,17 +67,16 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   is inferred from `input`, and its second argument is the `ToolContext`.
 - `output` is enforced when the model calls `submitOutput`. A miss returns
   Zod's list of what is wrong, not the whole input, and the model retries.
-- **An agent that reads the warehouse cannot submit an output no successful
-  query backs.** A tool built with `readsWarehouse: true` (only
-  `queryDatabricks` is) makes `submitOutput` refuse while the run has had no
-  query come back `ok`, because a schema-valid artifact is exactly what a
-  model invents when the warehouse was unreachable. This is the PMF Engine
-  broker's `NoDataQueriesSucceeded` gate, moved to the engine. The escape is
-  the manifest's own carve-out, declared as `dataRequiredUnless`: an output
-  whose named field carries one of the listed values is not claiming data,
-  so the gate does not apply. `top_community_issues` declares
-  `data_quality: insufficient_signal`, as its manifest's
-  `scope.data_required_unless` does.
+- **Modeled claims require a successful modeled data read.** A tool marked
+  `readsWarehouse: true` makes `submitOutput` refuse while no such tool has
+  returned `ok`. For shared people tools only `get_district_issue_signals` is
+  marked; ordinary reads and metadata do not qualify. This is the PMF Engine
+  broker's `NoDataQueriesSucceeded` gate, moved to the engine. The existing
+  `dataRequiredUnless` carve-out lets an agent name a field and values for
+  outputs that do not claim data. `meeting_briefing` also uses an output-aware
+  exception after schema validation: a packet-grounded briefing can publish if
+  it discloses the omission and carries no structured modeled evidence. See
+  [Meetings](../meetings/AGENTS.md#modeled-sentiment-in-native-briefings).
 - `onArtifact` saves the validated output where the product reads it. It
   can run twice for one run (a crash after it, before the run is marked
   complete), so make it an upsert. It also runs BEFORE the run is marked
@@ -157,146 +156,23 @@ again. The page is cut at 10 MB and the render ends at 60 seconds or on
 role's grant is in `deploy/index.ts`. `renderPage.live.test.ts` renders real
 pages under `gp-engineer` when `RENDER_PAGE_LIVE=1`.
 
-## Databricks
+## People data
 
-`databricksTool` stands in for the PMF Engine broker's Databricks scope. Each
-agent builds its own, with the table allowlist and row cap from its manifest's
-`scope` block, so the grant lives in the definition and not in the model's
-hands:
+Register the tools with `agentPeopleTools('serve')` or `agentPeopleTools('win')`.
+The runner provides the verified organization; no run-input field or tool
+argument may choose the district or mart. The tools use the same policy as
+chat (`src/peopleDb/AGENTS.md` § Agent reads).
 
-```ts
-tools: {
-  queryDatabricks: databricksTool({
-    tables: ['goodparty_data_catalog.dbt.int__l2_nationwide_uniform_w_haystaq'],
-    maxRows: 50_000,
-    dimensions: ['Active'],
-    scope: orgDatabricksScope,
-  }),
-}
-```
+Only `get_district_issue_signals` can satisfy the modeled output gate.
+Metadata, row reads and suppressed or unavailable signals cannot back modeled
+claims. The model-written SELECT never sees internal score columns.
 
-`tables` may also be a resolver — `async (ctx) => string[]` — for an agent whose
-table is not fixed by its definition but chosen per run, as the people marts
-are (`PeopleDatasetService` picks `gp_api_voters` or `gp_api_constituents` per
-org). The resolver runs once per query and an empty list refuses every query;
-the description then says "the table this organization reads" rather than
-listing one, because a table the run chooses cannot be named at definition
-time. Resolve it from `ctx.organizationSlug` through the service that owns the
-choice, as `topCommunityIssuesDatabricksTables` does — never from anything the
-model sends in a tool call, and never from a field a caller has to remember to
-pass, because then one caller that forgets starts runs no query can serve.
-
-- **Aggregate-only, on the constituent-data tool's rules.** The chat tools
-  (`query_constituent_data`, `district_insights`) hold model-written voter SQL to
-  `validateConstituentSql`; this tool runs the same shape checks per SELECT, from
-  the same functions. Every select item is an allowlisted aggregate
-  (`COUNT`, `SUM`, `AVG`, `APPROX_COUNT_DISTINCT`), a literal, or a
-  GROUP BY column; `MIN` and `MAX` are refused here, because each returns one
-  row's own value (`MAX(LALVOTERID)` is a voter ID); `SELECT *`, `DISTINCT`, window functions, a scalar function,
-  `COUNT(DISTINCT …)` and an aggregate wrapped in arithmetic are all refused. The
-  broker never enforced any of this, so a query here could otherwise have
-  selected `LALVOTERID` and its `hs_*` scores 50,000 rows deep.
-- **`dimensions` is the slicing allowlist.** A GROUP BY may name only these, a
-  bare select item is accepted only when it is in that same set, and every column
-  a `WHERE` or `HAVING` names must be one of them too — so a row identifier
-  (`LALVOTERID`) can be neither selected, grouped nor filtered on. That last one
-  is the differencing control the floor cannot be: `AND LALVOTERID <> 'x'` leaves
-  both cells far above the floor and the difference between them is one
-  person's score. An aggregate's own argument (`AVG(hs_x)`) is unrestricted,
-  because that is what the aggregate is for and the floor holds its result, but
-  it must be one plain column or `*`: a CASE or comparison inside an aggregate
-  (`AVG(CASE WHEN LALVOTERID = 'x' THEN hs_x END)`) is a filter of its own. The
-  one exception is `SUM(CASE WHEN <condition> THEN 1 ELSE 0 END)`, which is a
-  count of people rather than a way around the floor: the constituent-data
-  tools' own `sumCountsPeople` decides it, and only a `CASE` whose every branch
-  yields `1`, `0` or `NULL` passes. `SUM(hs_x)`, `SUM(CASE WHEN … THEN hs_x
-  END)` and `COUNT_IF` are refused. A `SUM` that passes is held to the floor as
-  a count of people, because `findPeopleCountColumns` names its column and
-  `scrubResults` masks it below `minCellSize` exactly as it masks a `COUNT`. An
-  agent lists the coarse dimensions it reasons about — `Active` and the like —
-  and nothing row-level. The scope's own jurisdiction columns (the state, and the
-  office's L2 district column) are sliceable without being declared, because
-  their name comes from the run rather than the definition.
-- **A COUNT(\*) and a cell-size floor.** Every SELECT that reads the table must
-  carry a bare, unfiltered `COUNT(*)`, and `scrubResults` drops each result row
-  whose `COUNT(*)` is below `minCellSize` (default 100, the
-  `CONSTITUENT_MIN_CELL_SIZE` the chat tools use) and nulls any other count-like
-  value below it. `suppressed` reports how many rows the floor removed.
-  `truncated` is true when either the raw page or the surviving rows exceed
-  `maxRows`, because the warehouse cuts the page at `maxRows + 1` and the floor
-  can eat that extra row; only the second count would report a partial result as
-  complete.
-- **One flat SELECT.** A UNION or other set operation, a subquery anywhere
-  (FROM, WHERE, the select list) and a CTE are all refused, as the chat tools
-  refuse them: the floor reads only the outer result's own `COUNT(*)` column, so
-  a nested cell — a UNION branch that moves its count, an outer aggregate over a
-  derived table — is one the floor never sees.
-
-- **One read-only SELECT, parsed.** Not a regex: the statement goes through
-  `parseSingleSelect`, every SELECT at any depth is walked (the outer one, each
-  UNION branch, each subquery, before refusing the nesting), and a write node anywhere — `INSERT`, `UPDATE`,
-  `DELETE`, `MERGE`, DDL, or `SELECT INTO` — is rejected. Two statements after a
-  semicolon, a table function in `FROM`, and a query the parser cannot read are
-  all refused, never passed through. A comment or a backslash is refused
-  outright: both are decided purely by the parser's lexical rules, the parser
-  here is not the one that runs the statement, and a statement that proves a
-  filter here but lexes differently in Spark could have that filter removed. A
-  statement with a CTE is refused too: a
-  CTE name can mean the CTE in one place and a real table in another (a
-  non-recursive CTE cannot see itself, and a reference outside its WITH is the
-  real table), and there is no Spark binder here to resolve that.
-- **The allowlist is the manifest's.** A table reference must resolve to exactly
-  the allowed name — catalog, schema and all. A bare or partly-qualified name
-  resolves against the statement client's pinned default
-  (`goodparty_data_catalog.mart_gp_api`), which is a different table from the
-  `dbt` one the manifest grants, so it is refused rather than accepted as
-  shorthand; a spoofed `evil.public.<t>` matches nothing.
-- **One relation per SELECT.** `assertScope` proves the filter over the WHERE,
-  and a second relation would let a predicate qualified to it stand in as proof
-  for the table (`JOIN (SELECT 'IL' AS Residence_Addresses_State) d … WHERE
-d.Residence_Addresses_State = 'IL'`), so a SELECT that reads the table may
-  have nothing else in its `FROM`. A self-join hits the same rule.
-- **The run's jurisdiction is not the model's to choose.** `scope` resolves it
-  from `ctx.organizationSlug` through `orgDatabricksScope` — the org's elected
-  office and `OrganizationsService.resolveServeContext`, the same source
-  `communityIssueDispatch.service.ts` builds a run's `state` and `l2_*` params
-  from. Every SELECT that reads an allowed table must prove its own
-  `Residence_Addresses_State = '<state>'` (and `'<L2 column>' = '<district>'`
-  when the office has one) in its WHERE, and that column must be unqualified or
-  qualified to that table's own alias — a predicate belonging to another
-  relation is not proof. A query with no filter, another state's, one qualified
-  elsewhere, or an OR that steps around it is rejected with the clause to add.
-  An org with no jurisdiction gets `no_scope` and no query runs. A scope value
-  that itself contains a single quote is refused: Spark reads `''` as two
-  adjacent literals, not an escaped quote, so that value cannot be written in a
-  query at all and a query naming it would match nothing.
-- **A scope can come from the run's stored input instead.**
-  `top_community_issues` passes `topCommunityIssuesDatabricksScope`, which
-  reads `AgentRun.input` by `ctx.runId` (never anything the model sends). The
-  dispatcher built that input from the same `resolveServeContext`, so in
-  production the two agree (a test holds them equal), and a judge run is
-  scoped to its own test user's district. It fails
-  closed: no state or half an L2 pair is `no_scope`.
-- **The table must be one gp-api's principal can read**: `mart_gp_api`, the
-  schema with a grant that survives a dbt rebuild. A manifest's `dbt.*` table
-  gets a mart view first, and where the table varies by org the tool resolves
-  it from the run's org (`top_community_issues` reads the org's own people
-  mart).
-- **Nothing is rewritten.** gp-api has no Spark re-emitter it can trust (Spark
-  reads a double-quoted identifier as a string), so the model writes the filter
-  itself and the tool proves it rather than splicing SQL.
-- The row cap is applied at the warehouse: the statement carries
-  `row_limit: maxRows + 1`, so the extra row proves there was more without this
-  process holding every match first. The result is then cut at `maxRows` with
-  `truncated: true`. Every refusal is a value
-  the model reads and corrects — `rejected` with the fix, `no_scope`,
-  `query_failed` with the warehouse's message, `timeout` — so one bad query
-  never ends a run. The only throw is the run's own `signal` aborting, which
-  means the loop is going down.
-- It runs on `ctx.get(PeopleDbxStatementClient)`, the same Statement Execution
-  client the voter reads use, and passes its own signal so a statement that
-  never settles still stops at `statementTimeoutMs` (30s default) and is
-  cancelled at the warehouse.
+People-data tool calls and results are stored in `AgentMessage` like any
+other background tool. Retries replay the saved calls and results, and the
+staff-only admin run detail reads the same parts. Agent logs and telemetry
+omit private tool payloads. Prisma debug logs omit message query parameters,
+and failed writes for agents with private people tools surface a safe error
+without the payload. Chat SSE and chat history still use receipts.
 
 ## Moving a PMF Engine agent here
 
@@ -397,18 +273,28 @@ d.Residence_Addresses_State = 'IL'`), so a SELECT that reads the table may
   the tool message holding their results. Only assistant rows carry the model
   and its four token counts, because only they are a model call.
 - A retry loads those rows and calls the loop again. Only completed steps are
-  saved; a step in flight is redone.
+  saved; a step in flight is redone. A saved accepted submit goes straight to
+  artifact publication without a model call.
 - A deploy aborts the job's signal with `JobShutdownError`: the loop stops
-  after its current step and the job is requeued without spending an
-  attempt. pg-boss's timeout aborts model and tool calls at once.
-- Shape: `manifest` is the agent's input and output schemas at run start, and
-  `shapeHash` hashes it. If a retry finds a different hash, the run is marked
-  `superseded` and a fresh run with the same input starts. Prompts, tools and
-  models change freely.
+  after its current step and the job is requeued without spending an attempt,
+  unless the step submitted the output and the run can finish. pg-boss's
+  timeout aborts model and tool calls at once. An expired attempt can still
+  checkpoint a step the SDK already finished, but does not start publication.
+- Shape: `shapeHash` hashes the manifest's agent input and output schemas and
+  registered tool names with their JSON input schemas, sorted by tool name.
+  Tool descriptions, descriptive tool-input annotations, implementation and
+  results are not hashed, nor are the prompt and model. If an attempt finds a
+  different hash and the stored input still validates, it marks the run
+  `superseded` and starts a fresh run with the same input. Incompatible input
+  ends the old run as `failed` without queuing a replacement or changing its
+  saved history. Unfinished runs stamped before tool contracts were added
+  restart once on their next attempt if the stored input is still compatible.
+  See [the decision](../../../../docs/adr/2026-12-03-background-agent-fingerprints-include-tool-contracts.md).
 - The step budget is 120 steps per run across all attempts.
-- Ending: `completed` after `onArtifact`, or `failed` with `error` on the last
-  attempt. A failure is surfaced by the `agentRun` queue's dead-letter and
-  backed-up alerts; there is no separate output-failure metric.
+- Ending: `completed` after `onArtifact`, or `failed` with `error` on a
+  final attempt error, an explicit failed completion, or incompatible stored
+  input. Errors thrown by the worker surface in the `agentRun` queue's
+  dead-letter and backed-up alerts; there is no separate output-failure metric.
 - No cost is stored. Tokens live on the assistant rows and Grafana Agent
   Observability prices the calls; later analysis prices the stored tokens.
 

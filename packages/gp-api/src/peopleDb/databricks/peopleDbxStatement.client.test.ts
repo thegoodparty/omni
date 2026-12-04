@@ -1,3 +1,4 @@
+import { HttpStatus } from '@nestjs/common'
 import {
   afterEach,
   beforeEach,
@@ -43,6 +44,8 @@ const succeeded = (dataArray: Array<Array<string | null>>) => ({
 
 describe('PeopleDbxStatementClient', () => {
   const original = new Map<string, string | undefined>()
+  const logError = vi.fn()
+  const logWarn = vi.fn()
   let fetchMock: Mock<(url: string, init?: RequestInit) => Promise<object>>
   let client: PeopleDbxStatementClient
 
@@ -65,11 +68,13 @@ describe('PeopleDbxStatementClient', () => {
 
     fetchMock = vi.fn(() => Promise.resolve(jsonResponse(succeeded([['1']]))))
     vi.stubGlobal('fetch', fetchMock)
+    logError.mockClear()
+    logWarn.mockClear()
     client = new PeopleDbxStatementClient({
       setContext: vi.fn(),
       info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
+      warn: logWarn,
+      error: logError,
       debug: vi.fn(),
     } as never)
   })
@@ -98,6 +103,8 @@ describe('PeopleDbxStatementClient', () => {
         schema: PEOPLE_DBX_SCHEMA,
         format: 'JSON_ARRAY',
         disposition: 'INLINE',
+        wait_timeout: '30s',
+        on_wait_timeout: 'CONTINUE',
         warehouse_id: 'wh1',
       })
     })
@@ -303,6 +310,302 @@ describe('PeopleDbxStatementClient', () => {
       await expect(client.query(stmt('SELECT 1'))).rejects.toThrow(
         PeopleDbxUnavailableError,
       )
+    })
+  })
+
+  describe('agent reads', () => {
+    const genericFailure = /^People data statement failed$/
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+
+    it('cancels on warehouse wait timeout and bounds submit, poll and chunks', async () => {
+      const deadline = new AbortController()
+      const timeout = vi
+        .spyOn(AbortSignal, 'timeout')
+        .mockReturnValueOnce(deadline.signal)
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse({ statement_id: 's1', status: { state: 'PENDING' } }),
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({
+            ...succeeded([['1']]),
+            result: { next_chunk_internal_link: '/chunks/1' },
+          }),
+        )
+        .mockImplementationOnce((_url, init) => {
+          deadline.abort()
+          init?.signal?.throwIfAborted()
+          return Promise.resolve(jsonResponse({ data_array: [['2']] }))
+        })
+
+      const query = client.query(stmt('SELECT 1'), { agentRead: true })
+      const failure = expect(query).rejects.toThrow(genericFailure)
+      await vi.advanceTimersByTimeAsync(500)
+      await failure
+
+      expect(timeout).toHaveBeenCalledWith(30_000)
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+      expect(JSON.parse(String(callAt(0).init?.body))).toMatchObject({
+        wait_timeout: '20s',
+        on_wait_timeout: 'CANCEL',
+      })
+      expect(callAt(1).url).toMatch(/\/sql\/statements\/s1$/)
+      expect(callAt(2).url).toMatch(/\/chunks\/1$/)
+      const signal = callAt(0).init?.signal
+      expect(signal?.aborted).toBe(true)
+      expect(callAt(1).init?.signal).toBe(signal)
+      expect(callAt(2).init?.signal).toBe(signal)
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        {
+          category: 'timeout',
+          err: expect.objectContaining({ code: 'timeout' }),
+        },
+        'people-db agent statement failed',
+      )
+    })
+
+    it('warns once if deadline cleanup fails', async () => {
+      const deadline = new AbortController()
+      vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+      const statementId = '01234567-89ab-4def-8123-456789abcdef'
+      fetchMock
+        .mockImplementationOnce(async () => {
+          deadline.abort()
+          return jsonResponse({
+            statement_id: statementId,
+            status: { state: 'RUNNING' },
+          })
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: HttpStatus.SERVICE_UNAVAILABLE,
+          text: () => Promise.resolve('synthetic cancel response body'),
+        })
+
+      await expect(
+        client.query(stmt('SELECT 1'), { agentRead: true }),
+      ).rejects.toMatchObject({
+        code: 'timeout',
+        message: 'People data statement failed',
+      })
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(callsMatching('/cancel')).toHaveLength(1)
+      expect(logWarn).toHaveBeenCalledExactlyOnceWith(
+        'people-db agent statement cleanup failed',
+      )
+      expect(logError).toHaveBeenCalledTimes(1)
+    })
+
+    it('reports HTTP failures without their response body', async () => {
+      fetchMock.mockResolvedValue({
+        ok: false,
+        status: HttpStatus.FORBIDDEN,
+        text: () => Promise.resolve('synthetic warehouse error marker'),
+      })
+
+      const query = client.query(stmt('SELECT 1'), { agentRead: true })
+      await expect(query).rejects.toThrow(genericFailure)
+      await expect(query).rejects.not.toHaveProperty('cause')
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        {
+          category: 'unavailable',
+          statusCode: HttpStatus.FORBIDDEN,
+          err: expect.objectContaining({
+            code: 'unavailable',
+            message: 'People data statement failed',
+          }),
+        },
+        'people-db agent statement failed',
+      )
+    })
+
+    it.each([HttpStatus.REQUEST_TIMEOUT, HttpStatus.GATEWAY_TIMEOUT])(
+      'reports HTTP %s as a timeout',
+      async (status) => {
+        fetchMock.mockResolvedValue({
+          ok: false,
+          status,
+          text: () => Promise.resolve('synthetic marker'),
+        })
+        await expect(
+          client.query(stmt('SELECT 1'), { agentRead: true }),
+        ).rejects.toThrow(genericFailure)
+        expect(logError).toHaveBeenCalledExactlyOnceWith(
+          {
+            category: 'timeout',
+            statusCode: status,
+            err: expect.objectContaining({ code: 'timeout' }),
+          },
+          'people-db agent statement failed',
+        )
+      },
+    )
+
+    it('reports a statement too large to submit', async () => {
+      const param = { name: 'value', type: 'STRING' as const, value: 'example' }
+      await expect(
+        client.query(
+          {
+            sql: 'SELECT :value',
+            params: Array.from({ length: 10_001 }, () => param),
+          },
+          { agentRead: true },
+        ),
+      ).rejects.toThrow(genericFailure)
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        {
+          category: 'statement_too_large',
+          err: expect.objectContaining({ code: 'statement_too_large' }),
+        },
+        'people-db agent statement failed',
+      )
+    })
+
+    it('reports failed statements using only safe warehouse metadata', async () => {
+      const marker = 'synthetic private marker'
+      const statementId = '01234567-89ab-4def-8123-456789abcdef'
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          statement_id: statementId,
+          status: { state: 'FAILED', error: { message: marker } },
+          result: { data_array: [[marker]] },
+        }),
+      )
+
+      await expect(
+        client.query(
+          {
+            sql: `SELECT :value /* ${marker} */`,
+            params: [{ name: 'value', type: 'STRING', value: marker }],
+          },
+          { agentRead: true },
+        ),
+      ).rejects.toThrow(genericFailure)
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        {
+          category: 'statement_failed',
+          statementState: 'FAILED',
+          statementId,
+          err: expect.objectContaining({
+            code: 'statement_failed',
+            message: 'People data statement failed',
+          }),
+        },
+        'people-db agent statement failed',
+      )
+      expect(JSON.stringify(logError.mock.calls)).not.toContain(marker)
+    })
+
+    it('reports a warehouse cancellation without a caller abort', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({
+          status: { state: 'CANCELED', error: { message: 'synthetic marker' } },
+        }),
+      )
+
+      await expect(
+        client.query(stmt('SELECT 1'), { agentRead: true }),
+      ).rejects.toThrow(genericFailure)
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        {
+          category: 'statement_canceled',
+          statementState: 'CANCELED',
+          err: expect.objectContaining({ code: 'statement_canceled' }),
+        },
+        'people-db agent statement failed',
+      )
+    })
+
+    it('reports malformed warehouse results without logging their contents', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ ...succeeded([['1']]), result: { data_array: [9] } }),
+      )
+      await expect(
+        client.query(stmt('SELECT 1'), { agentRead: true }),
+      ).rejects.toThrow(genericFailure)
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        {
+          category: 'invalid_result_shape',
+          err: expect.objectContaining({ code: 'invalid_result_shape' }),
+        },
+        'people-db agent statement failed',
+      )
+    })
+
+    it('rejects an aborted caller before submitting', async () => {
+      const caller = new AbortController()
+      const reason = new Error('synthetic caller abort')
+      caller.abort(reason)
+
+      await expect(
+        client.query(stmt('SELECT 1'), {
+          agentRead: true,
+          signal: caller.signal,
+        }),
+      ).rejects.toBe(reason)
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(logError).not.toHaveBeenCalled()
+    })
+
+    it('preserves caller abort when cleanup fails', async () => {
+      const caller = new AbortController()
+      const reason = new Error('synthetic caller abort')
+      fetchMock
+        .mockImplementationOnce(async () => {
+          caller.abort(reason)
+          return jsonResponse({
+            statement_id: 's1',
+            status: { state: 'RUNNING' },
+          })
+        })
+        .mockRejectedValueOnce(new Error('synthetic cancel failure'))
+
+      await expect(
+        client.query(stmt('SELECT 1'), {
+          agentRead: true,
+          signal: caller.signal,
+        }),
+      ).rejects.toBe(reason)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(callsMatching('/cancel')).toHaveLength(1)
+      expect(logError).not.toHaveBeenCalled()
+      expect(logWarn).toHaveBeenCalledExactlyOnceWith(
+        'people-db agent statement cleanup failed',
+      )
+    })
+
+    it('does not return rows when the request aborts at the end of polling', async () => {
+      const request = new AbortController()
+      const reason = new Error('synthetic request abort')
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse({ statement_id: 's1', status: { state: 'PENDING' } }),
+        )
+        .mockImplementationOnce(() => {
+          request.abort(reason)
+          return Promise.resolve(jsonResponse(succeeded([['1']])))
+        })
+
+      const query = requestAbortSignal.run(request.signal, () =>
+        client.query(stmt('SELECT 1'), { agentRead: true }),
+      )
+      const failure = expect(query).rejects.toBe(reason)
+      await vi.advanceTimersByTimeAsync(500)
+      await failure
+
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(logError).not.toHaveBeenCalled()
     })
   })
 

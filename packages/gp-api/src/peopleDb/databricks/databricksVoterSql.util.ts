@@ -177,6 +177,7 @@ const UPLOAD_FIRST_COLUMNS = [
 export const contactOverlayTable = (
   district: Omit<DbxDistrict, 'table'>,
   personIdMarker?: string,
+  options?: { bind: Bag['bind']; includeUploadMarker?: true },
 ): string => {
   const { dataset } = district
   const orgSlug = dataset.overlayOrgSlug
@@ -187,12 +188,13 @@ export const contactOverlayTable = (
     throw new Error(`Refusing to read a contact overlay view named ${view}`)
   }
   const ownDistrict = district.districtId === dataset.overlayDistrictId
-  const state = stringLiteral(district.state)
+  const value = options?.bind ?? stringLiteral
+  const state = value(district.state)
   const scope: Array<[string, string]> = district.useVoterOnlyPath
     ? [['State', state]]
     : [
         ['State', state],
-        [district.districtType, stringLiteral(district.districtName)],
+        [district.districtType, value(district.districtName)],
       ]
   const replaced = new Map<string, string>(ownDistrict ? scope : [])
   const replace = (column: string, expression: string) => {
@@ -215,6 +217,9 @@ export const contactOverlayTable = (
     ),
     'o.`email` AS `Email`',
     'coalesce(o.`is_new`, false) AS `ContactIsNew`',
+    ...(options?.includeUploadMarker
+      ? ['o.`id` IS NOT NULL AS `OnUploadedList`']
+      : []),
   ].join(', ')
   const onePerson =
     personIdMarker === undefined ? '' : ` AND \`id\` = ${personIdMarker}`
@@ -224,7 +229,7 @@ export const contactOverlayTable = (
     onePerson
   const overlay =
     `SELECT * FROM ${TABLE(view)}` +
-    ` WHERE organization_slug = ${stringLiteral(orgSlug)}` +
+    ` WHERE organization_slug = ${value(orgSlug)}` +
     (ownDistrict ? '' : ' AND NOT is_new') +
     onePerson
   return (

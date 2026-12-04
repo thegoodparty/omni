@@ -2,6 +2,11 @@ import type { z } from 'zod'
 import type { WorkerContext } from '@/jobs/jobs.registry'
 import type { AgentTool } from './tools/tool'
 
+export type RecordedToolResults = ReadonlyMap<
+  string,
+  readonly Awaited<ReturnType<AgentTool['execute']>>[]
+>
+
 type AgentCompletion<I> =
   | { status: 'failed'; error: string }
   | { status: 'continue'; input: I; startAfter: Date }
@@ -15,8 +20,8 @@ export type AgentDefinition<
   // The run's input. organizationSlug is the run's owner, and the whole input
   // is AgentRun.input and the run's first message.
   input: I
-  // Checked when the model calls submitOutput. The input and output schemas
-  // are the run's manifest, and their hash is its shapeHash (manifest.ts).
+  // Checked when the model calls submitOutput. The agent schemas and tool
+  // contracts are the run's manifest, hashed as shapeHash (manifest.ts).
   output: O
   model: string
   // The system prompt.
@@ -29,9 +34,19 @@ export type AgentDefinition<
   // packages/gp-ai/broker/endpoints/artifact_publish.py): an agent whose tool
   // reads a warehouse table may not submit an output that no successful query
   // backs, unless its `field` carries one of `values`. Declared here rather
-  // than derived, because gp-api's manifest is only the input and output
-  // schemas, and the carve-out's values are the agent's own vocabulary.
+  // than derived, because the carve-out's values are the agent's own
+  // vocabulary.
   dataRequiredUnless?: { field: string; values: readonly string[] }
+  validateRun?: (input: z.infer<I>, context: WorkerContext) => Promise<void>
+  // A schema-valid output that explicitly omits modeled evidence.
+  allowWithoutWarehouseData?: (
+    artifact: z.infer<O>,
+    results: RecordedToolResults,
+  ) => boolean
+  validateOutputEvidence?: (
+    artifact: z.infer<O>,
+    results: RecordedToolResults,
+  ) => string | undefined
   // Saves the validated output where the product reads it. It can run twice
   // for one run, so make it an upsert.
   onArtifact: (
@@ -63,15 +78,34 @@ export const defineAgent = <
 >(
   definition: AgentDefinition<I, O>,
 ): AgentDefinition => {
-  const { completion, onFailure, ...rest } = definition
+  const {
+    completion,
+    onFailure,
+    validateRun,
+    allowWithoutWarehouseData,
+    validateOutputEvidence,
+    ...rest
+  } = definition
   return {
     ...rest,
+    ...(validateRun && {
+      validateRun: (input, context) =>
+        validateRun(definition.input.parse(input), context),
+    }),
     onArtifact: async (artifact, run, context) =>
       definition.onArtifact(
         definition.output.parse(artifact),
         { runId: run.runId, input: definition.input.parse(run.input) },
         context,
       ),
+    ...(allowWithoutWarehouseData && {
+      allowWithoutWarehouseData: (artifact, results) =>
+        allowWithoutWarehouseData(definition.output.parse(artifact), results),
+    }),
+    ...(validateOutputEvidence && {
+      validateOutputEvidence: (artifact, results) =>
+        validateOutputEvidence(definition.output.parse(artifact), results),
+    }),
     ...(completion && {
       completion: (artifact, input) =>
         completion(

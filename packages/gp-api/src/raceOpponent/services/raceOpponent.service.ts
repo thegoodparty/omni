@@ -614,16 +614,6 @@ export class RaceOpponentService extends createPrismaBase(MODELS.RaceOpponent) {
           issuesThatMatter: opponent.issues_that_matter,
         })),
         ...(candidatePlatform ? { candidatePlatform } : {}),
-        // The flat district trio, all-or-nothing: no resolution means no
-        // district params, and the agent skips Databricks entirely
-        // (haystaq_status: no_district).
-        ...(district
-          ? {
-              state: district.state,
-              l2DistrictType: district.l2DistrictType,
-              l2DistrictName: district.l2DistrictName,
-            }
-          : {}),
         raceContext: toGpApiRaceContext(raceContext),
         // The PMF Engine's runner stamped `generated_at` itself; here the model
         // writes the artifact, so the run states its own date. Same reason the

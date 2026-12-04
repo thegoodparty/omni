@@ -1,17 +1,12 @@
-import { Inject, Injectable, Optional } from '@nestjs/common'
+import { Injectable } from '@nestjs/common'
 import { ChatStoreService } from '@/chats/services/chatStore.prisma'
-import type { DatabricksProvider } from '@/llm/tools/queryDatabricks.tool'
-import { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
+import { PeopleDataService } from '@/peopleDb/services/peopleData.service'
 import {
   BriefingAnnotationHandler,
   requireConversationId,
 } from '../briefingAnnotation.handler'
 import { BriefingContextService } from './briefingContext.service'
 import { BriefingNotesService } from './briefingNotes.service'
-import { DistrictResolverService } from './districtResolver.service'
-
-export const BRIEFING_CHATS_DATABRICKS_PROVIDER =
-  'BRIEFING_CHATS_DATABRICKS_PROVIDER'
 
 @Injectable()
 export class BriefingChatsService {
@@ -24,20 +19,12 @@ export class BriefingChatsService {
     private readonly briefingContext: BriefingContextService,
     private readonly chatStore: ChatStoreService,
     notesService: BriefingNotesService,
-    @Optional()
-    @Inject(BRIEFING_CHATS_DATABRICKS_PROVIDER)
-    databricks?: DatabricksProvider,
-    @Optional()
-    districtResolver?: DistrictResolverService,
-    @Optional()
-    peopleDatasets?: PeopleDatasetService,
+    peopleData: PeopleDataService,
   ) {
     this.handler = new BriefingAnnotationHandler(
       briefingContext,
       notesService,
-      databricks,
-      districtResolver,
-      peopleDatasets,
+      peopleData,
     )
   }
 

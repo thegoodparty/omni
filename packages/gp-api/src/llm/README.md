@@ -6,7 +6,10 @@ Application code goes through `LlmService` rather than importing `ai` or
 
 - **Non-streaming** (`chatCompletion`, `jsonCompletion`, `toolCompletion`) use
   `generateText` / `generateObject` from the `ai` SDK.
-- **Streaming** (`streamChatCompletion`) uses `streamText`.
+- **Streaming** (`streamChatCompletion`) uses `streamText`. For turns with
+  private people tools, either the supplied abort signal or an HTTP disconnect
+  cancels the stream and its people reads. Cancellation is not a tool error;
+  real private tool failures still surface only as a generic error.
 
 ## Prompt caching
 

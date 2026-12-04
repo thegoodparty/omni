@@ -20,7 +20,6 @@ export const GUARDRAIL_IDS = [
   'handoff_draft',
   'legal_advice',
   'professional_advice',
-  'small_count',
 ] as const
 export type GuardrailId = (typeof GUARDRAIL_IDS)[number]
 

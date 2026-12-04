@@ -65,7 +65,6 @@ import type {
   HelpCenterSearchService,
 } from '../../help-center/helpCenterSearch.service'
 import { CampaignManagerHandler } from '../campaignManager.handler'
-import { WIN_CONSTITUENT_TABLES } from '../services/constituentDataScope'
 
 const RUN = process.env.RUN_LLM_EVALS === '1'
 const d = RUN ? describe : describe.skip
@@ -209,7 +208,6 @@ const buildHandler = (pro: boolean): CampaignManagerHandler => {
     store,
     campaigns,
     {} as ChatStoreService,
-    WIN_CONSTITUENT_TABLES,
     undefined,
     undefined,
     undefined,
