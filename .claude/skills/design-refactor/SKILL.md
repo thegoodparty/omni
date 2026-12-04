@@ -55,7 +55,10 @@ on any frame; tag Claude to have it acted on at once, or leave plain comments
 and say "check the comments" in chat), then every group (job, variants,
 places, proposal, look change and the question), then per group a frame of its
 variants (each `finding-<nn>-<id>.png` from `compare.mjs`), a frame per
-in-place screenshot, and later the in-place proposal. Give the link. A comment sent to Claude (Send
+in-place screenshot, and later the in-place proposal. In chat, give the link
+and one line per group (number, job, places, proposal), and mark the ones whose
+decision needs a look at the canvas; the rest can be decided from the line. A
+comment sent to Claude (Send
 to Claude or @claude) reaches the session at once; plain ones are read when the
 person says to look at the comments (`ArtifactComments`). Act on each and update
 the canvas. Reply on and resolve the ones sent to Claude; report the plain ones
