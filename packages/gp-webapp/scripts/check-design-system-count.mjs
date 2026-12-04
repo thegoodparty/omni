@@ -41,7 +41,7 @@ import { dirname, join, relative } from 'node:path'
 const BASELINES = {
   // +1: ImportedInFilter's View all pill copies PrecinctFilter's
   // (section 7, step 1).
-  rawElements: 135,
+  rawElements: 134,
   hexClasses: 24,
   lucideImporters: 62,
   // 2026-11-11: initial baseline, measured on main.
@@ -59,7 +59,7 @@ const BASELINES = {
   // on Button.
   // +1: the photo letter's failed AI draft copies SmsComposeStep's
   // destructive-bordered Card (section 7, step 1).
-  restyledComponents: 478,
+  restyledComponents: 476,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

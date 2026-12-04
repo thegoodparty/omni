@@ -6,7 +6,6 @@ import { FetchError } from 'ofetch'
 import candidateAccess from '../../shared/candidateAccess'
 import DashboardLayout from '../../shared/DashboardLayout'
 import OpponentResearch from '../components/OpponentResearch'
-import OpponentProLockedView from '../components/OpponentProLockedView'
 import type {
   IdentifyOpponentsResponse,
   RaceOpponentActivityResponse,
@@ -24,19 +23,10 @@ export default async function Page(): Promise<React.JSX.Element> {
   await candidateAccess()
 
   const campaign = await fetchUserCampaign()
-  // Non-Pro candidates see the locked upgrade view in place of the research
-  // surface, so a non-Pro deep-link to this subroute shows the pitch rather
-  // than the pro-upgrade redirect.
+  // A free campaign's deep link lands on the main page, which shows who
+  // filed for the seat with the research behind the Pro gate.
   if (!campaign?.isPro) {
-    return (
-      <DashboardLayout
-        pathname="/dashboard/race-opponent/opponents"
-        showAlert={false}
-        wrapperClassName="!p-0"
-      >
-        <OpponentProLockedView />
-      </DashboardLayout>
-    )
+    redirect('/dashboard/race-opponent')
   }
 
   // Opponent research is hard-gated server-side on a completed self-research

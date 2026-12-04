@@ -1,0 +1,4 @@
+event: Win - Opponent Upgrade Viewed
+intent: changed
+reason: 'The full-page upgrade ad was replaced by the free preview. The event now fires when that page has loaded, and records which version the candidate saw in previewState: candidates, empty or failed.'
+date: '2026-12-03'

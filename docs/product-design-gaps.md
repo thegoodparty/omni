@@ -1415,12 +1415,13 @@ record.
   - Legacy `ProUpgradeModal` on click (robocall and door knocking tiles,
     same file, flag off)
   - In-flow gate (`dashboard/outreach/v2/gate/`, flag on)
-  - Full-page locked view (`dashboard/race-opponent/page.tsx`,
-    `dashboard/door-knocking/native/DoorKnockingPageGate.tsx`)
+  - Full-page locked view
+    (`dashboard/door-knocking/native/DoorKnockingPageGate.tsx`)
   - Inline locked panel
-    (`dashboard/contacts/crm/recommended/RecommendedListsSection.tsx`)
+    (`dashboard/contacts/crm/recommended/RecommendedListsSection.tsx`,
+    `dashboard/race-opponent/components/OpponentFreePreview.tsx`)
   - Unprompted popup (`dashboard/shared/ProUpgradePrompt.tsx`)
-- **Also (audit 2026-11-12):** `dashboard/door-knocking/native/DoorKnockingPageGate.tsx:80`, `dashboard/race-opponent/components/OpponentProLockedView.tsx:105`, and 3 more, see `product-design-gaps-locations.md`.
+- **Also (audit 2026-11-12):** `dashboard/door-knocking/native/DoorKnockingPageGate.tsx:80` and 2 more, see `product-design-gaps-locations.md`.
 - **Proposal:** show locked with the Pro badge; one shared pitch on press.
   C-02.
 - **Status:** open · ClickUp: —
@@ -2568,7 +2569,7 @@ next free C-ID and status `proposed`.
   one shared upgrade pitch. Variants for a tile, an inline panel and a full
   page.
 - **Replaces today:** the redirect, `ProUpgradeModal`, the outreach gate
-  screens, `OpponentProLockedView`, the door knocking page gate and the
+  screens, the door knocking page gate and the
   contacts locked panel.
 - **Exists in DS?** Partly: `ProBadge` and `ChannelCard`'s Pro `tag` exist;
   the behavior doesn't.

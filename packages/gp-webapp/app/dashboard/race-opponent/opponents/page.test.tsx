@@ -44,25 +44,22 @@ vi.mock('../components/OpponentResearch', () => ({
   default: () => <div data-testid="opponent-research" />,
 }))
 
-vi.mock('../components/OpponentProLockedView', () => ({
-  default: () => <div data-testid="opponent-locked-view" />,
-}))
-
 beforeEach(() => {
   vi.clearAllMocks()
   mockCandidateAccess.mockResolvedValue(undefined)
 })
 
 describe('dashboard/race-opponent/opponents page', () => {
-  it('renders the locked upgrade view (not a redirect) for a non-Pro user', async () => {
+  it('sends a non-Pro user to the main page, which holds the free preview', async () => {
     mockFetchUserCampaign.mockResolvedValue({ isPro: false, details: {} })
+    // next/navigation's redirect throws to end the render.
+    mockRedirect.mockImplementationOnce(() => {
+      throw new Error('NEXT_REDIRECT')
+    })
 
-    render(await Page())
+    await expect(Page()).rejects.toThrow('NEXT_REDIRECT')
 
-    expect(screen.getByTestId('opponent-locked-view')).toBeInTheDocument()
-    expect(screen.queryByTestId('opponent-research')).not.toBeInTheDocument()
-    expect(mockRedirect).not.toHaveBeenCalled()
-    // The non-Pro branch returns before the self-research gate fetch.
+    expect(mockRedirect).toHaveBeenCalledWith('/dashboard/race-opponent')
     expect(mockServerRequest).not.toHaveBeenCalled()
   })
 
@@ -85,7 +82,6 @@ describe('dashboard/race-opponent/opponents page', () => {
     render(await Page())
 
     expect(screen.getByTestId('opponent-research')).toBeInTheDocument()
-    expect(screen.queryByTestId('opponent-locked-view')).not.toBeInTheDocument()
     expect(mockRedirect).not.toHaveBeenCalled()
   })
 })
