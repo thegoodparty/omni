@@ -29,12 +29,14 @@ const colorOf = (colors: EmailThemeColors, role: Role): string =>
   role === 'subheading' ? (colors.subheading ?? colors.rule) : colors[role]
 
 // Every text-on-background pairing the layouts draw. The footer sits on the
-// card, so meta on bg is not drawn; it is checked below as a known gap.
+// card, so meta on bg is not drawn (it is checked below as a known gap);
+// photo_letter's footer sits on the tint in body color.
 const DRAWN_PAIRS: Pair[] = [
   ['headerText', 'header'],
   ['headline', 'card'],
   ['body', 'card'],
   ['meta', 'card'],
+  ['body', 'bg'],
   ['ctaText', 'cta'],
   ['accentText', 'accent'],
   // Subheadings and personal_letter's link.

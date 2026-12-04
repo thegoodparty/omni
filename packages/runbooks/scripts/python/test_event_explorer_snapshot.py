@@ -141,3 +141,45 @@ def test_build_events_carries_the_okr_legs():
     [event] = ees.build_events(rows, {}, {}, okr)
     assert event["okr_metrics"][0]["metric"] == "win_product_output_users"
     json.dumps(event)
+
+
+def test_code_sources_match_by_prefix_and_exact_name_only():
+    sources = ees.load_code_sources()
+    assert ees.code_source("Voter Guide - Profile Viewed", sources) == {
+        "label": "gp-marketing", "kind": "repo"}
+    assert ees.code_source("[Experiment] Exposure", sources)["kind"] == "vendor"
+    assert ees.code_source("Demo Request Submitted", sources)["kind"] == "outside"
+    assert ees.code_source("Voter Data - List Exported", sources) is None
+
+
+def test_every_code_source_has_a_kind_the_card_words():
+    # card.js has one sentence per kind; any other kind falls back to "Unknown".
+    for s in ees.load_code_sources():
+        assert s["kind"] in {"repo", "vendor", "outside"}, s
+        assert s["label"]
+
+
+def test_the_code_source_reaches_the_card_through_build_events():
+    row = _assembler_row(event="Voter Guide - Profile Viewed",
+                         event_type="Voter Guide - Profile Viewed")
+    rows = [{k: ees._cell(v) for k, v in row.items()}]
+    # The scheduled run calls build_events without sources, so the default must load them.
+    [event] = ees.build_events(rows, {}, {})
+    assert event["code_source"]["label"] == "gp-marketing"
+    [event] = ees.build_events(rows, {}, {}, None, [])
+    assert event["code_source"] is None
+
+
+def test_every_dashboard_link_names_a_real_question():
+    # A typo in DASHBOARD would silently drop the link, so pin the keys to the registry.
+    import behavior_registry as brg
+    ids = {b["id"] for b in brg.load_validated_behaviors()}
+    assert set(ees.DASHBOARD) <= ids, set(ees.DASHBOARD) - ids
+
+
+def test_the_dashboard_link_reaches_the_question():
+    by_id = {q["id"]: q for q in ees.build_questions({})}
+    link = by_id["monthly_cohort_retention"]["dashboard"]
+    assert link == {"section": "Retention", "full": True, "url": ees.JOURNEY_DASHBOARD_URL}
+    assert by_id["civic_panel_setup"]["dashboard"] is None
+    json.dumps(list(by_id.values()))

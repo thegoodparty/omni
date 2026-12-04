@@ -72,16 +72,30 @@ it in one template. Every `build.py` must stay dependency-free because the repub
 routines run them with a bare interpreter, and `partials.py` fails a build that leaves a
 placeholder unfilled.
 
-Business questions live in the `behaviors:` block of `scripts/python/monitored_events.yaml`, edited by hand. The explorer renders them as its questions layer, and each behavior's instrument is watched by the health monitor.
+Business questions live in the `behaviors:` block of `scripts/python/monitored_events.yaml`, edited by hand, each with the user journey `stages:` it belongs to. The explorer lists each stage's questions, then groups every live event by those stages, by the rules in `scripts/python/journey_stages.yaml`. Each behavior's instrument is watched by the health monitor.
 
-Another consumer of the same committed sem data is pre-merge, not scheduled:
-`scripts/python/governance_guard.py` (DATA-2432) reads `scripts/python/instrumentation_data/sem/`
-to block a PR that drops a call site of an OKR-watched event or leaves a dead `EVENTS` key, run
-by a local hook and the `Analytics guard` CI check on every PR. See `books/monitor-analytics-event-health.md`.
+The pre-merge guard is `scripts/analytics-governance/governance-guard.ts` at the repo root.
+It requires a new human-confirmed [intent file](../../docs/analytics-intents/README.md)
+for each detected event change and checks OKR call sites and dead `EVENTS` keys.
+It runs in the local edit hook and in the
+required `Analytics Intent` check, from `main`'s copy. Scheduled reporting is separate: `surface_drift.py` reads the
+working tree through `scripts/python/repo_snapshot.py` and `event_reach.py`.
 
-`scripts/python/event_reach.py` (DATA-2531) maps where a webapp event can fire, shared by
-that guard (a `surface_moved` warning) and by the weekly `scripts/python/surface_drift.py`
-detector, which flags an event whose label no longer matches where the code reaches and
+To inspect event changes locally, run `npx tsx scripts/analytics-event-diff.ts <base> <head>`
+from the repo root. Use the PR merge base for `<base>`. The TypeScript detector reports
+registry edits, direct call changes and changed counts of other static `EVENTS` references
+by file. It does not resolve aliased or destructured event references, computed event
+names, values produced outside a call, or changes to which routes render a component.
+Run the merge guard's suite with `nice -n 10 npm run test:analytics-governance`. It runs local
+fixtures and replays merged PRs; it fails if the required commits are missing. CI runs the
+same suite when the detector or its tooling changes. `scripts/analytics-event-diff-replays.json`
+records the 35 cases from [the Product Analytics handoff](https://app.clickup.com/90132012119/v/dc/2ky4jq2q-180493/2ky4jq2q-212453),
+with expected events from the provenance CSV checked against the merged source. For #2321,
+the test expects the name that merged, not the name replaced mid-PR; for #2343, it retains
+the trailing space present in the source. The cases pin known changes, not all changes in each PR.
+
+`scripts/python/event_reach.py` (DATA-2531) maps where a webapp event can fire for
+`scripts/python/surface_drift.py`, which flags an event whose label no longer matches where the code reaches and
 writes `instrumentation_data/surface_drift.json` for the console's surface queue and the
 triage skill's Queue D. See `books/monitor-analytics-event-health.md`.
 

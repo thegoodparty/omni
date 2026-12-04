@@ -1,5 +1,6 @@
 'use client'
 
+import { shortOutreachDate } from '../outreachDate.util'
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useMutation } from '@tanstack/react-query'
@@ -620,8 +621,21 @@ export const PhoneBankingFlow = ({
           sheetCount,
         }
       : null
-  const draftName = () =>
-    name.trim() || (purpose ? surface.nameSuggestion(purpose) : '')
+  // "Write my own" names nothing, so its drafts carry the day they were
+  // started to tell them apart.
+  const draftDayRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!open) draftDayRef.current = null
+  }, [open])
+  const draftName = () => {
+    if (name.trim()) return name.trim()
+    if (!purpose) return ''
+    if (purpose !== 'custom') return surface.nameSuggestion(purpose)
+    draftDayRef.current ??= shortOutreachDate(
+      resumeDraft?.createdAt ?? new Date(),
+    )
+    return `${surface.nameSuggestion(purpose)}, ${draftDayRef.current}`
+  }
   const draftListId =
     audience.selectedListId ?? resumeDraft?.voterFileFilterId ?? null
   const draftRecipientCount =
@@ -950,11 +964,24 @@ export const PhoneBankingFlow = ({
   }
 
   const handleSelectPurpose = (selected: PhoneBankingFlowPurpose) => {
+    // Picking the purpose already chosen keeps the script: a duplicate, or a
+    // handed-over script, opens on `custom` with its words, and Back then that
+    // same card must not wipe them. Robocall's handler does the same.
+    if (selected === purpose && script.trim()) {
+      setStepId(
+        isEventInvite(selected)
+          ? 'details'
+          : selected === COMMUNITY_INPUT_PURPOSE
+            ? 'question'
+            : 'who',
+      )
+      return
+    }
     // A draft that failed for another purpose is not this one's to retry.
     if (selected !== purpose) resetDraftMutation()
     setPurpose(selected)
-    // Reset tone/script/instructions state on every purpose pick (including
-    // re-picks after Back), not just the first one — otherwise picking
+    // Reset tone/script/instructions state on every pick of a new purpose
+    // (including re-picks after Back), not just the first one — otherwise picking
     // 'custom' after viewing another purpose's script carries that script
     // over instead of starting blank (custom skips the draft call, so
     // nothing else clears it), the tone pill can show a stale selection that

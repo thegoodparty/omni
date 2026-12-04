@@ -162,6 +162,7 @@ import type {
   MyAssignmentsResponse,
   TrackerTaskSkipReason,
   TestModeState,
+  TestModeAccess,
   CreateTestOrganizationRequest,
   ApplyTestModeRequest,
   PriorityResults,
@@ -199,6 +200,7 @@ import {
 import type {
   CampaignStory,
   CampaignStoryRewrite,
+  CampaignVoterContacts,
   RaceOpponentThreatTier,
   OrganizationRole,
   SetChatMessageFeedbackRequest,
@@ -1190,6 +1192,11 @@ export type APIEndpoints = {
   'GET /v1/campaigns/mine/plan-version': {
     Request: {}
     Response: CampaignVersions
+  }
+
+  'GET /v1/campaigns/mine/voter-contacts': {
+    Request: {}
+    Response: CampaignVoterContacts
   }
 
   'GET /v1/campaigns/mine/story': {
@@ -2709,6 +2716,13 @@ export type APIEndpoints = {
   }
 
   // Test mode — staff-only endpoints gated by TestModeGuard on gp-api.
+  // /access is the exception: any session may ask, and it answers with the
+  // guard's own check.
+  'GET /v1/test-mode/access': {
+    Request: {}
+    Response: TestModeAccess
+  }
+
   'GET /v1/test-mode': {
     Request: {}
     Response: TestModeState

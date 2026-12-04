@@ -33,21 +33,23 @@ Vitest runs three attempts per case, and three more for a case it re-checks
 first pass judged no pairs fails. The run routes do not expose engine
 identity today; annotations say `not reported` when it is missing.
 
-| File                              | What                                                            |
-| --------------------------------- | --------------------------------------------------------------- |
-| `src/pairwise.ts`                 | Suite registration, per-case execution, and verdict             |
-| `src/suite.ts`                    | Suite definition types and validation                           |
-| `src/arm.ts` and `src/apiRoot.ts` | Test-user context, API-root discovery, and run-route preflight  |
-| `src/runAgent.ts`                 | Agent run and polling routes                                    |
-| `src/chatTurns.ts`                | Chat turns: opens the conversation, posts each turn, reads SSE  |
-| `src/grade.ts` and `src/stats.ts` | Blinded grading and case-level verdicts                        |
-| `src/noiseList.ts`                | Case criteria that regress with no change, so never make WORSE  |
-| `src/armVersion.ts`               | Reads each arm's `/v1/version` commit and watches the candidate |
-| `src/reporter.ts`                 | Markdown verdict table, arm versions, and the results JSON      |
-| `src/guard/`                      | The PR guard's picker, code map and verdict mapping             |
-| `src/guard/reach.ts`              | What a changed path can reach: the preview's build inputs, the code map's bound |
-| `src/guard/diffFiles.ts`          | The picker's diff, per file, within a byte budget               |
-| `src/guard/baseDrift.ts`          | Whether a base change reaches a suite: the skew skip and the VOID rule |
+| File                              | What                                                                                     |
+| --------------------------------- | ---------------------------------------------------------------------------------------- |
+| `src/pairwise.ts`                 | Suite registration, per-case execution, and verdict                                      |
+| `src/suite.ts`                    | Suite definition types and validation                                                    |
+| `src/arm.ts` and `src/apiRoot.ts` | Test-user context, API-root discovery, and run-route preflight                           |
+| `src/runAgent.ts`                 | Agent run and polling routes                                                             |
+| `src/chatTurns.ts`                | Chat turns: opens the conversation, posts each turn, reads SSE                           |
+| `src/grade.ts` and `src/stats.ts` | Blinded grading and case-level verdicts                                                  |
+| `src/noiseList.ts`                | Case criteria that regress with no change, so never make WORSE                           |
+| `src/armVersion.ts`               | Reads each arm's `/v1/version` commit and watches the candidate                          |
+| `src/stop.ts`                     | What ends the invocation early, and the reason it reports                                |
+| `src/reporter.ts`                 | Markdown verdict table, arm versions, and the results JSON                               |
+| `src/guard/`                      | The PR guard's picker, code map and verdict mapping                                      |
+| `src/guard/reach.ts`              | What a changed path can reach: the preview's build inputs, the code map's bound          |
+| `src/guard/diffFiles.ts`          | The picker's diff, per file, within a byte budget                                        |
+| `src/guard/baseDrift.ts`          | Whether a base change reaches a suite: the skew skip and the VOID rule                   |
+| `src/stability/`                  | The case stability check: one new case run until it settles (stable, flaky or unchecked) |
 
 ## The grader
 
@@ -110,6 +112,48 @@ is an execution status, not a quality verdict. The preflight asks each arm for a
 (`GET .../v1/agents/runs/<random uuid>`). Its guard answers 401, or its handler
 answers 404 for the missing run. Nest's `Cannot GET ...` 404 instead fails the
 suite before a single agent run or grading call is spent.
+
+## A run that cannot judge stops the invocation
+
+A configuration failure ends the invocation at the case that met it, instead of
+letting the sweep finish and then reporting what was left. Two qualify, and only
+these:
+
+- **The grader's credentials are refused.** `src/stop.ts` reads the AI SDK's own
+  error: a missing provider key (`LoadAPIKeyError`), or a provider answering
+  401/403. Nothing later can be graded, so no later attempt, test user or
+  grading call is started.
+- **A case produced no pair at all.** Three attempts ran and none reached the
+  grader, so the case is unjudgeable however the rest of the sweep goes.
+
+A stopped run is **CAN'T JUDGE** whatever it had already graded: `readVerdict`
+takes the stop before it reads any case, so a WORSE or BETTER reading from an
+invocation that could not finish is not reported as a comparison of two builds.
+The evidence stays in the report and the artifact; the label does not invite a
+rollout on a region the run never reached.
+What it did grade stays in the report as evidence. The failure that stopped it
+goes in the job summary's **Stopped early** table, naming the arm or grader and
+the case, as a fixed phrase per cause: never the provider's message, a case
+input, an artifact or a credential.
+
+What does not stop it:
+
+- **A WORSE verdict.** A regression a case repeats is a real finding, so the
+  remaining cases and suites run and the ordinary gate applies.
+- **A thin case.** Fewer judged pairs than attempts is CAN'T SAY, not broken, as
+  long as some pair reached the grader.
+- **One failure the moment caused.** A timeout, a 5xx or an unparseable answer
+  is retried within its case; only an identified configuration failure is fatal.
+
+How far a stop reaches: each case dispatches its attempts at once, so attempts
+already in flight finish, and a background run already started is not cancelled
+because the run routes have no cancel. What a stop prevents is new dispatch.
+`JUDGE_STOP_FILE` is where a stopped worker writes the reason, at the moment it
+identifies the cause rather than at the end of its run: a sibling's queued file
+reads it at registration, which can happen while the stopping worker still has
+attempts in flight. A suite file that reads it starts no case and fails rather
+than skips, and the guard makes CAN'T JUDGE the headline even when another suite
+finished WORSE.
 
 ## Debugging a CAN'T JUDGE
 
@@ -206,6 +250,20 @@ prints no attempt readings at all. `judge-eval.yml` uploads it as the
 `judge-eval-results` artifact and `judge-guard.yml` as `guard-results`, so a
 shadow run keeps the same evidence a requested run does. Read either with
 `gh run download <run id> -n <artifact>`.
+
+## The case stability check
+
+`npm run eval:stability -w packages/judge -- <suite> <case id>...` runs each
+new case alone through `npm run eval`, run after run, until it settles:
+**stable** (10 counted runs, all NO DIFFERENCE FOUND; a possible regression is
+reported but, as on the guard, never fails the case), **flaky** (any counted
+WORSE or BETTER) or **unchecked**. `src/stability/stability.ts` holds the rule and the report;
+`stabilityCli.ts` the loop, which between two different servers applies the
+guard's base check to the commits they serve before every run;
+`stabilityReportCli.ts` folds the CI jobs' summaries into one.
+`.github/workflows/judge-case-stability.yml` runs it on the case scout's PRs
+with dev on both arms: the case is in the eval file the runner executes, so
+neither arm needs the PR's code. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
 
 ## Tests
 

@@ -1,11 +1,11 @@
 ---
 name: triage-instrumentation-gaps
-description: Run the weekly instrumentation-governance review over six queues, flagged causes (analytics_event_health.py), instrumentation gaps (instrumentation_gaps.py), watchlist proposals (analytics_event_health.py), registry-vs-semantic-layer alignment findings (anchor_alignment.py), surface relabels (surface_drift.py), and product labels (analytics_event_health.py), entered from the Slack governance digest or a pasted event health console handoff, ending in one PR against main. Also diagnoses the digest's red/yellow health items. Use when the user says "triage instrumentation gaps", "/triage-instrumentation-gaps", "review the watchlist proposals", "triage the alignment findings", picks up the digest's triage line, or asks to look into / diagnose a red, yellow, dormant, flatlined, or misaligned event from the digest. Also use to resolve drift between a governed metric and the product with no digest in hand: an event a semantic-layer metric counts was renamed, moved or stopped firing, or the business group changed what a governed metric means.
+description: Run the weekly instrumentation-governance review over seven queues, flagged causes (analytics_event_health.py), instrumentation gaps (instrumentation_gaps.py), watchlist proposals (analytics_event_health.py), registry-vs-semantic-layer alignment findings (anchor_alignment.py), surface relabels (surface_drift.py), product labels (analytics_event_health.py), and recorded event intents (the intents: inbox in monitored_events.yaml), entered from the Slack governance digest or a pasted event health console handoff, ending in one PR against main. Also diagnoses the digest's red/yellow health items. Use when the user says "triage instrumentation gaps", "/triage-instrumentation-gaps", "review the watchlist proposals", "triage the alignment findings", picks up the digest's triage line, or asks to look into / diagnose a red, yellow, dormant, flatlined, or misaligned event from the digest. Also use to resolve drift between a governed metric and the product with no digest in hand: an event a semantic-layer metric counts was renamed, moved or stopped firing, or the business group changed what a governed metric means.
 ---
 
 # Triage instrumentation gaps
 
-The weekly governance review: six queues, one reviewer, one session, one PR. This file
+The weekly governance review: seven queues, one reviewer, one session, one PR. This file
 routes. **Read a queue's file only when that queue has rows this run.**
 
 | Queue | What it holds | Source | Handoff section | Read |
@@ -16,6 +16,7 @@ routes. **Read a queue's file only when that queue has rows this run.**
 | C | A behavior and the governed metric it points at disagree | report `anchor_alignment` | `## alignment` | `queue-c-alignment.md` |
 | D | An event's label no longer matches where it fires | `surface_drift.json` | `## surface` | `queue-d-e-labels.md` |
 | E | An event with no, or conflicting, Govern `product:` tag | report `label_findings` | `## labels` | `queue-d-e-labels.md` |
+| F | Event intents waiting to sync into Govern | `intent_inbox` and dated records | none | `queue-f-intents.md` |
 
 Other files, loaded only when needed:
 
@@ -111,10 +112,9 @@ credentials. Never rule on a guessed report.
 - **Read `books/analytics-governance-gotchas.md` before ruling on anything.** It is the
   symptom table of traps that produced confident, wrong verdicts here.
 - **Every write to `monitored_events.yaml` goes through `monitored_events_edit.py`**
-  (`add-event`, `dismiss`, `keep`, `remove-event`). It checks membership and edits as
-  text. A hand edit is only for what it does not cover
-  (a behavior surface, a caveat, an `intents:` row), and then as text, never through a
-  YAML dumper.
+  (`add-event`, `dismiss`, `keep`, `remove-event`, `clear-intent`, `mark-intent-synced`). It checks membership
+  and edits as text. A hand edit is only for what it does not cover
+  (a behavior surface, a caveat), and then as text, never through a YAML dumper.
 - **Never edit product code.** An accepted gap becomes a ticket or goes to
   `instrument-analytics-event`.
 - **A Govern write is not a repo change.** It appears in no diff, so the PR body names

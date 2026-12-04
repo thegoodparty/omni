@@ -146,6 +146,43 @@ create (`POST /phone-banking/lists`, `/phone-banking/serve/lists`), which
 deletes that draft (same type, same scope, still `draft`) inside the create's
 transaction.
 
+Door knocking (`nativeDoorKnocking`) drafts ride the same routes with
+`draftState.channel: 'doorKnocking'`: the flow's answers and its drawn turfs,
+with no turf, route or list behind them. The DB CHECK lets a `draft` envelope
+go without `doorKnockingTurfId` and refuses any other
+(`outreach_native_door_knocking_turf_or_draft_check`,
+`docs/adr/2026-12-03-door-knocking-draft-envelope-has-no-turf.md`). Every
+door-knocking read keys on the turf, so a draft is never on the rail, in a
+campaign read or a lifecycle write, and it can never be a campaign anchor.
+Finishing sends `sourceDraftOutreachId` on the anchor turf's create
+(`POST /door-knocking/turfs`, `/door-knocking/serve/turfs`), which deletes the
+draft in that transaction; a joining turf may not carry one.
+
+An elected official's text (`text`) is saved on the same Serve route,
+multipart with its image, behind `serve-sms-outreach` (404 off), and refused
+on the Win route. It keeps the send's own columns (`message`, plus `script`
+that the flow reopens from, as a Win text draft does, `imageUrl`,
+`voterFileFilterId`, `plannedSendAt`, `plannedRecipientCount`), never
+`textCount` or `scheduledLocalDate`; the API uploads the image under
+`serve-text/<org>/draft/`. `POST /outreach/serve/sms` takes
+`sourceDraftOutreachId` (refused beside a proposal key, report back or
+`roundTwoSize`, and never on the follow-up row), and the Serve purchase
+handler deletes that draft once the send is enqueued, or on a redelivery
+that finds it already claimed
+(`docs/adr/2026-12-02-serve-text-draft-is-columns-with-a-server-uploaded-image.md`).
+
+An elected official's poll (`poll`) is a flow draft on the same Serve route,
+behind `serve-self-serve-polls` (404 off), and refused on the Win route. Its
+`draftState.channel: 'poll'` holds the topic, tone, question, uploaded image
+URL, audience and send day; `script` mirrors the question for the history
+row, and a list audience also sets `voterFileFilterId`. `POST
+/outreach/serve/poll` takes `sourceDraftOutreachId` and links it only to the
+org's own `draft` poll row. The Serve purchase handler deletes that draft
+once the paid poll is held for review. The paid poll's own row keeps the
+question in `script` too, beside the composed `message` (a staff edit in
+review writes both), so a Duplicate can reopen it without parsing the
+greeting back off.
+
 A robocall that reached checkout from a draft and was left unpaid goes back
 to being one (`OutreachRobocallReturnToDraftService`): `POST
 /outreach/robocall/:outreachId/return-to-draft` when the candidate leaves the

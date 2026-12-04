@@ -1,12 +1,17 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Badge,
   Button,
   Card,
   CheckboxLabel,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
   Pagination,
   PaginationContent,
   PaginationItem,
@@ -22,10 +27,21 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
   cn,
 } from '@styleguide'
 import {
   ArchiveIcon,
+  ArrowRightIcon,
+  CircleCheckIcon,
+  CircleSlashIcon,
+  CopyIcon,
+  PencilIcon,
+  PhoneIcon,
+  Trash2Icon,
+  MoreHorizontalIcon,
   SlidersHorizontalIcon,
 } from '@styleguide/components/ui/icons'
 import { shortOutreachDate } from './outreachDate.util'
@@ -53,6 +69,7 @@ import { OUTREACH_RESULTS_COPY } from './outreachResultsCopy'
 import { campaignResultsQueryOptions } from 'app/dashboard/door-knocking/native/turfQueries'
 import { useWinPerCampaignPricingFlag } from '@shared/experiments/winPerCampaignPricingFlag'
 import { useEmailSend } from './email/emailApi'
+import type { RowFooterAction } from './listDetails/rowFooterActions'
 
 const PAGE_SIZE = 10
 
@@ -80,6 +97,102 @@ interface OutreachHistoryTableProps {
   // Serve names this "outreach", never "campaign" or "supporters": the
   // strings live in `outreachHistoryCopy.ts`, keyed by this flag.
   isServe?: boolean
+  // The row's More actions menu. A caller with none passed gets no menu
+  // column, and a row with no action it can take gets no menu button.
+  rowActions?: OutreachRowActions
+}
+
+export interface OutreachRowActions {
+  // The row's drawer footer actions, offered here too (rowFooterActions.ts).
+  footerActions: (row: HistoryRow) => RowFooterAction[]
+  onFooterAction: (row: HistoryRow, action: RowFooterAction) => void
+  canDuplicate: (row: HistoryRow) => boolean
+  onDuplicate: (row: HistoryRow) => void
+  canArchive: (row: HistoryRow) => boolean
+  onArchive: (row: HistoryRow) => void
+}
+
+const FOOTER_ACTION_ICONS: Record<RowFooterAction['kind'], ReactNode> = {
+  resume: <ArrowRightIcon />,
+  continueCalling: <PhoneIcon />,
+  editMessage: <PencilIcon />,
+  cancelSend: <CircleSlashIcon />,
+  markDone: <CircleCheckIcon />,
+  deleteDraft: <Trash2Icon />,
+  deleteList: <Trash2Icon />,
+}
+
+// The same More actions menu the voter list cards ship (ListCard.tsx). The
+// row itself opens the drawer, so presses here stop at the menu.
+const RowActionsMenu = ({
+  row,
+  actions,
+}: {
+  row: HistoryRow
+  actions: OutreachRowActions
+}) => {
+  const duplicate = actions.canDuplicate(row)
+  const archive = actions.canArchive(row)
+  const footer = actions.footerActions(row)
+  if (!duplicate && !archive && footer.length === 0) return null
+  // The row's way forward leads, as it does in the drawer's footer, and a
+  // destructive act comes last.
+  const footerItem = (action: RowFooterAction) => (
+    <DropdownMenuItem
+      key={action.kind}
+      variant={
+        'destructive' in action && action.destructive
+          ? 'destructive'
+          : undefined
+      }
+      onClick={() => actions.onFooterAction(row, action)}
+    >
+      {FOOTER_ACTION_ICONS[action.kind]}
+      {action.label}
+    </DropdownMenuItem>
+  )
+  const isDestructive = (action: RowFooterAction) =>
+    'destructive' in action && Boolean(action.destructive)
+  return (
+    <span
+      className="inline-flex"
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <DropdownMenu>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>
+              <IconButton
+                variant="ghost"
+                size="small"
+                aria-label={`More actions for ${row.name || row.title || 'this outreach'}`}
+              >
+                <MoreHorizontalIcon className="size-4" />
+              </IconButton>
+            </DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent>More actions</TooltipContent>
+        </Tooltip>
+        <DropdownMenuContent align="end">
+          {footer.filter((a) => !isDestructive(a)).map(footerItem)}
+          {duplicate && (
+            <DropdownMenuItem onClick={() => actions.onDuplicate(row)}>
+              <CopyIcon />
+              Duplicate
+            </DropdownMenuItem>
+          )}
+          {archive && (
+            <DropdownMenuItem onClick={() => actions.onArchive(row)}>
+              <ArchiveIcon />
+              {row.archivedAt ? 'Restore from archive' : 'Move to archive'}
+            </DropdownMenuItem>
+          )}
+          {footer.filter(isDestructive).map(footerItem)}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>
+  )
 }
 
 // Social rows carry no send counts on the list payload — the platform count
@@ -267,6 +380,8 @@ const RobocallPeopleMetric = ({
 // "1 turf".
 const TurfBadge = ({ row }: { row: HistoryRow }) => {
   if (row.outreachType !== OUTREACH_TYPES.nativeDoorKnocking) return null
+  // A saved draft's turfs are not bought yet, so it counts none.
+  if (row.status === 'draft') return null
   const count = row.turfCount ?? 1
   return (
     <Badge shape="pill" variant="soft" className="shrink-0">
@@ -287,12 +402,14 @@ const RowMetric = ({
   detailFetcher: OutreachDetailFetcher
 }) => {
   const emptyValue = useEmptyValue()
-  // A saved post has no platforms yet and a saved call list has called no
-  // one, so neither reads its detail for a figure it cannot have.
+  // A saved post has no platforms yet, a saved call list has called no one
+  // and a saved door knocking campaign has no turfs, so none reads its
+  // detail for a figure it cannot have.
   const flowDraft =
     row.status === 'draft' &&
     (row.outreachType === OUTREACH_TYPES.socialMedia ||
-      row.outreachType === OUTREACH_TYPES.nativePhoneBanking)
+      row.outreachType === OUTREACH_TYPES.nativePhoneBanking ||
+      row.outreachType === OUTREACH_TYPES.nativeDoorKnocking)
   if (flowDraft) {
     return <span className="text-muted-foreground">—</span>
   }
@@ -408,7 +525,10 @@ const RowResults = ({
       />
     )
   }
-  if (row.outreachType === OUTREACH_TYPES.nativeDoorKnocking) {
+  if (
+    row.outreachType === OUTREACH_TYPES.nativeDoorKnocking &&
+    row.status !== 'draft'
+  ) {
     return (
       <DoorKnockingAnsweredMetric anchorId={row.campaignOutreachId ?? row.id} />
     )
@@ -502,6 +622,7 @@ export const OutreachHistoryTable = ({
   detailFetcher = fetchOutreachDetail,
   membership = null,
   isServe = false,
+  rowActions,
 }: OutreachHistoryTableProps) => {
   const { smsCutoffDate } = useSmsCompliance()
   const emptyValue = useEmptyValue()
@@ -588,6 +709,22 @@ export const OutreachHistoryTable = ({
   useEffect(() => {
     setPage(1)
   }, [showArchive, channelFilter, statusFilter])
+
+  // Restoring the last archived row empties the archive, so the view goes
+  // back to the active rows rather than leaving an empty archive up. Opening
+  // an archive that was already empty stays put.
+  const archivedRowCount = rows.filter((row) => row.archivedAt).length
+  const prevArchivedRowCount = useRef(archivedRowCount)
+  useEffect(() => {
+    if (
+      showArchive &&
+      archivedRowCount === 0 &&
+      prevArchivedRowCount.current > 0
+    ) {
+      setShowArchive(false)
+    }
+    prevArchivedRowCount.current = archivedRowCount
+  }, [archivedRowCount, showArchive])
 
   const toggleChannel = (key: ChannelFilterKey, on: boolean) =>
     setChannelFilter((prev) => {
@@ -720,13 +857,18 @@ export const OutreachHistoryTable = ({
               <TableHead className="text-right whitespace-nowrap">
                 Status
               </TableHead>
+              {rowActions && (
+                <TableHead className="w-0">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              )}
             </TableRow>
           </TableHeader>
           <TableBody>
             {visible.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={6}
+                  colSpan={rowActions ? 7 : 6}
                   className="!h-24 text-center text-sm text-muted-foreground"
                 >
                   {emptyMessage}
@@ -788,6 +930,11 @@ export const OutreachHistoryTable = ({
                         textingClosedReason={textingClosedReason}
                       />
                     </TableCell>
+                    {rowActions && (
+                      <TableCell className="!pl-0 text-right">
+                        <RowActionsMenu row={row} actions={rowActions} />
+                      </TableCell>
+                    )}
                   </TableRow>
                 )
               })
@@ -828,10 +975,15 @@ export const OutreachHistoryTable = ({
                     <span>{rowDisplayDate(row) ?? emptyValue}</span>
                     <ChannelBadge type={row.outreachType} />
                   </div>
-                  <HistoryStatusText
-                    label={displayStatusLabel(row)}
-                    textingClosedReason={textingClosedReason}
-                  />
+                  <div className="flex items-center gap-1">
+                    <HistoryStatusText
+                      label={displayStatusLabel(row)}
+                      textingClosedReason={textingClosedReason}
+                    />
+                    {rowActions && (
+                      <RowActionsMenu row={row} actions={rowActions} />
+                    )}
+                  </div>
                 </div>
                 <span className="flex items-center gap-2 text-base font-medium text-foreground">
                   <span className="min-w-0 truncate">

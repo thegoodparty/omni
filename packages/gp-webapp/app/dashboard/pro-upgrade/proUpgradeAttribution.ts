@@ -22,6 +22,7 @@ export const ProUpgradeSourceSchema = z.enum([
   'voter_data',
   'door_knocking_page',
   'deep_link',
+  'duplicate',
 ])
 export type ProUpgradeSource = z.infer<typeof ProUpgradeSourceSchema>
 

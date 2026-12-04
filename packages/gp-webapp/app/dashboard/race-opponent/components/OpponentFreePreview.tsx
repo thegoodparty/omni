@@ -124,7 +124,7 @@ const FieldList = ({
           <Button
             variant="outline"
             size="small"
-            className="after:absolute after:inset-0 after:rounded-xl"
+            className="after:absolute after:inset-0"
             aria-label={`Join Pro to read ${candidate.name}'s brief`}
             onClick={onRead}
           >
@@ -170,11 +170,7 @@ const FieldEmpty = ({
 }): React.JSX.Element => (
   <>
     <EmptyState
-      icon={
-        <span className="flex size-12 items-center justify-center rounded-full bg-muted">
-          <FlagIcon className="size-6" aria-hidden />
-        </span>
-      }
+      icon={<FlagIcon className="size-6" aria-hidden />}
       title="No one else has filed for this seat yet"
       message="Join Pro to research everyone who files and add the candidates you expect."
       action={

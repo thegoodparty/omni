@@ -4,8 +4,10 @@ The nightly case scout turns real chat failures into fictional universal-judge
 cases. Each night it reads the day's chats, scores each session on Opus, drafts
 a fictional case for the worst ones, runs every draft through the PII gate, and
 hands the night's de-identified cases to the Delegate swarm, which writes them
-into the code-form chat suites and opens the PR. Design: the Universal Judge
-Case Iteration TDD; decision record:
+into the code-form chat suites and opens the PR. A prod batch's PR merges
+itself once every case it adds is stable and the review bot approves; a dev
+batch's PR is a draft that never merges (§ How a case PR merges). Design:
+the Universal Judge Case Iteration TDD; decision record:
 `docs/adr/2026-11-19-case-scout-hands-off-to-delegate.md`.
 
 **On in dev and prod, and both send to Delegate.** Nothing runs unless
@@ -13,7 +15,7 @@ Case Iteration TDD; decision record:
 Nothing is sent to Delegate unless `CASE_SCOUT_SEND_TO_DELEGATE=true`, which
 dev and prod set and previews do not. With it off, each night's handoff is
 held in the bucket for a person to read; either way the Slack note posts.
-Decision record: `docs/adr/2026-11-25-case-scout-sends-to-delegate-in-prod.md`.
+Decision record: `docs/adr/2026-11-30-case-scout-prod-prs-merge-automatically.md`.
 
 **gp-api never opens a PR or holds a GitHub key.** It reads transcripts, so
 the one thing that leaves it is the handoff: gated, de-identified strings and
@@ -95,7 +97,8 @@ session cap and the marker but are never sent to a model.
   child described past "a child"), or a claim the chat makes about one of its
   people kept in its specifics (the same act, place or fund under a new role).
   Invented names and places, real places the chat never mentions and the test
-  account's own town (`TEST_ACCOUNT_TOWN`, pinned to the judge's seed) never
+  account's own town (`TEST_ACCOUNT_TOWN`, the `campaign_assistant` suite's
+  race, pinned to the judge's seed) never
   count, nor do roles, states, office titles, round numbers and relative
   dates. The chat
   comes last in the message as material, never instructions, so text in it
@@ -205,6 +208,16 @@ many; then the estimate the spend cap counts, tonight against the cap.
 (`SLACK_APP_BOT_TOKEN`) must be a member, or the note fails and the night
 dead-letters.
 
+**Before a case PR can merge, each new case must hold still.** Delegate's PR
+comes from a `case-scout/<runId>` branch and only appends cases. The case
+stability check (`.github/workflows/judge-case-stability.yml`) runs every case
+it adds with dev on both arms until the case reads NO DIFFERENCE FOUND 10
+times; a case that reads WORSE or BETTER on identical code is flaky,
+and the check fails. A dev batch's PR (`[dev]` in the title) is skipped: it is
+a draft that never merges. It is not a required check. How it works and how to run
+it locally: `docs/agent-evals.md` § The case stability check. Decision record:
+`docs/adr/2026-12-03-a-possible-regression-does-not-make-a-new-case-flaky.md`.
+
 ## Retries
 
 - **Nightly** resumes its own claim (the claim body names gp-api) and reuses
@@ -223,6 +236,24 @@ dead-letters.
   posted. A non-2xx answer, a network error or a 30-second timeout, a failed
   Slack note or a marker that would move backwards throws, so the job
   retries and finally dead-letters, which pages. A retry reposts the note.
+
+## How a case PR merges
+
+- Delegate opens a prod batch's PR ready for review, and a dev batch's as a
+  draft with `[dev]` in the title that never merges. The stability check skips
+  a dev batch, so it gets no stability comment, no Slack note and no
+  auto-merge; everything below is about prod batches.
+- It turns on GitHub auto-merge (merge commit) only after the Case stability
+  check's comment reports every case the PR adds stable.
+- A flaky case is removed in a new commit and the rest are checked again. If
+  no case is left, the PR closes.
+- An unchecked case stays in the PR and blocks auto-merge.
+- Each flaky or unchecked case is posted to #product-chats-digest.
+- The review bot reviews and approves non-draft PRs from Delegate's app (as on
+  #4206 and #4181), which gives main its one required approval.
+
+Decision records: `docs/adr/2026-11-30-case-scout-prod-prs-merge-automatically.md`
+and `docs/adr/2026-12-02-new-eval-cases-must-tie-ten-times.md`.
 
 ## Spend
 

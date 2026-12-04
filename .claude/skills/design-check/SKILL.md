@@ -1,0 +1,63 @@
+---
+name: design-check
+description: Check what was just made (a branch in progress, a PR, or a prototype) for UI that leaves the design system - raw values, restyled styleguide components, hand-rolled UI where a component exists, new components or variants - and settle each finding with the person in the chat - swap to what exists, add the new one, or keep it. Never blocks a merge. Use after building or changing UI. For taste (hierarchy, copy, flow) or cleaning up a whole section, this is the wrong skill.
+---
+
+# Design check
+
+Stops new off-system UI from reaching the product unnoticed. It flags, the
+person running it decides, nothing waits for a vote (`docs/product-design.md`
+§7). The rules live in the repo, never here: `packages/styleguide/COMPONENTS.md`,
+`docs/product-design.md`, `docs/design-memory/learned.md`, and Part 4 of
+`docs/product-design-gaps.md` for what is already decided.
+
+## 1. Find what this change adds off the system
+
+The target is the current branch against `origin/main` unless the person names
+a PR or a prototype. Read only UI code (`.tsx`, and `.ts` class constants) in
+gp-webapp and the styleguide. Code that only moved or was re-indented is not
+new. The sent email's own colors and widths are the email, not product UI.
+
+Look for four things, and name each finding in plain words, not codes:
+
+1. **Raw value** where a token or scale step exists: a color, an arbitrary
+   size (`max-h-[600px]` is `max-h-150`), an opacity-dimmed token, a palette
+   color, type off the scale, a breakpoint other than `lg:`.
+2. **Restyled component:** a styleguide component's look changed from outside
+   (`className`, a class constant, `style`). Outside layout is fine.
+3. **Hand-rolled UI** for a job `COMPONENTS.md` has a component for.
+4. **New component or variant** in the styleguide.
+
+Skip what Part 4 or the rulebook already settles. Keep only findings you are
+sure of: a false alarm costs as much as a miss.
+
+## 2. Propose one fix each
+
+- **Swap** to the component that does the job, with a place that already uses
+  it. Say if it looks different.
+- **New**, only when nothing fits and §7's bar is met (two places or flows).
+- **Inherited:** if it copies a sibling screen, name it and offer keep (stays
+  consistent) or fix (the two will differ).
+
+Say when a fix reaches more than the change (shared code, Win and Serve).
+
+## 3. Show and ask
+
+Draw each finding as made next to the fix with the real components:
+`node .claude/skills/design-check/scripts/compare.mjs compare.tsx <out>`
+(`compare.tsx` default-exports `{ id, what, where, fix, now, proposed, source? }[]`).
+When a decision needs the whole page, screenshot it. Ask the person to pick for
+each, or for a group: **swap**, **new**, or **keep** (with a reason).
+
+## 4. Record and do
+
+- **Swap:** edit the branch, show the diff, commit only on the person's go.
+- **New:** a Part 4 entry `approved by <name> <date>` and the styleguide PR,
+  which posts itself to #design-system-changes. On a prototype, `proposed`
+  until there is code.
+- **Keep:** a Part 4 entry `exception until <date>`. An expired one is a finding again.
+- Leave a short list of findings and decisions in the PR body (or
+  `findings.md` next to a prototype).
+
+Never block, never merge, never fix code outside the change. Before changing
+this skill, run `evals.md` and compare.

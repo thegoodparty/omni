@@ -241,6 +241,7 @@ def element_at(html, m):
 
 INLINED = re.compile(r'/\*GP_(FLOW_CSS|FLOW_JS|BUILD_SHAPE)\*/.*?/\*GP_\1 end\*/', re.S)
 SCAFFOLD = re.compile(r'/\*\s*scaffold:start\b.*?\*/(.*?)/\*\s*scaffold:end\s*\*/', re.S)
+DESKTOP = re.compile(r'<!--gp-1280-->.*?<!--/gp-1280-->', re.S)
 TEMPLATE = re.compile(r'<template\b[^>]*\bdata-gp-snapshot="([^"]*)"[^>]*>(.*?)</template>', re.S)
 
 
@@ -323,8 +324,9 @@ def resolve_import(root, from_file, spec):
 def page_problems(oid, section, html):
     """Rule 49 in learned.md: an existing page is drawn whole. data-page="<path>" names the
     file that lays out the page; each gp-webapp component it renders is drawn (a data-source,
-    a product data-mutation or another data-page cites its file) or named in a Built from row
-    that says "Not drawn" and why."""
+    a product data-mutation or another data-page cites its file, or a data-draws="<Name>" on
+    the wrapper around a component that passes no data attributes on) or named in a Built from
+    row that says "Not drawn" and why. lint.mjs checks that a data-draws wrapper's cite renders it."""
     root = repo_root()
     x = oid[-1]
     problems = []
@@ -339,6 +341,7 @@ def page_problems(oid, section, html):
             if (base / path).is_file():
                 cited.add((base / path).resolve())
                 break
+    drawn = {n for v in re.findall(r'\bdata-draws="([^"]+)"', section) for n in re.split(r'[\s,]+', v) if n}
     rows = re.findall(r'<tr\b[^>]*>(.*?)</tr>', element_html(section, f'{x}-sources') or '', flags=re.S)
     not_drawn = ' '.join(' '.join(visible_text(r).split()) for r in rows if 'not drawn' in visible_text(r).lower())
     def children(f):
@@ -361,7 +364,7 @@ def page_problems(oid, section, html):
         it, missing the parts it leaves out (f itself when it draws nothing under it). A
         wrapper is drawn when what it renders is. A cited component is drawn, and so must
         be what it renders: citing a layout doesn't waive the cards inside it."""
-        if re.search(rf'\b{re.escape(name)}\b', not_drawn):
+        if re.search(rf'\b{re.escape(name)}\b', not_drawn) or name in drawn:
             return [], True
         if f in seen or len(seen) > 12:
             return [], f in cited
@@ -494,7 +497,11 @@ def main():
         print(__doc__)
         sys.exit(2)
     index = Path(args[0])
-    html = index.read_text()
+    # The snapshots carry each screen at 1280 too, between <!--gp-1280--> comments.
+    # Only rule 49's "is it drawn" reads that copy (desktop-only chrome); every
+    # other scan reads the phone render alone, so ids and copy aren't doubled.
+    full_html = index.read_text()
+    html = DESKTOP.sub('', full_html)
     markup = strip_markup(html)
     text = visible_text(html, skip_quoted=True)
     attr_html = strip_markup(html)
@@ -654,7 +661,7 @@ def main():
                     problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: the {m["kind"]} marker "{m["text"]}" has no row '
                                     f'in #{x}-mutations quoting it')
             # A proposal goes through docs/product-design.md section 7: an existing C-xx entry in
-            # docs/product-design-gaps.md, or a question for #tmp-design-agent under Decisions needed.
+            # docs/product-design-gaps.md, or a question for the designer under Decisions needed.
             asked = ' '.join(visible_text(element_html(html, 'questions') or '').split()).lower()
             gaps_doc = (repo_root() / 'docs' / 'product-design-gaps.md').read_text(encoding='utf-8')
             for m in markers:
@@ -671,7 +678,7 @@ def main():
                             problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: {cid} is not in docs/product-design-gaps.md')
                 elif what.lower() not in asked:
                     problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: the proposal "{what}" is not under Decisions '
-                                    f'(#questions); a new component goes to #tmp-design-agent first (docs/product-design.md section 7)')
+                                    f'(#questions); the designer decides a new component (docs/product-design.md section 7)')
             # A shipped control whose words change (data-changed) quotes the task clause that
             # asks for it, as coverage.md or Decisions needed has it (learned.md rule 52).
             coverage = index.resolve().parent.parent / 'notes' / 'coverage.md'
@@ -684,7 +691,8 @@ def main():
                     problems.append(f'{oid}: flow/{flow.name}:{m["line"]}: data-changed="{m["text"]}" quotes no clause in '
                                     f'notes/coverage.md or #questions: leave the shipped control as it is, or ask '
                                     f'under Decisions needed (learned.md rule 52)')
-        problems += page_problems(oid, section, html)
+        full_span = section_span(full_html, oid)
+        problems += page_problems(oid, full_html[full_span[0]:full_span[2]], full_html)
         # A change to a component other screens use reaches all of them: the What changes
         # row names its file, and the change is asked under Decisions needed.
         drops = visible_text(element_html(section, f'{x}-drops') or '')
@@ -769,7 +777,7 @@ def main():
     for target in re.findall(r'href="#([^"]+)"', page_only):
         if target not in ids:
             problems.append(f'link to missing id: #{target}')
-    if len(html) > 5 * 1024 * 1024:
+    if len(full_html) > 5 * 1024 * 1024:
         problems.append('page over 5 MB')
     problems += coverage_problems(index, html)
     problems += fixture_problems(markup)

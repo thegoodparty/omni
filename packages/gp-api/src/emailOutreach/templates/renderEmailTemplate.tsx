@@ -7,10 +7,10 @@ import {
   type EmailContentDraft,
   type EmailLayoutPresetKey,
 } from '@goodparty_org/contracts'
-import { EmailShell } from './components'
+import { EmailFooter, EmailShell } from './components'
 import { LongUpdateLayout } from './layouts/LongUpdateLayout'
 import { PersonalLetterLayout } from './layouts/PersonalLetterLayout'
-import { PhotoLetterLayout } from './layouts/PhotoLetterLayout'
+import { LETTER_RADIUS, PhotoLetterLayout } from './layouts/PhotoLetterLayout'
 import { ShortCtaLayout } from './layouts/ShortCtaLayout'
 import type {
   EmailTemplateContext,
@@ -106,6 +106,14 @@ export const renderEmailTemplate = async (
   // it. The original presets keep their output byte for byte.
   const dropEmptyNames = parsed.layout === 'photo_letter'
   const subject = protectUserText(parsed.subject, { dropEmptyNames })
+  const layoutContext = {
+    senderName: protectUserText(context.senderName),
+    paidForBy: context.paidForBy ? protectUserText(context.paidForBy) : null,
+    sendDate: context.sendDate,
+  }
+  // photo_letter's footer sits on the page under a rounded card; the
+  // original presets keep theirs inside the card.
+  const letter = parsed.layout === 'photo_letter'
   const element = (
     <EmailShell
       colors={colors}
@@ -116,19 +124,19 @@ export const renderEmailTemplate = async (
           : undefined
       }
       background={page}
+      cardRadius={letter ? LETTER_RADIUS : undefined}
+      belowCard={
+        letter ? (
+          <EmailFooter colors={colors} context={layoutContext} onPage />
+        ) : undefined
+      }
     >
       <Component
         colors={colors}
         blocks={parsed.blocks.flatMap((block) =>
           protectBlock(block, dropEmptyNames),
         )}
-        context={{
-          senderName: protectUserText(context.senderName),
-          paidForBy: context.paidForBy
-            ? protectUserText(context.paidForBy)
-            : null,
-          sendDate: context.sendDate,
-        }}
+        context={layoutContext}
       />
     </EmailShell>
   )
@@ -139,6 +147,7 @@ export const renderEmailTemplate = async (
       htmlToTextOptions: {
         selectors: [
           { selector: 'img', format: 'skip' },
+          { selector: 'a.em-photo-link', format: 'skip' },
           { selector: '#__react-email-preview', format: 'skip' },
           { selector: 'h1', options: { uppercase: false } },
           { selector: 'h2', options: { uppercase: false } },

@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { format } from 'date-fns'
+import { format, parse, startOfDay } from 'date-fns'
+import { getDisabledState } from 'app/dashboard/polls/components/PollScheduledDateSelector'
 import {
   PRICE_PER_TEXT,
   recommendedSampleSize,
@@ -9,12 +10,14 @@ import {
   POLL_QUESTION_MAX_LENGTH,
   POLL_QUESTION_MIN_LENGTH,
   POLL_TOPICS,
+  type OutreachDetail,
+  type PollDraftState,
   type PollTone,
   type PollTopic,
   type ServePollAudience,
   type ServePollCreate,
 } from '@goodparty_org/contracts'
-import { Button, Card, cn } from '@styleguide'
+import { Alert, AlertDescription, Button, Card, cn, toast } from '@styleguide'
 import { CircleCheckIcon } from '@styleguide/components/ui/icons'
 import { useUser } from '@shared/hooks/useUser'
 import { usePositionName } from '@shared/hooks/usePositionName'
@@ -28,15 +31,25 @@ import {
 } from 'app/dashboard/outreach/util/outreachAnalytics'
 import { EVENTS, trackEvent } from 'helpers/analyticsHelper'
 import { OUTREACH_TYPES } from 'app/dashboard/outreach/constants'
+import { createFlowDraft, updateFlowDraft } from 'helpers/createOutreachDraft'
 import { OutreachFlowShell, type FlowShellCta } from '../OutreachFlowShell'
 import { ChannelBadge } from '../channelMeta'
+import { DRAFT_AUTOSAVE_COPY, useDraftAutosave } from '../gate/useDraftAutosave'
+import { shortOutreachDate } from '../outreachDate.util'
 import { OutreachAudienceStep } from '../audience/OutreachAudienceStep'
 import { useOutreachAudience } from '../audience/useOutreachAudience'
-import { ServeSmsScheduleStep } from '../sms/ServeSmsScheduleStep'
+import {
+  ServeSmsScheduleStep,
+  serveSmsScheduledAt,
+} from '../sms/ServeSmsScheduleStep'
 import { SmsReviewStep } from '../sms/SmsReviewStep'
 import { PollTopicStep } from './PollTopicStep'
 import { PollQuestionStep } from './PollQuestionStep'
-import { composePollMessage, pollIntro } from './pollCompose.util'
+import {
+  composePollMessage,
+  pollIntro,
+  pollQuestionFromMessage,
+} from './pollCompose.util'
 import {
   DEFAULT_POLL_TONE,
   SERVE_POLL_AUDIENCE_COPY,
@@ -91,6 +104,31 @@ interface PollFlowProps {
   // server has held it, so there is no create response to seed a row from.
   onScheduled: () => Promise<void>
   source?: OutreachFlowSource
+  // Saves the poll as a draft from the question step on, and on Exit.
+  savesDrafts?: boolean
+  // A saved poll draft to reopen, landing on the step it was saved at.
+  resumeDraft?: OutreachDetail | null
+  // A sent poll copied from its history row: its text, image and list. It
+  // opens on the audience step as a poll of the official's own words, and
+  // never touches the original row.
+  duplicateOf?: {
+    message: string
+    question?: string
+    imageUrl?: string
+    listId?: number
+  } | null
+  // Re-reads history once Exit has saved the draft.
+  onDraftSaved?: () => Promise<void> | void
+}
+
+// A saved send day the picker no longer allows asks for a new one. The day
+// comes back at midnight; a poll always sends at Serve's fixed hour.
+const resumedDate = (localDate: string | undefined): Date | undefined => {
+  if (!localDate) return undefined
+  const day = parse(localDate, 'yyyy-MM-dd', new Date())
+  return getDisabledState(day, startOfDay(new Date())).disabled
+    ? undefined
+    : serveSmsScheduledAt(day)
 }
 
 const SampleCard = ({
@@ -174,14 +212,19 @@ const PollSuccess = ({
 )
 
 // Serve's self-serve poll: topic, who, what, when, then review and pay. Flat
-// client state, nothing persists until review writes the pending_payment row,
-// and reopening starts fresh. Serve has no texting verification gate and no
+// client state; with `savesDrafts` it is saved as a draft from the question
+// step on, and review writes the pending_payment row. Reopening starts fresh
+// unless a draft is handed in. Serve has no texting verification gate and no
 // 10DLC registration, so there is no gate step.
 export const PollFlow = ({
   open,
   onClose,
   onScheduled,
   source = 'outreach_page',
+  savesDrafts = false,
+  resumeDraft = null,
+  duplicateOf = null,
+  onDraftSaved,
 }: PollFlowProps) => {
   const [user] = useUser()
   const positionName = usePositionName()
@@ -338,6 +381,89 @@ export const PollFlow = ({
         ? { kind: 'list', voterFileFilterId: audience.selectedListId }
         : null
 
+  // The step a reopened draft lands on: the one the official was on, or
+  // moving to, when it was saved.
+  const draftStepRef = useRef<PollDraftState['step']>('question')
+  // A draft starts once the official has seen the question step: the
+  // question drafted in the background while they pick an audience is not
+  // their work yet.
+  const [reachedQuestion, setReachedQuestion] = useState(false)
+  useEffect(() => {
+    if (open && stepId === 'question') setReachedQuestion(true)
+  }, [open, stepId])
+  const draftState = (): PollDraftState | null =>
+    reachedQuestion && topic && pollAudience && question.trim().length > 0
+      ? {
+          channel: 'poll',
+          step: draftStepRef.current,
+          topic,
+          tone,
+          drafted,
+          question,
+          ...(imageUrl && { imageUrl }),
+          audience: pollAudience,
+          ...(scheduledAt && {
+            scheduledLocalDate: format(scheduledAt, 'yyyy-MM-dd'),
+          }),
+        }
+      : null
+  // "Write my own" names nothing, so its drafts carry the day they were
+  // started to tell them apart.
+  const draftDayRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!open) draftDayRef.current = null
+  }, [open])
+  const draftName = () => {
+    if (topic !== 'custom') return `${topicName(topic)} poll`
+    draftDayRef.current ??= shortOutreachDate(
+      resumeDraft?.createdAt ?? new Date(),
+    )
+    return `Poll, ${draftDayRef.current}`
+  }
+  const draftPayload = (state: PollDraftState) => ({
+    outreachType: 'poll' as const,
+    name: draftName(),
+    draftState: state,
+    ...(state.audience.kind === 'list' && {
+      voterFileFilterId: state.audience.voterFileFilterId,
+    }),
+    // The history row's date, as a Serve text draft's is.
+    ...(scheduledAt && { plannedSendAt: serveSmsScheduledAt(scheduledAt) }),
+  })
+
+  const autosavesDraft = savesDrafts && !scheduled
+  const autosave = useDraftAutosave({
+    enabled: autosavesDraft,
+    open,
+    initialDraft: resumeDraft,
+    create: () => {
+      const state = draftState()
+      return state
+        ? createFlowDraft(true, draftPayload(state))
+        : Promise.resolve(null)
+    },
+    update: (id) => {
+      const state = draftState()
+      return state
+        ? updateFlowDraft(true, id, draftPayload(state))
+        : Promise.resolve(null)
+    },
+    onCreated: (draft) =>
+      trackEvent(
+        EVENTS.Outreach.Draft.Saved,
+        outreachEventProps({
+          channel: 'text',
+          isServe: true,
+          outreachType: 'poll',
+          campaignName: draft.name ?? draftName(),
+          outreachCampaignId: draft.id,
+        }),
+      ),
+  })
+  const holdsDraft =
+    autosavesDraft &&
+    (autosave.draftId !== null || autosave.saving || draftState() !== null)
+
   const payload: ServePollCreate | null =
     topic && pollAudience && scheduledAt
       ? {
@@ -351,11 +477,23 @@ export const PollFlow = ({
           // rolling it forward the way toISOString() would.
           scheduledLocalDate: format(scheduledAt, 'yyyy-MM-dd'),
           biasOverridden: biasFlagged,
+          ...(autosave.draftId !== null && {
+            sourceDraftOutreachId: autosave.draftId,
+          }),
         }
       : null
 
   const pollCreate = usePollCreate({
-    enabled: stepId === 'review' && open && !scheduled,
+    // Waits on a save in flight, so the row links the draft it was finished
+    // from and payment deletes it.
+    // The create runs once on enable, so it also waits for a payload: a
+    // reopened list draft has none until its list is selected again.
+    enabled:
+      stepId === 'review' &&
+      open &&
+      !scheduled &&
+      !autosave.saving &&
+      payload !== null,
     payload,
   })
   const { created, discard: discardCreate } = pollCreate
@@ -383,7 +521,70 @@ export const PollFlow = ({
     setScheduled(false)
     resetAudience()
     discardCreate()
-  }, [open, resetAudience, resetBiasCheck, discardCreate])
+    const resumed =
+      resumeDraft?.draftState?.channel === 'poll'
+        ? resumeDraft.draftState
+        : null
+    draftStepRef.current = resumed?.step ?? 'question'
+    setReachedQuestion(resumed !== null)
+    if (!resumed && duplicateOf) {
+      setTopic('custom')
+      setQuestion(
+        duplicateOf.question ??
+          pollQuestionFromMessage(
+            duplicateOf.message,
+            senderName,
+            positionName,
+          ),
+      )
+      setImageUrl(duplicateOf.imageUrl)
+      setAudienceKind(duplicateOf.listId === undefined ? 'sample' : 'list')
+      setStepId('audience')
+      return
+    }
+    if (!resumed) return
+    setTopic(resumed.topic)
+    setTone(resumed.tone)
+    setQuestion(resumed.question)
+    setDrafted(resumed.drafted)
+    setImageUrl(resumed.imageUrl)
+    setAudienceKind(resumed.audience.kind)
+    setDate(resumedDate(resumed.scheduledLocalDate))
+    setStepId(resumed.step)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    open,
+    resetAudience,
+    resetBiasCheck,
+    discardCreate,
+    resumeDraft,
+    duplicateOf,
+  ])
+
+  // A reopened list draft selects its list once the lists settle. Declared
+  // after the reset above so the selection lands on top of it.
+  const resumedListSpentRef = useRef(false)
+  const resumedListId =
+    resumeDraft?.draftState?.channel === 'poll' &&
+    resumeDraft.draftState.audience.kind === 'list'
+      ? resumeDraft.draftState.audience.voterFileFilterId
+      : duplicateOf?.listId
+  const { listsFetching, lists, onSelect: selectList } = audience
+  useEffect(() => {
+    if (!open) {
+      resumedListSpentRef.current = false
+      return
+    }
+    if (resumedListSpentRef.current || resumedListId === undefined) return
+    if (listsFetching) return
+    resumedListSpentRef.current = true
+    // A draft whose list is gone asks for another.
+    if (lists.some((list) => list.id === resumedListId)) {
+      selectList(resumedListId)
+    } else {
+      setStepId('audience')
+    }
+  }, [open, resumedListId, listsFetching, lists, selectList])
 
   const stepIndex = STEP_ORDER.indexOf(stepId)
 
@@ -482,7 +683,28 @@ export const PollFlow = ({
     if (now.question !== checked || now.stepId !== 'question') return
     if (settled === 'flagged') return
     setStepId('schedule')
+    draftStepRef.current = 'schedule'
+    void autosave.save()
   }
+
+  const handleScheduleContinue = () => {
+    setStepId('review')
+    draftStepRef.current = 'schedule'
+    void autosave.save()
+  }
+
+  // Exit keeps the draft: it saves what is on screen, then closes. A save
+  // that fails keeps the flow open, saying so above the buttons.
+  const closeFlow = holdsDraft
+    ? async () => {
+        draftStepRef.current =
+          stepId === 'schedule' || stepId === 'review' ? 'schedule' : 'question'
+        if (!(await autosave.save())) return
+        toast(DRAFT_AUTOSAVE_COPY.saved)
+        await Promise.resolve(onDraftSaved?.()).catch(() => undefined)
+        onClose()
+      }
+    : onClose
 
   const questionSource = (): 'ai' | 'ai_edited' | 'own' => {
     const aiText = aiTextRef.current
@@ -579,8 +801,8 @@ export const PollFlow = ({
             : stepId === 'schedule'
               ? {
                   label: 'Continue',
-                  onClick: () => setStepId('review'),
-                  disabled: scheduledAt === null,
+                  onClick: handleScheduleContinue,
+                  disabled: scheduledAt === null || pollAudience === null,
                 }
               : null
 
@@ -593,7 +815,7 @@ export const PollFlow = ({
   return (
     <OutreachFlowShell
       open={open}
-      onClose={onClose}
+      onClose={closeFlow}
       title={scheduled ? 'Done' : STEP_TITLES[stepId]}
       headerBadge={<ChannelBadge type="poll" />}
       channel="poll"
@@ -604,7 +826,8 @@ export const PollFlow = ({
       totalSteps={scheduled ? 0 : STEP_ORDER.length}
       onBack={!scheduled && stepIndex > 0 ? handleBack : undefined}
       cta={cta}
-      dirty={!scheduled && topic !== null}
+      // A saved draft is the opposite of unsaved work: closing loses nothing.
+      dirty={!scheduled && !holdsDraft && topic !== null}
     >
       {scheduled ? (
         <PollSuccess
@@ -757,6 +980,11 @@ export const PollFlow = ({
             onComplete={handleComplete}
           />
         </CheckoutSessionProvider>
+      )}
+      {autosave.failed && !scheduled && (
+        <Alert variant="destructive" className="mt-4">
+          <AlertDescription>{DRAFT_AUTOSAVE_COPY.failed}</AlertDescription>
+        </Alert>
       )}
     </OutreachFlowShell>
   )

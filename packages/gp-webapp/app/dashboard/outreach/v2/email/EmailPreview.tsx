@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Skeleton } from '@styleguide'
 import {
   EmailContentDraftSchema,
   type EmailContentDraft,
@@ -33,6 +34,11 @@ interface EmailPreviewProps {
   content: EmailContentDraft
   // Shown in a strip above the email, where an inbox shows it.
   subject?: string
+  // On a panel already filled with the email's own tint: no frame of its own.
+  bare?: boolean
+  // Hands a failed render to the caller to show, when the caller covers the
+  // top of the preview (the letter's Review draws its subject row over it).
+  onErrorChange?: (error: string | null) => void
 }
 
 // The sent email, rendered by gp-api's template. The last good render stays
@@ -42,12 +48,17 @@ export const EmailPreview = ({
   serve,
   content,
   subject,
+  bare = false,
+  onErrorChange,
 }: EmailPreviewProps) => {
   const [html, setHtml] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [blocked, setBlocked] = useState(false)
   const [height, setHeight] = useState(480)
   const frame = useRef<HTMLIFrameElement>(null)
+  useEffect(() => {
+    onErrorChange?.(error)
+  }, [error, onErrorChange])
   const key = JSON.stringify(content)
   const requested = useRef(0)
   const shown = useRef(0)
@@ -119,16 +130,13 @@ export const EmailPreview = ({
           Fix the errors in your email to update the preview.
         </p>
       )}
-      {error && (
+      {error && !onErrorChange && (
         <p role="alert" className="text-xs text-destructive">
           {`Preview could not update. ${error}`}
         </p>
       )}
       {html === null ? (
-        !error &&
-        !blocked && (
-          <div className="h-48 animate-pulse rounded-lg border border-border bg-muted" />
-        )
+        !error && !blocked && <Skeleton className="h-48 w-full" />
       ) : (
         <iframe
           ref={frame}
@@ -137,7 +145,11 @@ export const EmailPreview = ({
           sandbox="allow-same-origin"
           onLoad={fit}
           style={{ height }}
-          className="w-full rounded-lg border border-border bg-white"
+          className={
+            bare
+              ? 'block w-full'
+              : 'w-full rounded-lg border border-border bg-background'
+          }
         />
       )}
     </div>

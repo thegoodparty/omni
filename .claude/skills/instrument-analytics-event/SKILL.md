@@ -245,31 +245,25 @@ Naming and governance are adopted from the Analytics Event Tracking Guide (produ
 
 ## The analytics guard
 
-A hook runs `governance_guard.py` after every edit to code that sends events or to a
-webapp `page.tsx`, and the **Analytics guard** CI check runs it on every PR. It blocks two
-things and warns on the rest:
+The local hook runs `scripts/analytics-governance/governance-guard.ts` after edits to event code or a webapp `page.tsx`. The required **Analytics Intent** check runs it on every PR, from `main`'s copy.
+
+**Record intent for each changed event.** Ask the human who requested the change what it does and why, including additions and property changes. Write their reason in a new dated YAML file in `docs/analytics-intents/` in the same PR. Use `added` or `changed` for additions or ordinary edits. For a rename, link the old event to the new one with `successor:` and record why the new event is added. Never invent intent. See `docs/analytics-intents/README.md` for the filename and fields.
 
 - **An OKR event loses a call site.** The events an OKR counts are the watched legs in
   `packages/runbooks/scripts/python/instrumentation_data/sem/` (a committed copy of the
   semantic layer). Removing, moving to a new file, or unmounting any one of their call
   sites blocks, even if the event still fires elsewhere, because each call site can be a
   separate activity inside the metric. Ask the human what is happening to the activity,
-  then add one `intents:` row per metric to `monitored_events.yaml` in the same change:
-  `retire_activity`, `successor` (+ `successor:`), `relocated` (+ `route:`), or
-  `not_a_change`, always with a reason. Never write a row without the human's reason.
-  When the event still fires elsewhere, the suggested row carries
-  `intent: <relocated|not_a_change|successor|retire_activity>`: that placeholder, a
-  `"<why>"` reason and a `YYYY-MM-DD` date are all refused until replaced with real values.
-  **A refactor that moved the call into another file** (a hook, a shared component) is one
-  row, no `metric:`: `- {event: "<name>", intent: moved, to: "<file>", reason: "<why>", date: "YYYY-MM-DD"}`.
-  The guard's comment pre-fills `to:` when exactly one file gained a call site. It refuses
-  the row unless `to:` gained a call site in this change and something imports it. Use it
-  only when the moved call is the same activity; if the move changed what the user does
-  to fire it, ask the human and write per-metric rows instead.
+  then name the affected metric with `metric:` or affected metrics with `metrics:` in the new intent file.
+  Use `retire_activity`, `successor` (+ `successor:`), `relocated` (+ `route:`), or
+  `not_a_change`, always with the human's reason. A move that keeps the same activity
+  uses `moved` with `to:` and no metric. The guard checks that the destination gained
+  a call site and is used. If the move changed what the user does to fire the event,
+  record the affected metrics instead.
 - **An event's last call site is removed but its `EVENTS` key stays.** Delete the key
-  and follow "When a change removes an event" below. If the event in fact still fires in
-  a way the guard cannot see, add `- {event: "<name>", intent: not_a_change, reason: "<why>", date: "YYYY-MM-DD"}`
-  (no `metric:`) to `intents:` instead; triage reviews it as a guard bug.
+  and follow "When a change removes an event" below. If the event still fires in a way
+  the guard cannot see, add a `not_a_change` intent file without a metric and record
+  why; triage reviews it as a guard bug.
 - **An event now fires from a different place** (`surface_moved`, a warning, never a
   block). The change stopped the event firing from an area it used to, for example by
   turning its page into a redirect while another page still imports the component.
@@ -295,18 +289,7 @@ things and warns on the rest:
   (`packages/gp-webapp/e2e-tests/AGENTS.md`, "Assert the events a flow fires"). If no
   spec reaches the flow, say so in the PR body. Backend events are exempt: the E2E helper
   only sees browser `trackEvent` calls.
-- **A new choice is not recorded** (`choice_not_recorded`, a warning only, CI only). A
-  model judges each changed webapp file that adds something choice-shaped (a picker,
-  `onSelect`, an options list): is it a choice that changes what the product produces, and
-  does the chosen value reach a property on a fired event, frontend `trackEvent` or gp-api
-  `analytics.track`? Sort, filter, tabs and view toggles are not choices. Put the value on
-  the flow's Created/Completed event, as robocall does with `purpose`. The local hook does
-  not run this check; it needs the model key, which only CI has.
-
-Before finishing any change that touches events, run it yourself:
-`cd packages/runbooks/scripts/python && uv run governance_guard.py check --base $(git merge-base origin/main HEAD)`.
-Exit 2 means fix it now; the report says exactly what to add. Exit 1 means the guard
-itself could not run; nothing was checked, and CI will run it on the PR.
+Before finishing, run `npx --no-install tsx scripts/analytics-governance/governance-guard.ts check --base "$(git merge-base origin/main HEAD)"` from the repo root. Add `--head HEAD` to verify committed event changes against the ledger. Exit 2 means the report lists a blocking finding. Exit 1 means the guard could not run. CI blocks in either case.
 
 ## When a change removes an event
 

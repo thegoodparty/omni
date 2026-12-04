@@ -788,7 +788,7 @@ record.
 - **Proposal:** keep these prompts; they're how the product asks for an
   upgrade or missing details. Bring them onto one look: either the
   styleguide `Dialog` and `Drawer` as they ship, or one prompt component
-  proposed in #tmp-design-agent. Don't remove any of them as part of this.
+  proposed in #design-system-changes. Don't remove any of them as part of this.
 - **Status:** open · ClickUp: —
 
 ### G-74 Reference screens break the rules they're cited for
@@ -979,7 +979,7 @@ record.
   `EmptyState` 16px, `DialogTitle` 18px, `AlertDialogTitle` and
   `DrawerTitle` 20px, the flow step title (24px) is nowhere in the
   styleguide. The rulebook's scale by role (§8) needs tokens or a `Heading`
-  component behind it; propose it in #tmp-design-agent.
+  component behind it; propose it in #design-system-changes.
 - **Status:** open · ClickUp: —
 
 ### G-67 File drop zones are built five ways
@@ -2529,8 +2529,10 @@ A list of proposals, not rules. Before proposing a component (section 7 of
 its entry; if it was rejected, don't propose it again. A new proposal gets the
 next free C-ID and status `proposed`.
 
-- **Status:** `proposed` until the team decides in #tmp-design-agent, then
-  `approved`, `rejected: <why, in one line>` or `exception until <date>`.
+- **Status:** `proposed` until the designer decides in the same PR
+  (`product-design.md` §7), then `approved by <name> <date>`,
+  `rejected: <why, in one line>` or `exception until <date>`. An objection in
+  #design-system-changes changes it in a fast-follow PR.
 - **Exception:** a one-time allowance with an end date. Every open exception
   is tracked to zero.
 - **Approved:** once the component ships in the styleguide, set the status
@@ -3009,7 +3011,7 @@ next free C-ID and status `proposed`.
 - **Replaces today:** gp-admin's Radix-themes `PhoneMessagePreview`.
 - **Exists in DS?** No.
 - **Priority:** medium · **Status:** proposed; implementation approved by
-  Tomer for ENG-11639, team decision pending in #tmp-design-agent ·
+  Tomer for ENG-11639, designer decision pending ·
   ClickUp: ENG-11641
 - **Owner:** developers (design reviews the component PR)
 
@@ -3032,8 +3034,7 @@ next free C-ID and status `proposed`.
   `dashboard/outreach/v2/email/EmailWriteStep.tsx:430`. Each moves when its
   screen is next touched; the email editor uses it first.
 - **Exists in DS?** Partly (`ghost` exists only in `tertiary-dark`).
-- **Priority:** medium · **Status:** approved by Eugene 2026-11-25; Bryan and
-  Olly to confirm in #tmp-design-agent · ClickUp: —
+- **Priority:** medium · **Status:** approved by Eugene 2026-11-25 · ClickUp: —
 - **Owner:** design
 
 ### C-44 Button ghost in muted text
@@ -3054,8 +3055,7 @@ next free C-ID and status `proposed`.
   `dashboard/door-knocking/native/createFlow/TalkingPointsStep.tsx:177`. Each
   moves when its screen is next touched; the email editor uses it first.
 - **Exists in DS?** Partly (`ghost` exists only in `tertiary-dark`).
-- **Priority:** medium · **Status:** approved by Eugene 2026-12-01; Bryan and
-  Olly to confirm in #tmp-design-agent · ClickUp: —
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-01 · ClickUp: —
 - **Owner:** design
 
 ### C-45 HeightTransition
@@ -3089,8 +3089,140 @@ next free C-ID and status `proposed`.
     place moves when its screen is next touched.
 - **Exists in DS?** No: Collapsible and Accordion animate only their own open
   and close.
-- **Priority:** medium · **Status:** approved by Eugene 2026-12-01; Bryan and
-  Olly to confirm in #tmp-design-agent · ClickUp: —
+- **Priority:** medium · **Status:** approved by Eugene 2026-12-01 · ClickUp: —
+- **Owner:** design
+
+### C-46 Textarea and TokenField text styles
+
+- **Solves:** text typed in place on what it edits (the email letter
+  editor's headline, message, subject and signature) sized through
+  `className` on a seamless field.
+- **Job:** `textStyle` on `Textarea` and `TokenField` sets that text's own
+  size, line height and weight at every width (the page decides wide or
+  narrow, not the viewport) and drops the field's fill so the surface shows:
+  `headingLarge` 24/32 semibold, `heading` 20/28 semibold, `body` 16/26,
+  `bodyStrong` 16/24 semibold, `small` 14/20, `smallStrong` 14/24 semibold.
+- **Replaces today:** the letter editor's `font-semibold` wrappers and the
+  prototype's `!text-2xl leading-8` overrides
+  (`dashboard/outreach/v2/email/EmailLetterWriteStep.tsx`).
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
+
+### C-47 RadioGroupItem swatch
+
+- **Solves:** a color picked from swatches, drawn as radios restyled
+  through `className` or as filter pills.
+- **Job:** `RadioGroupItem` `variant="swatch"` with the color as `swatch`:
+  a 24px dot in a 44px target, checked as a 2px primary ring with a white
+  gap, focus as the radio's own ring. The name goes in `aria-label`.
+- **Replaces today:** the letter editor's color popover
+  (`dashboard/outreach/v2/email/EmailLetterWriteStep.tsx`), which used
+  `FilterPill`s with a dot inside.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
+
+### C-48 IconButton ghost in muted text
+
+- **Solves:** the mic beside Improve with AI in `tertiary-dark` while the
+  tools next to it are muted (C-44).
+- **Job:** `IconButton` variant `ghostMuted`, the icon twin of `Button`
+  `ghostMuted`.
+- **Replaces today:** the `ghost` mics beside muted tools, such as
+  `dashboard/outreach/v2/email/EmailWriteStep.tsx:665` and
+  `dashboard/outreach/v2/sms/SmsComposeStep.tsx:691`; the letter editor uses
+  it first, and each other one moves when its screen is next touched.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
+
+### C-49 Button inline size
+
+- **Solves:** link buttons sized with `className="h-auto px-1"` (Undo, the
+  Review summary's value links, Change).
+- **Job:** `Button` `size="inline"`: small text, no fixed height and a 4px
+  inset, so a link at the end of a row ends on the same edge as a plain
+  value beside it.
+- **Replaces today:** `className="h-auto px-1"` in
+  `dashboard/outreach/v2/email/EmailReviewStep.tsx` (the original layouts'
+  Change link); the letter's Review and editor use it first.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
+
+### C-50 Skeleton shimmer
+
+- **Solves:** an AI draft whose skeleton lines only pulse faintly, so it
+  reads as stuck rather than being written.
+- **Job:** `Skeleton` `variant="shimmer"`: a light band sweeps across the
+  gray shape, the same motion and keyframes as `.text-shimmer`, for content
+  AI is writing now. The default pulse stays for content being fetched. No
+  motion with reduced motion.
+- **Replaces today:** nothing; the letter editor's drafting lines use it
+  first.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
+
+### C-51 PhoneFrame
+
+- **Solves:** an email (or any screen) shown "on a phone" with no phone
+  around it, while the only phone in the styleguide is welded to the
+  messages app inside `PhoneMessagePreview`.
+- **Job:** `PhoneFrame`: the prototype's light schematic phone (thin outline,
+  status bar, 375 by 812), its content scrolling inside the screen, with
+  optional `header` and `footer` slots pinned around it. The screen is muted
+  grey by default, so white content stays a separate layer from the frame on
+  a white page; a caller's tint (the email's) replaces it.
+- **Replaces today:** the letter editor's Phone tab, which showed the email
+  at 375px with no frame. A later candidate: `PhoneMessagePreview` could draw
+  its messages app inside it (its contact bar as `header`, the composer as
+  `footer`), so the product has one phone; left as it is for now, since that
+  changes the text preview's look.
+- **Exists in DS?** Added with the letter editor, for the team to confirm.
+- **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
+
+### C-52 Pressable surface
+
+- **Solves:** the photo letter editor makes the email's photo, button and
+  signature image open their edit dialog on a click, with a hand-built
+  `div role="button"` (`PartButton`), since Button and IconButton bring their
+  own shape and padding.
+- **Job:** a bare press target around any content: keyboard focus, the focus
+  ring, Enter and Space, no look of its own.
+- **Replaces today:** `outreach/v2/email/EmailLetterWriteStep.tsx` `PartButton`.
+- **Exists in DS?** No.
+- **Priority:** low · **Status:** exception until 2027-03-01 (Eugene,
+  2026-12-03): keep `PartButton` as is until then · ClickUp: —
+- **Owner:** design
+
+### C-53 Field that shows its border on hover
+
+- **Solves:** the photo letter's headline and texts are edited on the email
+  itself: no border on desktop until hover, a border on a phone. The frame is
+  drawn by hand around a seamless field (`InlineEdit`).
+- **Job:** a Textarea and TokenField variant that sits on a surface and shows
+  its border only on hover and focus (always on a phone).
+- **Replaces today:** `outreach/v2/email/EmailLetterWriteStep.tsx` `InlineEdit`.
+- **Exists in DS?** No.
+- **Priority:** low · **Status:** exception until 2027-03-01 (Eugene,
+  2026-12-03): keep `InlineEdit` as is until then · ClickUp: —
+- **Owner:** design
+
+### C-54 One-line TokenField
+
+- **Solves:** the photo letter's messages start one line tall and grow as
+  they are typed, so TokenField's 64px minimum is shrunk by hand
+  (`className="min-h-7"`).
+- **Job:** a TokenField (and Textarea) minimum of one line, through `rows` or
+  its `textStyle`.
+- **Replaces today:** `outreach/v2/email/EmailLetterWriteStep.tsx`, the
+  message fields.
+- **Exists in DS?** No.
+- **Priority:** low · **Status:** exception until 2027-03-01 (Eugene,
+  2026-12-03): keep `min-h-7` until then · ClickUp: —
 - **Owner:** design
 
 ## Existing DS components to adopt

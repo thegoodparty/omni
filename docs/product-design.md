@@ -428,26 +428,30 @@ Stop at the first that fits:
    styleguide components themselves; in a `ux-review-options` canvas, the
    styleguide is `.claude/skills/ux-review-options/assets/gp-ui.css`.
 3. **Propose a new component or variant,** only if it replaces hand-rolled or
-   modified UI in two or more places, or two or more flows need it. Until
-   the team approves it, build from the closest fit.
+   modified UI in two or more places, or two or more flows need it. The
+   designer decides it as below.
 
 If none fits yet, build from the closest one and list the gap. Never a
 stand-in of your own: no new components, no hand-rolled UI, no restyled
 components. CI counts restyled components (`check:design-system` in
 gp-webapp) and fails when the count rises. Only two things raise its
 baseline, in the same PR: copying a restyled solution under step 1, with a
-note naming the screen copied, or an exception the team granted, with a note
+note naming the screen copied, or an exception recorded in Part 4, with a note
 giving its end date.
 
-**Every component proposal, new or extending one, comes first in the design
-or PR description, and its link goes to #tmp-design-agent in Slack.** A PR
-that changes styleguide components or tokens, or
-`docs/product-design-gaps.md`, is posted there automatically when it opens or
-is marked ready (`.github/workflows/design-system-proposal.yml`); a proposal
-that isn't a PR yet, such as a design, its author posts. Bryan, Olly and Eugene
-decide there, in the thread: use an existing component, add the new one, or
-allow a one-time exception with an end date. Nothing in it is built until
-they decide. Record the decision in the proposal's Part 4 entry. First check Part 4 (Components) of `product-design-gaps.md`, a list
+**The designer decides each proposal where the work happens, and the team
+hears about it; nothing waits for a vote.** The designer (or whoever runs the
+design check on the branch or PR) picks: use an existing component, add the
+new one, or allow a one-time exception with an end date. The decision goes
+into the proposal's Part 4 entry in the same PR, as `approved by <name>
+<date>`, `rejected: <why>` or `exception until <date>`. A PR that changes
+styleguide components or tokens posts itself to #design-system-changes in
+Slack when it opens or is marked ready
+(`.github/workflows/design-system-proposal.yml`), so the team reuses what is
+new; exceptions and statuses stay in Part 4 and post nothing. That post is a notice, not a
+vote: silence keeps the decision, and an objection in the thread becomes a
+fast-follow PR that changes or removes the component and updates its Part 4
+status. First check Part 4 (Components) of `product-design-gaps.md`, a list
 of proposals, not rules, and read nothing else in that file. If the component
 is already there, add your places to its entry. If it was rejected, don't
 propose it. Otherwise add it there as a new entry with status `proposed`. The

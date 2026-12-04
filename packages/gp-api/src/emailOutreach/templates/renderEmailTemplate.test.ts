@@ -71,10 +71,18 @@ describe('renderEmailTemplate', () => {
       '@media only screen and (max-width:620px){.em-pad{padding-left:20px !important;padding-right:20px !important}.em-page{padding-left:0 !important;padding-right:0 !important}}',
     )
     expect(html).toMatch(
-      /<td[^>]*class="em-(bg|card) em-page"[^>]*padding:24px 12px/,
+      layout === 'photo_letter'
+        ? /<td[^>]*class="em-bg em-page-letter"[^>]*padding:24px 12px/
+        : /<td[^>]*class="em-(bg|card) em-page"[^>]*padding:24px 12px/,
     )
+    if (layout === 'photo_letter')
+      expect(html).toContain(
+        '@media only screen and (max-width:620px){.em-page-letter{padding-left:24px !important;padding-right:24px !important}}',
+      )
     expect(html).toMatch(
-      /<td[^>]*class="em-card em-pad"[^>]*padding:24px 32px 32px/,
+      layout === 'photo_letter'
+        ? /<td[^>]*class="em-bg em-pad"[^>]*padding:48px 48px 8px/
+        : /<td[^>]*class="em-card em-pad"[^>]*padding:24px 32px 32px/,
     )
     expect(html).not.toMatch(/class="[^"]*em-pad[^"]*"[^>]*height="1"/)
   })
@@ -246,6 +254,16 @@ describe('renderEmailTemplate', () => {
     const example = EMAIL_CONTENT_EXAMPLES.photo_letter.win
     const colors = EMAIL_THEMES.teal.colors
 
+    it('rounds the card and puts the footer on the tint, with no divider', async () => {
+      const { html } = await renderEmailTemplate(example, WIN)
+      expect(html).toContain('margin:0 auto;border-radius:16px')
+      expect(html).not.toContain('class="em-divider"')
+      const card = html.indexOf('class="em-card"')
+      const footer = html.indexOf('class="em-bg em-pad"')
+      expect(footer).toBeGreaterThan(card)
+      expect(html.slice(footer)).toContain('Paid for by Wells for Mayor')
+    })
+
     it('renders the fixed letter', async () => {
       expect(await renderEmailTemplate(example, WIN)).toMatchSnapshot()
       expect(
@@ -273,6 +291,23 @@ describe('renderEmailTemplate', () => {
       expect(order).not.toContain(-1)
       expect(order).toEqual([...order].sort((a, b) => a - b))
       expect(html).toMatch(new RegExp(`<body[^>]*bgcolor="${colors.bg}"`))
+    })
+
+    it('links each photo to the button, and leaves it bare with no button', async () => {
+      const button = example.blocks.find((block) => block.type === 'button')
+      if (button?.type !== 'button') throw new Error('example has no button')
+      const { html } = await renderEmailTemplate(example, WIN)
+      const linked = html.match(
+        /<a [^>]*href="([^"]+)"[^>]*>\s*<img[^>]*email-samples\/street\.jpg/,
+      )
+      expect(linked?.[1]).toBe(button.url)
+
+      const noButton = {
+        ...example,
+        blocks: example.blocks.filter((block) => block.type !== 'button'),
+      }
+      const bare = (await renderEmailTemplate(noButton, WIN)).html
+      expect(bare).not.toMatch(/<a [^>]*>\s*<img[^>]*street\.jpg/)
     })
 
     it('drops an empty name with the space before it', async () => {
@@ -392,7 +427,7 @@ describe('renderEmailTemplate', () => {
         WIN,
       )
       expect(html).toMatch(
-        /<img alt="Dana Ortiz’s signature"[^>]*height="48"[^>]*src="https:\/\/cdn.example.com\/signature.png"/,
+        /<img alt="Dana Ortiz’s signature"[^>]*height="64"[^>]*src="https:\/\/cdn.example.com\/signature.png"/,
       )
       expect(html.indexOf('signature.png')).toBeLessThan(
         html.indexOf('Dana Ortiz<'),

@@ -1,11 +1,16 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi, type TestContext } from 'vitest'
 import axios from 'axios'
+import { APICallError, LoadAPIKeyError } from 'ai'
 import { DEFAULT_DIMENSIONS } from './grade'
 import {
   definePairwiseAgentEvalSuite,
   MAX_RECHECKS,
   type PairwiseVitest,
 } from './pairwise'
+import { forgetStop } from './stop'
 import type { Annotate } from './annotation'
 import type { SuiteVerdict } from './stats'
 
@@ -42,7 +47,12 @@ const definition = {
 const collect = (
   env: NodeJS.ProcessEnv,
   cases: { id: string; input: object }[] = definition.cases,
+  { keepStop = false } = {},
 ) => {
+  // Each test is one invocation: a stop one test recorded must not leak into the
+  // next, or every later suite would skip itself. A test that wants the second
+  // suite of one invocation keeps it.
+  if (!keepStop) forgetStop()
   const tests: { id: string; run: (context: TestContext) => Promise<void> }[] =
     []
   const meta: {
@@ -50,6 +60,7 @@ const collect = (
     pairwiseNotJudged?: { message: string }
     pairwiseArms?: { base: string[]; candidate: string[] }
     pairwiseVoid?: boolean
+    pairwiseStopped?: { type: string; message: string }
   } = {}
   const hooks: { before?: () => Promise<void>; after?: () => Promise<void> } =
     {}
@@ -75,6 +86,7 @@ const collect = (
     'JUDGE_REQUIRE_PAIRWISE',
     'JUDGE_MODEL',
     'CLERK_SECRET_KEY',
+    'JUDGE_STOP_FILE',
   ])
     vi.stubEnv(key, env[key])
   definePairwiseAgentEvalSuite('example', { ...definition, cases })
@@ -411,8 +423,9 @@ const fakeArms = ({
 
 const runSuite = async (
   cases: { id: string; input: object }[] = [{ id: 'first', input: {} }],
+  overrides: NodeJS.ProcessEnv = {},
 ) => {
-  const { hooks, tests, meta } = collect(env, cases)
+  const { hooks, tests, meta } = collect({ ...env, ...overrides }, cases)
   await hooks.before?.()
   const context = { annotate: vi.fn<Annotate>() } as unknown as TestContext
   await Promise.allSettled(tests.map(({ run }) => run(context)))
@@ -568,6 +581,280 @@ describe('the re-check', () => {
       expect(verdict.possible).toHaveLength(1)
       expect(verdict.judged).toBe(3)
       expect(verdict.notJudged).toBe(0)
+    } finally {
+      arms.restore()
+    }
+  })
+})
+
+// A grader whose every call fails the way a refused credential does: the AI
+// SDK's own error, with no provider message carried through.
+const refused = () =>
+  generateObject.mockRejectedValue(
+    new LoadAPIKeyError({ message: 'ANTHROPIC_API_KEY is not set' }),
+  )
+
+describe('a run that stops at a configuration failure', () => {
+  it("is CAN'T JUDGE, and re-checks nothing, when the grader refuses credentials", async () => {
+    const arms = fakeArms({ winner: () => 'base' })
+    refused()
+    try {
+      const cases = [
+        { id: 'first', input: {} },
+        { id: 'second', input: {} },
+      ]
+      const { after, verdict, meta } = await runSuite(cases)
+      expect(after).toContain("example: CAN'T JUDGE")
+      expect(after).toContain('the grader could not load its provider API key')
+      expect(verdict.label).toBe("CAN'T JUDGE")
+      expect(verdict.judged).toBe(0)
+      expect(verdict.stopped).toMatchObject({
+        side: 'grader',
+        caseId: expect.stringMatching(/^(first|second)$/),
+        reason: 'the grader could not load its provider API key',
+      })
+      expect(meta.pairwiseStopped).toMatchObject({ type: 'pairwise-stopped' })
+      // A re-check would spend twice on the same refusal, and a stopped run's
+      // readings decide nothing anyway.
+      expect(verdict.cases.every(({ recheck }) => recheck === undefined)).toBe(
+        true,
+      )
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it('stops on a provider refusal that arrives through the real generateObject', async () => {
+    const arms = fakeArms({ winner: () => 'base' })
+    // The model layer itself refuses, the way an unmapped or revoked key does.
+    // `generateObject` does not retry a 401 (only a retryable provider error is
+    // retried), so the refusal reaches the judge as the SDK's own error.
+    generateObject.mockRejectedValue(
+      new APICallError({
+        message: 'invalid x-api-key: sk-ant-should-not-be-printed',
+        url: 'https://api.anthropic.test/v1/messages',
+        requestBodyValues: { messages: 'the case input' },
+        statusCode: 401,
+        isRetryable: false,
+      }),
+    )
+    try {
+      const { after, verdict } = await runSuite([
+        { id: 'first', input: {} },
+        { id: 'second', input: {} },
+      ])
+      expect(after).toContain("example: CAN'T JUDGE")
+      expect(verdict.stopped?.side).toBe('grader')
+      expect(verdict.stopped?.reason).toBe(
+        "the grader's provider refused its credentials (401)",
+      )
+      expect(after).not.toContain('sk-ant-should-not-be-printed')
+      expect(after).not.toContain('the case input')
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it('names the record store, not the credential, in the failure it surfaces', async () => {
+    const arms = fakeArms({ winner: () => 'base' })
+    generateObject.mockRejectedValue(
+      new APICallError({
+        message: 'invalid x-api-key: sk-ant-secret-value',
+        url: 'https://api.anthropic.test/v1/messages',
+        requestBodyValues: { model: 'x', messages: 'case input here' },
+        statusCode: 401,
+        isRetryable: false,
+      }),
+    )
+    try {
+      const { after, verdict } = await runSuite()
+      expect(after).not.toContain('sk-ant-secret-value')
+      expect(after).not.toContain('case input here')
+      expect(after).not.toContain('api.anthropic.test')
+      expect(verdict.stopped?.reason).toBe(
+        "the grader's provider refused its credentials (401)",
+      )
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it("is CAN'T JUDGE when a case judged no pair, and starts no later case", async () => {
+    const arms = fakeArms({ failed: () => true, winner: () => 'base' })
+    try {
+      const cases = [
+        { id: 'first', input: {} },
+        { id: 'second', input: {} },
+      ]
+      const { after, verdict } = await runSuite(cases)
+      expect(after).toContain("example: CAN'T JUDGE")
+      expect(verdict.stopped).toMatchObject({
+        side: 'suite',
+        caseId: 'first',
+        reason: 'no pair could be judged for this case',
+      })
+      // No grading call: there was no pair to grade.
+      expect(generateObject).not.toHaveBeenCalled()
+      // Both cases had already dispatched their arms when the first one finished
+      // with nothing to judge, so both are reported and neither is graded.
+      expect(verdict.cases.map(({ caseId }) => caseId)).toEqual([
+        'first',
+        'second',
+      ])
+      expect(verdict.cases.every(({ judged }) => judged === 0)).toBe(true)
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it('records the stop so the next file of the same invocation starts nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'judge-stop-'))
+    try {
+      const stopFile = join(dir, 'stop.json')
+      const arms = fakeArms({ winner: () => 'base' })
+      refused()
+      const first = await runSuite([{ id: 'first', input: {} }], {
+        JUDGE_STOP_FILE: stopFile,
+      })
+      expect(first.after).toContain("CAN'T JUDGE")
+      expect(JSON.parse(readFileSync(stopFile, 'utf8'))).toMatchObject({
+        side: 'grader',
+      })
+      arms.restore()
+
+      const next = fakeArms({ winner: () => 'base' })
+      try {
+        vi.clearAllMocks()
+        const { hooks, tests, meta } = collect(
+          { ...env, JUDGE_STOP_FILE: stopFile },
+          [{ id: 'later', input: {} }],
+        )
+        // The inherited stop is a real failure in this file, not a skip: its
+        // exit code has to speak for the shard that ran it.
+        await expect(hooks.before?.()).rejects.toThrow("CAN'T JUDGE")
+        const context = {
+          annotate: vi.fn<Annotate>(),
+        } as unknown as TestContext
+        await Promise.allSettled(tests.map(({ run }) => run(context)))
+        await hooks.after?.().catch(() => {})
+        expect(provision).not.toHaveBeenCalled()
+        expect(next.calls()).toBe(0)
+        expect(JSON.parse(String(meta.pairwiseVerdict?.message))).toMatchObject(
+          { label: "CAN'T JUDGE", stopped: { side: 'grader' } },
+        )
+        expect(meta.pairwiseStopped).toMatchObject({ type: 'pairwise-stopped' })
+      } finally {
+        next.restore()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps grading the rest of the suite when a case renders WORSE', async () => {
+    const arms = fakeArms({ winner: () => 'base' })
+    try {
+      const cases = [
+        { id: 'first', input: {} },
+        { id: 'second', input: {} },
+      ]
+      const { verdict, after } = await runSuite(cases)
+      // A regression is a real finding: every case runs and every flagged case
+      // is re-checked before the ordinary gate decides.
+      expect(verdict.label).toBe('WORSE')
+      expect(verdict.stopped).toBeUndefined()
+      expect(verdict.cases).toHaveLength(2)
+      expect(after).toBe('example: WORSE')
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it("keeps grading the rest of the suite when a case is a CAN'T SAY", async () => {
+    // One attempt fails on each arm, so every case loses a pair and still has
+    // two to judge: thin, not a configuration failure.
+    const arms = fakeArms({ failed: (run) => run === 1, winner: () => 'none' })
+    try {
+      const cases = [
+        { id: 'first', input: {} },
+        { id: 'second', input: {} },
+      ]
+      const { verdict } = await runSuite(cases)
+      expect(verdict.stopped).toBeUndefined()
+      expect(verdict.cases).toHaveLength(2)
+      expect(verdict.label).toBe('NO DIFFERENCE FOUND')
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it('does not stop on a retryable provider error while the case still judged pairs', async () => {
+    const arms = fakeArms({ winner: () => 'none' })
+    // One grading call in the whole run fails with the moment's error; the rest
+    // answer. A case with two judged pairs is still judgeable, so nothing stops.
+    let calls = 0
+    generateObject.mockImplementation(async () => {
+      calls += 1
+      if (calls === 2)
+        throw new APICallError({
+          message: 'Overloaded',
+          url: 'https://api.anthropic.test/v1/messages',
+          requestBodyValues: {},
+          statusCode: 529,
+          isRetryable: true,
+        })
+      return {
+        object: {
+          reasoning: 'r',
+          changes: Object.keys(DEFAULT_DIMENSIONS).map((criterion) => ({
+            criterion,
+            better: 'none',
+            evidence: 'nothing material differs',
+          })),
+        },
+        usage: { inputTokens: 1, outputTokens: 1 },
+      }
+    })
+    try {
+      const cases = [
+        { id: 'first', input: {} },
+        { id: 'second', input: {} },
+      ]
+      const { verdict } = await runSuite(cases)
+      expect(verdict.stopped).toBeUndefined()
+      expect(verdict.cases).toHaveLength(2)
+      expect(verdict.label).toBe('NO DIFFERENCE FOUND')
+      expect(verdict.notJudged).toBe(1)
+    } finally {
+      arms.restore()
+    }
+  })
+
+  it('registers the next suite of the same invocation without starting anything', async () => {
+    const arms = fakeArms({ winner: () => 'base' })
+    refused()
+    try {
+      await runSuite([{ id: 'first', input: {} }])
+      arms.restore()
+      // The refusal is one process fact, not one suite's: the second suite of
+      // the same invocation begins with the reason already recorded.
+      vi.clearAllMocks()
+      const next = fakeArms({ winner: () => 'base' })
+      try {
+        // No stop file: this is the in-process guard, for a worker running more
+        // than one suite file.
+        const { hooks, tests } = collect(env, [{ id: 'later', input: {} }], {
+          keepStop: true,
+        })
+        // The hook fails, which is what makes the suite's exit code speak for
+        // the invocation, and it spends nothing.
+        await expect(hooks.before?.()).rejects.toThrow("CAN'T JUDGE")
+        expect(tests.map(({ id }) => id)).toEqual(['later'])
+        expect(provision).not.toHaveBeenCalled()
+        expect(next.calls()).toBe(0)
+      } finally {
+        next.restore()
+      }
     } finally {
       arms.restore()
     }

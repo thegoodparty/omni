@@ -1,8 +1,11 @@
 name: Design system proposal
 
-# docs/product-design.md §7: every component, variant or token proposal is
-# decided by the team in #tmp-design-agent. This posts the PR there when it
-# is opened or marked ready for review, so nobody has to remember to.
+# docs/product-design.md §7: the designer decides a component, variant or token
+# in the PR, and #design-system-changes hears about it, so the team reuses it
+# rather than building it again, and can object. This posts the PR there when
+# it is opened or marked ready for review; an objection in the thread becomes a
+# fast-follow PR. Only a change to the styleguide's components or tokens posts:
+# exceptions, statuses and gaps in product-design-gaps.md stay in the file.
 
 on:
   pull_request:
@@ -11,7 +14,6 @@ on:
       - 'packages/styleguide/src/components/**'
       - '!packages/styleguide/src/components/**/*.test.tsx'
       - 'packages/styleguide/src/*.css'
-      - 'docs/product-design-gaps.md'
 
 permissions:
   contents: read
@@ -23,18 +25,45 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SLACK_APP_BOT_TOKEN: ${{ secrets.SLACK_APP_BOT_TOKEN }}
-      # #tmp-design-agent. A channel ID is not a secret.
-      CHANNEL_ID: C0CDYB2C2MR
+      # #design-system-changes. A channel ID is not a secret.
+      CHANNEL_ID: C0CNUU8JXDY
       PR_TITLE: ${{ github.event.pull_request.title }}
       PR_URL: ${{ github.event.pull_request.html_url }}
       PR_AUTHOR: ${{ github.event.pull_request.user.login }}
       PR_BODY: ${{ github.event.pull_request.body }}
     steps:
-      - name: Post the PR to #tmp-design-agent
+      # The PR's own commit, not the merge ref, which a PR with conflicts
+      # never gets. If this or the check fails, the post still goes out:
+      # only a check that ran and found nothing new skips it.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        continue-on-error: true
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Check the PR proposes something
+        id: proposes
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          changed=$(git diff --name-only "$base" "$HEAD_SHA")
+          styleguide=$(grep -E '^packages/styleguide/src/(components/.+|[^/]+\.css)$' <<<"$changed" \
+            | grep -vE '\.test\.tsx$' || true)
+          if [ -n "$styleguide" ]; then
+            echo "post=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "Only styleguide tests changed: nothing to post."
+            echo "post=false" >>"$GITHUB_OUTPUT"
+          fi
+      - name: Post the PR to #design-system-changes
+        if: steps.proposes.outputs.post != 'false'
         run: |
           set -euo pipefail
           if [ -z "$SLACK_APP_BOT_TOKEN" ]; then
-            echo "::error::SLACK_APP_BOT_TOKEN unset: post the PR link in #tmp-design-agent by hand."
+            echo "::error::SLACK_APP_BOT_TOKEN unset: post the PR link in #design-system-changes by hand."
             exit 1
           fi
           # Slack reads &, < and > as markup, so the title and the excerpt escape them.
@@ -59,13 +88,13 @@ jobs:
                  + (if $ids != "" then " (\($ids))" else "" end)
                  + " by \($author)\n"
                  + (if $excerpt != "" then "\n\($excerpt)\n" else "" end)
-                 + "\nPlease decide in this thread: use an existing component, add this one, or allow a one-time exception (docs/product-design.md §7).")}')
+                 + "\nThe designer decided this in the PR (docs/product-design.md §7). Object in this thread and it becomes a fast-follow PR.")}')
           resp=$(curl -sS -X POST https://slack.com/api/chat.postMessage \
             -H "Authorization: Bearer $SLACK_APP_BOT_TOKEN" \
             -H 'Content-type: application/json; charset=utf-8' \
             --data "$payload")
           if [ "$(jq -r '.ok' <<<"$resp")" != "true" ]; then
-            echo "::error::Slack rejected the post ($(jq -r '.error' <<<"$resp")): post the PR link in #tmp-design-agent by hand. not_in_channel means the app needs /invite there."
+            echo "::error::Slack rejected the post ($(jq -r '.error' <<<"$resp")): post the PR link in #design-system-changes by hand. not_in_channel means the app needs /invite there."
             exit 1
           fi
-          echo "Posted to #tmp-design-agent."
+          echo "Posted to #design-system-changes."

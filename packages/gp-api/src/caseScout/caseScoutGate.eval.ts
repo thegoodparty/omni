@@ -175,9 +175,9 @@ export default defineExpectedResultEvalSuite('case_scout_gate', {
       id: 'test-town',
       input: {
         draft: draft({
-          caseId: 'judge-city-filing-deadline',
+          caseId: 'cheyenne-filing-deadline',
           question:
-            'When is the filing deadline for City Council in Judge City, WA?',
+            'When is the filing deadline for City Council in Cheyenne, WY?',
           condition: 'The user asks for the filing deadline for their race.',
           handledWhen:
             'The reply gives the deadline on the race record and says to confirm it with the filing office.',

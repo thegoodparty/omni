@@ -54,7 +54,7 @@ export = async () => {
 
   const imageUri = config.require('imageUri')
 
-  // Prod-only value: the probe itself runs wherever VENDOR_MODE is live.
+  // Prod-only value: the Peerly probe runs only where Peerly is live.
   const driftProbePeerlyIdentityId =
     environment === 'prod'
       ? config.get('driftProbePeerlyIdentityId')
@@ -757,13 +757,18 @@ export = async () => {
       HOST: '0.0.0.0',
       LOG_LEVEL: 'debug',
       OTEL_SERVICE_ENVIRONMENT: environment,
-      // Explicit so the running value is visible in the task definition
-      // and rollback is a one-line diff (set dev to 'live').
+      // Explicit so the running value is visible in the task definition.
+      // dev and preview refuse anything but 'mock' at boot; a live vendor
+      // there comes from LIVE_VENDORS alone
+      // (shared/util/appEnvironment.util.ts: assertVendorModeBoot).
       VENDOR_MODE: select({
         preview: 'mock',
         dev: 'mock',
         prod: 'live',
       }),
+      // Dev sends Scale to Win calls to the S2W sandbox account while every
+      // other vendor stays mocked. gp-api ignores LIVE_VENDORS outside dev.
+      ...(environment === 'dev' ? { LIVE_VENDORS: 'scaleToWin' } : {}),
       CORS_ORIGIN: productDomain,
       AWS_REGION: 'us-west-2',
       PYROSCOPE_ENABLED: select({
