@@ -415,6 +415,74 @@ class TestPromptSource:
             assert get_prompt_source("cluster-analysis") == "fallback"
 
 
+def _fetch_failed_error() -> ValueError:
+    """The error a prompt fetch that never lands leaves behind, in the shape
+    `braintrust` 0.17 produces (reproduced against the SDK with a rejected
+    key): a not-found `ValueError` chaining the HTTP error."""
+    server_error = ValueError(
+        "Invalid API key sk******************ro: [401] Invalid API Key "
+        "[request_id=pdx1::abc-1796411496871]"
+    )
+    try:
+        raise ValueError(
+            "Prompt feedback-cluster-analysis (version latest) not found in "
+            "hierarchical-discovery (not found on server or in local cache): "
+            "'Cache key not found: hierarchical-discovery:feedback-cluster-analysis:latest'"
+        ) from server_error
+    except ValueError as error:
+        return error
+
+
+def _strict_refusal_error() -> ValueError:
+    """The error strict mode raises for a placeholder the variables do not
+    cover, in the shape `braintrust` 0.17 produces: raised bare, no cause."""
+    return ValueError("Template rendering failed: Could not find key 'messages'")
+
+
+class LazyPrompt:
+    """A prompt object whose fetch runs on first metadata access, like the
+    SDK's `braintrust.logger.Prompt` (a `LazyValue` around the HTTP call).
+    `load_prompt` returns it without touching the network."""
+
+    def __init__(self, fetch_error=None, build_error=None, rendered="Prompt from Braintrust"):
+        self._fetch_error = fetch_error
+        self._build_error = build_error
+        self._rendered = rendered
+        self.build_calls: list[dict] = []
+
+    @property
+    def slug(self):
+        if self._fetch_error is not None:
+            raise self._fetch_error
+        return "feedback-cluster-analysis"
+
+    def build(self, **kwargs):
+        self.build_calls.append(kwargs)
+        if self._build_error is not None:
+            raise self._build_error
+        return self._rendered
+
+
+def _load_with_prompt(monkeypatch, prompt):
+    """Run `load_prompt_from_braintrust` against an enabled client whose
+    `load_prompt` hands back `prompt` without fetching."""
+    monkeypatch.setenv("BRAINTRUST_API_KEY", "test-key")
+
+    mock_braintrust = MagicMock()
+    mock_braintrust.init_logger.return_value = MagicMock()
+    mock_braintrust.load_prompt.return_value = prompt
+
+    with patch.dict("sys.modules", {"braintrust": mock_braintrust}):
+        BraintrustClient.reset_instance()
+        init_braintrust(project="hierarchical-discovery")
+
+    return load_prompt_from_braintrust(
+        prompt_name="feedback-cluster-analysis",
+        fallback_prompt="fallback: {name}",
+        variables={"name": "World"},
+    )
+
+
 class TestPromptFallbackReason:
     def test_unset_before_load_prompt_is_called(self, no_api_key):
         init_braintrust(project="test")
@@ -474,6 +542,64 @@ class TestPromptFallbackReason:
             load_prompt_from_braintrust(prompt_name="cluster-analysis", fallback_prompt="fallback")
 
             assert get_prompt_fallback_reason("cluster-analysis") == "mismatch"
+
+    # The SDK defers its fetch to `build()`, so a rejected key, a network
+    # failure and a missing slug all raise there -- in the same place a
+    # strict-mode refusal raises. These pin the shape each one really takes.
+
+    def test_unavailable_when_a_rejected_key_surfaces_at_build_time(self, monkeypatch):
+        prompt = LazyPrompt(fetch_error=_fetch_failed_error())
+
+        result = _load_with_prompt(monkeypatch, prompt)
+
+        assert result == "fallback: World"
+        assert get_prompt_fallback_reason("feedback-cluster-analysis") == "unavailable"
+
+    def test_a_failed_fetch_never_reaches_build(self, monkeypatch):
+        prompt = LazyPrompt(fetch_error=_fetch_failed_error())
+
+        _load_with_prompt(monkeypatch, prompt)
+
+        assert prompt.build_calls == []
+
+    def test_unavailable_when_the_slug_does_not_exist(self, monkeypatch):
+        prompt = LazyPrompt(
+            fetch_error=ValueError(
+                "Prompt feedback-cluster-analysis not found in project hierarchical-discovery."
+            )
+        )
+
+        result = _load_with_prompt(monkeypatch, prompt)
+
+        assert result == "fallback: World"
+        assert get_prompt_fallback_reason("feedback-cluster-analysis") == "unavailable"
+
+    def test_unavailable_when_a_deferred_fetch_still_fails_inside_build(self, monkeypatch):
+        # A prompt shape with no metadata to read: the safety net recognizes
+        # the fetch failure by its chained cause, not by its text.
+        class NoMetadataPrompt:
+            def build(self, **kwargs):
+                raise _fetch_failed_error()
+
+        _load_with_prompt(monkeypatch, NoMetadataPrompt())
+
+        assert get_prompt_fallback_reason("feedback-cluster-analysis") == "unavailable"
+
+    def test_mismatch_when_strict_mode_refuses_the_variables(self, monkeypatch):
+        prompt = LazyPrompt(build_error=_strict_refusal_error())
+
+        result = _load_with_prompt(monkeypatch, prompt)
+
+        assert result == "fallback: World"
+        assert get_prompt_fallback_reason("feedback-cluster-analysis") == "mismatch"
+
+    def test_none_when_a_lazy_prompt_fetches_and_renders_hosted(self, monkeypatch):
+        prompt = LazyPrompt(rendered={"messages": [{"role": "system", "content": "hosted"}]})
+
+        result = _load_with_prompt(monkeypatch, prompt)
+
+        assert result == "hosted"
+        assert get_prompt_fallback_reason("feedback-cluster-analysis") is None
 
     def test_none_when_the_prompt_renders_hosted(self, monkeypatch):
         monkeypatch.setenv("BRAINTRUST_API_KEY", "test-key")
