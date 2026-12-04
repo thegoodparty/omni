@@ -60,11 +60,15 @@ describe('<OpponentFreePreview>', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('Nonpartisan · Incumbent')).toBeInTheDocument()
     expect(screen.getByText('Nonpartisan · Challenger')).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', {
-        name: "Join Pro to read Ray Delgado's brief",
-      }),
-    ).toHaveTextContent('Join Pro to read')
+    // Two buttons per row, one per screen size, and CSS shows only one: a
+    // lock on a phone, the worded button from tablet width up.
+    const rayButtons = screen.getAllByRole('button', {
+      name: "Join Pro to read Ray Delgado's brief",
+    })
+    expect(rayButtons).toHaveLength(2)
+    expect(rayButtons[0]).toHaveClass('md:hidden')
+    expect(rayButtons[1]).toHaveTextContent('Join Pro to read')
+    expect(rayButtons[1]).toHaveClass('hidden', 'md:inline-flex')
 
     expect(
       screen.getByRole('heading', { name: 'Ways to stand out' }),
@@ -163,7 +167,8 @@ describe('<OpponentFreePreview>', () => {
       mockField(data)
       render(<OpponentFreePreview />)
 
-      await userEvent.click(await screen.findByRole('button', { name: button }))
+      const [trigger] = await screen.findAllByRole('button', { name: button })
+      await userEvent.click(trigger!)
 
       const dialog = await screen.findByRole('dialog', { name: title })
       expect(

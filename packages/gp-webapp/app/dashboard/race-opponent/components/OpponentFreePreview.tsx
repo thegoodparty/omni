@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Button, EmptyState, Skeleton } from '@styleguide'
+import { Button, EmptyState, IconButton, Skeleton } from '@styleguide'
 import { Alert, AlertAction, AlertTitle } from '@styleguide/components/ui/alert'
 import {
   FlagIcon,
+  LockIcon,
   SearchIcon,
   SendIcon,
   ShieldIcon,
@@ -111,6 +112,8 @@ const FieldList = ({
       {candidates.map((candidate, index) => (
         // The whole row opens the gate: the button's after: overlay covers
         // the row, so it stays one real button for keyboards and readers.
+        // On a phone that button is just a lock, so the name and descriptor
+        // keep the width; only one of the two is ever displayed.
         <li
           key={`${candidate.name}-${index}`}
           className="relative flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 transition-all hover:border-foreground/30 md:px-4 md:py-3"
@@ -121,10 +124,19 @@ const FieldList = ({
             party={candidate.party}
             isIncumbent={candidate.isIncumbent}
           />
+          <IconButton
+            variant="ghostMuted"
+            size="small"
+            className="after:absolute after:inset-0 md:hidden"
+            aria-label={`Join Pro to read ${candidate.name}'s brief`}
+            onClick={onRead}
+          >
+            <LockIcon className="size-4" aria-hidden />
+          </IconButton>
           <Button
             variant="outline"
             size="small"
-            className="after:absolute after:inset-0"
+            className="hidden after:absolute after:inset-0 md:inline-flex"
             aria-label={`Join Pro to read ${candidate.name}'s brief`}
             onClick={onRead}
           >

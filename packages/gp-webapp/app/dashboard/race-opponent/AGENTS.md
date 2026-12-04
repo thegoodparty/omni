@@ -51,7 +51,9 @@ party and incumbency only, never research. Its states:
 - **Candidates**: "N candidates filed for this seat" / "Join Pro to read a brief
   on each of them." (singular: "on them."), a row per candidate
   (`OpponentOverviewCard`, no threat tier) with an outline small "Join Pro to
-  read" button whose `after:` overlay makes the whole row its hit area, then
+  read" button from `md` up, and on a phone a `ghostMuted` lock `IconButton`
+  in its place so the name keeps the width. The displayed one's `after:`
+  overlay makes the whole row its hit area, then
   Ways to stand out as Voter Data's inline locked card (`ProLockedLockup`, a
   dashed card, "Upgrade"). No Export brief.
 - **Empty** (nobody else filed, no filing data, or no race match): `EmptyState`
