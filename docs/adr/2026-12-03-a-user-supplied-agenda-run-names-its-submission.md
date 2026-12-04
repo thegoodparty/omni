@@ -3,7 +3,7 @@ title: A user-supplied agenda run names its submission, not its slot or its run 
 status: active
 decided_by: [agent]
 date: 2026-12-03
-code: []
+code: ['#4283']
 scope:
   - packages/gp-api/src/meetings/services/meetingBriefings.service.ts
   - packages/gp-api/src/meetings/services/userAgendaUpload.service.ts

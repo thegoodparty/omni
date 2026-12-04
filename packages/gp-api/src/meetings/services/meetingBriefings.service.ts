@@ -1996,7 +1996,7 @@ export class MeetingBriefingsService extends createPrismaBase(
         const upload = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM user_agenda_upload
           WHERE elected_office_id = ${electedOfficeId}
-            AND meeting_date = ${dateString}::date
+            AND meeting_date = ${targetDateFor(run, dateString)}::date
             AND submission_id = ${submissionId}
           FOR UPDATE
         `

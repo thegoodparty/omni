@@ -3,7 +3,7 @@ title: One shared PDF read module, sized before it takes a slot
 status: active
 decided_by: [agent]
 date: 2026-12-02
-code: ['#<pr>']
+code: ['#4283']
 scope:
   - packages/gp-api/src/agents/tools/pdfDocument.util.ts
   - packages/gp-api/src/agents/tools/pdfText.util.ts

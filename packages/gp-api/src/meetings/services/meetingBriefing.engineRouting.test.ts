@@ -444,7 +444,7 @@ describe('a user agenda upload binds its row to the native run in one transactio
     expect(row.refusalReason).toBeNull()
   })
 
-  it('lets a shape-change successor publish over the run its row still names', async () => {
+  it('lets a successor publish an artifact dated one day after the upload slot', async () => {
     // A manifest change retires a run and starts a successor from the same
     // input. The row can only name one id, so ownership is keyed on the
     // submission, which the successor inherits.
@@ -490,7 +490,7 @@ describe('a user agenda upload binds its row to the native run in one transactio
     await me().onBriefingArtifact(
       { runId: successor.id, organizationSlug: orgSlug },
       {
-        ...READY_ARTIFACT(meetingDate),
+        ...READY_ARTIFACT('2026-07-18'),
         briefing_status: 'agenda_provided_by_user',
       },
     )
@@ -499,6 +499,7 @@ describe('a user agenda upload binds its row to the native run in one transactio
       where: { electedOfficeId: eo.id },
     })
     expect(row.agentRunId).toBe(successor.id)
+    expect(isoDate(row.meetingDate)).toBe('2026-07-18')
   })
 
   it('reports the terminal status of the successor to a superseded run', async () => {
