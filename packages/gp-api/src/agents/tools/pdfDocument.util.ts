@@ -213,10 +213,16 @@ export const readPdfDocument = async (
   const started = entry.documents.get(key) ?? readSized(source, ctx)
   entry.documents.set(key, started)
 
-  const held = await started
+  const evictRead = () => {
+    if (entry.documents.get(key) === started) entry.documents.delete(key)
+  }
+  const held = await started.catch((error: Error) => {
+    evictRead()
+    throw error
+  })
   // A failure is not cached against the source: the next read of it is a fresh
   // attempt, as a transient 429 or a busy parse has to be.
-  if (!held.ok) entry.documents.delete(key)
+  if (!held.ok) evictRead()
   return held
 }
 

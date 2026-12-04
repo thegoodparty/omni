@@ -171,6 +171,21 @@ describe('readAgenda', () => {
     expect(second).toMatchObject({ ok: true, offset: 10_000, truncated: false })
   })
 
+  it('retries an uploaded packet read after S3 throws', async () => {
+    const run = await seedRun()
+    await seedUpload(officeId)
+    await servePdf(['Agenda'])
+    s3.getFileBytes.mockRejectedValueOnce(new Error('S3 unavailable'))
+    const tool = ctx(run.id)
+
+    await expect(readAgenda.execute({}, tool)).rejects.toThrow('S3 unavailable')
+    await expect(readAgenda.execute({}, tool)).resolves.toMatchObject({
+      ok: true,
+      content: expect.stringContaining('Agenda'),
+    })
+    expect(s3.getFileBytes).toHaveBeenCalledTimes(2)
+  })
+
   it('refuses an object past the packet cap before downloading it', async () => {
     const run = await seedRun()
     await seedUpload(officeId)
