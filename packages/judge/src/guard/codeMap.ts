@@ -39,7 +39,6 @@ const BACKGROUND_SUITES = [
   'find_existing_ordinances',
   'meeting_briefing',
   'meeting_schedule',
-  'opponent_research',
   'opportunities_and_challenges',
   'opposition_research',
   'race_opponent_actions',
