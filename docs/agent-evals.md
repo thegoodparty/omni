@@ -259,9 +259,19 @@ case stops as unchecked before spending.
 
 It exits non-zero unless every case is stable. `--out` (default: a new
 directory under the OS temp dir) holds `summary.md`, `summary.json`, and per
-run `run-NN.verdicts.json`, `run-NN.results.json` (both grading orders'
-reasoning) and `run-NN.log` (the replies, from the default reporter). The logic
-is `packages/judge/src/stability/`.
+run:
+
+| File                   | Holds                                                                                                                                                |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run-NN.replies.md`    | Every attempt's whole output from both arms (a chat suite's `User:` / `Assistant:` transcript), then the grader's reading of that pair               |
+| `run-NN.results.json`  | The reporter's results file: the verdict, and both grading orders' reasoning and `handledWhen` answers for each attempt                              |
+| `run-NN.verdicts.json` | The label and the commits each arm served, which decide whether the run counts                                                                       |
+| `run-NN.log`           | Vitest's output and the verdict table. No replies: the default reporter prints annotations only for a failed test, and a passing run is most of them |
+
+To audit a flaky verdict, read the run's `replies.md`: it puts what each arm
+said next to why the grader read a difference, so no arm's logs are needed.
+Only this check writes it (`JUDGE_REPLIES_FILE`); the eval and guard artifacts
+carry no replies. The logic is `packages/judge/src/stability/`.
 
 **In CI.** `.github/workflows/judge-case-stability.yml` runs on same-repository
 PRs from a `case-scout/` branch, drafts included, on open, push and reopen (not

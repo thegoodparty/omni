@@ -44,7 +44,7 @@ identity today; annotations say `not reported` when it is missing.
 | `src/noiseList.ts`                | Case criteria that regress with no change, so never make WORSE                           |
 | `src/armVersion.ts`               | Reads each arm's `/v1/version` commit and watches the candidate                          |
 | `src/stop.ts`                     | What ends the invocation early, and the reason it reports                                |
-| `src/reporter.ts`                 | Markdown verdict table, arm versions, and the results JSON                               |
+| `src/reporter.ts`                 | Markdown verdict table, arm versions, the results JSON, and the replies file             |
 | `src/guard/`                      | The PR guard's picker, code map and verdict mapping                                      |
 | `src/guard/reach.ts`              | What a changed path can reach: the preview's build inputs, the code map's bound          |
 | `src/guard/diffFiles.ts`          | The picker's diff, per file, within a byte budget                                        |
@@ -172,8 +172,10 @@ finished WORSE.
    errored. Rerun one case locally (`-t <case>`) with base and candidate both set
    to the same URL to separate the grader from the arms, and catch
    `NoObjectGeneratedError` for `.text` and `.cause` to see the raw answer.
-5. Full per-run records are the `pairwise-run` annotations, printed by the
-   default reporter on a local run; CI does not keep them.
+5. Full per-run records are the `pairwise-run` annotations. Vitest's default
+   reporter prints them only for a failed test (`--reporter=verbose` prints
+   them for every test), and CI keeps none of them. Their `output` is an
+   excerpt; the whole replies are in a stability run's `run-NN.replies.md`.
 6. A Cases row whose **Re-check** reads `did not run: …` is a flagged case
    whose second pass could not count, and the reason. A base or candidate change
    between passes is fixed by running again; pass 2's failed attempts are in the
@@ -260,6 +262,13 @@ prints no attempt readings at all. `judge-eval.yml` uploads it as the
 shadow run keeps the same evidence a requested run does. Read either with
 `gh run download <run id> -n <artifact>`.
 
+`JUDGE_REPLIES_FILE` is the replies file: every attempt's whole output from
+both arms, next to the grader's reading of that pair, rendered from the
+`pairwiseReplies` each case test leaves in its Vitest meta. Test meta rather
+than an annotation, because the default reporter prints a failed test's
+annotations into the log. Only the case stability check sets it, so the eval
+and guard artifacts carry no replies.
+
 ## The case stability check
 
 `npm run eval:stability -w packages/judge -- <suite> <case id>...` runs each
@@ -272,7 +281,9 @@ guard's base check to the commits they serve before every run;
 `stabilityReportCli.ts` folds the CI jobs' summaries into one.
 `.github/workflows/judge-case-stability.yml` runs it on the case scout's PRs
 with dev on both arms: the case is in the eval file the runner executes, so
-neither arm needs the PR's code. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
+neither arm needs the PR's code. Each run keeps its verdicts, results file and
+replies file (`run-NN.replies.md`), so a flaky verdict is audited from the
+artifact alone. See [Writing agent evals](../../docs/agent-evals.md#the-case-stability-check).
 
 ## Tests
 

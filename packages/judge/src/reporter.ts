@@ -3,7 +3,7 @@ import type { Reporter, TestCase, TestModule } from 'vitest/node'
 import type { suiteVerdictAnnotation } from './annotation'
 import type { ArmsSeen } from './armVersion'
 import type { HandledValue, MaterialChange, OrientedChange } from './grade'
-import type { NotJudgedAttempt } from './pairwise'
+import type { ArmReply, NotJudgedAttempt, PairwiseReply } from './pairwise'
 import {
   ATTEMPTS_PER_PASS,
   type CaseTally,
@@ -385,9 +385,8 @@ const parseJson = (message: string): unknown => {
   }
 }
 
-// The default reporter is what prints the per-attempt readings, and only on a
-// local run: under `--reporter=github-actions` nothing does, so this file is
-// where CI keeps them.
+// Vitest's default reporter prints a test's annotations only when the test
+// fails, so a passing case's per-attempt readings are kept here or nowhere.
 const readAttempts = (test: TestCase): PairwiseAttemptResult[] => {
   const decisions = new Map<
     number,
@@ -463,6 +462,109 @@ export const collectPairwiseResults = (
   return results.sort((left, right) => left.suite.localeCompare(right.suite))
 }
 
+type CaseMeta = { pairwiseReplies?: PairwiseReply[] }
+
+const ARM_TITLES: Record<Arm, string> = { base: 'Base', candidate: 'Candidate' }
+
+// A quote renders the reply's own markdown as the chat would, without its
+// headings joining this file's outline.
+const quote = (text: string): string =>
+  text
+    .split(/\r?\n/)
+    .map((line) => (line === '' ? '>' : `> ${line}`))
+    .join('\n')
+
+const replyLines = (arm: Arm, reply: ArmReply): string[] => [
+  `#### ${ARM_TITLES[arm]}`,
+  '',
+  reply.output === undefined
+    ? `No reply: ${reply.error ?? 'none recorded'}`
+    : quote(reply.output),
+  '',
+]
+
+const readingLines = (
+  reading: PairwiseAttemptResult | undefined,
+  missed: readonly NotJudgedAttempt[],
+): string[] => {
+  if (reading === undefined)
+    return [
+      '#### Grader',
+      '',
+      ...(missed.length
+        ? missed.map(({ side, error }) => `Not graded: ${side}: ${error}`)
+        : ['Not graded.']),
+      '',
+    ]
+  const { changes, disagreements, orders } = reading
+  return [
+    '#### Grader',
+    '',
+    ...changes.map(
+      ({ criterion, direction }) =>
+        `Both orders read the candidate ${direction} on ${criterion}.`,
+    ),
+    ...(disagreements.length
+      ? [`The orders disagreed on ${disagreements.join(', ')}.`]
+      : []),
+    ...(changes.length === 0 && disagreements.length === 0
+      ? ['Neither order read a material difference.']
+      : []),
+    '',
+    ...orders.flatMap(({ aArm, reasoning, handledWhen }, index) => [
+      `**Order ${index + 1}, A is the ${aArm}.**` +
+        (handledWhen === null
+          ? ''
+          : ` handledWhen: base ${handledWhen.base}, candidate ${handledWhen.candidate}.`),
+      '',
+      reasoning,
+      '',
+    ]),
+  ]
+}
+
+// Every attempt's whole output from both arms, next to the grader's reading of
+// the pair: what a reader needs to audit a verdict without the arms' logs.
+export const renderPairwiseReplies = (
+  modules: ReadonlyArray<TestModule>,
+): string => {
+  const lines = ['# Replies', '']
+  for (const module of modules)
+    for (const suite of module.children.allSuites()) {
+      const { pairwiseVerdict, pairwiseNotJudged } = suite.meta() as SuiteMeta
+      if (!pairwiseVerdict) continue
+      const notJudged =
+        ((pairwiseNotJudged
+          ? parseJson(pairwiseNotJudged.message)
+          : undefined) as NotJudgedAttempt[] | undefined) ?? []
+      for (const test of suite.children.allTests()) {
+        const { pairwiseReplies } = test.meta() as CaseMeta
+        if (pairwiseReplies === undefined) continue
+        lines.push(`## ${suite.fullName} > ${test.name}`, '')
+        if (pairwiseReplies.length === 0) lines.push('No attempt ran.', '')
+        const readings = readAttempts(test)
+        for (const reply of [...pairwiseReplies].sort(
+          (left, right) => left.attempt - right.attempt,
+        ))
+          lines.push(
+            `### Attempt ${reply.attempt}`,
+            '',
+            ...replyLines('base', reply.base),
+            ...replyLines('candidate', reply.candidate),
+            ...readingLines(
+              readings.find(({ attempt }) => attempt === reply.attempt),
+              notJudged.filter(
+                ({ caseId, attempt }) =>
+                  caseId === test.name && attempt === reply.attempt,
+              ),
+            ),
+          )
+      }
+    }
+  if (lines.length === 2) lines.push('No pairwise case ran.', '')
+  return lines.join('\n')
+}
+
 export default class PairwiseReporter implements Reporter {
   onTestRunEnd: NonNullable<Reporter['onTestRunEnd']> = (modules) => {
     const results = collectPairwiseResults(modules)
@@ -486,6 +588,10 @@ export default class PairwiseReporter implements Reporter {
     const resultsFile = process.env.JUDGE_RESULTS_FILE
     if (resultsFile)
       writeFileSync(resultsFile, `${JSON.stringify(results, null, 2)}\n`)
+    // Only the case stability check sets this: its artifact is where a flaky
+    // verdict is audited, and no other run's artifact needs the replies.
+    const repliesFile = process.env.JUDGE_REPLIES_FILE
+    if (repliesFile) writeFileSync(repliesFile, renderPairwiseReplies(modules))
     const table = renderPairwiseVerdicts(modules)
     if (!table) return
     process.stdout.write(table)
