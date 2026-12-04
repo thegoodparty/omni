@@ -364,9 +364,12 @@ export class PriorityFocusService extends createPrismaBase(
     issueId: string,
     events: [string, SegmentTrackEventProperties][],
   ): Promise<{ priority: Priority; activated: boolean }> {
-    const issue = await tx.communityIssue.findFirstOrThrow({
+    const issue = await tx.communityIssue.findFirst({
       where: { id: issueId, organizationSlug: office.organizationSlug },
     })
+    if (!issue) {
+      throw new BadRequestException('Unknown card')
+    }
     // sourceCommunityIssueId is unique, and an issue's org has one office.
     const existing = await tx.priority.findFirst({
       where: { sourceCommunityIssueId: issue.id },
@@ -374,16 +377,27 @@ export class PriorityFocusService extends createPrismaBase(
     if (existing && existing.electedOfficeId !== office.id) {
       throw new BadRequestException('Unknown card')
     }
+    if (existing && existing.archivedAt === null) {
+      return { priority: existing, activated: false }
+    }
+    // A card stays on screen after a later search drops its issue. Picking
+    // it then must not make a priority, or bring one back, from an issue
+    // that is no longer one of the office's top community issues. A pick
+    // that is already a live priority is theirs and stays (above).
+    if (
+      issue.list !== CommunityIssueList.top_community ||
+      issue.archivedAt !== null
+    ) {
+      throw new BadRequestException('That issue is no longer on the list')
+    }
     if (existing) {
-      return existing.archivedAt === null
-        ? { priority: existing, activated: false }
-        : {
-            priority: await tx.priority.update({
-              where: { id: existing.id },
-              data: { archivedAt: null },
-            }),
-            activated: true,
-          }
+      return {
+        priority: await tx.priority.update({
+          where: { id: existing.id },
+          data: { archivedAt: null },
+        }),
+        activated: true,
+      }
     }
     const created = await tx.priority.create({
       data: {

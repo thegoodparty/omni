@@ -81,7 +81,10 @@ and
   first. Nothing else changes. Saving again moves the focus, and a priority
   the earlier save made live is archived once it is no longer the pick. Every
   shown key must be one of the office's ran-on priorities or top community
-  issues, else 400.
+  issues, else 400. A picked community issue must still be a current top
+  issue (not archived) unless it is already the office's live priority: a
+  card can outlive its issue on screen, and such a pick is refused rather
+  than turned into a priority.
 - **What was shown** (`PriorityFocusChoice`, one per office, and
   `PriorityFocusOption`, one per card: key, kind, title, picked or not, and
   both facts with their sources as shown. A card that was on screen without

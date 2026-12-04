@@ -685,6 +685,48 @@ describe('saving the focus', () => {
     expect(await activePriorities()).toEqual([])
   })
 
+  it('refuses a card whose issue was dropped after it was shown', async () => {
+    const flyers = await createIssue('The flyering ordinance', 1)
+    const mainStreet = await createIssue('Picture Main Street', 2)
+    const shown = (await getFocus()).options.map((option) => option.key)
+    expect(shown).toEqual([flyers.id, mainStreet.id])
+    // A later search replaces the list while the cards are still on screen.
+    await service.prisma.communityIssue.update({
+      where: { id: mainStreet.id },
+      data: { archivedAt: new Date() },
+    })
+
+    const res = await putFocus(shown, mainStreet.id)
+
+    expect(res.status).toBe(HttpStatus.BAD_REQUEST)
+    expect(await activePriorities()).toEqual([])
+    expect((await getFocus()).saved).toBeNull()
+
+    // The card beside it is still a top issue, so it can still be picked.
+    const other = await putFocus(shown, flyers.id)
+    expect(other.status).toBe(HttpStatus.OK)
+  })
+
+  it('keeps a pick that is already their priority when its issue is dropped later', async () => {
+    const flyers = await createIssue('The flyering ordinance', 1)
+    await createIssue('Picture Main Street', 2)
+    const shown = (await getFocus()).options.map((option) => option.key)
+    const first = await putFocus(shown, flyers.id)
+    expect(first.status).toBe(HttpStatus.OK)
+    await service.prisma.communityIssue.update({
+      where: { id: flyers.id },
+      data: { archivedAt: new Date() },
+    })
+
+    const again = await putFocus(shown, flyers.id)
+
+    expect(again.status).toBe(HttpStatus.OK)
+    expect(again.data.priorityId).toBe(first.data.priorityId)
+    expect((await activePriorities()).map((row) => row.title)).toEqual([
+      'The flyering ordinance',
+    ])
+  })
+
   it('refuses a card that is not the office own', async () => {
     const flyers = await createIssue('The flyering ordinance', 1)
     const otherOfficeId = uuidv7()
