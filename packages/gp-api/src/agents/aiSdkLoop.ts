@@ -20,7 +20,7 @@ import {
 import { isRecord } from '@/llm/tools/util/isRecord.util'
 import { isPrivatePeopleTool } from '@/llm/tools/peopleDataReceipt'
 import { instrumentTool, ToolRefusalError, withToolSpan } from './agentRunSpans'
-import type { AgentDefinition } from './defineAgent'
+import type { AgentDefinition, RecordedToolResults } from './defineAgent'
 import type { AgentTool, ToolContext } from './tools/tool'
 
 export const SUBMIT_TOOL = 'submitOutput'
@@ -73,12 +73,31 @@ const SubmitResultSchema = z.object({
 export const warehouseQuerySucceeded = (value: unknown): boolean =>
   isRecord(value) && value.ok === true
 
-// A warehouse tool's result already in the run's saved messages.
-const WarehouseResultSchema = z.object({
+const JsonToolResultSchema = z.object({
   type: z.literal('tool-result'),
   toolName: z.string(),
   output: z.object({ type: z.literal('json'), value: z.unknown() }),
 })
+
+type ToolResultValue = z.infer<typeof JsonToolResultSchema>['output']['value']
+
+export const recordedToolResults = (
+  messages: ModelMessage[],
+  results = new Map<string, ToolResultValue[]>(),
+): RecordedToolResults => {
+  for (const message of messages) {
+    if (message.role !== 'tool') continue
+    for (const part of message.content) {
+      const result = JsonToolResultSchema.safeParse(part)
+      if (!result.success) continue
+      const { toolName, output } = result.data
+      const values = results.get(toolName)
+      if (values) values.push(output.value)
+      else results.set(toolName, [output.value])
+    }
+  }
+  return results
+}
 
 // How many warehouse queries a run has already had back, counting the rows a
 // killed attempt left behind. The loop counts the rest as they happen: inside
@@ -92,7 +111,7 @@ export const savedWarehouseQueriesSucceeded = (
   for (const message of messages) {
     if (typeof message.content === 'string') continue
     for (const part of message.content) {
-      const result = WarehouseResultSchema.safeParse(part)
+      const result = JsonToolResultSchema.safeParse(part)
       if (
         result.success &&
         warehouseTools.includes(result.data.toolName) &&
@@ -198,6 +217,7 @@ export type AgentLoopArgs = {
   // gate never applies, which is every agent that reads no warehouse table.
   dataRequiredUnless?: { field: string; values: readonly string[] }
   allowWithoutWarehouseData?: AgentDefinition['allowWithoutWarehouseData']
+  validateOutputEvidence?: AgentDefinition['validateOutputEvidence']
   toolContext: Omit<ToolContext, 'stepKey'>
   savedSteps: number
   maxSteps: number
@@ -245,6 +265,10 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
     messages,
     warehouseTools,
   )
+  const evidence = new Map<string, ToolResultValue[]>()
+  const checksEvidence =
+    args.allowWithoutWarehouseData || args.validateOutputEvidence
+  if (checksEvidence) recordedToolResults(messages, evidence)
   const submitJsonSchema: unknown = z.toJSONSchema(
     z.object({ output: args.output }),
     { unrepresentable: 'any' },
@@ -266,6 +290,8 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         `The output does not match the schema. Fix these and call ${SUBMIT_TOOL} again:\n${problems.join('\n')}`,
       )
     }
+    const problem = args.validateOutputEvidence?.(parsed.data, evidence)
+    if (problem) throw new ToolRefusalError('no_data', problem)
     // The anti-fabrication gate. Distinct from the schema check above on
     // purpose: an invented output is schema-valid, and the only evidence
     // that this one is not is that no warehouse query returned a row.
@@ -273,7 +299,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
       warehouseTools.length > 0 &&
       warehouseQueries === 0 &&
       !carveOutApplies(parsed.data, args.dataRequiredUnless) &&
-      !args.allowWithoutWarehouseData?.(parsed.data)
+      !args.allowWithoutWarehouseData?.(parsed.data, evidence)
     ) {
       throw new ToolRefusalError(
         'no_data',
@@ -376,6 +402,7 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
         if (!rows.some((row) => row.role === AgentMessageRole.assistant)) return
         try {
           await args.saveRows(rows)
+          if (checksEvidence) recordedToolResults(fresh, evidence)
           currentStep++
         } catch (err) {
           saveError = err

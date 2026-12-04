@@ -206,19 +206,31 @@ The `meetings` feature is a transport-layer caller of the `agentExperiments` mod
 
 The native briefing uses the shared Serve people-data adapters. The current
 organization's local district must match the persisted meeting input's state
-and district pair. The input can veto a read, not authorize one. An at-large
-seat without a local mapping, or a stale mapping, never reads statewide data.
+and district pair. A run with a persisted local district that no longer
+matches fails before replay or publication, including reuse of a settled
+artifact. The publication transaction locks and verifies the organization and
+office binding after acquiring the slot lock. History remains available in
+staff run detail. An input
+without a complete local district pair, or with an explicit State district,
+never had access to scoped people data and can still produce an agenda-only
+briefing. The input can veto a read, not authorize one.
 
 Only the fixed `get_district_issue_signals` aggregate can satisfy the modeled
 output gate. Its registry covers the existing briefing topics, with the Serve
-100-record and 80%-coverage floors for reportable means. Source denominators
-use topic coverage. Ordinary reads and metadata do not count as evidence.
+100-record and 80%-coverage floors for reportable means. Structured modeled
+sources and item fields must match the recorded topic, mean, and topic
+coverage. Labeled modeled claims must cite the matching source for their
+item. Ordinary reads and metadata do not count as modeled evidence.
 
-A complete agenda may publish without modeled sentiment. The submit gate
-requires packet-grounded context, an omission disclosure in the executive
-summary, a reason in `run_metadata.run_decisions`, and no modeled display section,
-research detail, claim or source. Missing sentiment stays null; it does not
-turn a verified agenda into a placeholder. The artifact schema, agenda
+A complete agenda may publish without modeled sentiment. The gate requires a
+recorded upload, PDF or web read with a verbatim raw context excerpt tied to
+an agenda source. A public source must cite the URL actually read or its
+final redirect; the run-bound private upload has no URL. The artifact must
+disclose the omission and carry no structured modeled claims, sources or
+sections. This verifies provenance and structured matches, not whether a
+free-text summary makes an unlabeled inference or whether the cited public
+page is the right meeting. The prompt still requires agenda-only prose and
+verification of the target meeting. The artifact schema, agenda
 publishability checks and upload submission matching are unchanged.
 
 The `meeting_briefing` pairwise suite uses the Hendersonville Serve position

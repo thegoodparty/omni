@@ -1,4 +1,6 @@
-import { defineAgent } from '@/agents/defineAgent'
+import { toModelMessages } from '@/agents/agentMessages'
+import { recordedToolResults } from '@/agents/aiSdkLoop'
+import { defineAgent, type RecordedToolResults } from '@/agents/defineAgent'
 import { checkLink } from '@/agents/tools/checkLink'
 import { fetchPage } from '@/agents/tools/fetchPage'
 import { agentPeopleTools } from '@/agents/tools/peopleData'
@@ -7,18 +9,20 @@ import type { ToolContext } from '@/agents/tools/tool'
 import { webSearch } from '@/agents/tools/webSearch'
 import { getCommunityIssues } from '@/communityIssues/trendingIssuesAgent/getCommunityIssues.tool'
 import type { MeetingBriefingOutput as BriefingArtifact } from '@/generated/agent-job-contracts'
+import { AgentMessageRole } from '@/generated/prisma'
+import type { WorkerContext } from '@/jobs/jobs.registry'
 import {
   readCodePdf,
   releaseCodePdfCache,
 } from '@/ordinances/findExistingOrdinancesAgent/readCodePdf.tool'
 import { PeopleDataService } from '@/peopleDb/services/peopleData.service'
+import { PrismaService } from '@/prisma/prisma.service'
 import { MeetingBriefingsService } from '../services/meetingBriefings.service'
 import { getPriorities } from './getPriorities.tool'
+import { briefingEvidence } from './meetingBriefingEvidence'
+import { MEETING_BRIEFING_PROMPT } from './meetingBriefing.prompt'
 import {
-  MEETING_BRIEFING_PROMPT,
-  NO_MODELED_SENTIMENT,
-} from './meetingBriefing.prompt'
-import {
+  type MeetingBriefingInput,
   MeetingBriefingInputSchema,
   type MeetingBriefingOutput,
   MeetingBriefingOutputSchema,
@@ -26,71 +30,71 @@ import {
 } from './meetingBriefing.schema'
 import { readAgenda, releaseAgendaCache } from './readAgenda.tool'
 
+const hasLocalDistrict = (input: MeetingBriefingInput) =>
+  Boolean(
+    input.l2DistrictType &&
+    input.l2DistrictName &&
+    input.l2DistrictType !== 'State',
+  )
+
+const authorizedBriefingScope = async (
+  input: MeetingBriefingInput,
+  { get }: WorkerContext,
+) => {
+  if (!hasLocalDistrict(input)) return null
+  const scope = await get(PeopleDataService).scope(
+    input.organizationSlug,
+    'serve',
+  )
+  if (
+    scope?.state !== input.state ||
+    scope.districtType !== input.l2DistrictType ||
+    scope.districtName !== input.l2DistrictName
+  ) {
+    throw new Error('The briefing district is no longer authorized')
+  }
+  return scope
+}
+
 const resolveBriefingScope = async (ctx: ToolContext) => {
   // The persisted meeting input can veto a read, never grant a district.
   const input = MeetingBriefingInputSchema.safeParse(ctx.runInput)
-  if (!input.success || input.data.organizationSlug !== ctx.organizationSlug)
-    return null
-  const scope = await ctx
-    .get(PeopleDataService)
-    .scope(ctx.organizationSlug, 'serve')
-  return scope &&
-    scope.state === input.data.state &&
-    scope.districtType !== 'State' &&
-    scope.districtType === input.data.l2DistrictType &&
-    scope.districtName === input.data.l2DistrictName
-    ? scope
+  return input.success && input.data.organizationSlug === ctx.organizationSlug
+    ? authorizedBriefingScope(input.data, ctx)
     : null
 }
 
-const allowsAgendaOnlyBriefing = (output: MeetingBriefingOutput) => {
-  // submitOutput has already validated the generated contract's JSON schema.
+const evidenceFor = (
+  output: MeetingBriefingOutput,
+  results: RecordedToolResults,
+) => {
+  // The agent output has already passed the generated contract's JSON schema.
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
   const artifact = output as BriefingArtifact
-  if (
-    artifact.briefing_status !== 'briefing_ready' &&
-    artifact.briefing_status !== 'agenda_provided_by_user'
-  ) {
-    return false
-  }
-  const { agenda_availability, run_decisions } = artifact.run_metadata
-  const disclosed = run_decisions?.some(
-    ({ decision }) => decision === 'modeled_sentiment_omitted',
-  )
-  const agendaSources = new Set(
-    artifact.sources
-      .filter((source) => source.source_type === 'agenda_packet')
-      .map(({ id }) => id),
-  )
-  return (
-    (agenda_availability === 'full_packet' ||
-      agenda_availability === 'html_agenda') &&
-    artifact.items.some(({ research }) =>
-      research.raw_context.some((context) =>
-        agendaSources.has(context.source_id),
-      ),
-    ) &&
-    artifact.executive_summary.lead_in.includes(NO_MODELED_SENTIMENT) &&
-    disclosed === true &&
-    artifact.items.every(
-      ({ display, research }) =>
-        display.constituent_sentiment == null &&
-        research.full_treatment?.haystaq_detail == null,
-    ) &&
-    artifact.sources.every(
-      (source) =>
-        source.source_type !== 'haystaq' &&
-        source.haystaq_column == null &&
-        source.score_value == null &&
-        source.district_voters_n == null,
-    ) &&
-    artifact.claims.every(
-      (claim) =>
-        claim.claim_type !== 'constituent_sentiment' &&
-        claim.section !== 'constituent_sentiment' &&
-        claim.required_source_type !== 'haystaq',
+  return artifact.briefing_status === 'briefing_ready' ||
+    artifact.briefing_status === 'agenda_provided_by_user'
+    ? briefingEvidence(artifact, results)
+    : 'placeholder'
+}
+
+const validateOutputEvidence = (
+  output: MeetingBriefingOutput,
+  results: RecordedToolResults,
+) => {
+  const evidence = evidenceFor(output, results)
+  if (evidence === 'unverified_agenda') {
+    return (
+      'Agenda-only briefings need a recorded agenda read linked to a ' +
+      'verbatim source excerpt and the modeled-sentiment omission disclosure.'
     )
-  )
+  }
+  if (evidence === 'unverified_modeled') {
+    return (
+      'Modeled sentiment must match a recorded district signal and cite its ' +
+      'matching topic, mean and coverage; otherwise omit it.'
+    )
+  }
+  return undefined
 }
 
 // Both PDF readers keep their parsed documents per run and bound the store by
@@ -113,7 +117,12 @@ export const meetingBriefingAgent = defineAgent({
     field: 'briefing_status',
     values: ['awaiting_agenda', 'no_meeting_found', 'error'],
   },
-  allowWithoutWarehouseData: allowsAgendaOnlyBriefing,
+  validateRun: async (input, context) => {
+    await authorizedBriefingScope(input, context)
+  },
+  allowWithoutWarehouseData: (output, results) =>
+    evidenceFor(output, results) === 'agenda_only',
+  validateOutputEvidence,
   tools: {
     getPriorities,
     getCommunityIssues,
@@ -125,13 +134,41 @@ export const meetingBriefingAgent = defineAgent({
     readCodePdf,
     ...agentPeopleTools('serve', resolveBriefingScope),
   },
-  onArtifact: (output, run, { get }) =>
-    get(MeetingBriefingsService)
-      .onBriefingArtifact(
-        { runId: run.runId, organizationSlug: run.input.organizationSlug },
-        toMeetingBriefingArtifact(output),
+  onArtifact: async (output, run, context) => {
+    const { get } = context
+    try {
+      const artifact = toMeetingBriefingArtifact(output)
+      if (
+        artifact.briefing_status === 'briefing_ready' ||
+        artifact.briefing_status === 'agenda_provided_by_user'
+      ) {
+        const rows = await get(PrismaService).agentMessage.findMany({
+          where: { agentRunId: run.runId, role: AgentMessageRole.tool },
+          orderBy: { index: 'asc' },
+          select: { role: true, parts: true },
+        })
+        const problem = validateOutputEvidence(
+          output,
+          recordedToolResults(toModelMessages(rows)),
+        )
+        if (problem) throw new Error(problem)
+      }
+      await get(MeetingBriefingsService).onBriefingArtifact(
+        {
+          runId: run.runId,
+          organizationSlug: run.input.organizationSlug,
+          ...(hasLocalDistrict(run.input) && {
+            assertDistrict: async () => {
+              await authorizedBriefingScope(run.input, context)
+            },
+          }),
+        },
+        artifact,
       )
-      .finally(() => releaseDocuments(run.runId)),
+    } finally {
+      releaseDocuments(run.runId)
+    }
+  },
   onFailure: (run) => {
     releaseDocuments(run.runId)
     return Promise.resolve()

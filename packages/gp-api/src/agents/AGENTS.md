@@ -284,14 +284,17 @@ without the payload. Chat SSE and chat history still use receipts.
   registered tool names with their JSON input schemas, sorted by tool name.
   Tool descriptions, descriptive tool-input annotations, implementation and
   results are not hashed, nor are the prompt and model. If an attempt finds a
-  different hash, it marks the run `superseded` and starts a fresh run with
-  the same input. Unfinished runs stamped before tool contracts were added
-  restart once on their next attempt under the new code.
+  different hash and the stored input still validates, it marks the run
+  `superseded` and starts a fresh run with the same input. Incompatible input
+  ends the old run as `failed` without queuing a replacement or changing its
+  saved history. Unfinished runs stamped before tool contracts were added
+  restart once on their next attempt if the stored input is still compatible.
   See [the decision](../../../../docs/adr/2026-12-03-background-agent-fingerprints-include-tool-contracts.md).
 - The step budget is 120 steps per run across all attempts.
-- Ending: `completed` after `onArtifact`, or `failed` with `error` on the last
-  attempt. A failure is surfaced by the `agentRun` queue's dead-letter and
-  backed-up alerts; there is no separate output-failure metric.
+- Ending: `completed` after `onArtifact`, or `failed` with `error` on a
+  final attempt error, an explicit failed completion, or incompatible stored
+  input. Errors thrown by the worker surface in the `agentRun` queue's
+  dead-letter and backed-up alerts; there is no separate output-failure metric.
 - No cost is stored. Tokens live on the assistant rows and Grafana Agent
   Observability prices the calls; later analysis prices the stored tokens.
 

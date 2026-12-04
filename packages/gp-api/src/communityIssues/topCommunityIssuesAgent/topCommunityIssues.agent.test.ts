@@ -39,6 +39,8 @@ const BASE = '/v1/community-issues'
 
 const WARD_2_ID = uuidv7()
 const WARD_3_ID = uuidv7()
+const COUNCIL_POSITION_ID = uuidv7()
+const OTHER_POSITION_ID = uuidv7()
 
 const SERVE_CONTEXT = {
   districtId: WARD_2_ID,
@@ -183,9 +185,9 @@ const runInput = () => ({
 const seedRun = (
   input: Prisma.InputJsonObject,
   artifact?: Prisma.InputJsonObject,
-) => {
-  const manifest = agentManifest(AGENTS.top_community_issues!)
-  return service.prisma.agentRun.create({
+  manifest = agentManifest(AGENTS.top_community_issues!),
+) =>
+  service.prisma.agentRun.create({
     data: {
       agentName: 'top_community_issues',
       organizationSlug: orgSlug,
@@ -196,7 +198,6 @@ const seedRun = (
       artifact,
     },
   })
-}
 
 const moveToWard3 = async () => {
   await service.prisma.organization.update({
@@ -693,34 +694,140 @@ describe('top_community_issues on gp-api agents', () => {
     },
   )
 
-  it('rechecks a replayed artifact inside the feed write transaction', async () => {
-    const upsert = service.app.get(CommunityIssueUpsertService)
-    const write = upsert.upsertFromArtifact.bind(upsert)
-    spies.push(
-      vi
+  it.each(['district', 'office'] as const)(
+    'preserves the feed when the %s changes before writing a settled artifact',
+    async (change) => {
+      await service.prisma.organization.update({
+        where: { slug: orgSlug },
+        data: { positionId: COUNCIL_POSITION_ID },
+      })
+      const upsert = service.app.get(CommunityIssueUpsertService)
+      const write = upsert.upsertFromArtifact.bind(upsert)
+      const attemptWrite = vi
         .spyOn(upsert, 'upsertFromArtifact')
         .mockImplementationOnce(async (run, artifact) => {
-          await moveToWard3()
+          await service.prisma.organization.update({
+            where: { slug: orgSlug },
+            data:
+              change === 'district'
+                ? { overrideDistrictId: WARD_3_ID }
+                : { positionId: OTHER_POSITION_ID },
+          })
           return write(run, artifact)
+        })
+      spies.push(attemptWrite)
+      const prompts = scriptedModel()
+      const prior = await readFeed()
+      const artifact = output([
+        issue('Stormwater flooding on Murchison Road', 1, carriedId),
+        issue('Road repaving backlog', 2),
+      ])
+      const run = await seedRun(
+        {
+          ...runInput(),
+          districtBinding: {
+            districtId: WARD_2_ID,
+            positionId: COUNCIL_POSITION_ID,
+          },
+        },
+        artifact,
+      )
+
+      await service.app.get(JobsService).send('agentRun', { runId: run.id })
+      await service.jobs.settle({ allowDeadLetters: true })
+
+      expect(attemptWrite).toHaveBeenCalledTimes(1)
+      expect(prompts).toHaveLength(0)
+      expect(
+        await service.prisma.agentRun.findUniqueOrThrow({
+          where: { id: run.id },
         }),
+      ).toMatchObject({
+        status: AgentRunStatus.failed,
+        error: 'The run district is no longer authorized',
+        artifact,
+      })
+      expect(await readFeed()).toEqual(prior)
+    },
+  )
+
+  it('retires pre-binding runs without blocking dispatch', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
+    const query = vi
+      .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
+      .mockResolvedValue({ columns: [], rows: [] })
+    spies.push(
+      query,
+      vi
+        .spyOn(service.app.get(AnalyticsService), 'track')
+        .mockResolvedValue({ event: 'stub', userId: 'stub' }),
     )
-    const prompts = scriptedModel()
+    const prompts = scriptedModel(undefined, true)
+    await service.prisma.organization.update({
+      where: { slug: orgSlug },
+      data: { positionId: COUNCIL_POSITION_ID },
+    })
+    const legacySchema = TopCommunityIssuesInputSchema.omit({
+      districtBinding: true,
+    })
+    const input = legacySchema.parse({
+      ...runInput(),
+      districtDescriptor: 'FAYETTEVILLE CITY WARD 3, NC',
+    })
+    const artifact = output([issue('Old district finding', 1)])
+    const manifest = agentManifest({
+      ...AGENTS.top_community_issues!,
+      input: legacySchema,
+    })
+    const run = await seedRun(input, artifact, manifest)
     const prior = await readFeed()
-    const run = await seedRun(runInput(), output([]))
 
     await service.app.get(JobsService).send('agentRun', { runId: run.id })
-    await service.jobs.settle({ allowDeadLetters: true })
+    await service.jobs.settle()
 
-    expect(prompts).toHaveLength(0)
     expect(
-      await service.prisma.agentRun.findUniqueOrThrow({
-        where: { id: run.id },
+      await service.prisma.agentRun.findMany({
+        where: { organizationSlug: orgSlug },
       }),
-    ).toMatchObject({
-      status: AgentRunStatus.failed,
-      error: 'The run district is no longer authorized',
-    })
+    ).toMatchObject([
+      {
+        id: run.id,
+        status: AgentRunStatus.failed,
+        error: 'Stored run input is incompatible with the current agent',
+        finishedAt: expect.any(Date),
+        shapeHash: run.shapeHash,
+        input,
+        artifact,
+      },
+    ])
+    expect(prompts).toHaveLength(0)
+    expect(query).not.toHaveBeenCalled()
     expect(await readFeed()).toEqual(prior)
+
+    const res = await service.client.post(
+      `${BASE}/self-dispatch`,
+      { type: 'top_community_issues' },
+      { headers: { 'x-organization-slug': orgSlug } },
+    )
+    expect(res.data).toEqual({ dispatched: 1, skipped: 0 })
+    await service.jobs.settle()
+
+    const fresh = await service.prisma.agentRun.findFirstOrThrow({
+      where: { organizationSlug: orgSlug, id: { not: run.id } },
+    })
+    expect(fresh).toMatchObject({
+      status: AgentRunStatus.completed,
+      input: {
+        districtDescriptor: runInput().districtDescriptor,
+        districtBinding: {
+          districtId: WARD_2_ID,
+          positionId: COUNCIL_POSITION_ID,
+        },
+      },
+      artifact: { data_quality: 'insufficient_signal' },
+    })
+    expect(prompts[0]).not.toContain('Old district finding')
+    expect(query).toHaveBeenCalledTimes(1)
   })
 
   it('lets an unchanged district disclose an empty people-data read', async () => {

@@ -2,6 +2,11 @@ import type { z } from 'zod'
 import type { WorkerContext } from '@/jobs/jobs.registry'
 import type { AgentTool } from './tools/tool'
 
+export type RecordedToolResults = ReadonlyMap<
+  string,
+  readonly Awaited<ReturnType<AgentTool['execute']>>[]
+>
+
 type AgentCompletion<I> =
   | { status: 'failed'; error: string }
   | { status: 'continue'; input: I; startAfter: Date }
@@ -34,7 +39,14 @@ export type AgentDefinition<
   dataRequiredUnless?: { field: string; values: readonly string[] }
   validateRun?: (input: z.infer<I>, context: WorkerContext) => Promise<void>
   // A schema-valid output that explicitly omits modeled evidence.
-  allowWithoutWarehouseData?: (artifact: z.infer<O>) => boolean
+  allowWithoutWarehouseData?: (
+    artifact: z.infer<O>,
+    results: RecordedToolResults,
+  ) => boolean
+  validateOutputEvidence?: (
+    artifact: z.infer<O>,
+    results: RecordedToolResults,
+  ) => string | undefined
   // Saves the validated output where the product reads it. It can run twice
   // for one run, so make it an upsert.
   onArtifact: (
@@ -71,6 +83,7 @@ export const defineAgent = <
     onFailure,
     validateRun,
     allowWithoutWarehouseData,
+    validateOutputEvidence,
     ...rest
   } = definition
   return {
@@ -86,8 +99,12 @@ export const defineAgent = <
         context,
       ),
     ...(allowWithoutWarehouseData && {
-      allowWithoutWarehouseData: (artifact) =>
-        allowWithoutWarehouseData(definition.output.parse(artifact)),
+      allowWithoutWarehouseData: (artifact, results) =>
+        allowWithoutWarehouseData(definition.output.parse(artifact), results),
+    }),
+    ...(validateOutputEvidence && {
+      validateOutputEvidence: (artifact, results) =>
+        validateOutputEvidence(definition.output.parse(artifact), results),
     }),
     ...(completion && {
       completion: (artifact, input) =>

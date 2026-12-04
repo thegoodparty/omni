@@ -27,6 +27,7 @@ import { WrapperType } from '@/shared/types/utility.types'
 import {
   AgentRunStatus,
   ElectedOffice,
+  ElectedOfficeWinSource,
   ExperimentRun,
   ExperimentRunStatus,
   MeetingResourceLocationType,
@@ -217,6 +218,11 @@ export type BriefingRun = {
   organizationSlug: string
   input: unknown
   createdAt: Date
+  authorizedOfficeBinding?: {
+    ownerId: number
+    positionId: string | null
+    overrideDistrictId: string | null
+  }
 }
 
 // Which column names the run that produced a row. Exactly one is set on every
@@ -1139,7 +1145,11 @@ export class MeetingBriefingsService extends createPrismaBase(
   // waited for `completed` would not see this run yet. It can also run twice
   // for one run, so every step below is safe to repeat.
   async onBriefingArtifact(
-    run: { runId: string; organizationSlug: string },
+    run: {
+      runId: string
+      organizationSlug: string
+      assertDistrict?: () => Promise<void>
+    },
     artifact: PrismaJson.MeetingBriefingArtifact,
   ): Promise<void> {
     const [electedOffice, agentRun] = await Promise.all([
@@ -1167,12 +1177,20 @@ export class MeetingBriefingsService extends createPrismaBase(
       return
     }
 
+    const authorizedOfficeBinding = run.assertDistrict
+      ? await this.client.organization.findUniqueOrThrow({
+          where: { slug: run.organizationSlug },
+          select: { ownerId: true, positionId: true, overrideDistrictId: true },
+        })
+      : null
+    await run.assertDistrict?.()
     await this.completeBriefingRun(
       {
         runId: run.runId,
         organizationSlug: run.organizationSlug,
         input: agentRun.input,
         createdAt: agentRun.createdAt,
+        ...(authorizedOfficeBinding && { authorizedOfficeBinding }),
       },
       electedOffice,
       artifact,
@@ -2005,6 +2023,25 @@ export class MeetingBriefingsService extends createPrismaBase(
 
       const slotLockKey = `briefing-slot:${electedOfficeId}:${dateString}`
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${slotLockKey}))`
+      const binding = run.authorizedOfficeBinding
+      if (binding) {
+        const authorized = await tx.$queryRaw<Array<{ slug: string }>>`
+          SELECT o.slug FROM organization o
+          JOIN elected_office eo ON eo.organization_slug = o.slug
+          WHERE o.slug = ${run.organizationSlug}
+            AND eo.id = ${electedOfficeId}
+            AND o.owner_id = ${binding.ownerId}
+            AND o.position_id IS NOT DISTINCT FROM ${binding.positionId}
+            AND o.override_district_id IS NOT DISTINCT FROM
+              ${binding.overrideDistrictId}
+            AND eo.win_source::text IS DISTINCT FROM
+              ${ElectedOfficeWinSource.pending}
+          FOR SHARE OF o, eo
+        `
+        if (!authorized.length) {
+          throw new Error('The briefing district is no longer authorized')
+        }
+      }
 
       const slotKey = uploadRowKey(electedOfficeId, dateString)
       const held = await tx.meetingBriefing.findUnique({

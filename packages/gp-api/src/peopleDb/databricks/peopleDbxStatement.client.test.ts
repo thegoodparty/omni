@@ -372,6 +372,39 @@ describe('PeopleDbxStatementClient', () => {
       )
     })
 
+    it('warns once if deadline cleanup fails', async () => {
+      const deadline = new AbortController()
+      vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+      const statementId = '01234567-89ab-4def-8123-456789abcdef'
+      fetchMock
+        .mockImplementationOnce(async () => {
+          deadline.abort()
+          return jsonResponse({
+            statement_id: statementId,
+            status: { state: 'RUNNING' },
+          })
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: HttpStatus.SERVICE_UNAVAILABLE,
+          text: () => Promise.resolve('synthetic cancel response body'),
+        })
+
+      await expect(
+        client.query(stmt('SELECT 1'), { agentRead: true }),
+      ).rejects.toMatchObject({
+        code: 'timeout',
+        message: 'People data statement failed',
+      })
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(callsMatching('/cancel')).toHaveLength(1)
+      expect(logWarn).toHaveBeenCalledExactlyOnceWith(
+        'people-db agent statement cleanup failed',
+      )
+      expect(logError).toHaveBeenCalledTimes(1)
+    })
+
     it('reports HTTP failures without their response body', async () => {
       fetchMock.mockResolvedValue({
         ok: false,
@@ -524,7 +557,7 @@ describe('PeopleDbxStatementClient', () => {
       expect(logError).not.toHaveBeenCalled()
     })
 
-    it('keeps caller abort silent even if cancel cleanup fails', async () => {
+    it('preserves caller abort when cleanup fails', async () => {
       const caller = new AbortController()
       const reason = new Error('synthetic caller abort')
       fetchMock
@@ -543,9 +576,13 @@ describe('PeopleDbxStatementClient', () => {
           signal: caller.signal,
         }),
       ).rejects.toBe(reason)
+      await vi.advanceTimersByTimeAsync(0)
+
       expect(callsMatching('/cancel')).toHaveLength(1)
       expect(logError).not.toHaveBeenCalled()
-      expect(logWarn).not.toHaveBeenCalled()
+      expect(logWarn).toHaveBeenCalledExactlyOnceWith(
+        'people-db agent statement cleanup failed',
+      )
     })
 
     it('does not return rows when the request aborts at the end of polling', async () => {

@@ -503,9 +503,12 @@ Unexpected statement construction failures and result shape violations
 outside the client emit one `people-db agent read failed` error log and
 increment `people_data.agent_read_failure.count` by operation and category.
 Diagnostics never include SQL, parameters, warehouse error bodies or causes,
-or result contents. A caller abort propagates without an operational log.
-Missing scope, valid empty results, suppressed aggregates and rejected model
-SQL are not operational failures.
+or result contents. A caller abort propagates without a statement failure log.
+If the separate best-effort cancellation fails, it emits one
+`people-db agent statement cleanup failed` warning with no vendor details and
+never changes the original timeout or abort. Missing scope, valid empty
+results, suppressed aggregates and rejected model SQL are not operational
+failures.
 
 `describe_people_data` reads column metadata for the same projection from the
 selected mart; it never samples records. `get_district_issue_signals` is a fixed

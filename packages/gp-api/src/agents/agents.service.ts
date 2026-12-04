@@ -109,6 +109,14 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       const manifest = agentManifest(definition)
       const shapeHash = manifestShapeHash(manifest)
       if (run.shapeHash !== shapeHash) {
+        if (!definition.input.safeParse(run.input).success) {
+          await this.finish(
+            run,
+            AgentRunStatus.failed,
+            'Stored run input is incompatible with the current agent',
+          )
+          return
+        }
         await this.supersede(run, manifest)
         return
       }
@@ -343,6 +351,9 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       }),
       ...(definition.allowWithoutWarehouseData && {
         allowWithoutWarehouseData: definition.allowWithoutWarehouseData,
+      }),
+      ...(definition.validateOutputEvidence && {
+        validateOutputEvidence: definition.validateOutputEvidence,
       }),
       toolContext: {
         runId: run.id,

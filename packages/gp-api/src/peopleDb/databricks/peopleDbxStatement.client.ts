@@ -524,7 +524,10 @@ export class PeopleDbxStatementClient {
       `/api/2.0/sql/statements/${statementId}/cancel`,
       'POST',
     ).catch((err: unknown) => {
-      if (agentRead) return
+      if (agentRead) {
+        this.logger.warn('people-db agent statement cleanup failed')
+        return
+      }
       this.logger.warn({ err, statementId }, 'Failed to cancel dbx statement')
     })
   }

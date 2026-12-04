@@ -113,7 +113,7 @@ export class PeopleDatasetService {
     if (
       expected &&
       ((districtId ?? null) !== expected.districtId ||
-        (!districtId && organization.positionId !== expected.positionId))
+        organization.positionId !== expected.positionId)
     )
       return noAuthorizedTarget()
     if (!districtId) return null
