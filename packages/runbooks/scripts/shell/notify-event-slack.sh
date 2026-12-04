@@ -2,7 +2,7 @@
 # Announce an analytics-event metadata change in Slack (DATA-2057, Source A). The terminal
 # hook for the event-metadata skill: runs event_state_slack.py notify-metadata, passing
 # through its flags (--event, --change, --status, --product, --family, --purpose, --source,
-# --author, --supersession, --changed).
+# --author, --supersession, --changed), or --batch FILE [--title] for one post covering several events.
 #
 # Requires: uv; a shared Slack bot token (SLACK_APP_BOT_TOKEN, chat:write) and the target
 # channel (SLACK_EVENT_LIFECYCLE_CHANNEL_ID) in scripts/.env. Never a personal token.

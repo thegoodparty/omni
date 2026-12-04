@@ -39,30 +39,17 @@ events:
   - {event: "Onboarding - Candidate Office Searched",   product: win, family: win_onboarding, floor: null, owner: TBD}
   - {event: "Onboarding - Office Step: Office Selected", product: win, family: win_onboarding, floor: null, owner: TBD}
   - {event: "Onboarding - Candidate Office Completed",  product: win, family: win_onboarding, floor: null, owner: TBD}
-  - {event: "Onboarding - User Created",                product: win, family: win_onboarding, floor: null, owner: TBD}
-  - {event: "Onboarding - Candidate Affiliation Completed", product: win, family: win_onboarding, floor: null, owner: TBD}
   # Pledge completion is doc-level confidence (knowledge-doc definition, no dbt model).
-  - {event: "Onboarding - Candidate Pledge Completed",  product: win, family: win_onboarding, floor: null, owner: TBD}
-  - {event: "onboarding_complete",                      product: win, family: win_onboarding, floor: null, owner: TBD}
   # Win onboarding V2 (first seen 2026-05-07)
-  - {event: "Onboarding - Welcome Completed",           product: win, family: win_onboarding, floor: null, owner: TBD}
-  - {event: "Onboarding - Ballot Status Completed",     product: win, family: win_onboarding, floor: null, owner: TBD}
-  - {event: "Onboarding - Party Selection Completed",   product: win, family: win_onboarding, floor: null, owner: TBD}
-  - {event: "Onboarding - Office Selection Completed",  product: win, family: win_onboarding, floor: null, owner: TBD}
-  - {event: "Onboarding - Pledge Completed",            product: win, family: win_onboarding, floor: null, owner: TBD}
-  - {event: "Onboarding - Path To Victory Completed",   product: win, family: win_onboarding, floor: null, owner: TBD}
-  - {event: "Onboarding - Know Your Voters Completed",  product: win, family: win_onboarding, floor: null, owner: TBD}
   # Magic-link auth funnel (replaced Serve/Win Onboarding - Magic Link *; first seen 2026-06)
   - {event: "Onboarding - Magic Link Sent",             product: win, family: win_onboarding, floor: null, owner: TBD}
   - {event: "Onboarding - Magic Link Clicked",          product: win, family: win_onboarding, floor: null, owner: TBD}
 
   # ---- Win · activation: voter outreach (campaign sent) ----
-  - {event: "Schedule Text Campaign: Submit",           product: win, family: win_outreach_scheduling, floor: null, owner: TBD}
   - {event: "Voter Outreach - 10DLC Compliance PIN Sent", product: win, family: win_voter_outreach, floor: null, owner: TBD}
 
   # ---- Win · activation: pro upgrade ----
   - {event: "Pro Upgrade - Modal: Modal Shown",         product: win, family: win_pro_upgrade, floor: null, owner: TBD}
-  - {event: "Pro Upgrade - Splash Page: Click upgrade", product: win, family: win_pro_upgrade, floor: null, owner: TBD}
   # Pro count of record is the Stripe webhook; this event is the client-side timing signal.
 
   # ---- Serve · onboarding funnel ----
@@ -81,7 +68,6 @@ events:
   - {event: "Poll - Results Synthesis Complete",        product: serve, family: serve, floor: null, owner: TBD}
 
   # ---- Promoted from the proposal queue, /triage-instrumentation-gaps 2026-08-06 ----
-  - {event: "Pro Upgrade - Texting Setup Banner: Click Start", product: win, family: win_pro_upgrade, floor: null, owner: TBD}
   - {event: "Onboarding V2 - Onboarding Skipped", product: win, family: win_onboarding, floor: null, owner: TBD}
   - {event: "Voter Outreach - 10DLC Compliance Rejected", product: win, family: win_voter_outreach, floor: null, owner: TBD}
   - {event: "Voter Outreach - 10DLC Compliance Candidate Profile Submitted", product: win, family: win_voter_outreach, floor: null, owner: TBD}
@@ -102,7 +88,6 @@ events:
   - {event: "Voter Outreach - Recommended List Accepted", product: win, family: win_voter_outreach, floor: null, owner: TBD}
   # ---- Promoted from the proposal queue, /triage-instrumentation-gaps 2026-09-29 ----
   - {event: "Onboarding V2 - Manual Office Viewed", product: win, family: win_onboarding, floor: null, owner: TBD}
-  - {event: "Voter Outreach - Phone Banking Call Sheet Downloaded", product: win, family: win_voter_outreach, floor: null, owner: TBD}
   - {event: "Voter Data - Contact Status Changed", product: win, family: win_voter_data, floor: null, owner: TBD}
   - {event: "Voter Data - Note Added", product: win, family: win_voter_data, floor: null, owner: TBD}
   - {event: "Voter Data - Contact Viewed", product: win, family: win_voter_data, floor: null, owner: TBD}
@@ -1166,6 +1151,28 @@ dismissed:
   - {event: "Pro Upgrade - Candidate Profile Viewed", reason: "step impression; the paired '* Completed' event carries the funnel signal", date: "2026-08-06"}
   - {event: "Briefing Assistant - TOC Item Clicked", reason: "UI micro-interaction, not a funnel milestone", date: "2026-08-06"}
   - {event: "Briefing Assistant - List Viewed", reason: "step impression; the paired '* Completed' event carries the funnel signal", date: "2026-08-06"}
+  - {event: "Voter Guide - Claim Modal Opened", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Take Pledge Clicked", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Pledge Modal CTA Clicked", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Claim Profile Clicked", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Carousel Paged", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Featured Candidate Clicked", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Hero Button Clicked", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Location Index Clicked", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Offices Filter Changed", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Outbound Link Clicked", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Pledge Modal Opened", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Position Person Clicked", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Demo Request Tour Redirected", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Demo Request Qualified", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Demo Request Step Completed", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Demo Request Submitted", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Demo Request Viewed", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Election Search Completed", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Election Search Errored", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Featured City Clicked", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Office Clicked", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
+  - {event: "Voter Guide - Show More Clicked", reason: "marketing-site event, not instrumented in omni; no Win/Serve/shared product applies", date: "2026-12-03"}
 
 # Intent rows (DATA-2432, widened in #4215). The analytics guard
 # (scripts/analytics-governance/governance-guard.ts) blocks a PR that adds, edits, renames,
@@ -1218,8 +1225,3 @@ relabels:
   - {event: "Win - Opponent Upgrade Viewed", surface: "know-your-opponent", display_name: "Know Your Opponent - Opponent Upgrade Viewed", reason: "Product name in the prefix; fires only on Know Your Opponent", date: "2026-10-03"}
   - {event: "Win - Opponents Manually Added", surface: "know-your-opponent", display_name: "Know Your Opponent - Opponents Manually Added", reason: "Product name in the prefix; fires only on Know Your Opponent", date: "2026-10-03"}
 intents:
-  - {event: "Outreach - Draft Saved", intent: changed, reason: "Serve poll drafts now fire it, so draft saves count polls with the other channels", date: "2026-12-03"}
-  - {event: "Outreach - Draft Resumed", intent: changed, reason: "Serve poll drafts now fire it, so draft resumes count polls with the other channels", date: "2026-12-03"}
-  - {event: "Outreach - Door Knocking Door Logged", intent: moved, to: "packages/gp-webapp/app/dashboard/door-knocking/native/RecordKnockStepForm.tsx", reason: "RecordKnockForm became a switch on the issue-capture flag; the event fires the same way from the step drawer form (flag on) and RecordKnockFormLegacy.tsx (flag off, removed with the flag)", date: "2026-10-15"}
-  - {event: "Outreach - Phone Banking Call Logged", intent: moved, to: "packages/gp-webapp/app/dashboard/outreach/phone-banking/[listId]/PhoneBankingOutcomeStepForm.tsx", reason: "PhoneBankingOutcomeForm became a switch on the issue-capture flag; the event fires the same way from the step drawer form (flag on) and PhoneBankingOutcomeFormLegacy.tsx (flag off, removed with the flag)", date: "2026-10-15"}
-  - {event: "Outreach - Campaign Completed", intent: moved, to: "packages/gp-webapp/app/dashboard/campaign-plan/components/campaignStrategy/useCompleteTrackerTask.tsx", reason: "The voter-count window is now shared by the plan and Home's next-task card through useCompleteTrackerTask; same activity, same event", date: "2026-10-08"}
