@@ -153,7 +153,7 @@ npm run eval -w packages/gp-api -- trending_issues --reporter=default --reporter
 
 `JUDGE_MODEL` is a provider/model ID. For example, `anthropic/claude-sonnet-5-5` uses `ANTHROPIC_API_KEY`. An unmapped prefix falls back to the AI SDK gateway and uses `AI_GATEWAY_API_KEY`. The [judge resolver](../packages/judge/src/model.ts) does not expose a base-URL setting for Bifrost.
 
-On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example `/judge-eval trending_issues`. The [workflow](../.github/workflows/judge-eval.yml) compares dev and the PR preview. The verdict table is in the job summary, in the job log, and in the upserted PR comment; the per-case reasoning is in the `judge-eval-results` artifact (`gh run download <id> -n judge-eval-results`). A WORSE, VOID or CAN'T JUDGE verdict fails the check. So does a case with no judged pairs, an unknown suite, or another test or workflow error. A possible regression does not.
+On a PR, comment `/judge-eval <suite>` using the pairwise file stem, for example `/judge-eval trending_issues`. The [workflow](../.github/workflows/judge-eval.yml) compares dev and the PR preview. The verdict table is in the job summary, in the job log, and in the upserted PR comment; the per-case reasoning is in the `judge-eval-results` artifact (`gh run download <id> -n judge-eval-results`). A WORSE, VOID or CAN'T JUDGE verdict fails the check. So does an unknown suite or another test or workflow error. A possible regression does not fail the check on its own.
 
 ## The PR guard
 
@@ -318,7 +318,7 @@ Start with Vitest annotations. They show the evidence for an individual attempt,
 | BETTER              | At least one case has a confirmed improvement and nothing is WORSE.                    |
 | NO DIFFERENCE FOUND | Neither was confirmed. This does not prove equivalence.                                |
 
-**What WORSE needs.** A case whose first pass confirms a regression (both grading orders, at least two of its three attempts) is run again: the re-check. The suite is WORSE only when the re-check confirms a regression on the same criterion, at least 5 of the 6 attempts read it worse and none reads it better, and that case and criterion are not on the noise list (`packages/judge/src/noiseList.ts`, readings that already repeated on runs where nothing changed). At most 4 cases a suite are re-checked; a re-check never runs against a candidate or a base that changed since the case's first pass. Improvements on other cases never offset a regression.
+**What WORSE needs.** A case whose complete first pass confirms a regression (both grading orders, at least two of its three attempts) is run again: the re-check. The suite is WORSE only when the re-check confirms a regression on the same criterion, at least 5 of the 6 attempts read it worse and none reads it better, and that case and criterion are not on the noise list (`packages/judge/src/noiseList.ts`, readings that already repeated on runs where nothing changed). At most 4 cases a suite are re-checked; a re-check never runs against a candidate or a base that changed since the case's first pass. Improvements on other cases never offset a regression.
 
 **A possible regression** is a first-pass regression the re-check did not confirm: not repeated, repeated weakly (under 5 of 6, or an attempt read it better), on the noise list, or not re-checked (over the cap, or the re-check could not run). The **Possible regressions** table lists each with its attempt counts. It is not WORSE, and it is not a pass either: read its attempts before deciding. A re-check that could not run, for any reason but the cap, makes the suite CAN'T JUDGE.
 
@@ -328,14 +328,13 @@ A change must be observable in the outputs, not a preference about presentation.
 
 **VOID** means an arm changed under the suite while it ran: the candidate served a new commit, or dev deployed a change that reaches the suite. Nothing was compared; run it again on a still preview. The job summary's **Arm versions** table lists the commits each arm served.
 
-**CAN'T JUDGE** is an execution status, not a quality verdict. Inspect failed attempts and arm reachability. Check preview health, credentials, agent run failures, and grader errors. Fix the cause and run again. Do not count missing judgments as ties or as evidence that the candidate passed.
+**CAN'T JUDGE** is an execution failure, not a quality verdict. One unjudged pair in either pass fails the suite, even when another case confirms a regression. A pair is unjudged if either arm cannot produce usable output or either grading order fails after any retries. A judged tie is not a missing judgment. Read **Not judged attempts** for the case, attempt, side, run IDs and error. Fix the cause and run again.
 
-A CAN'T JUDGE can also end the run early. A case that produced no pair, or a
-grader whose provider refused its credentials, stops the invocation instead of
-letting the rest of the sweep finish, and that run is CAN'T JUDGE whatever it had
-already graded. The job summary's **Stopped early** table names the side and the
-case that failed, as a fixed phrase per cause. A WORSE verdict never stops a run,
-and neither does one failure a case still recovered from.
+A first pass that judges no pairs, or a grader whose provider refuses its
+credentials, stops the invocation before it schedules more work. The
+**Stopped early** table names the side, the case and a fixed reason. A partial
+case fails its suite but does not stop the invocation. Neither a WORSE verdict
+nor a failure that recovers on retry stops it.
 
 ## Code reference
 

@@ -236,6 +236,15 @@ describe('definePairwiseAgentEvalSuite', () => {
         else await expect(hooks.after?.()).resolves.toBeUndefined()
         const verdict = meta.pairwiseVerdict?.message
         expect(JSON.parse(String(verdict))).toMatchObject({ label })
+        if (winner === 'tie')
+          expect(JSON.parse(String(verdict))).toMatchObject({
+            judged: 6,
+            notJudged: 0,
+            cases: [
+              expect.objectContaining({ ties: 3 }),
+              expect.objectContaining({ ties: 3 }),
+            ],
+          })
         expect(meta.pairwiseArms).toEqual({
           base: ['base.invalid-sha'],
           candidate: ['candidate.invalid-sha'],
@@ -358,10 +367,12 @@ type Winner = 'base' | 'candidate' | 'none'
 const fakeArms = ({
   commit = (host) => `${host}-sha`,
   failed = () => false,
+  artifact = (_run, host) => host,
   winner,
 }: {
   commit?: (host: string) => string
   failed?: (run: number, host: string) => boolean
+  artifact?: (run: number, host: string) => string | null
   winner: (call: number) => Winner
 }) => {
   const runs: Record<string, number> = {}
@@ -380,7 +391,7 @@ const fakeArms = ({
     const run = Number(pathname.split('-').at(-1))
     return Response.json({
       status: failed(run, hostname) ? 'failed' : 'completed',
-      artifact: hostname,
+      artifact: artifact(run, hostname),
     })
   })
   provision.mockImplementation(async ({ apiRoot }: { apiRoot: string }) => ({
@@ -428,13 +439,14 @@ const runSuite = async (
   const { hooks, tests, meta } = collect({ ...env, ...overrides }, cases)
   await hooks.before?.()
   const context = { annotate: vi.fn<Annotate>() } as unknown as TestContext
-  await Promise.allSettled(tests.map(({ run }) => run(context)))
+  const results = await Promise.allSettled(tests.map(({ run }) => run(context)))
   const after = await hooks.after?.().then(
     () => undefined,
     (error: Error) => error.message,
   )
   return {
     after,
+    results,
     meta,
     verdict: JSON.parse(String(meta.pairwiseVerdict?.message)) as SuiteVerdict,
   }
@@ -453,7 +465,8 @@ describe('the re-check', () => {
       expect(provision).toHaveBeenCalledTimes(12)
       expect(verdict.cases[0]?.recheck?.outcome).toBe('confirmed')
       expect(verdict.confirmed[0]?.attempts).toHaveLength(6)
-      expect(verdict.judged).toBe(3)
+      expect(verdict.judged).toBe(6)
+      expect(verdict.notJudged).toBe(0)
     } finally {
       arms.restore()
     }
@@ -468,6 +481,11 @@ describe('the re-check', () => {
       expect(after).toBeUndefined()
       expect(provision).toHaveBeenCalledTimes(12)
       expect(verdict.label).toBe('NO DIFFERENCE FOUND')
+      expect(verdict.notJudged).toBe(0)
+      expect(verdict.cases[0]?.recheck?.second).toMatchObject({
+        judged: 3,
+        ties: 3,
+      })
       expect(verdict.possible).toEqual([
         expect.objectContaining({
           caseId: 'first',
@@ -576,15 +594,88 @@ describe('the re-check', () => {
       expect(after).toBe("example: CAN'T JUDGE")
       expect(verdict.cases[0]?.recheck).toMatchObject({
         outcome: 'not_rechecked',
-        reason: 'too_few_pairs',
+        reason: 'unjudged_pairs',
       })
       expect(verdict.possible).toHaveLength(1)
       expect(verdict.judged).toBe(3)
-      expect(verdict.notJudged).toBe(0)
+      expect(verdict.notJudged).toBe(3)
     } finally {
       arms.restore()
     }
   })
+})
+
+describe('unjudged pairs', () => {
+  it.each([
+    [1, 'base', 'run failed'],
+    [1, 'candidate', 'Agent run completed without an artifact'],
+    [1, 'grader', 'grading unavailable'],
+    [2, 'base', 'run failed'],
+    [2, 'candidate', 'The suite returned a blank string'],
+    [2, 'grader', 'grading unavailable'],
+  ] as const)(
+    'fails pass %i when %s leaves a pair unjudged',
+    async (pass, side, error) => {
+      const firstAttempt = pass === 1 ? 1 : 4
+      const arms = fakeArms({
+        failed: (run, host) =>
+          side === 'base' && host === 'base.invalid' && run === firstAttempt,
+        artifact: (run, host) => {
+          if (
+            side === 'candidate' &&
+            host === 'candidate.invalid' &&
+            run === firstAttempt
+          )
+            return pass === 1 ? null : ' \n '
+          return host
+        },
+        winner: (call) => {
+          if (side === 'grader' && call === 2 * firstAttempt)
+            throw new Error(error)
+          return 'base'
+        },
+      })
+      try {
+        const { after, results, meta, verdict } = await runSuite()
+        expect(provision).toHaveBeenCalledTimes(pass * 6)
+        expect(after).toBe("example: CAN'T JUDGE")
+        expect(verdict).toMatchObject({
+          label: "CAN'T JUDGE",
+          judged: pass * 3 - 1,
+          notJudged: 1,
+          confirmed: [],
+        })
+        expect(verdict.stopped).toBeUndefined()
+        expect(verdict.cases[0]?.recheck).toMatchObject({
+          outcome: 'not_rechecked',
+          reason: 'unjudged_pairs',
+        })
+        const diagnostics = JSON.parse(String(meta.pairwiseNotJudged?.message))
+        expect(diagnostics).toEqual([
+          expect.objectContaining({
+            caseId: 'first',
+            side,
+            error: expect.stringContaining(error),
+          }),
+        ])
+        const attempt = diagnostics[0].attempt
+        expect(attempt).toBeGreaterThanOrEqual(firstAttempt)
+        expect(attempt).toBeLessThan(firstAttempt + 3)
+        expect(results).toEqual([
+          {
+            status: 'rejected',
+            reason: expect.objectContaining({
+              message: expect.stringContaining(
+                `case first: attempt ${attempt} (${side})`,
+              ),
+            }),
+          },
+        ])
+      } finally {
+        arms.restore()
+      }
+    },
+  )
 })
 
 // A grader whose every call fails the way a refused credential does: the AI
@@ -770,19 +861,22 @@ describe('a run that stops at a configuration failure', () => {
     }
   })
 
-  it("keeps grading the rest of the suite when a case is a CAN'T SAY", async () => {
-    // One attempt fails on each arm, so every case loses a pair and still has
-    // two to judge: thin, not a configuration failure.
+  it('keeps grading later cases but fails a suite with partial coverage', async () => {
+    // Both arms fail in the same attempt, so it counts as one missing pair.
     const arms = fakeArms({ failed: (run) => run === 1, winner: () => 'none' })
     try {
       const cases = [
         { id: 'first', input: {} },
         { id: 'second', input: {} },
       ]
-      const { verdict } = await runSuite(cases)
+      const { after, verdict, meta } = await runSuite(cases)
       expect(verdict.stopped).toBeUndefined()
       expect(verdict.cases).toHaveLength(2)
-      expect(verdict.label).toBe('NO DIFFERENCE FOUND')
+      expect(after).toBe("example: CAN'T JUDGE")
+      expect(verdict.notJudged).toBe(1)
+      expect(JSON.parse(String(meta.pairwiseNotJudged?.message))).toHaveLength(
+        2,
+      )
     } finally {
       arms.restore()
     }
@@ -790,8 +884,8 @@ describe('a run that stops at a configuration failure', () => {
 
   it('does not stop on a retryable provider error while the case still judged pairs', async () => {
     const arms = fakeArms({ winner: () => 'none' })
-    // One grading call in the whole run fails with the moment's error; the rest
-    // answer. A case with two judged pairs is still judgeable, so nothing stops.
+    // One grading call fails after the SDK handled retries. The suite fails but
+    // the invocation keeps grading other cases.
     let calls = 0
     generateObject.mockImplementation(async () => {
       calls += 1
@@ -820,10 +914,11 @@ describe('a run that stops at a configuration failure', () => {
         { id: 'first', input: {} },
         { id: 'second', input: {} },
       ]
-      const { verdict } = await runSuite(cases)
+      const { after, verdict } = await runSuite(cases)
       expect(verdict.stopped).toBeUndefined()
       expect(verdict.cases).toHaveLength(2)
-      expect(verdict.label).toBe('NO DIFFERENCE FOUND')
+      expect(after).toBe("example: CAN'T JUDGE")
+      expect(verdict.label).toBe("CAN'T JUDGE")
       expect(verdict.notJudged).toBe(1)
     } finally {
       arms.restore()

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   CONFIRMING_ATTEMPTS,
   REPEAT_ATTEMPTS,
-  cannotJudge,
   readCaseVerdict,
   readRecheckedCase,
   readVerdict,
@@ -55,25 +54,6 @@ const rechecked = ({
     noisy,
     skipped,
   })
-
-describe('cannotJudge', () => {
-  it('is true when nothing was judged', () => {
-    expect(cannotJudge(0, 0)).toBe(true)
-    expect(cannotJudge(0, 3)).toBe(true)
-  })
-
-  it('is true when more than half the pairs were not judged', () => {
-    expect(cannotJudge(2, 3)).toBe(true)
-  })
-
-  it('is false at exactly half', () => {
-    expect(cannotJudge(3, 3)).toBe(false)
-  })
-
-  it('is false when most pairs were judged', () => {
-    expect(cannotJudge(9, 1)).toBe(false)
-  })
-})
 
 describe('CONFIRMING_ATTEMPTS', () => {
   it('is two of one case three attempts', () => {
@@ -531,7 +511,7 @@ describe('readVerdict', () => {
     expect(verdict.judged).toBe(0)
   })
 
-  it('reads a verdict when exactly half the pairs were judged', () => {
+  it("is CAN'T JUDGE when an improvement was confirmed but one pair was missed", () => {
     const verdict = readVerdict({
       cases: [
         readCaseVerdict({
@@ -539,14 +519,14 @@ describe('readVerdict', () => {
           readings: [
             reading(1, [change('specificity', 'better')]),
             reading(2, [change('specificity', 'better')]),
-            none,
           ],
-          notJudged: 3,
+          notJudged: 1,
         }),
       ],
-      notJudged: 3,
+      notJudged: 1,
     })
-    expect(verdict.label).toBe('BETTER')
+    expect(verdict.label).toBe("CAN'T JUDGE")
+    expect(verdict.confirmed[0]?.direction).toBe('better')
   })
 
   it("is CAN'T JUDGE when one case has no judgments despite coverage elsewhere", () => {
@@ -563,20 +543,24 @@ describe('readVerdict', () => {
     expect(verdict.label).toBe("CAN'T JUDGE")
   })
 
-  it("prefers a confirmed regression over CAN'T JUDGE coverage", () => {
-    // The regression is already established; missing coverage elsewhere must not
-    // hide it.
+  it("reports CAN'T JUDGE but keeps evidence of a regression another case confirmed", () => {
+    // The regression is evidence, not a verdict for the incomplete suite.
     const verdict = readVerdict({
       cases: [
         rechecked({
           first: [worse(), worse(), []],
           second: [worse(), worse(), worse()],
         }),
-        readCaseVerdict({ caseId: 'a2', readings: [], notJudged: 3 }),
+        readCaseVerdict({
+          caseId: 'a2',
+          readings: pass(1, [[], []]),
+          notJudged: 1,
+        }),
       ],
-      notJudged: 3,
+      notJudged: 1,
     })
-    expect(verdict.label).toBe('WORSE')
+    expect(verdict.label).toBe("CAN'T JUDGE")
+    expect(verdict.confirmed[0]?.direction).toBe('worse')
   })
 
   it('keeps a verdict when nothing was stopped', () => {
@@ -621,7 +605,7 @@ describe('readVerdict', () => {
       expect(verdict.stopped).toEqual(stopped)
       // What it managed to grade is still reported: the evidence is not thrown
       // away, it just no longer decides anything.
-      expect(verdict.judged).toBe(readings.judged)
+      expect(verdict.judged).toBe(label === 'WORSE' ? 6 : 3)
     },
   )
 
