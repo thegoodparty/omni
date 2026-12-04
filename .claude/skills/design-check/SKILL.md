@@ -46,8 +46,20 @@ Say when a fix reaches more than the change (shared code, Win and Serve).
 Draw each finding as made next to the fix with the real components:
 `node .claude/skills/design-check/scripts/compare.mjs compare.tsx <out>`
 (`compare.tsx` default-exports `{ id, what, where, fix, now, proposed, source? }[]`).
-When a decision needs the whole page, screenshot it. Ask the person to pick for
-each, or for a group: **swap**, **new**, or **keep** (with a reason).
+When a decision needs the whole page, screenshot it.
+
+Show it on one Claude Artifact canvas (the Design type), not loose images, so
+the person comments on the canvas itself: a summary frame that opens with how
+to review (comment on any frame; tag Claude to have it acted on at once, or
+leave plain comments and say "check the comments" in chat), then every finding
+and the question for each, one frame per finding (its `finding-<nn>-<id>.png`
+from `compare.mjs`), one per page screenshot. Give the link. Ask the person to
+pick for each, or for a group: **swap**, **new**, or **keep** (with a reason),
+in chat or as comments. A comment sent to Claude (Send to Claude or @claude)
+reaches the session at once; plain ones are read when the person says to look
+at the comments (`ArtifactComments`). Act on each and update the canvas. Reply
+on and resolve the ones sent to Claude; report the plain ones in chat, since
+only sent ones take a reply.
 
 ## 4. Record and do
 
