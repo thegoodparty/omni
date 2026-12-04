@@ -7,19 +7,19 @@ import {
 } from '@/llm/tools/peopleData.tools'
 import type { PeopleDataScope } from '@/peopleDb/query/peopleDataQuery'
 import { PeopleDataService } from '@/peopleDb/services/peopleData.service'
-import { defineTool } from './tool'
+import { defineTool, type ToolContext } from './tool'
 
-export const agentPeopleTools = (mode: PeopleDataScope['mode']) => ({
+export const agentPeopleTools = (
+  mode: PeopleDataScope['mode'],
+  resolveScope = (ctx: ToolContext) =>
+    ctx.get(PeopleDataService).scope(ctx.organizationSlug, mode),
+) => ({
   query_people_data: defineTool({
     description: PEOPLE_DATA_DESCRIPTION,
     input: peopleQueryInput,
     execute: async ({ sql }, ctx) => {
       const people = ctx.get(PeopleDataService)
-      return people.query(
-        await people.scope(ctx.organizationSlug, mode),
-        sql,
-        ctx.signal,
-      )
+      return people.query(await resolveScope(ctx), sql, ctx.signal)
     },
   }),
   describe_people_data: defineTool({
@@ -27,10 +27,7 @@ export const agentPeopleTools = (mode: PeopleDataScope['mode']) => ({
     input: peopleMetadataInput,
     execute: async (_, ctx) => {
       const people = ctx.get(PeopleDataService)
-      return people.describe(
-        await people.scope(ctx.organizationSlug, mode),
-        ctx.signal,
-      )
+      return people.describe(await resolveScope(ctx), ctx.signal)
     },
   }),
   get_district_issue_signals: defineTool({
@@ -40,7 +37,7 @@ export const agentPeopleTools = (mode: PeopleDataScope['mode']) => ({
     execute: async (_, ctx) => {
       const people = ctx.get(PeopleDataService)
       const result = await people.issueSignals(
-        await people.scope(ctx.organizationSlug, mode),
+        await resolveScope(ctx),
         ctx.signal,
       )
       return mode === 'win' &&

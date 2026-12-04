@@ -1,10 +1,18 @@
 import { Injectable } from '@nestjs/common'
-import { CommunityIssue, CommunityIssueList } from '../../generated/prisma'
+import {
+  CommunityIssue,
+  CommunityIssueList,
+  type Prisma,
+} from '../../generated/prisma'
 import { createPrismaBase, MODELS } from 'src/prisma/util/prisma.util'
 import {
   CommunityIssuesArtifact,
   CommunityIssuesArtifactIssue,
 } from '../communityIssueArtifact.validation'
+
+export type CommunityIssueBeforeWrite = (
+  tx: Prisma.TransactionClient,
+) => Promise<void>
 
 export type CommunityIssueUpsertSummary = {
   list: CommunityIssueList
@@ -22,7 +30,7 @@ export class CommunityIssueUpsertService extends createPrismaBase(
   MODELS.CommunityIssue,
 ) {
   async upsertFromArtifact(
-    run: { runId: string },
+    run: { runId: string; beforeWrite?: CommunityIssueBeforeWrite },
     artifact: CommunityIssuesArtifact,
   ): Promise<CommunityIssueUpsertSummary | null> {
     const list =
@@ -100,6 +108,7 @@ export class CommunityIssueUpsertService extends createPrismaBase(
     // same org+list could interleave archive-by-omission with the other's creates
     // under READ COMMITTED; the pipeline is agent-triggered so this is rare.
     await this.client.$transaction(async (tx) => {
+      await run.beforeWrite?.(tx)
       for (const issue of idCarrying) {
         await tx.communityIssue.update({
           where: { id: issue.existing_issue_id },

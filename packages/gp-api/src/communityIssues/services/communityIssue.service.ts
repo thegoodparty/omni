@@ -12,6 +12,7 @@ import { EVENTS } from 'src/vendors/segment/segment.types'
 import { DashboardCardsService } from '@/dashboardCards/services/dashboardCards.service'
 import { validateCommunityIssuesArtifact } from '../communityIssueArtifact.validation'
 import {
+  type CommunityIssueBeforeWrite,
   CommunityIssueUpsertService,
   CommunityIssueUpsertSummary,
 } from './communityIssueUpsert.service'
@@ -31,7 +32,11 @@ const parseJson = (raw: string): Record<string, unknown> =>
 // What ingesting an artifact needs of the run that produced it: the id every
 // issue is stamped with, and the org whose feed and cards it writes. A PMF
 // Engine run and an AgentRun both answer these.
-type GeneratedRun = { runId: string; organizationSlug: string }
+type GeneratedRun = {
+  runId: string
+  organizationSlug: string
+  beforeWrite?: CommunityIssueBeforeWrite
+}
 
 // Cap on how many issues per list get flattened into the email event below.
 const MAX_EMAIL_ISSUES = 5
@@ -128,7 +133,7 @@ export class CommunityIssueService extends createPrismaBase(
   // upsert is one transaction that stamps every issue it writes with the run,
   // so a run that already has stamped rows is done.
   async ingestAgentArtifact(
-    run: { runId: string; organizationSlug: string },
+    run: GeneratedRun,
     artifact: unknown,
   ): Promise<void> {
     const applied = await this.model.count({

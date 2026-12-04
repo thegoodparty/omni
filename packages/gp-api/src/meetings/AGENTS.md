@@ -202,6 +202,31 @@ The `meetings` feature is a transport-layer caller of the `agentExperiments` mod
 - **Result handling**: on the PMF Engine the `agentExperimentResult` pg-boss job's worker, `AgentExperimentResultService.handleAgentExperimentResult` (`src/queue/inbox/agentExperimentResult.service.ts`), optimistically flips the run to a terminal state, then `await`s `meetingBriefings.onExperimentRunCompleted(updatedRun)` inside a `.catch` so a briefing-write failure doesn't retry the job. On gp-api's engine the agents' `onArtifact`s are `MeetingBriefingsService.onScheduleArtifact` and `MeetingBriefingsService.onBriefingArtifact`, which do the same work from the run's own output, because `onArtifact` runs before the run is marked completed and a reader would not see it yet. `onExperimentRunCompleted` and the native hook both funnel into `completeBriefingRun`, so a briefing's product writes exist once.
 - **Artifact contracts**: per-experiment `manifest.json` files in the `agent-experiment-metadata-dev` S3 bucket (rough pointer — exact paths are owned by the runbooks repo; check there for the source of truth). Regenerate types via `tsx scripts/generate-agent-job-types.ts`.
 
+## Modeled sentiment in native briefings
+
+The native briefing uses the shared Serve people-data adapters. The current
+organization's local district must match the persisted meeting input's state
+and district pair. The input can veto a read, not authorize one. An at-large
+seat without a local mapping, or a stale mapping, never reads statewide data.
+
+Only the fixed `get_district_issue_signals` aggregate can satisfy the modeled
+output gate. Its registry covers the existing briefing topics, with the Serve
+100-record and 80%-coverage floors for reportable means. Source denominators
+use topic coverage. Ordinary reads and metadata do not count as evidence.
+
+A complete agenda may publish without modeled sentiment. The submit gate
+requires packet-grounded context, an omission disclosure in the executive
+summary, a reason in `run_metadata.run_decisions`, and no modeled display section,
+research detail, claim or source. Missing sentiment stays null; it does not
+turn a verified agenda into a placeholder. The artifact schema, agenda
+publishability checks and upload submission matching are unchanged.
+
+The `meeting_briefing` pairwise suite uses the Hendersonville Serve position
+and local mapping on both arms for those fixtures. Salem and Bellingham test
+public discovery with no matching modeled scope; they do not test coverage in
+those districts. There is no warehouse snapshot. A failure to produce an
+artifact is still unjudgeable, not a tie.
+
 ## Scheduled jobs
 
 | Schedule (`src/jobs/jobs.registry.ts`) | Service / method                                | Cron              |

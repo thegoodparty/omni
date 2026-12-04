@@ -174,7 +174,16 @@ accepted.
   same organization policy, but neither metadata nor ordinary reads can back
   modeled claims. Topic scores are within-state percentile ranks; a threshold
   count is not a headcount of people with that view. `districtDescriptor` is
-  only prose for web research, never a warehouse scope override.
+  only prose for web research, never a warehouse scope override. The gp-api
+  dispatcher saves the server-resolved district ID with the run. The worker
+  rejects a changed district before the model, at district reads, and before
+  checkpointing the artifact. Applying it (including replay) rechecks the
+  district with the org row locked in the feed write transaction. Pre-binding
+  inputs are not rebound to the current district. A
+  matching district with no covered data can still report `insufficient_signal`.
+  The judge's dev/preview route binds a matching Serve owner target from the
+  server even when the L2 hints are omitted. Only a test owner can run a
+  different target; those runs have no people or feed reads and do not ingest.
 - Signup's `HIGH` priority is not carried over.
 - `onArtifact` is the same `ingestAgentArtifact` path: the upsert with
   archive-by-omission, carried `existing_issue_id`s (so a priority made from

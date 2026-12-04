@@ -20,6 +20,7 @@ import {
 import { isRecord } from '@/llm/tools/util/isRecord.util'
 import { isPrivatePeopleTool } from '@/llm/tools/peopleDataReceipt'
 import { instrumentTool, ToolRefusalError, withToolSpan } from './agentRunSpans'
+import type { AgentDefinition } from './defineAgent'
 import type { AgentTool, ToolContext } from './tools/tool'
 
 export const SUBMIT_TOOL = 'submitOutput'
@@ -196,6 +197,7 @@ export type AgentLoopArgs = {
   // The agent's anti-fabrication carve-out (defineAgent.ts). Absent means the
   // gate never applies, which is every agent that reads no warehouse table.
   dataRequiredUnless?: { field: string; values: readonly string[] }
+  allowWithoutWarehouseData?: AgentDefinition['allowWithoutWarehouseData']
   toolContext: Omit<ToolContext, 'stepKey'>
   savedSteps: number
   maxSteps: number
@@ -270,7 +272,8 @@ export const runAgentLoop = async (args: AgentLoopArgs): Promise<unknown> => {
     if (
       warehouseTools.length > 0 &&
       warehouseQueries === 0 &&
-      !carveOutApplies(parsed.data, args.dataRequiredUnless)
+      !carveOutApplies(parsed.data, args.dataRequiredUnless) &&
+      !args.allowWithoutWarehouseData?.(parsed.data)
     ) {
       throw new ToolRefusalError(
         'no_data',

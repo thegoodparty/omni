@@ -1,12 +1,19 @@
 import { z } from 'zod'
 import { TrendingIssuesOutputSchema } from '../trendingIssuesAgent/trendingIssues.schema'
 
-// The L2 pair is accepted for saved inputs; the tools only use server scope.
+// The L2 pair is a hint; only the server-stamped binding gates district reads.
+// A null binding is reserved for web-only judge runs that never ingest.
 export const TopCommunityIssuesInputSchema = z.object({
   organizationSlug: z.string().min(1),
   state: z.string().regex(/^[A-Z]{2}$/),
   office: z.string().min(1),
   districtDescriptor: z.string().min(1),
+  districtBinding: z
+    .object({
+      districtId: z.string().min(1).nullable(),
+      positionId: z.string().min(1).nullable(),
+    })
+    .nullable(),
   l2DistrictType: z.string().min(1).optional(),
   l2DistrictName: z.string().min(1).optional(),
   today: z.iso.date(),

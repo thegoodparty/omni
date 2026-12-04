@@ -120,6 +120,8 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
           startedAt: run.startedAt ?? new Date(),
         },
       })
+      const input = definition.input.parse(run.input)
+      await definition.validateRun?.(input, context)
       const agentModel = this.models.resolve(definition.model)
       // An artifact on the run means an earlier attempt finished the loop and
       // died before onArtifact: the output is settled, so this attempt writes
@@ -148,6 +150,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
                     abortSignal: timedOut.signal,
                   },
                 )
+                await definition.validateRun?.(input, context)
                 timedOut.signal.throwIfAborted()
                 // Inside the span and before onArtifact, so a task that dies
                 // in between finds it here and does not redo the loop.
@@ -159,7 +162,6 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
               },
             )
       timedOut.signal.throwIfAborted()
-      const input = definition.input.parse(run.input)
       await definition.onArtifact(output, { runId: run.id, input }, context)
       const completion = definition.completion?.(output, input)
       if (completion?.status === 'continue') {
@@ -339,9 +341,13 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
       ...(definition.dataRequiredUnless && {
         dataRequiredUnless: definition.dataRequiredUnless,
       }),
+      ...(definition.allowWithoutWarehouseData && {
+        allowWithoutWarehouseData: definition.allowWithoutWarehouseData,
+      }),
       toolContext: {
         runId: run.id,
         organizationSlug: run.organizationSlug,
+        runInput: z.json().parse(run.input),
         signal: control.abortSignal,
         get: context.get,
       },

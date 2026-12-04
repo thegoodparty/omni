@@ -32,6 +32,9 @@ export type AgentDefinition<
   // than derived, because the carve-out's values are the agent's own
   // vocabulary.
   dataRequiredUnless?: { field: string; values: readonly string[] }
+  validateRun?: (input: z.infer<I>, context: WorkerContext) => Promise<void>
+  // A schema-valid output that explicitly omits modeled evidence.
+  allowWithoutWarehouseData?: (artifact: z.infer<O>) => boolean
   // Saves the validated output where the product reads it. It can run twice
   // for one run, so make it an upsert.
   onArtifact: (
@@ -63,15 +66,29 @@ export const defineAgent = <
 >(
   definition: AgentDefinition<I, O>,
 ): AgentDefinition => {
-  const { completion, onFailure, ...rest } = definition
+  const {
+    completion,
+    onFailure,
+    validateRun,
+    allowWithoutWarehouseData,
+    ...rest
+  } = definition
   return {
     ...rest,
+    ...(validateRun && {
+      validateRun: (input, context) =>
+        validateRun(definition.input.parse(input), context),
+    }),
     onArtifact: async (artifact, run, context) =>
       definition.onArtifact(
         definition.output.parse(artifact),
         { runId: run.runId, input: definition.input.parse(run.input) },
         context,
       ),
+    ...(allowWithoutWarehouseData && {
+      allowWithoutWarehouseData: (artifact) =>
+        allowWithoutWarehouseData(definition.output.parse(artifact)),
+    }),
     ...(completion && {
       completion: (artifact, input) =>
         completion(

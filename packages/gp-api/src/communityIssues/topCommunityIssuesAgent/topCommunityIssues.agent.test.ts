@@ -10,7 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AgentModels } from '@/agents/agentModels'
 import { AGENTS } from '@/agents/agents.registry'
+import { agentManifest, manifestShapeHash } from '@/agents/manifest'
 import { AgentWebService } from '@/agents/tools/agentWeb.service'
+import { FeaturesService } from '@/features/services/features.service'
+import { JobsService } from '@/jobs/jobs.service'
 import {
   AgentRunStatus,
   CommunityIssueCategory,
@@ -21,19 +24,24 @@ import {
 } from '@/generated/prisma'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { PeopleDbxStatementClient } from '@/peopleDb/databricks/peopleDbxStatement.client'
-import { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
+import { ElectionDistrictService } from '@/peopleDb/services/electionDistrict.service'
 import { useTestService } from '@/test-service'
 // Imported after useTestService: analytics.service sits on a circular import
 // chain and must not be the first app-graph module evaluated.
 import { AnalyticsService } from '@/analytics/analytics.service'
 import { EVENTS } from '@/vendors/segment/segment.types'
+import { CommunityIssueUpsertService } from '../services/communityIssueUpsert.service'
 import { TopCommunityIssuesInputSchema } from './topCommunityIssues.schema'
 
 const service = useTestService({ jobs: true })
 
 const BASE = '/v1/community-issues'
 
+const WARD_2_ID = uuidv7()
+const WARD_3_ID = uuidv7()
+
 const SERVE_CONTEXT = {
+  districtId: WARD_2_ID,
   state: 'NC',
   positionName: 'City Council Member',
   l2DistrictType: 'City_Ward',
@@ -86,7 +94,10 @@ const toolCall = (toolName: string, input: unknown) => ({
   input: JSON.stringify(input),
 })
 
-const scriptedModel = () => {
+const scriptedModel = (
+  beforeStep?: (step: number) => Promise<void>,
+  fallback = false,
+) => {
   const prompts: string[] = []
   const reply = (options: LanguageModelV3CallOptions) => {
     prompts.push(JSON.stringify(options.prompt))
@@ -94,6 +105,15 @@ const scriptedModel = () => {
     if (step === 0)
       return toolCall('getCommunityIssues', { list: 'top_community' })
     if (step === 1) return toolCall('get_district_issue_signals', {})
+    if (fallback)
+      return toolCall('submitOutput', {
+        output: {
+          ...output([]),
+          sources_used: [],
+          data_quality: 'insufficient_signal',
+          data_quality_reason: 'No district modeled data was available.',
+        },
+      })
     return toolCall('submitOutput', {
       output: output([
         issue('Stormwater flooding on Murchison Road', 1, carriedId),
@@ -102,27 +122,30 @@ const scriptedModel = () => {
     })
   }
   const model = new MockLanguageModelV3({
-    doStream: async (options) => ({
-      stream: simulateReadableStream<LanguageModelV3StreamPart>({
-        chunks: [
-          { type: 'stream-start', warnings: [] },
-          reply(options),
-          {
-            type: 'finish',
-            finishReason: { unified: 'tool-calls', raw: 'tool_use' },
-            usage: {
-              inputTokens: {
-                total: 2000,
-                noCache: 2000,
-                cacheRead: 0,
-                cacheWrite: 0,
+    doStream: async (options) => {
+      await beforeStep?.(prompts.length)
+      return {
+        stream: simulateReadableStream<LanguageModelV3StreamPart>({
+          chunks: [
+            { type: 'stream-start', warnings: [] },
+            reply(options),
+            {
+              type: 'finish',
+              finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+              usage: {
+                inputTokens: {
+                  total: 2000,
+                  noCache: 2000,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                },
+                outputTokens: { total: 200, text: 200, reasoning: undefined },
               },
-              outputTokens: { total: 200, text: 200, reasoning: undefined },
             },
-          },
-        ],
-      }),
-    }),
+          ],
+        }),
+      }
+    },
   })
   spies.push(
     vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
@@ -148,22 +171,54 @@ const topRow = (title: string, rank: number) =>
     },
   })
 
-const seedRun = (input: Prisma.InputJsonObject, organizationSlug = orgSlug) =>
-  service.prisma.agentRun.create({
+const runInput = () => ({
+  organizationSlug: orgSlug,
+  state: 'NC',
+  office: 'City Council Member',
+  districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
+  districtBinding: { districtId: WARD_2_ID, positionId: null },
+  today: '2026-11-18',
+})
+
+const seedRun = (
+  input: Prisma.InputJsonObject,
+  artifact?: Prisma.InputJsonObject,
+) => {
+  const manifest = agentManifest(AGENTS.top_community_issues!)
+  return service.prisma.agentRun.create({
     data: {
       agentName: 'top_community_issues',
-      organizationSlug,
-      status: AgentRunStatus.running,
-      manifest: {},
-      shapeHash: 'a-shape',
+      organizationSlug: orgSlug,
+      status: artifact ? AgentRunStatus.running : AgentRunStatus.queued,
+      manifest,
+      shapeHash: manifestShapeHash(manifest),
       input,
+      artifact,
     },
+  })
+}
+
+const moveToWard3 = async () => {
+  await service.prisma.organization.update({
+    where: { slug: orgSlug },
+    data: { overrideDistrictId: WARD_3_ID },
+  })
+}
+
+const readFeed = () =>
+  service.prisma.communityIssue.findMany({
+    where: { organizationSlug: orgSlug },
+    orderBy: { rank: 'asc' },
   })
 
 beforeEach(async () => {
   orgSlug = `eo-top-${uuidv7()}`
   await service.prisma.organization.create({
-    data: { slug: orgSlug, ownerId: service.user.id },
+    data: {
+      slug: orgSlug,
+      ownerId: service.user.id,
+      overrideDistrictId: WARD_2_ID,
+    },
   })
   const office = await service.prisma.electedOffice.create({
     data: { userId: service.user.id, organizationSlug: orgSlug },
@@ -183,17 +238,22 @@ beforeEach(async () => {
   })
   spies.push(
     vi
+      .spyOn(service.app.get(FeaturesService), 'isFeatureEnabled')
+      .mockResolvedValue(false),
+    vi
       .spyOn(service.app.get(OrganizationsService), 'resolveServeContext')
       .mockResolvedValue(SERVE_CONTEXT),
     vi
-      .spyOn(service.app.get(PeopleDatasetService), 'resolveAgentScope')
-      .mockResolvedValue({
-        mode: 'serve',
-        base: 'voters',
+      .spyOn(service.app.get(ElectionDistrictService), 'findDistrictById')
+      .mockImplementation(async (id) => ({
+        id,
         state: SERVE_CONTEXT.state,
-        districtType: SERVE_CONTEXT.l2DistrictType,
-        districtName: SERVE_CONTEXT.l2DistrictName,
-      }),
+        type: SERVE_CONTEXT.l2DistrictType,
+        name:
+          id === WARD_2_ID
+            ? SERVE_CONTEXT.l2DistrictName
+            : 'FAYETTEVILLE CITY WARD 3',
+      })),
   )
 })
 
@@ -270,6 +330,7 @@ describe('top_community_issues on gp-api agents', () => {
       state: 'NC',
       office: 'City Council Member',
       districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
+      districtBinding: { districtId: WARD_2_ID, positionId: null },
     })
     expect(run.input).not.toHaveProperty('l2DistrictType')
     expect(prompts[1]).toContain(carriedId)
@@ -540,13 +601,7 @@ describe('top_community_issues on gp-api agents', () => {
       .spyOn(service.app.get(AnalyticsService), 'track')
       .mockResolvedValue({ event: 'stub', userId: 'stub' })
     spies.push(track)
-    const run = await seedRun({
-      organizationSlug: orgSlug,
-      state: 'NC',
-      office: 'City Council Member',
-      districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
-      today: '2026-11-18',
-    })
+    const run = await seedRun(runInput())
 
     await AGENTS.top_community_issues?.onArtifact(
       output([
@@ -573,6 +628,128 @@ describe('top_community_issues on gp-api agents', () => {
     expect(track.mock.calls.map((call) => call[1])).toEqual([
       EVENTS.CommunityIssues.TopIssuesRefreshed,
     ])
+  })
+
+  it.each([false, true])(
+    'rejects a stale same-state run (saved artifact: %s)',
+    async (saved) => {
+      const query = vi
+        .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
+        .mockResolvedValue({ columns: [], rows: [] })
+      spies.push(query)
+      const prompts = scriptedModel()
+      const prior = await readFeed()
+      const run = await seedRun(runInput(), saved ? output([]) : undefined)
+      await moveToWard3()
+
+      await service.app.get(JobsService).send('agentRun', { runId: run.id })
+      await service.jobs.settle({ allowDeadLetters: true })
+
+      expect(query).not.toHaveBeenCalled()
+      expect(prompts).toHaveLength(0)
+      expect(
+        await service.prisma.agentRun.findUniqueOrThrow({
+          where: { id: run.id },
+        }),
+      ).toMatchObject({
+        status: AgentRunStatus.failed,
+        error: 'The run district is no longer authorized',
+      })
+      expect(await readFeed()).toEqual(prior)
+    },
+  )
+
+  it.each([1, 2])(
+    'checks the current district at tool calls and before publishing (change at model step %s)',
+    async (changeStep) => {
+      vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
+      const query = vi
+        .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
+        .mockResolvedValue({ columns: [], rows: [] })
+      spies.push(query)
+      scriptedModel(async (step) => {
+        if (step === changeStep) await moveToWard3()
+      }, true)
+      const prior = await readFeed()
+
+      await service.client.post(
+        `${BASE}/self-dispatch`,
+        { type: 'top_community_issues' },
+        { headers: { 'x-organization-slug': orgSlug } },
+      )
+      await service.jobs.settle({ allowDeadLetters: true })
+
+      expect(query).toHaveBeenCalledTimes(changeStep - 1)
+      expect(
+        await service.prisma.agentRun.findFirstOrThrow({
+          where: { organizationSlug: orgSlug },
+        }),
+      ).toMatchObject({
+        status: AgentRunStatus.failed,
+        artifact: null,
+        error: 'The run district is no longer authorized',
+      })
+      expect(await readFeed()).toEqual(prior)
+    },
+  )
+
+  it('rechecks a replayed artifact inside the feed write transaction', async () => {
+    const upsert = service.app.get(CommunityIssueUpsertService)
+    const write = upsert.upsertFromArtifact.bind(upsert)
+    spies.push(
+      vi
+        .spyOn(upsert, 'upsertFromArtifact')
+        .mockImplementationOnce(async (run, artifact) => {
+          await moveToWard3()
+          return write(run, artifact)
+        }),
+    )
+    const prompts = scriptedModel()
+    const prior = await readFeed()
+    const run = await seedRun(runInput(), output([]))
+
+    await service.app.get(JobsService).send('agentRun', { runId: run.id })
+    await service.jobs.settle({ allowDeadLetters: true })
+
+    expect(prompts).toHaveLength(0)
+    expect(
+      await service.prisma.agentRun.findUniqueOrThrow({
+        where: { id: run.id },
+      }),
+    ).toMatchObject({
+      status: AgentRunStatus.failed,
+      error: 'The run district is no longer authorized',
+    })
+    expect(await readFeed()).toEqual(prior)
+  })
+
+  it('lets an unchanged district disclose an empty people-data read', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
+    const query = vi
+      .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
+      .mockResolvedValue({ columns: [], rows: [] })
+    spies.push(query)
+    scriptedModel(undefined, true)
+
+    await service.client.post(
+      `${BASE}/self-dispatch`,
+      { type: 'top_community_issues' },
+      { headers: { 'x-organization-slug': orgSlug } },
+    )
+    await service.jobs.settle()
+
+    expect(query).toHaveBeenCalledTimes(1)
+    expect(query.mock.calls[0]?.[0].params.map(({ value }) => value)).toContain(
+      SERVE_CONTEXT.l2DistrictName,
+    )
+    expect(
+      await service.prisma.agentRun.findFirstOrThrow({
+        where: { organizationSlug: orgSlug },
+      }),
+    ).toMatchObject({
+      status: AgentRunStatus.completed,
+      artifact: { data_quality: 'insufficient_signal', sources_used: [] },
+    })
   })
 
   it('starts no run for an organization in test mode', async () => {

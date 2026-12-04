@@ -7,6 +7,7 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { z } from 'zod'
 import {
   AgentRunStatus,
+  ElectedOfficeWinSource,
   ExperimentRunStatus,
   MeetingResourceLocationType,
   UserAgendaSource,
@@ -17,8 +18,12 @@ import { AGENTS } from '@/agents/agents.registry'
 import { AgentsService } from '@/agents/agents.service'
 import { defineAgent } from '@/agents/defineAgent'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
+import { FeaturesService } from '@/features/services/features.service'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
+import { PeopleDbxStatementClient } from '@/peopleDb/databricks/peopleDbxStatement.client'
+import { ElectionDistrictService } from '@/peopleDb/services/electionDistrict.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
+import { NO_MODELED_SENTIMENT } from '../meetingBriefingAgent/meetingBriefing.prompt'
 // Imported after useTestService: analytics.service sits on a circular import
 // chain (analytics -> users -> campaigns -> analytics) and must not be the
 // first app-graph module evaluated, or Nest sees an undefined DI token.
@@ -835,4 +840,252 @@ describe('the native engine’s run reaches the row through onArtifact', () => {
       meeting_date: '2026-07-15',
     })
   })
+})
+
+describe('native briefing people evidence', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it.each([
+    'covered',
+    'below floor',
+    'stale district',
+    'state only',
+    'missing district pair',
+  ])(
+    'publishes the packet with the right evidence when scope is %s',
+    async (scenario) => {
+      const orgSlug = 'eo-briefing-evidence'
+      const eo = await seedOrgAndOffice(orgSlug)
+      const districtId = randomUUID()
+      await service.prisma.organization.update({
+        where: { slug: orgSlug },
+        data: { overrideDistrictId: districtId },
+      })
+      await service.prisma.electedOffice.update({
+        where: { id: eo.id },
+        data: { winSource: ElectedOfficeWinSource.self_reported },
+      })
+      const stateOnly = scenario === 'state only'
+      const districtType = stateOnly ? 'State' : 'City'
+      const districtName = stateOnly ? 'MN' : 'EXAMPLE CITY'
+      vi.spyOn(
+        service.app.get(ElectionDistrictService),
+        'findDistrictById',
+      ).mockResolvedValue({
+        id: districtId,
+        state: 'MN',
+        type: districtType,
+        name: scenario === 'stale district' ? 'ANOTHER CITY' : districtName,
+      })
+      vi.spyOn(
+        service.app.get(FeaturesService),
+        'isFeatureEnabled',
+      ).mockResolvedValue(false)
+      const covered = scenario === 'covered'
+      const warehouse = vi
+        .spyOn(service.app.get(PeopleDbxStatementClient), 'query')
+        .mockImplementation(async ({ sql, params }) => {
+          if (sql.includes('information_schema.columns')) {
+            return {
+              columns: [],
+              rows: params.slice(2).map(({ value }) => [value, 'STRING', null]),
+            }
+          }
+          if (!sql.includes('AVG(')) {
+            return { columns: ['people_count'], rows: [['125']] }
+          }
+          const row = (sql.match(/AVG\(/g) ?? []).flatMap((_, i) =>
+            i === 0
+              ? ['62.5', covered ? '120' : '99', '75', '15']
+              : [null, '0', '0', '0'],
+          )
+          return { columns: [], rows: [[covered ? '125' : '99', ...row]] }
+        })
+
+      const date = '2026-07-15'
+      const timestamp = `${date}T00:00:00.000Z`
+      const text = 'The council will vote on the affordable housing fund.'
+      const item = {
+        id: 'item_001',
+        item_number: '1',
+        title: 'Affordable housing fund',
+        tier: 'queued',
+        vote_required: true,
+        tier_reason: ['vote_required'],
+        display: { summary: text, constituent_sentiment: null },
+        research: {
+          raw_context: [
+            {
+              chunk_id: 'item_001_p001',
+              item_id: 'item_001',
+              item_title: 'Affordable housing fund',
+              tier: 'queued',
+              source_id: 'src-1',
+              pages: [1],
+              text,
+            },
+          ],
+          full_treatment: {
+            haystaq_detail: null,
+            news_articles: null,
+            budget_detail: null,
+          },
+        },
+      }
+      const agendaSource = {
+        id: 'src-1',
+        name: 'City Council agenda',
+        source_type: 'agenda_packet',
+        retrieved_at: timestamp,
+        retrieved_text_or_snapshot: text,
+      }
+      const artifact = {
+        ...READY_ARTIFACT(date),
+        experiment_id: BRIEFING,
+        briefing_type: 'city_council_meeting',
+        generated_at: timestamp,
+        official_name: 'Example Official',
+        estimated_read_minutes: 1,
+        executive_summary: { lead_in: NO_MODELED_SENTIMENT, items: [] },
+        run_metadata: {
+          agenda_packet_url: 'https://city.gov/agenda.pdf',
+          discovered_agenda_location: 'https://city.gov/agendas',
+          agenda_availability: 'full_packet',
+          source_bundle_retrieved_at: timestamp,
+          run_decisions: [
+            {
+              timestamp,
+              decision: 'modeled_sentiment_omitted',
+              reason: 'No reportable local coverage.',
+            },
+          ],
+        },
+        items: [item],
+        claims: [],
+        sources: [agendaSource],
+        required_data_points: [],
+        disclosure: 'This briefing was generated with AI assistance.',
+      }
+      const withSentiment = {
+        ...artifact,
+        ...(covered && {
+          executive_summary: { lead_in: 'One vote.', items: [] },
+          run_metadata: { ...artifact.run_metadata, run_decisions: [] },
+        }),
+        items: [
+          {
+            ...item,
+            display: {
+              ...item.display,
+              constituent_sentiment: {
+                summary: 'GoodParty.org modeled a lean toward housing support.',
+                haystaq_column: 'hs_affordable_housing_gov_has_role',
+                mean_score: 62.5,
+                score_direction: 'Government has a role in affordable housing',
+                voter_count: 120,
+                haystaq_status: 'ok',
+                source_ids: ['src-2'],
+              },
+            },
+          },
+        ],
+        sources: [
+          agendaSource,
+          {
+            id: 'src-2',
+            name: 'GoodParty.org modeled constituent sentiment',
+            source_type: 'haystaq',
+            retrieved_at: timestamp,
+            retrieved_text_or_snapshot:
+              'A modeled mean of 62.5 on 120 records.',
+          },
+        ],
+      }
+      const calls = [
+        { toolName: 'describe_people_data', input: {} },
+        {
+          toolName: 'query_people_data',
+          input: { sql: 'SELECT COUNT(*) FROM people_data' },
+        },
+        { toolName: 'get_district_issue_signals', input: {} },
+        { toolName: 'submitOutput', input: { output: withSentiment } },
+        { toolName: 'submitOutput', input: { output: artifact } },
+      ]
+      const prompts: string[] = []
+      vi.spyOn(service.app.get(AgentModels), 'resolve').mockReturnValue({
+        modelId: 'claude-sonnet-4-6',
+        provider: 'anthropic',
+        model: new MockLanguageModelV3({
+          doStream: async ({ prompt }) => {
+            const call = calls[prompts.length]
+            if (!call) throw new Error('unexpected model step')
+            prompts.push(JSON.stringify(prompt))
+            return {
+              stream: simulateReadableStream<LanguageModelV3StreamPart>({
+                chunks: [
+                  { type: 'stream-start', warnings: [] },
+                  {
+                    type: 'tool-call',
+                    toolCallId: String(prompts.length),
+                    toolName: call.toolName,
+                    input: JSON.stringify(call.input),
+                  },
+                  {
+                    type: 'finish',
+                    finishReason: { unified: 'tool-calls', raw: 'tool_use' },
+                    usage: {
+                      inputTokens: {
+                        total: 1,
+                        noCache: 1,
+                        cacheRead: 0,
+                        cacheWrite: 0,
+                      },
+                      outputTokens: { total: 1, text: 1, reasoning: undefined },
+                    },
+                  },
+                ],
+              }),
+            }
+          },
+        }),
+      })
+
+      const { runId } = await service.app.get(AgentsService).run(BRIEFING, {
+        organizationSlug: orgSlug,
+        officialName: 'Example Official',
+        state: 'MN',
+        meetingDate: date,
+        ...(scenario !== 'missing district pair' && {
+          l2DistrictType: districtType,
+          l2DistrictName: districtName,
+        }),
+      })
+      await service.jobs.settle()
+
+      const published = await service.prisma.meetingBriefing.findFirstOrThrow({
+        where: { electedOfficeId: eo.id },
+      })
+      expect(published.agentRunId).toBe(runId)
+      expect(published.artifact).toEqual(covered ? withSentiment : artifact)
+      expect(prompts).toHaveLength(covered ? 4 : 5)
+      if (!covered) expect(prompts[4]).toContain('No warehouse query succeeded')
+      if (covered || scenario === 'below floor') {
+        expect(prompts[3]).toContain(
+          '"columns":["people_count"],"rows":[["125"]]',
+        )
+        expect(warehouse).toHaveBeenCalledTimes(3)
+        expect(warehouse).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            sql: expect.stringContaining('AND `City` ='),
+            params: expect.arrayContaining([
+              expect.objectContaining({ value: 'EXAMPLE CITY' }),
+            ]),
+          }),
+          expect.objectContaining({ rowLimit: 1, agentRead: true }),
+        )
+      } else {
+        expect(warehouse).not.toHaveBeenCalled()
+      }
+    },
+  )
 })

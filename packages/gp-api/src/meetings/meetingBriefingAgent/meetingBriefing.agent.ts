@@ -1,73 +1,96 @@
 import { defineAgent } from '@/agents/defineAgent'
 import { checkLink } from '@/agents/tools/checkLink'
 import { fetchPage } from '@/agents/tools/fetchPage'
-import {
-  databricksTool,
-  type DatabricksScope,
-} from '@/agents/tools/queryDatabricks'
+import { agentPeopleTools } from '@/agents/tools/peopleData'
 import { renderPage } from '@/agents/tools/renderPage'
 import type { ToolContext } from '@/agents/tools/tool'
 import { webSearch } from '@/agents/tools/webSearch'
 import { getCommunityIssues } from '@/communityIssues/trendingIssuesAgent/getCommunityIssues.tool'
-import { OrganizationsService } from '@/organizations/services/organizations.service'
+import type { MeetingBriefingOutput as BriefingArtifact } from '@/generated/agent-job-contracts'
 import {
   readCodePdf,
   releaseCodePdfCache,
 } from '@/ordinances/findExistingOrdinancesAgent/readCodePdf.tool'
-import { peopleTable } from '@/peopleDb/databricks/databricksVoterSql.util'
-import { PeopleDatasetService } from '@/peopleDb/services/peopleDataset.service'
-import { PrismaService } from '@/prisma/prisma.service'
+import { PeopleDataService } from '@/peopleDb/services/peopleData.service'
 import { MeetingBriefingsService } from '../services/meetingBriefings.service'
 import { getPriorities } from './getPriorities.tool'
-import { MEETING_BRIEFING_PROMPT } from './meetingBriefing.prompt'
+import {
+  MEETING_BRIEFING_PROMPT,
+  NO_MODELED_SENTIMENT,
+} from './meetingBriefing.prompt'
 import {
   MeetingBriefingInputSchema,
+  type MeetingBriefingOutput,
   MeetingBriefingOutputSchema,
   toMeetingBriefingArtifact,
 } from './meetingBriefing.schema'
 import { readAgenda, releaseAgendaCache } from './readAgenda.tool'
 
-const L2_COLUMN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
-
-// The run's own input, read by run id, never anything the model sends. The
-// dispatcher built it from the office's own serve context, so it is that
-// office's state and L2 district; a run with no valid input refuses every
-// query rather than running one unscoped.
-const runScope = async (ctx: ToolContext): Promise<DatabricksScope | null> => {
-  const run = await ctx.get(PrismaService).agentRun.findUnique({
-    where: { id: ctx.runId },
-    select: { input: true, organizationSlug: true },
-  })
-  if (!run || run.organizationSlug !== ctx.organizationSlug) return null
-  const input = MeetingBriefingInputSchema.safeParse(run.input)
-  if (!input.success) return null
-  const { state, l2DistrictType, l2DistrictName } = input.data
-  // Half an L2 pair is not a narrower scope, it is an unresolved one.
-  if (Boolean(l2DistrictType) !== Boolean(l2DistrictName)) return null
-  const district =
-    l2DistrictType && l2DistrictName && L2_COLUMN_NAME.test(l2DistrictType)
-      ? { column: l2DistrictType, value: l2DistrictName }
-      : null
-  return { state, district }
+const resolveBriefingScope = async (ctx: ToolContext) => {
+  // The persisted meeting input can veto a read, never grant a district.
+  const input = MeetingBriefingInputSchema.safeParse(ctx.runInput)
+  if (!input.success || input.data.organizationSlug !== ctx.organizationSlug)
+    return null
+  const scope = await ctx
+    .get(PeopleDataService)
+    .scope(ctx.organizationSlug, 'serve')
+  return scope &&
+    scope.state === input.data.state &&
+    scope.districtType !== 'State' &&
+    scope.districtType === input.data.l2DistrictType &&
+    scope.districtName === input.data.l2DistrictName
+    ? scope
+    : null
 }
 
-export const meetingBriefingDatabricksScope = runScope
-
-// The one people mart this run may read: whichever PeopleDatasetService picks
-// for the run's org, the same choice every other people read in the product
-// makes. Resolved at query time rather than carried in the run's input, as
-// `topCommunityIssuesDatabricksTables` does, so no caller starts a run against
-// a table its org does not read. An org that no longer resolves refuses every
-// query.
-export const meetingBriefingDatabricksTables = async (
-  ctx: ToolContext,
-): Promise<string[]> => {
-  const organization = await ctx
-    .get(OrganizationsService)
-    .client.organization.findUnique({ where: { slug: ctx.organizationSlug } })
-  if (!organization) return []
-  const dataset = await ctx.get(PeopleDatasetService).resolve(organization)
-  return [peopleTable(dataset)]
+const allowsAgendaOnlyBriefing = (output: MeetingBriefingOutput) => {
+  // submitOutput has already validated the generated contract's JSON schema.
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  const artifact = output as BriefingArtifact
+  if (
+    artifact.briefing_status !== 'briefing_ready' &&
+    artifact.briefing_status !== 'agenda_provided_by_user'
+  ) {
+    return false
+  }
+  const { agenda_availability, run_decisions } = artifact.run_metadata
+  const disclosed = run_decisions?.some(
+    ({ decision }) => decision === 'modeled_sentiment_omitted',
+  )
+  const agendaSources = new Set(
+    artifact.sources
+      .filter((source) => source.source_type === 'agenda_packet')
+      .map(({ id }) => id),
+  )
+  return (
+    (agenda_availability === 'full_packet' ||
+      agenda_availability === 'html_agenda') &&
+    artifact.items.some(({ research }) =>
+      research.raw_context.some((context) =>
+        agendaSources.has(context.source_id),
+      ),
+    ) &&
+    artifact.executive_summary.lead_in.includes(NO_MODELED_SENTIMENT) &&
+    disclosed === true &&
+    artifact.items.every(
+      ({ display, research }) =>
+        display.constituent_sentiment == null &&
+        research.full_treatment?.haystaq_detail == null,
+    ) &&
+    artifact.sources.every(
+      (source) =>
+        source.source_type !== 'haystaq' &&
+        source.haystaq_column == null &&
+        source.score_value == null &&
+        source.district_voters_n == null,
+    ) &&
+    artifact.claims.every(
+      (claim) =>
+        claim.claim_type !== 'constituent_sentiment' &&
+        claim.section !== 'constituent_sentiment' &&
+        claim.required_source_type !== 'haystaq',
+    )
+  )
 }
 
 // Both PDF readers keep their parsed documents per run and bound the store by
@@ -90,6 +113,7 @@ export const meetingBriefingAgent = defineAgent({
     field: 'briefing_status',
     values: ['awaiting_agenda', 'no_meeting_found', 'error'],
   },
+  allowWithoutWarehouseData: allowsAgendaOnlyBriefing,
   tools: {
     getPriorities,
     getCommunityIssues,
@@ -99,16 +123,7 @@ export const meetingBriefingAgent = defineAgent({
     renderPage,
     readAgenda,
     readCodePdf,
-    queryDatabricks: databricksTool({
-      tables: meetingBriefingDatabricksTables,
-      maxRows: 50_000,
-      // The one dimension the sentiment query slices by is the activity flag;
-      // the state and the office's own L2 district column come from the run's
-      // scope, so they need no entry here.
-      dimensions: ['Active'],
-      minCellSize: 100,
-      scope: meetingBriefingDatabricksScope,
-    }),
+    ...agentPeopleTools('serve', resolveBriefingScope),
   },
   onArtifact: (output, run, { get }) =>
     get(MeetingBriefingsService)

@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common'
 import { SERVE_IMPORT_CONTACTS_FLAG } from '@goodparty_org/contracts'
 import { FeaturesService } from '@/features/services/features.service'
 import { PositionsService } from '@/electionDb/positions/positions.service'
-import { Organization } from '@/generated/prisma'
+import { Organization, type Prisma } from '@/generated/prisma'
 import { PrismaService } from '@/prisma/prisma.service'
 import {
   type PeopleDataScope,
@@ -18,6 +18,12 @@ export type PeopleDataset = {
 
 export const SERVE_CONSUMER_DATA_FLAG = 'serve-consumer-data'
 
+type AgentDistrictTarget = {
+  districtId: string | null
+  positionId: string | null
+  state: string
+}
+
 @Injectable()
 export class PeopleDatasetService {
   constructor(
@@ -30,44 +36,15 @@ export class PeopleDatasetService {
   resolveAgentScope = async (
     organizationSlug: string,
     mode?: PeopleDataScope['mode'],
+    expected?: AgentDistrictTarget,
   ): Promise<PeopleDataScope | null> => {
-    const organization = await this.prisma.organization.findUnique({
-      where: { slug: organizationSlug },
-      include: {
-        campaign: { select: { isPro: true } },
-        electedOffice: { select: { winSource: true } },
-      },
-    })
-    if (!organization) return null
-    const product = organization.slug.startsWith('eo-') ? 'serve' : 'win'
-    if (mode && mode !== product) return null
-    if (product === 'serve') {
-      if (
-        !organization.electedOffice ||
-        organization.electedOffice.winSource === 'pending'
-      )
-        return null
-    } else if (!organization.campaign?.isPro) {
-      return null
-    }
-    const districtId =
-      organization.overrideDistrictId ??
-      (organization.positionId
-        ? (
-            await this.positions.getPositionById({
-              id: organization.positionId,
-              includeDistrict: true,
-            })
-          )?.district?.id
-        : null)
-    if (!districtId) return null
-    const district = await this.districts
-      .findDistrictById(districtId)
-      .catch((error) => {
-        if (error instanceof NotFoundException) return null
-        throw error
-      })
-    if (!district) return null
+    const target = await this.resolveAgentDistrict(
+      organizationSlug,
+      mode,
+      expected,
+    )
+    if (!target) return null
+    const { organization, product, district, districtId } = target
     const [base, includeOverlay] = await Promise.all([
       this.resolveBase(organization),
       product === 'serve' && this.shouldJoinOverlay(organization),
@@ -83,6 +60,72 @@ export class PeopleDatasetService {
       }),
     } satisfies PeopleDataScope
     return validPeopleDataScope(scope) ? scope : null
+  }
+
+  assertAgentDistrict = async (
+    organizationSlug: string,
+    mode: PeopleDataScope['mode'],
+    expected: AgentDistrictTarget,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> => {
+    await this.resolveAgentDistrict(organizationSlug, mode, expected, tx)
+  }
+
+  private resolveAgentDistrict = async (
+    organizationSlug: string,
+    mode?: PeopleDataScope['mode'],
+    expected?: AgentDistrictTarget,
+    tx?: Prisma.TransactionClient,
+  ) => {
+    const noAuthorizedTarget = () => {
+      if (expected) throw new Error('The run district is no longer authorized')
+      return null
+    }
+    const organization = await (tx ?? this.prisma).organization.findUnique({
+      where: { slug: organizationSlug },
+      include: {
+        campaign: { select: { isPro: true } },
+        electedOffice: { select: { winSource: true } },
+      },
+    })
+    if (!organization) return noAuthorizedTarget()
+    const product = organization.slug.startsWith('eo-') ? 'serve' : 'win'
+    if (mode && mode !== product) return noAuthorizedTarget()
+    if (product === 'serve') {
+      if (
+        !organization.electedOffice ||
+        organization.electedOffice.winSource === 'pending'
+      )
+        return noAuthorizedTarget()
+    } else if (!organization.campaign?.isPro) {
+      return noAuthorizedTarget()
+    }
+    const districtId =
+      organization.overrideDistrictId ??
+      (organization.positionId
+        ? (
+            await this.positions.getPositionById({
+              id: organization.positionId,
+              includeDistrict: true,
+            })
+          )?.district?.id
+        : null)
+    if (
+      expected &&
+      ((districtId ?? null) !== expected.districtId ||
+        (!districtId && organization.positionId !== expected.positionId))
+    )
+      return noAuthorizedTarget()
+    if (!districtId) return null
+    const district = await this.districts
+      .findDistrictById(districtId)
+      .catch((error) => {
+        if (error instanceof NotFoundException) return null
+        throw error
+      })
+    if (!district || (expected && district.state !== expected.state))
+      return noAuthorizedTarget()
+    return { organization, product, district, districtId } as const
   }
 
   // Checked against the org owner, not the acting user, so team members,

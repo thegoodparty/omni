@@ -1162,6 +1162,7 @@ describe('top_community_issues on the gp-api engine', () => {
       state: 'NC',
       office: 'City Council Member',
       districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
+      districtBinding: { districtId: null, positionId: null },
       today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
     })
   })

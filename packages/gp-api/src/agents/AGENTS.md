@@ -67,17 +67,16 @@ await agentsService.run('myAgent', { organizationSlug, topic })
   is inferred from `input`, and its second argument is the `ToolContext`.
 - `output` is enforced when the model calls `submitOutput`. A miss returns
   Zod's list of what is wrong, not the whole input, and the model retries.
-- **An agent that reads the warehouse cannot submit an output no successful
-  query backs.** A tool built with `readsWarehouse: true` (only
-  `query_people_data` is) makes `submitOutput` refuse while the run has had no
-  query come back `ok`, because a schema-valid artifact is exactly what a
-  model invents when the warehouse was unreachable. This is the PMF Engine
-  broker's `NoDataQueriesSucceeded` gate, moved to the engine. The escape is
-  the manifest's own carve-out, declared as `dataRequiredUnless`: an output
-  whose named field carries one of the listed values is not claiming data,
-  so the gate does not apply. `top_community_issues` declares
-  `data_quality: insufficient_signal`, as its manifest's
-  `scope.data_required_unless` does.
+- **Modeled claims require a successful modeled data read.** A tool marked
+  `readsWarehouse: true` makes `submitOutput` refuse while no such tool has
+  returned `ok`. For shared people tools only `get_district_issue_signals` is
+  marked; ordinary reads and metadata do not qualify. This is the PMF Engine
+  broker's `NoDataQueriesSucceeded` gate, moved to the engine. The existing
+  `dataRequiredUnless` carve-out lets an agent name a field and values for
+  outputs that do not claim data. `meeting_briefing` also uses an output-aware
+  exception after schema validation: a packet-grounded briefing can publish if
+  it discloses the omission and carries no structured modeled evidence. See
+  [Meetings](../meetings/AGENTS.md#modeled-sentiment-in-native-briefings).
 - `onArtifact` saves the validated output where the product reads it. It
   can run twice for one run (a crash after it, before the run is marked
   complete), so make it an upsert. It also runs BEFORE the run is marked

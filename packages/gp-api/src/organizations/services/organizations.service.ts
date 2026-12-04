@@ -663,6 +663,7 @@ export class OrganizationsService extends createPrismaBase(
   async resolveServeContext(org: Organization): Promise<{
     state: string
     positionName: string
+    districtId?: string
     l2DistrictType?: string
     l2DistrictName?: string
     isWinIcp?: boolean | null
@@ -685,6 +686,7 @@ export class OrganizationsService extends createPrismaBase(
     return {
       state,
       positionName,
+      districtId: district?.id,
       l2DistrictType: district?.L2DistrictType,
       l2DistrictName: district?.L2DistrictName,
       isWinIcp: position?.isWinIcp,

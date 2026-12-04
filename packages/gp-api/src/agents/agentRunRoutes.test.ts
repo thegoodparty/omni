@@ -13,6 +13,7 @@ import {
 } from '@/generated/prisma'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
 import { AgentRunRoutesService } from '@/agents/agentRunRoutes.service'
+import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { TEST_CLERK_ID, useTestService } from '@/test-service'
 
@@ -308,20 +309,24 @@ describe('on gp-api', () => {
     expect(run.input).toMatchObject({ today: '2026-11-19' })
   })
 
-  // An agent whose tool resolves its table per query takes the manifest's input
-  // and nothing else, so a suite can start it. The people mart is deliberately
-  // absent from the input: which one a run reads is its org's choice, made
-  // when the tool runs.
-  it('starts an agent whose people mart its tool resolves at query time', async () => {
+  it('binds a hintless top issues input from the signed-in office, not the body', async () => {
     vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
+    const slug = await seedOrg(service.user.id, 'eo-judge-ward-2')
+    const serve = vi
+      .spyOn(service.app.get(OrganizationsService), 'resolveServeContext')
+      .mockResolvedValueOnce({
+        state: 'NC',
+        positionName: 'City Council Member',
+        l2DistrictType: 'City_Ward',
+        l2DistrictName: 'FAYETTEVILLE CITY WARD 2',
+        districtId: 'trusted-ward-2',
+      })
 
     const res = await startRun('top_community_issues', {
-      organization_slug: ORG_SLUG,
-      state: 'NC',
-      office: 'City Council Member',
-      district_descriptor: 'FAYETTEVILLE CITY WARD 2, NC',
-      l2_district_type: 'City_Ward',
-      l2_district_name: 'FAYETTEVILLE CITY WARD 2',
+      ...TRENDING_INPUT,
+      organization_slug: slug,
+      district_binding: { district_id: 'body-ward-3' },
+      districtDescriptor: 'untrusted camel-case override',
     })
 
     expect(res.status).toBe(HttpStatus.CREATED)
@@ -330,15 +335,35 @@ describe('on gp-api', () => {
     })
     expect(run.agentName).toBe('top_community_issues')
     expect(run.status).toBe(AgentRunStatus.queued)
-    expect(run.input).toEqual({
-      organizationSlug: ORG_SLUG,
+    expect(run.input).toMatchObject({
+      organizationSlug: slug,
       state: 'NC',
       office: 'City Council Member',
       districtDescriptor: 'FAYETTEVILLE CITY WARD 2, NC',
-      l2DistrictType: 'City_Ward',
-      l2DistrictName: 'FAYETTEVILLE CITY WARD 2',
-      today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) as unknown as string,
+      districtBinding: { districtId: 'trusted-ward-2', positionId: null },
     })
+    expect(run.input).not.toHaveProperty('l2DistrictType')
+    expect(run.input).not.toHaveProperty('l2DistrictName')
+    serve.mockRestore()
+  })
+
+  it('only lets a test owner queue mismatched top issues research, without a district binding', async () => {
+    vi.stubEnv('AGENTS_ON_GP_API', 'top_community_issues')
+    const slug = await seedOrg(service.user.id, 'eo-judge-ward-2')
+    const input = { ...TRENDING_INPUT, organization_slug: slug, state: 'TX' }
+    const res = await startRun('top_community_issues', input)
+    expect(res.status).toBe(HttpStatus.FORBIDDEN)
+
+    await service.prisma.user.update({
+      where: { id: service.user.id },
+      data: { email: 'judge-top-issues@test.goodparty.org' },
+    })
+    const judge = await startRun('top_community_issues', input)
+    expect(judge.status).toBe(HttpStatus.CREATED)
+    const run = await service.prisma.agentRun.findUniqueOrThrow({
+      where: { id: judge.data.runId },
+    })
+    expect(run.input).toMatchObject({ districtBinding: null })
   })
 
   it('reads the artifact off the run once it has one', async () => {
