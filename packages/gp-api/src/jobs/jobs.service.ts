@@ -224,6 +224,13 @@ export class JobsService
       }
     }
     await this.boss.start()
+    // A test suite clones the schema template, where pgboss.queue is empty,
+    // so its boot creates every registry entry and has no changed setting to
+    // re-apply. One read answers that for the whole registry, where the
+    // production path below asks per queue and writes twice per queue. It
+    // keeps that path: a task booting beside an older one must still re-apply
+    // its own settings to queues the older one created.
+    const existing = IS_TEST ? await this.existingQueues() : null
     for (const name of this.names()) {
       const definition = this.definitionOf(name)
       const options = {
@@ -243,6 +250,18 @@ export class JobsService
         notify: true,
         deadLetter: deadLetterQueue(name),
       }
+      if (existing) {
+        if (!existing.has(options.deadLetter)) {
+          await this.boss.createQueue(options.deadLetter)
+        }
+        if (!existing.has(name)) {
+          await this.boss.createQueue(name, {
+            ...options,
+            policy: 'key_strict_fifo',
+          })
+        }
+        continue
+      }
       await this.boss.createQueue(options.deadLetter)
       await this.boss.createQueue(name, {
         ...options,
@@ -255,12 +274,26 @@ export class JobsService
     for (const retired of RETIRED_QUEUES) {
       // The queue first: it names its dead-letter queue.
       for (const queue of [retired, deadLetterQueue(retired)]) {
-        if (!(await this.boss.getQueue(queue))) continue
+        const exists = existing
+          ? existing.has(queue)
+          : (await this.boss.getQueue(queue)) !== null
+        if (!exists) continue
         await this.boss.deleteQueue(queue)
         this.logger.info({ queue }, 'retired job queue deleted')
       }
     }
     await this.syncSchedules()
+  }
+
+  // Every queue a test boot may touch: the registry's, plus the retired ones
+  // boot deletes. One statement, so a boot costs no read per queue.
+  private async existingQueues(): Promise<Set<string>> {
+    const names = [...this.names(), ...RETIRED_QUEUES].flatMap((name) => [
+      name,
+      deadLetterQueue(name),
+    ])
+    const queues = await this.boss.getQueues(names)
+    return new Set(queues.map((queue) => queue.name))
   }
 
   async onApplicationBootstrap(): Promise<void> {

@@ -1672,8 +1672,27 @@ describe('EmailFlow uploading contacts', () => {
   })
   afterEach(() => {
     mockImportOn.on = false
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
+
+  // The uploads list is re-read on a 3s interval while an upload is still
+  // matching; a test waiting for that read sits out the interval, three real
+  // seconds a case. Stepping the clock past it runs the same poll. Only the
+  // timer functions are faked, so anything reading the date keeps the real
+  // clock, and `shouldAdvanceTime` keeps timers ticking in real time for the
+  // queries that are not under the clock's control. Enabled before render, or
+  // the interval is scheduled with the real timers and the clock never sees
+  // it.
+  const stepPastUploadsPoll = () => act(() => vi.advanceTimersByTimeAsync(3100))
+
+  const fakeTimers = () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+    })
+    return userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  }
 
   it('imports on a step of the flow, then goes straight to writing to that import', async () => {
     const saves = mockApi()
@@ -1889,7 +1908,7 @@ describe('EmailFlow uploading contacts', () => {
     mockApi()
     let uploads = [makeUpload({ progress: { added: 1210, needsInput: 30 } })]
     mockImport(() => uploads)
-    const user = userEvent.setup()
+    const user = fakeTimers()
     render(<EmailFlow open onClose={vi.fn()} />)
 
     await user.click(screen.getByText('Introduce myself to voters'))
@@ -1910,12 +1929,9 @@ describe('EmailFlow uploading contacts', () => {
         progress: null,
       }),
     ]
-    await waitFor(
-      () =>
-        expect(screen.getByTestId('email-import-status')).toHaveTextContent(
-          "1,210 contacts added. 30 need your review and aren't in this email yet.",
-        ),
-      { timeout: 5000 },
+    await stepPastUploadsPoll()
+    expect(screen.getByTestId('email-import-status')).toHaveTextContent(
+      "1,210 contacts added. 30 need your review and aren't in this email yet.",
     )
   })
 
@@ -1923,7 +1939,7 @@ describe('EmailFlow uploading contacts', () => {
     mockApi()
     let uploads = [makeUpload()]
     mockImport(() => uploads)
-    const user = userEvent.setup()
+    const user = fakeTimers()
     render(<EmailFlow open onClose={vi.fn()} />)
 
     await user.click(screen.getByText('Introduce myself to voters'))
@@ -1942,12 +1958,9 @@ describe('EmailFlow uploading contacts', () => {
         progress: null,
       }),
     ]
-    await waitFor(
-      () =>
-        expect(screen.getByTestId('email-import-status')).toHaveTextContent(
-          "Your contacts didn't finish importing. Try again from your import history.",
-        ),
-      { timeout: 5000 },
+    await stepPastUploadsPoll()
+    expect(screen.getByTestId('email-import-status')).toHaveTextContent(
+      "Your contacts didn't finish importing. Try again from your import history.",
     )
     const link = screen.getByRole('link', { name: 'import history' })
     expect(link).toHaveAttribute('href', '/dashboard/contacts/uploads/upload-1')
@@ -1975,7 +1988,7 @@ describe('EmailFlow uploading contacts', () => {
     // Started on the Contacts page, not here: it holds the send all the same.
     let uploads = [makeUpload({ id: 'upload-elsewhere' })]
     mockImport(() => uploads)
-    const user = userEvent.setup()
+    const user = fakeTimers()
     render(<EmailFlow open onClose={vi.fn()} />)
 
     await toReview(user)
@@ -1996,13 +2009,10 @@ describe('EmailFlow uploading contacts', () => {
         progress: null,
       }),
     ]
-    await waitFor(
-      () =>
-        expect(
-          screen.getByRole('button', { name: 'Continue to payment' }),
-        ).toBeEnabled(),
-      { timeout: 5000 },
-    )
+    await stepPastUploadsPoll()
+    expect(
+      screen.getByRole('button', { name: 'Continue to payment' }),
+    ).toBeEnabled()
     expect(screen.queryByTestId('email-import-status')).not.toBeInTheDocument()
     await waitFor(() =>
       expect(estimateReads).toBeGreaterThan(readsWhileImporting),

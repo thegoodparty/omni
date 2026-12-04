@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { waitFor } from '@testing-library/react'
+import { act, waitFor } from '@testing-library/react'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import * as resolverModule from 'helpers/resolvePostAuthRedirectPath.util'
@@ -112,11 +112,14 @@ describe('PostAuthRedirectPage', () => {
     })
     api.mock('GET /v1/elected-office/mine', { status: 200, data: [] as any })
 
-    render(<PostAuthRedirectPage />)
-
-    await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith('/dashboard'), {
-      timeout: 3000,
-    })
+    vi.useFakeTimers()
+    try {
+      render(<PostAuthRedirectPage />)
+      await act(() => vi.advanceTimersByTimeAsync(600))
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(replaceSpy).toHaveBeenCalledWith('/dashboard')
     expect(mockSetCookie).toHaveBeenCalledWith('organization-slug', 'org-one')
   })
 
@@ -139,13 +142,14 @@ describe('PostAuthRedirectPage', () => {
       data: { message: 'down' },
     })
 
-    render(<PostAuthRedirectPage />)
-
-    await waitFor(
-      () =>
-        expect(replaceSpy).toHaveBeenCalledWith('/onboarding/office-selection'),
-      { timeout: 4000 },
-    )
+    vi.useFakeTimers()
+    try {
+      render(<PostAuthRedirectPage />)
+      await act(() => vi.advanceTimersByTimeAsync(1600))
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(replaceSpy).toHaveBeenCalledWith('/onboarding/office-selection')
     expect(mockSetCookie).not.toHaveBeenCalled()
   })
 
@@ -720,11 +724,14 @@ describe('PostAuthRedirectPage', () => {
     })
     api.mock('GET /v1/elected-office/mine', { status: 200, data: [] as any })
 
-    render(<PostAuthRedirectPage />)
-
-    await waitFor(() => expect(replaceSpy).toHaveBeenCalledWith('/volunteer'), {
-      timeout: 4000,
-    })
+    vi.useFakeTimers()
+    try {
+      render(<PostAuthRedirectPage />)
+      await act(() => vi.advanceTimersByTimeAsync(1600))
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(replaceSpy).toHaveBeenCalledWith('/volunteer')
     expect(replaceSpy).not.toHaveBeenCalledWith('/onboarding/office-selection')
   })
 

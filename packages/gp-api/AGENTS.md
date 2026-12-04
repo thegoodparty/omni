@@ -72,12 +72,10 @@ lives at `scripts/tsconfig.json`.
 
 The unit-test DB is provisioned by cloning a schema template, not by replaying
 every migration per suite. `vitest.config.ts` runs `src/test-global-setup.ts`
-once, which builds the full schema into a template database; each
-`useTestService` suite then does `CREATE DATABASE ... TEMPLATE` (a near-instant
-Postgres copy) instead of re-running all 258 migrations. `src/test-postgres.ts`
-owns the container config that both paths share — keep it identical in both or
-testcontainers' reuse hash stops matching and suites get a fresh, template-less
-container.
+once per active project, which builds the full schema into a template database
+and passes its name and connection URL to workers. Each `useTestService` suite
+clones that database instead of rediscovering the container or replaying the
+migrations. `src/test-postgres.ts` owns the shared container configuration.
 
 Most of a test file's cost is importing the app graph (~1,200 modules for
 anything that boots `AppModule`), so `vitest.config.ts` runs two projects. The

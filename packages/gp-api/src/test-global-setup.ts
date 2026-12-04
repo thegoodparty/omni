@@ -1,4 +1,5 @@
 import { Client } from 'pg'
+import type { TestProject } from 'vitest/node'
 import {
   TEMPLATE_LOCK_KEY,
   TEMPLATE_PREFIX,
@@ -27,6 +28,12 @@ const STALE_TEMPLATE_INTERVAL = '7 days'
 const CREATED_AT =
   "(pg_stat_file('base/' || oid || '/PG_VERSION', true)).modification"
 
+declare module 'vitest' {
+  interface ProvidedContext {
+    gpApiTestPostgres: { baseUri: string; template: string }
+  }
+}
+
 // Runs once for the whole vitest run, before any worker starts, so each
 // useTestService suite can clone a prebuilt schema (CREATE DATABASE ...
 // TEMPLATE) instead of replaying every migration in its own beforeAll.
@@ -36,7 +43,7 @@ const CREATED_AT =
 // rebuild it, and one on different migrations builds its own. Nothing is
 // dropped and rebuilt in place, which is what the old fixed name required and
 // what forced the container to be scoped per checkout.
-export default async () => {
+export default async ({ provide }: TestProject) => {
   const baseUri = await testPostgresUri()
 
   // One probe before any other work, so that a sidecar that never came up
@@ -61,6 +68,7 @@ export default async () => {
   }
 
   const template = templateDbName()
+  provide('gpApiTestPostgres', { baseUri, template })
 
   const admin = new Client({ connectionString: baseUri })
   await admin.connect()

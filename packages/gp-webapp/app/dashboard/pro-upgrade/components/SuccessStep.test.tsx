@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render, testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
@@ -104,21 +104,27 @@ describe('SuccessStep', () => {
     // (isPro=false) while the Stripe webhook is still in flight. The first fetch
     // is still not-Pro; a later poll catches the flip. The shared cache must end
     // up Pro so the sidebar's Pro pitch is gone on arrival.
-    testQueryClient.setQueryData(CAMPAIGN_QUERY_KEY, campaign(false))
-    api.mockOrdered('GET /v1/campaigns/mine', [
-      { status: 200, data: campaign(false) },
-      { status: 200, data: campaign(true) },
-    ])
+    vi.useFakeTimers()
+    try {
+      testQueryClient.setQueryData(CAMPAIGN_QUERY_KEY, campaign(false))
+      api.mockOrdered('GET /v1/campaigns/mine', [
+        { status: 200, data: campaign(false) },
+        { status: 200, data: campaign(true) },
+      ])
 
-    render(withWizard(<SuccessStep />))
+      render(withWizard(<SuccessStep />))
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      expect(
+        testQueryClient.getQueryData<Campaign>(CAMPAIGN_QUERY_KEY)?.isPro,
+      ).toBe(false)
 
-    await waitFor(
-      () =>
-        expect(
-          testQueryClient.getQueryData<Campaign>(CAMPAIGN_QUERY_KEY)?.isPro,
-        ).toBe(true),
-      { timeout: 5000 },
-    )
+      await act(() => vi.advanceTimersByTimeAsync(2000))
+      expect(
+        testQueryClient.getQueryData<Campaign>(CAMPAIGN_QUERY_KEY)?.isPro,
+      ).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('stops polling after the timeout cap when isPro never flips', async () => {
@@ -283,22 +289,26 @@ describe('SuccessStep', () => {
   it('holds the hand-off CTA until the webhook flips isPro', async () => {
     // Campaign verification reads the Pro state this screen asserts, so
     // handing off before the flip lands would show a non-Pro surface.
-    api.mockOrdered('GET /v1/campaigns/mine', [
-      { status: 200, data: campaign(false) },
-      { status: 200, data: campaign(true) },
-    ])
+    vi.useFakeTimers()
+    try {
+      api.mockOrdered('GET /v1/campaigns/mine', [
+        { status: 200, data: campaign(false) },
+        { status: 200, data: campaign(true) },
+      ])
 
-    render(withWizard(<SuccessStep />))
+      render(withWizard(<SuccessStep />))
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      const continueButton = screen.getByRole('button', {
+        name: 'Start verification',
+      })
+      expect(continueButton).toBeDisabled()
 
-    const continueButton = await screen.findByRole('button', {
-      name: 'Start verification',
-    })
-    expect(continueButton).toBeDisabled()
-
-    await waitFor(() => expect(continueButton).toBeEnabled(), {
-      timeout: 5000,
-    })
-    expect(complete).not.toHaveBeenCalled()
+      await act(() => vi.advanceTimersByTimeAsync(2000))
+      expect(continueButton).toBeEnabled()
+      expect(complete).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // The wizard collects the filing before payment now, so a candidate who

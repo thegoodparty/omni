@@ -7,7 +7,7 @@ import http from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
 import jwt from 'jsonwebtoken'
 import { Client } from 'pg'
-import { afterAll, beforeAll, beforeEach, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, inject, vi } from 'vitest'
 import { bootstrap } from './app'
 import {
   AUTH_PROVIDER_TOKEN,
@@ -18,8 +18,6 @@ import { PrismaService } from './prisma/prisma.service'
 import {
   TEMPLATE_LOCK_KEY,
   TEST_POOL_LIMIT,
-  templateDbName,
-  testPostgresUri,
   withDatabase,
 } from './test-postgres'
 import { ElectionsService } from './elections/services/elections.service'
@@ -195,7 +193,8 @@ export const useTestService = ({
     // database names per suite to ensure that suites are isolated from each other.
     uniqueDbName = `test_db_${randomBytes(8).toString('hex')}`
 
-    baseConnectionUri = await testPostgresUri()
+    const { baseUri, template } = inject('gpApiTestPostgres')
+    baseConnectionUri = baseUri
 
     // Clone the schema template that globalSetup built once, rather than
     // replaying every migration here. The copy is a near-instant Postgres
@@ -210,9 +209,7 @@ export const useTestService = ({
     await admin.connect()
     try {
       await admin.query(`SELECT pg_advisory_lock_shared(${TEMPLATE_LOCK_KEY})`)
-      await admin.query(
-        `CREATE DATABASE ${uniqueDbName} TEMPLATE ${templateDbName()}`,
-      )
+      await admin.query(`CREATE DATABASE ${uniqueDbName} TEMPLATE ${template}`)
     } finally {
       await admin.query(
         `SELECT pg_advisory_unlock_shared(${TEMPLATE_LOCK_KEY})`,

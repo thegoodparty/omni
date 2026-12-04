@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type {
   ContactUpload,
@@ -1064,14 +1064,27 @@ describe('<UploadDetail>', () => {
     ])
     mockRows()
 
-    render(<UploadDetail uploadId="upload-1" isWin={false} />)
+    vi.useFakeTimers()
+    try {
+      render(<UploadDetail uploadId="upload-1" isWin={false} />)
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      expect(
+        screen.getByText(
+          "We're matching your people. This page updates when it's done.",
+        ),
+      ).toBeInTheDocument()
+      expect(testQueryClient.getQueryState(PERSON_KEY)?.isInvalidated).toBe(
+        false,
+      )
 
-    await screen.findByText(
-      "We're matching your people. This page updates when it's done.",
-    )
-    expect(testQueryClient.getQueryState(PERSON_KEY)?.isInvalidated).toBe(false)
-    await screen.findByText('Complete', undefined, { timeout: 6000 })
-    expect(testQueryClient.getQueryState(PERSON_KEY)?.isInvalidated).toBe(true)
+      await act(() => vi.advanceTimersByTimeAsync(3000))
+      expect(screen.getByText('Complete')).toBeInTheDocument()
+      expect(testQueryClient.getQueryState(PERSON_KEY)?.isInvalidated).toBe(
+        true,
+      )
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('undoes the import once the user types UNDO and confirms, then shows import history without it', async () => {

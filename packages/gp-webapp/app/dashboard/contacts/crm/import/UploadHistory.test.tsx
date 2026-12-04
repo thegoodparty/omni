@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ContactUpload } from '@goodparty_org/contracts'
 import { render, testQueryClient } from 'helpers/test-utils/render'
@@ -208,14 +208,21 @@ describe('<UploadHistory>', () => {
       { status: 200, data: { uploads: [makeUpload({ status: 'complete' })] } },
     ])
 
-    render(<UploadHistory isWin={false} />)
+    vi.useFakeTimers()
+    try {
+      render(<UploadHistory isWin={false} />)
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      expect(
+        within(screen.getByRole('table')).getByText('Processing'),
+      ).toBeInTheDocument()
 
-    expect(
-      within(await screen.findByRole('table')).getByText('Processing'),
-    ).toBeInTheDocument()
-    expect(
-      (await screen.findAllByText('Complete', undefined, { timeout: 6000 }))[0],
-    ).toBeInTheDocument()
+      await act(() => vi.advanceTimersByTimeAsync(3000))
+      expect(
+        within(screen.getByRole('table')).getByText('Complete'),
+      ).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("refreshes the org's people once an upload finishes", async () => {
@@ -239,20 +246,29 @@ describe('<UploadHistory>', () => {
       { status: 200, data: { uploads: [makeUpload({ status: 'complete' })] } },
     ])
 
-    render(<UploadHistory isWin={false} />)
+    vi.useFakeTimers()
+    try {
+      render(<UploadHistory isWin={false} />)
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      expect(
+        within(screen.getByRole('table')).getByText('Processing'),
+      ).toBeInTheDocument()
+      for (const key of orgKeys) {
+        expect(testQueryClient.getQueryState(key)?.isInvalidated).toBe(false)
+      }
 
-    expect(
-      within(await screen.findByRole('table')).getByText('Processing'),
-    ).toBeInTheDocument()
-    for (const key of orgKeys) {
-      expect(testQueryClient.getQueryState(key)?.isInvalidated).toBe(false)
+      await act(() => vi.advanceTimersByTimeAsync(3000))
+      expect(
+        within(screen.getByRole('table')).getByText('Complete'),
+      ).toBeInTheDocument()
+      for (const key of orgKeys) {
+        expect(testQueryClient.getQueryState(key)?.isInvalidated).toBe(true)
+      }
+      expect(testQueryClient.getQueryState(otherOrgPerson)?.isInvalidated).toBe(
+        false,
+      )
+    } finally {
+      vi.useRealTimers()
     }
-    await screen.findAllByText('Complete', undefined, { timeout: 6000 })
-    for (const key of orgKeys) {
-      expect(testQueryClient.getQueryState(key)?.isInvalidated).toBe(true)
-    }
-    expect(testQueryClient.getQueryState(otherOrgPerson)?.isInvalidated).toBe(
-      false,
-    )
   })
 })

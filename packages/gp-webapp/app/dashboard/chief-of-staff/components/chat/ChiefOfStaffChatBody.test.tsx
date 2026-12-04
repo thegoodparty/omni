@@ -1189,6 +1189,7 @@ describe('<ChiefOfStaffChatBody>', () => {
 
   it('renders a suggestion description as a secondary line, and label-only when absent', async () => {
     listConversationsMock.mockResolvedValue([])
+    markIntroSeen()
 
     render(
       <ChiefOfStaffChatBody

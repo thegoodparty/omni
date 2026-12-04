@@ -515,8 +515,11 @@ expect(deadLetters).toEqual([
 
 Under `NODE_ENV=test` a retry starts at once (no delay, no backoff), so a
 job goes through every attempt to its dead letter in a few seconds.
-Production keeps the backoff. The per-test reset empties `pgboss.job`,
-dead letters included, so no job or dead letter reaches the next test.
+Production keeps the backoff. A test app creates missing queues at boot but
+skips reapplying settings to queues already in its private clone. Production
+still reapplies settings on every boot so rolling deploys pick up changes.
+The per-test reset empties `pgboss.job`, dead letters included, so no job or
+dead letter reaches the next test.
 
 A test app's workers wake the way production's do, on NOTIFY when a job
 is sent, and otherwise poll only every 5 seconds. Polling every queue

@@ -58,6 +58,9 @@ If the route does not exist in `APIEndpoints` yet, add it (see `.claude/skills/a
 ## Patterns
 
 - Prefer `screen.findBy*` over `await waitFor(() => screen.getBy*)`.
+- For polling and debounce tests, keep the MSW responses and advance a fake
+  clock with `act(() => vi.advanceTimersByTimeAsync(ms))`. Assert what the
+  user sees before and after the tick, then restore real timers in `finally`.
 - `userEvent.setup()` once per test, not per interaction.
 - Don't reach for `vi.spyOn(global, 'fetch')` — use `api.mock` instead.
 - Mock the module that defines a component or schema, not its barrel:

@@ -1,6 +1,6 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { api } from 'helpers/test-utils/api-mocking'
 import { usePrecinctOptions } from './usePrecinctOptions'
@@ -40,6 +40,10 @@ const precinct = { county: 'SANGAMON', precinct: '14', voters: 900 }
 
 beforeEach(() => {
   mockOrganization.mockReturnValue({ slug: 'campaign-1' })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('usePrecinctOptions', () => {
@@ -97,13 +101,12 @@ describe('usePrecinctOptions', () => {
     // an implementation detail, and a counted list runs out mid-way.
     api.mock('GET /v1/contacts/precincts', { status: 500, data: {} })
 
+    vi.useFakeTimers()
     const { result } = renderHook(() => usePrecinctOptions(true), { wrapper })
-
-    // Generous: `retry: 1` puts react-query's ~1s backoff between the two
-    // failures, which is the default waitFor timeout exactly.
-    await waitFor(() => expect(result.current.isError).toBe(true), {
-      timeout: 5000,
-    })
+    // `retry: 1` puts react-query's ~1s backoff between the two failures.
+    await act(() => vi.advanceTimersByTimeAsync(1100))
+    vi.useRealTimers()
+    expect(result.current.isError).toBe(true)
     expect(result.current.isLoading).toBe(false)
 
     api.mock('GET /v1/contacts/precincts', async () => {

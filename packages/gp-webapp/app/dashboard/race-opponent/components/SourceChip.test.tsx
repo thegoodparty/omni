@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { screen } from '@testing-library/react'
+import { describe, it, expect, vi } from 'vitest'
+import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { render } from 'helpers/test-utils/render'
 import type { SummarySource } from '@goodparty_org/contracts'
@@ -24,18 +24,28 @@ const threeSources: SummarySource[] = [
   },
 ]
 
+const focusChip = async (trigger: HTMLElement) => {
+  vi.useFakeTimers()
+  try {
+    await act(async () => {
+      trigger.focus()
+      await vi.advanceTimersByTimeAsync(600)
+    })
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
 const openChip = async () => {
   const user = userEvent.setup()
   render(<SourceChip sources={threeSources} />)
   const trigger = screen.getByRole('button', {
     name: /3 sources: ballotpedia\.org/i,
   })
-  trigger.focus()
-  const title = await screen.findByRole(
-    'link',
-    { name: /Jane Rival candidate profile/i },
-    { timeout: 2000 },
-  )
+  await focusChip(trigger)
+  const title = screen.getByRole('link', {
+    name: /Jane Rival candidate profile/i,
+  })
   return { user, title }
 }
 
@@ -88,12 +98,10 @@ describe('SourceChip', () => {
     const trigger = screen.getByRole('button', {
       name: /1 source: ballotpedia\.org/i,
     })
-    trigger.focus()
-    await screen.findByRole(
-      'link',
-      { name: /Jane Rival candidate profile/i },
-      { timeout: 2000 },
-    )
+    await focusChip(trigger)
+    expect(
+      screen.getByRole('link', { name: /Jane Rival candidate profile/i }),
+    ).toBeInTheDocument()
 
     expect(
       screen.getByRole('button', { name: 'Previous source' }),
@@ -113,8 +121,8 @@ describe('SourceChip', () => {
     const trigger = screen.getByRole('button', {
       name: /4 sources: Good Party internal data/i,
     })
-    trigger.focus()
-    await screen.findByText('1/4', {}, { timeout: 2000 })
+    await focusChip(trigger)
+    expect(screen.getByText('1/4')).toBeInTheDocument()
 
     // The internal entry's publisher name renders in the body but is never a
     // link, since it has no url to open — and the header's external-link
@@ -146,7 +154,7 @@ describe('SourceChip', () => {
     })
     expect(screen.getByText('+2')).toBeInTheDocument()
 
-    trigger.focus()
-    await screen.findByText('1/3', {}, { timeout: 2000 })
+    await focusChip(trigger)
+    expect(screen.getByText('1/3')).toBeInTheDocument()
   })
 })

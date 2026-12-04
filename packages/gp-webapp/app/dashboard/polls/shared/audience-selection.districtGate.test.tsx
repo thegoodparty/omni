@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { renderHook } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { testQueryClient } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
@@ -95,13 +95,18 @@ describe('useTotalConstituentsWithCellPhone — district gate', () => {
         : ({ status: 200, data: statsResponse } as const)
     })
 
-    const { result } = renderHook(() => useTotalConstituentsWithCellPhone(), {
-      wrapper,
-    })
-    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true))
-
-    expect(attempts).toBeGreaterThan(1)
-    expect(result.current.isUnavailable).toBe(false)
+    vi.useFakeTimers()
+    try {
+      const { result } = renderHook(() => useTotalConstituentsWithCellPhone(), {
+        wrapper,
+      })
+      await act(() => vi.advanceTimersByTimeAsync(1100))
+      expect(result.current.isSuccess).toBe(true)
+      expect(attempts).toBeGreaterThan(1)
+      expect(result.current.isUnavailable).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('labels an unrecovered transient failure separately from a data gap', async () => {
@@ -110,14 +115,17 @@ describe('useTotalConstituentsWithCellPhone — district gate', () => {
       data: { message: 'upstream unavailable' },
     })
 
-    const { result } = renderHook(() => useTotalConstituentsWithCellPhone(), {
-      wrapper,
-    })
-    await vi.waitFor(() => expect(result.current.isError).toBe(true), {
-      timeout: 5000,
-    })
-
-    expect(result.current.unavailableReason).toBe('stats_error')
+    vi.useFakeTimers()
+    try {
+      const { result } = renderHook(() => useTotalConstituentsWithCellPhone(), {
+        wrapper,
+      })
+      await act(() => vi.advanceTimersByTimeAsync(3100))
+      expect(result.current.isError).toBe(true)
+      expect(result.current.unavailableReason).toBe('stats_error')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // The district resolves, so the predicate says available — the missing

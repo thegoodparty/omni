@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen } from '@testing-library/react'
+import { act, screen } from '@testing-library/react'
 import { render } from 'helpers/test-utils/render'
 import { api } from 'helpers/test-utils/api-mocking'
 import { trackEvent } from 'helpers/analyticsHelper'
@@ -155,17 +155,17 @@ describe('polls OnboardingPage — district gate', () => {
       data: { message: 'upstream unavailable' },
     })
 
-    render(<OnboardingPage />)
+    vi.useFakeTimers()
+    try {
+      render(<OnboardingPage />)
 
-    // Two retries with backoff run before the error state settles.
+      // Two retries with backoff run before the error state settles.
+      await act(() => vi.advanceTimersByTimeAsync(3100))
+    } finally {
+      vi.useRealTimers()
+    }
     expect(
-      await screen.findByText(
-        /couldn't load your constituent data/i,
-        undefined,
-        {
-          timeout: 5000,
-        },
-      ),
+      screen.getByText(/couldn't load your constituent data/i),
     ).toBeInTheDocument()
     expect(
       screen.queryByText(/don't have constituent data for this office/i),
