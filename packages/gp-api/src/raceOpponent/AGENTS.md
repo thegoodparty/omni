@@ -208,6 +208,9 @@ schema requires `residency_data: unavailable` and disallows dataset citations
 and residency-category findings. The `AgentRun` artifact includes
 `generated_at`; the schema supplies it when the model leaves it out.
 
+Run the `opponent_research` pairwise comparison locally with a private cohort.
+Do not commit the cohort or publish its case inputs and outputs to CI.
+
 ## Sourced-or-silent + fair-line (the strict engine's invariants)
 
 - **Sourced-or-silent**: a finding/contrast with no real source is dropped, not shown.
