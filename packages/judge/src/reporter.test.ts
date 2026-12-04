@@ -47,9 +47,9 @@ const confirmed = readVerdict({
           ],
           disagreements: [],
         },
-        tie(2),
         tie(3),
       ],
+      notJudged: 1,
     }),
     readRecheckedCase({
       caseId: 'a3-flaky',
@@ -138,7 +138,7 @@ const modules = [
             pairwiseVerdict: suiteVerdictAnnotation(confirmed),
             pairwiseNotJudged: suiteVerdictAnnotation([
               {
-                caseId: 'a1-baseline',
+                caseId: 'a2-thin',
                 attempt: 2,
                 side: 'base',
                 runs: [
@@ -178,7 +178,7 @@ describe('PairwiseReporter', () => {
       new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
       const summary = readFileSync(path, 'utf8')
       expect(summary).toContain(
-        '| suite &#124; name | WORSE | 12 | 1 | 1 | 0 | 2 | 4 | 1 |',
+        "| suite &#124; name | CAN'T JUDGE | 17 | 1 | 1 | 0 | 2 | 4 | 1 |",
       )
       expect(summary).toContain(
         '| suite &#124; name | a1-baseline | grounding | regression | 5 of 6 | base cited a source, candidate did not',
@@ -187,7 +187,7 @@ describe('PairwiseReporter', () => {
         '| suite &#124; name | a1-baseline | WORSE | 3 | 0 | 0 | 1 | confirmed | −grounding |',
       )
       expect(summary).toContain(
-        '| suite &#124; name | a2-thin | NO DIFFERENCE FOUND | 3 | 0 | 2 | 0 | not needed | none |',
+        '| suite &#124; name | a2-thin | NO DIFFERENCE FOUND | 2 | 1 | 1 | 0 | not needed | none |',
       )
       expect(summary).toContain('### Possible regressions')
       expect(summary).toContain(
@@ -200,7 +200,7 @@ describe('PairwiseReporter', () => {
         '| suite &#124; name | a4-late | NO DIFFERENCE FOUND | 3 | 0 | 1 | 0 | did not run: over the re-check cap | none |',
       )
       expect(summary).toContain(
-        '| suite &#124; name | a1-baseline | 2 | base | b5474767-7a55-4029-8b43-e720f85e53b8 (superseded) | the run failed: run superseded |',
+        '| suite &#124; name | a2-thin | 2 | base | b5474767-7a55-4029-8b43-e720f85e53b8 (superseded) | the run failed: run superseded |',
       )
       expect(write).toHaveBeenCalledWith(summary)
     } finally {
@@ -332,7 +332,7 @@ describe('PairwiseReporter', () => {
       expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual([
         {
           suite: 'suite | name',
-          label: 'WORSE',
+          label: "CAN'T JUDGE",
           arms: {
             base: ['1111111aaaa', '2222222bbbb'],
             candidate: ['3333333cccc'],
@@ -376,7 +376,7 @@ describe('PairwiseReporter', () => {
       expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual([
         {
           suite: 'grounding suite',
-          label: 'WORSE',
+          label: "CAN'T JUDGE",
           arms: { base: [], candidate: [] },
           possible: 2,
         },
@@ -397,8 +397,8 @@ describe('PairwiseReporter', () => {
       vi.spyOn(process.stdout, 'write').mockReturnValue(true)
       new PairwiseReporter().onTestRunEnd(modules, [], 'failed')
       const [suite] = JSON.parse(readFileSync(path, 'utf8'))
-      expect(suite.verdict.label).toBe('WORSE')
-      expect(suite.label).toBe('WORSE')
+      expect(suite.verdict.label).toBe("CAN'T JUDGE")
+      expect(suite.label).toBe("CAN'T JUDGE")
       expect(suite.arms.candidate).toEqual(['3333333cccc'])
       expect(suite.verdict.confirmed).toEqual([
         {
@@ -464,7 +464,7 @@ describe('PairwiseReporter', () => {
       ])
       expect(suite.notJudged).toEqual([
         {
-          caseId: 'a1-baseline',
+          caseId: 'a2-thin',
           attempt: 2,
           side: 'base',
           runs: [
@@ -511,7 +511,7 @@ describe('PairwiseReporter', () => {
     ] as unknown as TestModule[]
     new PairwiseReporter().onTestRunEnd(broken, [], 'failed')
     const table = String(write.mock.calls[0]?.[0])
-    expect(table).toContain('| suite &#124; name | WORSE |')
+    expect(table).toContain("| suite &#124; name | CAN'T JUDGE |")
     expect(table).toContain('unreadable: SyntaxError')
     expect(collectPairwiseResults(broken)[0]?.notJudged).toEqual([])
   })
