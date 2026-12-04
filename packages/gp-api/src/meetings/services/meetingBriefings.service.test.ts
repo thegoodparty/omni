@@ -5,7 +5,7 @@ import {
   MeetingResourceLocationType,
   Prisma,
 } from '../../generated/prisma'
-import { subDays } from 'date-fns'
+import { addMinutes, subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { AgentsService } from '@/agents/agents.service'
@@ -13,6 +13,7 @@ import { ExperimentRunsService } from '@/agentExperiments/services/experimentRun
 import { CommunityIssueDispatchService } from '@/communityIssues/services/communityIssueDispatch.service'
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
+import { DashboardCardsService } from '@/dashboardCards/services/dashboardCards.service'
 import { BriefingItemLinksService } from './briefingItemLinks.service'
 // Imported after useTestService: analytics.service sits on a circular import
 // chain (analytics -> users -> campaigns -> analytics) and must not be the
@@ -1279,6 +1280,24 @@ describe('MeetingBriefingsService Agenda Created event', () => {
     return { eo, briefingRun }
   }
 
+  // The same meeting briefed again by a later run. A run delivered twice
+  // publishes once, so a second event needs a second run.
+  let laterRuns = 0
+  const briefedAgain = (first: ExperimentRun) => {
+    laterRuns += 1
+    return service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: first.organizationSlug,
+        experimentType: first.experimentType,
+        status: ExperimentRunStatus.COMPLETED,
+        artifactBucket: first.artifactBucket,
+        artifactKey: first.artifactKey,
+        params: first.params ?? undefined,
+        createdAt: addMinutes(first.createdAt, laterRuns),
+      },
+    })
+  }
+
   it('fires the Agenda Created Segment event and creates the briefing row', async () => {
     const trackSpy = vi
       .spyOn(service.app.get(AnalyticsService), 'track')
@@ -1305,7 +1324,148 @@ describe('MeetingBriefingsService Agenda Created event', () => {
     expect(trackSpy).toHaveBeenCalledWith(
       service.user.id,
       'Briefing Assistant - Agenda Created',
-      expect.objectContaining({ meetingPlace: 'Council Chambers' }),
+      expect.objectContaining({
+        meetingPlace: 'Council Chambers',
+        textReminder: false,
+      }),
+    )
+  })
+
+  it('carries the text reminder on the first briefing after the yes, and only that one', async () => {
+    const trackSpy = vi
+      .spyOn(service.app.get(AnalyticsService), 'track')
+      .mockResolvedValue({ event: 'stub', userId: 'stub' })
+    const { eo, briefingRun } = await createBriefingReadyRun(
+      `eo-briefing-text-reminder-${Date.now()}`,
+    )
+    const saidYes = await service.client.put(`/v1/elected-office/${eo.id}`, {
+      briefingTextReminder: true,
+    })
+    expect(saidYes.status).toBe(200)
+    const briefings = service.app.get(MeetingBriefingsService)
+    const textReminders = () =>
+      trackSpy.mock.calls
+        .filter(([, event]) => event === 'Briefing Assistant - Agenda Created')
+        .map(([, , properties]) => properties?.textReminder)
+
+    await briefings.onExperimentRunCompleted(briefingRun)
+    expect(textReminders()).toEqual([true])
+
+    // The same meeting is briefed again on its day, and later meetings follow.
+    await briefings.onExperimentRunCompleted(await briefedAgain(briefingRun))
+    expect(textReminders()).toEqual([true, false])
+    const office = await service.client.get('/v1/elected-office/mine')
+    expect(office.data[0].briefingTextReminderAt).toBe(
+      saidYes.data.briefingTextReminderAt,
+    )
+  })
+
+  it('gives the yes back when the event that carried it could not be sent', async () => {
+    const trackSpy = vi
+      .spyOn(service.app.get(AnalyticsService), 'track')
+      .mockRejectedValueOnce(new Error('Segment is down'))
+      .mockResolvedValue({ event: 'stub', userId: 'stub' })
+    const { eo, briefingRun } = await createBriefingReadyRun(
+      `eo-briefing-text-reminder-lost-${Date.now()}`,
+    )
+    await service.client.put(`/v1/elected-office/${eo.id}`, {
+      briefingTextReminder: true,
+    })
+    const briefings = service.app.get(MeetingBriefingsService)
+    const textReminders = () =>
+      trackSpy.mock.calls
+        .filter(([, event]) => event === 'Briefing Assistant - Agenda Created')
+        .map(([, , properties]) => properties?.textReminder)
+
+    // The first event fails on its way out, so HubSpot never saw the yes.
+    await briefings.onExperimentRunCompleted(briefingRun)
+    await briefings.onExperimentRunCompleted(await briefedAgain(briefingRun))
+    await briefings.onExperimentRunCompleted(await briefedAgain(briefingRun))
+
+    expect(textReminders()).toEqual([true, true, false])
+  })
+
+  it('finishes the briefing and keeps the yes when the reminder cannot be claimed', async () => {
+    const trackSpy = vi
+      .spyOn(service.app.get(AnalyticsService), 'track')
+      .mockResolvedValue({ event: 'stub', userId: 'stub' })
+    const { eo, briefingRun } = await createBriefingReadyRun(
+      `eo-briefing-text-reminder-claim-fails-${Date.now()}`,
+    )
+    await service.client.put(`/v1/elected-office/${eo.id}`, {
+      briefingTextReminder: true,
+    })
+    const briefings = service.app.get(MeetingBriefingsService)
+    const cardSync = vi.spyOn(
+      service.app.get(DashboardCardsService),
+      'syncFromBriefing',
+    )
+    const textReminders = () =>
+      trackSpy.mock.calls
+        .filter(([, event]) => event === 'Briefing Assistant - Agenda Created')
+        .map(([, , properties]) => properties?.textReminder)
+
+    vi.spyOn(service.prisma.electedOffice, 'updateMany').mockRejectedValueOnce(
+      new Error('database is away'),
+    )
+    await expect(
+      briefings.onExperimentRunCompleted(briefingRun),
+    ).resolves.toBeUndefined()
+    expect(textReminders()).toEqual([false])
+    expect(cardSync).toHaveBeenCalledTimes(1)
+
+    await briefings.onExperimentRunCompleted(await briefedAgain(briefingRun))
+    expect(textReminders()).toEqual([false, true])
+  })
+
+  it('finishes the briefing when the yes cannot be given back', async () => {
+    vi.spyOn(service.app.get(AnalyticsService), 'track').mockRejectedValueOnce(
+      new Error('Segment is down'),
+    )
+    const { eo, briefingRun } = await createBriefingReadyRun(
+      `eo-briefing-text-reminder-release-fails-${Date.now()}`,
+    )
+    await service.client.put(`/v1/elected-office/${eo.id}`, {
+      briefingTextReminder: true,
+    })
+    const cardSync = vi.spyOn(
+      service.app.get(DashboardCardsService),
+      'syncFromBriefing',
+    )
+    // The claim goes through; the write that gives the yes back does not.
+    vi.spyOn(service.prisma.electedOffice, 'updateMany')
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(new Error('database is away'))
+
+    await expect(
+      service.app
+        .get(MeetingBriefingsService)
+        .onExperimentRunCompleted(briefingRun),
+    ).resolves.toBeUndefined()
+    expect(cardSync).toHaveBeenCalledTimes(1)
+  })
+
+  it('carries no text reminder after the official took the yes back', async () => {
+    const trackSpy = vi
+      .spyOn(service.app.get(AnalyticsService), 'track')
+      .mockResolvedValue({ event: 'stub', userId: 'stub' })
+    const { eo, briefingRun } = await createBriefingReadyRun(
+      `eo-briefing-text-reminder-off-${Date.now()}`,
+    )
+    for (const briefingTextReminder of [true, false]) {
+      await service.client.put(`/v1/elected-office/${eo.id}`, {
+        briefingTextReminder,
+      })
+    }
+
+    await service.app
+      .get(MeetingBriefingsService)
+      .onExperimentRunCompleted(briefingRun)
+
+    expect(trackSpy).toHaveBeenCalledWith(
+      service.user.id,
+      'Briefing Assistant - Agenda Created',
+      expect.objectContaining({ textReminder: false }),
     )
   })
 })
@@ -1535,6 +1695,174 @@ describe('the meetingBriefingsDaily schedule', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  describe('on the meeting’s own clock', () => {
+    // A Thursday 7 pm meeting, January 7 2027, and the job's 07:00 UTC run.
+    const THURSDAY_7PM = { rrule: 'FREQ=WEEKLY;BYDAY=TH', time: '19:00' }
+
+    const seedOnboardedOffice = async (orgSlug: string) => {
+      await seedOrgAndCampaign(orgSlug, { positionId: `pos-${orgSlug}` })
+      mockResolveServeContext({
+        state: 'MA',
+        positionName: 'City Council',
+        isServeIcp: true,
+      })
+      return service.prisma.electedOffice.create({
+        data: {
+          onboardingCompletedAt: new Date(),
+          organizationSlug: orgSlug,
+          userId: service.user.id,
+        },
+      })
+    }
+
+    const runDailyJobOn = async (day: string) => {
+      vi.useFakeTimers({
+        toFake: ['Date'],
+        now: new Date(`${day}T07:00:00Z`),
+      })
+      try {
+        // The activity gate reads the same clock.
+        await service.prisma.user.update({
+          where: { id: service.user.id },
+          data: { metaData: { lastVisited: Date.now() } },
+        })
+        const dispatchSpy = vi
+          .spyOn(service.app.get(ExperimentRunsService), 'dispatchRun')
+          .mockResolvedValue(undefined)
+        dispatchSpy.mockClear()
+        await service.jobs.runSchedule('meetingBriefingsDaily')
+        return dispatchSpy.mock.calls.map(([run]) => run.params)
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+
+    it('starts a 7 pm meeting’s briefing three days before it, not two', async () => {
+      const orgSlug = `eo-cron-evening-${Date.now()}`
+      await seedOnboardedOffice(orgSlug)
+      await seedScheduleForOrg(orgSlug, {
+        ...THURSDAY_7PM,
+        timezone: 'America/New_York',
+      })
+
+      expect(await runDailyJobOn('2027-01-03')).toEqual([])
+      expect(await runDailyJobOn('2027-01-04')).toEqual([
+        expect.objectContaining({
+          meetingDate: '2027-01-07',
+          meetingTime: '19:00',
+          meetingTimezone: 'America/New_York',
+        }),
+      ])
+    })
+
+    it('waits a run when 07:00 UTC is still the evening before for the meeting', async () => {
+      const orgSlug = `eo-cron-pacific-${Date.now()}`
+      await seedOnboardedOffice(orgSlug)
+      await seedScheduleForOrg(orgSlug, {
+        ...THURSDAY_7PM,
+        timezone: 'America/Los_Angeles',
+      })
+
+      expect(await runDailyJobOn('2027-01-04')).toEqual([])
+      expect(await runDailyJobOn('2027-01-05')).toEqual([
+        expect.objectContaining({ meetingDate: '2027-01-07' }),
+      ])
+    })
+
+    it.each([
+      ['a timezone that does not exist', { timezone: 'Mars/Olympus_Mons' }],
+      ['a recurrence that cannot be read', { rrule: 'every other Thursday' }],
+    ])('skips a schedule with %s without failing the job', async (_, bad) => {
+      const orgSlug = `eo-cron-unreadable-${Date.now()}`
+      await seedOnboardedOffice(orgSlug)
+      await seedScheduleForOrg(orgSlug, {
+        ...THURSDAY_7PM,
+        timezone: 'America/New_York',
+        ...bad,
+      })
+      vi.spyOn(
+        service.app.get(ExperimentRunsService),
+        'dispatchRun',
+      ).mockResolvedValue(undefined)
+
+      expect(await service.jobs.runSchedule('meetingBriefingsDaily')).toEqual({
+        deadLetters: [],
+      })
+      expect(
+        service.app.get(ExperimentRunsService).dispatchRun,
+      ).not.toHaveBeenCalled()
+    })
+
+    it('briefs the first meeting the official stated, not the schedule’s', async () => {
+      const orgSlug = `eo-cron-stated-${Date.now()}`
+      const office = await seedOnboardedOffice(orgSlug)
+      await seedScheduleForOrg(orgSlug, {
+        ...THURSDAY_7PM,
+        timezone: 'America/New_York',
+      })
+      await service.prisma.statedFirstMeeting.create({
+        data: {
+          electedOfficeId: office.id,
+          meetingDate: new Date('2027-01-12'),
+          meetingTime: '18:30',
+        },
+      })
+
+      // Thursday the 7th is on the schedule, but it is not their meeting.
+      expect(await runDailyJobOn('2027-01-04')).toEqual([])
+      expect(await runDailyJobOn('2027-01-09')).toEqual([
+        expect.objectContaining({
+          meetingDate: '2027-01-12',
+          meetingTime: '18:30',
+          meetingTimezone: 'America/New_York',
+        }),
+      ])
+    })
+
+    it('goes back to the schedule once the stated meeting has been held', async () => {
+      const orgSlug = `eo-cron-after-stated-${Date.now()}`
+      const office = await seedOnboardedOffice(orgSlug)
+      await seedScheduleForOrg(orgSlug, {
+        ...THURSDAY_7PM,
+        timezone: 'America/New_York',
+      })
+      await service.prisma.statedFirstMeeting.create({
+        data: {
+          electedOfficeId: office.id,
+          meetingDate: new Date('2027-01-12'),
+          meetingTime: '18:30',
+        },
+      })
+
+      expect(await runDailyJobOn('2027-01-13')).toEqual([
+        expect.objectContaining({
+          meetingDate: '2027-01-14',
+          meetingTime: '19:00',
+        }),
+      ])
+    })
+
+    it('briefs a stated first meeting for an office with no schedule, in its state’s zone', async () => {
+      const orgSlug = `eo-cron-stated-only-${Date.now()}`
+      const office = await seedOnboardedOffice(orgSlug)
+      await service.prisma.statedFirstMeeting.create({
+        data: {
+          electedOfficeId: office.id,
+          meetingDate: new Date('2027-01-07'),
+          meetingTime: '19:00',
+        },
+      })
+
+      expect(await runDailyJobOn('2027-01-04')).toEqual([
+        expect.objectContaining({
+          meetingDate: '2027-01-07',
+          meetingTime: '19:00',
+          meetingTimezone: 'America/New_York',
+        }),
+      ])
+    })
   })
 
   it('dispatches for EOs regardless of when they were created', async () => {
@@ -1807,10 +2135,11 @@ describe('the meetingBriefingsDaily schedule', () => {
       none: { meetingDate: { gte: expect.any(Date) as Date } },
     })
     // Both engines' tables: a schedule that is a gp-api AgentRun satisfies the
-    // same precondition a published ExperimentRun does.
-    expect(cronQuery?.where?.organization).toEqual({
-      OR: [
-        {
+    // same precondition a published ExperimentRun does. A first meeting the
+    // official stated is a meeting to brief without either.
+    expect(cronQuery?.where?.OR).toEqual([
+      {
+        organization: {
           experimentRuns: {
             some: {
               experimentType: 'meeting_schedule',
@@ -1820,7 +2149,9 @@ describe('the meetingBriefingsDaily schedule', () => {
             },
           },
         },
-        {
+      },
+      {
+        organization: {
           agentRuns: {
             some: {
               agentName: 'meeting_schedule',
@@ -1829,8 +2160,9 @@ describe('the meetingBriefingsDaily schedule', () => {
             },
           },
         },
-      ],
-    })
+      },
+      { statedFirstMeeting: { isNot: null } },
+    ])
 
     // And the pre-filtered candidate set the query returned excludes B (no
     // schedule) and C (future briefing) while keeping A and D.
