@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { format } from 'date-fns'
 import { shortOutreachDate } from './outreachDate.util'
 
@@ -13,6 +13,19 @@ describe('shortOutreachDate', () => {
   it('keeps the UTC calendar day for legacy midnight-UTC (date-only) rows', () => {
     expect(shortOutreachDate('2026-09-07T00:00:00.000Z')).toBe('Sep 7')
     expect(shortOutreachDate('2026-09-07')).toBe('Sep 7')
+  })
+
+  it('reads an email send at midnight UTC as a real instant', () => {
+    // CI runs in UTC, where both readings agree, so pin a western zone.
+    vi.stubEnv('TZ', 'America/New_York')
+    try {
+      // 7 PM Eastern on Dec 10 is midnight UTC on the 11th.
+      const raw = '2026-12-11T00:00:00.000Z'
+      expect(shortOutreachDate(raw, { instant: true })).toBe('Dec 10')
+      expect(shortOutreachDate(raw)).toBe('Dec 11')
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('formats Date instances directly', () => {
