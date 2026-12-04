@@ -15,6 +15,13 @@ import analytics_event_health as eh
 import intent_ledger as il
 import sem_anchors as sa
 
+@pytest.fixture(autouse=True)
+def _no_repo_intent_records(tmp_path_factory, monkeypatch):
+    # run_monitor reads docs/analytics-intents by default, so a record a PR adds
+    # there would leak into every test that does not set its own folder.
+    monkeypatch.setattr(eh, "INTENT_DIR", tmp_path_factory.mktemp("intents"))
+
+
 TODAY = date(2026, 6, 25)  # a Thursday; current (in-progress) week starts Mon 2026-06-22
 MONDAY = date(2026, 6, 22)
 
