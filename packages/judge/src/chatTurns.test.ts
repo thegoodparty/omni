@@ -344,6 +344,102 @@ describe('chatTurns with a question card', () => {
     )
   })
 
+  it('joins the text around a refused card into one run before reading its question', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: 'The gap is ' },
+      clarify({
+        questionId: 'q-1',
+        question: 'Which do you want?',
+        options: [{ label: 'Roads' }, { label: 'Roads and parks' }],
+        multiSelect: true,
+      }),
+      {
+        type: 'tool_result',
+        toolName: 'ask_clarify_question',
+        toolCallId: 'c-1',
+        result: { error: 'Reword the options so each stands alone.' },
+      },
+      { type: 'text', delta: 'in enforcement. Which first?' },
+      {
+        type: 'tool_call',
+        toolName: 'ask_clarify_question',
+        toolCallId: 'c-2',
+        args: {
+          questionId: 'q-2',
+          question: 'Which do you want to fix?',
+          options: [{ label: 'Roads' }, { label: 'Parks' }],
+        },
+      },
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      [
+        'User: where do I start',
+        'Assistant: The gap is in enforcement.',
+        '',
+        '[Question card] Which do you want to fix?',
+        '- Roads',
+        '- Parks',
+        '(pick one or write your own)',
+      ].join('\n'),
+    )
+  })
+
+  // The cases of gp-webapp's turnBlocks.test.tsx for withoutTrailingQuestion,
+  // so the judge's copy is held to the same reading. An empty expectation means
+  // the lead-in was only the question and its block is gone.
+  it.each([
+    ['a dotted abbreviation', 'Look at the U.S. data first?', ''],
+    ['a civic title', 'Notify Gov. Smith. Which zone?', 'Notify Gov. Smith.'],
+    ['a personal title', 'Ask Dr. Smith. Which first?', 'Ask Dr. Smith.'],
+    [
+      'a lone bolded line that carries its own context',
+      '**Context. Which first?**',
+      '**Context. Which first?**',
+    ],
+    [
+      'a whole emphasized question line under context',
+      'Context.\n**Noted. Which one first?**',
+      'Context.',
+    ],
+    [
+      'a question on the last line of several',
+      'The gap is in enforcement.\n\nThat changes the options. Which do you want first?',
+      'The gap is in enforcement.\n\nThat changes the options.',
+    ],
+    [
+      'a cut that would leave a bold span open',
+      'Context text. **Key insight. Which first?**',
+      'Context text.',
+    ],
+    [
+      'a block that is only the question',
+      'Which direction do you want to go first?\n\n',
+      '',
+    ],
+  ])('reads the question above a card with %s', async (_, leadIn, kept) => {
+    const output = await replyTo([
+      { type: 'text', delta: leadIn },
+      clarify({
+        questionId: 'q-1',
+        question: 'Where should we start?',
+        options: [{ label: 'Campaign Story' }, { label: 'Filing' }],
+      }),
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      [
+        `User: where do I start\nAssistant: ${kept === '' ? '' : `${kept}\n\n`}` +
+          '[Question card] Where should we start?',
+        '- Campaign Story',
+        '- Filing',
+        '(pick one or write your own)',
+      ].join('\n'),
+    )
+  })
+
   it('keeps a lead-in that is a statement', async () => {
     const output = await replyTo([
       { type: 'text', delta: 'Your filing period opens May 18.' },
