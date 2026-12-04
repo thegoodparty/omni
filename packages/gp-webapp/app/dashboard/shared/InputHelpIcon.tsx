@@ -22,13 +22,13 @@ export const InputHelpIcon = ({
     <Tooltip onOpenChange={(open) => open && onOpen?.()}>
       <TooltipTrigger asChild>
         <IconButton
-          variant="ghost"
-          size="small"
+          variant="ghostInfo"
+          size="xSmall"
           className="cursor-help"
           tabIndex={showOnFocus ? 0 : -1}
           type="button"
         >
-          <InfoIcon className="text-info h-6 w-6" />
+          <InfoIcon />
         </IconButton>
       </TooltipTrigger>
       <TooltipContent>{message}</TooltipContent>

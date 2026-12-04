@@ -43,7 +43,7 @@ const BASELINES = {
   // (section 7, step 1).
   rawElements: 134,
   hexClasses: 24,
-  lucideImporters: 62,
+  lucideImporters: 61,
   // 2026-11-11: initial baseline, measured on main.
   // +1: ImportedInFilter's Select all link copies VoterFileStep's group
   // heading (section 7, step 1).
@@ -59,7 +59,7 @@ const BASELINES = {
   // on Button.
   // +1: the photo letter's failed AI draft copies SmsComposeStep's
   // destructive-bordered Card (section 7, step 1).
-  restyledComponents: 476,
+  restyledComponents: 473,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
