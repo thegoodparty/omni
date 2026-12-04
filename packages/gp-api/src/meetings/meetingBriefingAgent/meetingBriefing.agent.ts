@@ -79,13 +79,12 @@ const releaseDocuments = (runId: string) => {
   releaseAgendaCache(runId)
 }
 
-// The meeting_briefing experiment on gp-api's own agents. The manifest's model
-// is "sonnet" with thinking off, and its scope.data_required_unless carve-out
-// is declared below: a run that read no data may still submit a placeholder.
+// Keep the manifest's data-required carve-out so a run that read no data can
+// still submit a placeholder.
 export const meetingBriefingAgent = defineAgent({
   input: MeetingBriefingInputSchema,
   output: MeetingBriefingOutputSchema,
-  model: 'claude-sonnet-4-6',
+  model: 'claude-sonnet-5-5',
   prompt: MEETING_BRIEFING_PROMPT,
   dataRequiredUnless: {
     field: 'briefing_status',

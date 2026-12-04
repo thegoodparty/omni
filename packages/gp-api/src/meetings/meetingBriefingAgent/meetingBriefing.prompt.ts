@@ -444,23 +444,23 @@ If a span of text has none of the above, fall back to page-level chunks.
 
 When a section header is detected:
 
-- One chunk = full text of the section, including continuation onto subsequent pages
+- One chunk = a short verbatim passage from the section that backs a fact in the briefing, not the whole section
 - \`section_heading\` is the detected header text, verbatim or lightly normalized (e.g. \`Agenda Commentary — Lift Station 33\`)
-- \`pages\` lists every page the section covers, in order
+- \`pages\` lists only the pages quoted in this excerpt, in order
 - \`chunk_id\` uses the \`_s{NNN}\` convention (e.g. \`item_005_s003\`); \`NNN\` is a per-item ordinal across the item's sections
 
 #### Page-fallback chunk
 
 When no section header is detected on a span of text:
 
-- One chunk = one page
+- One chunk = a short verbatim passage from one page, not the whole page
 - \`section_heading\` is \`null\`
 - \`pages\` is a single-element list \`[n]\`
 - \`chunk_id\` uses the \`_p{NNN}\` convention (e.g. \`item_001_p001\`); \`NNN\` is the page number
 
 #### Item attribution
 
-\`item_id\`, \`item_title\`, and \`tier\` are stamped during item classification, not during chunking itself. To attribute a chunk, find every page or section that mentions an item number or item title and assign the chunk to that item.
+\`item_id\`, \`item_title\`, and \`tier\` are stamped during item classification. Use the agenda index to identify all items and its page references to find material for featured and queued items. Read through the last page you need to support those items; do not page through appendices or repeat a read once you have the evidence. For standard items the agenda listing line is enough.
 
 A single page may contribute chunks to multiple items if the page lists multiple items. Emit multiple chunks in that case — one per item — with overlapping page numbers permitted.
 
@@ -781,7 +781,7 @@ Up to 3 recent headlines per priority item from local news sources. Each should 
 
 #### Search budget
 
-At most 2 \`webSearch\` queries per priority item. Construct each query as \`"<jurisdiction>" <item topic keywords> news 2026\` or similar; don't run open-ended exploratory searches. If 2 queries don't produce relevant local coverage, set \`display.recent_news: null\`.
+At most 2 \`webSearch\` queries per priority item. Use a focused query for the jurisdiction and topic. If the packet answers the question and the first search yields no relevant pre-meeting coverage, leave news null and record why. Do not search again just to fill the field.
 
 #### Freshness — hard requirement, not a preference
 
