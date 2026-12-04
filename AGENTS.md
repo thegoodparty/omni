@@ -69,6 +69,7 @@ and verified by `scripts/agents-md-sync.sh`, which CI runs on every PR.
 | **Building UI: which component to use** | **`packages/styleguide/COMPONENTS.md`** + **`docs/product-design.md`** |
 | **Any design work (mockup, canvas, prototype): invent nothing, only existing patterns and components** | **`docs/product-design.md`** + `docs/design-memory/learned.md`; run it through the `gp-design` skill |
 | Checking UI you just made (branch, PR, prototype) against the design system | `.claude/skills/design-check/` |
+| Cleaning up design-system drift in shipped UI, one scope at a time | `.claude/skills/design-refactor/` |
 | Design rules + fixtures for Claude Design | `docs/design-memory/`                      |
 | Product briefs, one-pagers, customer quotes | `product-brief`, `product-one-pager`, `voice-of-customer` skills (data stays in private `product-os`) |
 | Querying analytics data / Databricks   | `docs/databricks.md`                          |
