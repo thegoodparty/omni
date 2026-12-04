@@ -41,7 +41,7 @@ import { dirname, join, relative } from 'node:path'
 const BASELINES = {
   // +1: ImportedInFilter's View all pill copies PrecinctFilter's
   // (section 7, step 1).
-  rawElements: 134,
+  rawElements: 133,
   hexClasses: 24,
   lucideImporters: 61,
   // 2026-11-11: initial baseline, measured on main.
