@@ -174,12 +174,55 @@ const toAPIOrganization = (
     const parsedCampaignId = parseInt(org.slug.replace('campaign-', ''))
     result.campaignId = Number.isNaN(parsedCampaignId) ? null : parsedCampaignId
     const electionYear = org.campaign?.details?.electionDate?.split('-').at(0)
-    result.name = [electionYear, 'Campaign'].filter(Boolean).join(' ')
+    // A test campaign is named after the race it stands for, not the word
+    // "Campaign": every test org sharing an election year otherwise reads
+    // identically in the org switcher, leaving no way to tell them apart. Real
+    // campaigns keep the old label. The `Campaign` fallback is for a test org
+    // with no office, so a bare year (or a bare `Test:`) never ships.
+    const office = org.testModeCreatedAt ? result.positionName : null
+    result.name = (office ? [electionYear, office] : [electionYear, 'Campaign'])
+      .filter(Boolean)
+      .join(' ')
   }
   if (org.testModeCreatedAt) {
     result.name = `Test: ${result.name ?? ''}`
   }
   return result
+}
+
+// `campaign-<int>` slugs carry the campaign id, which is also creation order;
+// anything else (`eo-<id>`) falls back to the slug so ordering is still
+// deterministic. `FriendlyOrganization` carries no createdAt, so this is the
+// closest thing to "oldest first" the list has.
+const compareOrgSlugs = (a: string, b: string): number => {
+  const aId = /^campaign-(\d+)$/.exec(a)?.[1]
+  const bId = /^campaign-(\d+)$/.exec(b)?.[1]
+  if (aId && bId) return Number(aId) - Number(bId)
+  return a.localeCompare(b)
+}
+
+// Test orgs with the same race would still read identically, so number the
+// collisions oldest-first (`#2`, `#3`, ...) with the oldest left unsuffixed.
+// Only the list has the sibling context a collision needs; the singular get
+// and patch routes keep the bare name. Real orgs are never counted.
+const numberDuplicateTestOrgs = <T extends APIOrganization>(
+  entries: { org: FriendlyOrganization; api: T }[],
+): void => {
+  const groups = new Map<string, { org: FriendlyOrganization; api: T }[]>()
+  for (const entry of entries) {
+    const name = entry.api.name
+    if (!entry.org.testModeCreatedAt || !name) continue
+    const group = groups.get(name) ?? []
+    group.push(entry)
+    groups.set(name, group)
+  }
+  for (const [name, group] of groups) {
+    if (group.length < 2) continue
+    group.sort((a, b) => compareOrgSlugs(a.org.slug, b.org.slug))
+    group.forEach((entry, index) => {
+      if (index > 0) entry.api.name = `${name} #${index + 1}`
+    })
+  }
 }
 
 @Controller('organizations')
@@ -198,13 +241,16 @@ export class OrganizationsController {
     )
 
     const now = new Date()
-    return {
-      organizations: organizations.map((org) => ({
+    const entries = organizations.map((org) => ({
+      org,
+      api: {
         ...toAPIOrganization(org, organizationStatus(org, now)),
         role: org.role,
         ownerName: org.ownerName,
-      })),
-    }
+      },
+    }))
+    numberDuplicateTestOrgs(entries)
+    return { organizations: entries.map(({ api }) => api) }
   }
 
   @Get('/:slug')
