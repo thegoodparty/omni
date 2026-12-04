@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import type { Prisma } from '@/generated/prisma'
 import type { WorkerContext } from '@/jobs/jobs.registry'
 import type { AgentTool } from './tools/tool'
 
@@ -58,6 +59,12 @@ export type AgentDefinition<
     artifact: z.infer<O>,
     input: z.infer<I>,
   ) => AgentCompletion<z.infer<I>> | undefined
+  // Rebind product rows before a replacement job can start.
+  onSuperseded?: (
+    runId: string,
+    replacementId: string,
+    tx: Prisma.TransactionClient,
+  ) => Promise<void>
   // A run that ended `failed` after a completion decision or its last attempt.
   // An agent whose product chains off its completion needs this:
   // without it a failed link leaves the next one waiting on a run that never

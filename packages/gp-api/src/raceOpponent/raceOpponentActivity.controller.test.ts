@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { useTestService } from '@/test-service'
 import {
+  AgentRunStatus,
   ExperimentRunStatus,
   RaceOpponentFindingKind,
   RaceOpponentResearchStatus,
@@ -385,6 +386,38 @@ describe('GET /opponents/activity', () => {
     expect(result.status).toBe(200)
     expect(result.data.refresh.status).toBe('failed')
     expect(result.data.refresh.lastCompletedAt).toBe(completedAt.toISOString())
+  })
+
+  // The envelope reads BOTH engines' tables. A reader that picked one from the
+  // switch reports an org running gp-api's engine as idle, and the feed renders
+  // a live refresh as nothing.
+  it('reads the refresh envelope from a gp-api run', async () => {
+    const campaign = await seedCampaign({ isPro: true })
+    await seedSelfComplete(campaign.id)
+    await seedOpponentResearch(campaign.id)
+    const completedAt = new Date('2026-03-01T00:00:00Z')
+    await service.prisma.agentRun.create({
+      data: {
+        agentName: 'opponent_research',
+        organizationSlug: SLUG,
+        status: AgentRunStatus.completed,
+        manifest: {},
+        shapeHash: 'shape',
+        input: { organizationSlug: SLUG },
+        createdAt: completedAt,
+        updatedAt: completedAt,
+      },
+    })
+
+    const result = await service.client.get(ACTIVITY_PATH, {
+      headers: { [ORG_SLUG_HEADER]: SLUG },
+    })
+
+    expect(result.status).toBe(200)
+    expect(result.data.refresh).toEqual({
+      status: 'completed',
+      lastCompletedAt: completedAt.toISOString(),
+    })
   })
 
   it('reports researchStatus not_started when no opponent row exists', async () => {

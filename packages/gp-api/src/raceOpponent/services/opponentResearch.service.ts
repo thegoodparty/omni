@@ -22,17 +22,21 @@ import {
 } from '@/generated/prisma'
 import { CampaignWith } from '@/campaigns/campaigns.types'
 import { ExperimentRunsService } from '@/agentExperiments/services/experimentRuns.service'
+import { runsOnGpApi } from '@/agents/agents.registry'
+import { AgentsService } from '@/agents/agents.service'
 import { AgentJobContracts } from '@/generated/agent-job-contracts'
 import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
 import { ElectionRaceContext } from '@/campaignStrategy/types/raceContext.types'
-import { getUserFullName } from '@/users/util/users.util'
+import { getUserFullName, isTestUser } from '@/users/util/users.util'
 import { serializeWebsiteIssues } from '@/websites/util/serializeWebsiteIssues.util'
 import { RaceOpponentService } from './raceOpponent.service'
 import { SelfResearchGateService } from './selfResearchGate.service'
+import type { OpponentResearchInput as AgentOpponentResearchInput } from '../opponentResearchAgent/opponentResearch.schema'
 import {
   MAX_OPPONENT_RESEARCH_ATTEMPTS,
   OPPONENT_RESEARCH,
 } from '../raceOpponent.constants'
+import { reconcileOpponentResearch } from './opponentResearchRun'
 
 type OpponentResearchInput = AgentJobContracts['opponent_research']['Input']
 type CandidatePlatform = NonNullable<
@@ -114,6 +118,7 @@ export class OpponentResearchService extends createPrismaBase(
     private readonly raceOpponent: RaceOpponentService,
     private readonly selfResearchGate: SelfResearchGateService,
     private readonly experimentRuns: ExperimentRunsService,
+    private readonly agents: AgentsService,
     private readonly raceContextService: RaceContextService,
   ) {
     super()
@@ -171,7 +176,7 @@ export class OpponentResearchService extends createPrismaBase(
       throw new BadRequestException('opponentName is required.')
     }
 
-    const existing = await this.opponentRow(campaign.id, opponentName)
+    const existing = await this.reconciledOpponentRow(campaign.id, opponentName)
 
     // Reuse an already-settled or in-flight pass rather than dispatching a
     // duplicate paid run. completed is included: re-running a finished pass is a
@@ -217,28 +222,20 @@ export class OpponentResearchService extends createPrismaBase(
     if (!clerkUserId) return false
     if (!row.opponentName) return false
     if (row.attempts >= MAX_OPPONENT_RESEARCH_ATTEMPTS) return false
+    if (
+      row.status !== RaceOpponentResearchStatus.completed &&
+      row.status !== RaceOpponentResearchStatus.failed
+    )
+      return false
 
     // Build params before claiming so a params failure can't leave a claimed
     // row stranded in queued (mirrors the user start() ordering).
     const params = await this.buildParams(campaign, row.opponentName)
 
-    // Atomic settled->queued claim. The cron's hasInFlightRun check reads the
-    // ExperimentRun table, but a concurrent user start() flips the row to
-    // queued (runId still null) BEFORE its dispatchRun creates an ExperimentRun
-    // — so a read-then-write re-check would still race and double-dispatch.
-    // Making the status transition itself the guard (updateMany WHERE
-    // status IN (completed, failed)) means exactly one path can move the row out
-    // of settled; if count===0 another path already claimed it, so we skip.
+    // A user start or another refresh may have claimed this row while the
+    // dispatch params were being built.
     const { count } = await this.model.updateMany({
-      where: {
-        id: row.id,
-        status: {
-          in: [
-            RaceOpponentResearchStatus.completed,
-            RaceOpponentResearchStatus.failed,
-          ],
-        },
-      },
+      where: { id: row.id, status: row.status, runId: row.runId },
       data: {
         status: RaceOpponentResearchStatus.queued,
         runId: null,
@@ -254,28 +251,8 @@ export class OpponentResearchService extends createPrismaBase(
     } catch (error) {
       this.logger.error(
         { err: error, campaignId: campaign.id, opponentRowId: row.id },
-        'scheduled opponent_research re-dispatch failed for row; claim rolled back',
+        'scheduled opponent_research dispatch failed',
       )
-      // dispatchAndBind already attempts rollbackClaim, but that rollback is
-      // swallowed on failure — leaving the row queued/runId:null, which the cron
-      // never re-selects (it queries only completed/failed) and hasInFlightRun
-      // can't recover (no ExperimentRun). Secondary rollback scoped to a
-      // still-queued row so the job's retry can claim it again; the user path
-      // is unaffected (it surfaces dispatch errors to the caller instead).
-      await this.model
-        .updateMany({
-          where: { id: row.id, status: RaceOpponentResearchStatus.queued },
-          data: {
-            status: RaceOpponentResearchStatus.failed,
-            attempts: { decrement: 1 },
-          },
-        })
-        .catch((err: unknown) =>
-          this.logger.error(
-            { err, opponentRowId: row.id },
-            'secondary rollback also failed; row may remain stuck in queued',
-          ),
-        )
       // No agent queue on this deploy, or a test-user org: nothing will ever
       // dispatch, so retrying would only page.
       if (error instanceof BadRequestException) return false
@@ -302,8 +279,12 @@ export class OpponentResearchService extends createPrismaBase(
 
     let claimed: RaceOpponentResearchRow
     if (opts.existing) {
-      claimed = await this.model.update({
-        where: { id: opts.existing.id },
+      const [updated] = await this.model.updateManyAndReturn({
+        where: {
+          id: opts.existing.id,
+          status: opts.existing.status,
+          runId: opts.existing.runId,
+        },
         data: {
           status: RaceOpponentResearchStatus.queued,
           runId: null,
@@ -312,6 +293,10 @@ export class OpponentResearchService extends createPrismaBase(
           electionCandidacyId: opts.electionCandidacyId,
         },
       })
+      if (!updated) {
+        return this.model.findUniqueOrThrow({ where: { id: opts.existing.id } })
+      }
+      claimed = updated
     } else {
       try {
         claimed = await this.model.create({
@@ -350,38 +335,115 @@ export class OpponentResearchService extends createPrismaBase(
     claimedId: number,
     params: OpponentResearchInput,
   ): Promise<RaceOpponentResearchRow> {
-    let run: Awaited<ReturnType<typeof this.experimentRuns.dispatchRun>>
     try {
-      run = await this.experimentRuns.dispatchRun({
+      const bound = await this.dispatch(
+        campaign.organizationSlug,
+        clerkUserId,
+        claimedId,
+        params,
+      )
+      if (!bound) {
+        throw new BadRequestException(
+          'Opponent research is not available in this environment.',
+        )
+      }
+      return bound
+    } catch (error) {
+      await this.rollbackClaim(claimedId)
+      throw error
+    }
+  }
+
+  private async dispatch(
+    organizationSlug: string,
+    clerkUserId: string,
+    claimedId: number,
+    params: OpponentResearchInput,
+  ): Promise<RaceOpponentResearchRow | undefined> {
+    const claim = {
+      id: claimedId,
+      runId: null,
+      status: RaceOpponentResearchStatus.queued,
+    }
+    if (!runsOnGpApi(OPPONENT_RESEARCH)) {
+      const run = await this.experimentRuns.dispatchRun({
         type: OPPONENT_RESEARCH,
-        organizationSlug: campaign.organizationSlug,
+        organizationSlug,
         clerkUserId,
         params,
       })
-    } catch (error) {
-      await this.rollbackClaim(claimedId)
-      throw error
+      return run
+        ? this.model.update({ where: claim, data: { runId: run.runId } })
+        : undefined
     }
 
-    if (!run) {
-      await this.rollbackClaim(claimedId)
+    // The PMF Engine's dispatchRun makes this check and `run` does not, so the
+    // gp-api branch makes it itself or a synthetic org spends a paid run.
+    const organization = await this.client.organization.findUnique({
+      where: { slug: organizationSlug },
+      select: { owner: { select: { email: true } }, testModeCreatedAt: true },
+    })
+    if (
+      isTestUser({ email: organization?.owner.email ?? '' }) ||
+      organization?.testModeCreatedAt
+    ) {
+      this.logger.info(
+        { organizationSlug, opponentRowId: claimedId },
+        'Skipping agent run for test-user org',
+      )
+      return undefined
+    }
+
+    if (
+      params.race_context.office_name.length === 0 ||
+      !/^[A-Z]{2}$/.test(params.race_context.state)
+    ) {
       throw new BadRequestException(
-        'Opponent research is not available in this environment.',
+        'Check your race and state in your campaign details, then try again.',
       )
     }
 
-    // Bind the dispatched run to the claimed row so onExperimentRunCompleted's
-    // by-runId lookup resolves. Runs before any callback can arrive (QUEUED on
-    // SQS). If the bind throws, roll the row to failed so the user can
-    // re-trigger — the row is never left queued-with-null-runId.
-    try {
-      return await this.model.update({
-        where: { id: claimedId },
-        data: { runId: run.runId },
+    return this.client.$transaction(async (tx) => {
+      const { runId } = await this.agents.run(
+        OPPONENT_RESEARCH,
+        this.toAgentInput(organizationSlug, params),
+        { tx },
+      )
+      return tx.raceOpponentResearch.update({
+        where: claim,
+        data: { runId },
       })
-    } catch (error) {
-      await this.rollbackClaim(claimedId)
-      throw error
+    })
+  }
+
+  // The PMF Engine's params name their fields in snake_case; gp-api's agent
+  // names the same fields in camelCase and carries the run's owner. '' for an
+  // optional hint is no hint (the campaign-details column holds '' for one the
+  // candidate skipped), and the agent's input schema rejects an empty string.
+  private toAgentInput(
+    organizationSlug: string,
+    params: OpponentResearchInput,
+  ): AgentOpponentResearchInput {
+    return {
+      organizationSlug,
+      opponent: {
+        fullName: params.opponent.full_name,
+        websiteUrl: params.opponent.website_url || null,
+        socialUrls: params.opponent.social_urls ?? [],
+        isIncumbent: params.opponent.is_incumbent ?? null,
+      },
+      raceContext: {
+        officeName: params.race_context.office_name,
+        state: params.race_context.state,
+        city: params.race_context.city || null,
+        electionDate: params.race_context.election_date || null,
+      },
+      candidatePlatform: params.candidate_platform
+        ? {
+            background: params.candidate_platform.background || null,
+            issues: params.candidate_platform.issues || null,
+          }
+        : null,
     }
   }
 
@@ -396,23 +458,20 @@ export class OpponentResearchService extends createPrismaBase(
       throw new BadRequestException('opponentName is required.')
     }
 
-    const row = await this.model.findFirst({
-      where: {
-        campaignId: campaign.id,
-        kind: RaceOpponentFindingKind.opponent,
-        opponentName: name,
-      },
-      include: { findings: { orderBy: { createdAt: Prisma.SortOrder.asc } } },
-    })
-
+    const row = await this.reconciledOpponentRow(campaign.id, name)
     if (!row) {
       throw new NotFoundException('No opponent-research pass found.')
     }
 
+    const findings = await this.client.raceOpponentFinding.findMany({
+      where: { researchId: row.id },
+      orderBy: { createdAt: Prisma.SortOrder.asc },
+    })
+
     return {
       research: {
         ...this.toResearch(row),
-        findings: row.findings.map((f) => this.toFinding(f)),
+        findings: findings.map((f) => this.toFinding(f)),
       },
     }
   }
@@ -427,14 +486,19 @@ export class OpponentResearchService extends createPrismaBase(
     })
   }
 
-  // Scope the rollback to the exact claimed row id so a concurrent retry's
-  // active claim can't be cleared by this caller's late failure. Swallow a
-  // rollback fault: rethrowing it would leave the row stuck queued-with-null
-  // and re-mask the original dispatch error.
+  private async reconciledOpponentRow(
+    campaignId: number,
+    opponentName: string,
+  ) {
+    const row = await this.opponentRow(campaignId, opponentName)
+    return row ? reconcileOpponentResearch(this.client, row) : null
+  }
+
+  // Do not clear a run another attempt already bound to this row.
   private async rollbackClaim(id: number): Promise<void> {
     await this.model
-      .update({
-        where: { id },
+      .updateMany({
+        where: { id, runId: null, status: RaceOpponentResearchStatus.queued },
         data: {
           status: RaceOpponentResearchStatus.failed,
           attempts: { decrement: 1 },

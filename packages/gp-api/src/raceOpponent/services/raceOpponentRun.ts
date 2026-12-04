@@ -6,6 +6,7 @@ import {
   type PrismaClient,
 } from '@/generated/prisma'
 import { runsOnGpApi } from '@/agents/agents.registry'
+import type { OPPONENT_RESEARCH } from '../raceOpponent.constants'
 
 // One link of the relaxed opponent chain: `race_opponent_collection` ->
 // `race_opponent_summary` -> `race_opponent_actions`. Each link's name is both
@@ -27,6 +28,7 @@ export type ChainRun = {
   runId: string
   status: ChainRunStatus
   createdAt: Date
+  updatedAt: Date
 }
 
 // The PMF Engine's resume sweep writes `superseded` on a predecessor AFTER
@@ -75,7 +77,7 @@ const agentStatus = (status: AgentRunStatus): ChainRunStatus => {
 // SUCCEEDED and never care about a live or failed one.
 export const latestChainRun = async (
   prisma: PrismaClient,
-  link: ChainLink,
+  link: ChainLink | typeof OPPONENT_RESEARCH,
   organizationSlug: string,
   options: { onlyCompleted?: boolean } = {},
 ): Promise<ChainRun | null> => {
@@ -89,7 +91,7 @@ export const latestChainRun = async (
         ...(completedOnly && { status: AgentRunStatus.completed }),
       },
       orderBy: { createdAt: Prisma.SortOrder.desc },
-      select: { id: true, status: true, createdAt: true },
+      select: { id: true, status: true, createdAt: true, updatedAt: true },
     }),
     prisma.experimentRun.findFirst({
       where: {
@@ -98,7 +100,7 @@ export const latestChainRun = async (
         ...(completedOnly && { status: ExperimentRunStatus.COMPLETED }),
       },
       orderBy: { createdAt: Prisma.SortOrder.desc },
-      select: { runId: true, status: true, createdAt: true },
+      select: { runId: true, status: true, createdAt: true, updatedAt: true },
     }),
   ])
 
@@ -107,6 +109,7 @@ export const latestChainRun = async (
         runId: agentRun.id,
         status: agentStatus(agentRun.status),
         createdAt: agentRun.createdAt,
+        updatedAt: agentRun.updatedAt,
       }
     : null
   const fromExperiment: ChainRun | null = experimentRun
@@ -114,6 +117,7 @@ export const latestChainRun = async (
         runId: experimentRun.runId,
         status: pmfStatus(experimentRun.status),
         createdAt: experimentRun.createdAt,
+        updatedAt: experimentRun.updatedAt,
       }
     : null
 
@@ -138,7 +142,7 @@ export const latestChainRun = async (
 // the exclusion unconditional.
 export const findInFlightChainRun = async (
   prisma: PrismaClient,
-  link: ChainLink,
+  link: ChainLink | typeof OPPONENT_RESEARCH,
   organizationSlug: string,
   exceptRunId?: string,
 ): Promise<string | null> => {

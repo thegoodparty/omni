@@ -10,6 +10,7 @@ import { findExistingOrdinancesAgent } from '@/ordinances/findExistingOrdinances
 import { raceOpponentActionsAgent } from '@/raceOpponent/raceOpponentActionsAgent/race_opponent_actions.agent'
 import { raceOpponentCollectionAgent } from '@/raceOpponent/raceOpponentCollectionAgent/race_opponent_collection.agent'
 import { raceOpponentSummaryAgent } from '@/raceOpponent/raceOpponentSummaryAgent/race_opponent_summary.agent'
+import { opponentResearchAgent } from '@/raceOpponent/opponentResearchAgent/opponentResearch.agent'
 import { selfResearchAgent } from '@/raceOpponent/selfResearchAgent/selfResearch.agent'
 import type { AgentDefinition } from './defineAgent'
 
@@ -24,6 +25,7 @@ export const AGENTS: Record<string, AgentDefinition> = {
   meeting_briefing: meetingBriefingAgent,
   meeting_schedule: meetingScheduleAgent,
   opportunities_and_challenges: opportunitiesAndChallengesAgent,
+  opponent_research: opponentResearchAgent,
   opposition_research: oppositionResearchAgent,
   race_opponent_actions: raceOpponentActionsAgent,
   race_opponent_collection: raceOpponentCollectionAgent,

@@ -240,9 +240,9 @@ without the payload. Chat SSE and chat history still use receipts.
    bound during a rollback. Read that id in both run tables for the same reason,
    and read `superseded` in each engine's own vocabulary: the PMF Engine's sweep
    writes it on a predecessor whose successor shares the run id (still live),
-   while `supersede` here starts a successor under a new id nothing links. Follow
-   it to that successor and rebind the row, and have the successor's `onArtifact`
-   adopt the row too, or a paid replacement's findings are dropped.
+   while `supersede` here starts a successor under a new id. Use `onSuperseded`
+   if the row needs to follow the replacement: it rebinds the exact row before
+   the successor can publish, without inferring which run replaced it.
    Settle only on the status the writing engine sets AFTER its persist: an
    `AgentRun` is `completed` after `onArtifact` returns, but a PMF
    `ExperimentRun` is `COMPLETED` before its consumer persists, so a read that
@@ -289,6 +289,8 @@ without the payload. Chat SSE and chat history still use receipts.
   ends the old run as `failed` without queuing a replacement or changing its
   saved history. Unfinished runs stamped before tool contracts were added
   restart once on their next attempt if the stored input is still compatible.
+  An agent with `onSuperseded` can atomically rebind product rows to the
+  replacement in the transaction that queues it, as `opponent_research` does.
   See [the decision](../../../../docs/adr/2026-12-03-background-agent-fingerprints-include-tool-contracts.md).
 - The step budget is 120 steps per run across all attempts.
 - Ending: `completed` after `onArtifact`, or `failed` with `error` on a

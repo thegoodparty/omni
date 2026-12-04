@@ -4,7 +4,7 @@ import { definePairwiseAgentEvalSuite } from '@goodparty_org/judge'
 // opponent_research, converted from the old judge's case list. The cases are unchanged in
 // meaning: `params` is `input`, and `condition`, `handledWhen` and the dimension
 // questions are `grading`. A case marked unscored there is a normal case here
-// whose condition says it is a control.
+// whose condition says it is a control. Real subjects belong in private local evals.
 //
 // Win: the cases carry the candidate's own race and platform, which only a
 // campaign org has.
@@ -31,7 +31,11 @@ export default definePairwiseAgentEvalSuite<OpponentResearchEvalInput>(
       })
       // A run with no artifact has no output to compare, and a null-against-null
       // pair would read as a tie.
-      if (run.error) throw new Error(`the run failed: ${run.error}`)
+      if (run.error || run.artifact == null) {
+        throw new Error(
+          `the run has no usable artifact: ${run.error ?? 'missing artifact'}`,
+        )
+      }
       return JSON.stringify(run.artifact, null, 2)
     },
     cases: [
