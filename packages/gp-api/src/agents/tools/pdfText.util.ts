@@ -3,6 +3,11 @@ import pLimit from 'p-limit'
 
 // The text layer of a PDF, parsed on a thread of its own.
 //
+// This is the parser every document read shares, whether the bytes came off the
+// public web (`readCodePdf`) or out of the bucket an official uploaded their
+// agenda packet to (`readAgenda`). One parser, one worker, one slot: a second
+// copy would be a second memory bound that nothing counts.
+//
 // pdfjs (which pdf-parse drives) sets `PDFWorker.#isWorkerDisabled = true` on
 // Node (pdfjs-dist/legacy/build/pdf.mjs), so a main-thread `getText` walks every
 // page on the thread that called it — the Fastify server's, here. A code PDF is
@@ -93,20 +98,63 @@ export const PDF_PARSE_HEAP_MB = 512
 // still OOMs.
 export const MAX_CONCURRENT_PARSES = 3
 
-// How many runs' parsed documents a caller keeps. Exported so the bound can be
-// asserted rather than restated.
-export const MAX_CACHED_RUNS = 8
-
 // What one read of the largest real code PDF measured: 38 MB fetched, and RSS
 // rising ~281 MB once the transfer and the parse are done. The limit is only
 // safe in company with this number, so the two are checked together.
 export const WORST_READ_BYTES = 300 * 1024 * 1024
 
+// The biggest document a read may ask for while still sharing the slots above.
+// It is the public code cap, which is what WORST_READ_BYTES was measured on.
+export const LARGE_DOCUMENT_BYTES = 50 * 1024 * 1024
+
+// A read past that cap costs more than a slot is sized for. An official may
+// upload a 75 MB agenda packet (`USER_AGENDA_MAX_BYTES`), and the same
+// bytes-to-RSS factor the measured code PDF showed (~7.4x) puts that read near
+// 560 MB — which is why a large read parses alone rather than beside two code
+// PDFs. The factor is extrapolated, not measured on a 75 MB file; if one is ever
+// observed, this number and the assertion below it move together.
+export const LARGE_READ_WORST_BYTES = 560 * 1024 * 1024
+
 // The task's whole memory (deploy/components/service.ts), less what the 100
 // `agentRun` conversations and live API traffic already use on it.
 export const TASK_PDF_BUDGET_BYTES = 1024 * 1024 * 1024
 
-export const parseLimit = pLimit(MAX_CONCURRENT_PARSES)
+const parseLimit = pLimit(MAX_CONCURRENT_PARSES)
+
+// Large reads take turns. Without this gate two of them could each hold a
+// couple of slots and wait on a third that only the other can free.
+const largeReadLimit = pLimit(1)
+
+const acquireSlot = (): Promise<() => void> =>
+  new Promise((resolve) => {
+    void parseLimit(() => new Promise<void>((held) => resolve(() => held())))
+  })
+
+const holdAllSlots = async (): Promise<() => void> => {
+  const releases: (() => void)[] = []
+  for (let index = 0; index < MAX_CONCURRENT_PARSES; index++) {
+    releases.push(await acquireSlot())
+  }
+  return () => releases.forEach((release) => release())
+}
+
+// One fetch-and-parse in its memory slot. A document at or under the public cap
+// takes one slot, so three of them fit the budget. A larger one takes every
+// slot and runs before the next large read is let in.
+export const withParseSlot = <T>(
+  maxBytes: number,
+  read: () => Promise<T>,
+): Promise<T> => {
+  if (maxBytes <= LARGE_DOCUMENT_BYTES) return parseLimit(read)
+  return largeReadLimit(async () => {
+    const release = await holdAllSlots()
+    try {
+      return await read()
+    } finally {
+      release()
+    }
+  })
+}
 
 type WorkerMessage =
   | { ok: true; value: PdfTextResult }
