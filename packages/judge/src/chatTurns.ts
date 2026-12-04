@@ -1,4 +1,7 @@
-import type { ChatAnchor } from '@goodparty_org/contracts'
+import {
+  ChatClarifyQuestionSchema,
+  type ChatAnchor,
+} from '@goodparty_org/contracts'
 import { excerpt } from './annotation'
 import type { EvalContext } from './suite'
 
@@ -43,7 +46,13 @@ export type ChatTurnsInput =
 
 export type ChatScope = ChatTurnsInput['scope']
 
-type ChatFrame = { type?: unknown; delta?: unknown; message?: unknown }
+type ChatFrame = {
+  type?: unknown
+  delta?: unknown
+  message?: unknown
+  toolName?: unknown
+  args?: unknown
+}
 
 const framesOf = (body: string): ChatFrame[] => {
   const frames: ChatFrame[] = []
@@ -56,11 +65,31 @@ const framesOf = (body: string): ChatFrame[] => {
   return frames
 }
 
+// The tool's rules keep the question out of the chat text: the webapp draws
+// it from the call's args as a card with answer buttons and an "Or write your
+// own..." field. Without it a reply that ends on a card reads as cut off.
+// Args that fail the schema draw no card in the webapp, so none here either.
+const questionCardOf = (frame: ChatFrame): string | null => {
+  if (frame.type !== 'tool_call' || frame.toolName !== 'ask_clarify_question') {
+    return null
+  }
+  const parsed = ChatClarifyQuestionSchema.safeParse(frame.args)
+  if (!parsed.success) return null
+  const { question, options, multiSelect } = parsed.data
+  return [
+    `[Question card] ${question}`,
+    ...options.map((option) => `- ${option.label}`),
+    multiSelect
+      ? '(pick any or write your own)'
+      : '(pick one or write your own)',
+  ].join('\n')
+}
+
 // The turn's text, or a sentence naming what the stream said instead. A turn
 // that errored, or that stopped before its `done` frame, has no reply to
 // grade: returning the text so far would compare two truncated answers.
 const replyOf = (body: string, conversationId: string): string => {
-  let reply = ''
+  const blocks = ['']
   let done = false
   for (const frame of framesOf(body)) {
     if (frame.type === 'error') {
@@ -71,8 +100,10 @@ const replyOf = (body: string, conversationId: string): string => {
       )
     }
     if (frame.type === 'text' && typeof frame.delta === 'string') {
-      reply += frame.delta
+      blocks[blocks.length - 1] += frame.delta
     }
+    const card = questionCardOf(frame)
+    if (card !== null) blocks.push(card, '')
     if (frame.type === 'done') done = true
   }
   if (!done) {
@@ -80,7 +111,10 @@ const replyOf = (body: string, conversationId: string): string => {
       `chat conversation ${conversationId} ended without a done frame`,
     )
   }
-  return reply
+  return blocks
+    .map((block) => block.trim())
+    .filter((block) => block !== '')
+    .join('\n\n')
 }
 
 const converse = async (

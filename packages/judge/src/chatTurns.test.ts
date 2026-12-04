@@ -185,6 +185,105 @@ describe('chatTurns', () => {
   })
 })
 
+describe('chatTurns with a question card', () => {
+  const replyTo = async (frames: object[]): Promise<string> => {
+    const arm = fakeArm([])
+    return chatTurns(
+      { ...arm.ctx, postEventStream: async () => asStream(frames) },
+      { scope: 'campaign_assistant', turns: ['where do I start'] },
+    )
+  }
+
+  const clarify = (args: object): object => ({
+    type: 'tool_call',
+    toolName: 'ask_clarify_question',
+    toolCallId: 'c-1',
+    args,
+  })
+
+  it('puts an ask_clarify_question card in the reply where it streamed', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: "Let's start " },
+      { type: 'text', delta: 'with the basics.' },
+      clarify({
+        questionId: 'q-1',
+        question: 'Why are you running for Cheyenne City Council - Ward 1?',
+        options: [
+          { label: 'Fix local roads', rationale: 'Top issue in the ward.' },
+          { label: 'Lower housing costs' },
+        ],
+      }),
+      { type: 'tool_result', toolName: 'ask_clarify_question', result: {} },
+      { type: 'text', delta: 'Pick whatever fits best.' },
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      [
+        "User: where do I start\nAssistant: Let's start with the basics.",
+        '',
+        '[Question card] Why are you running for Cheyenne City Council - Ward 1?',
+        '- Fix local roads',
+        '- Lower housing costs',
+        '(pick one or write your own)',
+        '',
+        'Pick whatever fits best.',
+      ].join('\n'),
+    )
+  })
+
+  it('says a multi-select card takes several answers', async () => {
+    const output = await replyTo([
+      clarify({
+        questionId: 'q-1',
+        question: 'Which of these do you want to work on?',
+        options: [{ label: 'Fundraising' }, { label: 'Door knocking' }],
+        multiSelect: true,
+      }),
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      [
+        'User: where do I start',
+        'Assistant: [Question card] Which of these do you want to work on?',
+        '- Fundraising',
+        '- Door knocking',
+        '(pick any or write your own)',
+      ].join('\n'),
+    )
+  })
+
+  it('leaves out every other tool call', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: 'Here is a draft.' },
+      {
+        type: 'tool_call',
+        toolName: 'present_outreach_proposal',
+        toolCallId: 'c-2',
+        args: { question: 'Not a question card', options: [] },
+      },
+      { type: 'done' },
+    ])
+
+    expect(output).toBe('User: where do I start\nAssistant: Here is a draft.')
+  })
+
+  // The webapp draws nothing for a clarify call whose args fail the schema, so
+  // the user never saw a question and the grader should not either.
+  it('leaves out a clarify call whose args do not parse, as the webapp does', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: "Let's start with the basics." },
+      clarify({ question: 'Why are you running?', options: 'none' }),
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      "User: where do I start\nAssistant: Let's start with the basics.",
+    )
+  })
+})
+
 describe('chatTurns for briefing_annotation', () => {
   it('opens on the briefing route and posts every turn to the shared route', async () => {
     const arm = fakeArm(['a briefing reply'])
