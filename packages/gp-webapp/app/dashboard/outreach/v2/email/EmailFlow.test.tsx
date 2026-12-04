@@ -8,7 +8,7 @@ import {
   it,
   vi,
 } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { format } from 'date-fns'
 import { http, HttpResponse } from 'msw'
@@ -424,6 +424,47 @@ describe('EmailFlow', () => {
     ).toBeInTheDocument()
   })
 
+  it('keeps a saved send time when Exit leaves the picker without one', async () => {
+    const saves = mockApi()
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    render(<EmailFlow open onClose={onClose} />)
+
+    await pickAudience(user)
+    await writeAndLook(user)
+    await screen.findByRole('heading', {
+      level: 3,
+      name: 'When should it go out?',
+    })
+    const tomorrow = new Date()
+    tomorrow.setDate(tomorrow.getDate() + 1)
+    await user.click(screen.getByLabelText('Send date'))
+    if (tomorrow.getMonth() !== new Date().getMonth()) {
+      await user.click(screen.getByRole('button', { name: /next month/i }))
+    }
+    await user.click(
+      screen.getByRole('button', { name: format(tomorrow, 'PPPP') }),
+    )
+    const timeTrigger = screen.getByRole('combobox', { name: 'Send time' })
+    await user.click(timeTrigger)
+    await user.click(screen.getByRole('option', { name: '9:00 AM' }))
+    await user.click(screen.getByRole('button', { name: /^Continue/ }))
+    await screen.findByRole('heading', { level: 3, name: 'Ready to send?' })
+    const saved = saves.at(-1)
+    expect(saved).toHaveProperty('date')
+
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await user.click(await screen.findByRole('combobox', { name: 'Send time' }))
+    await user.click(screen.getByRole('option', { name: 'Custom time…' }))
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(saves.at(-1)).toHaveProperty(
+      'date',
+      (saved as { date: string }).date,
+    )
+  })
+
   it('keeps the email across Back and Next between write and look', async () => {
     mockApi()
     const user = userEvent.setup()
@@ -467,20 +508,55 @@ describe('EmailFlow', () => {
       level: 3,
       name: 'How should it look?',
     })
+    expect(saves).toHaveLength(1)
     await user.click(screen.getByRole('radio', { name: 'Short' }))
 
     expect(
       screen.getByRole('heading', { level: 4, name: 'Button' }),
     ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^Continue/ }))
-    await waitFor(() => expect(saves).toHaveLength(1))
+    await waitFor(() => expect(saves).toHaveLength(2))
   })
 
-  it('leaves a saved draft without asking, but asks once it is edited again', async () => {
-    mockApi()
+  it('saves the write step when it is left', async () => {
+    const saves = mockApi()
+    const user = userEvent.setup()
+    render(<EmailFlow open onClose={vi.fn()} />)
+
+    await pickAudience(user)
+    await writeLetter(user)
+    expect(saves).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: /^Continue/ }))
+
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0]).toMatchObject({ content: { subject: 'Hello' } })
+  })
+
+  it('asks before discarding an email that was never saved', async () => {
+    const saves = mockApi()
     const onClose = vi.fn()
     const user = userEvent.setup()
     render(<EmailFlow open onClose={onClose} />)
+
+    await pickAudience(user)
+    await writeLetter(user)
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+
+    expect(await screen.findByText('Discard changes?')).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(saves).toHaveLength(0)
+  })
+
+  it('saves an edit to a saved draft on Exit, without asking', async () => {
+    const saves = mockApi()
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <>
+        <Toaster />
+        <EmailFlow open onClose={onClose} />
+      </>,
+    )
 
     await pickAudience(user)
     await writeAndLook(user)
@@ -491,10 +567,77 @@ describe('EmailFlow', () => {
     await user.click(screen.getByRole('button', { name: 'Back' }))
     await user.click(screen.getByRole('button', { name: 'Back' }))
     await user.type(await screen.findByLabelText('Subject'), ' again')
+    const before = saves.length
     await user.click(screen.getByRole('button', { name: /Exit/ }))
 
-    expect(await screen.findByText('Discard changes?')).toBeInTheDocument()
-    expect(onClose).not.toHaveBeenCalled()
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(screen.queryByText('Discard changes?')).toBeNull()
+    expect(saves).toHaveLength(before + 1)
+    expect(saves.at(-1)).toMatchObject({
+      content: { subject: 'Hello again' },
+    })
+    expect(await screen.findByText('Draft saved')).toBeInTheDocument()
+  })
+
+  it('saves an edit to a saved draft when the page is left', async () => {
+    const saves = mockApi()
+    const user = userEvent.setup()
+    const { unmount } = render(<EmailFlow open onClose={vi.fn()} />)
+
+    await pickAudience(user)
+    await writeLetter(user)
+    await user.click(screen.getByRole('button', { name: /^Continue/ }))
+    await screen.findByRole('heading', {
+      level: 3,
+      name: 'How should it look?',
+    })
+    await waitFor(() => expect(saves).toHaveLength(1))
+    await user.click(screen.getByRole('radio', { name: 'Long update' }))
+    unmount()
+
+    await waitFor(() => expect(saves).toHaveLength(2))
+  })
+
+  it('saves one at a time, so a save on leaving never lands after a later one', async () => {
+    const saves = mockApi()
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    render(<EmailFlow open onClose={onClose} />)
+
+    await pickAudience(user)
+    await writeLetter(user)
+    await user.click(screen.getByRole('button', { name: /^Continue/ }))
+    await screen.findByRole('heading', {
+      level: 3,
+      name: 'How should it look?',
+    })
+    await waitFor(() => expect(saves).toHaveLength(1))
+    let release: (() => void) | null = null
+    api.mock('POST /v1/outreach/email', async ({ body }) => {
+      saves.push(body)
+      await new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return { status: 200, data: { ...draft } }
+    })
+    await user.click(screen.getByRole('radio', { name: 'Long update' }))
+    const visibility = vi
+      .spyOn(document, 'visibilityState', 'get')
+      .mockReturnValue('hidden')
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    visibility.mockRestore()
+    await waitFor(() => expect(saves).toHaveLength(2))
+    await user.click(screen.getByRole('radio', { name: 'Short' }))
+    await user.click(screen.getByRole('button', { name: /Exit/ }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(saves).toHaveLength(2)
+    act(() => release?.())
+    await waitFor(() => expect(saves).toHaveLength(3))
+    act(() => release?.())
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
   })
 
   it('closes a saved, unchanged draft without asking', async () => {
@@ -539,7 +682,7 @@ describe('EmailFlow', () => {
     expect(screen.getByTestId('email-link-prompt')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Continue/ })).toBeEnabled()
     await user.click(screen.getByRole('button', { name: /^Continue/ }))
-    expect(saves).toHaveLength(0)
+    expect(saves).toHaveLength(1)
     expect(screen.queryByTestId('email-link-prompt')).toBeNull()
     expect(screen.getByTestId('email-button')).toHaveTextContent(
       'Add the link this button opens.',
@@ -547,7 +690,7 @@ describe('EmailFlow', () => {
 
     await user.clear(screen.getByLabelText('Text'))
     await user.click(screen.getByRole('button', { name: /^Continue/ }))
-    expect(saves).toHaveLength(0)
+    expect(saves).toHaveLength(1)
     expect(screen.getByTestId('email-button')).toHaveTextContent(
       'Add the button text.',
     )
@@ -559,7 +702,7 @@ describe('EmailFlow', () => {
     await user.clear(screen.getByLabelText('Link'))
     await user.type(screen.getByLabelText('Link'), 'https://example.org')
     await user.click(screen.getByRole('button', { name: /^Continue/ }))
-    await waitFor(() => expect(saves).toHaveLength(1))
+    await waitFor(() => expect(saves).toHaveLength(2))
   })
 
   it('saves once a half-filled button is removed', async () => {
@@ -577,12 +720,17 @@ describe('EmailFlow', () => {
     await user.click(screen.getByRole('button', { name: 'Add a button' }))
     await user.type(screen.getByLabelText('Text'), 'Sign up')
     await user.click(screen.getByRole('button', { name: /^Continue/ }))
-    expect(saves).toHaveLength(0)
+    expect(saves).toHaveLength(1)
 
     await user.click(screen.getByRole('button', { name: 'Remove' }))
     expect(screen.queryByLabelText('Text')).toBeNull()
     await user.click(screen.getByRole('button', { name: /^Continue/ }))
-    await waitFor(() => expect(saves).toHaveLength(1))
+    // Nothing changed since the write step saved it.
+    await screen.findByRole('heading', {
+      level: 3,
+      name: 'When should it go out?',
+    })
+    expect(saves).toHaveLength(1)
   })
 
   it('holds the write step until the subject and message are written', async () => {
@@ -1158,6 +1306,15 @@ describe('EmailFlow everyone with an email', () => {
     await writeAndLook(user)
     await waitFor(() => expect(saves).toHaveLength(1))
     expect(saves[0]).toMatchObject({ voterFileFilterId: 2 })
+
+    await screen.findByRole('heading', {
+      level: 3,
+      name: 'When should it go out?',
+    })
+    await user.click(screen.getByRole('button', { name: /^Continue/ }))
+    await screen.findByRole('heading', { level: 3, name: 'Ready to send?' })
+    expect(screen.getByText('Everyone with an email')).toBeInTheDocument()
+    expect(screen.queryByText('All voters')).not.toBeInTheDocument()
   })
 
   it('counts every saved list in one request once the picker opens', async () => {

@@ -127,6 +127,58 @@ describe('OutreachDetailsDrawer — applied filters', () => {
     expect(screen.queryByText('Audience')).not.toBeInTheDocument()
   })
 
+  it("names an email's whole-district list for who gets it", async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: { ...baseDetail, outreachType: 'email', status: 'draft' as const },
+    })
+
+    render(
+      <OutreachDetailsDrawer
+        row={
+          {
+            ...inProgressRow,
+            outreachType: 'email',
+            status: 'draft',
+            voterFileFilter: { name: 'All constituents' },
+          } as unknown as HistoryRow
+        }
+        onOpenChange={vi.fn()}
+        isServe
+      />,
+    )
+
+    expect(
+      await screen.findByText('Everyone with an email'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('All constituents')).not.toBeInTheDocument()
+  })
+
+  it('shows a Serve text with a sample first name, not the merge tag', async () => {
+    api.mock('GET /v1/outreach/:id', {
+      status: 200,
+      data: {
+        ...baseDetail,
+        outreachType: 'text',
+        status: 'draft' as const,
+        script: 'Hello {{first_name}}, the park reopens Monday.',
+      },
+    })
+
+    render(
+      <OutreachDetailsDrawer
+        row={{ ...inProgressRow, outreachType: 'text', status: 'draft' }}
+        onOpenChange={vi.fn()}
+        isServe
+      />,
+    )
+
+    expect(
+      await screen.findByText('Hello Sam, the park reopens Monday.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/first_name/)).not.toBeInTheDocument()
+  })
+
   it('hides the whole section when the row has neither a list nor filters', async () => {
     mockDetail()
 
