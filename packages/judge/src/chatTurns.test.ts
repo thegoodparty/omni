@@ -386,6 +386,66 @@ describe('chatTurns with a question card', () => {
     )
   })
 
+  const research = {
+    type: 'tool_call',
+    toolName: 'query_constituent_data',
+    toolCallId: 'c-9',
+    args: {},
+  }
+
+  const whereToStart = clarify({
+    questionId: 'q-1',
+    question: 'Where should we start?',
+    options: [{ label: 'Campaign Story' }, { label: 'Filing' }],
+  })
+
+  const whereToStartCard = [
+    '[Question card] Where should we start?',
+    '- Campaign Story',
+    '- Filing',
+    '(pick one or write your own)',
+  ].join('\n')
+
+  it('keeps text on either side of another tool call apart', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: 'Let me check the data.' },
+      research,
+      { type: 'text', delta: 'Which area matters most?' },
+      whereToStart,
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      `User: where do I start\nAssistant: Let me check the data.\n\n${whereToStartCard}`,
+    )
+  })
+
+  it('keeps a question with another tool call between it and the card', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: 'Two paths from here. Which one?' },
+      research,
+      whereToStart,
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      `User: where do I start\nAssistant: Two paths from here. Which one?\n\n${whereToStartCard}`,
+    )
+  })
+
+  it('drops the question when another tool call comes before the text', async () => {
+    const output = await replyTo([
+      research,
+      { type: 'text', delta: 'Two paths from here. Which one?' },
+      whereToStart,
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      `User: where do I start\nAssistant: Two paths from here.\n\n${whereToStartCard}`,
+    )
+  })
+
   // The cases of gp-webapp's turnBlocks.test.tsx for withoutTrailingQuestion,
   // so the judge's copy is held to the same reading. An empty expectation means
   // the lead-in was only the question and its block is gone.

@@ -129,9 +129,12 @@ const withoutTrailingQuestion = (text: string): string => {
   return (trimmed.slice(0, lineStart) + line.slice(0, cut)).trimEnd()
 }
 
+// Any other tool call is a segment of its own in the webapp, so it keeps the
+// text on either side apart, and a question above it is not above the card.
 type ReplyBlock =
   | { kind: 'text'; text: string }
   | { kind: 'card'; text: string; toolCallId: string | undefined }
+  | { kind: 'tool' }
 
 // The turn's text, or a sentence naming what the stream said instead. A turn
 // that errored, or that stopped before its `done` frame, has no reply to
@@ -157,6 +160,12 @@ const replyOf = (body: string, conversationId: string): string => {
     const card = questionCardOf(frame)
     if (card !== null) blocks.push({ kind: 'card', text: card, toolCallId })
     if (
+      frame.type === 'tool_call' &&
+      frame.toolName !== 'ask_clarify_question'
+    ) {
+      blocks.push({ kind: 'tool' })
+    }
+    if (
       frame.type === 'tool_result' &&
       toolCallId !== undefined &&
       isToolRefusal(frame.result)
@@ -181,11 +190,12 @@ const replyOf = (body: string, conversationId: string): string => {
     } else merged.push(block)
   }
   return merged
-    .map((block, i) =>
-      block.kind === 'text' && merged[i + 1]?.kind === 'card'
+    .map((block, i) => {
+      if (block.kind === 'tool') return ''
+      return block.kind === 'text' && merged[i + 1]?.kind === 'card'
         ? withoutTrailingQuestion(block.text)
-        : block.text,
-    )
+        : block.text
+    })
     .map((text) => text.trim())
     .filter((text) => text !== '')
     .join('\n\n')
