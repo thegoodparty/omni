@@ -74,8 +74,9 @@ describe('optimisticLockingUpdate', () => {
   })
 
   it('should allow passing an empty object as the modification function', async () => {
-    const initial = await usersService.findUniqueOrThrow({
+    const initial = await service.prisma.user.update({
       where: { id: service.user.id },
+      data: { updatedAt: new Date('2000-01-01T00:00:00.000Z') },
     })
     const result = await usersService.optimisticLockingUpdate(
       { where: { id: service.user.id } },

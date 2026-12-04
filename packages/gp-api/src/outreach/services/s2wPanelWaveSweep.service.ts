@@ -328,10 +328,13 @@ export class S2wPanelWaveSweepService extends createPrismaBase(
     const district = organizationSlug
       ? await this.organizations.getDistrictForOrgSlug(organizationSlug)
       : null
-    const sendingPhoneNumber = resolveSendingNumber({
-      organizationSlug: organizationSlug ?? '',
-      state: district?.state ?? null,
-    })
+    // Dev sets S2W_SENDING_NUMBER: the sandbox owns none of the prod numbers.
+    const sendingPhoneNumber =
+      process.env.S2W_SENDING_NUMBER ||
+      resolveSendingNumber({
+        organizationSlug: organizationSlug ?? '',
+        state: district?.state ?? null,
+      })
     const owner = outreach.organization?.owner
     const official = (owner && getUserFullName(owner)) || 'Unknown'
     const name = `{Serve-Civic Panel} Panel wave #${row.outreachId} - ${official}`

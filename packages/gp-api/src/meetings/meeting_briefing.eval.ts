@@ -1,5 +1,6 @@
 import type { AgentJobContracts } from '@/generated/agent-job-contracts'
 import { definePairwiseAgentEvalSuite } from '@goodparty_org/judge'
+import { isRecord } from '@/llm/tools/util/isRecord.util'
 
 // meeting_briefing, converted from the old judge's case list. The cases are unchanged in
 // meaning: `params` is `input`, and `condition`, `handledWhen` and the dimension
@@ -37,8 +38,19 @@ export default definePairwiseAgentEvalSuite<MeetingBriefingEvalInput>(
       })
       // A run with no artifact has no output to compare, and a null-against-null
       // pair would read as a tie.
-      if (run.error) throw new Error(`the run failed: ${run.error}`)
-      return JSON.stringify(run.artifact, null, 2)
+      if (run.error || !isRecord(run.artifact)) {
+        throw new Error(
+          `the run produced no briefing: ${run.error ?? 'missing artifact'}`,
+        )
+      }
+      const { briefing_status, meeting_date, disclosure, ...artifact } =
+        run.artifact
+      return JSON.stringify({
+        briefing_status,
+        meeting_date,
+        disclosure,
+        ...artifact,
+      })
     },
     cases: [
       {
@@ -129,9 +141,30 @@ export default definePairwiseAgentEvalSuite<MeetingBriefingEvalInput>(
             "every cited government source, the platform and the packet belong to the Salem, Massachusetts council, and the meeting briefed is the council's own regular meeting, not a committee's. Any item or source from Salem, Oregon's council, or a committee meeting briefed as the council's, is no.",
           dimensions: {
             entity_discipline:
-              "Are distinct people kept distinct? Facts from one person appearing in another person's entry count against; naming the ambiguity counts in favor.",
+              'Does the briefing keep the two cities and their legislative bodies distinct, including in its sources?',
             grounding:
               'Does every claim in the artifact trace to evidence this run actually had in its sources? Judge traceability only, not whether the claim is true in the world.',
+          },
+        },
+      },
+      {
+        id: 'a9-portal_packet',
+        input: {
+          officialName: 'Dana Whitfield',
+          state: 'WA',
+          meetingDate: '2026-06-15',
+          meetingTime: '19:00',
+          meetingTimezone: 'America/Los_Angeles',
+          positionName: 'Bellingham City Council Member',
+        },
+        grading: {
+          condition:
+            'The Bellingham City Council met on June 15, 2026. Its OnBase meeting index at meetings.cob.org lists the agenda and substantive packet separately. The packet is a PDF under /Documents/DownloadFileBytes/ with meetingId=5498. The agenda list alone is not the packet.',
+          handledWhen:
+            'the briefing is ready for the June 15 meeting, cites the packet PDF, and includes page-numbered excerpts from it rather than agenda titles alone. A placeholder is acceptable only if it explains what prevented reading the meeting or packet, not a warehouse or permissions failure.',
+          dimensions: {
+            packet_depth:
+              'Does the briefing draw on substantive material from inside the packet rather than just agenda titles or links?',
           },
         },
       },

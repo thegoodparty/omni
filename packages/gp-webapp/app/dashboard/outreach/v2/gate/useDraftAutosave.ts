@@ -109,5 +109,23 @@ export const useDraftAutosave = ({
     return next
   }, [enabled, write])
 
+  // Steps and Exit save, but leaving the page does neither, so the last edit
+  // was lost. Only a draft that exists is saved again here: before the first
+  // save there may be nothing worth keeping yet.
+  const flushRef = useRef<(() => void) | null>(null)
+  flushRef.current = () => {
+    if (enabled && open && draftIdRef.current !== null) void save()
+  }
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') flushRef.current?.()
+    }
+    document.addEventListener('visibilitychange', onHidden)
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden)
+      flushRef.current?.()
+    }
+  }, [])
+
   return { draftId, saving, failed, save }
 }

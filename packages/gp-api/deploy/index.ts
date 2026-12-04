@@ -768,7 +768,11 @@ export = async () => {
       }),
       // Dev sends Scale to Win calls to the S2W sandbox account while every
       // other vendor stays mocked. gp-api ignores LIVE_VENDORS outside dev.
-      ...(environment === 'dev' ? { LIVE_VENDORS: 'scaleToWin' } : {}),
+      // The sandbox's one sending number, which waves copy from instead of
+      // the prod numbers in sendingNumbers.config.ts.
+      ...(environment === 'dev'
+        ? { LIVE_VENDORS: 'scaleToWin', S2W_SENDING_NUMBER: '+16175550148' }
+        : {}),
       CORS_ORIGIN: productDomain,
       AWS_REGION: 'us-west-2',
       PYROSCOPE_ENABLED: select({

@@ -319,6 +319,9 @@ export const ENV_VAR_CONTRACT: Record<string, EnvVarSpec> = {
   // The staff phone a built panel wave's preview text goes to. Not secret.
   // Unset skips the preview.
   S2W_PREVIEW_PHONE: { tier: 'optional' },
+  // Every panel wave's sending number, ahead of sendingNumbers.config.ts.
+  // Dev only: the S2W sandbox owns none of the prod numbers. Not secret.
+  S2W_SENDING_NUMBER: { tier: 'optional' },
 
   ENABLE_DOMAIN_PURCHASE: { tier: 'optional', default: 'false' },
 

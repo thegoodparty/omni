@@ -581,6 +581,7 @@ describe('PollFlow', () => {
       expect(draftCreates[0]).toMatchObject({
         outreachType: 'poll',
         name: 'Public safety poll',
+        plannedRecipientCount: 2767,
         draftState: {
           channel: 'poll',
           step: 'schedule',

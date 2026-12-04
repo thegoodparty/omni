@@ -222,6 +222,12 @@ dormant and dispatches nothing.
   paths append through one per-campaign locked, `sourceRunId`-stamped insert, so
   a redelivery of a completed run appends nothing. Details:
   `src/campaigns/campaignTracker/AGENTS.md`.
+- **Meeting briefings** (`src/meetings/`) — `meeting_briefing` uses the agent
+  engine switch for scheduled, manual and user-supplied agendas. The dispatch
+  gate and upload status read both engines. Both engines publish to the same
+  briefing row, which preserves existing product reads across a rollback.
+  Native runs use the ordinance PDF reader for public packets and the same
+  parser for PDFs uploaded by the official. Details: `src/meetings/AGENTS.md`.
 - **Ordinance sourcing** (`src/ordinances/`) — `find_existing_ordinances`, the
   municipal-code lookup behind the Ordinances feature. `ordinanceDispatch`
   dispatches it on the signup hook and on the `ordinanceRefreshDaily` cron, and

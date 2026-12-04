@@ -5,7 +5,7 @@ import {
   MeetingResourceLocationType,
   Prisma,
 } from '../../generated/prisma'
-import { subDays } from 'date-fns'
+import { addMinutes, subDays } from 'date-fns'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OrganizationsService } from '@/organizations/services/organizations.service'
 import { AgentsService } from '@/agents/agents.service'
@@ -1280,6 +1280,24 @@ describe('MeetingBriefingsService Agenda Created event', () => {
     return { eo, briefingRun }
   }
 
+  // The same meeting briefed again by a later run. A run delivered twice
+  // publishes once, so a second event needs a second run.
+  let laterRuns = 0
+  const briefedAgain = (first: ExperimentRun) => {
+    laterRuns += 1
+    return service.prisma.experimentRun.create({
+      data: {
+        organizationSlug: first.organizationSlug,
+        experimentType: first.experimentType,
+        status: ExperimentRunStatus.COMPLETED,
+        artifactBucket: first.artifactBucket,
+        artifactKey: first.artifactKey,
+        params: first.params ?? undefined,
+        createdAt: addMinutes(first.createdAt, laterRuns),
+      },
+    })
+  }
+
   it('fires the Agenda Created Segment event and creates the briefing row', async () => {
     const trackSpy = vi
       .spyOn(service.app.get(AnalyticsService), 'track')
@@ -1334,7 +1352,7 @@ describe('MeetingBriefingsService Agenda Created event', () => {
     expect(textReminders()).toEqual([true])
 
     // The same meeting is briefed again on its day, and later meetings follow.
-    await briefings.onExperimentRunCompleted(briefingRun)
+    await briefings.onExperimentRunCompleted(await briefedAgain(briefingRun))
     expect(textReminders()).toEqual([true, false])
     const office = await service.client.get('/v1/elected-office/mine')
     expect(office.data[0].briefingTextReminderAt).toBe(
@@ -1361,8 +1379,8 @@ describe('MeetingBriefingsService Agenda Created event', () => {
 
     // The first event fails on its way out, so HubSpot never saw the yes.
     await briefings.onExperimentRunCompleted(briefingRun)
-    await briefings.onExperimentRunCompleted(briefingRun)
-    await briefings.onExperimentRunCompleted(briefingRun)
+    await briefings.onExperimentRunCompleted(await briefedAgain(briefingRun))
+    await briefings.onExperimentRunCompleted(await briefedAgain(briefingRun))
 
     expect(textReminders()).toEqual([true, true, false])
   })
@@ -1396,7 +1414,7 @@ describe('MeetingBriefingsService Agenda Created event', () => {
     expect(textReminders()).toEqual([false])
     expect(cardSync).toHaveBeenCalledTimes(1)
 
-    await briefings.onExperimentRunCompleted(briefingRun)
+    await briefings.onExperimentRunCompleted(await briefedAgain(briefingRun))
     expect(textReminders()).toEqual([false, true])
   })
 

@@ -16,7 +16,7 @@ Nine Prisma models + two enums participate. File paths are under `prisma/schema/
 | -------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `MeetingBriefing`          | `meetingBriefing.prisma`          | One row per `(electedOfficeId, meetingDate)`. Carries its artifact in JSONB, or the S3 coordinates of the object that holds it.          |
 | `StatedFirstMeeting`       | `statedFirstMeeting.prisma`       | One per office: the day and time of the first meeting the official gave when the schedule's was wrong.                                   |
-| `ExperimentRun`            | `experimentRun.prisma`            | Dispatch + result row for a `meeting_briefing` run, and for the `meeting_schedule` runs dispatched before that agent moved to gp-api's engine (`AgentRun` now). |
+| `ExperimentRun`            | `experimentRun.prisma`            | Dispatch + result row for a `meeting_briefing` or `meeting_schedule` run on the PMF Engine. Each agent's own runs are `AgentRun` rows when `runsOnGpApi` names it. |
 | `Annotation`               | `annotation.prisma`               | A user marker on a briefing — a note, a chat anchor, or a bug report. Joined to the briefing via `resourceId` + `resourceType=briefing`. |
 | `AnnotationNote`           | `annotationNote.prisma`           | Optional `body` (typed text) for `kind=note` annotations. Owns attachments.                                                              |
 | `AnnotationNoteAttachment` | `annotationNoteAttachment.prisma` | File uploads on a note (image / pdf / docx / plaintext). Carries OCR status + extracted text.                                            |
@@ -45,24 +45,35 @@ ElectedOffice created onboarded, or its onboarding pledge
        ▼
 MeetingBriefingsService.onElectedOfficeCreated()
        │
-       ├──► ExperimentRunsService.dispatchRun({ type: 'meeting_schedule', ... })
-       └──► ExperimentRunsService.dispatchRun({ type: 'meeting_briefing', ... })
-              │  (both dispatched in parallel — briefing does not wait on schedule)
+       └──► dispatchSchedule(ctx)  ──┬── runsOnGpApi? AgentsService.run
+              (only the schedule      └── otherwise ExperimentRunsService.dispatchRun
+               fires here)
+              │
               ▼
-PMF agents (runbooks) run independently and emit their artifacts
-       │  SQS: agent results queue, forwarded to the agentExperimentResult job
-       ▼
-AgentExperimentResultService.handleAgentExperimentResult
-       │  optimistic-locking UPDATE experiment_run → COMPLETED
-       ▼
-MeetingBriefingsService.onExperimentRunCompleted(run)
+the meeting_schedule agent runs on whichever engine the switch names
        │
-       └── if experimentType=meeting_briefing → upsertBriefingRow()
-              │  validates briefing_status, parses meeting_date,
-              │  reads meeting_time + meeting_timezone from the artifact,
-              │  writes/updates the MeetingBriefing row
-              ▼
-         MeetingBriefing row visible at GET /v1/meetings/:date/briefing
+       ▼  on completion: maybeDispatchBriefingAfterSchedule (PMF)
+          / onScheduleArtifact (gp-api)
+MeetingBriefingsService.dispatchBriefing(ctx, target)
+       │
+       ├── runsOnGpApi? AgentsService.run('meeting_briefing', input)
+       │       │  the run keeps its artifact on its own row
+       │       ▼
+       │   MeetingBriefingsService.onBriefingArtifact(run, artifact)
+       │
+       └── otherwise ExperimentRunsService.dispatchRun({ type: 'meeting_briefing', … })
+               │  the run publishes its artifact to S3
+               ▼
+           AgentExperimentResultService.handleAgentExperimentResult
+               │  optimistic-locking UPDATE experiment_run → COMPLETED
+               ▼
+           MeetingBriefingsService.onExperimentRunCompleted(run)
+
+both paths → completeBriefingRun(run, artifact, provenance, storage)
+       │  assesses publishability, resolves meeting_time/timezone,
+       │  writes the MeetingBriefing row under the slot lock
+       ▼
+MeetingBriefing row visible at GET /v1/meetings/:date/briefing
 ```
 
 On `meeting_schedule` completion, the schedule's own completion hook (`onExperimentRunCompleted` on the PMF Engine, `onScheduleArtifact` on gp-api's) chains a briefing through the same eligibility gate as the cron, but only for an office that finished Serve onboarding (`onboardingCompletedAt` set); an unfinished office gets its first briefing from the landing catch-up or the cron once onboarding is done. The schedule artifact is read on demand by the list endpoint via `loadLatestScheduleForOrg()` to project upcoming meeting dates from the RRULE. A briefing row is self-sufficient: its `meetingTime` and `meetingTimezone` come from the briefing artifact, not from the schedule.
@@ -198,8 +209,8 @@ The handler's `finalizeAssistantText` backstops two of those lines at the end of
 The `meetings` feature is a transport-layer caller of the `agentExperiments` module. See `src/agentExperiments/CLAUDE.md` for the full contract; the meetings-specific bits:
 
 - **Experiment types**: `meeting_schedule` and `meeting_briefing`. Both are `keyof AgentJobContracts` in `src/generated/agent-job-contracts.ts`.
-- **Dispatch entry point**: `dispatchSchedule` forks on `runsOnGpApi('meeting_schedule')` — gp-api's own agent (`src/meetings/meetingScheduleAgent/`, `AgentsService.run`) when `AGENTS_ON_GP_API` names it, `ExperimentRunsService.dispatchRun({ type, organizationSlug, clerkUserId, params })` otherwise. `deploy/agentsOnGpApi.ts` is the only statement of which environments name it. `meeting_briefing` is still PMF Engine only, and the runbooks side resolves the user via `clerkUserId`, so a missing `clerkId` aborts its dispatch (`resolveDispatchContext`). The gp-api branch makes the same test-user / test-mode check `dispatchRun` makes.
-- **Result handling**: on the PMF Engine the `agentExperimentResult` pg-boss job's worker, `AgentExperimentResultService.handleAgentExperimentResult` (`src/queue/inbox/agentExperimentResult.service.ts`), optimistically flips the run to a terminal state, then `await`s `meetingBriefings.onExperimentRunCompleted(updatedRun)` inside a `.catch` so a briefing-write failure doesn't retry the job. On gp-api's engine the agent's `onArtifact` is `MeetingBriefingsService.onScheduleArtifact`, which does the same two things for the schedule — chain the briefing, then persist the location hint — from the run's own output, because `onArtifact` runs before the run is marked completed and a reader would not see it yet.
+- **Dispatch entry point**: `dispatchSchedule` and `dispatchBriefing` each fork on `runsOnGpApi(<agent name>)` — gp-api's own agent when `AGENTS_ON_GP_API` names it, `ExperimentRunsService.dispatchRun({ type, organizationSlug, clerkUserId, params })` otherwise. `deploy/agentsOnGpApi.ts` is the only statement of which environments name an agent. Both native paths make the test-user / test-mode check `dispatchRun` makes, in one place (`isDispatchAllowedForOrg`), because `AgentsService.run` does not. A user-agenda run on gp-api's engine carries the PMF Engine's params verbatim under `input`, plus `organizationSlug` and the `submissionId` it was dispatched for — never an `_input_files` envelope, because gp-api reads the file from the `UserAgendaUpload` row bound to the run.
+- **Result handling**: on the PMF Engine the `agentExperimentResult` pg-boss job's worker, `AgentExperimentResultService.handleAgentExperimentResult` (`src/queue/inbox/agentExperimentResult.service.ts`), optimistically flips the run to a terminal state, then `await`s `meetingBriefings.onExperimentRunCompleted(updatedRun)` inside a `.catch` so a briefing-write failure doesn't retry the job. On gp-api's engine the agents' `onArtifact`s are `MeetingBriefingsService.onScheduleArtifact` and `MeetingBriefingsService.onBriefingArtifact`, which do the same work from the run's own output, because `onArtifact` runs before the run is marked completed and a reader would not see it yet. `onExperimentRunCompleted` and the native hook both funnel into `completeBriefingRun`, so a briefing's product writes exist once.
 - **Artifact contracts**: per-experiment `manifest.json` files in the `agent-experiment-metadata-dev` S3 bucket (rough pointer — exact paths are owned by the runbooks repo; check there for the source of truth). Regenerate types via `tsx scripts/generate-agent-job-types.ts`.
 
 ## Scheduled jobs
@@ -221,10 +232,12 @@ In dev/QA, `meetingBriefingsDaily` will fan out one job per onboarded `ElectedOf
 - **`onElectedOfficeCreated` auto-dispatches a schedule experiment** when `MEETINGS_AUTOMATION_ENABLED=true`. Toggling this on in dev caused noise during initial rollout; default to off outside prod.
 - **Internal data source names must not leak.** Tables like `int__l2_nationwide_uniform_w_haystaq` and any column starting with `hs_` / `l2_` are internal. The `DISTRICT_INSIGHTS_RULES` block enforces this on the chat path, but the briefing artifact itself can still embed these names — the frontend (and any future export path) must mask at the boundary.
 - **`AnnotationNote.body` is nullable.** Anything reading notes for AI context, surface display, or search must consider the attachment OCR fallback. The current `BriefingNotesService.loadNotesForChat` filters notes with empty body — confirm whether that's intentional for your call site (see "Notes, dictation, and transcription" above). **TODO: verify** that the recent context-unification work actually wires OCR text into this path.
-- **The switch is not a hard cut, in either direction.** `loadLatestScheduleForOrg` double-reads: it takes the newest completed schedule run from both tables and returns the one with the later `createdAt`, so an office that holds completed runs in both — which the ungated manual re-dispatch path can produce — is served its newest schedule whichever engine the switch names, and a revert cannot serve a stale one. The duplicate-dispatch gate in `onElectedOfficeCreated` reads both tables too, so a schedule that already ran keeps counting whether it is on `AgentRun` or on `ExperimentRun` plus S3. Flipping the line neither empties an office's meetings list nor spends a second schedule run on an office that already has one — and reverting it is a working rollback, because nothing re-dispatches a schedule for an office that already exists.
-- **The two result hooks must stay in step.** `onExperimentRunCompleted` (PMF Engine) and `onScheduleArtifact` (gp-api's agents) are the schedule's two completion paths, and each does the same two things in the same order. A change to one is a change to both.
+- **The switch is not a hard cut, in either direction.** `loadLatestScheduleForOrg` double-reads: it takes the newest completed schedule run from both tables and returns the one with the later `createdAt`, so an office that holds completed runs in both — which the ungated manual re-dispatch path can produce — is served its newest schedule whichever engine the switch names, and a revert cannot serve a stale one. The duplicate-dispatch gates read both tables too (`existingScheduleRunForOrg` for the schedule, `findInFlightBriefingRun` for the briefing, `getStatusForMeetings` for an upload's own run), so a run keeps counting whether it is on `AgentRun` or on `ExperimentRun`. Flipping a line neither empties an office's meetings list nor spends a second run on an office that already has one — and reverting it is a working rollback, because nothing re-dispatches a schedule for an office that already exists.
+- **The two result hooks must stay in step.** `onExperimentRunCompleted` (PMF Engine) and the native `onArtifact` hooks (gp-api's agents) are each agent's two completion paths, and each does the same things in the same order. A change to one is a change to both. For briefings they already share `completeBriefingRun` and differ only in where the artifact comes from.
+- **A briefing slot is written under an advisory lock, and only by a newer run.** `publishToSlot` takes `pg_advisory_xact_lock` on `(electedOfficeId, meetingDate)` and compares the run's `createdAt` against the run the row currently names, across both tables. An older run that lands after its replacement therefore cannot overwrite the newer briefing and cannot move the agenda hint; it records `superseded_by_newer_run:<date>` on its own upload row so the page shows a terminal state instead of "Finishing up". The lock is what makes the comparison meaningful — two runs finishing at once would otherwise both read an empty slot.
+- **A run names a submission, not a slot.** `UserAgendaUpload.submissionId` is minted once per finalize and travels in the native run's input. A row is matched to a run by that id rather than by the row's run-id column, because gp-api's engine retires a run on a manifest shape change and starts a successor from the same input — the successor inherits the submission while the column still names the retired run. A row with no `submissionId` (older rows, and every PMF Engine row) still matches by run id. For a superseded run, the meetings list reads the latest successor's status by submission, not the retired run's status.
 - **`onExperimentRunCompleted` runs inside the `agentExperimentResult` job.** It uses `optimisticLockingUpdate` on the experiment run. Don't add a second writer to the same row outside that pattern — duplicate results and job retries already rely on the lock for idempotency.
-- **`upsertBriefingRow` is unique on `(electedOfficeId, meetingDate)`.** Two briefing runs for the same date overwrite each other (intended). `meetingTime` and `meetingTimezone` come from the briefing artifact (`meeting_time`, `meeting_timezone`); the schedule artifact is not consulted here. A malformed `meeting_time` (not `HH:MM`) or missing `meeting_timezone` skips the row write so the next run can retry.
+- **`upsertBriefingRow` is unique on `(electedOfficeId, meetingDate)`.** Two briefing runs for the same date both target one row, and the newer run's artifact wins (see `publishToSlot` under Gotchas). `meetingTime` and `meetingTimezone` come from the briefing artifact (`meeting_time`, `meeting_timezone`); the schedule artifact is not consulted here. A malformed `meeting_time` (not `HH:MM`) or missing `meeting_timezone` skips the row write so the next run can retry.
 - **`MeetingBriefing.artifact` is the row's artifact, and there is no second copy.** `artifactBucket` / `artifactKey` are nullable: a gp-api agent run keeps its artifact in the JSONB `artifact` column and writes no object, while a PMF Engine run and both seeds publish to S3 and carry the pointer pair. Every reader takes `artifact` first and falls back to the object (`meetingsBriefings.controller.ts`, `briefingPdf.service.ts`, `briefingContext.service.ts`), so both shapes serve from one read path and a rollback to the PMF Engine still reads a native row (docs/adr/2026-12-01-agent-migration-schema-lands-a-deploy-ahead.md).
 - **Never commit a briefing pointer before its object exists.** A row that names an object is a promise that the object is there: a reader with no JSONB copy GETs it, and a row pointing at a missing or foreign bucket is unrecoverable from inside the product — it fails identically on every request until someone edits the database. Anything writing `artifactBucket`/`artifactKey` must upload first and commit second, and seed writers must take the bucket from `util/seedBucket.ts` rather than naming one inline (a row carrying the literal bucket `"seed"` cost 768 failed requests over seven days in dev).
 - **`awaiting_agenda` is a 200 response, not a 404.** The frontend renders a placeholder for it. If you "fix" this to return 404, you'll break the list view.
@@ -252,5 +265,6 @@ In dev/QA, `meetingBriefingsDaily` will fan out one job per onboarded `ElectedOf
 | Shared contracts (annotation, feedback, chat) | `contracts/src/annotations/`, `contracts/src/artifactFeedback/`, `contracts/src/briefingChats/` |
 | Frontend route                                | `gp-webapp` → `/elected-official/meetings/*`                                                    |
 | The schedule agent on gp-api's agents         | `src/meetings/meetingScheduleAgent/` (`meetingSchedule.agent.ts`, `.prompt.ts`, `.schema.ts`)    |
+| The agenda-packet read (native briefing)      | `src/meetings/meetingBriefingAgent/readAgenda.tool.ts` — see `src/agents/AGENTS.md` § Web tools   |
 | Agent runbooks                                | `runbooks/` repo — `meeting_schedule` and `meeting_briefing` experiments                        |
 | Sibling module docs                           | `src/agentExperiments/CLAUDE.md`, `src/queue/CLAUDE.md`, `prisma/CLAUDE.md`                     |
