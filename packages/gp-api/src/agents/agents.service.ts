@@ -117,7 +117,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
           )
           return
         }
-        await this.supersede(run, manifest)
+        await this.supersede(run, manifest, definition.onSuperseded)
         return
       }
 
@@ -260,6 +260,7 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
   private async supersede(
     run: AgentRun,
     manifest: AgentManifest,
+    onSuperseded: AgentDefinition['onSuperseded'],
   ): Promise<void> {
     const shapeHash = manifestShapeHash(manifest)
     const freshId = await this.client.$transaction(async (tx) => {
@@ -267,12 +268,14 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
         where: { id: run.id },
         data: { status: AgentRunStatus.superseded, finishedAt: new Date() },
       })
-      return this.createRun(tx, {
+      const replacementId = await this.createRun(tx, {
         name: run.agentName,
         organizationSlug: run.organizationSlug,
         input: run.input,
         manifest,
       })
+      await onSuperseded?.(run.id, replacementId, tx)
+      return replacementId
     })
     this.logger.info(
       { runId: run.id, supersededBy: freshId, shapeHash },

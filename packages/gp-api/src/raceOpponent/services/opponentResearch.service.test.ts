@@ -107,6 +107,7 @@ describe('OpponentResearchService.buildParams', () => {
       raceOpponent,
       {} as never,
       {} as never,
+      {} as never,
       raceContextService as never,
     )
     // logger is property-injected by Nest; stub it for a direct instantiation

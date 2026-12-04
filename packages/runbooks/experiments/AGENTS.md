@@ -152,17 +152,15 @@ pipeline before editing, since the names are easy to confuse:
 | `race_opponent_summary` | relaxed (chained after collection) | `RaceOpponentService.dispatchSummary` (called from `RaceOpponentPersistService`) | relaxed |
 | `race_opponent_actions` | relaxed (chained after summary; inputs are the persisted summary sections plus Haystaq district sentiment) | gp-api RaceOpponent actions chain (ENG-10646) | relaxed |
 | `self_research` | strict engine (candidate's own pass) | `SelfResearchService`, on gp-api's own `self_research` agent | sourced-or-silent |
-| `opponent_research` | strict engine (sourced findings → contrasts) | `OpponentResearchService` | sourced-or-silent |
+| `opponent_research` | strict engine (sourced findings → contrasts) | `OpponentResearchService`, on gp-api's own `opponent_research` agent | sourced-or-silent |
 
 The two strict experiments carry a `qa/` grounding gate (each `source_extract`
 substring-checked against its cited source); the relaxed three work only from
 already-collected/persisted text (plus brokered Haystaq numbers for
-`race_opponent_actions`) and do not. `self_research`'s `qa/` stays after its
-dev and prod dispatches move to gp-api's own agent, because reverting those
-`deploy/agentsOnGpApi.ts` lines is that migration's rollback: the PMF Engine
-then runs it again and its gate has to still be there. A gp-api run gets the
-same grounding from the prompt and `ingestAgentArtifact`'s reachability drop
-instead. `opponent_research`'s `candidate_platform` input is
+`race_opponent_actions`) and do not. The strict passes keep their `qa/` for
+rollback: reverting their `deploy/agentsOnGpApi.ts` lines sends new runs to PMF
+and its grounding gate. Native runs use their prompts and the shared persist
+service's URL reachability check. `opponent_research`'s `candidate_platform` input is
 built from `Website.content.about`, not Campaign Story (gp-api ENG-10607) — if you
 change that input shape, change the gp-api producer in the same PR. See
 `packages/gp-api/src/raceOpponent/AGENTS.md` for the full split and gating.
