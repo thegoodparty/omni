@@ -6,7 +6,7 @@
 //   { id, where, what, fix, now: <JSX>, proposed: <JSX>, source?: <JSX> }
 // `source` is the screen an inherited finding copies, drawn as it ships.
 // Writes <out-dir>/board.html (self-contained), <out-dir>/board.png and one
-// <out-dir>/<id>.png per finding.
+// <out-dir>/finding-<nn>-<id>.png per finding, numbered in order.
 // Components come from this checkout's packages/styleguide; node_modules from
 // this checkout, or from the main checkout when a worktree has none.
 import { createRequire } from 'node:module'
@@ -153,10 +153,12 @@ await page.screenshot({ path: path.join(out, 'board.png'), fullPage: true })
 // One PNG per finding, so each becomes its own artboard on the review canvas.
 const rowEls = await page.$$('.dc-row')
 for (const [i, el] of rowEls.entries()) {
-  const id = String(findings[i].id).replace(/[^A-Za-z0-9_-]+/g, '-')
-  await el.screenshot({ path: path.join(out, `${id}.png`) })
+  // The number keeps names unique when two ids slug the same, and never board.
+  const slug = String(findings[i].id).replace(/[^A-Za-z0-9_-]+/g, '-')
+  const n = String(i + 1).padStart(2, '0')
+  await el.screenshot({ path: path.join(out, `finding-${n}-${slug}.png`) })
 }
 await browser.close()
 console.log(
-  `board: ${findings.length} findings -> ${path.join(out, 'board.png')} + one <id>.png each`,
+  `board: ${findings.length} findings -> ${path.join(out, 'board.png')} + one finding-<nn>-<id>.png each`,
 )
