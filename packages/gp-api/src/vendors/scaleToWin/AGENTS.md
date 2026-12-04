@@ -62,9 +62,10 @@ a pg-boss retry. Any other status stops the row for a person with reason
 - **Sending numbers are hand-maintained.** The S2W API cannot list a
   subaccount's numbers, so `sendingNumbers.config.ts` is copied from the S2W
   dashboard. A number added or released there must be changed here by hand.
-- **Template campaign ids are not configured yet.** `templates.config.ts`
-  holds an empty id per zone, so every wave stops `no_template_for_zone`
-  until they are filled in. They wait on an open question to Scale to Win.
+- **Template campaign ids are the sandbox's.** `templates.config.ts` holds the
+  S2W sandbox's seven `{Serve-Civic Panel} TEMPLATE <zone>` drafts. Prod needs
+  its own once the main account is API-enabled; until then prod does not
+  declare the S2W keys, so the sweep skips there.
 - **The preview needs `S2W_PREVIEW_PHONE`** (a +1 number) set per
   environment. Unset, the sweep skips the preview and says so in the
   "built" notice.
