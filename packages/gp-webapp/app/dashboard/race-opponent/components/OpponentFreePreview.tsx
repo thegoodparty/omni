@@ -107,7 +107,7 @@ const FieldList = ({
           : 'Join Pro to read a brief on each of them.'}
       </p>
     </div>
-    <ul className="flex flex-col gap-3">
+    <ul className="flex list-none flex-col gap-3 pl-0">
       {candidates.map((candidate, index) => (
         // The whole row opens the gate: the button's after: overlay covers
         // the row, so it stays one real button for keyboards and readers.
@@ -184,10 +184,10 @@ const FieldEmpty = ({
       <h3 className="text-lg font-semibold text-foreground">
         What you get with Pro
       </h3>
-      <ul className="flex flex-col gap-4">
+      <ul className="flex list-none flex-col gap-4 pl-0">
         {PRO_BENEFITS.map(({ icon: Icon, label, description }) => (
           <li key={label} className="flex items-start gap-3">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-background text-foreground">
               <Icon className="size-4" aria-hidden />
             </span>
             <span className="flex min-w-0 flex-col gap-0.5 text-sm">
