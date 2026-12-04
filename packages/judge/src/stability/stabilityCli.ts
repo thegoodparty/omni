@@ -290,6 +290,7 @@ const main = async (): Promise<number> => {
         JUDGE_REQUIRE_PAIRWISE: 'true',
         JUDGE_VERDICTS_FILE: verdictsFile,
         JUDGE_RESULTS_FILE: resultsFile,
+        JUDGE_REPLIES_FILE: path.join(dir, `${stem}.replies.md`),
       }
       delete env.GITHUB_STEP_SUMMARY
       delete env.JUDGE_TABLE_FILE
