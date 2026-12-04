@@ -187,7 +187,7 @@ const FieldEmpty = ({
       <ul className="flex list-none flex-col gap-4 pl-0">
         {PRO_BENEFITS.map(({ icon: Icon, label, description }) => (
           <li key={label} className="flex items-start gap-3">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-background text-foreground">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-grayscale-200 text-foreground">
               <Icon className="size-4" aria-hidden />
             </span>
             <span className="flex min-w-0 flex-col gap-0.5 text-sm">
