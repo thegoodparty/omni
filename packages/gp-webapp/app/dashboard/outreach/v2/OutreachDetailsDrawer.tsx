@@ -822,6 +822,7 @@ export const OutreachDetailsDrawer = ({
 
   // A saved draft reads its planned day and list size, as its history row does.
   const displayDate = row?.plannedSendAt ?? row?.date ?? row?.createdAt
+  const dateOptions = { instant: isEmailRow(row) }
   const voterFileFilter = (row as DetailRow | null)?.voterFileFilter
   const audienceLabels = formatAudienceLabels(voterFileFilter || {})
   // The canvas always shows an audience pill; our rows only have one when the
@@ -1172,8 +1173,8 @@ export const OutreachDetailsDrawer = ({
                   <span className="text-sm text-muted-foreground">
                     ·{' '}
                     {bylineVerb
-                      ? `${bylineVerb} ${shortOutreachDate(displayDate)}`
-                      : shortOutreachDate(displayDate)}
+                      ? `${bylineVerb} ${shortOutreachDate(displayDate, dateOptions)}`
+                      : shortOutreachDate(displayDate, dateOptions)}
                   </span>
                 )}
               </div>
@@ -1415,7 +1416,11 @@ export const OutreachDetailsDrawer = ({
                   <Metric
                     icon={<CalendarIcon />}
                     label="Date"
-                    value={displayDate ? shortOutreachDate(displayDate) : '—'}
+                    value={
+                      displayDate
+                        ? shortOutreachDate(displayDate, dateOptions)
+                        : '—'
+                    }
                   />
                   <Metric
                     icon={<FileTextIcon />}

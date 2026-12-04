@@ -15,6 +15,14 @@ describe('shortOutreachDate', () => {
     expect(shortOutreachDate('2026-09-07')).toBe('Sep 7')
   })
 
+  it('reads an email send at midnight UTC as a real instant', () => {
+    // 7 PM Eastern on Dec 10 is midnight UTC on the 11th.
+    const raw = '2026-12-11T00:00:00.000Z'
+    expect(shortOutreachDate(raw, { instant: true })).toBe(
+      format(new Date(raw), 'MMM d'),
+    )
+  })
+
   it('formats Date instances directly', () => {
     const date = new Date(2026, 8, 7, 12, 0)
     expect(shortOutreachDate(date)).toBe('Sep 7')
