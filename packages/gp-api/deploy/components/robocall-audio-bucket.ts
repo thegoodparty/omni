@@ -72,7 +72,13 @@ export function createRobocallAudioBucket({
         allowedHeaders: ['*'],
         allowedMethods: ['POST'],
         allowedOrigins: select({
-          dev: ['http://localhost:4000', 'https://dev.goodparty.org'],
+          // PR previews read and write the dev buckets from their Vercel
+          // origins.
+          dev: [
+            'http://localhost:4000',
+            'https://dev.goodparty.org',
+            'https://gp-*-good-party.vercel.app',
+          ],
           // Prod app runs on the app. subdomain; allow apex + app. origins.
           prod: ['https://goodparty.org', 'https://app.goodparty.org'],
         }),
