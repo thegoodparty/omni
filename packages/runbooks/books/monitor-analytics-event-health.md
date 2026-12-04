@@ -37,7 +37,7 @@ skill's "latest run" download may pick it up; that is fine.
   now reads the sem files through the reviewer's own `gh` auth first, so it degrades
   only when that also has no access. `sem_anchors.py refresh-vendored` writes a committed
   copy to `instrumentation_data/sem/` on every Monday/Thursday run; the pre-merge
-  **Analytics Guard** reads only that copy, as it stands
+  **Analytics Intent** check reads only that copy, as it stands
   at the PR's merge base, never the network, so a PR check stays fast and a PR cannot edit
   away the leg it breaks.
 - **Tools**: `uv`, `git`, `ripgrep` (`rg`), a clone of the omni monorepo (this package lives in it).
@@ -54,8 +54,9 @@ metadata writes (stage 4) are the agent's and the event-metadata skill's jobs.
 The three axes:
 
 1. **Declared intent** — the `gp-meta` block parsed from the Govern description
-   (`in use` / `not in use`, `supersession`), and the `intents:` rows in
-   `monitored_events.yaml` that PRs record at merge (`intent_ledger.py`). An event's newest
+   (`in use` / `not in use`, `supersession`), and the intent records PRs add at merge:
+   dated files in `docs/analytics-intents/`, plus legacy `intents:` rows in
+   `monitored_events.yaml` (`intent_ledger.py` reads both). An event's newest
    row wins over Govern, which it is newer than until triage syncs it (Queue F). Where
    neither says anything, fall back to code x firing.
 2. **Code** — the provenance CSV: `retired_date` empty means the instrumentation is still in code.

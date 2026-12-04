@@ -445,9 +445,10 @@ design check on the branch or PR) picks: use an existing component, add the
 new one, or allow a one-time exception with an end date. The decision goes
 into the proposal's Part 4 entry in the same PR, as `approved by <name>
 <date>`, `rejected: <why>` or `exception until <date>`. A PR that changes
-styleguide components or tokens, or `docs/product-design-gaps.md`, posts
-itself to #design-system-changes in Slack when it opens or is marked ready
-(`.github/workflows/design-system-proposal.yml`). That post is a notice, not a
+styleguide components or tokens posts itself to #design-system-changes in
+Slack when it opens or is marked ready
+(`.github/workflows/design-system-proposal.yml`), so the team reuses what is
+new; exceptions and statuses stay in Part 4 and post nothing. That post is a notice, not a
 vote: silence keeps the decision, and an objection in the thread becomes a
 fast-follow PR that changes or removes the component and updates its Part 4
 status. First check Part 4 (Components) of `product-design-gaps.md`, a list

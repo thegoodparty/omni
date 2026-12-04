@@ -13,7 +13,7 @@ import { getUserFullName } from '@shared/utils/getUserFullName'
 import { useContactUploads } from 'app/dashboard/contacts/crm/import/importContactsApi'
 import { getImportContactsCopy } from 'app/dashboard/contacts/crm/import/importContactsCopy'
 import { useImportContactsSteps } from 'app/dashboard/contacts/crm/import/useImportContactsSteps'
-import { Alert, AlertDescription, toast } from '@styleguide'
+import { Alert, AlertDescription, Button, toast } from '@styleguide'
 import { CircleAlertIcon } from '@styleguide/components/ui/icons'
 import { OutreachFlowShell, type FlowShellCta } from '../OutreachFlowShell'
 import { ChannelBadge } from '../channelMeta'
@@ -762,14 +762,15 @@ export const EmailFlow = ({
               <>
                 {' '}
                 {/* A new tab, so the flow stays where it is. */}
-                <Link
-                  href={importStatus.link.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-primary underline underline-offset-4"
-                >
-                  {importStatus.link.text}
-                </Link>
+                <Button asChild variant="link" size="inline">
+                  <Link
+                    href={importStatus.link.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {importStatus.link.text}
+                  </Link>
+                </Button>
               </>
             )}
             {importStatus.after &&

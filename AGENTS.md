@@ -174,7 +174,7 @@ packages; uv owns those subtrees. `packages/gp-ai` has no `package.json`, so the
 - **Analytics event intent:** When a PR changes analytics events, ask the human
   who requested the change what it does and why. Add one new dated YAML file per
   modification in [`docs/analytics-intents/`](docs/analytics-intents/README.md), in
-  the same PR. Do not invent a reason. The Analytics Guard lists missing records.
+  the same PR. Do not invent a reason. The Analytics Intent check lists missing records.
 - **Validation:** Zod everywhere. API responses validated at runtime via response
   schemas; never `.passthrough()` input schemas.
 - **Secrets:** never commit or print a plaintext secret, and never ask for AWS

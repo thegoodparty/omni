@@ -11,6 +11,7 @@ import { AgentExperimentsModule } from '@/agentExperiments/agentExperiments.modu
 import { AgentsModule } from '@/agents/agents.module'
 import { AwsModule } from '@/vendors/aws/aws.module'
 import { RaceContextService } from '@/campaignStrategy/services/raceContext.service'
+import { CandidaciesModule } from '@/electionDb/candidacies/candidacies.module'
 import { CampaignStrategyContextModule } from '@/electionDb/campaignStrategyContext/campaign-strategy-context.module'
 import { CampaignStrategyModule } from '@/campaignStrategy/campaignStrategy.module'
 import { DistrictResolverService } from '@/chats/briefing-chats/services/districtResolver.service'
@@ -37,6 +38,7 @@ import { ContrastEditService } from './services/contrastEdit.service'
     AgentsModule,
     AwsModule,
     CampaignStrategyContextModule,
+    CandidaciesModule,
     CampaignStrategyModule,
     OrganizationsModule,
     ElectionsModule,

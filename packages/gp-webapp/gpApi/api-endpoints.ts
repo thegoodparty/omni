@@ -1,5 +1,6 @@
 import type {
   AcceptSuggestedMatchesResponse,
+  RaceFieldResponse,
   ContactSourcesResponse,
   ContactUpload,
   ContactUploadUndoPreview,
@@ -2628,6 +2629,11 @@ export type APIEndpoints = {
   'GET /v1/campaigns/mine/race-opponent': {
     Request: {}
     Response: RaceOpponentResponse
+  }
+
+  'GET /v1/campaigns/mine/race-opponent/field': {
+    Request: {}
+    Response: RaceFieldResponse
   }
 
   'POST /v1/campaigns/mine/race-opponent/collect': {

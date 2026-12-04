@@ -46,7 +46,7 @@ const BASELINES = {
   // of its date sentence is display type with a dotted underline; Button
   // draws neither, and restyling one would hide the same gap in the other
   // count. Both are listed in the PR as component proposals.
-  rawElements: 137,
+  rawElements: 136,
   hexClasses: 24,
   lucideImporters: 62,
   // 2026-11-11: initial baseline, measured on main.
@@ -62,7 +62,9 @@ const BASELINES = {
   // +1: TaskDueDate's tappable due date copies PollQuestionStep's inline
   // link Button (section 7, step 1). The fix for both is an inline link size
   // on Button.
-  restyledComponents: 477,
+  // +1: the photo letter's failed AI draft copies SmsComposeStep's
+  // destructive-bordered Card (section 7, step 1).
+  restyledComponents: 476,
 }
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')

@@ -1415,12 +1415,13 @@ record.
   - Legacy `ProUpgradeModal` on click (robocall and door knocking tiles,
     same file, flag off)
   - In-flow gate (`dashboard/outreach/v2/gate/`, flag on)
-  - Full-page locked view (`dashboard/race-opponent/page.tsx`,
-    `dashboard/door-knocking/native/DoorKnockingPageGate.tsx`)
+  - Full-page locked view
+    (`dashboard/door-knocking/native/DoorKnockingPageGate.tsx`)
   - Inline locked panel
-    (`dashboard/contacts/crm/recommended/RecommendedListsSection.tsx`)
+    (`dashboard/contacts/crm/recommended/RecommendedListsSection.tsx`,
+    `dashboard/race-opponent/components/OpponentFreePreview.tsx`)
   - Unprompted popup (`dashboard/shared/ProUpgradePrompt.tsx`)
-- **Also (audit 2026-11-12):** `dashboard/door-knocking/native/DoorKnockingPageGate.tsx:80`, `dashboard/race-opponent/components/OpponentProLockedView.tsx:105`, and 3 more, see `product-design-gaps-locations.md`.
+- **Also (audit 2026-11-12):** `dashboard/door-knocking/native/DoorKnockingPageGate.tsx:80` and 2 more, see `product-design-gaps-locations.md`.
 - **Proposal:** show locked with the Pro badge; one shared pitch on press.
   C-02.
 - **Status:** open · ClickUp: —
@@ -2568,7 +2569,7 @@ next free C-ID and status `proposed`.
   one shared upgrade pitch. Variants for a tile, an inline panel and a full
   page.
 - **Replaces today:** the redirect, `ProUpgradeModal`, the outreach gate
-  screens, `OpponentProLockedView`, the door knocking page gate and the
+  screens, the door knocking page gate and the
   contacts locked panel.
 - **Exists in DS?** Partly: `ProBadge` and `ChannelCard`'s Pro `tag` exist;
   the behavior doesn't.
@@ -3181,6 +3182,47 @@ next free C-ID and status `proposed`.
   changes the text preview's look.
 - **Exists in DS?** Added with the letter editor, for the team to confirm.
 - **Priority:** medium · **Status:** shipped in #4194, approved by Eugene 2026-12-03 · ClickUp: —
+- **Owner:** design
+
+### C-52 Pressable surface
+
+- **Solves:** the photo letter editor makes the email's photo, button and
+  signature image open their edit dialog on a click, with a hand-built
+  `div role="button"` (`PartButton`), since Button and IconButton bring their
+  own shape and padding.
+- **Job:** a bare press target around any content: keyboard focus, the focus
+  ring, Enter and Space, no look of its own.
+- **Replaces today:** `outreach/v2/email/EmailLetterWriteStep.tsx` `PartButton`.
+- **Exists in DS?** No.
+- **Priority:** low · **Status:** exception until 2027-03-01 (Eugene,
+  2026-12-03): keep `PartButton` as is until then · ClickUp: —
+- **Owner:** design
+
+### C-53 Field that shows its border on hover
+
+- **Solves:** the photo letter's headline and texts are edited on the email
+  itself: no border on desktop until hover, a border on a phone. The frame is
+  drawn by hand around a seamless field (`InlineEdit`).
+- **Job:** a Textarea and TokenField variant that sits on a surface and shows
+  its border only on hover and focus (always on a phone).
+- **Replaces today:** `outreach/v2/email/EmailLetterWriteStep.tsx` `InlineEdit`.
+- **Exists in DS?** No.
+- **Priority:** low · **Status:** exception until 2027-03-01 (Eugene,
+  2026-12-03): keep `InlineEdit` as is until then · ClickUp: —
+- **Owner:** design
+
+### C-54 One-line TokenField
+
+- **Solves:** the photo letter's messages start one line tall and grow as
+  they are typed, so TokenField's 64px minimum is shrunk by hand
+  (`className="min-h-7"`).
+- **Job:** a TokenField (and Textarea) minimum of one line, through `rows` or
+  its `textStyle`.
+- **Replaces today:** `outreach/v2/email/EmailLetterWriteStep.tsx`, the
+  message fields.
+- **Exists in DS?** No.
+- **Priority:** low · **Status:** exception until 2027-03-01 (Eugene,
+  2026-12-03): keep `min-h-7` until then · ClickUp: —
 - **Owner:** design
 
 ## Existing DS components to adopt

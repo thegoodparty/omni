@@ -139,9 +139,9 @@ const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 body{margin:0;background:#f4f4f5;font-family:system-ui,sans-serif;color:#18181b}
 .dc-row{background:#fff;margin:16px;padding:16px;border-radius:12px;border:1px solid #e4e4e7}
 .dc-head{font-size:15px;margin-bottom:12px}.dc-where{font:12px ui-monospace,monospace;color:#52525b;margin-top:4px}
-.dc-cells{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.dc-cells{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}.dc-cell{min-width:0}
 .dc-label{font-size:12px;color:#52525b;margin-bottom:6px}
-.dc-pane{border:1px dashed #d4d4d8;border-radius:8px;padding:16px;min-height:64px;background:var(--color-background)}
+.dc-pane{border:1px dashed #d4d4d8;border-radius:8px;padding:16px;min-height:64px;background:var(--color-background);overflow:hidden}.dc-pane>*{max-width:100%}
 </style></head><body>${rows}</body></html>`
 writeFileSync(path.join(out, 'board.html'), html)
 

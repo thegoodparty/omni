@@ -7,6 +7,10 @@ on:
 
 permissions: {}
 
+env:
+  # Who is cc'd on the PR comment when the guard itself errors.
+  ANALYTICS_GUARD_ALERT: '@datawithtristan'
+
 concurrency:
   group: analytics-guard-target-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
   cancel-in-progress: true
@@ -44,7 +48,7 @@ jobs:
           npm ci --workspaces=false --ignore-scripts --no-audit
           npx --no-install tsx scripts/analytics-governance/governance-guard.ts check \
             --base "$base" --head "$HEAD_SHA" "${policy[@]}" --markdown "$RUNNER_TEMP/guard.md" \
-            --summary "$RUNNER_TEMP/guard-full.md"
+            --summary "$RUNNER_TEMP/guard-full.md" --json "$RUNNER_TEMP/guard.json"
       - name: Publish Analytics Intent Findings
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -52,15 +56,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ ! -f "$RUNNER_TEMP/guard.md" ]; then
-            echo 'The analytics guard could not evaluate this PR.' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          body="$RUNNER_TEMP/guard.md"
+          if [ -f "$body" ]; then
+            cat "$RUNNER_TEMP/guard-full.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            error=$(jq -r '.error // "unknown"' "$RUNNER_TEMP/guard.json" 2>/dev/null || echo unknown)
+            # shellcheck disable=SC2016 # literal markdown backticks, not an expansion
+            printf 'The analytics guard could not evaluate this PR.\n\n```\n%s\n```\n' "$error" >> "$GITHUB_STEP_SUMMARY"
+            body="$RUNNER_TEMP/error.md"
+            # shellcheck disable=SC2016 # literal markdown backticks, not an expansion
+            printf '<!-- analytics-guard -->\n### Analytics guard\n\nThe guard could not run on this PR, so nothing was checked. cc %s\n\n```\n%s\n```\n' \
+              "$ANALYTICS_GUARD_ALERT" "$error" > "$body"
           fi
-          cat "$RUNNER_TEMP/guard-full.md" >> "$GITHUB_STEP_SUMMARY"
           existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
             --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- analytics-guard -->"))) | .id' | awk 'NR==1 {print}')
           if [ -n "$existing" ]; then
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -F body=@"$RUNNER_TEMP/guard.md" >/dev/null
-          elif grep -qE '^\*\*(Warnings|Blocks merge)\*\*$' "$RUNNER_TEMP/guard.md"; then
-            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/guard.md"
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -F body=@"$body" >/dev/null
+          elif [ "$body" != "$RUNNER_TEMP/guard.md" ] || grep -qE '^\*\*(Warnings|Blocks merge)\*\*$' "$body"; then
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$body"
           fi

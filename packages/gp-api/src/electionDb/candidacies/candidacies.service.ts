@@ -80,6 +80,44 @@ export class CandidaciesService extends createElectionDbBase(
         })
   }
 
+  // The candidacies filed for a campaign's race. campaign.details.raceId
+  // holds either the race's own id or its BallotReady hash, so the caller
+  // says which. brHashId is not unique, so a hash lookup picks the race the
+  // way CampaignStrategyContextService does (general, then primary, then
+  // runoff) and both reads land on one row. Selects no contact columns: this
+  // feeds a page free campaigns see.
+  async findFieldByRace(race: { id: string } | { brHashId: string }): Promise<
+    {
+      gpCandidateId: string | null
+      personId: string | null
+      firstName: string
+      lastName: string
+      party: string | null
+      isIncumbent: boolean | null
+    }[]
+  > {
+    const row = await this.client.race.findFirst({
+      where: race,
+      orderBy: [
+        { isPrimary: { sort: 'asc', nulls: 'last' } },
+        { isRunoff: { sort: 'asc', nulls: 'last' } },
+      ],
+      select: {
+        Candidacies: {
+          select: {
+            gpCandidateId: true,
+            personId: true,
+            firstName: true,
+            lastName: true,
+            party: true,
+            isIncumbent: true,
+          },
+        },
+      },
+    })
+    return row?.Candidacies ?? []
+  }
+
   private makeCandidacySelection(
     withStances: boolean,
     withRace: boolean,
