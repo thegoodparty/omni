@@ -286,7 +286,11 @@ describe('onBriefingArtifact publishes a native run to the same row a PMF run wr
 })
 
 describe('an older run cannot replace a newer one’s briefing', () => {
-  const seedRun = async (orgSlug: string, meetingDate: string) =>
+  const seedRun = async (
+    orgSlug: string,
+    meetingDate: string,
+    submissionId?: string,
+  ) =>
     service.prisma.agentRun.create({
       data: {
         agentName: BRIEFING,
@@ -294,37 +298,95 @@ describe('an older run cannot replace a newer one’s briefing', () => {
         status: AgentRunStatus.running,
         manifest: { input: {}, output: {} },
         shapeHash: 'hash',
-        input: { organizationSlug: orgSlug, meetingDate },
+        input: {
+          organizationSlug: orgSlug,
+          meetingDate,
+          ...(submissionId ? { submissionId } : {}),
+        },
       },
     })
 
-  it('drops a late artifact from the superseded run and keeps the newer briefing', async () => {
+  it('serializes concurrent publishes and keeps the newer briefing', async () => {
     const orgSlug = `fence-${Date.now()}`
     const eo = await seedOrgAndOffice(orgSlug)
     const meetingDate = '2026-07-20'
     mockS3()
 
-    const older = await seedRun(orgSlug, meetingDate)
+    const submissionId = randomUUID()
+    const older = await seedRun(orgSlug, meetingDate, submissionId)
     await service.prisma.agentRun.update({
       where: { id: older.id },
       data: { createdAt: subDays(new Date(), 2) },
     })
     const newer = await seedRun(orgSlug, meetingDate)
+    const upload = await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date(`${meetingDate}T00:00:00.000Z`),
+        source: UserAgendaSource.URL,
+        sourceUrl: 'https://city.gov/agenda.pdf',
+        uploadedByUserId: service.user.id,
+        agentRunId: older.id,
+        submissionId,
+      },
+    })
 
-    await me().onBriefingArtifact(
-      { runId: newer.id, organizationSlug: orgSlug },
-      { ...READY_ARTIFACT(meetingDate), meeting_name: 'Newer briefing' },
-    )
-    await me().onBriefingArtifact(
-      { runId: older.id, organizationSlug: orgSlug },
-      { ...READY_ARTIFACT(meetingDate), meeting_name: 'Stale briefing' },
-    )
+    const locked = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const slot = `briefing-slot:${eo.id}:${meetingDate}`
+    const hold = service.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${slot}))`
+      locked.resolve()
+      await release.promise
+    })
+    await Promise.race([locked.promise, hold])
+    const publishes = [
+      me().onBriefingArtifact(
+        { runId: newer.id, organizationSlug: orgSlug },
+        { ...READY_ARTIFACT(meetingDate), meeting_name: 'Newer briefing' },
+      ),
+    ]
+    const countWaiters = async () => {
+      const [result] = await service.prisma.$queryRaw<[{ waiting: number }]>`
+        SELECT count(*)::int AS waiting FROM pg_locks
+        WHERE locktype = 'advisory' AND NOT granted
+          AND objsubid = 1
+          AND ((classid::bigint << 32) | objid::bigint) = hashtext(${slot})
+      `
+      return result.waiting
+    }
 
-    const row = await service.prisma.meetingBriefing.findFirstOrThrow({
+    try {
+      await expect.poll(countWaiters).toBe(1)
+      publishes.push(
+        me().onBriefingArtifact(
+          { runId: older.id, organizationSlug: orgSlug },
+          {
+            ...READY_ARTIFACT(meetingDate),
+            meeting_name: 'Stale briefing',
+            briefing_status: 'agenda_provided_by_user',
+          },
+        ),
+      )
+      await expect.poll(countWaiters).toBe(2)
+    } finally {
+      release.resolve()
+      await Promise.all([hold, ...publishes])
+    }
+
+    const rows = await service.prisma.meetingBriefing.findMany({
       where: { electedOfficeId: eo.id },
     })
-    expect(row.agentRunId).toBe(newer.id)
-    expect(row.artifact?.meeting_name).toBe('Newer briefing')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      agentRunId: newer.id,
+      artifact: { meeting_name: 'Newer briefing' },
+    })
+    expect(
+      await service.prisma.userAgendaUpload.findUniqueOrThrow({
+        where: { id: upload.id },
+      }),
+    ).toMatchObject({ refusalReason: `superseded_by_newer_run:${meetingDate}` })
   })
 
   it('publishes a run that arrives first even though a newer one exists', async () => {
@@ -442,6 +504,89 @@ describe('a user agenda upload binds its row to the native run in one transactio
     expect(row.agentRunId).toBe(second.experimentRunId)
     expect(row.agentRunId).not.toBe(first.experimentRunId)
     expect(row.refusalReason).toBeNull()
+  })
+
+  it('drops a replaced submission without writing a refusal on its replacement', async () => {
+    const orgSlug = `replaced-submission-${Date.now()}`
+    const eo = await seedOrgAndOffice(orgSlug)
+    const meetingDate = '2026-07-17'
+    const submissionId = randomUUID()
+    const run = await service.prisma.agentRun.create({
+      data: {
+        agentName: BRIEFING,
+        organizationSlug: orgSlug,
+        status: AgentRunStatus.running,
+        manifest: { input: {}, output: {} },
+        shapeHash: 'hash',
+        input: { organizationSlug: orgSlug, meetingDate, submissionId },
+      },
+    })
+    const replacementId = randomUUID()
+    const upload = await service.prisma.userAgendaUpload.create({
+      data: {
+        electedOfficeId: eo.id,
+        meetingDate: new Date(`${meetingDate}T00:00:00.000Z`),
+        source: UserAgendaSource.URL,
+        sourceUrl: 'https://city.gov/agenda.pdf',
+        uploadedByUserId: service.user.id,
+        agentRunId: run.id,
+        submissionId,
+      },
+    })
+
+    const updated = Promise.withResolvers<number>()
+    const release = Promise.withResolvers<void>()
+    const replace = service.prisma.$transaction(async (tx) => {
+      await tx.userAgendaUpload.update({
+        where: { id: upload.id },
+        data: { submissionId: replacementId, agentRunId: null },
+      })
+      const [backend] = await tx.$queryRaw<[{ pid: number }]>`
+        SELECT pg_backend_pid() AS pid
+      `
+      updated.resolve(backend.pid)
+      await release.promise
+      return backend.pid
+    })
+    const pid = await Promise.race([updated.promise, replace])
+    const publish = me().onBriefingArtifact(
+      { runId: run.id, organizationSlug: orgSlug },
+      {
+        ...READY_ARTIFACT(meetingDate),
+        briefing_status: 'agenda_provided_by_user',
+      },
+    )
+
+    try {
+      await expect
+        .poll(async () => {
+          const [result] = await service.prisma.$queryRaw<
+            [{ waiting: boolean }]
+          >`
+            SELECT EXISTS (
+              SELECT FROM pg_locks
+              WHERE NOT granted AND locktype = 'transactionid'
+                AND ${pid}::int = ANY(pg_blocking_pids(pg_locks.pid))
+            ) AS waiting
+          `
+          return result.waiting
+        })
+        .toBe(true)
+    } finally {
+      release.resolve()
+      await Promise.all([replace, publish])
+    }
+
+    expect(
+      await service.prisma.meetingBriefing.count({
+        where: { electedOfficeId: eo.id },
+      }),
+    ).toBe(0)
+    expect(
+      await service.prisma.userAgendaUpload.findUniqueOrThrow({
+        where: { id: upload.id },
+      }),
+    ).toMatchObject({ submissionId: replacementId, refusalReason: null })
   })
 
   it('lets a successor publish an artifact dated one day after the upload slot', async () => {
