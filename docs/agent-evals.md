@@ -69,8 +69,9 @@ turn that streamed an `error` frame, or that ended without its `done` frame,
 throws rather than returning the text so far: a truncated answer is not a
 comparable output. An `ask_clarify_question` call goes into the reply as a
 `[Question card]` block where it streamed, because the webapp shows that
-question as a card and never as text. Every other `tool_call`, and `tool_result`
-and `ping` frames, are ignored.
+question as a card and never as text. As in the webapp, a card the tool refused
+is removed and a question written right above a card is dropped. Every other
+`tool_call` and `tool_result`, and `ping` frames, are ignored.
 
 `ordinance_flow` and `priority_flow` refuse a conversation with no anchor, so a
 suite creates the resource through the product's own route in `setup` and passes

@@ -269,6 +269,97 @@ describe('chatTurns with a question card', () => {
     expect(output).toBe('User: where do I start\nAssistant: Here is a draft.')
   })
 
+  it('drops a card the tool refused, keeping the corrected one', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: 'A few options here.' },
+      clarify({
+        questionId: 'q-1',
+        question: 'Which do you want?',
+        options: [{ label: 'Roads' }, { label: 'Roads and parks' }],
+        multiSelect: true,
+      }),
+      {
+        type: 'tool_result',
+        toolName: 'ask_clarify_question',
+        toolCallId: 'c-1',
+        result: { error: 'Reword the options so each stands alone.' },
+      },
+      {
+        type: 'tool_call',
+        toolName: 'ask_clarify_question',
+        toolCallId: 'c-2',
+        args: {
+          questionId: 'q-2',
+          question: 'Which do you want to fix?',
+          options: [{ label: 'Roads' }, { label: 'Parks' }],
+          multiSelect: true,
+        },
+      },
+      {
+        type: 'tool_result',
+        toolName: 'ask_clarify_question',
+        toolCallId: 'c-2',
+        result: { asked: true, questionId: 'q-2' },
+      },
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      [
+        'User: where do I start',
+        'Assistant: A few options here.',
+        '',
+        '[Question card] Which do you want to fix?',
+        '- Roads',
+        '- Parks',
+        '(pick any or write your own)',
+      ].join('\n'),
+    )
+  })
+
+  it('drops the question written right above a card, as the webapp does', async () => {
+    const output = await replyTo([
+      {
+        type: 'text',
+        delta: 'Your filing period opens May 18. Which should we start with?',
+      },
+      clarify({
+        questionId: 'q-1',
+        question: 'Where should we start?',
+        options: [{ label: 'Campaign Story' }, { label: 'Filing' }],
+      }),
+      { type: 'done' },
+    ])
+
+    expect(output).toBe(
+      [
+        'User: where do I start',
+        'Assistant: Your filing period opens May 18.',
+        '',
+        '[Question card] Where should we start?',
+        '- Campaign Story',
+        '- Filing',
+        '(pick one or write your own)',
+      ].join('\n'),
+    )
+  })
+
+  it('keeps a lead-in that is a statement', async () => {
+    const output = await replyTo([
+      { type: 'text', delta: 'Your filing period opens May 18.' },
+      clarify({
+        questionId: 'q-1',
+        question: 'Where should we start?',
+        options: [{ label: 'Campaign Story' }, { label: 'Filing' }],
+      }),
+      { type: 'done' },
+    ])
+
+    expect(output).toContain(
+      'Assistant: Your filing period opens May 18.\n\n[Question card]',
+    )
+  })
+
   // The webapp draws nothing for a clarify call whose args fail the schema, so
   // the user never saw a question and the grader should not either.
   it('leaves out a clarify call whose args do not parse, as the webapp does', async () => {

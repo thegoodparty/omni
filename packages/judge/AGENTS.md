@@ -229,8 +229,11 @@ grading.
 The transcript is what the user saw: the turn's text, plus each
 `ask_clarify_question` call as a `[Question card]` block (question, option
 labels, pick one or any) where it streamed, since the tool keeps the question
-out of the text. Args that fail `ChatClarifyQuestionSchema` draw no card in the
-webapp and none here; every other tool call is left out.
+out of the text. As in the webapp, args that fail `ChatClarifyQuestionSchema`
+draw no card, a card whose `tool_result` is a refusal (`isToolRefusal`) is
+removed, and a question written right above a card is dropped
+(`withoutTrailingQuestion`, copied from `turnBlocks.tsx`). Every other tool call
+is left out.
 
 ## The PR guard
 
