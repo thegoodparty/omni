@@ -5,7 +5,8 @@
 // <compare.tsx> default-exports an array of findings:
 //   { id, where, what, fix, now: <JSX>, proposed: <JSX>, source?: <JSX> }
 // `source` is the screen an inherited finding copies, drawn as it ships.
-// Writes <out-dir>/board.html (self-contained) and <out-dir>/board.png.
+// Writes <out-dir>/board.html (self-contained), <out-dir>/board.png and one
+// <out-dir>/<id>.png per finding.
 // Components come from this checkout's packages/styleguide; node_modules from
 // this checkout, or from the main checkout when a worktree has none.
 import { createRequire } from 'node:module'
@@ -149,7 +150,13 @@ const browser = await chromium.launch({ channel: 'chromium' })
 const page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
 await page.goto('file://' + path.join(out, 'board.html'))
 await page.screenshot({ path: path.join(out, 'board.png'), fullPage: true })
+// One PNG per finding, so each becomes its own artboard on the review canvas.
+const rowEls = await page.$$('.dc-row')
+for (const [i, el] of rowEls.entries()) {
+  const id = String(findings[i].id).replace(/[^A-Za-z0-9_-]+/g, '-')
+  await el.screenshot({ path: path.join(out, `${id}.png`) })
+}
 await browser.close()
 console.log(
-  `board: ${findings.length} findings -> ${path.join(out, 'board.png')}`,
+  `board: ${findings.length} findings -> ${path.join(out, 'board.png')} + one <id>.png each`,
 )
