@@ -26,8 +26,6 @@ const iconButtonVariants = cva(
           'bg-transparent border-transparent text-tertiary-dark hover:bg-tertiary-dark/5 focus-visible:ring-[3px]',
         ghostMuted:
           'bg-transparent border-transparent text-muted-foreground hover:bg-tertiary-dark/5 focus-visible:ring-[3px]',
-        ghostInfo:
-          'bg-transparent border-transparent text-info hover:bg-tertiary-dark/5 focus-visible:ring-[3px]',
         link: 'bg-transparent text-link border-transparent underline underline-offset-4 hover:text-link/80',
         neutral:
           'bg-tertiary-light text-tertiary-dark border-transparent hover:bg-tertiary-light/80',
@@ -60,7 +58,7 @@ interface IconButtonProps
  * close × skips the tooltip. Beside Button `ghostMuted` tools (the mic next to
  * Improve with AI), use `ghostMuted` so the row reads as one muted set.
  * An info or help trigger inline with text is `xSmall` (24px, 16px icon):
- * `ghostMuted` by default, `ghost` beside a heading, `ghostInfo` inside a field.
+ * `ghostMuted` by default, `ghost` beside a heading.
  *
  * @summary Use for a round, icon-only action in tight spots, like edit, more or
  * close. For an action with a text label, use Button.
