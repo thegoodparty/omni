@@ -776,3 +776,11 @@ def test_metadata_batch_is_one_post_with_a_line_per_event(monkeypatch, tmp_path)
 def test_notify_metadata_needs_batch_or_event_and_change():
     with pytest.raises(SystemExit):
         slk.main(["notify-metadata", "--event", "X"])
+
+
+def test_metadata_batch_missing_file_is_nonfatal(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv(slk.TOKEN_ENV, "xoxb-t")
+    monkeypatch.setenv(slk.CHANNEL_ENV, "C0BECEK0603")
+    rc = slk.main(["notify-metadata", "--batch", str(tmp_path / "missing.json")])
+    assert rc == 0
+    assert "batch notify failed" in capsys.readouterr().err

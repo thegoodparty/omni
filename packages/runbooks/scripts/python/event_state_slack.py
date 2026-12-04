@@ -572,9 +572,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.batch:
-        with open(args.batch) as fh:
-            changes = json.load(fh)
         try:
+            with open(args.batch) as fh:
+                changes = json.load(fh)
             ts = post_message(build_metadata_batch_blocks(changes, args.title), token=token,
                               channel=channel, text=f"{len(changes)} analytics events changed")
             print(f"posted one batch update for {len(changes)} events (ts {ts})")

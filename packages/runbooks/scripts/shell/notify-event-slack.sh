@@ -35,5 +35,15 @@ if [[ -z "${SLACK_APP_BOT_TOKEN:-}" || -z "${SLACK_EVENT_LIFECYCLE_CHANNEL_ID:-}
   exit 0
 fi
 
+# --batch is read after the cd below, so resolve a relative path against the caller's dir first.
+args=()
+while (( $# )); do
+  if [[ "$1" == "--batch" && $# -ge 2 && "$2" != /* ]]; then
+    args+=("$1" "$PWD/$2"); shift 2
+  else
+    args+=("$1"); shift
+  fi
+done
+
 cd "$PY_DIR"
-uv run python event_state_slack.py notify-metadata "$@"
+uv run python event_state_slack.py notify-metadata ${args[@]+"${args[@]}"}
