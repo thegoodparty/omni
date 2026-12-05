@@ -6,27 +6,27 @@ conversation: no stages. Chat agents stay on `src/chats` for now.
 
 ## Key files
 
-| Path                            | What                                                                                                             |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `agents.registry.ts`            | `AGENTS`: every agent by name. The name is the run's `agentName`                                                 |
-| `defineAgent.ts`                | `AgentDefinition` and `defineAgent`                                                                              |
-| `agents.service.ts`             | `AgentsService.run(name, input)` and the `agentRun` worker                                                       |
-| `aiSdkLoop.ts`                  | The loop: `streamText`, a row per step, `submitOutput`, nudges, budget                                           |
-| `manifest.ts`                   | The run's manifest (agent schemas and tool contracts) and its `shapeHash`                                        |
-| `agentMessages.ts`              | `AgentMessage` rows ↔ the AI SDK's messages, both ways                                                           |
-| `agentRunSpans.ts`              | Grafana Agent Observability attributes and spans (`otel.ts` loads it)                                            |
-| `agentModels.ts`                | Model id to provider model; tests swap in a mock model here                                                      |
-| `tools/tool.ts`                 | `AgentTool`, `defineTool` and `ToolContext`                                                                      |
-| `tools/webSearch.ts`            | Brave web search: ranked result URLs with titles and snippets                                                    |
-| `tools/fetchPage.ts`            | A web page as markdown, 10,000 characters a call (`offset` reads on), and its own published date                 |
-| `tools/checkLink.ts`            | HEAD status and final URL                                                                                        |
-| `tools/renderPage.ts`           | Last resort: a page in an AgentCore managed browser, as markdown (10,000 characters), five a run                 |
-| `tools/pdfDocument.util.ts`     | One PDF read for every agent: fetch (web or S3), parse, the process's slot, the per-run cache, paging             |
-| `tools/pdfText.util.ts`         | The off-thread PDF text parser and the memory bound every document read shares                                  |
-| `tools/agentBrowser.service.ts` | One AgentCore Browser session per render, stopped every time; one at a time and five a run                       |
-| `tools/agentWeb.service.ts`     | Plain HTTP behind the private-address guard, on every redirect hop                                               |
-| `tools/peopleData.ts` | Shared scoped people reads, metadata and deterministic district topic signals |
-| `agentRunRoutes.controller.ts`  | `POST /v1/agents/:name/runs`, `GET /v1/agents/runs/:runId` — the judge's door, dev and previews only            |
+| Path                            | What                                                                                                  |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `agents.registry.ts`            | `AGENTS`: every agent by name. The name is the run's `agentName`                                      |
+| `defineAgent.ts`                | `AgentDefinition` and `defineAgent`                                                                   |
+| `agents.service.ts`             | `AgentsService.run(name, input)` and the `agentRun` worker                                            |
+| `aiSdkLoop.ts`                  | The loop: `streamText`, a row per step, `submitOutput`, nudges, budget                                |
+| `manifest.ts`                   | The run's manifest (agent schemas and tool contracts) and its `shapeHash`                             |
+| `agentMessages.ts`              | `AgentMessage` rows ↔ the AI SDK's messages, both ways                                                |
+| `agentRunSpans.ts`              | Grafana Agent Observability attributes and spans (`otel.ts` loads it)                                 |
+| `agentModels.ts`                | Model id to provider model; tests swap in a mock model here                                           |
+| `tools/tool.ts`                 | `AgentTool`, `defineTool` and `ToolContext`                                                           |
+| `tools/webSearch.ts`            | Brave web search: ranked result URLs with titles and snippets                                         |
+| `tools/fetchPage.ts`            | A web page as markdown, 10,000 characters a call (`offset` reads on), and its own published date      |
+| `tools/checkLink.ts`            | HEAD status and final URL                                                                             |
+| `tools/renderPage.ts`           | Last resort: a page in an AgentCore managed browser, as markdown (10,000 characters), five a run      |
+| `tools/pdfDocument.util.ts`     | One PDF read for every agent: fetch (web or S3), parse, the process's slot, the per-run cache, paging |
+| `tools/pdfText.util.ts`         | The off-thread PDF text parser and the memory bound every document read shares                        |
+| `tools/agentBrowser.service.ts` | One AgentCore Browser session per render, stopped every time; one at a time and five a run            |
+| `tools/agentWeb.service.ts`     | Plain HTTP behind the private-address guard, on every redirect hop                                    |
+| `tools/peopleData.ts`           | Shared scoped people reads, metadata and deterministic district topic signals                         |
+| `agentRunRoutes.controller.ts`  | `POST /v1/agents/:name/runs`, `GET /v1/agents/runs/:runId` — the judge's door, dev and previews only  |
 
 Agents live with their product: `trending_issues` is
 `src/communityIssues/trendingIssuesAgent/`, `top_community_issues` is
@@ -203,7 +203,7 @@ list.
    `queued` forever and nothing would ever retry it. `self_research`'s
    `reconciledSelfRow` is that read path (`selfResearch.service.ts`), for an agent
    whose row its `onArtifact` owns but no `onFailure` does. Settle it from
-   the run the row is *bound to*, and remember `supersede` starts a successor
+   the run the row is _bound to_, and remember `supersede` starts a successor
    under a new id. Use `onSuperseded`
    if the row needs to follow the replacement: it rebinds the exact row before
    the successor can publish, without inferring which run replaced it.
@@ -244,7 +244,7 @@ list.
   unless the step submitted the output and the run can finish. pg-boss's
   timeout aborts model and tool calls at once. An expired attempt can still
   checkpoint a step the SDK already finished, but does not start publication.
-- Shape: `shapeHash` hashes the manifest's agent input and output schemas and
+- Shape: `shapeHash` hashes the agent's declared input and output schemas and
   registered tool names with their JSON input schemas, sorted by tool name.
   Tool descriptions, descriptive tool-input annotations, implementation and
   results are not hashed, nor are the prompt and model. If an attempt finds a
@@ -335,7 +335,7 @@ GET  /v1/agents/runs/:runId             -> { status, artifact, error }
 - **`compliance_setup`** can be started by test users for an organization they
   own. Its pairwise suite uses a synthetic campaign per arm and the existing
   Vercel and Peerly mocks in dev and previews.
-- **A suite writes one input, in the manifest's snake_case shape**, which is
+- **A suite writes one input, in the legacy snake_case shape**, which is
   the shape every agent has. The route converts the keys to gp-api's
   camelCase when it dispatches and fills `today` when the definition requires
   it.

@@ -13,8 +13,7 @@ import type { z } from 'zod'
 export const MEETING_BRIEFING_ARTIFACT_SCHEMA = {
   $schema: 'http://json-schema.org/draft-07/schema#',
   title: 'MeetingBriefingOutput',
-  description:
-    "v2 artifact schema for the meeting_briefing experiment. Drop into manifest.json's output_schema field at port time.",
+  description: 'v2 artifact schema for the native meeting_briefing agent.',
   oneOf: [
     {
       title: 'MeetingBriefingFull',

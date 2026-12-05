@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import { trackerArtifactSchema } from '../services/campaignTrackerTasks.service'
 
-// The manifest's input_schema in gp-api's names, plus the run's owner. The
-// manifest declares `additionalProperties: false`, so the nullables are
+// The original input contract in gp-api's names, plus the run's owner. The
+// contract declares `additionalProperties: false`, so the nullables are
 // nullable rather than omitted: the dispatcher sends every field, and a
 // campaign with no city sends null.
 export const CampaignTrackerTasksInputSchema = z.object({
@@ -11,10 +11,9 @@ export const CampaignTrackerTasksInputSchema = z.object({
   userFullName: z.string().min(1),
   mode: z.enum(['initial', 'weekly']),
   today: z.iso.date(),
-  // Any string, as the manifest declares it: `details.electionDate` is
-  // free-form (a fixture's `toISOString()` value, or an empty string), and a
-  // date-shaped check here would refuse on this engine a campaign the PMF
-  // Engine runs.
+  // Any string, as the original contract declares it: `details.electionDate`
+  // is free-form (a fixture's `toISOString()` value, or an empty string), and
+  // a date-shaped check here would refuse a campaign whose stored value is.
   electionDate: z.string().nullable(),
   state: z.string().nullable(),
   city: z.string().nullable(),
@@ -25,6 +24,6 @@ export type CampaignTrackerTasksInput = z.infer<
   typeof CampaignTrackerTasksInputSchema
 >
 
-// The manifest's output_schema, which is also what the PMF Engine's artifacts
-// are validated against on the way in — one contract for both engines.
+// The output shape, kept identical to the retired engine's artifacts so the
+// ingest path and staff readers see one schema.
 export const CampaignTrackerTasksOutputSchema = trackerArtifactSchema

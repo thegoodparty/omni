@@ -55,7 +55,7 @@ type SummaryInput = AgentJobContracts['race_opponent_summary']['Input']
 type ActionsInput = AgentJobContracts['race_opponent_actions']['Input']
 
 // The chain's gp-api inputs, keyed by link. Every link's Zod schema names the
-// same fields the manifest does, in camelCase, plus the run's owner.
+// same fields the original contract does, in camelCase, plus the run's owner.
 type ChainAgentInput = {
   race_opponent_collection: RaceOpponentCollectionInput
   race_opponent_summary: RaceOpponentSummaryInput

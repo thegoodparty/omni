@@ -5,9 +5,9 @@ resumes or writes: the table is read-only history.
 
 ## What is left
 
-| Path | What |
-| ---- | ---- |
-| `agentExperiments.module.ts` | Provides and exports `ExperimentRunsService` |
+| Path                                 | What                                                                                           |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `agentExperiments.module.ts`         | Provides and exports `ExperimentRunsService`                                                   |
 | `services/experimentRuns.service.ts` | `ExperimentRunsService`, a `createPrismaBase(MODELS.ExperimentRun)` with no methods of its own |
 
 ## Who reads it
@@ -24,9 +24,8 @@ Only staff history and the product rows that still name a run of it:
   an `experiment_run` settles from its own refusal reason and the briefing row
   for that office and date, not from the run.
 
-Every write path is gone. `deploy/index.ts` no longer sets
-`AGENT_DISPATCH_QUEUE_NAME`, and `QueueType.AGENT_EXPERIMENT_RESULT` no longer
-exists.
+Every write path is gone. `deploy/index.ts` no longer configures a dispatch
+queue, and the SQS consumer has no result inbox for this table.
 
 ## Dropping it
 

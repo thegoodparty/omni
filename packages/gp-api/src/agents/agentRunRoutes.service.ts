@@ -42,8 +42,7 @@ const organizationSlugOf = (input: AgentRunInput) => {
 const requiresToday = (definition: AgentDefinition) =>
   definition.input instanceof z.ZodObject && 'today' in definition.input.shape
 
-// A suite writes its input once, in the shape every agent had as an experiment:
-// its manifest's, whose fields are snake_case. The agents name the same fields
+// A suite writes its input once, in the legacy snake_case shape. The agents name the same fields
 // in camelCase, and some take the run's date.
 const toAgentInput = (definition: AgentDefinition, input: AgentRunInput) => {
   const converted = snakeToCamelKeys(input)

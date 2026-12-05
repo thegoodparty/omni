@@ -92,9 +92,8 @@ const NOT_SCHEDULED_OUTREACH_STATUSES: OutreachStatus[] = [
   OutreachStatus.failed,
 ]
 
-// Runtime guard over the CAP artifact — the manifest output_schema in Zod form.
-// Also the gp-api agent's output schema, so both engines' artifacts are held to
-// one contract.
+// Runtime guard over the tracker artifact, shared by the gp-api agent and the
+// ingest path so they hold one contract.
 export const trackerArtifactSchema = z.object({
   generated_at: z.string(),
   tasks: z

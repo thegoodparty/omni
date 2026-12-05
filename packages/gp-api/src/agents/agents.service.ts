@@ -28,7 +28,7 @@ export type AgentRunJobData = { runId: string }
 // The step budget of one run, across every attempt.
 const MAX_STEPS_PER_RUN = 120
 const MAX_NUDGES_PER_ATTEMPT = 5
-// As AgentExperimentResultService truncates the PMF Engine's errors.
+// Keep a persisted failure within the error column's limit.
 const MAX_ERROR_LENGTH = 1000
 const TERMINAL: AgentRunStatus[] = [
   AgentRunStatus.completed,

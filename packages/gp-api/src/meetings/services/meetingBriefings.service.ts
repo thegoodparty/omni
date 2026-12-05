@@ -64,7 +64,7 @@ const SCHEDULE_EXPERIMENT_TYPE = 'meeting_schedule'
 const BRIEFING_EXPERIMENT_TYPE = 'meeting_briefing'
 
 // Maximum prose length we persist for a discovered location hint. Mirrors the
-// runbooks manifests so the DB row matches what the schema validator allows.
+// original contract so the DB row matches what the schema validator allows.
 const DISCOVERED_LOCATION_MAX = 2000
 
 const readStringField = (obj: unknown, key: string): string | null => {

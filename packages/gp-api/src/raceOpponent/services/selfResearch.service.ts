@@ -31,7 +31,7 @@ import {
 } from '../raceOpponent.constants'
 import type { SelfResearchInput } from '../selfResearchAgent/selfResearch.schema'
 
-type PmfSelfResearchInput = AgentJobContracts['self_research']['Input']
+type SelfResearchParams = AgentJobContracts['self_research']['Input']
 
 // Only the campaign-details keys this module reads; the column is untyped JSON
 // at runtime, so each leaf is independently fault-tolerant.
@@ -230,7 +230,7 @@ export class SelfResearchService extends createPrismaBase(
     const params = await this.buildParams(campaign)
 
     // A run cannot start without these three, and both engines refuse an input
-    // that lacks them: the manifest's input_schema requires them, and the
+    // that lacks them: the original input contract requires them, and the
     // agent's schema is the same shape. Checking here rather than letting the
     // engine throw keeps the claim unspent and the answer a 400 instead of a
     // 500 — a campaign with no race context and no office on file is a details
@@ -310,7 +310,7 @@ export class SelfResearchService extends createPrismaBase(
   // historical; the run itself starts through `AgentsService.run` below.
   private async dispatchRun(
     campaign: CampaignWith<'user'>,
-    params: PmfSelfResearchInput,
+    params: SelfResearchParams,
     claim: RaceOpponentResearchRow,
   ): Promise<RaceOpponentResearchRow | undefined> {
     // `run` does not refuse a synthetic org, so the check is here.
@@ -424,7 +424,7 @@ export class SelfResearchService extends createPrismaBase(
   // null/empty rather than blocking — the agent works from name + office alone.
   private async buildParams(
     campaign: CampaignWith<'user'>,
-  ): Promise<PmfSelfResearchInput> {
+  ): Promise<SelfResearchParams> {
     const user = campaign.user
     if (!user) {
       throw new BadRequestException(

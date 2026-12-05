@@ -124,7 +124,7 @@ export const savedWarehouseQueriesSucceeded = (
   return succeeded
 }
 
-// The manifest's `data_required_unless`, applied as the broker applies it: the
+// The legacy `data_required_unless` contract, applied as the broker applies it: the
 // gate is skipped only when the named top-level field of the artifact carries
 // one of the listed values. A malformed carve-out fails closed, so a typo
 // costs a refused submit rather than an ungated one.

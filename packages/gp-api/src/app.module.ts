@@ -182,8 +182,6 @@ import { CaseScoutModule } from '@/caseScout/caseScout.module'
     TestModeModule,
     DevEnvModule,
     VendorMocksModule,
-    // The agentExperimentResult job's handler. Loaded in tests too, unlike
-    // the SQS consumer that forwards to it.
   ]
     // Today, the QueueConsumerModule can't really work in the unit test environment,
     // because it needs a real SQS queue to work.

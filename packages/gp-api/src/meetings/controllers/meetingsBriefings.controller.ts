@@ -75,7 +75,7 @@ const DEFAULT_STATED_MEETING_MINUTES = 120
 const stringOrEmpty = (value: string | undefined): string =>
   typeof value === 'string' ? value : ''
 
-// A PMF Engine schedule is read as it was written, so its zone may not be
+// A stored schedule was written by either engine, so its zone may not be
 // one. The list reads its days in UTC then, rather than failing.
 const isTimeZone = (value: string | undefined): value is string =>
   typeof value === 'string' &&
@@ -161,8 +161,8 @@ export class MeetingsBriefingsController {
 
     const byDate = new Map<string, MeetingListItem>()
 
-    // A PMF Engine schedule is read as it was written, so its fields are held
-    // to their types here: one malformed artifact must not fail the list.
+    // A stored schedule's fields are held to their types here: one malformed
+    // artifact must not fail the list.
     const fromSchedule = knownSchedule && {
       meetingTime: stringOrEmpty(knownSchedule.time),
       meetingTimezone: stringOrEmpty(knownSchedule.timezone),

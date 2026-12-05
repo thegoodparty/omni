@@ -203,13 +203,10 @@ export = async () => {
     environment === 'preview' ? 'dev' : environment
   }`
 
-  // Agent experiment RESULT artifacts. Written by the external agent runner
-  // (gp-ai); gp-api reads them back in
-  // CampaignStrategyService.onExperimentRunCompleted (e.g. the campaign
-  // tracker's dynamic tasks) via s3.getFile. gp-api references by name only;
-  // preview shares the dev bucket. Without the read grant below the SQS
-  // completion handler 403s and requeues forever, so dynamic tracker tasks
-  // never persist.
+  // Historical agent artifacts. The retired runner wrote them and gp-api
+  // reads them for staff history; the Universal Judge also uses the bucket
+  // under its own reserved prefix. gp-api references it by name only, and
+  // preview shares the dev bucket.
   const agentArtifactsBucketName = `gp-agent-artifacts-${
     environment === 'preview' ? 'dev' : environment
   }`
@@ -619,15 +616,12 @@ export = async () => {
   )
 
   // Buckets gp-api only reads (externally written), granted GetObject/ListBucket
-  // but not write/delete. The agent-artifacts bucket is written by the agent
-  // runner (gp-ai); gp-api only reads results in
-  // onExperimentRunCompleted.
-  //
-  // The Universal Judge also uses this bucket, under its own reserved
-  // top-level prefix, to cache baseline agent outputs between runs. No write
-  // is granted here on purpose: a judge run is a CI job that checks out the PR
-  // head and its base side by side, so whatever writes those objects
-  // authenticates as the shared CI OIDC role (`vars.AWS_ROLE_ARN`), never as
+  // but not write/delete. The agent-artifacts bucket holds historical runs
+  // and the Universal Judge's baseline cache under its own reserved top-level
+  // prefix. No write is granted here on purpose: a judge run is a CI job that
+  // checks out the PR head and its base side by side, so whatever writes those
+  // objects authenticates as the shared CI OIDC role (`vars.AWS_ROLE_ARN`),
+  // never as
   // this ECS task. The bucket is not Pulumi-owned either — gp-ai Terraform
   // creates it in `modules/pmf-engine-control-plane` — and the read below is
   // already whole-bucket, so no judge prefix needs widening on this side.
@@ -870,12 +864,6 @@ jwIDAQAB
       // and prod all send staff to the same console.
       GP_ADMIN_BASE_URL: 'https://admin.goodparty.org',
       SQS_QUEUE_BASE_URL: 'https://sqs.us-west-2.amazonaws.com/333022194791',
-      AGENT_DISPATCH_QUEUE_NAME: select({
-        // Preview intentionally omitted — dispatch fails at runtime with a log
-        preview: '',
-        dev: 'agent-dispatch-dev.fifo',
-        prod: 'agent-dispatch-prod.fifo',
-      }),
       MEETINGS_AUTOMATION_ENABLED: select({
         preview: '',
         dev: '',

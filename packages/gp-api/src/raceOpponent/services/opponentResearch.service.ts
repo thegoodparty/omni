@@ -495,7 +495,7 @@ export class OpponentResearchService extends createPrismaBase(
   // are required. The candidate platform and opponent hints (incumbency,
   // website, socials) are optional context the agent can rediscover. A missing
   // race context degrades the optional race fields rather than blocking; the
-  // scope (which categories to research) lives in the manifest, not params.
+  // scope (which categories to research) lives in the agent definition, not params.
   private async buildParams(
     campaign: CampaignWith<'user'>,
     opponentName: string,

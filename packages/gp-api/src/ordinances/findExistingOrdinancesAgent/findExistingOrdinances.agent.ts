@@ -11,8 +11,8 @@ import {
 } from './findExistingOrdinances.schema'
 import { readCodePdf, releaseCodePdfCache } from './readCodePdf.tool'
 
-// The find_existing_ordinances experiment on gp-api's own agents. The manifest's
-// model is "sonnet" with thinking off, so this is Sonnet 4.6 as every other
+// The find_existing_ordinances agent on gp-api's runtime. The original model
+// is "sonnet" with thinking off, so this is Sonnet 4.6 as every other
 // migrated agent's is. It declares no warehouse scope, so there is no
 // Databricks tool: everything comes off the public web.
 //
