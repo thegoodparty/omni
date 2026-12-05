@@ -222,7 +222,7 @@ describe('ENG-10777 — duplicate-list navigation, real provider + real sheet', 
       status: 200,
       data: {
         districtId: 'district-1',
-        computedAt: '2026-07-23T00:00:00.000Z',
+        updatedAt: '2026-07-23T00:00:00.000Z',
         totalConstituents: 1000,
         totalConstituentsWithCellPhone: 800,
         districtPopulation: null,

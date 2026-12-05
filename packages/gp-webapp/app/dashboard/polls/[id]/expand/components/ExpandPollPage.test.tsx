@@ -48,7 +48,7 @@ it('shows the audience selection form', async () => {
       totalConstituents: 30000,
       totalConstituentsWithCellPhone: 9000,
       districtPopulation: null,
-      computedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
       buckets: {
         age: [],
         homeowner: [],
@@ -95,7 +95,7 @@ describe('ExpandPollPage — unresolvable district', () => {
           totalConstituents: 30000,
           totalConstituentsWithCellPhone: 9000,
           districtPopulation: null,
-          computedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
           buckets: {
             age: [],
             homeowner: [],
