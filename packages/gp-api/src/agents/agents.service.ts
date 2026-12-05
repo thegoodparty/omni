@@ -50,6 +50,18 @@ const toJson = (value: unknown): Prisma.InputJsonValue => {
   return json
 }
 
+// How much a step weighed, for the write-failure log line: a size the column
+// refused and a character it refused read the same from the outside. A payload
+// JSON.stringify cannot read reports no size rather than replacing the error
+// that sent us here.
+const rowsByteSize = (rows: unknown): number | undefined => {
+  try {
+    return Buffer.byteLength(JSON.stringify(rows))
+  } catch {
+    return undefined
+  }
+}
+
 // gp-api's own agents (src/agents/AGENTS.md). A background run is an AgentRun
 // whose AgentMessage rows are every message the run has written, chat and
 // background sharing the one table. The agentRun job works a run; a retry loads
@@ -399,6 +411,23 @@ export class AgentsService extends createPrismaBase(MODELS.AgentRun) {
             err instanceof Prisma.PrismaClientKnownRequestError
               ? err.code
               : undefined
+          // Metadata only. These rows can hold private people and voter data,
+          // and Prisma's own message can echo a value it refused to validate,
+          // so neither the error nor its message is logged: the safe wrapper
+          // below stays the whole disclosure. Without these fields a dead
+          // letter names no cause at all (ENG-11839).
+          this.logger.error(
+            {
+              runId: run.id,
+              agent: run.agentName,
+              stepIndex: start,
+              rows: newRows.length,
+              bytes: rowsByteSize(newRows),
+              errName: err instanceof Error ? err.name : typeof err,
+              errCode: code,
+            },
+            'agent message write failed',
+          )
           const message = 'Failed to persist background agent messages'
           throw Object.assign(
             new Error(code ? `${message} (${code})` : message),
