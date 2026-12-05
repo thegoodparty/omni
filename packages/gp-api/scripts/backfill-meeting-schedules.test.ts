@@ -78,7 +78,7 @@ const seedPmfRun = (
 describe('backfill-meeting-schedules', () => {
   it('writes nothing on a dry run but counts what it would write', async () => {
     const office = await seedOffice()
-    const run_ = await seedPmfRun(office.organizationSlug, 'pmf.json')
+    const pmfRun = await seedPmfRun(office.organizationSlug, 'pmf.json')
 
     const report = await run(
       service.prisma,
@@ -95,7 +95,7 @@ describe('backfill-meeting-schedules', () => {
     ).toBeNull()
     expect(
       await service.prisma.meetingSchedule.findFirst({
-        where: { sourceRunId: run_.runId },
+        where: { sourceRunId: pmfRun.runId },
       }),
     ).toBeNull()
   })
@@ -340,6 +340,23 @@ describe('backfill-meeting-schedules', () => {
     })
     expect(row.sourceRunId).toBe(newer.runId)
     expect(row.sourceRunId).not.toBe(older.id)
+  })
+
+  it('aborts on an artifact-store failure instead of falling back to an older run', async () => {
+    const office = await seedOffice()
+    await seedPmfRun(office.organizationSlug, 'pmf.json')
+    const failingReader: ArtifactReader = async () => {
+      throw new Error('AccessDenied')
+    }
+
+    await expect(
+      run(service.prisma, failingReader, { apply: true }),
+    ).rejects.toThrow('AccessDenied')
+    expect(
+      await service.prisma.meetingSchedule.findUnique({
+        where: { electedOfficeId: office.id },
+      }),
+    ).toBeNull()
   })
 
   it('counts an office that never ran a schedule', async () => {

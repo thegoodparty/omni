@@ -21,7 +21,11 @@ import { OrganizationsService } from '@/organizations/services/organizations.ser
 import { S3Service } from '@/vendors/aws/services/s3.service'
 import { useTestService } from '@/test-service'
 import { MeetingBriefingsService } from '../services/meetingBriefings.service'
-import { MeetingScheduleInputSchema } from './meetingSchedule.schema'
+import {
+  isUsableFoundSchedule,
+  MeetingScheduleInputSchema,
+  StoredMeetingScheduleSchema,
+} from './meetingSchedule.schema'
 
 const service = useTestService({ jobs: true })
 
@@ -420,6 +424,25 @@ describe('meeting_schedule on gp-api agents', () => {
         where: { electedOfficeId: electedOffice.id },
       }),
     ).toBe(0)
+  })
+})
+
+describe('the stored schedule shape', () => {
+  it('marks a found schedule with no usable rule as unusable without hiding it', () => {
+    for (const broken of [
+      { ...FOUND, rrule: '' },
+      { ...FOUND, rrule: 'FREQ=BOGUS' },
+      { ...FOUND, time: '' },
+      { ...FOUND, timezone: '' },
+    ]) {
+      expect(isUsableFoundSchedule(broken)).toBe(false)
+      expect(StoredMeetingScheduleSchema.parse(broken).status).toBe('found')
+    }
+  })
+
+  it('keeps a usable stored schedule found', () => {
+    expect(isUsableFoundSchedule(FOUND)).toBe(true)
+    expect(StoredMeetingScheduleSchema.parse(FOUND).status).toBe('found')
   })
 })
 

@@ -51,6 +51,7 @@ import { isTestUser } from '@/users/util/users.util'
 import {
   type MeetingScheduleOutput,
   type StoredMeetingSchedule,
+  isUsableFoundSchedule,
   StoredMeetingScheduleSchema,
   toMeetingSchedule,
 } from '../meetingScheduleAgent/meetingSchedule.schema'
@@ -1082,7 +1083,10 @@ export class MeetingBriefingsService extends createPrismaBase(
   ): Promise<MeetingPlan | null> {
     const schedule =
       knownSchedule ?? (await this.loadLatestScheduleForOrg(organizationSlug))
-    const found = schedule?.status === 'found' ? schedule : null
+    const found =
+      schedule?.status === 'found' && isUsableFoundSchedule(schedule)
+        ? schedule
+        : null
     const stated = await this.statedFirstMeetings.forOffice(electedOfficeId)
     if (!found && !stated) {
       this.logger.info(

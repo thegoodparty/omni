@@ -299,8 +299,14 @@ const s3Read =
         new GetObjectCommand({ Bucket: bucket, Key: key }),
       )
       return response.Body?.transformToString()
-    } catch {
-      return undefined
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.name === 'NoSuchKey' || error.name === 'NotFound')
+      ) {
+        return undefined
+      }
+      throw error
     }
   }
 
