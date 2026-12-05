@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { Client } from 'pg'
 import { PrismaClient } from '../generated/prisma'
@@ -40,6 +41,20 @@ const main = async (): Promise<void> => {
     }
     process.env.DATABASE_URL = `postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:5432/${DB_NAME}?connection_limit=5`
   }
+
+  // The release train runs this task before it rolls the new service, so the
+  // backfill's schema exists and the final backfill lands before the new code
+  // starts. The service's own entrypoint runs the same migration again as a
+  // no-op.
+  const migration = spawnSync(
+    'npx',
+    ['prisma', 'migrate', 'deploy', '--schema=prisma/schema'],
+    { stdio: 'inherit', env: process.env },
+  )
+  if (migration.status !== 0) {
+    throw new Error(`prisma migrate deploy exited ${migration.status}`)
+  }
+
   const prisma = new PrismaClient()
   const lockClient = new Client({
     connectionString: process.env.DATABASE_URL,

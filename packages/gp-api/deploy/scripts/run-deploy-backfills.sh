@@ -2,18 +2,19 @@
 set -euo pipefail
 
 # Runs the deploy backfills as a one-off ECS task on the service's current task
-# definition. The release workflow calls this after the service is healthy, so
-# the backfill never sits on a container's startup path. It is not a manual
-# script: the marker and advisory lock in runDeployBackfills make it safe to
-# run on every train, and only the first run writes.
+# definition. The release workflow calls this before the Pulumi rollout, with
+# the new image, so the backfill never sits on a container's startup path and
+# lands before the new code serves. It is not a manual script: the marker and
+# advisory lock in runDeployBackfills make it safe to run on every train.
 
-if [ "$#" -ne 2 ]; then
-  echo "usage: $0 <cluster> <service>" >&2
+if [ "$#" -ne 3 ]; then
+  echo "usage: $0 <cluster> <service> <image-uri>" >&2
   exit 1
 fi
 
 CLUSTER="$1"
 SERVICE="$2"
+IMAGE_URI="$3"
 
 SERVICE_JSON="$(aws ecs describe-services \
   --cluster "$CLUSTER" \
@@ -34,7 +35,8 @@ CONTAINER_NAME="$(aws ecs describe-task-definition \
   --output text)"
 OVERRIDES="$(jq -nc \
   --arg name "$CONTAINER_NAME" \
-  '{containerOverrides: [{name: $name, command: ["node", "dist/deployBackfills/runDeployBackfills.cli.js"]}]}')"
+  --arg image "$IMAGE_URI" \
+  '{containerOverrides: [{name: $name, image: $image, command: ["node", "dist/deployBackfills/runDeployBackfills.cli.js"]}]}')"
 
 RUN_JSON="$(aws ecs run-task \
   --cluster "$CLUSTER" \

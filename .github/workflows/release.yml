@@ -346,6 +346,12 @@ jobs:
             GIT_SHA=${{ needs.await-checks.outputs.sha }}
           cache-from: ${{ steps.docker-cache.outputs.from }}
           cache-to: ${{ steps.docker-cache.outputs.to }}
+      - name: Run deploy backfills
+        if: success() && steps.aws.outcome == 'success'
+        env:
+          CLUSTER: gp-develop-fargateCluster
+          SERVICE: gp-api-develop
+        run: bash packages/gp-api/deploy/scripts/run-deploy-backfills.sh "$CLUSTER" "$SERVICE" "$IMAGE_URI"
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:
@@ -377,13 +383,6 @@ jobs:
             exit 0
           fi
           bash "$script" "$CLUSTER" "$SERVICE" "$SHA"
-      - name: Run deploy backfills
-        if: success() && steps.aws.outcome == 'success'
-        env:
-          CLUSTER: gp-develop-fargateCluster
-          SERVICE: gp-api-develop
-        run: bash packages/gp-api/deploy/scripts/run-deploy-backfills.sh "$CLUSTER" "$SERVICE"
-
   dev-gp-webapp:
     name: Dev gp-webapp
     needs: await-checks
@@ -1039,6 +1038,12 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+      - name: Run deploy backfills
+        if: success() && steps.aws.outcome == 'success'
+        env:
+          CLUSTER: gp-master-fargateCluster
+          SERVICE: gp-api-master
+        run: bash packages/gp-api/deploy/scripts/run-deploy-backfills.sh "$CLUSTER" "$SERVICE" "$IMAGE_URI"
       - name: Deploy (Pulumi)
         uses: ./.github/actions/pulumi-deploy
         with:
@@ -1069,13 +1074,6 @@ jobs:
             exit 0
           fi
           bash "$script" "$CLUSTER" "$SERVICE" "$SHA"
-      - name: Run deploy backfills
-        if: success() && steps.aws.outcome == 'success'
-        env:
-          CLUSTER: gp-master-fargateCluster
-          SERVICE: gp-api-master
-        run: bash packages/gp-api/deploy/scripts/run-deploy-backfills.sh "$CLUSTER" "$SERVICE"
-
   prod-gp-webapp:
     name: Promote gp-webapp
     needs: [await-checks, e2e]

@@ -67,7 +67,7 @@ A cluster parameter group `gp-api-db-cdc` (`cdcParameterGroup`) turns on logical
 
 ### Deploy backfills
 
-Backfills that need S3 or another service a SQL migration cannot reach run as a one-off ECS task in `release.yml` after the gp-api service is healthy. The task uses the service's current task definition and network configuration, overrides the container command to `runDeployBackfills.cli.js`, and waits for its exit code; a failure fails the train before E2E or prod promotion.
+Backfills that need S3 or another service a SQL migration cannot reach run as a one-off ECS task in `release.yml` before the Pulumi rollout. The task uses the service's current task definition and network configuration with the new image, applies `prisma migrate deploy`, runs `runDeployBackfills.cli.js`, and waits for its exit code; a failure fails the train before the new code starts. Migrations used this way must be additive, because the old service is still serving while they run.
 
 `src/deployBackfills/runDeployBackfills.ts` records each backfill in `deploy_backfill` and takes a session-level Postgres advisory lock through a dedicated `pg` client, so a repeated train is a no-op and two tasks cannot race. The marker is written only after success; an unreadable artifact leaves it absent and fails the job so the next train retries. The first backfill is the PMF meeting-schedule copy in `src/meetings/deploy/meetingScheduleBackfill.ts`.
 
