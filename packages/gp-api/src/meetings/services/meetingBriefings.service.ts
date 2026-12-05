@@ -38,7 +38,7 @@ import {
   MeetingResourceLocationType,
   Prisma,
 } from '../../generated/prisma'
-import { differenceInCalendarDays, isAfter, isBefore } from 'date-fns'
+import { differenceInCalendarDays, isBefore } from 'date-fns'
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz'
 import { type LlmMessage } from '@/llm/types/llmMessages.types'
 import { rrulestr } from 'rrule'
@@ -412,69 +412,49 @@ export class MeetingBriefingsService extends createPrismaBase(
   async loadLatestScheduleForOrg(
     organizationSlug: string,
   ): Promise<MeetingSchedule | null> {
-    // The row is the product's own copy of the schedule, written by whichever
-    // engine ran the schedule last. It is the source of truth: neither run
-    // table is read once an office has one.
-    const row = await this.client.meetingSchedule.findFirst({
-      where: { electedOffice: { organizationSlug } },
-      orderBy: { sourceRunCreatedAt: Prisma.SortOrder.desc },
-      select: { artifact: true },
-    })
+    // The row is the product's own copy, and during the rollout it is compared
+    // against the latest run on either engine. A run that finished on a pod
+    // still serving the previous release, or whose ingest failed, is not in the
+    // row yet, so a row that exists is not by itself proof that it is current.
+    // The runtime PR removes the run-table candidates and reads the row only.
+    const [row, onGpApi, onPmf] = await Promise.all([
+      this.client.meetingSchedule.findFirst({
+        where: { electedOffice: { organizationSlug } },
+        orderBy: { sourceRunCreatedAt: Prisma.SortOrder.desc },
+        select: { artifact: true, sourceRunCreatedAt: true },
+      }),
+      this.scheduleCandidateOnGpApi(organizationSlug),
+      this.scheduleCandidateOnPmf(organizationSlug),
+    ])
+
+    const candidates: ScheduleCandidate[] = []
     if (row) {
       const parsed = StoredMeetingScheduleSchema.safeParse(row.artifact)
-      if (!parsed.success) {
+      if (parsed.success) {
+        candidates.push({
+          createdAt: row.sourceRunCreatedAt,
+          read: async () => toMeetingSchedule(parsed.data),
+        })
+      } else {
         this.logger.error(
           { organizationSlug },
           'meeting_schedule row artifact is not a schedule',
         )
-        return null
       }
-      return toMeetingSchedule(parsed.data)
     }
+    if (onGpApi) candidates.push(onGpApi)
+    if (onPmf) candidates.push(onPmf)
 
-    return this.loadScheduleFromRunTables(organizationSlug)
+    // Newest first, and the row wins a tie because it is already the product's
+    // own copy. The two run candidates are only here until the backfill has
+    // written every office's row and the runtime PR deletes them.
+    candidates.sort(
+      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    )
+    return candidates[0] ? candidates[0].read() : null
   }
 
-  // TEMPORARY (rolling deploy): an office with no row yet whose schedule ran on
-  // the PMF Engine gets its row from `scripts/backfill-meeting-schedules.ts`,
-  // and one whose schedule run finished on a pod still running the previous
-  // release never wrote a row at all. Until the backfill has run in an
-  // environment, the old double-read stands in, so no office loses its
-  // meetings list, its imminence gate or its briefings during the rollout.
-  // Deleted by the runtime PR once the backfill is verified.
-  private async loadScheduleFromRunTables(
-    organizationSlug: string,
-  ): Promise<MeetingSchedule | null> {
-    // Both tables answer, and the newer run wins. A run dispatched before the
-    // switch flipped keeps its artifact where it was — gp-api's agents on the
-    // AgentRun row, the PMF Engine in S3 — so a reader that trusted the switch
-    // would call an office with a real schedule scheduleless, emptying its
-    // meetings list, its imminence gate and its briefing dispatch. Nothing
-    // re-dispatches a schedule for an office that already exists, so that would
-    // not recover on its own.
-    //
-    // Newest wins rather than the switched-to engine, because an office can
-    // hold a completed schedule in both tables: the manual re-dispatch path
-    // does not check for an existing run, so a re-dispatch after the flip
-    // leaves a newer `AgentRun` beside the older published one, and a revert
-    // that preferred the published row would serve the stale schedule. The
-    // switch only breaks a tie.
-    const [onGpApi, onPmf] = await Promise.all([
-      this.scheduleCandidateOnGpApi(organizationSlug),
-      this.scheduleCandidateOnPmf(organizationSlug),
-    ])
-    if (!onGpApi) return onPmf ? onPmf.read() : null
-    if (!onPmf) return onGpApi.read()
-
-    const [preferred, other] = runsOnGpApi(SCHEDULE_EXPERIMENT_TYPE)
-      ? [onGpApi, onPmf]
-      : [onPmf, onGpApi]
-    return isAfter(other.createdAt, preferred.createdAt)
-      ? other.read()
-      : preferred.read()
-  }
-
-  // TEMPORARY (rolling deploy): see loadScheduleFromRunTables. Deleted by the
+  // TEMPORARY (rolling deploy): see loadLatestScheduleForOrg. Deleted by the
   // runtime PR.
   private async scheduleCandidateOnGpApi(
     organizationSlug: string,
@@ -507,7 +487,7 @@ export class MeetingBriefingsService extends createPrismaBase(
     }
   }
 
-  // TEMPORARY (rolling deploy): see loadScheduleFromRunTables. Deleted by the
+  // TEMPORARY (rolling deploy): see loadLatestScheduleForOrg. Deleted by the
   // runtime PR.
   private async scheduleCandidateOnPmf(
     organizationSlug: string,
@@ -597,7 +577,7 @@ export class MeetingBriefingsService extends createPrismaBase(
             source_run_id = EXCLUDED.source_run_id,
             source_run_created_at = EXCLUDED.source_run_created_at,
             updated_at = now()
-        WHERE meeting_schedule.source_run_created_at <=
+        WHERE meeting_schedule.source_run_created_at <
           EXCLUDED.source_run_created_at
       RETURNING id
     `

@@ -2857,7 +2857,7 @@ describe('the meeting schedule as a product row', () => {
       discovered_schedule_location: null,
     })
 
-  it('a PMF schedule is written by its completion and served without a run read', async () => {
+  it('a PMF schedule is written by its completion and served from its row', async () => {
     const orgSlug = `sched-pmf-${Date.now()}`
     await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-sched-pmf' })
     mockResolveServeContext({
@@ -2878,23 +2878,44 @@ describe('the meeting schedule as a product row', () => {
 
     await service.app.get(MeetingBriefingsService).onExperimentRunCompleted(run)
 
-    const experimentRunRead = vi.spyOn(
-      service.prisma.experimentRun,
-      'findFirst',
-    )
-    const agentRunRead = vi.spyOn(service.prisma.agentRun, 'findFirst')
-
     const schedule = await service.app
       .get(MeetingBriefingsService)
       .loadLatestScheduleForOrg(orgSlug)
 
     expect(schedule?.meeting_name).toBe('City Council')
-    expect(experimentRunRead).not.toHaveBeenCalled()
-    expect(agentRunRead).not.toHaveBeenCalled()
     const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
       where: { electedOfficeId: office.id },
     })
     expect(row.sourceRunId).toBe(run.runId)
+  })
+
+  it('serves a run that finished after the row was written', async () => {
+    const orgSlug = `sched-newer-run-${Date.now()}`
+    await seedOrgAndCampaign(orgSlug, { positionId: 'br-pos-sched-newer' })
+    const office = await service.prisma.electedOffice.create({
+      data: { organizationSlug: orgSlug, userId: service.user.id },
+    })
+    await service.prisma.meetingSchedule.create({
+      data: {
+        electedOfficeId: office.id,
+        artifact: JSON.parse(scheduleBody('Old Council')),
+        sourceRunId: 'old-native-run',
+        sourceRunCreatedAt: new Date('2026-06-01T00:00:00.000Z'),
+      },
+    })
+    await scheduleRun(
+      office.id,
+      orgSlug,
+      'newer-schedule.json',
+      new Date('2026-06-05T00:00:00.000Z'),
+    )
+    mockS3({ 'newer-schedule.json': scheduleBody('New Council') })
+
+    const schedule = await service.app
+      .get(MeetingBriefingsService)
+      .loadLatestScheduleForOrg(orgSlug)
+
+    expect(schedule?.meeting_name).toBe('New Council')
   })
 
   it('a late older schedule cannot overwrite a newer one', async () => {

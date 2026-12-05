@@ -200,6 +200,30 @@ describe('backfill-meeting-schedules', () => {
     expect(stale.runId).not.toBe(after.sourceRunId)
   })
 
+  it('writes nothing on a second apply over the same run', async () => {
+    const office = await seedOffice()
+    const createdAt = new Date('2026-06-01T00:00:00.000Z')
+    await seedPmfRun(office.organizationSlug, 'pmf.json', createdAt)
+    const read = reader({
+      'pmf.json': JSON.stringify(SCHEDULE('City Council')),
+    })
+
+    const first = await run(service.prisma, read, { apply: true })
+    const row = await service.prisma.meetingSchedule.findUniqueOrThrow({
+      where: { electedOfficeId: office.id },
+    })
+    const second = await run(service.prisma, read, { apply: true })
+
+    expect(first.written).toEqual([office.id])
+    expect(second.written).toEqual([])
+    expect(second.upToDate).toEqual([office.id])
+    const after = await service.prisma.meetingSchedule.findUniqueOrThrow({
+      where: { electedOfficeId: office.id },
+    })
+    expect(after.id).toBe(row.id)
+    expect(after.updatedAt).toEqual(row.updatedAt)
+  })
+
   it('accepts a stored artifact with legacy and extra fields', async () => {
     const office = await seedOffice()
     await seedPmfRun(office.organizationSlug, 'legacy.json')

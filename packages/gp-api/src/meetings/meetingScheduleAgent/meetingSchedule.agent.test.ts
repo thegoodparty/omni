@@ -458,6 +458,7 @@ describe('the schedule the product serves', () => {
         status: ExperimentRunStatus.COMPLETED,
         artifactBucket: 'schedule-bucket',
         artifactKey: `schedule-${orgSlug}.json`,
+        createdAt: runCreatedAt,
       },
     })
     await service.prisma.meetingSchedule.create({
@@ -471,7 +472,7 @@ describe('the schedule the product serves', () => {
     return run
   }
 
-  it('serves the product row without reading either run table', async () => {
+  it('serves the product row first during the rollout', async () => {
     await seedScheduleRow(new Date())
     const experimentRunRead = vi.spyOn(
       service.prisma.experimentRun,
@@ -484,8 +485,8 @@ describe('the schedule the product serves', () => {
     const schedule = await load()
 
     expect(schedule).toEqual(FOUND)
-    expect(experimentRunRead).not.toHaveBeenCalled()
-    expect(agentRunRead).not.toHaveBeenCalled()
+    expect(experimentRunRead).toHaveBeenCalled()
+    expect(agentRunRead).toHaveBeenCalled()
     expect(getFile).not.toHaveBeenCalled()
   })
 

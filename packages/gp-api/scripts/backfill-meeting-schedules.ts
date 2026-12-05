@@ -269,7 +269,7 @@ const writeScheduleRow = async (
           source_run_id = EXCLUDED.source_run_id,
           source_run_created_at = EXCLUDED.source_run_created_at,
           updated_at = now()
-      WHERE meeting_schedule.source_run_created_at <=
+      WHERE meeting_schedule.source_run_created_at <
         EXCLUDED.source_run_created_at
     RETURNING id
   `
