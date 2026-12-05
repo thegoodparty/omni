@@ -18,14 +18,15 @@ superseded_by:
 An office's meeting schedule lives on its own `MeetingSchedule` row, as the
 validated `meeting_schedule` artifact, one per office. Every reader — the
 meetings list's RRULE projection, the imminence gate, briefing dispatch and the
-scheduled jobs' eligibility — reads that row and nothing else. A completed
+scheduled jobs' eligibility — reads that row as its end state. A completed
 schedule run on either engine ingests into it through one private upsert, and
 `sourceRunId` is a bare string with no foreign key: it records provenance, and
 no code may require that run to exist.
 
-The row is the end state. The release that introduces it keeps a temporary
-fallback to the old run-table read for an office with no row yet, and removes
-that fallback in the follow-up runtime PR, once
+The row is the end state. During the rollout it is compared against the latest
+completed run on either engine, because a run can finish after the row was
+written — on a pod still serving the previous release, or after a failed ingest.
+The follow-up runtime PR removes that comparison and reads the row only, once
 `scripts/backfill-meeting-schedules.ts --apply` has run in every environment.
 
 ## Context
@@ -66,23 +67,22 @@ empty that office's meetings list and its briefings.
   serving the previous release, have no row until the backfill runs. Nothing
   orders a deploy finishing against an operator running a script, and the daily
   briefing cron runs at 07:00 UTC, so a row-only reader can drop those offices
-  from the cron for a day. The fallback costs one extra read, and only for an
-  office with no row.
+  from the cron for a day. The comparison costs one extra read per schedule read,
+  and it is temporary: the runtime PR deletes it after the backfill.
 
 ## Operational steps
 
 1. `scripts/backfill-meeting-schedules.ts --apply` runs in each environment
    immediately after this release rolls out, before the next 07:00 UTC
    `meetingBriefingsDaily` run. Dry-run first; it is idempotent.
-2. The follow-up runtime PR deletes the fallback
-   (`loadScheduleFromRunTables`, `scheduleCandidateOnGpApi`,
-   `scheduleCandidateOnPmf`, the run-table prongs in `fanOutDailyBriefings`, and
-   the `heldSince` null fallback in `publishToSlot`). It is gated on step 1
+2. The follow-up runtime PR deletes the comparison (the run-table candidates
+   in `loadLatestScheduleForOrg`, the run-table prongs in `fanOutDailyBriefings`,
+   and the `heldSince` null fallback in `publishToSlot`). It is gated on step 1
    having completed in every environment and the backfill's report showing no
    unreadable artifacts left.
 
-Until both are done, an office whose schedule only ever ran on the PMF Engine
-keeps its schedule through the fallback, not through its own row.
+Until both are done, an office whose schedule ran on the PMF Engine keeps its
+schedule through the comparison, including when its row is older than the run.
 
 ## Revisit if
 
