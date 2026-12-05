@@ -434,6 +434,7 @@ describe('the stored schedule shape', () => {
       { ...FOUND, rrule: 'FREQ=BOGUS' },
       { ...FOUND, time: '' },
       { ...FOUND, timezone: '' },
+      { ...FOUND, timezone: 'Mars/Olympus_Mons' },
     ]) {
       expect(isUsableFoundSchedule(broken)).toBe(false)
       expect(StoredMeetingScheduleSchema.parse(broken).status).toBe('found')

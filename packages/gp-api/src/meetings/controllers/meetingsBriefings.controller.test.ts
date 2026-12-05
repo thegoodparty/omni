@@ -1595,21 +1595,29 @@ describe('the first meeting an official states', () => {
   })
 
   it('falls back to the official’s stated meeting when the stored schedule is unusable', async () => {
-    const orgSlug = 'eo-first-meeting-broken-schedule'
-    await seedElectedOffice(orgSlug)
-    await seedScheduleRun(orgSlug, {
-      artifact: { ...weeklyThursday, rrule: 'garbage' },
-    })
-    await stateFirstMeeting(orgSlug, '2027-01-12', '18:30')
+    const cases = [
+      { slug: 'rrule', artifact: { ...weeklyThursday, rrule: 'garbage' } },
+      { slug: 'time', artifact: { ...weeklyThursday, time: '' } },
+      {
+        slug: 'timezone',
+        artifact: { ...weeklyThursday, timezone: 'Mars/Olympus_Mons' },
+      },
+    ]
+    for (const { slug, artifact } of cases) {
+      const orgSlug = `eo-first-meeting-broken-${slug}`
+      await seedElectedOffice(orgSlug)
+      await seedScheduleRun(orgSlug, { artifact })
+      await stateFirstMeeting(orgSlug, '2027-01-12', '18:30')
 
-    const { scheduleKnown, meetings } = await listFor(orgSlug)
+      const { scheduleKnown, meetings } = await listFor(orgSlug)
 
-    expect(scheduleKnown).toBe(true)
-    expect(meetings[0]).toMatchObject({
-      meetingDate: '2027-01-12',
-      meetingTime: '18:30',
-      source: 'official',
-    })
+      expect(scheduleKnown).toBe(true)
+      expect(meetings[0]).toMatchObject({
+        meetingDate: '2027-01-12',
+        meetingTime: '18:30',
+        source: 'official',
+      })
+    }
   })
 
   it('is listed with defaults when no schedule was found', async () => {
